@@ -5474,11 +5474,14 @@ module Krikri
       JSON::Any.new(hash)
     end
 
-    # A {{ }}-wrapped changed_when:/failed_when:'s render-phase unknown
-    # filter: carries the already-worded "Syntax error in template: ..."
-    # text (see substitute_conditional_rendering_errors) so the shared
-    # conditional rescue can store it verbatim instead of re-wrapping it
-    # with the unbraced form's "Syntax error in expression:" wording.
+    # A {{ }}-wrapped changed_when:/failed_when:'s render-phase failure:
+    # carries the already-worded text (an unknown filter/test's "Syntax
+    # error in template: ...", a consumed undefined's "Error while
+    # evaluating conditional: ...", a raising method's "Error rendering
+    # template:/expression: ..." - all applied by
+    # substitute_conditional_rendering_errors) so the shared conditional
+    # rescue can store it verbatim instead of re-wrapping it with the
+    # unbraced form's own wording.
     class ChangedFailedWhenRenderSyntaxError < Exception
     end
 
@@ -5496,7 +5499,29 @@ module Krikri
     # shared rescue word each phase like real does.
     private def substitute_conditional_rendering_errors(substitutor : VarSubstitutor, clause : String) : String
       begin
-        substitutor.substitute(clause)
+        # strict: real ansible renders the clause's embedded `{{ }}` spans
+        # with its ordinary strict templar before evaluating the expression
+        # as one, so a span that CONSUMES a missing attribute/key fails the
+        # clause (live-verified vs 2.21.6, issue #1987: freedomofpress.
+        # riemann's `failed_when: x.stdout != "{{ y.stat.md5 }}  z"` on a
+        # stat result that no longer carries md5). This used to render
+        # leniently, which turned the miss into an empty string, so the
+        # comparison just produced a verdict - here a spurious True.
+        # Tolerating shapes (`default(...)`, `is defined`) still pass the
+        # strict span's own probe and keep rendering as before.
+        substitutor.substitute(clause, strict: true)
+      rescue e : UndefinedVariableError
+        raise ChangedFailedWhenRenderSyntaxError.new("Error while evaluating conditional: #{e.message}")
+      rescue e : RenderExpressionError
+        # A Python string/list method that raised while the span rendered.
+        # Real's wording depends on the clause's shape: a whole-template
+        # clause (`{{ lst.pop() }}`) is rendered as a template and reads
+        # "Error rendering template: pop from empty list", while the same
+        # span embedded in a larger expression reads "Error rendering
+        # expression: pop from empty list" (both live-verified vs 2.21.6,
+        # issue #1987).
+        prefix = ConditionalEvaluator.all_template_conditional?(clause) ? "Error rendering template: " : "Error rendering expression: "
+        raise ChangedFailedWhenRenderSyntaxError.new("#{prefix}#{e.message}")
       rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
         # A filter that RAN and raised is a runtime failure, not a
         # template syntax error: real stores the plugin wrapper as-is, or
@@ -5507,7 +5532,12 @@ module Krikri
         raise ChangedFailedWhenRenderSyntaxError.new(
           message.starts_with?("The filter plugin '") ? message : "Error while evaluating conditional: #{message}"
         )
-      rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
+      rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+        # An unresolvable filter/test NAME is a compile failure of the
+        # rendered template (live-verified vs 2.21.6: braced unknown test
+        # store "Syntax error in template: No test named 'x'."). The
+        # unknown-test raise previously escaped every rescue and crashed
+        # the binary once the clause render ran strictly.
         raise ChangedFailedWhenRenderSyntaxError.new("Syntax error in template: #{e.message}")
       end
     end
@@ -5550,11 +5580,12 @@ module Krikri
       # RenderExpressionError class, and real stores it with the "Error
       # rendering expression: " prefix and no conditional-evaluation wrapper
       # (live-verified vs 2.21.6, issue #1423: softasap.sa_python3's
-      # `failed_when: not py3_version.stdout.index(python_version)`). A
-      # `{{ }}`-wrapped clause never arrives here - its lenient render
-      # swallows the same raise into the undefined sentinel first. Left
-      # uncaught, the raise escaped #apply_changed_failed_when entirely,
-      # crashing the run for a top-level task and mislabelling the task
+      # `failed_when: not py3_version.stdout.index(python_version)`). The
+      # `{{ }}`-bearing form raises the same class out of the clause's
+      # render, which words it itself (see
+      # #substitute_conditional_rendering_errors). Left uncaught, the raise
+      # escaped #apply_changed_failed_when entirely, crashing the run for a
+      # top-level task and mislabelling the task
       # "Failed to load included tasks" when it came from an
       # include_tasks: file.
       return "Error rendering expression: #{message}" if exc.is_a?(RenderExpressionError)

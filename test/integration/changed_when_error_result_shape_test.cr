@@ -240,4 +240,63 @@ describe "changed_when:/failed_when: evaluation errors keep the module's own msg
     output.wont_include("Unhandled exception")
     output.must_include(%("msg": "ran=Error rendering expression: substring not found"))
   end
+
+  it "fails a failed_when whose embedded {{ }} span consumes a missing attribute" do
+    _status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: stat a file whose result no longer carries md5
+            ansible.builtin.stat:
+              path: /etc/hostname
+            register: staged
+          - name: validate a checksum against that removed field
+            ansible.builtin.command: cat /etc/hostname
+            register: checked
+            changed_when: false
+            failed_when: checked.stdout != "{{ staged.stat.md5 }}  hostname"
+            ignore_errors: true
+          - name: surface the stored text
+            ansible.builtin.debug:
+              msg: "ran={{ checked.failed_when_result }}"
+      YAML
+
+    # issue #1987 (freedomofpress.riemann): real renders the clause's
+    # embedded span strictly, so the missing attribute fails the clause.
+    # The lenient render turned it into an empty string, so the
+    # comparison produced a spurious "evaluated to 'True'" verdict.
+    detail = "Error while evaluating conditional: object of type 'dict' has no attribute 'md5'"
+    clause = "Task failed: Action failed: A 'failed_when' expression failed: #{detail}"
+    output.must_include("[ERROR]: #{clause}")
+    output.must_include("<<< caused by >>>\n\nA 'failed_when' expression failed: #{detail}")
+    output.must_include(%("failed_when_result": "#{detail}"))
+    output.must_include(%("msg": "ran=#{detail}"))
+    output.wont_include("A 'failed_when' expression evaluated to 'True'.")
+  end
+
+  it "stores a braced form's unknown TEST with the rendered-template wording" do
+    _status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: unknown test in braced failed_when
+            ansible.builtin.debug:
+              msg: hello
+            failed_when: "{{ 1 is nosuchtest }}"
+            register: fw
+            ignore_errors: true
+          - name: surface the stored text
+            ansible.builtin.debug:
+              msg: "ran={{ fw.failed_when_result }}"
+      YAML
+
+    # The render-phase compile check raises the unknown-test class, which
+    # no clause rescue caught: it took the whole binary down before this
+    # (live-verified vs 2.21.6, issue #1987).
+    output.wont_include("Unhandled exception")
+    output.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Syntax error in template: No test named 'nosuchtest'.")
+    output.must_include(%("msg": "ran=Syntax error in template: No test named 'nosuchtest'."))
+  end
 end

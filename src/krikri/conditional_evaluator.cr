@@ -342,8 +342,11 @@ module Krikri
     # Ansible's own all-template detection shape (the same condition the
     # conditional-as-template deprecation in executor_vars_context.cr
     # uses): delimiters wrap the WHOLE conditional and no inner `{{`
-    # breaks the span.
-    private def self.all_template_conditional?(conditional : String) : Bool
+    # breaks the span. Also consulted by the changed_when:/failed_when:
+    # render phase, where this shape's runtime failures take real's
+    # "Error rendering template:" wording rather than the embedded span's
+    # "Error rendering expression:".
+    def self.all_template_conditional?(conditional : String) : Bool
       conditional.size > 4 &&
         conditional.starts_with?("{{") && conditional.ends_with?("}}") &&
         !conditional[2...-2].includes?("{{")
