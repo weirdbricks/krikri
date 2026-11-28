@@ -32,4 +32,5 @@ needed. The same wording also covers values that merely overflow Int32
 (e.g. 3000000000), pinned by `test/unit/postgresql_connection_test.cr` and
 the registered-result assertion in
 `test/integration/postgresql_connection_messages_test.cr`. Related: #1982
-(the in-Int32-range but out-of-port-range wording, fixed separately).
+(the in-Int32-range but out-of-port-range wording, its own case
+`1982-postgresql-out-of-range-login-port/`).

@@ -135,17 +135,44 @@ describe "community.postgresql.* connection-failure messages (127.0.0.1:35433)" 
   # only, unlike the 2.19.11 behavior the refused-port tests above pin
   # (that gap is pre-existing and outside this fix) - so these assert the
   # failure shape without the strict key-list helper.
-  def self.assert_port_option_failure(result : JSON::Any)
+  def self.assert_port_option_failure(result : JSON::Any, digits : String? = nil)
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal(
-      "unable to connect to database: invalid integer value \"999999999999999999999999\" for connection option \"port\"\n")
+    if digits
+      result["msg"].as_s.must_equal("unable to connect to database: invalid port number: \"#{digits}\"\n")
+    else
+      result["msg"].as_s.must_equal(
+        "unable to connect to database: invalid integer value \"999999999999999999999999\" for connection option \"port\"\n")
+    end
   end
 
   it "postgresql_query huge login_port reports libpq's option-parse error" do
     result = PluginSpecHelper.run("postgresql_query",
       {"login_host" => "127.0.0.1", "login_port" => "999999999999999999999999", "query" => "SELECT 1"})
     self.class.assert_port_option_failure(result)
+  end
+
+  it "postgresql_query port 0 and -1 report libpq's range wording" do
+    # PQconnectPoll's range check (1..65535) refuses 0 and negatives
+    # for every host type, before any socket exists (issue #1982).
+    # Live-verified against ansible-core 2.21.6 + community.postgresql
+    # 4.2.0: "invalid port number: \"0\"\n" / "\"-1\"\n", no host
+    # prefix, no warnings key.
+    result = PluginSpecHelper.run("postgresql_query",
+      {"login_host" => "127.0.0.1", "login_port" => "0", "query" => "SELECT 1"})
+    self.class.assert_port_option_failure(result, "0")
+    result = PluginSpecHelper.run("postgresql_query",
+      {"login_host" => "127.0.0.1", "login_port" => "-1", "query" => "SELECT 1"})
+    self.class.assert_port_option_failure(result, "-1")
+  end
+
+  it "postgresql_query out-of-range port on a unix socket path reports the range wording" do
+    # The range check sits before the host-type switch, so the socket
+    # path refuses 65536 too instead of wording a socket-path miss
+    # (issue #1982).
+    result = PluginSpecHelper.run("postgresql_query",
+      {"login_unix_socket" => "/nonexistent/sockdir", "login_port" => "65536", "query" => "SELECT 1"})
+    self.class.assert_port_option_failure(result, "65536")
   end
 
   it "postgresql_query huge login_port without login_host fails the same way" do
