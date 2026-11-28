@@ -124,17 +124,17 @@ module Krikri
           db_list: JSON::Any.new([] of JSON::Any), failed_flag: true, key_order: SUCCESS_KEY_ORDER)
       end
 
-      if err = pre_state_failure
+      if err = pre_state_failure(db_list)
         return err
-      end
-
-      if dump_or_import?(state)
-        return run_dump_or_import(state, raw_name.to_s)
       end
 
       db_name = db_list.join(" ")
       json_db = JSON::Any.new(db_name)
       json_db_list = json_strings(db_list)
+
+      if dump_or_import?(state)
+        return run_dump_or_import(state, raw_name.to_s, db_name, db_list, json_db, json_db_list)
+      end
 
       uri = connection_uri
 
@@ -304,9 +304,13 @@ module Krikri
       )
     end
 
-    private def run_dump_or_import(state : String, name : String) : PluginResult
+    private def run_dump_or_import(state : String, name : String, db_name : String, db_list : Array(String), json_db : JSON::Any, json_db_list : JSON::Any) : PluginResult
       target = @params["target"]?
       return PluginResult.new(changed: false, failed: true, msg: "target is required when state is dump or import") unless target
+
+      # mysql_db.py checks the argument-spec-normalized list, not the
+      # raw name text: `name: [all]` is the all-databases form too.
+      all_databases = db_list == ["all"]
 
       # mysql_db.py's mysql_connect runs before EVERY state branch, so a
       # dump/import task (its check-mode exit included) fails at
@@ -315,10 +319,45 @@ module Krikri
       # own OS-level connect timeout governs the task, which is far longer
       # than the task's connect_timeout (issue #1976). Real queries the
       # server right after connecting (get_server_implementation), so the
-      # version read is part of the same check.
+      # version read is part of the same check - and the same connection
+      # then runs real's database-existence walk (issue #1983), whose
+      # outcome the state branches consume: dump refuses a missing
+      # database before anything else, import creates it first.
+      missing = [] of String
+      created = [] of String
+      server_version : String? = nil
       begin
         DB.open(connection_uri) do |dbcon|
-          dbcon.query_one("SELECT VERSION()", as: String)
+          server_version = dbcon.query_one("SELECT VERSION()", as: String)
+          missing = all_databases ? missing : walk_missing_databases(dbcon, db_list)
+
+          if state == "dump" && !missing.empty?
+            # Real fails the dump before its check-mode exit, so even
+            # --check refuses a missing database (mysql_db.py's dump
+            # branch). The name list rides Python %r, like mysql_user's
+            # pymysql tuple form.
+            return wrap_dump_import_warning(
+              PluginResult.new(changed: false, failed: true,
+                msg: "Cannot dump database(s) #{python_repr(missing.join(", "))} - not found"),
+              server_version)
+          end
+
+          check_mode = true?(@params["_ansible_check_mode"]?)
+          if check_mode
+            # Real connects before the check-mode exit (mysql_db.py's
+            # mysql_connect precedes the state branches), so the
+            # check-mode result carries the connector warning there.
+            # Its dump/import exit_json reports changed plus the db
+            # shapes and nothing else - the msg this result used to
+            # invent ("Would dump database ...") has no real
+            # counterpart.
+            return wrap_dump_import_warning(
+              PluginResult.new(changed: true, failed: false, db: json_db, db_list: json_db_list,
+                failed_flag: true, key_order: CHECK_KEY_ORDER),
+              server_version)
+          end
+
+          created.concat(create_missing_databases(dbcon, missing)) if state == "import"
         end
       rescue ex : DB::ConnectionRefused
         return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
@@ -327,26 +366,99 @@ module Krikri
       rescue ex : MySql::Connection::PacketError
         return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
           PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
+      rescue ex
+        # A CREATE DATABASE the server refuses is real's own
+        # "error creating database: %s" fail_json (the import branch's
+        # db_create wrapper), not a connection failure.
+        return wrap_dump_import_warning(
+          PluginResult.new(changed: false, failed: true, msg: "error creating database: #{ex.message}"),
+          server_version)
       end
 
-      check_mode = true?(@params["_ansible_check_mode"]?)
-      if check_mode
-        # Real connects before the check-mode exit (mysql_db.py's
-        # mysql_connect precedes the state branches), so the check-mode
-        # result carries the connector warning there.
-        return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-          PluginResult.new(changed: true, failed: false, msg: "Would #{state} database #{name} #{state == "dump" ? "to" : "from"} #{target} (check mode)"))
-      end
-
-      result = state == "dump" ? run_dump(name, target) : run_import(name, target)
+      result = state == "dump" ? run_dump(name, target, db_name, db_list, json_db, json_db_list) : run_import(name, target, db_name, db_list, json_db, json_db_list)
+      # Real's import exit_json always carries executed_commands (the
+      # CLI command string and the CREATE statements when the create
+      # ran); the CLI command string itself stays the native-codec
+      # divergence noted in run_import, so an empty list stands for it.
+      result.extra["executed_commands"] = json_strings(created) if state == "import"
       # dump/import shell out to the mysql/mysqldump CLI instead of a
       # plugin-side DB connect; real's mysql_connect still precedes
       # db_dump/db_import, so the warning rides those results too (the
       # rc!=0 fail_json's and "target does not exist" failure included).
-      PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
+      wrap_dump_import_warning(result, server_version)
     end
 
-    private def run_dump(name : String, target : String) : PluginResult
+    # Real checks each requested database with a parameterized
+    # information_schema.SCHEMATA query; SHOW DATABASES answers the same
+    # question with the same privilege visibility, in one round trip,
+    # and is what this plugin's present/absent walk already reads. One
+    # known spelling gap: SCHEMA_NAME's comparison collation is
+    # case-insensitive, so real matches `mydb` against a stored `MYDB`
+    # where this byte-exact list read would not - only reachable with
+    # mixed-case names on a case-sensitive system.
+    private def walk_missing_databases(dbcon : DB::Database, db_list : Array(String)) : Array(String)
+      existing = dbcon.query_all("SHOW DATABASES", as: String)
+      db_list.reject { |each| existing.includes?(each) }
+    end
+
+    # Real creates every missing database before importing into it, on
+    # the same connection, with the module's own encoding/collation
+    # params - and reports the statements in the import result's
+    # executed_commands.
+    private def create_missing_databases(dbcon : DB::Database, missing : Array(String)) : Array(String)
+      return [] of String if missing.empty?
+      clause = String.build do |str|
+        encoding = @params["encoding"]?
+        collation = @params["collation"]?
+        # Bound as query parameters in real, reaching the server as
+        # single-quoted string literals - quote_str matches that (see
+        # ensure_present's comment).
+        str << " CHARACTER SET " << quote_str(encoding) if encoding
+        str << " COLLATE " << quote_str(collation) if collation
+      end
+      missing.map do |each|
+        statement = "CREATE DATABASE #{quote_ident(each)}#{clause}"
+        dbcon.exec statement
+        statement
+      end
+    end
+
+    # get_server_implementation runs for EVERY state right after the
+    # connect (mysql_db.py:738), so its MariaDB warn rides every
+    # dump/import result the version read preceded - the walk failures,
+    # the check-mode exits and the CLI results alike.
+    private def wrap_dump_import_warning(result : PluginResult, server_version : String?) : PluginResult
+      PluginHelpers::MysqlConnection.add_mariadb_warning(
+        PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result),
+        server_version || "")
+    end
+
+    # Python's repr of a str, for the %r the dump refusal carries: the
+    # quote switches to double when the text holds a single quote and no
+    # double quote, backslashes double, control characters \xNN-escape.
+    private def python_repr(raw : String) : String
+      quote = raw.includes?("'") && !raw.includes?("\"") ? "\"" : "'"
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'     then io << "\\\\"
+          when '\n'     then io << "\\n"
+          when '\r'     then io << "\\r"
+          when '\t'     then io << "\\t"
+          when quote[0] then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
+    private def run_dump(name : String, target : String, db_name : String, db_list : Array(String), json_db : JSON::Any, json_db_list : JSON::Any) : PluginResult
       all_databases = name == "all"
 
       cmd = String.build do |cmd_str|
@@ -370,13 +482,13 @@ module Krikri
       # dump/import lead with msg in Ansible's own exit_json (and carry the
       # shell command it ran in executed_commands, which this plugin's
       # native-codec path does not build as a single string).
-      PluginResult.new(changed: true, failed: false, msg: "", db: name, db_list: [name],
+      PluginResult.new(changed: true, failed: false, msg: "", db: json_db, db_list: json_db_list,
         key_order: SUCCESS_KEY_ORDER)
     rescue ex
       PluginResult.new(changed: false, failed: true, msg: "Failed to write dump to #{target}: #{ex.message}")
     end
 
-    private def run_import(name : String, target : String) : PluginResult
+    private def run_import(name : String, target : String, db_name : String, db_list : Array(String), json_db : JSON::Any, json_db_list : JSON::Any) : PluginResult
       return PluginResult.new(changed: false, failed: true, msg: "target #{target} does not exist") unless remote_file_exists?(target)
 
       sql_path = read_target_as_sql_file(target)
@@ -392,7 +504,7 @@ module Krikri
       # dump/import lead with msg in Ansible's own exit_json (and carry the
       # shell command it ran in executed_commands, which this plugin's
       # native-codec path does not build as a single string).
-      PluginResult.new(changed: true, failed: false, msg: "", db: name, db_list: [name],
+      PluginResult.new(changed: true, failed: false, msg: "", db: json_db, db_list: json_db_list,
         key_order: SUCCESS_KEY_ORDER)
     rescue ex
       PluginResult.new(changed: false, failed: true, msg: "Failed to import #{target}: #{ex.message}")
@@ -596,11 +708,21 @@ module Krikri
     # width, so a value past Int64 is out of range as well (issue #1975;
     # mysql_user has no such check - there PyMySQL's own connect is what
     # fails).
-    private def pre_state_failure : PluginResult?
+    private def pre_state_failure(db_list : Array(String)) : PluginResult?
       if err = login_port_range_error
         return err
       end
-      chdir_failure
+      if err = chdir_failure
+        return err
+      end
+      # mysql_db.py:701's gate sits between the chdir handling and
+      # mysql_connect, so it fails before any server is contacted (no
+      # connector warning rides it).
+      if db_list.size > 1 && (@params["state"]? || "present") == "import"
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Multiple databases are not supported with state=import")
+      end
+      nil
     end
 
     # mysql_db.py:665-667's range check. `login_port:` reaches the module as

@@ -93,7 +93,7 @@ describe "mysql_db chdir" do
     # The connect precedes the state branch (issue #1976), so a fake
     # server answers it and the version read; the CLI shim then runs in
     # the chdir.
-    server = FakeMySqlServer.new
+    server = FakeMySqlServer.new(databases: ["krikri_probe"])
     begin
       result = PluginSpecHelper.run("mysql_db", {
         "name"       => "krikri_probe",

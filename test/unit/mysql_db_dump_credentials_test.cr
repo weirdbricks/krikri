@@ -48,7 +48,7 @@ private def with_shims(&)
   # credential-staging run needs a server to connect to. The fake one
   # answers the connect and the version read, then lets the shim capture
   # the CLI's argv.
-  server = FakeMySqlServer.new
+  server = FakeMySqlServer.new(databases: ["mydb"])
   PluginSpecHelper::ENV_MUTEX.synchronize do
     old_path = ENV["PATH"]?
     old_capture = ENV["CAPTURE_DIR"]?
