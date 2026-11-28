@@ -248,4 +248,23 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     git["msg"].as_s.must_equal("umask must be an octal integer")
     git["details"].as_s.must_equal("invalid literal for int() with base 8: 'zz9'")
   end
+
+  # get_bin_path reads the PATH of the MODULE process it runs in, and a task's
+  # `environment:` overrides it there - so the searched directories a failure
+  # names are the task's PATH plus the sbin dirs get_bin_path appends, never the
+  # plugin runner's own (live-verified vs ansible-core 2.21.6, issue #1992:
+  # a cron task whose environment hides crontab reports exactly this list).
+  it "cron's get_bin_path failure names the task environment's PATH" do
+    shim = File.join(scratch_dir, "empty-bin")
+    result = PluginSpecHelper.run("cron", {
+      "name"         => "spec-cron",
+      "minute"       => "0",
+      "job"          => "/bin/true",
+      "_environment" => {"PATH" => shim}.to_json,
+    })
+
+    searched = ([shim] + %w[/sbin /usr/sbin /usr/local/sbin].select { |dir| Dir.exists?(dir) }).join(':')
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(%(Failed to find required executable "crontab" in paths: #{searched}))
+  end
 end
