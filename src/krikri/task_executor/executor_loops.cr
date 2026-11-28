@@ -1397,8 +1397,17 @@ module Krikri
             !evaluate_when(when_condition, vars_context, host, substitutor, task)
           end
         rescue err : WhenEvaluationError
+          # A conditional that RAISES never short-circuits the task, whatever
+          # its text looks like: real's _execute re-raises the saved loop
+          # error after displaying the conditional's own block. Only a clean
+          # verdict decides - False skips, True dies on the loop error. The
+          # old item-rooted-and-`is defined` heuristic here swallowed the
+          # raise of a definedness test whose unset `item` is READ AS A
+          # SUBSCRIPT KEY (`when: hostvars[item[0]][item[1]] is not
+          # defined`), which raises in real and failed pierky.arouteserver
+          # with the wrong (conditional) error, issue #1989.
           when_probe_error = err
-          when_undefined_name_is_loop_var?(err.message) && when_tolerates_undefined?(when_condition)
+          false
         rescue
           false
         end
@@ -1414,39 +1423,6 @@ module Krikri
         VarSubstitutor.pop_loop_source_site
         VarSubstitutor.pop_current_task_param
       end
-    end
-
-    # Whether the undefined reference that killed a when: evaluation is the
-    # loop variable itself - the A/B/C scoping rule documented on
-    # resolve_loop_items_or_raise above (round 701114/821007,
-    # redhat_sap.sap_hana_hsr). Item-rooted (`item`, `item.attr`,
-    # `item[...]`) keeps Ansible's own item-unbound-before-loop-known
-    # leniency (Case C, skip); anything else is an independently-undefined
-    # variable (Case B) and must not swallow the loop's own error. Parses
-    # the name out of the raised error's message ('x' is undefined - the
-    # strict_undefined_message/undefined_reference_message shape all these
-    # raise sites use); the dict-attribute wording ("object of type 'dict'
-    # has no attribute ...") names a DEFINED root, so it is never
-    # item-rooted here - `item` cannot be a defined dict before the loop is
-    # resolved, and a non-item shape must fail with the loop's error.
-    private def when_undefined_name_is_loop_var?(message : String?) : Bool
-      return false unless message && (match = message.match(/'([^']+)' is undefined/))
-
-      name = match[1]
-      name == "item" || name.starts_with?("item.") || name.starts_with?("item[")
-    end
-
-    # Tolerance gate for the item-unbound skip above (issue #337): real
-    # 2.19 only defers a when: whose `item` is not yet bound when the
-    # conditional ASKS about definedness (`item.backup is defined`,
-    # `is not defined` / `is undefined`) or guards every access with
-    # `default(...)` - those are the shapes that read sensibly with
-    # `item` absent. A plain access (`not item.enabled`, `item.enabled`)
-    # does not, so real fails the task with the loop source's own error
-    # instead of skipping; this gate keeps the skip heuristic exactly as
-    # narrow as ansible's own tolerance.
-    private def when_tolerates_undefined?(condition : String) : Bool
-      !!(condition.match(/\bis\s+(?:not\s+)?(?:defined|undefined)\b/) || condition.match(/\bdefault\s*\(/))
     end
 
     # The registered task result for a loop-source typing/lookup failure
@@ -1987,24 +1963,18 @@ module Krikri
         mark_unsafe_loop_items(rendered_items) if unsafe_items
         rendered_items
       rescue ex : UndefinedVariableError
-        # Same A/B/C leniency scoping as resolve_loop_items_or_raise above
-        # (round 701114/821007, redhat_sap.sap_hana_hsr): this is the rescue
-        # the user's exact case shape flows through - a LITERAL loop: list
-        # whose entries embed an undefined `{{ }}` template never fails at
+        # Same A/B/C scoping as resolve_loop_items_or_raise above (round
+        # 701114/821007, redhat_sap.sap_hana_hsr): this is the rescue the
+        # user's exact case shape flows through - a LITERAL loop: list whose
+        # entries embed an undefined `{{ }}` template never fails at
         # loop-source resolution (the literal list resolves fine), only
-        # here, when the items themselves are strictly rendered - so a
-        # when: referencing an unrelated undefined variable must fail with
-        # the item render's own error (Case B), while a clean False (A) and
-        # an item-rooted undefined reference (C) still skip.
-        #
-        # The item-rooted skip only applies when the conditional READS
-        # sensibly with `item` unbound (definedness / default(), the same
-        # when_tolerates_undefined? gate resolve_loop_items_or_raise uses).
-        # Real ansible still evaluates the conditional once with `item`
-        # unbound after the loop source failed, and a conditional that
-        # raises there (`item is none or item | length == 0`) does NOT
-        # skip: it displays the conditional's own error block and fails
-        # with the loop error (issue #1867, pyronear.openvpn).
+        # here, when the items themselves are strictly rendered - and the
+        # conditional's own verdict decides: a cleanly-False clause skips
+        # (A/C - an unbound `item` read through a tolerant definedness test
+        # answers False rather than raising), anything else dies on the item
+        # render's own error, after displaying the conditional's own block
+        # when it raised (B, and issue #1867's
+        # `item is none or item | length == 0`).
         if when_condition = task.when_condition
           substitutor = VarSubstitutor.new(vars: vars_context, host_name: host_name)
           skippable = begin
@@ -2014,13 +1984,8 @@ module Krikri
               !evaluate_when(when_condition, vars_context, host, substitutor, task)
             end
           rescue err : WhenEvaluationError
-            failing_clause = task.when_condition_list ? (@last_failed_when_clause || when_condition) : when_condition
-            if when_undefined_name_is_loop_var?(err.message) && when_tolerates_undefined?(failing_clause)
-              true
-            else
-              emit_deferred_loop_when_error_block(task, host, err) if emit_when_error
-              false
-            end
+            emit_deferred_loop_when_error_block(task, host, err) if emit_when_error
+            false
           rescue
             false
           end

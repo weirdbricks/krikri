@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [pierky.arouteserver : Check variables: mandatory variables] **************
+[ERROR]: Task failed: object of type 'dict' has no attribute 'arouteserver_managed_routeservers'
+
+Task failed.
+Origin: <WORK>/roles/pierky.arouteserver/tasks/main.yml:2:3
+
+1 ---
+2 - name: "Check variables: mandatory variables"
+    ^ column 3
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'arouteserver_managed_routeservers'
+Origin: <WORK>/roles/pierky.arouteserver/tasks/main.yml:6:9
+
+4     msg: "Variable '{{ item[1] }}' for host '{{ item[0] }}' is not defined"
+5   when: hostvars[item[0]][item[1]] is not defined
+6   loop: |
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: object of type 'dict' has no attribute 'arouteserver_managed_routeservers'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[ERROR]: A 'when' expression failed: Error while evaluating conditional: 'item' is undefined
+Origin: <WORK>/roles/pierky.arouteserver/tasks/main.yml:5:9
+
+3   ansible.builtin.fail:
+4     msg: "Variable '{{ item[1] }}' for host '{{ item[0] }}' is not defined"
+5   when: hostvars[item[0]][item[1]] is not defined
+          ^ column 9
+
