@@ -114,4 +114,33 @@ describe "duplicate mapping key warning for role vars files (issue 193)" do
     stderr.wont_include("Found duplicate mapping key")
     stdout.must_include("json-value")
   end
+
+  it "warns for the declaring role's duplicate defaults before a dependency's fatal task-parse error" do
+    # Issue #1990: real loads a role's vars/ and defaults/ before its
+    # meta/main.yml dependencies, so sfromm.logstash's duplicate-key warning
+    # is printed even though the sfromm.elasticsearch dependency then aborts
+    # the run over a removed bare `include:`.
+    work = PluginSpecHelper.tmp_path("dup-key-before-dependency-error")
+    FileUtils.rm_rf(work)
+    Dir.mkdir_p(work)
+    dep_dir = File.join(work, "roles", "deprole")
+    Dir.mkdir_p(File.join(dep_dir, "tasks"))
+    File.write(File.join(dep_dir, "tasks", "main.yml"), "---\n- include: setup-redhat.yml\n")
+    role_dir = File.join(work, "roles", "outerrole")
+    Dir.mkdir_p(File.join(role_dir, "defaults"))
+    Dir.mkdir_p(File.join(role_dir, "meta"))
+    Dir.mkdir_p(File.join(role_dir, "tasks"))
+    File.write(File.join(role_dir, "defaults", "main.yml"), "---\nport: first-value\nport: final-value\n")
+    File.write(File.join(role_dir, "meta", "main.yml"), "---\ndependencies:\n  - deprole\n")
+    File.write(File.join(role_dir, "tasks", "main.yml"), "---\n- debug:\n    msg: ok\n")
+    File.write(File.join(work, "site.yml"), "---\n- hosts: localhost\n  gather_facts: false\n  roles:\n    - outerrole\n")
+
+    status, _stdout, stderr = run_role_playbook(work, "outerrole")
+    status.success?.must_equal(false)
+    warning = stderr.index("Found duplicate mapping key 'port'")
+    refusal = stderr.index("The 'ansible.builtin.include' action plugin has been removed")
+    warning.wont_be_nil
+    refusal.wont_be_nil
+    (warning.not_nil! < refusal.not_nil!).must_equal(true, "the defaults warning must precede the dependency's load error")
+  end
 end

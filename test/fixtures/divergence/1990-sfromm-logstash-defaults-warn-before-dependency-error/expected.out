@@ -1,0 +1,58 @@
+[WARNING]: Found duplicate mapping key '512'.
+Origin: <WORK>/roles/sfromm.logstash/defaults/main.yml:390:7
+
+388       "500": isakmp
+389       "512": exec
+390       "512": biff
+          ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key '513'.
+Origin: <WORK>/roles/sfromm.logstash/defaults/main.yml:392:7
+
+390       "512": biff
+391       "513": login
+392       "513": who
+          ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key '514'.
+Origin: <WORK>/roles/sfromm.logstash/defaults/main.yml:394:7
+
+392       "513": who
+393       "514": shell
+394       "514": syslog
+          ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key '2010'.
+Origin: <WORK>/roles/sfromm.logstash/defaults/main.yml:484:7
+
+482       "2003": cfinger
+483       "2010": search
+484       "2010": pipe-server
+          ^ column 7
+
+Using last defined value only.
+
+[WARNING]: Found duplicate mapping key '2121'.
+Origin: <WORK>/roles/sfromm.logstash/defaults/main.yml:496:7
+
+494       "2119": gsigatekeeper
+495       "2121": iprop
+496       "2121": frox
+          ^ column 7
+
+Using last defined value only.
+
+[ERROR]: The 'ansible.builtin.include' action plugin has been removed. Use include_tasks or import_tasks instead. This feature was removed from ansible-core in a release after 2023-05-16.
+Origin: <WORK>/roles/sfromm.elasticsearch/tasks/main.yml:5:3
+
+3   include_vars: "{{ ansible_os_family }}.yml"
+4
+5 - include: setup-redhat.yml
+    ^ column 3
+

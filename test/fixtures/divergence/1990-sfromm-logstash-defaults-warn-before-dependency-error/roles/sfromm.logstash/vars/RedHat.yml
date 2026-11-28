@@ -1,0 +1,5 @@
+---
+logstash_prereqs:
+    - java-1.8.0-openjdk
+logstash_rpm_gpg_key: https://artifacts.elastic.co/GPG-KEY-elasticsearch
+logstash_defaults_path: /etc/sysconfig/logstash

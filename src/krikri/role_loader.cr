@@ -601,6 +601,19 @@ module Krikri
       # search chain (live-verified vs 2.19: a task inside a dependency
       # include_vars:'ing a missing file lists the declaring role's dirs
       # right after the dependency's own - issue #297).
+      #
+      # This role's vars/ then defaults/ load BEFORE its dependencies do:
+      # Role._load_role_data reads _role_vars, then _default_vars, then
+      # meta/main.yml's dependencies (which recurse into that same order),
+      # and finally its own tasks/handlers. A dependency's fatal
+      # task-parse error therefore cannot pre-empt the declaring role's
+      # vars-file warnings (issue #1990: sfromm.logstash's
+      # defaults/main.yml duplicate keys warn first, then its
+      # sfromm.elasticsearch dependency's removed `include:` aborts the
+      # run).
+      own_defaults = load_vars_file_main(File.join(role_dir, "defaults"))
+      own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
+
       dependency_default_origins = Hash(String, VarOrigin).new
       # The ensure pop matters for diamond-shaped graphs, where the SAME
       # in_flight set is shared by sibling chains: without it, a role
@@ -613,7 +626,6 @@ module Krikri
         in_flight.delete(role_dir)
       end
 
-      defaults = load_vars_file_main(File.join(role_dir, "defaults"))
       # Ansible keeps a role's defaults visible for the rest of the
       # PLAY once that role has run, not just for tasks physically inside
       # that role's own files - a role invoked via `include_role:` from
@@ -647,12 +659,11 @@ module Krikri
       # cross-role reference silently resolved to nothing. Lower
       # precedence than this role's own defaults, matching
       # Ansible's own dependency-then-self load order.
-      defaults = parent_defaults.merge(dependency_defaults).merge(defaults)
+      defaults = parent_defaults.merge(dependency_defaults).merge(own_defaults)
       # Origins mirror the value merge above exactly, so a lookup always
       # answers for the value that actually wins (see
       # Task#role_default_origins).
       defaults_origins = parent_default_origins.merge(dependency_default_origins).merge(load_vars_file_origins_main(File.join(role_dir, "defaults")))
-      own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
       role_vars, role_var_origins = overlay_invocation_vars(own_vars, own_var_origins, invocation_vars, invocation_var_origins)
 
       # Contribute to the play-wide layers every role can see - see
@@ -727,10 +738,11 @@ module Krikri
         play.task_timeout_expr = saved_task_timeout_expr
       end
 
-      # Ansible's Role._load_role_data parses tasks and handlers before it
-      # reads vars/ and defaults/, so a fatal task-parse error (e.g. the
-      # removed bare `include:`) pre-empts these warnings entirely. One
-      # key set spans both directories: defaults are merged into the
+      # Ansible emits the reserved-name warning from
+      # VariableManager.get_vars when the play runs, so a fatal load-time
+      # error (e.g. the removed bare `include:` in a task) pre-empts it
+      # entirely - hence the call sits after the tasks/handlers parse.
+      # One key set spans both directories: defaults are merged into the
       # play's variable context before the role's own vars/ files, so
       # when both define the same reserved name only the defaults
       # occurrence warns (issue #397: adyraj.kubernetes_instance's
