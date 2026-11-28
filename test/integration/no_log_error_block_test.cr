@@ -517,4 +517,44 @@ describe "failed no_log copy's [ERROR] block" do
     output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
     output.must_include("...ignoring")
   end
+
+  # cron's get_bin_path miss (issue #1992, yurihs.mariadb_backup's looped
+  # no_log "Add cron entries"): cron.py's CronTab resolves `crontab` with
+  # get_bin_path(required=True) before any read or write, and real prints the
+  # block naming it above the censored per-item line. The plugin shells out to
+  # the real crontab, so an empty shim as the module process's PATH puts the
+  # task on that miss deterministically - the dev box carries /usr/bin/crontab
+  # and would mask it. The list after `in paths:` is the MODULE process's PATH
+  # (the shim plus the sbin dirs get_bin_path appends), which is what real
+  # prints for the same task environment.
+  it "prints the block above the censored loop-item lines for cron's get_bin_path miss" do
+    shim = PluginSpecHelper.tmp_path("cron-no-log-block-shim")
+    FileUtils.mkdir_p(shim)
+
+    output = run_playbook(<<-YAML)
+          - name: Add cron entries
+            cron:
+              name: "mariadb_backup - {{ item.name }}"
+              minute: "0"
+              job: "/usr/local/bin/mariadb_backup {{ item.name }}.conf"
+            no_log: true
+            loop:
+              - name: default
+            environment:
+              PATH: #{shim}
+    YAML
+
+    searched = ([shim] + %w[/sbin /usr/sbin /usr/local/sbin].select { |dir| Dir.exists?(dir) }).join(':')
+    block = %([ERROR]: Task failed: Module failed: Failed to find required executable "crontab" in paths: #{searched})
+    output.must_include(block)
+    output.must_include("Origin: ")
+    block_at = output.index(block)
+    censored_at = output.index("(item=(censored due to no_log))")
+    if block_at && censored_at
+      (block_at < censored_at).must_equal(true, output)
+    else
+      flunk output
+    end
+    output.wont_include("mariadb_backup")
+  end
 end

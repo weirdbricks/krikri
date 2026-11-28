@@ -423,8 +423,14 @@ module Krikri
 
     # The directory list get_bin_path searches, in order, and the list it
     # quotes in the failure message (see missing_executable_message).
+    #
+    # The PATH is the MODULE process's, so a task's `environment:` PATH
+    # replaces it exactly as it does for real ansible's get_bin_path (which
+    # reads os.environ of the module process it runs): a cron task whose
+    # environment hides `crontab` reports that directory, not this engine's
+    # own PATH (live-verified vs 2.21.6, issue #1992).
     protected def missing_executable_search_paths : Array(String)
-      paths = (ENV["PATH"]? || "").split(':')
+      paths = (task_environment.try(&.["PATH"]?) || ENV["PATH"]? || "").split(':')
       {"/sbin", "/usr/sbin", "/usr/local/sbin"}.each do |dir|
         paths << dir if !paths.includes?(dir) && Dir.exists?(dir)
       end

@@ -1579,6 +1579,17 @@ module Krikri
       # per-item lines, once for identical loop items).
       return true if module_name.try { |name| name == "debconf" || name.ends_with?(".debconf") } &&
                      msg.starts_with?("Task failed: Module failed: Failed to find required executable \"debconf-get-selections\" in paths: ")
+      # cron's own get_bin_path miss (issue #1992, observed on
+      # yurihs.mariadb_backup's no_log "Add cron entries"): cron.py's
+      # CronTab resolves `crontab` with get_bin_path(required=True) before
+      # any read or write, and real prints the block above the censored
+      # per-item line. Same safe wording as the debconf entry above - the
+      # binary name is cron.py's own literal and the block names only the
+      # target's PATH entries. The brief is optional because this engine's
+      # plugin reports the bare get_bin_path text (a fail_json-shaped
+      # result) while a crash-mimicking module composes it into its msg.
+      return true if module_name.try { |name| name == "cron" || name.ends_with?(".cron") } &&
+                     msg.matches?(/\A(?:Task failed: Module failed: )?Failed to find required executable "crontab" in paths: /)
       # missing_required_lib's import gate (issue #557, observed on
       # linux-system-roles.selinux's own library/selinux_modules_facts.py
       # without python3-libsemanage): the wording is ansible's basic.py
