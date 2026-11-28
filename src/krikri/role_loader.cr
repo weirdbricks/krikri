@@ -1512,12 +1512,15 @@ module Krikri
 
     # include_vars (unlike defaults/ or vars/ loading) refuses a file whose
     # top level is anything but a mapping - e.g. a tasks-style list - with
-    # "<path> must be stored as a dictionary/hash". An empty file is fine.
+    # "'<path>' must be stored as a dictionary/hash". An empty file is fine.
+    # ansible builds that with `f"{filename!r}"`, Python's repr of the path,
+    # which always quotes it (issue 1985: the role's `include_vars:
+    # load-variables.yml` over a tasks-style list).
     def self.load_include_vars_file(path : String) : Hash(String, JSON::Any)
       if File.exists?(path)
         raw = cached_yaml(path).raw
         unless raw.nil? || raw.is_a?(Hash)
-          raise VarsFileNotDictError.new("#{path} must be stored as a dictionary/hash")
+          raise VarsFileNotDictError.new("#{ResultDisplay.python_repr_string(path)} must be stored as a dictionary/hash")
         end
       end
       load_vars_file(path)
