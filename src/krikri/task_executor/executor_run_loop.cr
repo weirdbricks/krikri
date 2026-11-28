@@ -1290,6 +1290,19 @@ module Krikri
       if loop_items
         begin
           execute_looped_task(task, host, vars_context, loop_items, exec_host)
+        rescue ex : LoopLookupError
+          # A lookup/filter/test PLUGIN failing inside a loop ITEM's own
+          # template is real's _invoke_lookup failure, not a "Task failed:"
+          # render error: the plugin's bare message, its typed [ERROR]
+          # block (Origin: <unknown> for a legacy with_<lookup>: source)
+          # and a fatal carrying that message alone (live-verified vs
+          # 2.21.6 on Anthony25.kubernetes-ampache's with_items: over
+          # lookup('template', 'configmap.yml.j2'), whose null
+          # `kubernetes_ampache_config` makes indent fail). Same display
+          # pipeline as the loop-source rescue above.
+          emit_loop_source_error_block(task, ex)
+          finish_single_task(task, host, loop_source_error_result(ex, task), vars_context: vars_context, exec_host: exec_host.name == "undefined" ? nil : exec_host)
+          return
         rescue ex : WhenEvaluationError
           # Strict loop-ITEM templating failure (deep_render_item) - same
           # degrade-to-one-clean-failed-task shape as the loop-SOURCE

@@ -669,7 +669,19 @@ module Krikri
       # expression yielding "" still renders "" exactly as Ansible does.
       return AnyValue.new(nil) if rendered.empty? && (content.includes?("{%") || content.includes?("{#"))
       AnyValue.new(rendered)
-    rescue KrikriJinja::TemplateError
+    rescue ex : KrikriJinja::TemplateError
+      # A filter plugin's OWN runtime TypeError is never an AnsibleError
+      # real can attach a source position to, so it escapes the template
+      # lookup as a bare filter-plugin failure instead of the lenient nil
+      # the other render failures degrade to. Anthony25.kubernetes-ampache's
+      # configmap.yml.j2 indents a null role default
+      # (`kubernetes_ampache_config:` with no value): real stops on the
+      # FIRST with_items entry with the filter-plugin wording and no "Task
+      # failed:" prefix, while swallowing it here let krikri render the
+      # entry as empty text and fail later on an unrelated entry.
+      if msg = Krikri.filter_plugin_type_error_message(ex.raw_message)
+        raise Krikri::PythonLookupRunner::LookupError.new(msg)
+      end
       AnyValue.new(nil)
     end
 

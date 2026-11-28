@@ -1,6 +1,7 @@
 require "../minitest_helper"
 require "http/server"
 require "../../src/krikri/variable_substitutor/jinja_renderer"
+require "../../src/krikri/variable_substitutor/expression_evaluator"
 # The custom Crinja filters/tests (`comment`, `ternary`, `ansible.builtin.*`
 # aliases, ...) are registered by jinja_filters.cr's own require-time
 # `Crinja.filter`/`Crinja.test` calls - without it this spec compiles against
@@ -599,6 +600,36 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
       renderer.render(%({{ lookup('file', '#{missing}') }}))
     end
     renderer.render(%({{ lookup('file', '#{missing}', errors='ignore') }})).must_equal("")
+  end
+
+  it "raises on a filter plugin's own TypeError inside a rendered template instead of giving back its source" do
+    # Anthony25.kubernetes-ampache (issue #1984): the role's
+    # configmap.yml.j2 indents `kubernetes_ampache_config`, a role default
+    # declared with no value, so real ansible stops the with_items: loop on
+    # that entry with "The filter plugin 'ansible.builtin.indent' failed:
+    # unsupported operand type(s) for +=: 'NoneType' and 'str'". The
+    # lenient give-back-the-text fallback here handed back the file's own
+    # `{{ ... }}` source instead, so the loop item became that literal
+    # template and a LATER entry's failure was the one reported.
+    dir = PluginSpecHelper.tmp_path("template_lookup_indent_null_spec")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "configmap.yml.j2")
+    File.write(path, "  ampache.cfg.php: |\n    {{ ampache_config|indent }}\n")
+
+    v = Hash(String, JSON::Any).new
+    v["ampache_config"] = JSON::Any.new(nil)
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    expected = "The filter plugin 'ansible.builtin.indent' failed: unsupported operand type(s) for +=: 'NoneType' and 'str'"
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError, expected) do
+      renderer.render(%({{ lookup('template', '#{path}') }}))
+    end
+    # The hand-rolled evaluator's own lookup path must not degrade the
+    # render to the literal "undefined" sentinel either.
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::FilterPluginError, expected) do
+      evaluator.evaluate("lookup('template', '#{path}')")
+    end
   end
 
   it "renders lookup('pipe', command) running a local shell command" do

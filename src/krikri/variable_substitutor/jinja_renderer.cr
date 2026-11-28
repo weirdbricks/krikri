@@ -326,6 +326,7 @@ module Krikri
           end
           raise FilterEngine::UnknownFilterError.new("No filter named '#{filter_name}'.")
         end
+        raise_filter_plugin_type_error(e)
         text
       rescue e : Krikri::FirstFoundLookupError | Krikri::PipeLookupError | Krikri::PythonLookupRunner::LookupError | Krikri::TemplateRenderUndefinedError
         # Same reasoning as the unknown-filter case above: first_found's own
@@ -351,6 +352,19 @@ module Krikri
         Rerender.re_raise_recursion(e)
         # Return original text on failure
         text
+      end
+
+      # A filter plugin's OWN runtime TypeError is a hard task failure in
+      # real, never the lenient give-back-the-text fallback of #render. It
+      # reaches here from a lookup('template', ...) whose render indents a
+      # null (Anthony25.kubernetes-ampache's configmap.yml.j2 over the
+      # role's own empty `kubernetes_ampache_config:`): giving back the
+      # file's source text made the loop item that literal `{{ }}` text and
+      # pushed the failure onto an unrelated entry instead of the
+      # filter-plugin one real stops on.
+      private def raise_filter_plugin_type_error(error : KrikriJinja::TemplateError) : Nil
+        return unless msg = Krikri.filter_plugin_type_error_message(error.raw_message)
+        raise Krikri::FilterPluginError.new(msg, msg)
       end
 
       # ansible-core hard-fails a template holding a closing/branch tag
