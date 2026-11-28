@@ -614,8 +614,8 @@ module Krikri
       # indent's non-string TypeError is likewise an uncaught filter-plugin
       # failure in real (a macro with no output hands it None), with the
       # same crash shape and the template FILE as Origin.
-      if ex.raw_message.includes?("unsupported operand type(s) for +=:")
-        return "The filter plugin 'ansible.builtin.indent' failed: #{ex.raw_message}"
+      if msg = Krikri.filter_plugin_type_error_message(ex.raw_message)
+        return msg
       end
       # A division by an int (bodsch.rspamd's macros.j2 divides a string
       # literal by 0, issue #435) is Python's TypeError too, same crash

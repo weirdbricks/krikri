@@ -461,6 +461,21 @@ module Krikri
     "Mandatory variable '#{undefined_name}' not defined."
   end
 
+  # The ansible-core wording for a FILTER plugin's own runtime TypeError,
+  # nil for every other engine message. `indent` is the one shape
+  # live-verified so far: upstream Jinja's do_indent runs `s += newline`
+  # before its splitlines pass, so a non-string input (a null role default
+  # included) raises Python's "unsupported operand type(s) for +=:
+  # 'NoneType' and 'str'" and ansible wraps it as a filter-plugin failure.
+  # The engine raises the bare TypeError text and a lookup that already
+  # wrapped it passes the full wording back up, so the wrapper is only
+  # added once.
+  def self.filter_plugin_type_error_message(raw : String) : String?
+    return raw if raw.starts_with?("The filter plugin 'ansible.builtin.indent' failed: ")
+    return nil unless raw.includes?("unsupported operand type(s) for +=:")
+    "The filter plugin 'ansible.builtin.indent' failed: #{raw}"
+  end
+
   def self.undefined_filter_chain_source(expr : String, vars : Hash(String, JSON::Any)) : String?
     return nil unless expr.includes?('|')
 

@@ -3200,10 +3200,9 @@ module Krikri
         # operand errors say "+"/"-" etc. without "type(s)"), so the match
         # is unambiguous.
         if msg = ex.message
-          if msg.includes?("unsupported operand type(s) for +=:")
-            cause = msg.sub(/\Aline \d+: /, "")
-            raise Krikri::FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.indent' failed: #{cause}", cause)
+          cause = msg.sub(/\Aline \d+: /, "")
+          if wrapped = Krikri.filter_plugin_type_error_message(cause)
+            raise Krikri::FilterPluginError.new(wrapped, cause)
           end
         end
         evaluate_with_filter_fallback(expr)

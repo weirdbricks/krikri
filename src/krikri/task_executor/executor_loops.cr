@@ -2027,6 +2027,11 @@ module Krikri
           return nil if skippable
         end
         raise when_error_for(ex)
+      rescue ex : KrikriJinja::TemplateError
+        # The engine re-wraps anything a registered lookup/filter function
+        # raises, so a plugin's own failure reaches here as a TemplateError
+        # carrying its wording - routed like the raw exceptions below.
+        raise loop_item_render_failure(task, ex)
       rescue ex : Exception
         # A lookup failure inside a loop item's own template (`lookup('file',
         # '~/.ssh/id_rsa.pub')` on a host without that file, ngine_io.
@@ -2041,8 +2046,39 @@ module Krikri
         # finalization happens before the when: verdict matters - the
         # dockpack.gitlab_runner delegate_to case), and a lookup error is
         # a host-state problem, not an undefined reference.
-        raise WhenEvaluationError.new(ex.message || "Failed to render loop item")
+        raise loop_item_render_failure(task, ex)
       end
+    end
+
+    private def loop_item_render_failure(task : Task, ex : Exception) : WhenEvaluationError
+      loop_item_plugin_failure(task, ex) || WhenEvaluationError.new(ex.message || "Failed to render loop item")
+    end
+
+    # A lookup/filter/test PLUGIN failing while a loop item's own template
+    # renders (nil when the exception is not a plugin failure). ansible
+    # reports these through the machinery that invoked the plugin rather
+    # than as a template error: a legacy `with_<lookup>:` keyword templates
+    # its terms inside _invoke_lookup, which carries no source position, so
+    # real prints the plugin's bare message, `Origin: <unknown>` and the
+    # invoke_lookup() frame (live-verified vs 2.21.6 on Anthony25.
+    # kubernetes-ampache's with_items: over lookup('template',
+    # 'configmap.yml.j2'), whose null `kubernetes_ampache_config` role
+    # default makes ansible.builtin.indent fail). A `loop:` list renders as
+    # the task's own template, so its Origin stays the keyword's value token
+    # (live-verified vs 2.21.6).
+    private def loop_item_plugin_failure(task : Task, ex : Exception) : LoopLookupError?
+      msg = ex.is_a?(KrikriJinja::TemplateError) ? ex.raw_message : (ex.message || "")
+      return nil unless msg.starts_with?("The lookup plugin '") ||
+                        msg.starts_with?("The filter plugin '") ||
+                        msg.starts_with?("The test plugin '")
+      LoopLookupError.new(msg, origin_known: !loop_source_is_lookup_keyword?(task))
+    end
+
+    # Whether the task's loop list comes from a legacy `with_<lookup>:`
+    # keyword (with_items included - it IS the items lookup) rather than
+    # `loop:`/its with_list alias. See loop_item_plugin_failure.
+    private def loop_source_is_lookup_keyword?(task : Task) : Bool
+      {task.loop_template_kind, task.loop_literal_kind}.any? { |kind| kind.try(&.starts_with?("with_")) }
     end
 
     # task_executor.py (_execute, 2.19.11): a looped task whose loop_var
