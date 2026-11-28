@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  connection: local
+  # Real refuses the whole playbook at LOAD time: the role's inventories.yaml
+  # names the legacy bare `os_server_facts`, which ansible-core 2.21's builtin
+  # runtime redirects onto openstack.cloud.os_server_info - a module the
+  # captured openstack.cloud 2.4.1 release does not ship (every other legacy
+  # `os_*` spelling in the role resolves onto a real 2.x module file, so the
+  # refusal lands on this file rather than keys.yaml).
+  roles:
+    - derjd.openstack_wrapper
