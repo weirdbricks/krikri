@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [freedomofpress.riemann : include_tasks] **********************************
+included: <WORK>/roles/freedomofpress.riemann/tasks/packages.yml for localhost
+
+TASK [freedomofpress.riemann : Create the download directory.] *****************
+changed: [localhost]
+
+TASK [freedomofpress.riemann : Stage the Riemann deb package.] *****************
+changed: [localhost]
+
+TASK [freedomofpress.riemann : Stage the Riemann checksum file.] ***************
+changed: [localhost]
+
+TASK [freedomofpress.riemann : Read checksum for Riemann deb package.] *********
+ok: [localhost]
+
+TASK [freedomofpress.riemann : Validate checksum for deb package.] *************
+[ERROR]: Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'md5'
+
+Task failed: Action failed.
+Origin: <WORK>/roles/freedomofpress.riemann/tasks/packages.yml:24:3
+
+22   register: riemann_download_checksum_result
+23
+24 - name: Validate checksum for deb package.
+     ^ column 3
+
+<<< caused by >>>
+
+A 'failed_when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'md5'
+Origin: <WORK>/roles/freedomofpress.riemann/tasks/packages.yml:28:16
+
+26   register: riemann_checksum_result
+27   changed_when: false
+28   failed_when: riemann_checksum_result.stdout !=
+                  ^ column 16
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": ["cat", "<WORK>/scratch/riemann_0.3.0_all.deb.md5"], "delta": "<TIME>", "end": "<TIME>", "failed_when_result": "Error while evaluating conditional: object of type 'dict' has no attribute 'md5'", "msg": "Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'md5'", "rc": 0, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "f4de4bbe70b8ce4c9ec3a6174cda1f2b  riemann_0.3.0_all.deb", "stdout_lines": ["f4de4bbe70b8ce4c9ec3a6174cda1f2b  riemann_0.3.0_all.deb"]}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Jinja constant strings should not contain embedded templates. This feature will be disabled by default in ansible-core 2.23.
+Origin: <WORK>/roles/freedomofpress.riemann/tasks/packages.yml:28:16
+
+26   register: riemann_checksum_result
+27   changed_when: false
+28   failed_when: riemann_checksum_result.stdout !=
+                  ^ column 16
+
+Use inline expressions, for example: `when: "{{ a_var }}" == 42` becomes `when: a_var == 42`
+
