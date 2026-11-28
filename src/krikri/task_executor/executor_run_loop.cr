@@ -3285,7 +3285,7 @@ module Krikri
             "changed" => false,
             "failed"  => true,
             "msg"     => action_result.error_message || "Action plugin failed",
-          }
+          } of String => Bool | String | Int32
           # An ACTION-level failure (a bare AnsibleActionFail raised by
           # the plugin itself) renders without the "Module failed." chain
           # segment - see ActionResult#action_level. A crash_failure's msg
@@ -3297,6 +3297,9 @@ module Krikri
           end
           if err_origin = action_result.error_origin?
             failed["_ansible_error_origin"] = err_origin
+            if origin_line = action_result.error_origin_line?
+              failed["_ansible_error_origin_line"] = origin_line
+            end
           end
           if undef_origin = undef_chain_result_origin(task, action_result, host)
             failed["_ansible_undef_chain_origin"] = undef_origin
@@ -4130,7 +4133,7 @@ module Krikri
             "changed" => false,
             "failed"  => true,
             "msg"     => action_result.error_message || "Action plugin failed",
-          }
+          } of String => Bool | String | Int32
           # An ACTION-level failure (a bare AnsibleActionFail raised by
           # the plugin itself) renders without the "Module failed." chain
           # segment - see ActionResult#action_level. A crash_failure's msg
@@ -4142,6 +4145,9 @@ module Krikri
           end
           if err_origin = action_result.error_origin?
             failed["_ansible_error_origin"] = err_origin
+            if origin_line = action_result.error_origin_line?
+              failed["_ansible_error_origin_line"] = origin_line
+            end
           end
           if undef_origin = undef_chain_result_origin(task, action_result, host)
             failed["_ansible_undef_chain_origin"] = undef_origin

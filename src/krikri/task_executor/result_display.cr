@@ -2108,11 +2108,18 @@ module Krikri
         # resolved the failing VALUE's own DEFINITION - `server_ip: "{{
         # bind_addr }}"` - and carries its rendered Origin block): real
         # 2.19.11 replaces the template-file fallback with it, live-
-        # captured. Plain crash failures keep the file-path-only Origin.
+        # captured. Plain crash failures keep the file-path-only Origin,
+        # except a compile error tagged with its template line, which real
+        # renders like any line-only origin: excerpt plus caret run
+        # (issue #1988).
         if (undef_origin = result["_ansible_undef_chain_origin"]?.try(&.as_s?)) && !undef_origin.empty?
           cause.source_context = undef_origin
         elsif (crash_path = result["_ansible_error_origin"]?.try(&.as_s?)) && !crash_path.empty?
-          cause.source_context = "Origin: #{crash_path}"
+          cause.source_context = if (crash_line = result["_ansible_error_origin_line"]?.try(&.as_i?)) && crash_line > 0
+                                   ErrorBlock.line_origin_context(crash_path, crash_line)
+                                 else
+                                   "Origin: #{crash_path}"
+                                 end
         elsif arg_origin = include_vars_arg_cause_origin(source_task, msg)
           # include_vars' argument validation raises with the offending
           # value as the exception's obj (include_vars.py), so real's

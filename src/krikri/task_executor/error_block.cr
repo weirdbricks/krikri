@@ -358,6 +358,28 @@ module Krikri
       msg_lines.join('\n')
     end
 
+    # Matches the colon-NO-column arm of
+    # `_error_utils.SourceContext.from_origin`: an origin carrying a line
+    # but no column - what a template compile error leaves behind, since
+    # real replaces the file origin's line_num with the Jinja syntax error's
+    # line and clears col_num - gets the usual excerpt and then a caret RUN
+    # spanning the target line instead of a positioned `^ column N` marker
+    # (live-verified vs 2.21.6, issue #1988). No trailing newline.
+    def self.line_origin_context(path : String, line_num : Int) : String
+      return origin_context(path, line_num, nil) if line_num < 1
+
+      msg_lines = ["Origin: #{path}:#{line_num}"]
+      annotated = annotated_source_lines(path, line_num, nil)
+      unless annotated
+        return (msg_lines + ["", "(source not shown: #{@@source_error})"]).join('\n')
+      end
+
+      label_width = line_num.to_s.size
+      underline_length = Math.max(annotated.last.size - label_width - 1, 0)
+      annotated << "#{" " * label_width} #{"^" * underline_length}"
+      (msg_lines + [""] + annotated).join('\n')
+    end
+
     @@source_error = "file truncated"
 
     # Returns the annotated source lines, or nil when the context can't

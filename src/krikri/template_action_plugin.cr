@@ -52,6 +52,15 @@ module Krikri
     # failures take. Holds the full cause wording.
     @render_error_unknown_filter : String? = nil
 
+    # The template line of that unknown filter. Real tags the crash with the
+    # template file as Origin and, because the tag carries no line of its
+    # own, replaces it with the Jinja syntax error's line_num and clears
+    # col_num (see _jinja_bits.create_template_error) - so the [ERROR] block
+    # prints `Origin: <file>:<line>` plus the excerpt and a full-line caret
+    # run, NOT the bodyless `Origin: <file>` every other template crash
+    # carries (live-verified vs 2.21.6, issue #1988).
+    @render_error_unknown_filter_line : Int32? = nil
+
     # Set alongside @render_error when the render died in the VAR pre-render
     # (prepare_template_vars_json) with an unknown filter inside a variable's
     # own value: real 2.19.11 compiles the value when the template reads it,
@@ -268,10 +277,10 @@ module Krikri
           # Same uncaught-compile-error shape for an unknown FILTER name
           # inside the template file itself: "Task failed: Syntax error
           # in template: No filter named 'x'.", the cause's Origin the
-          # template file (live-verified vs 2.19.11, issue #335). No
-          # undef chain: the failing name is in the TEMPLATE text, not a
-          # variable value.
-          return ActionResult.crash_failure(wording, src)
+          # template file at the failing tag's line (live-verified vs
+          # 2.21.6, issues #335 and #1988). No undef chain: the failing
+          # name is in the TEMPLATE text, not a variable value.
+          return ActionResult.crash_failure(wording, src, origin_line: @render_error_unknown_filter_line)
         end
         if wording = @render_error_lookup
           # A lookup that cannot be resolved while the template reads a
@@ -693,6 +702,7 @@ module Krikri
                                           template : KrikriJinja::Nodes::TemplateNode) : Nil
       Krikri::PythonFilterRunner.collect_compile_time_filter_calls(template).each do |(name, line)|
         next if resolvable_filter?(engine, name)
+        @render_error_unknown_filter_line = line
         raise KrikriJinja::TemplateError.new("unknown filter #{name.inspect}", line)
       end
     end
