@@ -1,0 +1,9 @@
+---
+- hosts: localhost
+  connection: local
+  # Real warns on the role's duplicate defaults/main.yml keys while it loads
+  # the role, then its meta dependency sfromm.elasticsearch aborts the whole
+  # run at LOAD time: that dependency's tasks/main.yml:5 still names the
+  # removed bare `include:`.
+  roles:
+    - sfromm.logstash
