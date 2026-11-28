@@ -43,6 +43,38 @@ module Krikri
     # collection the capture kept no file tree for, a templated name).
     alias Resolution = {resolves: Bool?}
 
+    # Names the PINNED capture environment provably ships no module file for
+    # (see #chain_resolves? for why a collection's file tree cannot always
+    # answer that).
+    #
+    # The capture keeps a collection's plugin file tree only when that
+    # collection provides a module krikri runs, so a collection whose 90-odd
+    # modules are all unimplemented leaves #chain_resolves? answering
+    # "undecidable" for every leaf. For these ten the answer was probed
+    # directly against the captured release instead: ansible-core 2.21.6's
+    # builtin runtime redirects the legacy bare `os_*` spellings into
+    # openstack.cloud under their 2.x names, and the captured openstack.cloud
+    # 2.4.1 (94 module files, a meta/runtime.yml carrying no plugin_routing
+    # alias at all) ships 53 of those 63 targets and none of these ten. Real's
+    # loader follows the redirect, finds no module and refuses the whole
+    # playbook at load (rc=4, one `[ERROR]: couldn't resolve module/action`
+    # block) - the definitive miss the bare-redirect carve-out already reports
+    # for a captured tree (amazon.aws, issue #1763). Reported by
+    # derjd.openstack_wrapper's `os_server_facts:` task, round 29931656,
+    # issue #1986.
+    CAPTURED_RELEASE_ABSENT_MODULES = Set{
+      "openstack.cloud.os_flavor_info",
+      "openstack.cloud.os_image_info",
+      "openstack.cloud.os_keystone_domain_info",
+      "openstack.cloud.os_networks_info",
+      "openstack.cloud.os_port_info",
+      "openstack.cloud.os_project_info",
+      "openstack.cloud.os_server_info",
+      "openstack.cloud.os_subnets_info",
+      "openstack.cloud.os_user_info",
+      "openstack.cloud.project_access",
+    }
+
     # Collection roots: directories that CONTAIN an `ansible_collections/`
     # tree, in real's own search order. Kept ONLY for python plugin
     # execution: an executed module's `from ansible_collections.ns.coll...`
@@ -567,7 +599,9 @@ module Krikri
 
       # The capture kept only routing/version data for this collection (it
       # provides none of the modules krikri runs): its own FQCN redirect can
-      # still resolve the name, everything else stays undecidable.
+      # still resolve the name, everything else stays undecidable - except a
+      # leaf the captured release was probed for and provably does not ship.
+      return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
       if cached = CollectionRuntimeData.collection("#{ns}.#{coll}")
         if target = cached.redirects[kind]?.try(&.[leaf]?)
           result = chain_resolves?(kind, target, seen)

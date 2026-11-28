@@ -51,6 +51,23 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("gcp_compute_disk")[:resolves].must_be_nil
   end
 
+  # openstack.cloud is the same shape as google.cloud (routing/version data
+  # only, so its leaves stay undecidable), except for the ten legacy redirect
+  # targets the captured 2.4.1 release was probed for and provably does not
+  # ship: real follows the redirect into nothing and refuses the playbook at
+  # load (derjd.openstack_wrapper's `os_server_facts:`, issue #1986).
+  it "refuses the legacy redirect targets the captured openstack release drops" do
+    Krikri::CollectionIndex.builtin_module_redirect("os_server_facts").must_equal("openstack.cloud.os_server_info")
+    Krikri::CollectionIndex.reference_resolves?("os_server_facts")[:resolves].must_equal(false)
+    Krikri::CollectionIndex.reference_resolves?("os_flavor_facts")[:resolves].must_equal(false)
+  end
+
+  it "keeps the legacy openstack spellings the captured release does ship undecided" do
+    Krikri::CollectionIndex.builtin_module_redirect("os_keypair").must_equal("openstack.cloud.keypair")
+    Krikri::CollectionIndex.reference_resolves?("os_keypair")[:resolves].must_be_nil
+    Krikri::CollectionIndex.reference_resolves?("openstack.cloud.os_server_info")[:resolves].must_be_nil
+  end
+
   it "reads only the playbook-adjacent collection tree for the redirect-target escape" do
     dir = PluginSpecHelper.tmp_path("index-adjacent-collections")
     FileUtils.mkdir_p(File.join(dir, "collections", "ansible_collections", "amazon", "aws"))
