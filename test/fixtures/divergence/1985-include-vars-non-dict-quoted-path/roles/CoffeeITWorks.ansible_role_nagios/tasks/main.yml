@@ -1,0 +1,4 @@
+---
+# tasks file for nagios
+
+- include_vars: load-variables.yml
