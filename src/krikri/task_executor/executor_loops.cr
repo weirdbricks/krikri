@@ -953,7 +953,21 @@ module Krikri
             # no items from this source - all four are "the engine
             # has no value to give this loop" sentinels
           else
-            result << JSON::Any.new(substituted)
+            # A template-led source (`{% set list = [] %}...{{ list }}`,
+            # ypid.dm's "Ensure alternative display managers are absent")
+            # reaches no earlier branch: it neither matches a bare
+            # `{{ name }}` nor starts with `{{`, so only here is it
+            # rendered. Real's templar resolves such a source to the
+            # native LIST it renders (`['gdm3']` -> one `gdm3` item, and
+            # `item` in the task is that string), so iterate the parsed
+            # elements like the resolved-value path above; pushing the
+            # rendered text whole bound the Python-style repr text as a
+            # single item (`(item=['gdm3'])`).
+            if templated_term?(raw) && (list = parse_list_result(substituted, vars_context))
+              list.each { |item| result << item }
+            else
+              result << JSON::Any.new(substituted)
+            end
           end
         end
       end

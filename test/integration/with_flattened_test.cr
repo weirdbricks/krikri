@@ -207,4 +207,40 @@ describe "with_community.general.flattened:" do
     status.success?.must_equal(true)
     output.must_include("All assertions passed")
   end
+
+  it "iterates the elements of a {%-led source rendering to a list" do
+    # Real bug found benchmarking ypid.dm (issue #1991): "Ensure alternative
+    # display managers are absent" writes its with_flattened: source as
+    # `{% set list = [] %}...{{ list }}`. #resolve_template_value only
+    # understands a bare `{{ name }}` reference and the complex-template
+    # fallback only triggers on a source STARTING with `{{`, so this shape
+    # fell to the literal-source branch, which pushed the rendered text
+    # whole - real renders it to the native list and iterates `gdm3`
+    # (observed: `ok: [host] => (item=gdm3)`), krikri bound the repr text
+    # `['gdm3']` as one item.
+    status, output = run_playbook(<<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        vars:
+          dm__name: 'lightdm'
+          dm__package_map:
+            lightdm: 'lightdm'
+            gdm: 'gdm3'
+        tasks:
+          - name: flattened loop over a {%-led source
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_flattened: '{% set list = [] %}{% for name in dm__package_map | reject("equalto", dm__name) | list %}{% set _ = list.append(dm__package_map[name]) %}{% endfor %}{{ list }}'
+            register: result
+          - name: assert
+            ansible.builtin.assert:
+              that:
+                - result.results | length == 1
+                - result.results[0].msg == "gdm3"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("All assertions passed")
+  end
 end
