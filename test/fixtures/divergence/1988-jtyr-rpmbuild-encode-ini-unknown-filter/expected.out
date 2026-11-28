@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create the RPM macros file] **********************************************
+[ERROR]: Task failed: Syntax error in template: No filter named 'encode_ini'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8       "%dist": .el{{ ansible_distribution_major_version }}
+ 9   tasks:
+10     - name: Create the RPM macros file
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: No filter named 'encode_ini'.
+Origin: <WORK>/templates/rpmmacros.j2:3
+
+1 {{ ansible_managed | comment }}
+2
+3 {{ rpmbuild_macros | encode_ini(delimiter=" ") }}
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: No filter named 'encode_ini'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

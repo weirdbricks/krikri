@@ -144,6 +144,14 @@ module Krikri
     # Origin, the shape every other crash_failure has today.
     property? error_origin : String?
 
+    # The line within #error_origin the crash was tagged with, when real
+    # kept one: a template compile error replaces its file origin's line_num
+    # with the failing tag's line and clears col_num, so the [ERROR] block
+    # prints the excerpt plus a full-line caret run instead of the bodyless
+    # file origin every other template crash carries (live-verified vs
+    # 2.21.6, issue #1988).
+    property? error_origin_line : Int32?
+
     # template:'s undefined-variable render failure (see TemplateAction
     # Plugin): the crash shape PLUS a request for the executor's chained
     # var-origin lookup. When the missing name is reached through a
@@ -160,6 +168,7 @@ module Krikri
                    @error_message : String? = nil, @changed : Bool = false,
                    @final_result : JSON::Any? = nil, @action_level : Bool = false,
                    @error_detail : String? = nil, @error_origin : String? = nil,
+                   @error_origin_line : Int32? = nil,
                    @undef_chain : Bool = false)
     end
 
@@ -191,13 +200,15 @@ module Krikri
     # fatal dump's msg keeps the "Task failed: " prefix while the [ERROR]
     # block shows the bare message (see #error_detail). *undef_chain* (see
     # #undef_chain) additionally asks the executor for the failing VALUE's
-    # own chained Origin - its var-definition layers.
+    # own chained Origin - its var-definition layers. *origin_line* (see
+    # #error_origin_line) additionally asks the display layer for the
+    # excerpt-and-caret-run Origin block instead of the bodyless file form.
     def self.crash_failure(error_message : String, origin : String? = nil,
-                           undef_chain : Bool = false) : ActionResult
+                           undef_chain : Bool = false, origin_line : Int32? = nil) : ActionResult
       new(success: false,
         error_message: "Task failed: #{error_message}",
         action_level: true, error_detail: error_message, error_origin: origin,
-        undef_chain: undef_chain)
+        error_origin_line: origin_line, undef_chain: undef_chain)
     end
 
     # Create pass-through result (no modifications)
