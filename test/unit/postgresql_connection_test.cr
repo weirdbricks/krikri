@@ -438,19 +438,16 @@ describe Krikri::PluginHelpers::PostgresqlConnection do
         .try(&.digits).must_equal("3000000000")
     end
 
-    it "still accepts every port inside Int32's range, boundaries included" do
+    it "still accepts every port inside 1..65535, boundaries included" do
       Krikri::PluginHelpers::PostgresqlConnection.build_uri(
-        host: "db.example.com", port: "70000", dbname: "mydb"
-      ).must_equal("postgres://db.example.com:70000/mydb")
+        host: "db.example.com", port: "1", dbname: "mydb"
+      ).must_equal("postgres://db.example.com:1/mydb")
       Krikri::PluginHelpers::PostgresqlConnection.build_uri(
-        host: "db.example.com", port: "2147483647", dbname: "mydb"
-      ).must_equal("postgres://db.example.com:2147483647/mydb")
-      Krikri::PluginHelpers::PostgresqlConnection.build_uri(
-        host: "db.example.com", port: "-2147483648", dbname: "mydb"
-      ).must_equal("postgres://db.example.com:-2147483648/mydb")
+        host: "db.example.com", port: "65535", dbname: "mydb"
+      ).must_equal("postgres://db.example.com:65535/mydb")
     end
 
-    it "refuses the first value past each boundary" do
+    it "refuses the first value past each Int32 boundary" do
       self.class.refused_for("127.0.0.1", "2147483648").cause
         .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortCause)
         .try(&.digits).must_equal("2147483648")
@@ -459,13 +456,44 @@ describe Krikri::PluginHelpers::PostgresqlConnection do
         .try(&.digits).must_equal("-2147483649")
     end
 
-    it "lets an in-range negative port through to the connect path" do
-      # libpq's strtol accepts an in-range negative (the wording for its
-      # own connect-stage refusal is a different one, issue #1982's
-      # family), so the option-parse wording must not fire here.
-      Krikri::PluginHelpers::PostgresqlConnection.build_uri(
-        host: "db.example.com", port: "-1", dbname: "mydb"
-      ).must_equal("postgres://db.example.com:-1/mydb")
+    it "refuses 0, -1 and 65536 with libpq's range wording" do
+      # PQconnectPoll's range check (1..65535) runs after the parse,
+      # for every host type (issue #1982) - zero and negatives included.
+      cause = self.class.refused_for("127.0.0.1", "0").cause
+        .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortRangeCause)
+      cause.try(&.digits).must_equal("0")
+      cause.try(&.message).must_equal("invalid port number: \"0\"")
+      self.class.refused_for("127.0.0.1", "-1").cause
+        .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortRangeCause)
+        .try(&.digits).must_equal("-1")
+      self.class.refused_for("127.0.0.1", "65536").cause
+        .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortRangeCause)
+        .try(&.digits).must_equal("65536")
+      self.class.refused_for("127.0.0.1", "2147483647").cause
+        .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortRangeCause)
+        .try(&.digits).must_equal("2147483647")
+    end
+
+    it "refuses an out-of-range port on the Unix-socket path too" do
+      # The range check sits before the host-type switch in
+      # PQconnectPoll, so the default socket path refuses it as well
+      # instead of wording a socket-path miss (issue #1982).
+      self.class.refused_for(nil, "65536").cause
+        .as?(Krikri::PluginHelpers::PostgresqlConnection::InvalidPortRangeCause)
+        .try(&.digits).must_equal("65536")
+    end
+
+    it "words the range refusal through libpq_connect_error exactly like real's fail_json" do
+      ex = self.class.refused_for("127.0.0.1", "70000")
+      Krikri::PluginHelpers::PostgresqlConnection.libpq_connect_error(
+        ex, {host: "127.0.0.1", port: "70000", unix_socket: nil}
+      ).must_equal("invalid port number: \"70000\"\n")
+      # The check precedes the TCP/unix split, so the socket target's
+      # wording is just as prefix-free.
+      ex = self.class.refused_for(nil, "65536")
+      Krikri::PluginHelpers::PostgresqlConnection.libpq_connect_error(
+        ex, {host: nil, port: "65536", unix_socket: "/nonexistent/sockdir"}
+      ).must_equal("invalid port number: \"65536\"\n")
     end
 
     it "words the refusal through libpq_connect_error exactly like real's fail_json" do

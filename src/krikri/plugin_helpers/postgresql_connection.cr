@@ -146,6 +146,24 @@ module Krikri
         getter digits : String
       end
 
+      # Its sibling for a value libpq's option parse ACCEPTS (it fits a C
+      # int) but whose range check then refuses: PQconnectPoll words
+      #   invalid port number: "<port>"
+      # for anything outside 1..65535 - zero and negatives included -
+      # for every host type, the Unix-socket branch included (issue
+      # #1982; live-verified against ansible-core 2.21.6 +
+      # community.postgresql 4.2.0 for 0, -1 and 65536 on both paths).
+      # Same nesting as InvalidPortCause: krikri used to dial port 0's
+      # residue, crash on a negative's URI, or word a socket-path miss
+      # instead.
+      class InvalidPortRangeCause < ::Exception
+        def initialize(@digits : String)
+          super(%(invalid port number: "#{@digits}"))
+        end
+
+        getter digits : String
+      end
+
       # Resolves the effective connect timeout for a module run, the two
       # ways community.postgresql lets one be set (it has no top-level
       # `connect_timeout` option): `connect_params: {connect_timeout: N}`
@@ -329,7 +347,7 @@ module Krikri
         ssl_key : String? = nil,
       ) : String
         port = integer_port_text(port)
-        assert_int32_port(port)
+        assert_libpq_port(port)
         path = "/#{dbname || "postgres"}"
 
         # Real libpq (and psycopg2, which every postgresql_db/
@@ -440,6 +458,11 @@ module Krikri
           # range (issue #1981). Its PQerrorMessage buffer always ends
           # in a newline, and no target prefix or hint line precedes
           # it - the failure never reached a connection method.
+          "#{cause.message}\n"
+        when InvalidPortRangeCause
+          # Its sibling for an in-Int32 value outside 1..65535, worded
+          # by PQconnectPoll's range check for every host type (issue
+          # #1982) - same bare shape, no target prefix or hint line.
           "#{cause.message}\n"
         when ConnectTimeoutCause
           # libpq's connect_timeout wording (fe-connect.c), for the
@@ -717,21 +740,23 @@ module Krikri
 
       # libpq parses the port connection option with strtol before it
       # ever picks a connection method, so an integral value outside
-      # Int32's range fails the option parse itself - whether the target
-      # is TCP, an explicit Unix socket, or the no-host default socket
-      # path (issue #1981; live-verified against ansible-core 2.21.6 +
-      # community.postgresql 4.2.0 for 999999999999999999999999 and
-      # 3000000000, negative included). The parse is width-free and
-      # marker-aware, exactly like the mysql side's integer_value: a
-      # BIGINT_SENTINEL_PREFIX-marked string is the decimal integer it
-      # stands for. The wording always quotes the marker-stripped digits:
-      # an unmarked direct-plugin invocation can still hand over a marked
-      # string, and real (a width-free Python int) would print its bare
-      # decimal digits, never the private-use marker. Non-integral text
-      # never reaches a connect past the argspec's own int conversion in
-      # either engine, so it is left untouched here (the pre-existing URI
-      # behavior applies).
-      private def self.assert_int32_port(port : String?) : Nil
+      # Int32's range fails the option parse itself, and one inside it
+      # but outside 1..65535 fails PQconnectPoll's own range check -
+      # both whether the target is TCP, an explicit Unix socket, or the
+      # no-host default socket path (issues #1981 and #1982;
+      # live-verified against ansible-core 2.21.6 + community.postgresql
+      # 4.2.0 for 999999999999999999999999, 3000000000, 0, -1 and
+      # 65536). The parse is width-free and marker-aware, exactly like
+      # the mysql side's integer_value: a BIGINT_SENTINEL_PREFIX-marked
+      # string is the decimal integer it stands for. The wording always
+      # quotes the marker-stripped digits: an unmarked direct-plugin
+      # invocation can still hand over a marked string, and real (a
+      # width-free Python int) would print its bare decimal digits,
+      # never the private-use marker. Non-integral text never reaches a
+      # connect past the argspec's own int conversion in either engine,
+      # so it is left untouched here (the pre-existing URI behavior
+      # applies).
+      private def self.assert_libpq_port(port : String?) : Nil
         return unless port
         digits = Krikri.bigint_digits(port)
         # The rescue covers only the parse - a raise here must never be
@@ -747,8 +772,13 @@ module Krikri
           nil
         end
         return unless value
-        return if value >= Int32::MIN && value <= Int32::MAX
-        raise DB::ConnectionRefused.new(cause: InvalidPortCause.new(digits || port))
+        if value < Int32::MIN || value > Int32::MAX
+          raise DB::ConnectionRefused.new(cause: InvalidPortCause.new(digits || port))
+        end
+        # PQconnectPoll's range check runs after the parse, for every
+        # host type: 1..65535, zero and negatives included.
+        return if value >= 1 && value <= 65535
+        raise DB::ConnectionRefused.new(cause: InvalidPortRangeCause.new(digits || port))
       end
 
       # AnsibleModule's type='int' conversion runs through
