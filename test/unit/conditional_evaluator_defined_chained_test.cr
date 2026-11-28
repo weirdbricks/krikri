@@ -156,5 +156,25 @@ describe "Krikri::ConditionalEvaluator (conditional_evaluator_defined_chained_te
       Krikri::ConditionalEvaluator.evaluate(
         "hostvars[groups['k8s_master'][0]]['loadbalancer'] is not defined", cluster_vars).must_equal(true)
     end
+
+    # Issue #1989, pierky.arouteserver: a definedness test whose subscripted
+    # KEY is itself an unset name. Ansible consumes the key strictly, so the
+    # tolerant answer an `is not defined` test gives a propagated miss does
+    # not apply - the task dies with the key's own root wording
+    # ("'item' is undefined"), live-verified vs 2.21.6.
+    it "raises the unset key's root name for is not defined" do
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /^'item' is undefined$/) do
+        Krikri::ConditionalEvaluator.evaluate(
+          "hostvars[item[0]][item[1]] is not defined", cluster_vars, raise_undefined: true)
+      end
+    end
+
+    it "raises the unset key's root name for a bare unset key" do
+      vars = cluster_vars
+      assert_raises_message(Krikri::ConditionalEvaluator::UndefinedVariableError, /^'undef_key' is undefined$/) do
+        Krikri::ConditionalEvaluator.evaluate(
+          "hostvars[undef_key] is not defined", vars, raise_undefined: true)
+      end
+    end
   end
 end

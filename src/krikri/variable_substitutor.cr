@@ -1179,6 +1179,17 @@ module Krikri
         if missing_key = dict_attribute_miss_name(piece, vars)
           return dict_attribute_miss_message(missing_key, @@miss_type)
         end
+        # A key that is itself an UNSET name (`hostvars[item[0]]`,
+        # `hostvars[undef_key]`) trips the same way, naming the missing
+        # ROOT rather than a dict attribute: 2.21's engine consumes a
+        # subscript's key strictly, and its undefined marker raises the
+        # plain root wording when read as a key, even inside an
+        # `is not defined` test whose tolerant attribute access would
+        # answer for a bare `item.attr` (live-verified vs 2.21.6:
+        # `when: hostvars[item[0]][item[1]] is not defined` fails with
+        # "'item' is undefined", pierky.arouteserver, issue #1989).
+        root = piece.split(/[\.\[]/, 2)[0]
+        return "'#{root}' is undefined" unless vars.has_key?(root)
       end
     end
     nil

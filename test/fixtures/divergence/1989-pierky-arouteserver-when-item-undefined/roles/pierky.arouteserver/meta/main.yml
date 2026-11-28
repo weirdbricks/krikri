@@ -1,0 +1,30 @@
+galaxy_info:
+  author: Pier Carlo Chiodi
+  description: An Ansible role for installing ARouteServer.
+  license: GPLv3
+
+  min_ansible_version: "2.4"
+
+  platforms:
+    - name: Debian
+      versions:
+        - jessie
+        - stretch
+    - name: Ubuntu
+      versions:
+        - trusty
+        - xenial
+    - name: EL
+      versions:
+        - "7"
+
+  galaxy_tags:
+    - routeserver
+    - routeserver
+    - ixp
+    - internetexchange
+    - bird
+    - openbgpd
+    - bgp
+
+dependencies: []
