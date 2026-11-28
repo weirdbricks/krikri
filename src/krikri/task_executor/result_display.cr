@@ -2641,6 +2641,14 @@ module Krikri
     # `_raw_params` (live-verified against 2.21.6: `action: shell echo {{ x }}`
     # reports the `shell` token).
     private def self.free_form_param_origin(path : String, lines : Array(String), source_line : Int32, key : String) : String?
+      return nil unless token = free_form_key_token(lines, source_line, key)
+      ErrorBlock.origin_context(path, token[0] + 1, token[1] + 1)
+    end
+
+    # The line and 0-based column of the `<key>=` param a free-form module
+    # directive of THIS task's block spells, which is where real anchors a
+    # read inside that value. nil when no such directive carries it.
+    private def self.free_form_key_token(lines : Array(String), source_line : Int32, key : String) : Tuple(Int32, Int32)?
       needle = "#{key}="
       task_indent = source_line > 0 && source_line <= lines.size ? lines[source_line - 1].size - lines[source_line - 1].lstrip.size : 0
       ((source_line - 1)...lines.size).each do |idx|
@@ -2663,22 +2671,22 @@ module Krikri
         short = directive.sub(/\A-\s+/, "").split('.').last?
         next if short == "name"
         rest = line[(colon + 1)..]
-        # The value token's own 1-based column: just past the colon and
+        # The value token's own 0-based column: just past the colon and
         # the whitespace that follows it.
-        value_col = colon + 1 + (rest.size - rest.lstrip.size) + 1
+        value_col = colon + 1 + (rest.size - rest.lstrip.size)
         if key == "cmd" && short && RAW_COMMAND_FREE_FORM_MODULES.includes?(short)
           return nil if rest.strip.empty?
-          return ErrorBlock.origin_context(path, idx + 1, value_col)
+          return {idx, value_col}
         end
         if key == "cmd" && (short == "action" || short == "local_action") && !rest.strip.empty?
           token = rest.lstrip.split(/\s+/, 2).first?
           if token && RAW_COMMAND_FREE_FORM_MODULES.includes?(token.split('.').last)
-            return ErrorBlock.origin_context(path, idx + 1, value_col)
+            return {idx, value_col}
           end
         end
         at = line.index(needle)
         next unless at && colon < at
-        return ErrorBlock.origin_context(path, idx + 1, at + 1)
+        return {idx, at}
       end
       nil
     end
@@ -2944,7 +2952,18 @@ module Krikri
         end
         fallback ||= idx
       end
-      block_hit || continuation_hit || fallback
+      return block_hit if block_hit
+      return continuation_hit if continuation_hit
+      # With no key line holding the text being rendered, the fallback is
+      # just the first key line that looks like one - and a task's own
+      # `- name:` opens its mapping, so a free-form module's `name=`
+      # param sits in the directive's scalar instead and real anchors the
+      # read at that token (issue #1993: anarcher.docker's
+      # `apt: name="linux-image-extra-{{ ansible_kernel }}"` reported
+      # 3:8, the `name=` token, while the task's `name:` above it won the
+      # fallback here).
+      return nil if want && free_form_key_token(lines, source_line, key)
+      fallback
     end
 
     # Whether *rest* - a `<key>:` line's inline text - opens a scalar that

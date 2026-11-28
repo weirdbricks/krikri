@@ -1,0 +1,31 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Add linux-image-extra package (for AUFS)] ********************************
+[ERROR]: Task failed: Unsupported parameters for (debug) module: name. Supported parameters include: msg, var, verbosity.
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: true
+12   tasks:
+13     - name: Add linux-image-extra package (for AUFS)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "Unsupported parameters for (debug) module: name. Supported parameters include: msg, var, verbosity."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:14:14
+
+12   tasks:
+13     - name: Add linux-image-extra package (for AUFS)
+14       debug: name="linux-image-extra-{{ ansible_kernel }}"
+                ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
