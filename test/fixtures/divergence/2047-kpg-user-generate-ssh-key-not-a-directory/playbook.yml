@@ -1,0 +1,26 @@
+# kpg's "User #25.1" from 000025-multi-stat-chaos, reduced to the trigger
+# (t1: groups '{{ '' }}', umask, profile, role and authorization are
+# unrelated to it): generate_ssh_key: resolves ssh_key_file under a regular
+# FILE - on the round it was the account's own home,
+# /tmp/kpg-work/dest-0444.txt - so real user.py's os.mkdir of the key's .ssh
+# directory raises NotADirectoryError and the task fails. ssh_key_file is
+# absolute here so the case never touches a real account's home directory,
+# and the mkdir fails before anything is written.
+- name: kpg user #25.1
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'User #25.1'
+      ansible.builtin.user:
+        name: root
+        generate_ssh_key: true
+        ssh_key_type: ed25519
+        ssh_key_file: '{{ playbook_dir }}/home.txt/.ssh/id_ed25519'
+        ssh_key_comment: vovjkx
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: Kpg result
+      ansible.builtin.debug:
+        var: kpg_task_1
