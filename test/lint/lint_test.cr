@@ -392,6 +392,26 @@ module Krikri::Lint
       end
     end
 
+    it "reports only-builtins for a task in an empty-captured collection" do
+      # ansible-lint 25.2.1 resolves amazon.aws.ec2_ami_info on a controller
+      # that has the collection, so only-builtins reports the task. The baked
+      # amazon.aws record carries an empty tree, which must not read as "no
+      # such module" and suppress every task rule (issue #2016).
+      path = File.tempname("lintspec", ".yml")
+      File.write(path, "---\n- hosts: all\n  tasks:\n" \
+                        + "    - name: P1\n      amazon.aws.ec2_ami_info:\n" \
+                           + "        owners:\n          - self\n")
+      begin
+        violations = Runner.new(RuleRegistry.default,
+          LintConfig.new(enable_list: ["only-builtins"])).run([path])
+        ids = violations.map(&.rule_id)
+        ids.wont_include("syntax-check[unknown-module]")
+        ids.must_include("only-builtins")
+      ensure
+        File.delete(path)
+      end
+    end
+
     it "reports only the syntax-check match on a playbook whose module names the controller cannot resolve" do
       # Upstream: the unresolvable `krikri_ok` fails ansible's playbook
       # syntax check (syntax-check[unknown-module]) and no other rule
