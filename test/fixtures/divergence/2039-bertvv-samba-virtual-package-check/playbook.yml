@@ -1,0 +1,23 @@
+---
+# bertvv.samba's "Install Samba packages" task from tasks/main.yml, verbatim
+# apart from two local-run adaptations: `use: apt` replaces the fact-derived
+# backend (ansible_pkg_mgr), so the case needs no fact gathering, and the
+# `samba_packages` list keeps only the names that are already satisfied on
+# the test box (the role's os_Debian.yml also lists `samba` itself, which is
+# absent there - both engines would report changed for it and the case would
+# pin nothing). samba-client is the name the issue is about: apt knows it
+# only as a purely virtual package, provided solely by smbclient.
+- name: bertvv.samba
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    samba_packages:
+      - samba-common
+      - samba-client
+  tasks:
+    - name: Install Samba packages
+      ansible.builtin.package:
+        name: "{{ samba_packages }}"
+        state: present
+        use: apt
