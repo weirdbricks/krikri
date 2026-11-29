@@ -260,12 +260,33 @@ module Krikri
       # at all fails with "Package <file> is not signed" instead of the
       # missing-public-key text, and still names the failing rpm only
       # through the transaction table's @commandline row.
+      #
+      # Issue #2035 (sbaerlocher.do-agent, Rocky 9): a repo key that rpm
+      # refuses to import at all raises dnf's own "Key import failed
+      # (code N)", which dnf decorates with the failing nevra and the
+      # repo's configured key URLs (_prov_key_data) - so the exception's
+      # str, and therefore ansible's msg, is that whole two-line text.
+      # The CLI prints the same text, but buried under libdnf/rpm's
+      # "Importing GPG key ..."/"warning: Signature not supported" log
+      # lines, which are not part of the exception.
       private def gpg_validation_failure_msg(output : String) : String?
-        key_err = output.match(/(Public key for \S+ is not installed)/) ||
-                  output.match(/(Package \S+\.rpm is not signed)/)
+        key_err = key_error_text(output) || return nil
         nevra = output.match(/Failing package is:\s*(\S+)/).try(&.[1]) || commandline_nevra(output)
-        return nil unless key_err && nevra
-        "Failed to validate GPG signature for #{nevra}: #{key_err[1]}"
+        return nil unless nevra
+        "Failed to validate GPG signature for #{nevra}: #{key_err}"
+      end
+
+      # The <libdnf error> half of that msg, in the shapes ansible's dnf
+      # module forwards it: the signature checks report one line, a key
+      # import failure reports the decorated multi-line text.
+      private def key_error_text(output : String) : String?
+        if m = output.match(/(Public key for \S+ is not installed)/)
+          m[1]
+        elsif m = output.match(/(Package \S+\.rpm is not signed)/)
+          m[1]
+        else
+          output.match(/Key import failed \(code \d+\)\. Failing package is: \S+\n GPG Keys are configured as: .*/).try(&.[0])
+        end
       end
 
       # dnf 4.14 (EL9) never prints "Failing package is:"; the downloaded
