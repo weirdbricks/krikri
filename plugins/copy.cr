@@ -5,6 +5,7 @@ require "digest/md5"
 require "digest/sha1"
 require "file_utils"
 require "../src/krikri/base_plugin"
+require "../src/krikri/local_tmp"
 require "../src/krikri/py_dump"
 
 module Krikri
@@ -53,6 +54,24 @@ module Krikri
     # .rpm copied with --diff).
     private def copy_diff(before_content : String, after_content : String, dest : String, after_header : String) : JSON::Any
       JSON::Any.new([action_plugin_diff_entry(before_content, after_content, dest, after_header)])
+    end
+
+    # _get_diff_data only heads the after side with the DESTINATION when
+    # its `content` argument is truthy (copy.py passes the task's raw
+    # content value); for a falsy one - the empty string, or an empty
+    # mapping/list - it falls through to its `source`, the
+    # tempfile.mkstemp(prefix='.') the copy action wrote the content into
+    # under DEFAULT_LOCAL_TMP. Live-verified vs ansible-core 2.21.6:
+    # `content: ""` heads the hunk with
+    # `<local tmp>/ansible-local-<rnd>/.<rnd>`, while `content: x` heads
+    # it with the dest. A src: whose content the controller inlined heads
+    # it with that src path instead (real's own source, its `content`
+    # being None for a src task).
+    private def content_diff_after_header(dest : String) : String
+      if original_src = @params["__original_src_path"]?.presence
+        return original_src
+      end
+      python_param_truthy?("content") ? dest : Krikri::LocalTmp.staged_dotfile
     end
 
     private CHANGED_KEY_ORDER   = %w[diff dest src md5sum checksum changed backup_file uid gid owner group mode state size failed]
@@ -509,11 +528,8 @@ module Krikri
         # (live-verified vs 2.19.11 and 2.21.6): a one-entry LIST whose
         # keys are before_header, before, after_header, after - with
         # before_header ABSENT when the dest did not exist yet (only the
-        # empty `before` is there). The after side is the dest path for
-        # inline content: but the CONTROLLER src path for a src: file,
-        # which __original_src_path carries when the controller inlined
-        # one.
-        diff_data = copy_diff(existing_content, content, dest, @params["__original_src_path"]?.presence || dest)
+        # empty `before` is there).
+        diff_data = copy_diff(existing_content, content, dest, content_diff_after_header(dest))
       end
 
       # CHECK MODE: Report what would change

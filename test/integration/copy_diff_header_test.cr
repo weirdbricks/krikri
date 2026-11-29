@@ -10,6 +10,13 @@ require "file_utils"
 # - where real still prints the diff, because the action plugin runs
 # there too.
 describe "copy diff headers" do
+  # The copy action's content staging file: tempfile.mkstemp(prefix='.') in
+  # DEFAULT_LOCAL_TMP (`~/.ansible/tmp/ansible-local-<pid><rnd>/.<rnd>`).
+  private def staged_content_tempfile_pattern : Regex
+    staged = Regex.escape(Path.home.to_s) + "/\\.ansible/tmp/ansible-local-\\d+[a-z0-9_]{8}/\\.[a-z0-9_]{8}"
+    Regex.new("\\A#{staged}\\z")
+  end
+
   it "headers the after side with the controller src path when a src file was inlined" do
     dir = PluginSpecHelper.tmp_path("copy-diff-header-inlined")
     FileUtils.mkdir_p(dir)
@@ -47,6 +54,50 @@ describe "copy diff headers" do
     diff = result["diff"].as_a.first.as_h
     diff["after_header"].as_s.must_equal(dest.to_s)
     diff.has_key?("before_header").must_equal(false)
+  end
+
+  # _get_diff_data only uses the dest as after_header when the task's
+  # content VALUE is truthy; an empty string falls through to its source,
+  # the mkstemp'd content tempfile, so real heads the after side with
+  # that file's path instead (live-verified vs 2.21.6, issue #2050).
+  it "heads the after side with a staged dotfile for an empty-string content copy" do
+    dir = PluginSpecHelper.tmp_path("copy-diff-header-empty-content")
+    FileUtils.mkdir_p(dir)
+    dest = File.join(dir, "dest.txt")
+    File.write(dest, "kpg read-only dest\n")
+
+    result = PluginSpecHelper.run("copy", {
+      "content"       => "",
+      "dest"          => dest,
+      "_ansible_diff" => "true",
+    })
+
+    diff = result["diff"].as_a.first.as_h
+    diff["before_header"].as_s.must_equal(dest.to_s)
+    diff["before"].as_s.must_equal("kpg read-only dest\n")
+    diff["after"].as_s.must_equal("")
+    diff["after_header"].as_s.must_match(staged_content_tempfile_pattern)
+  end
+
+  # Same truthiness rule for the container branch: an EMPTY mapping/list is
+  # falsy in Python, so real heads the after side with the staged tempfile
+  # too, just as a truthy string keeps the dest.
+  it "heads the after side with a staged dotfile for an empty-list content copy" do
+    dir = PluginSpecHelper.tmp_path("copy-diff-header-empty-list")
+    FileUtils.mkdir_p(dir)
+    dest = File.join(dir, "dest.json")
+    File.write(dest, "old\n")
+
+    result = PluginSpecHelper.run("copy", {
+      "content"       => Krikri::NON_STRING_PARAM_PREFIX + "[]",
+      "dest"          => dest,
+      "_ansible_diff" => "true",
+    })
+
+    diff = result["diff"].as_a.first.as_h
+    diff["before_header"].as_s.must_equal(dest.to_s)
+    diff["after"].as_s.must_equal("[]")
+    diff["after_header"].as_s.must_match(staged_content_tempfile_pattern)
   end
 
   it "produces a src-path-headed diff for a src-file copy" do
