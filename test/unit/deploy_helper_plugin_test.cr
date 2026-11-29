@@ -1,0 +1,157 @@
+require "../minitest_helper"
+require "file_utils"
+
+# Regression spec for plugins/deploy_helper.cr, the native port of
+# community.general.deploy_helper added for issue #2003 (mbaran0v
+# .ansible_role_prometheus_nginxlog_exporter).
+#
+# Before the port krikri dropped the role's "initialize the deploy root and
+# gather facts" task as an unimplemented plugin, so the `deploy_helper` fact
+# the role's install.yml is written around never existed and the next
+# `file: dest: "{{ deploy_helper.new_release_path }}"` task failed with
+# "'deploy_helper' is undefined" (exit 4 where real exits 0).
+#
+# The shapes pinned here come from community.general 13.2.0's module source
+# (deploy_helper.py) run live against ansible-core 2.21.6:
+# - state=present returns the fact (absolute project/current/releases/
+#   shared paths and new_release_path) and is a no-op on the second run;
+# - state=finalize removes the unfinished file, switches the `current`
+#   symlink and prunes releases by ctime, keeping keep_releases of them;
+# - finalize without release is required_if's failure;
+# - a non-symlink `current` path fails state=present.
+describe "deploy_helper plugin" do
+  private def root(name : String) : String
+    File.join(PluginSpecHelper.tmp_path("deploy-helper-#{name}"), "root")
+  end
+
+  it "creates the deploy tree and returns the fact, then converges" do
+    deploy_root = root("present")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"    => deploy_root,
+      "release" => "1.9.2",
+      "state"   => "present",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result.as_h.has_key?("failed").must_equal(false)
+    fact = result["ansible_facts"]["deploy_helper"]
+    fact["project_path"].as_s.must_equal(deploy_root)
+    fact["current_path"].as_s.must_equal("#{deploy_root}/current")
+    fact["releases_path"].as_s.must_equal("#{deploy_root}/releases")
+    fact["shared_path"].as_s.must_equal("#{deploy_root}/shared")
+    fact["new_release"].as_s.must_equal("1.9.2")
+    fact["new_release_path"].as_s.must_equal("#{deploy_root}/releases/1.9.2")
+    fact["previous_release"].raw.must_be_nil
+    fact["unfinished_filename"].as_s.must_equal("DEPLOY_UNFINISHED")
+
+    File.directory?(deploy_root).must_equal(true)
+    File.directory?("#{deploy_root}/releases").must_equal(true)
+    File.directory?("#{deploy_root}/shared").must_equal(true)
+
+    again = PluginSpecHelper.run("deploy_helper", {
+      "path"    => deploy_root,
+      "release" => "1.9.2",
+      "state"   => "present",
+    })
+    again["changed"].as_bool.must_equal(false)
+  end
+
+  it "changes nothing in check mode but still reports the missing tree" do
+    deploy_root = root("check")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"                => deploy_root,
+      "release"             => "1.9.2",
+      "state"               => "present",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?(deploy_root).must_equal(false)
+  end
+
+  it "finalizes the deploy onto the current symlink" do
+    deploy_root = root("finalize")
+    PluginSpecHelper.run("deploy_helper", {
+      "path"    => deploy_root,
+      "release" => "1.9.2",
+      "state"   => "present",
+    })
+    release_path = "#{deploy_root}/releases/1.9.2"
+    FileUtils.mkdir_p(release_path)
+    File.write("#{release_path}/DEPLOY_UNFINISHED", "")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"    => deploy_root,
+      "release" => "1.9.2",
+      "state"   => "finalize",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?("#{release_path}/DEPLOY_UNFINISHED").must_equal(false)
+    File.readlink("#{deploy_root}/current").must_equal(release_path)
+  end
+
+  it "fails finalize without a release" do
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"  => root("no-release"),
+      "state" => "finalize",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("state is finalize but all of the following are missing: release")
+  end
+
+  it "fails present when current exists but is not a symbolic link" do
+    deploy_root = root("bad-current")
+    FileUtils.mkdir_p(deploy_root)
+    File.write("#{deploy_root}/current", "")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"    => deploy_root,
+      "release" => "1.9.2",
+      "state"   => "present",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("#{deploy_root}/current exists but is not a symbolic link")
+  end
+
+  it "keeps only keep_releases newest releases when cleaning" do
+    deploy_root = root("clean")
+    releases = "#{deploy_root}/releases"
+    FileUtils.mkdir_p("#{releases}/20200101000000")
+    sleep 10.milliseconds
+    FileUtils.mkdir_p("#{releases}/20200102000000")
+    sleep 10.milliseconds
+    FileUtils.mkdir_p("#{releases}/20200103000000")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"          => deploy_root,
+      "keep_releases" => "1",
+      "state"         => "clean",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    Dir.children(releases).sort.must_equal(["20200103000000"])
+
+    again = PluginSpecHelper.run("deploy_helper", {
+      "path"          => deploy_root,
+      "keep_releases" => "1",
+      "state"         => "clean",
+    })
+    again["changed"].as_bool.must_equal(false)
+  end
+
+  it "rejects an unsupported state with the argument-spec wording" do
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"  => root("bad-state"),
+      "state" => "bogus",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of state must be one of: present, absent, clean, finalize, query, got: bogus")
+  end
+end
