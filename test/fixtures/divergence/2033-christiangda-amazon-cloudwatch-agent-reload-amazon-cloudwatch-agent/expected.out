@@ -1,0 +1,112 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Reload << error 1 - 'cwa_package' is undefined >>] ***********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'cwa_agent_ctl' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Reload {{ cwa_package }}
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.command' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: Reload {{ cwa_package }}
+9       command: "{{ cwa_agent_ctl }} -a fetch-config -m {{ cwa_agent_mode }} -c file:{{ cwa_agent_config_file }} -s"
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '_raw_params': 'cwa_agent_ctl' is undefined
+Origin: <WORK>/playbook.yml:9:16
+
+7   tasks:
+8     - name: Reload {{ cwa_package }}
+9       command: "{{ cwa_agent_ctl }} -a fetch-config -m {{ cwa_agent_mode }} -c file:{{ cwa_agent_config_file }} -s"
+                 ^ column 16
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'cwa_agent_ctl' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'cwa_package' is undefined
+Origin: <WORK>/playbook.yml:8:13
+
+6   gather_facts: true
+7   tasks:
+8     - name: Reload {{ cwa_package }}
+              ^ column 13
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:12:11
+
+10       notify: Leave a copy of configuration
+11       when:
+12         - ansible_virtualization_type != "lxc"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:13:11
+
+11       when:
+12         - ansible_virtualization_type != "lxc"
+13         - ansible_virtualization_type != "docker"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:14:11
+
+12         - ansible_virtualization_type != "lxc"
+13         - ansible_virtualization_type != "docker"
+14         - ansible_virtualization_type != "podman"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:15:11
+
+13         - ansible_virtualization_type != "docker"
+14         - ansible_virtualization_type != "podman"
+15         - ansible_virtualization_type != "container"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:16:11
+
+14         - ansible_virtualization_type != "podman"
+15         - ansible_virtualization_type != "container"
+16         - ansible_virtualization_type != "containerd"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:17:11
+
+15         - ansible_virtualization_type != "container"
+16         - ansible_virtualization_type != "containerd"
+17         - ansible_virtualization_type != "openvz"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

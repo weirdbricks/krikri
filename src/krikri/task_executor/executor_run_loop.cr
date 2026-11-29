@@ -6210,6 +6210,10 @@ module Krikri
     # from an earlier, since-recovered failure episode.
     private def book_failure_halt(host : Host, new_failure : Bool = true) : Nil
       @halted_hosts.add(host.name)
+      # A halt booked while handlers are flushing means the handler that
+      # just ran failed (see @flush_halted_hosts), which stops the rest of
+      # that flush for this host.
+      @flush_halted_hosts.try &.add(host.name)
       return unless new_failure
 
       if @block_chain_depth > 0
