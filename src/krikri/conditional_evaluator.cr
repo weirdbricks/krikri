@@ -3440,29 +3440,6 @@ module Krikri
     end
 
     private def self.evaluate_version_test(left_expr : String, test_name : String, positional : Array(String), kwargs : Hash(String, String), vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
-      # A structured (Hash) left operand - the bare `ansible_version`
-      # magic-var dict itself instead of its `ansible_version.string` /
-      # `.full` dotted field - is a task-failing templating error in
-      # Ansible, not something to silently stringify and digit-scan.
-      # Found via timorunge.pmm_client's own
-      # `update_cache: "{{ omit if ((ansible_pkg_mgr == 'dnf') and
-      # (ansible_version is version('2.7', '<'))) else 'yes' }}"`:
-      # ansible-core 2.19 str()-ifies the dict and hands it to the
-      # version comparator, which raises "Version comparison failed:
-      # '<' not supported between instances of 'str' and 'int'" -
-      # "Finalization of task args ... failed", play halts (recap
-      # ok=3 failed=1). Here json_any_to_value's else branch returned the
-      # whole compact-JSON dump as a string, compare_versions' digit
-      # extraction then compared *something*, the ternary picked a
-      # branch, and the play continued into tasks Ansible never
-      # reached (ok=5 failed=1 skipped=1). Only Hash is guarded - that is
-      # the confirmed real-world shape (a magic-var dict used bare);
-      # Arrays are deliberately left to the legacy stringification until
-      # a real role shows that case too.
-      if (resolved = resolve_json(left_expr, vars)) && resolved.raw.is_a?(Hash)
-        raise "Version comparison failed: unsupported operand type (dict, not a scalar version string)"
-      end
-
       # ansible-core 2.19.11's version_compare validation order, each
       # message byte-pinned against the live engine: unknown kwargs,
       # binding conflicts, missing version, the strict/version_type
@@ -3521,7 +3498,19 @@ module Krikri
       end
 
       left_value = evaluate_value(left_expr.strip, vars, raise_undefined)
-      left = left_value.to_s
+      # ansible hands the operand to `to_text()`, which for a container is
+      # Python's `str()`: the bare `ansible_version` magic-var dict comes
+      # out as its own repr and the LooseVersion comparison then dies on
+      # the mixed components (timorunge.sssd's `update_cache:` gate,
+      # "Version comparison failed: '<' not supported between instances of
+      # 'str' and 'int'", live-verified vs 2.21.6). Stringifying it as
+      # compact JSON instead left this comparison answering a branch and
+      # running tasks Ansible never reached.
+      left = if (resolved = resolve_json(left_expr, vars)) && (resolved.raw.is_a?(Hash) || resolved.raw.is_a?(Array))
+               ResultDisplay.python_repr(resolved)
+             else
+               left_value.to_s
+             end
       if left_value.nil? || left.empty?
         version_test_fail(test_name, "Input version value cannot be empty")
       end

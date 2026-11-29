@@ -379,14 +379,6 @@ module Krikri
           args = raw_args.map { |arg| KrikriJinja.to_json_any(arg) }
           kwargs = raw_kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
           begin
-            # A dict operand (the bare `ansible_version` magic var rather than
-            # its `.full` field) is a templating error in Ansible, not a
-            # digit scan over the dict's text (timorunge.pmm_client).
-            if value.raw.is_a?(Hash)
-              raise KrikriJinja::TemplateError.new(
-                "Version comparison failed: unsupported operand type (dict, not a scalar version string)", 0
-              )
-            end
             # The same kwargs semantics as the `when:`-side evaluator
             # (conditional_evaluator.cr's evaluate_version_test, which owns
             # the full validation-order pinning against 2.19.11): trailing
@@ -417,7 +409,12 @@ module Krikri
             strict_given = !strict.nil? && !strict.raw.nil?
             version_type_given = !version_type.nil? && !version_type.raw.nil?
             fail_test.call("Cannot specify both 'strict' and 'version_type'") if strict_given && version_type_given
-            left = py_str(value)
+            # ansible's version test hands the operand to `to_text()`, so a
+            # container arrives as Python's `str()` (the value's own repr)
+            # and the comparator raises on its mixed components - a bare
+            # `ansible_version` dict fails the task (timorunge.sssd,
+            # live-verified vs 2.21.6).
+            left = value.raw.is_a?(Hash) || value.raw.is_a?(Array) ? ResultDisplay.python_repr(value) : py_str(value)
             fail_test.call("Input version value cannot be empty") if left.empty?
             compare_text = py_str(compare_to)
             fail_test.call("Version parameter to compare against cannot be empty") if compare_text.empty?
