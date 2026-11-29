@@ -1,0 +1,8 @@
+---
+- name: 'Repro issue 2024: cryptography gate'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Generate an OpenSSL private key ROOT
+      community.crypto.openssl_privatekey:
+        path: "{{ playbook_dir }}/pacifica_root_ca.io.pem"
