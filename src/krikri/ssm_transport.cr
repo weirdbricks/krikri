@@ -73,15 +73,15 @@ module Krikri
     private class PipeProgress
       def initialize
         @mutex = Mutex.new
-        @last = Time.monotonic
+        @last = Time.instant
       end
 
       def touch : Nil
-        @mutex.synchronize { @last = Time.monotonic }
+        @mutex.synchronize { @last = Time.instant }
       end
 
       def idle : Time::Span
-        @mutex.synchronize { Time.monotonic - @last }
+        @mutex.synchronize { Time.instant - @last }
       end
     end
 

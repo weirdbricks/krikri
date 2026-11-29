@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Pre-commit gate: ameba must be clean and the compiler must print no warnings
+# (deprecations included), over the whole repo, no exceptions. ameba does not see
+# compiler warnings, so both run. Commits that touch no Crystal or shard files
+# skip the gate. Enabled by `git config core.hooksPath .githooks`.
+set -uo pipefail
+cd "$(git rev-parse --show-toplevel)"
+if ! git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.cr$|(^|/)shard\.(yml|lock)$|^\.ameba\.yml$'; then
+  exit 0
+fi
+AMEBA=lib/ameba/bin/ameba
+ENTRIES=(krikri-playbook.cr krikri-lint.cr krikri.cr krikri-capture-case.cr krikri-ssm-pipe.cr)
+fail=0
+if [ ! -x "$AMEBA" ]; then
+  echo "pre-commit: $AMEBA missing; run \`shards install\` (and build ameba if needed)" >&2
+  exit 1
+fi
+if ! out=$("$AMEBA" --no-color 2>&1); then
+  echo "$out" | tail -40
+  echo "pre-commit: ameba is not clean" >&2
+  fail=1
+fi
+for entry in "${ENTRIES[@]}"; do
+  if ! out=$(crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings $entry -o /dev/null 2>&1); then
+    echo "$out" | tail -40
+    echo "pre-commit: the compiler reported warnings or errors for $entry" >&2
+    fail=1
+  fi
+done
+if [ "$fail" -ne 0 ]; then
+  echo "pre-commit: fix every finding before committing (no exceptions)." >&2
+fi
+exit "$fail"

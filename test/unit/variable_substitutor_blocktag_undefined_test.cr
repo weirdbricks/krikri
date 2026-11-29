@@ -349,7 +349,6 @@ describe "Krikri::VarSubstitutor (variable_substitutor_blocktag_undefined_test.c
   end
 
   describe "strict block-tag missing dict key consumed by a slice (issue #113)" do
-
     # Issue #113: a set_fact arg like
     #   "{% if inventory_hostname in groups['mdm'][::2] %}1{% else %}0{% endif %}"
     # (and the same with `groups['mdm']` / `groups.mdm[::2]`) consumed a

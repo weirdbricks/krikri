@@ -102,6 +102,8 @@ python3 scripts/gen_collection_runtime_data.py --check
 ameba                               # lint
 ```
 
+**ameba must always be clean and the compiler warning-free (deprecations included), no exceptions.** The tracked `.githooks/pre-commit` runs ameba over the whole repo and a `crystal build --no-codegen --warnings all --exclude-warnings lib --error-on-warnings` type check of every entry point; enable it once per clone with `git config core.hooksPath .githooks`. Commits that touch no Crystal or shard files skip it. The type check only sees code something uses, so an unused method can still hide a deprecation until it is called.
+
 **Put `mold` on `PATH`**: Crystal links via `cc` and, with no flags or
 code changes on our side, prefers `mold`/`ld.lld` when one is found
 (`use_modern_linker` in the compiler). Measured on this tree (Crystal

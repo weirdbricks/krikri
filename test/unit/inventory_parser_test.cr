@@ -260,7 +260,6 @@ describe Krikri::InventoryParser do
   end
 
   describe "host:port entries (issue #1067)" do
-
     it "splits a host:port entry into the hostname and an ansible_port var" do
       write(File.join(root, "inventory.ini"), <<-INI)
         [g]

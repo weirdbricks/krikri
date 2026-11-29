@@ -43,7 +43,6 @@ module DockerHealthWaitSpecHelpers
 end
 
 describe Krikri::PluginHelpers::DockerHealthWait do
-
   describe ".wait_for_healthy" do
     it "returns the inspect JSON immediately when there is no healthcheck (None = healthy)" do
       inspect_fn, sleeps, calls, sleep_fn = DockerHealthWaitSpecHelpers.fake_inspect([nil])
