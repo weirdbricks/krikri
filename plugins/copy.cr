@@ -929,14 +929,18 @@ module Krikri
       # temp.
       # copy.py hands atomic_move `keep_dest_attrs=not remote_src`, which
       # also decides the context the written dest is relabelled to (issue
-      # #911).
+      # #911). With keep_dest_attrs false the module's own remote_src
+      # staging is mkstemp + shutil.copystat(src, tmp), so the mode the
+      # rename carries across is the SOURCE file's, never the existing
+      # dest's (issue #2051).
       keep_dest_attrs = !true?(@params["remote_src"]?)
+      src_mode = keep_dest_attrs ? nil : permission_bits(src)
       if @params["validate"]?
-        write = write_with_optional_validate(File.read(src), dest, src_sha1, keep_dest_attrs)
+        write = write_with_optional_validate(File.read(src), dest, src_sha1, keep_dest_attrs, src_mode)
         write_failure = write[:failure]
         return write_failure if write_failure
       else
-        write = atomic_write(File.read(src), dest, src_sha1, keep_dest_attrs)
+        write = atomic_write(File.read(src), dest, src_sha1, keep_dest_attrs, src_mode)
         write_failure = write[:failure]
         return write_failure if write_failure
       end
@@ -1291,6 +1295,15 @@ module Krikri
       end
     end
 
+    # The mode shutil.copystat() would settle on a staging temp for *path*:
+    # its own st_mode bits, following a symlinked path exactly as Python's
+    # os.stat/shutil.copystat do.
+    private def permission_bits(path : String) : Int32?
+      File.info(path).permissions.value.to_i32
+    rescue File::Error
+      nil
+    end
+
     # The existing dest's owner/group/mode, applied to a fresh stage path -
     # the same stance the temp-side keep_dest_attrs half takes.
     private def apply_dest_attrs(path : String, dest : String) : Nil
@@ -1419,10 +1432,10 @@ module Krikri
       nil
     end
 
-    private def write_with_optional_validate(content : String, dest : String, content_sha1 : String, keep_dest_attrs : Bool = true) : {failure: PluginResult?, staged: String?}
+    private def write_with_optional_validate(content : String, dest : String, content_sha1 : String, keep_dest_attrs : Bool = true, src_mode : Int32? = nil) : {failure: PluginResult?, staged: String?}
       validate_cmd = @params["validate"]?
       unless validate_cmd
-        return atomic_write(content, dest, content_sha1, keep_dest_attrs)
+        return atomic_write(content, dest, content_sha1, keep_dest_attrs, src_mode)
       end
 
       # copy.py's own gate before anything runs: fail_json(msg="validate
@@ -1451,7 +1464,7 @@ module Krikri
         # task's numeric mode:, else 0666 & ~umask; an existing dest's own
         # mode only goes on after validation succeeds (see below), because
         # that is the order real ansible's atomic_move uses.
-        write_staging_temp(temp_file, content, staging_temp_mode(dest, 0o666, preserve_dest_mode: false))
+        write_staging_temp(temp_file, content, staging_temp_mode(dest, 0o666, preserve_dest_mode: false, src_mode: src_mode))
       rescue ex
         File.delete(temp_file) if File.exists?(temp_file)
         return {failure: PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}"), staged: nil}
@@ -1707,8 +1720,10 @@ module Krikri
     # *keep_dest_attrs* mirrors copy.py's atomic_move invocation
     # (`keep_dest_attrs=not remote_src`): with remote_src: true even an
     # existing dest takes the policy's default context instead of keeping
-    # its own (issue #911).
-    private def atomic_write(content : String, dest : String, content_sha1 : String, keep_dest_attrs : Bool = true) : {failure: PluginResult?, staged: String?}
+    # its own (issue #911), and the temp carries *src_mode* (the source
+    # file's mode, from the module's own copystat() staging) rather than
+    # the dest's.
+    private def atomic_write(content : String, dest : String, content_sha1 : String, keep_dest_attrs : Bool = true, src_mode : Int32? = nil) : {failure: PluginResult?, staged: String?}
       temp_file = File.join(File.dirname(dest), ".krikri-playbook-copy-#{Random::Secure.hex(8)}.tmp")
       # atomic_move's context capture, BEFORE the rename (issue #911).
       secontext = prewrite_selinux_context(dest, keep_dest_attrs)
@@ -1722,22 +1737,26 @@ module Krikri
         # cannot be opened by its own non-root owner, which is what made
         # those copies fail and leave a read-only .tmp behind.
         File.write(temp_file, content, perm: 0o600)
-        File.chmod(temp_file, staging_temp_mode(dest, 0o666))
+        File.chmod(temp_file, staging_temp_mode(dest, 0o666, preserve_dest_mode: keep_dest_attrs, src_mode: src_mode))
 
         # Ownership of an existing dest is still reconciled onto the temp
-        # before the rename.
-        begin
-          if !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
-            begin
-              File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
-            rescue File::Error
-              # Best-effort: non-root can't chown; the rename still
-              # yields a correct file with this process's ownership.
+        # before the rename - but only in atomic_move's keep_dest_attrs
+        # branch; a remote_src copy keeps the mode and owner its own
+        # staging gave it.
+        if keep_dest_attrs
+          begin
+            if !File.symlink?(dest) && (info = File.info?(dest, follow_symlinks: false))
+              begin
+                File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+              rescue File::Error
+                # Best-effort: non-root can't chown; the rename still
+                # yields a correct file with this process's ownership.
+              end
             end
+          rescue File::Error
+            # Stat itself failed (broken dest?) - proceed without
+            # ownership preservation.
           end
-        rescue File::Error
-          # Stat itself failed (broken dest?) - proceed without
-          # ownership preservation.
         end
       rescue ex
         return {failure: PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}"), staged: nil}
