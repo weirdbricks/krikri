@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Copy #30.1] **************************************************************
+--- before: <WORK>/dest.txt
++++ after: <WORK>/home/.ansible/tmp/ansible-local-<RND>/.<RND>
+@@ -1 +0,0 @@
+-kpg read-only dest
+
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

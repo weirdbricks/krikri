@@ -91,6 +91,11 @@ the normalized transcript to `expected.out`. Capture rules:
     path in the failure, so the recording could otherwise only pin the wall
     clock of its own capture. The log directory, the `-debug-<n>.log` suffix and
     the message around it are still compared.
+  - the staged content path copy's diff names for a falsy `content`
+    (`<DEFAULT_LOCAL_TMP>/ansible-local-<pid><rnd>/.<rnd>`, issue #2050): the
+    action writes the content into a `tempfile.mkstemp(prefix='.')` file, so
+    both components are per-run random. The path around it and the rest of the
+    diff (the dest header, the body, `changed`) are still compared.
   - the recording machine's own name in `missing_required_lib`'s
     `on <hostname>'s Python <interpreter>` text (issue #2029): both engines
     report the run machine (`platform.node()`/the target's own uname), so a

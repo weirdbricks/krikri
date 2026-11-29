@@ -12,10 +12,10 @@ module Krikri
   module DivergenceTranscript
     # What a case's scratch directory is rewritten to. The scratch path, the
     # order of convert_bool's boolean enumeration, the values of command/shell's
-    # three timing fields, the stamp in npm's own debug-log file name and the
-    # recording machine's name in a missing-library message below are the only
-    # normalized things; everything else in a transcript has to match byte for
-    # byte.
+    # three timing fields, the stamp in npm's own debug-log file name, copy's
+    # random content-staging path and the recording machine's name in a
+    # missing-library message below are the only normalized things; everything
+    # else in a transcript has to match byte for byte.
     WORK = "<WORK>"
 
     # command/shell report `start`/`end`/`delta`, and all three are the wall
@@ -49,6 +49,16 @@ module Krikri
     NPM_LOG_STAMP = /(\.npm\/_logs\/)\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d+Z(?=-debug-)/
     NPM_LOG_TIME  = "<NPM_LOG_TIME>"
 
+    # copy's content staging file (issue #2050): DEFAULT_LOCAL_TMP is a fresh
+    # `ansible-local-<pid><rnd>` per process and the file inside it is a
+    # tempfile.mkstemp(prefix='.') name, so the whole staged path is drawn at
+    # random on every run - two real ansible runs disagree on it exactly like
+    # the two engines do. A copy whose content value is falsy heads its diff
+    # with this file (see CopyPlugin#content_diff_after_header); the rest of
+    # the hunk, the dest and the source text still have to match.
+    STAGED_CONTENT_TEMPFILE = /ansible-local-[a-z0-9_]+\/\.[a-z0-9_]{8}(?![a-z0-9_])/
+    STAGED_CONTENT_RND      = "ansible-local-<RND>/.<RND>"
+
     # Ansible's missing_required_lib text names the target's own machine
     # (`platform.node()`) and the module interpreter's sys.executable, and both
     # engines report the same pair on the same machine - but a committed
@@ -76,6 +86,7 @@ module Krikri
       text = text.gsub(NPM_LOG_STAMP) do |_match, captures|
         "#{captures[1]}#{NPM_LOG_TIME}"
       end
+      text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
       unless hostname.empty?
         text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
       end

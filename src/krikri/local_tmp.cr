@@ -35,6 +35,15 @@ module Krikri
       File.join(root, "tmp#{suffix}")
     end
 
+    # tempfile.mkstemp(dir=DEFAULT_LOCAL_TMP, prefix='.'): the copy
+    # action's content staging file, `<root>/.<random>`. This is the
+    # header real Ansible's copy diff carries for a FALSY content, since
+    # _get_diff_data only heads the after side with the destination when
+    # `content` is truthy (see CopyPlugin#content_diff_after_header).
+    def staged_dotfile : String
+      File.join(root, ".#{suffix}")
+    end
+
     # tempfile.mkdtemp(dir=DEFAULT_LOCAL_TMP): `<root>/tmp<random>`, a
     # directory (the template action writes its rendered file one level
     # below it).

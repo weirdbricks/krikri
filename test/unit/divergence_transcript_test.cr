@@ -116,6 +116,23 @@ describe "divergence transcript" do
       .must_equal("started 2026-11-28T08_30_32_869Z\n")
   end
 
+  it "masks copy's content staging path, which every run draws at random" do
+    # DEFAULT_LOCAL_TMP is a fresh ansible-local-<pid><rnd> per process and the
+    # staged file is a tempfile.mkstemp(prefix='.') name, so two real ansible
+    # runs disagree on this header exactly like the two engines do (issue
+    # #2050: a FALSY content copy heads its diff with it).
+    first = "+++ after: /home/u/.ansible/tmp/ansible-local-1790872lp9s8cr9/.l8aw_xu2\n"
+    second = "+++ after: /home/u/.ansible/tmp/ansible-local-18004496qngpsjv/.n5i4_bu2\n"
+    normalized = Krikri::DivergenceTranscript.normalize(first, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(second, ""))
+    normalized.must_equal("+++ after: /home/u/.ansible/tmp/ansible-local-<RND>/.<RND>\n")
+  end
+
+  it "leaves a named staged path, like template's, alone" do
+    line = "+++ after: /home/u/.ansible/tmp/ansible-local-30zo8p_sgn/tmpvmed4a7p/template.j2\n"
+    Krikri::DivergenceTranscript.normalize(line, "").must_equal(line)
+  end
+
   it "concatenates stdout then stderr and normalizes both" do
     stdout = "PLAY [/tmp/case/play.yml] ***\nok: [localhost]\n"
     stderr = "[WARNING]: /tmp/case/roles/r/defaults/main.yml:2:22\n"
