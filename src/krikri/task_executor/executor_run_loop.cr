@@ -2502,7 +2502,14 @@ module Krikri
       # output is emitted: its held deprecations print before the chain
       # block, where real's exception rendering follows the deprecations.
       chain_failure_msg = result && result["failed"]?.try(&.as_bool?) == true ? result["msg"]?.try(&.as_s?) : nil
-      chain_needed = chain_failure_msg.is_a?(String) && conditional_evaluation_failure?(chain_failure_msg)
+      # The marker when_error_result stamps on a conditional failure, not
+      # the wording: a template action plugin that crashed during step
+      # preparation carries a msg starting with the same "Syntax error in
+      # template:" text a braced `when:` gets, and the wording check made
+      # this path print the conditional chain for it - a whole extra
+      # [ERROR] block ahead of the crash block's own (issue #1997,
+      # dev-sec.ssh-hardening's quoted `#jinja2: trim_blocks:` header).
+      chain_needed = chain_failure_msg.is_a?(String) && result.try(&.["_ansible_when_error_emitted"]?).try(&.as_bool?) == true
       # Same "when the task is reached, not at batch-build time" rule for
       # the output captured during when: evaluation and step preparation
       # (issue #489's warnings, issue #979's read deprecations): the

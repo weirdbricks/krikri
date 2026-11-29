@@ -1,0 +1,17 @@
+---
+# The task krikri-role-tester extracted from dev-sec.ssh-hardening; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: create sshd_config and set permissions to root/600
+      template:
+        src: 'opensshd.conf.j2'
+        dest: '/etc/ssh/sshd_config'
+        mode: '0600'
+        owner: '{{ ssh_owner }}'
+        group: '{{ ssh_group }}'
+        validate: '{{ sshd_path }} -T -C user=root -C host=localhost -C addr=localhost -C lport=22 -f %s'
+      notify: restart sshd
+      when: ssh_server_hardening | bool
