@@ -1429,6 +1429,34 @@ module Krikri
       member_names
     end
 
+    # Whether a member survives the extra_opts positional operands. tar
+    # matches those exactly (or pulls in a named directory's contents) by
+    # default, and as GLOB PATTERNS once --wildcards is given - the shape
+    # igor_nikiforov.etcd's `--wildcards` + "*/etcd" operands use. Treating
+    # those patterns literally matched no member at all, so real's
+    # owner:/group:/mode: pass (which walks handler.files_in_archive, built
+    # by tar's own listing WITH those operands) ran over the two extracted
+    # binaries while this engine's ran over nothing: a warm rerun kept the
+    # extraction's root-owned files and reported ok where real chown'd them
+    # and reported changed (issue #2001).
+    private def extra_opts_member_filter_matches?(member : String, member_filter : Array(String)) : Bool
+      return true if member_filter.empty?
+      return member_matches_any_pattern?(member_filter, member) if extra_opts_wildcards?
+      member_filter.any? { |named| member == named || member.starts_with?("#{named}/") }
+    end
+
+    # tar's default is exact member matching; --wildcards switches the
+    # operands to glob patterns and --no-wildcards switches them back, last
+    # flag winning.
+    private def extra_opts_wildcards? : Bool
+      wildcards = false
+      parse_list_param(@params["extra_opts"]?).each do |opt|
+        wildcards = true if opt == "--wildcards"
+        wildcards = false if opt == "--no-wildcards"
+      end
+      wildcards
+    end
+
     # Whether an archive member survives the include:/exclude: filter.
     # tar's member args glob-match the member itself AND pull in the
     # whole tree under a matched directory (GNU tar lists/extracts a
@@ -1538,9 +1566,7 @@ module Krikri
       include_files = parse_list_param(@params["include"]?)
       exclude_files = parse_list_param(@params["exclude"]?).map(&.rstrip('/'))
       members(handler, src).compact_map do |member|
-        if !member_filter.empty? && member_filter.none? { |named| member == named || member.starts_with?("#{named}/") }
-          next nil
-        end
+        next nil if handler == :tar && !extra_opts_member_filter_matches?(member, member_filter)
         # include:/exclude: filter the EXTRACTION (tar member args / unzip
         # patterns) and real's attribute pass walks handler.
         # files_in_archive, which carries the SAME filter: tar --list

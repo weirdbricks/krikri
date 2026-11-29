@@ -1,0 +1,20 @@
+---
+# The task krikri-role-tester extracted from igor_nikiforov.etcd; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Download and install etcd {{ etcd_version }}
+      unarchive:
+        src: https://github.com/etcd-io/etcd/releases/download/v{{ etcd_version }}/etcd-v{{ etcd_version }}-linux-amd64.tar.gz
+        dest: "/usr/bin"
+        remote_src: True
+        extra_opts:
+          - --strip-components=1
+          - --wildcards
+          - "*/etcd"
+          - "*/etcdctl"
+        owner: "{{ etcd_user }}"
+        group: "{{ etcd_group }}"
+      notify: restart etcd

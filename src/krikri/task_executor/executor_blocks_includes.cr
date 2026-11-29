@@ -2709,7 +2709,7 @@ module Krikri
         # undefined` instead, with no chain block and no "Task failed: "
         # prefix.
         prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-        emit_loop_error_chain(task, prefixed, host, ex.cause_origin)
+        emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
         finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: base_vars_context)
         return
       end
@@ -2760,7 +2760,7 @@ module Krikri
           end
         rescue ex : WhenEvaluationError
           prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
-          emit_loop_error_chain(task, prefixed, host, ex.cause_origin)
+          emit_loop_error_chain(task, prefixed, host, ex.cause_origin, ex.failing_item_index)
           finish_single_task(task, host, loop_error_result(WhenEvaluationError.new(prefixed), task), vars_context: base_vars_context)
           return
         end

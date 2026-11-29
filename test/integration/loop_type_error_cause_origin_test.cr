@@ -167,4 +167,39 @@ describe "loop type-error cause stanza origin" do
     text.must_include("object of type 'HostVarsVars' has no attribute 'ansible_enp0s8'\nOrigin: #{defaults}:4:28")
     text.wont_include("Origin: #{tasks}:9:7")
   end
+
+  # igor_nikiforov.etcd (issue #2001, live-verified vs 2.21.6): a literal
+  # list whose SECOND element's own template carries the miss - the shape
+  # `- "{{ etcd_config['data-dir'] }}"` over the role's `etcd_config: {}`
+  # default - points the cause stanza at THAT element. Walking the list as
+  # one templating call pinned the first element instead.
+  it "pins a literal loop item's own element, not the first, when it carries the attribute miss" do
+    pb = PluginSpecHelper.tmp_path("loop-item-attr-element-origin", "pb.yml")
+    FileUtils.mkdir_p(File.dirname(pb))
+    File.write(pb, <<-YAML)
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          etcd_conf_dir: /etc/etcd
+          etcd_config: {}
+        tasks:
+          - name: Create etcd directory structure
+            file:
+              path: "{{ item }}"
+              state: directory
+              recurse: True
+            loop:
+              - "{{ etcd_conf_dir }}/certs"
+              - "{{ etcd_config['data-dir'] }}"
+      YAML
+
+    stdout = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, pb], output: stdout, error: Process::Redirect::Inherit)
+    text = stdout.to_s
+
+    text.must_include("object of type 'dict' has no attribute 'data-dir'\nOrigin: #{pb}:16:11")
+    text.wont_include("Origin: #{pb}:15:11")
+  end
 end
