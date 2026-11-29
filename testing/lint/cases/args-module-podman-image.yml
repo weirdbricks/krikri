@@ -1,0 +1,23 @@
+---
+# Regression for issue #2026: containers.podman 1.20.2 (the release the
+# podman-diff harness pins) accepts `platform`, so upstream's args[module]
+# rule reports nothing for either task below - `arch` + `platform` only trips
+# the spec's own mutually-exclusive group, which the rule sanitizes away.
+- name: args[module] podman_image platform cases
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: arch plus platform (mutually exclusive, sanitized upstream)
+      containers.podman.podman_image:
+        name: krikri/img
+        arch: amd64
+        platform: linux/amd64
+      register: p7
+      ignore_errors: true
+
+    - name: platform alone is a documented option
+      containers.podman.podman_image:
+        name: krikri/img
+        platform: linux/amd64
+      register: p8
+      ignore_errors: true
