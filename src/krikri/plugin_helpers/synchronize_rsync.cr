@@ -115,7 +115,13 @@ module Krikri
           # private key, the port, and - unless verify_host: - the same
           # no-host-key-check pair its own non-interactive runs use.
           unless has_rsh_opt
-            ssh_cmd = (password && wrap_rsh_sshpass) ? "sshpass -e ssh -S none" : "ssh -S none"
+            # The module resolves its ssh with get_bin_path('ssh',
+            # required=True), so the reported cmd carries /usr/bin/ssh
+            # rather than the bare name. The bare name stays as the
+            # fallback for a machine whose PATH search finds nothing (the
+            # spawn then fails the way it always did).
+            ssh_path = resolve_bin_path("ssh") || "ssh"
+            ssh_cmd = (password && wrap_rsh_sshpass) ? "sshpass -e #{ssh_path} -S none" : "#{ssh_path} -S none"
             ssh_cmd += " -i #{private_key}" if private_key
             ssh_cmd += " -o Port=#{dest_port}" if dest_port
             unless bool(params["verify_host"]?)

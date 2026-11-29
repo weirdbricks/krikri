@@ -714,6 +714,62 @@ describe "SynchronizeActionPlugin missing rsync" do
   end
 end
 
+# ansible.posix's action plugin derives the remote rsync's command line
+# from the task's own privilege escalation when the task sets no
+# rsync_path: (`if self._play_context.become and not rsync_path`), which
+# is why a play-level become: true reports
+# `--rsync-path='sudo -u root rsync'` while the module itself runs
+# unescalated on the controller. The target is unresolvable so rsync fails
+# fast; what matters here is the argv it was handed.
+describe "SynchronizeActionPlugin become-derived rsync_path" do
+  it "adds sudo -u <become_user> rsync for a remote target under become" do
+    task_host = Krikri::Host.new("unresolvable-sync-spec-host", "root", 2222)
+    plugin = Krikri::SynchronizeActionPlugin.new({
+      "src"  => "/tmp/sync-spec-src/",
+      "dest" => "/tmp/sync-spec-dest/",
+    }, Hash(String, JSON::Any).new, task_host, nil, nil, nil, nil, true)
+
+    json = plugin.execute.final_result || raise "expected a final result"
+    json.as_h["failed"].as_bool.must_equal(true)
+    json.as_h["cmd"].as_s.must_include("--rsync-path='sudo -u root rsync'")
+  end
+
+  it "uses the become_user the task resolved" do
+    task_host = Krikri::Host.new("unresolvable-sync-spec-host", "root", 2222)
+    plugin = Krikri::SynchronizeActionPlugin.new({
+      "src"  => "/tmp/sync-spec-src/",
+      "dest" => "/tmp/sync-spec-dest/",
+    }, Hash(String, JSON::Any).new, task_host, nil, nil, nil, nil, true, "deploy")
+
+    json = plugin.execute.final_result || raise "expected a final result"
+    json.as_h["cmd"].as_s.must_include("--rsync-path='sudo -u deploy rsync'")
+  end
+
+  it "keeps an explicit rsync_path: over the become-derived one" do
+    task_host = Krikri::Host.new("unresolvable-sync-spec-host", "root", 2222)
+    plugin = Krikri::SynchronizeActionPlugin.new({
+      "src"        => "/tmp/sync-spec-src/",
+      "dest"       => "/tmp/sync-spec-dest/",
+      "rsync_path" => "sudo rsync",
+    }, Hash(String, JSON::Any).new, task_host, nil, nil, nil, nil, true)
+
+    json = plugin.execute.final_result || raise "expected a final result"
+    json.as_h["cmd"].as_s.must_include("--rsync-path='sudo rsync'")
+    json.as_h["cmd"].as_s.wont_include("sudo -u root")
+  end
+
+  it "adds no --rsync-path when the task does not escalate" do
+    task_host = Krikri::Host.new("unresolvable-sync-spec-host", "root", 2222)
+    plugin = Krikri::SynchronizeActionPlugin.new({
+      "src"  => "/tmp/sync-spec-src/",
+      "dest" => "/tmp/sync-spec-dest/",
+    }, Hash(String, JSON::Any).new, task_host)
+
+    json = plugin.execute.final_result || raise "expected a final result"
+    json.as_h["cmd"].as_s.wont_include("--rsync-path")
+  end
+end
+
 describe "SynchronizeActionPlugin over SSM" do
   it "runs rsync with the SSM rsh and the host-qualified path" do
     dir = File.join(Dir.tempdir, "krikri-ssm-sync-spec-#{Random.rand(1_000_000)}")

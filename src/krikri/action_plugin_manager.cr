@@ -112,6 +112,8 @@ module Krikri
       task_source_file : String? = nil,
       task_source_line : Int32 = 0,
       task_raw_params : Hash(String, String)? = nil,
+      become : Bool = false,
+      become_user : String? = nil,
     ) : ActionResult
       # Get action plugin class
       plugin_class = ACTION_PLUGINS[module_name]?
@@ -171,7 +173,7 @@ module Krikri
       params["_ansible_check_mode"] = check_mode.to_s
 
       # Create and execute action plugin
-      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name)
+      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name, become, become_user)
 
       # Check if should run
       unless action_plugin.should_run?
