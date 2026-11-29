@@ -187,8 +187,11 @@ describe "template compiles filter names in never-executed branches" do
     src = File.tempname("toplevel-unknown-filter", ".j2")
     dest = File.tempname("toplevel-unknown-filter-dest")
     playbook = File.tempname("toplevel-unknown-filter", ".yml")
+    # ansible.netcommon.ipaddr is NOT unknown (ansible-core's builtin
+    # runtime redirects it to ansible.utils), so name a leaf the
+    # collection provably does not ship.
     File.write(src, <<-J2)
-      rev = {{ name | ansible.netcommon.ipaddr('revdns') }}
+      rev = {{ name | ansible.netcommon.krikri_verify_nofilter_xyz('revdns') }}
       J2
 
     File.write(playbook, <<-YAML)
@@ -208,9 +211,38 @@ describe "template compiles filter names in never-executed branches" do
     text = output.to_s
 
     status.success?.must_equal(false)
-    text.must_include("Syntax error in template: No filter named 'ansible.netcommon.ipaddr'.")
+    text.must_include("Syntax error in template: No filter named 'ansible.netcommon.krikri_verify_nofilter_xyz'.")
     text.wont_include("Error rendering template")
     File.exists?(dest).must_equal(false)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "renders a collection-qualified ipaddr name ansible-core's routing resolves" do
+    src = File.tempname("netcommon-ipaddr", ".j2")
+    dest = File.tempname("netcommon-ipaddr-dest")
+    playbook = File.tempname("netcommon-ipaddr", ".yml")
+    File.write(src, %(rev = {{ '2001:db8::/32' | ansible.netcommon.ipaddr('revdns') }}\n))
+
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    File.read(dest).must_equal(
+      "rev = 0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa.\n"
+    )
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
     File.delete(src) if src && File.exists?(src)

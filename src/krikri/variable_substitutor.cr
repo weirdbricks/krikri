@@ -380,11 +380,14 @@ module Krikri
     "shuffle", "comment", "password_hash", "b32decode",
     "b32encode", "human_readable", "human_to_bytes", "to_bytes",
     "subelements", "start_with", "end_with", "match", "search",
-    # ipwrap, and the whole bare ansible.utils ipaddr family (ipaddr/
-    # ipv4/ipv6/ipsubnet/ipmath/next_nth_usable/...), deliberately
-    # absent: ansible.utils collection filters, not core, so the strict
-    # scan reports "No filter named" like ansible-core does (issues
-    # #134 and #335 - bersace.dockerdns).
+    # The bare ipaddr/ipv4/ipv6 names resolve through ansible-core's own
+    # builtin runtime redirect chain (ansible_builtin_runtime.yml ->
+    # ansible.netcommon -> ansible.utils), so the strict scan must see
+    # them as filters. The rest of the bare family (ipwrap/ipsubnet/
+    # ipmath/next_nth_usable/...) has no such chain and stays absent, so
+    # the scan reports "No filter named" like ansible-core does (issues
+    # #134 and #335).
+    "ipaddr", "ipv4", "ipv6",
     "bool", "checksum", "shorthash", "hash",
     "mandatory", "match_regex", "search_regex", "ternary",
   }

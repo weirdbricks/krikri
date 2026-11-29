@@ -690,6 +690,31 @@ module Krikri
       end
     end
 
+    # The three BARE spellings ansible-core's own runtime data binds to the
+    # ansible.utils filters: ansible_builtin_runtime.yml redirects
+    # `ipaddr`/`ipv4`/`ipv6` to ansible.netcommon, whose meta/runtime.yml
+    # redirects those onward to ansible.utils (live-verified on
+    # ansible-core 2.21.6: bare `"2001:db8::/32" | ipaddr('revdns')`
+    # renders). Every OTHER family member has no hop in either runtime file
+    # - bare `ipwrap`/`ipsubnet`/`ipmath`/`ip4_hex`/`nthhost`/
+    # `next_nth_usable`/`network_in_usable` stay "No filter named" like
+    # ansible-core (issues #134/#335, bertvv.bind round).
+    private def self.register_ipaddr_redirects : Nil
+      register_ipaddr_redirect("ipaddr")
+      register_ipaddr_redirect("ipv4")
+      register_ipaddr_redirect("ipv6")
+    end
+
+    private def self.register_ipaddr_redirect(name : String) : Nil
+      KrikriJinja.register_default_json_filter(name) do |value, args, _kwargs|
+        case name
+        when "ipaddr" then IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
+        when "ipv4"   then IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 4, "ipv4")
+        else               IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
+        end
+      end
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
@@ -1432,21 +1457,14 @@ module Krikri
       end
 
       # The ansible.utils ipaddr family is registered under its FQCN
-      # spelling only. The engine resolves a dotted filter name both by
-      # exact key and (2+ dots) by its trailing segment, but the BARE
-      # spelling must NOT resolve: bare `ipaddr` is not a core filter,
-      # and real ansible-core fails it ("Syntax error in template: No
-      # filter named 'ipaddr'.") even with ansible.utils installed -
-      # bersace.dockerdns round, issue #335. Same treatment ipwrap's bare
-      # spelling gets (issue #134). The engine's own unknown-filter error
-      # flows into JinjaRenderer/template_action_plugin's "No filter
-      # named" wording, so no krikri-side gate is needed here.
+      # spelling, plus the three BARE names ansible-core's own runtime data
+      # redirects there (see #register_ipaddr_redirects). The engine's own
+      # unknown-filter error flows into JinjaRenderer/template_action_plugin's
+      # "No filter named" wording, so no krikri-side gate is needed here.
       KrikriJinja.register_default_json_filter("ansible.utils.ipaddr") do |value, args, _kwargs|
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
       end
 
-      # No bare spellings: ansible.utils collection filters, rejected as
-      # unknown like ansible-core does - issue #134/#335.
       KrikriJinja.register_default_json_filter("ansible.utils.ipv4") do |value, args, _kwargs|
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 4, "ipv4")
       end
@@ -1454,6 +1472,8 @@ module Krikri
       KrikriJinja.register_default_json_filter("ansible.utils.ipv6") do |value, args, _kwargs|
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
       end
+
+      register_ipaddr_redirects
 
       KrikriJinja.register_default_json_filter("ansible.utils.ipsubnet") do |value, args, _kwargs|
         IpAddrCore.ipsubnet(value, ipaddr_query_text(args[0]?), ipaddr_query_text?(args[1]?))
@@ -1498,8 +1518,9 @@ module Krikri
 
       # Real resolves the FQCN against the installed ansible.utils
       # collection (Anthony25.postfix's postfix_mynetworks maps its
-      # addresses through it, issue #1591); the bare `ipwrap` spelling
-      # stays unknown, exactly like ipaddr (#134).
+      # addresses through it, issue #1591); the bare `ipwrap` spelling has
+      # no redirect hop in ansible-core's or netcommon's runtime data, so
+      # it stays unknown (#134) where bare ipaddr/ipv4/ipv6 do not.
       KrikriJinja.register_default_json_filter("ansible.utils.ipwrap") do |value, args, _kwargs|
         IpAddrCore.ipwrap(value, ipaddr_query_text(args[0]?))
       end

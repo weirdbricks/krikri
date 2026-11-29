@@ -1,11 +1,12 @@
 require "../minitest_helper"
 
 # ipwrap is NOT a core Ansible filter - it comes from the ansible.utils
-# collection, so the BARE `| ipwrap` spelling is unknown even with the
-# collection installed (issue #134), exactly like bare `ipaddr` (#335).
-# A playbook using it must fail the same way ansible-core fails any unknown
-# filter: through the task-arg finalization chain with
-# "No filter named 'ipwrap'" and a fatal, non-zero exit - NOT a
+# collection, and unlike bare `ipaddr`/`ipv4`/`ipv6` (which ansible-core's
+# own runtime data redirects there) the BARE `| ipwrap` spelling has no
+# redirect hop anywhere, so it is unknown even with the collection
+# installed (issue #134). A playbook using it must fail the same way
+# ansible-core fails any unknown filter: through the task-arg finalization
+# chain with "No filter named 'ipwrap'" and a fatal, non-zero exit - NOT a
 # successful "ok" with the raw value passed through. The FQCN spelling
 # `ansible.utils.ipwrap` DOES resolve once the collection is installed
 # (issue #1591).
