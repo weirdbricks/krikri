@@ -50,19 +50,27 @@ module Krikri
     # The capture keeps a collection's plugin file tree only when that
     # collection provides a module krikri runs, so a collection whose 90-odd
     # modules are all unimplemented leaves #chain_resolves? answering
-    # "undecidable" for every leaf. For these ten the answer was probed
-    # directly against the captured release instead: ansible-core 2.21.6's
-    # builtin runtime redirects the legacy bare `os_*` spellings into
-    # openstack.cloud under their 2.x names, and the captured openstack.cloud
-    # 2.4.1 (94 module files, a meta/runtime.yml carrying no plugin_routing
-    # alias at all) ships 53 of those 63 targets and none of these ten. Real's
-    # loader follows the redirect, finds no module and refuses the whole
-    # playbook at load (rc=4, one `[ERROR]: couldn't resolve module/action`
-    # block) - the definitive miss the bare-redirect carve-out already reports
-    # for a captured tree (amazon.aws, issue #1763). Reported by
+    # "undecidable" for every leaf. For the openstack.cloud names below the
+    # answer was probed directly against the captured release instead:
+    # ansible-core 2.21.6's builtin runtime redirects the legacy bare `os_*`
+    # spellings into openstack.cloud under their 2.x names, and the captured
+    # openstack.cloud 2.4.1 (94 module files, a meta/runtime.yml carrying no
+    # plugin_routing alias at all) ships 53 of those 63 targets and none of
+    # these ten. Real's loader follows the redirect, finds no module and
+    # refuses the whole playbook at load (rc=4, one `[ERROR]: couldn't
+    # resolve module/action` block) - the definitive miss the bare-redirect
+    # carve-out reports for a populated captured tree. Reported by
     # derjd.openstack_wrapper's `os_server_facts:` task, round 29931656,
     # issue #1986.
+    #
+    # amazon.aws is the same kind of bare-redirect miss for `ec2` and
+    # `aws_s3`, which 2.0 removed: its baked record carries a paths flag but
+    # no plugin files at all, so these two are probed names rather than a
+    # tree-derived answer. Every other amazon.aws module stays undecidable -
+    # the release does ship them (ec2_ami_info, issue #2014).
     CAPTURED_RELEASE_ABSENT_MODULES = Set{
+      "amazon.aws.aws_s3",
+      "amazon.aws.ec2",
       "openstack.cloud.os_flavor_info",
       "openstack.cloud.os_image_info",
       "openstack.cloud.os_keystone_domain_info",
@@ -578,7 +586,19 @@ module Krikri
       return {resolves: builtin_target?(kind, leaf)} if ns == "ansible" && coll == "builtin"
 
       if paths = CollectionRuntimeData.collection("#{ns}.#{coll}").try(&.paths)
-        return captured_collection_resolution(kind, paths, "#{ns}.#{coll}", leaf, fqcn, seen)
+        result = captured_collection_resolution(kind, paths, "#{ns}.#{coll}", leaf, fqcn, seen)
+        return result unless result[:resolves] == false
+        # The names probed against the captured release stay definitive even
+        # where the tree cannot show it.
+        return {resolves: false} if kind == "modules" && CAPTURED_RELEASE_ABSENT_MODULES.includes?(fqcn)
+        # Otherwise an EMPTY captured tree proves nothing: the baked
+        # amazon.aws record carries a paths flag but no plugin files, while
+        # the release real's loader imports does ship modules krikri finds
+        # there (ec2_ami_info, issue #2014). Only a populated tree can show
+        # a plugin file absent, so an empty one is undecidable the same way
+        # a collection with no paths record at all is.
+        return {resolves: nil} if paths.empty?
+        return result
       end
 
       # The LEGACY-CORE collections (posix/netcommon/utils/windows) are part
