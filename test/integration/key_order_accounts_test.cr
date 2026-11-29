@@ -197,6 +197,38 @@ describe "known_hosts plugin result key order" do
   ensure
     File.delete(path) if path && File.exists?(path)
   end
+
+  # The two shapes above meet in check mode, which is the shape the
+  # generator's hash_host chaos case renders (issue #2053): the diff's only
+  # content line is |1|<salt>|<digest> followed by the key, and real
+  # ansible's hash_host_key draws that salt from os.urandom(20) on every
+  # run, so no two runs - of either engine - print the same field. Pin the
+  # shape a harness hash mask anchors on: two 28-character base64 fields
+  # (20 bytes each, one '=' pad), then the untouched key type and blob.
+  it "renders a check-mode hash_host add's diff line as the two fixed-width base64 fields a hash mask anchors on" do
+    path = PluginSpecHelper.tmp_path("kh-order-check-hash")
+    File.delete(path) if File.exists?(path)
+
+    result = known_hosts({
+      "name"                => "example.com",
+      "key"                 => "example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl",
+      "state"               => "present",
+      "path"                => path,
+      "hash_host"           => "true",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result.as_h.keys.must_equal(["changed", "diff"])
+    result["diff"]["before_header"].as_s.must_equal("/dev/null")
+    result["diff"]["after_header"].as_s.must_equal(path)
+    result["diff"]["before"].as_s.must_equal("")
+    result["diff"]["after"].as_s.must_match(
+      /\A\|1\|[A-Za-z0-9+\/]{27}=\|[A-Za-z0-9+\/]{27}= ssh-ed25519 AAAA\S+\n\z/)
+    File.exists?(path).must_equal(false)
+  ensure
+    File.delete(path) if path && File.exists?(path)
+  end
 end
 
 describe "authorized_key plugin result key order" do
