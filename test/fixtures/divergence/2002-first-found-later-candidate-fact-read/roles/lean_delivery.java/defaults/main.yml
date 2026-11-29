@@ -1,0 +1,9 @@
+---
+java_distribution: openjdk
+
+# Custom artifact source transport
+java_tarball_install: >-
+  {{ transport != 'repositories' }}
+java_binary_type: >-
+  {{ java_tarball_install | ternary('tarball', 'package') }}
+transport: fallback

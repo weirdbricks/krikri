@@ -1523,6 +1523,55 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "reads a with_first_found candidate that comes after the one that matches" do
+    # Issue #2002, lean_delivery.java's own "Perform tarball install": the
+    # files: list names the deprecated fact on its THIRD entry while the
+    # SECOND one exists, and real still reads the third - it templates the
+    # whole candidate list in one templar call before it looks for any of
+    # them on disk - so the block is Origin'd at the third entry
+    # (live-verified vs 2.21.6: 9:9 below), not omitted.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - java
+      PLAYBOOK
+      "roles/java/tasks/main.yml" => <<-TASKS,
+      ---
+      - name: 'Perform {{ java_binary_type }} install'
+        ansible.builtin.include_tasks:
+          file: "{{ item }}"
+        with_first_found:
+          - files:
+            - '{{ java_distribution }}_{{ java_binary_type }}.yml'
+            - '{{ java_binary_type }}.yml'
+            - '{{ ansible_os_family }}.yml'
+            paths:
+            - tasks/Linux/install
+      TASKS
+      "roles/java/defaults/main.yml" => <<-DEFAULTS,
+      java_distribution: openjdk
+      java_binary_type: tarball
+      DEFAULTS
+      "roles/java/tasks/Linux/install/tarball.yml" => <<-INSTALL,
+      ---
+      - name: Inside the matched install file
+        ansible.builtin.debug:
+          msg: loaded
+      INSTALL
+    })
+
+    stdout.must_include("TASK [java : Perform tarball install]")
+    stdout.must_include("(item=#{dir}/roles/java/tasks/Linux/install/tarball.yml)")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{dir}/roles/java/tasks/main.yml:9:9\n")
+    stderr.must_include("9       - '{{ ansible_os_family }}.yml'\n")
+    stderr.must_include("^ column 9")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "warns for a task vars: value whose only consumer lookup runs in the when:" do
     # Issue #1731, lotusnoir.apps_snoopy's include_vars: `params` consumes
     # `params_` through lookup('first_found') and the only render that
