@@ -1,0 +1,11 @@
+# criecm.nginx's three monitor tasks, verbatim from tasks/main.yml:158-173
+# of the round's role tree: the first stores an injected fact inside a list
+# leaf, the second copies that list into a new one through union(), and the
+# third reads the result. Real warns once per task - the leaf's own token
+# first, then each reading template - because ansible tags the VALUE
+# (issue #2034).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - criecm.nginx

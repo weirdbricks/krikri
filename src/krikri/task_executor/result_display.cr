@@ -2848,6 +2848,26 @@ module Krikri
       param_value_origin(path, source_line, key, text: text)
     end
 
+    # The Origin block of the nested LEAF inside a container argument value
+    # whose own text names *name*. ansible-core tags every YAML scalar with
+    # its defining position and templates a container argument leaf by
+    # leaf, so a fact read inside `set_fact: tmpmon: [{name: "{{ fact }}"}]`
+    # belongs to that leaf's value token - real printed the leaf line and
+    # column where this engine named the list item it sat under (issue
+    # #2034, criecm.nginx). nil when the argument has no nested scalar
+    # naming the read, so the caller keeps its own (key/item level)
+    # attribution rather than mislabeling the warning.
+    def self.param_container_leaf_origin(path : String?, source_line : Int32, key : String, name : String) : String?
+      return nil unless path && source_line > 0 && File.file?(path)
+
+      map = YamlSourceMap.scan(File.read(path))
+      value_node = map.key_value_after(key, source_line) || return nil
+      pos = map.leaf_naming(value_node[0], name) || return nil
+      ErrorBlock.origin_context(path, pos[0], pos[1])
+    rescue
+      nil
+    end
+
     # The scalar a block-sequence item carries as YAML reads it: the `- `
     # line's own text plus every continuation line indented deeper than the
     # item's dash, joined the way YAML folds a plain scalar. A one-line item

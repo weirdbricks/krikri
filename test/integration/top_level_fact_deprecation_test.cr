@@ -1311,6 +1311,39 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
   end
 
+  it "warns at a container leaf and again at each later read of its list" do
+    # Issue #2034, criecm.nginx: real tags fact VALUES, so the tag rides
+    # the `name:` leaf of a set_fact list literal and survives the new
+    # list union() builds from it. Three blocks: the write's at the leaf's
+    # own value token (9:19), then one per later task that reads the
+    # stored list, each at that task's own reading template (12:21, 15:14
+    # below). krikri named the list ITEM (8:13) and stayed silent for the
+    # two reads (live-verified against 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: produce
+            ansible.builtin.set_fact:
+              tmpmon:
+                - proto: http
+                  name: '{{ ansible_fqdn }}'
+          - name: copy it through a filter
+            ansible.builtin.set_fact:
+              to_monitor: '{{ to_monitor | default([]) | union(tmpmon) }}'
+          - name: consume
+            ansible.builtin.debug:
+              var: to_monitor
+      PLAYBOOK
+
+    stdout.must_include("\"proto\": \"http\"")
+    stderr.must_include(":9:19\n")
+    stderr.must_include(":12:21\n")
+    stderr.must_include(":15:14\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(3)
+  end
+
   it "warns at a folded block scalar loop item's own token" do
     # Issue #1871: the role's NodeSource repo entries are `- >-` items
     # whose text sits on the indented lines BELOW the dash. Real anchors
