@@ -314,5 +314,52 @@ module Krikri::Lint
         YAML
       v.must_be_empty
     end
+
+    # Regression: issue #2026 - the table's podman_image entry was captured
+    # from an older containers.podman than the 1.20.2 release the engine's
+    # own podman_image port and the podman-diff harness target, so `platform`
+    # was validated as unsupported while upstream's args rule stays silent
+    # (1.20.2 accepts the option; arch+platform then trips its sanitized
+    # mutually-exclusive check).
+    it "accepts podman_image's platform option" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Pull one platform
+          containers.podman.podman_image:
+            name: krikri/img
+            platform: linux/amd64
+        YAML
+      v.must_be_empty
+    end
+
+    it "stays silent on podman_image's arch plus platform, like upstream" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: arch and platform together
+          containers.podman.podman_image:
+            name: krikri/img
+            arch: amd64
+            platform: linux/amd64
+        YAML
+      v.must_be_empty
+    end
+
+    it "still flags a typo'd podman_image parameter" do
+      v = lint_yaml(rule, <<-YAML)
+        ---
+        - name: Typo'd podman param
+          containers.podman.podman_image:
+            name: krikri/img
+            platform: linux/amd64
+            platfrom: linux/arm64
+        YAML
+      v.size.must_equal(1)
+      v.first.message.must_include(
+        "Unsupported parameters for (basic.py) module: platfrom. " \
+        "Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, " \
+        "force, name, password, path, platform, pull, pull_extra_args, push, push_args, " \
+        "quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, " \
+        "username, validate_certs (")
+    end
   end
 end

@@ -342,6 +342,23 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: insertbefore|insertafter")
   end
 
+  # Regression: issue #2026 - the baked podman_image spec came from an older
+  # containers.podman than the 1.20.2 release the podman-diff harness pins,
+  # so `platform` was rejected as unsupported instead of the release's own
+  # arch|platform mutual exclusion firing (addressed before the unsupported
+  # parameter pass, so real ansible never prints it).
+  it "accepts podman_image's platform and enforces its arch/platform exclusion" do
+    valid = Krikri::ArgspecValidator.validate(
+      "containers.podman.podman_image", "containers.podman.podman_image",
+      {"name" => "krikri/img", "platform" => "linux/amd64"}, vars)
+    valid.must_be_nil
+
+    failure = Krikri::ArgspecValidator.validate(
+      "containers.podman.podman_image", "containers.podman.podman_image",
+      {"name" => "krikri/img", "arch" => "amd64", "platform" => "linux/amd64"}, vars)
+    failure.as(Failure).msg.must_equal("parameters are mutually exclusive: arch|platform")
+  end
+
   it "enforces required_one_of with Ansible's wording" do
     failure = Krikri::ArgspecValidator.validate(
       "pip", "ansible.builtin.pip", {"zz" => "1"}, vars)

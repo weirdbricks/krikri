@@ -13347,6 +13347,10 @@
    [
     "auth_file",
     "password"
+   ],
+   [
+    "arch",
+    "platform"
    ]
   ],
   "options": {
@@ -13355,6 +13359,9 @@
     "required": true
    },
    "arch": {
+    "type": "str"
+   },
+   "platform": {
     "type": "str"
    },
    "tag": {
@@ -13482,6 +13489,9 @@
     "type": "dict",
     "default": {},
     "options": {
+     "ssh": {
+      "type": "str"
+     },
      "compress": {
       "type": "bool"
      },
@@ -13516,7 +13526,8 @@
        "docker-daemon",
        "oci-archive",
        "ostree",
-       "docker"
+       "docker",
+       "scp"
       ]
      }
     }
