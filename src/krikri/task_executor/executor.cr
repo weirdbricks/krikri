@@ -259,6 +259,16 @@ module Krikri
     # current play still stops for them) but are excluded from
     # krikri-playbook.cr's cross-play carry-forward the same way.
     getter cleared_error_hosts : Set(String)
+    # Hosts a handler halted while TaskExecutor#run_handlers' flush was in
+    # progress, or nil outside a flush. Ansible inlines the notified
+    # handlers at the flush_handlers point and runs them like ordinary
+    # tasks, so a failing handler takes its host out of the play like any
+    # failing task: every LATER handler of that same flush is skipped for
+    # it - with and without force_handlers (live-verified vs ansible-core
+    # 2.21.6, issue #2033). It lives apart from halted_hosts because
+    # force_handlers still runs the handlers of a host that failed BEFORE
+    # the flush, so only a halt booked DURING the flush can stop them.
+    @flush_halted_hosts : Set(String)? = nil
     # Hosts halted by a task failure whose block still owed a rescue:/
     # always: chain at that moment (see @block_chain_depth). Ansible
     # books a failure into _tqm._failed_hosts - the population its

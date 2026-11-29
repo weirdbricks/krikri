@@ -258,10 +258,28 @@ module Krikri
       # is what says so - without it the handler dials the dead host a
       # second time and books a SECOND unreachable in the recap
       # (unreachable=2 where ansible recaps 1).
-      skipped_handler_hosts = @force_handlers ? @unreachable_hosts : (@halted_hosts | @unreachable_hosts)
-      @handler_runner.run(execute_callback, @results, @diff_mode, name_resolver,
-        skipped_handler_hosts, unusable_handlers, ignore_errors_resolver,
-        delegate_resolver, @debugger, debug_strategy?)
+      #
+      # The predicate reads @halted_hosts LIVE rather than snapshotting it
+      # because a handler that fails halts its host mid-flush, and ansible
+      # then skips that host's remaining handlers of this same flush
+      # (issue #2033). --force-handlers does not lift that: it only lets a
+      # host that failed BEFORE the flush run handlers at all, so a halt
+      # booked during the flush (tracked separately in
+      # @flush_halted_hosts) always stops the rest.
+      skip_handler_host = ->(host_name : String) : Bool {
+        @unreachable_hosts.includes?(host_name) ||
+        (@halted_hosts.includes?(host_name) && !@force_handlers) ||
+        (@flush_halted_hosts.try(&.includes?(host_name)) || false)
+      }
+      previous_flush_halted_hosts = @flush_halted_hosts
+      @flush_halted_hosts = Set(String).new
+      begin
+        @handler_runner.run(execute_callback, @results, @diff_mode, name_resolver,
+          skip_handler_host, unusable_handlers, ignore_errors_resolver,
+          delegate_resolver, @debugger, debug_strategy?)
+      ensure
+        @flush_halted_hosts = previous_flush_halted_hosts
+      end
     end
 
     # Execute a handler (internal - called via callback)

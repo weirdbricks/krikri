@@ -109,13 +109,15 @@ module Krikri
     # CallbackBase.host_label reads the task keyword for handlers too -
     # live-verified, issue #1245); HandlerRunner has no variable context
     # of its own to resolve it against.
-    # *halted_hosts* - hosts to skip this flush for: a prior task failed
-    # on (unrescued, no ignore_errors:) or the connection was lost. Once
-    # a host is out, it's out entirely, handlers included - and
+    # *skip_host* answers whether a host takes part in this flush at all: a
+    # prior task failed on it (unrescued, no ignore_errors:) or the
+    # connection was lost, and - since it is asked before every handler -
+    # also whether a handler failed for it earlier in this same flush.
+    # Once a host is out, it's out entirely, handlers included - and
     # --force-handlers only rescues the FAILED half (it lifts the halt,
-    # never the unreachability: without the unreachable hosts in this set
-    # an unreachable host's handler dialled the dead endpoint again and
-    # booked a second unreachable in the recap, issue #1704).
+    # never the unreachability: without the unreachable hosts in this
+    # check an unreachable host's handler dialled the dead endpoint again
+    # and booked a second unreachable in the recap, issue #1704).
     # Previously unfiltered: @hosts.each below ran unconditionally, so
     # a host whose LAST regular task failed (round 83's
     # robertdebock.keepalived: "Start keepalived" times out and halts
@@ -131,7 +133,7 @@ module Krikri
       results : Hash(String, Hash(String, Int32)),
       diff_mode : Bool,
       name_resolver : Proc(Task, Host, String)? = nil,
-      halted_hosts : Set(String)? = nil,
+      skip_host : Proc(String, Bool)? = nil,
       unusable_handlers : Set(Task)? = nil,
       ignore_errors_resolver : Proc(Task, Host, Bool)? = nil,
       delegate_resolver : Proc(Task, Host, String?)? = nil,
@@ -209,7 +211,7 @@ module Krikri
           next if unusable_handlers.try(&.includes?(handler))
           @hosts.each do |host|
             run_handler_on_host(handler, handler_index, host, pass,
-              execute_callback, results, diff_mode, name_resolver, halted_hosts,
+              execute_callback, results, diff_mode, name_resolver, skip_host,
               ignore_errors_resolver, delegate_resolver, attachments[host.name],
               already_ran[host.name], second_pass[host.name], bannered,
               debugger, debug_strategy)
@@ -239,7 +241,7 @@ module Krikri
                                     results : Hash(String, Hash(String, Int32)),
                                     diff_mode : Bool,
                                     name_resolver : Proc(Task, Host, String)?,
-                                    halted_hosts : Set(String)?,
+                                    skip_host : Proc(String, Bool)?,
                                     ignore_errors_resolver : Proc(Task, Host, Bool)?,
                                     delegate_resolver : Proc(Task, Host, String?)?,
                                     attached : Set(Int32),
@@ -248,7 +250,7 @@ module Krikri
                                     bannered : Set(Int32),
                                     debugger : String? = nil,
                                     debug_strategy : Bool = false) : Bool
-      return false if halted_hosts.try(&.includes?(host.name))
+      return false if skip_host.try(&.call(host.name))
 
       rendered_name = name_resolver.try(&.call(handler, host)) || handler.name
 
