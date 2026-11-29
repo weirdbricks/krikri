@@ -11,12 +11,14 @@ require "./param_sentinels"
 # JSON::Any so both the hand-rolled FilterEngine and the Crinja
 # registration in jinja_filters.cr can share one implementation.
 #
-# Only FQCN spellings resolve, ipwrap included: bare `ipwrap`/`ipaddr` are
-# not core filters, and real ansible-core fails them ("No filter named
-# 'ipwrap'") even with ansible.utils installed - issues #134/#335. The FQCN
-# `ansible.utils.ipwrap` DOES resolve in real ansible when the collection is
-# installed (Anthony25.postfix renders postfix_mynetworks through
-# `map('ansible.utils.ipwrap')`, issue #1591).
+# The FQCN spellings resolve, and so do the BARE `ipaddr`/`ipv4`/`ipv6`
+# names ansible-core's own runtime data redirects there
+# (ansible_builtin_runtime.yml -> ansible.netcommon -> ansible.utils). Bare
+# `ipwrap`/`ipsubnet`/`ipmath`/... have no hop in either runtime file, and
+# real ansible-core fails them ("No filter named 'ipwrap'") - issues
+# #134/#335. The FQCN `ansible.utils.ipwrap` DOES resolve in real ansible
+# when the collection is installed (Anthony25.postfix renders
+# postfix_mynetworks through `map('ansible.utils.ipwrap')`, issue #1591).
 #
 # The query dispatch mirrors the installed collection's own
 # `ipaddr_utils.ipaddr()` query_func_map exactly - including the

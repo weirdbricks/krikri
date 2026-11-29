@@ -81,15 +81,19 @@ module Krikri
       # to eliminate. (to_nice_yaml used to sit in that exclusion list too,
       # but joined the dispatch itself once lazy-leaf deferral needed its
       # fail-on-access guard - see the to_nice_yaml case below.)
-      # Every BARE ansible.utils ipaddr-family name (ipaddr/ipv4/ipv6/ipsubnet/
-      # ipmath/next_nth_usable/previous_nth_usable/network_in_network/
-      # network_in_usable/ip4_hex/nthhost/ipwrap) is absent from this set:
-      # ansible.utils collection filters, not core, so a `when:` using the
-      # bare spelling hard-fails "No filter named 'x'." like ansible-core
-      # does (issues #134 and #335 - bersace.dockerdns). The FQCN spellings
-      # (`ansible.utils.ipaddr` etc., ipwrap included) ARE listed - the
-      # dispatch accepts them, and the pre-pass must not disagree with the
-      # dispatch.
+      # The BARE `ipaddr`/`ipv4`/`ipv6` names ARE listed: ansible-core's
+      # ansible_builtin_runtime.yml redirects them to ansible.netcommon,
+      # whose meta/runtime.yml redirects them onward to ansible.utils, so a
+      # `when:` using the bare spelling resolves (live-verified on
+      # ansible-core 2.21.6). The rest of the family's bare spellings
+      # (ipsubnet/ipmath/next_nth_usable/previous_nth_usable/
+      # network_in_network/network_in_usable/ip4_hex/nthhost/ipwrap) have
+      # no hop in either runtime file and stay absent, so a `when:` using
+      # them hard-fails "No filter named 'x'." like ansible-core does
+      # (issues #134 and #335). The FQCN spellings (`ansible.utils.ipaddr`
+      # etc., ipwrap included, plus the netcommon spellings of the three
+      # redirected names) ARE listed - the dispatch accepts them, and the
+      # pre-pass must not disagree with the dispatch.
       KNOWN_FILTER_NAMES = Set.new(%w[
         fileglob realpath default d upper lower capitalize title trim
         strip dirname basename length count replace split sort unique
@@ -105,6 +109,8 @@ module Krikri
         rekey_on_member extract from_yaml_all vault unvault ternary
         intersect difference lists_mergeby list_mergeby random map_format
         strftime format
+        ipaddr ipv4 ipv6
+        ansible.netcommon.ipaddr ansible.netcommon.ipv4 ansible.netcommon.ipv6
         ansible.utils.ipaddr ansible.utils.ipv4 ansible.utils.ipv6
         ansible.utils.ipsubnet ansible.utils.ipmath
         ansible.utils.next_nth_usable ansible.utils.previous_nth_usable

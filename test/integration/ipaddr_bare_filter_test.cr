@@ -1,56 +1,56 @@
 require "../minitest_helper"
 
-# Bare `ipaddr` (and the whole ansible.utils ipaddr family) is NOT a core
-# Ansible filter - it lives in the ansible.utils collection, reachable only
-# as `ansible.utils.ipaddr` (issue #335, bersace.dockerdns: the role's own
-# template uses bare `network|ipaddr('netmask')` and
-# `network|ipaddr(1)|ipaddr('address')`). So a playbook using the bare name
-# must fail the same way ansible-core 2.19.11 fails it (live-verified on
-# this host): through the task-arg finalization chain for a `{{ }}` param,
-# and as the template-file COMPILE crash ("Syntax error in template: No
-# filter named 'ipaddr'.", cause Origin the template file) for a .j2 -
-# NOT the "succeed-then-crash" shape the old bare registration produced
-# (`ipaddr(1)`'s integer query died in an Int64->String cast).
+# ansible-core's own runtime data redirects the BARE `ipaddr`/`ipv4`/`ipv6`
+# names to ansible.utils: ansible_builtin_runtime.yml binds them to
+# ansible.netcommon, whose meta/runtime.yml redirects them onward (live-
+# verified on ansible-core 2.21.6 - `network | ipaddr('netmask')` renders
+# 255.255.255.0). The REST of the family has no hop in either runtime file,
+# so bare `ipsubnet`/`ipwrap`/... stay unknown filters exactly like real
+# (issues #134/#335), NOT the "succeed-then-crash" shape the old bare
+# registration produced (`ipaddr(1)`'s integer query died in an
+# Int64->String cast).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-describe "bare ipaddr family is rejected as unknown filters" do
-  it "fails a task-arg bare ipaddr through the finalization chain like ansible-core" do
-    playbook = File.tempname("ipaddr-unknown-filter", ".yml")
+describe "bare ipaddr family resolves through ansible-core's redirect chain" do
+  it "renders bare ipaddr/ipv4/ipv6 in a task-arg template" do
+    playbook = File.tempname("ipaddr-bare-filter", ".yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
         connection: local
         gather_facts: false
         vars:
           network: 192.168.7.0/24
+          network6: 2001:db8::/32
+          first: 192.168.7.0/24
         tasks:
           - debug:
-              msg: "{{ network | ipaddr('netmask') }}"
+              msg: "{{ network | ipaddr('netmask') }}|{{ network | ipv4('netmask') }}|{{ network6 | ipv6('netmask') }}|{{ first | ipaddr(1) | ipaddr('address') }}"
       YAML
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
 
-    text.must_include("No filter named 'ipaddr'")
-    text.must_include("Finalization of task args for 'ansible.builtin.debug' failed")
-    status.success?.must_equal(false)
+    status.success?.must_equal(true)
+    text.must_include("255.255.255.0|255.255.255.0|ffff:ffff::|192.168.7.1")
+    text.wont_include("No filter named")
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "fails a bare ipaddr inside a template file with ansible's compile-crash shape" do
+  it "renders the bertvv.bind revdns idiom from a template file" do
     src = File.tempname("ipaddr-bare-src", ".j2")
     dest = File.tempname("ipaddr-bare-dest")
     playbook = File.tempname("ipaddr-bare-template", ".yml")
-    File.write(src, "{{ network | ipaddr('netmask') }}\n")
+    File.write(src, %(zone "{{ (network | ipaddr('revdns')) }}" IN {\n))
 
     File.write(playbook, <<-YAML)
       - hosts: localhost
         connection: local
         gather_facts: false
         vars:
-          network: 192.168.7.0/24
+          network: 2001:db8::/32
         tasks:
           - template:
               src: #{src}
@@ -59,24 +59,40 @@ describe "bare ipaddr family is rejected as unknown filters" do
 
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
-
-    status.exit_code.must_equal(2)
     text = output.to_s
-    # Byte-verified against ansible-playbook 2.19.11 on the same playbook:
-    # the uncaught TemplateAssertionError takes the crash shape, the
-    # <<< caused by >>> cause naming the bare filter and pointing its
-    # Origin at the TEMPLATE file (path only), the fatal msg keeping the
-    # "Task failed: " prefix.
-    text.must_include("[ERROR]: Task failed: Syntax error in template: No filter named 'ipaddr'.")
-    text.must_include("<<< caused by >>>")
-    text.must_include("Syntax error in template: No filter named 'ipaddr'.\nOrigin: #{src}")
-    text.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: No filter named 'ipaddr'."}))
-    text.wont_include("Failed to render template")
-    File.exists?(dest).must_equal(false)
+
+    status.success?.must_equal(true)
+    text.wont_include("No filter named")
+    File.read(dest).must_equal(
+      %(zone "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." IN {\n)
+    )
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
     File.delete(src) if src && File.exists?(src)
     File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "still rejects a bare family name with no redirect chain" do
+    playbook = File.tempname("ipsubnet-unknown-filter", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          network: 192.168.7.0/24
+        tasks:
+          - debug:
+              msg: "{{ network | ipsubnet(26) }}"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("No filter named 'ipsubnet'")
+    text.must_include("Finalization of task args for 'ansible.builtin.debug' failed")
+    status.success?.must_equal(false)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
   it "renders the ansible.utils FQCN spelling, including the integer ipaddr(1) query" do
