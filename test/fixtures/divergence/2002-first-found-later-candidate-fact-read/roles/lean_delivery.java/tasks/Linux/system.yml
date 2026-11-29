@@ -1,0 +1,13 @@
+---
+- name: Perform install from artifacts
+  block:
+    - name: 'Perform {{ java_binary_type }} install'
+      ansible.builtin.include_tasks:
+        file: "{{ item }}"
+      with_first_found:
+        - files:
+          - '{{ java_distribution }}_{{ java_binary_type }}.yml'
+          - '{{ java_binary_type }}.yml'
+          - '{{ ansible_os_family }}.yml'
+          paths:
+          - tasks/Linux/install

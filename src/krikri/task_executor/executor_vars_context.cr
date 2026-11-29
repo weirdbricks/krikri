@@ -1961,7 +1961,14 @@ module Krikri
 
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
-      candidates.each do |raw|
+      # Every candidate renders BEFORE any is looked for on disk: ansible
+      # hands the whole candidate list to one templar call and only then
+      # walks the search paths, so a deprecated top-level fact named by a
+      # LATER candidate is still read (and still prints its block) when an
+      # EARLIER one matches. lean_delivery.java's files: list names its fact
+      # on the third entry, which real 2.21.6 Origin'd the deprecation at
+      # even though the second entry is the one that exists (issue #2002).
+      rendered = candidates.compact_map do |raw|
         # SCALAR string form (`with_first_found: "{{ undefined_var }}"`):
         # strict - round174 matrix scenario 5b: the keyword's own value is
         # one bare template reference, Ansible templates it strictly
@@ -1990,7 +1997,10 @@ module Krikri
         # treating that as a filename would only produce a confusing
         # "no such file", so skip the candidate instead.
         next if candidate.includes?("{{")
+        candidate
+      end
 
+      rendered.each do |candidate|
         if found = resolve_first_found_path(task, candidate, substitutor)
           return [JSON::Any.new(found)]
         end
