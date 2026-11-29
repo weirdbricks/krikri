@@ -512,6 +512,55 @@ module Krikri
       statuses
     end
 
+    # apt.py's package_status() resolution of a PURELY VIRTUAL name: a name
+    # the apt cache only knows as virtual (apt-cache policy's "Candidate:
+    # (none)", i.e. no versions of its own) that exactly one package
+    # Provides: counts as INSTALLED, and carries that provider's own version,
+    # when the lone provider is. Live-verified against ansible-playbook
+    # 2.21.6: `package: {name: [samba-common, samba-client]}` is ok while
+    # smbclient, samba-client's only provider, is installed (issue #2039's
+    # bertvv.samba "Install Samba packages" task, in check mode). Only the
+    # requested names are ever asked of dpkg, and a purely virtual name has
+    # no dpkg record of its own, so without this the present branch's
+    # is_installed stayed false and check mode ran `apt-get install
+    # --simulate`, reporting changed for a name apt already satisfies.
+    # Everything else keeps real's own split: a real-but-absent package's
+    # Provides: relationship is irrelevant, and a virtual name with more
+    # than one provider is upstream's "let apt-get sort it out" bare-spec
+    # path, which does reach apt-get and so is changed in check mode.
+    # Mirrors apt.cr's own helper (issue #1102); the two plugins are
+    # separate binaries, so it is duplicated rather than shared.
+    private def with_virtual_provider_installs(installed_status : Hash(String, {Bool, String?}), base_names : Array(String)) : Hash(String, {Bool, String?})
+      missing = base_names.uniq.select do |name|
+        next false if name.empty?
+        status = installed_status[name]?
+        status.nil? || !status[0]
+      end
+      return installed_status if missing.empty?
+
+      candidates = apt_candidates_batch(missing)
+      virtual = missing.select do |name|
+        candidate = candidates[name]?
+        candidate && candidate[0] && candidate[1].nil?
+      end
+      return installed_status if virtual.empty?
+
+      providers = apt_reverse_provides_batch(virtual)
+      lone_providers = virtual.compact_map do |name|
+        found = providers[name]? || [] of String
+        found.size == 1 ? {name, found[0]} : nil
+      end
+      return installed_status if lone_providers.empty?
+
+      provider_status = dpkg_installed_status(lone_providers.map(&.[1]).uniq!)
+      lone_providers.each do |(name, provider)|
+        status = provider_status[provider]?
+        next unless status && status[0]
+        installed_status[name] = status
+      end
+      installed_status
+    end
+
     # A `@Group Name` spec (dnf's own comps-group syntax, e.g. RHEL's
     # `@Server with GUI`) is not an RPM package at all - `rpm -q` can
     # never match it (it queries individual RPM packages by name, with
@@ -2258,6 +2307,14 @@ module Krikri
       # the helper is duplicated rather than shared).
       apt_names = names
       installed_status = dpkg_installed_status(apt_names)
+      # install()'s per-spec installed check resolves a purely virtual name
+      # to its lone provider (see with_virtual_provider_installs). remove()
+      # passes state='absent' to package_status, which answers a name with
+      # no cache entry as simply not installed and never consults providers,
+      # so a virtual name must not become a removal target here.
+      if state.in?("present", "latest")
+        installed_status = with_virtual_provider_installs(installed_status, apt_names.map { |pkg| split_name_version(pkg)[0] })
+      end
       # A `NAME=VER` pin is part of the installed question: apt.py's
       # package_status() fnmatches the installed version against the pin,
       # so `libssl-dev=1.0.2k-1~bpo8+1` on a host with a different
