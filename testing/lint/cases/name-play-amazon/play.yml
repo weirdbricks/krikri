@@ -1,0 +1,9 @@
+---
+# A play the pinned capture kept no plugin tree for (amazon.aws, issue
+# #2014): real's loader resolves ec2_ami_info from the installed collection,
+# so ansible-lint still reports the unnamed play's name[play] here.
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: Collect AMI info
+      amazon.aws.ec2_ami_info:
