@@ -128,6 +128,24 @@ describe Krikri::TaskBatcher do
     groups.map { |group| group.map(&.name) }.must_equal([["a"], ["b"], ["c"]])
   end
 
+  it "ends the run at a deploy_helper: task, whose fact the next task templates" do
+    # issue #2003, mbaran0v.ansible_role_prometheus_nginxlog_exporter:
+    # the role's "create release directory" task templates
+    # `deploy_helper.new_release_path` right after the module that
+    # publishes it. Batched together, the file: task's args rendered
+    # before the fact existed and the run failed with "'deploy_helper'
+    # is undefined" where real answered changed.
+    a = task("a")
+    b = Krikri::Task.new("b", "community.general.deploy_helper")
+    c = task("c")
+    c.params["dest"] = "{{ deploy_helper.new_release_path }}"
+    tasks = [a, b, c]
+
+    groups = Krikri::TaskBatcher.plan(tasks)
+
+    groups.map { |group| group.map(&.name) }.must_equal([["a"], ["b"], ["c"]])
+  end
+
   it "ends the run at a block: task" do
     a = task("a")
     b = Krikri::Task.new("b", "_block")

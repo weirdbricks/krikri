@@ -331,6 +331,19 @@ module Krikri
       # answers ok), so leaving it unregistered drops a task real executes.
       # Same shape as the ansible.builtin.timezone/homebrew entries above.
       "ansible.builtin.composer",
+      # deploy_helper (issue #2003, mbaran0v
+      # .ansible_role_prometheus_nginxlog_exporter on rocky): ansible-core
+      # 2.21 moved the module out of ansible.builtin - its own
+      # ansible_builtin_runtime.yml redirects the bare spelling to
+      # community.general.deploy_helper - and real RUNS it, answering
+      # changed on the cold run and ok on the warm one. krikri skipped the
+      # task as an unimplemented plugin, so the `deploy_helper` fact the
+      # role's install.yml is written around never existed and the next
+      # `file: dest: "{{ deploy_helper.new_release_path }}"` task failed
+      # with "'deploy_helper' is undefined" (rc=4 vs real's 0). See
+      # plugins/deploy_helper.cr.
+      "community.general.deploy_helper",
+      "ansible.builtin.deploy_helper",
       # dpkg_divert (0.9.929): Debian file-diversion management
       # (ansible-lockdown ubuntu24 CIS and MindPointGroup debian11 CIS
       # rounds both hard-stopped on it). Debian-family only by nature -

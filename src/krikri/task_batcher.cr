@@ -331,7 +331,7 @@ module Krikri
     # The plugins that publish `ansible_facts` (or top-level registered
     # vars like `services`) as a normal part of *every* run - the full
     # set is every krikri plugin whose result carries ansible_facts:
-    # current_container_facts, ec2_metadata_facts,
+    # current_container_facts, deploy_helper, ec2_metadata_facts,
     # getent, hostname, mount_facts, package_facts, service_facts,
     # set_fact, virt_net - (unlike a plain register:, which
     # references_register? below already guards) write new
@@ -364,9 +364,17 @@ module Krikri
     # when the `when:` got rendered, so the task always silently skipped
     # - a real behavioral divergence (Ansible correctly ran it),
     # not just wasted work.
+    #
+    # deploy_helper (issue #2003, mbaran0v
+    # .ansible_role_prometheus_nginxlog_exporter): its whole point is the
+    # fact it publishes, and the role's very next task templates
+    # `deploy_helper.new_release_path`. Batched with that task, the fact
+    # was still undefined when the file: task's args rendered, so the run
+    # died with "'deploy_helper' is undefined" even though the module
+    # itself had just answered changed.
     private def self.produces_ansible_facts?(task : Task) : Bool
       %w[
-        current_container_facts ec2_metadata_facts getent
+        current_container_facts deploy_helper ec2_metadata_facts getent
         hostname mount_facts package_facts service_facts set_fact virt_net
       ].any? { |name| task.module_name.ends_with?(name) }
     end
