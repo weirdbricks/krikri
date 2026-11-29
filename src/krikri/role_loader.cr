@@ -1396,11 +1396,10 @@ module Krikri
     # collection-shipped role failed outright ("Role not found").
     # Ansible resolves this by searching each configured collections path
     # for `ansible_collections/<namespace>/<collection>/roles/<role>` -
-    # mirrored here against the same locations Ansible checks:
-    # ANSIBLE_COLLECTIONS_PATH (colon-separated, like ANSIBLE_ROLES_PATH),
-    # a playbook-adjacent collections/ dir, ./collections relative to cwd,
-    # and the two real default install locations (~/.ansible/collections,
-    # /usr/share/ansible/collections).
+    # mirrored here against the same locations Ansible checks, in its
+    # order: the playbook-adjacent collections/ dir, then
+    # COLLECTIONS_PATHS (see collections_paths below and
+    # AnsibleConfig.collections_paths).
     #
     # A bare 2-dot name is required (namespace.collection.role) - fewer
     # dots is an ordinary bare/short role name, which must fall through to
@@ -1425,36 +1424,17 @@ module Krikri
     # Public: PluginManager's connection-plugin resolution (fix "the
     # connection plugin 'X' was not found") searches the same controller
     # collection locations for `plugins/connection/<name>.py`.
+    #
+    # Real ansible's collection finder puts the playbook-adjacent
+    # `collections/` dir AHEAD of the configured COLLECTIONS_PATHS
+    # (AnsibleCollectionConfig.playbook_paths), so a collection beside the
+    # playbook shadows the same FQCN under ANSIBLE_COLLECTIONS_PATH -
+    # live-verified against ansible-core 2.21.6 (issue #2010). The bare
+    # `collections` entry is the same dir once krikri-playbook has
+    # chdir'd into the playbook's directory.
     def self.collections_paths(playbook_dir : String = ".") : Array(String)
-      paths = [] of String
-
-      if env_path = ENV["ANSIBLE_COLLECTIONS_PATH"]? || ENV["ANSIBLE_COLLECTIONS_PATHS"]?
-        paths.concat(env_path.split(':').reject(&.empty?))
-      end
-
-      paths << File.join(playbook_dir, "collections")
-      paths << "collections"
-      # Ansible's `~/.ansible/collections` default is a per-user
-      # absolute path (the user's actual home directory), NOT a
-      # path-relative-to-cwd starting with the literal character `~`.
-      # Crystal's `File.expand_path` does NOT expand a leading `~` -
-      # it treats `~` as a literal directory name and joins it to the
-      # CWD, producing `/tmp/~/.ansible/collections` when the binary
-      # is run from `/tmp` and silently finding nothing there. Real
-      # bug surfaced live in round 24 role 2 (dev-sec.hardening
-      # collection form): the FQCN `devsec.hardening.mysql_hardening`
-      # was being looked up as a bare role name first (failing with
-      # "Role not found: ... (looked under ./roles/... and roles/...)")
-      # because the collection path lookup silently never found
-      # `~/.ansible/collections` for any CWD other than `$HOME`. Same
-      # tilde-expansion bug already fixed in
-      # `plugin_helpers/mysql_connection.cr#resolve_option_file_path`
-      # (KNOWN_MISSING.md 0.9.346) and in `BasePlugin#expand_tilde`
-      # (used by every plugin's path-type arg) - mirror the
-      # ENV["HOME"] + System::User-home-directory fallback here too.
-      paths << expand_home_path("~/.ansible/collections")
-      paths << "/usr/share/ansible/collections"
-
+      paths = [File.join(playbook_dir, "collections"), "collections"]
+      paths.concat(AnsibleConfig.collections_paths)
       paths
     end
 
@@ -1463,7 +1443,7 @@ module Krikri
     # a leading `~` resolves to the current user's home directory
     # (via `ENV["HOME"]` first, falling back to the `System::User`
     # passwd entry), otherwise the path is returned unchanged. Used for
-    # the `~/.ansible/collections` default in `collections_paths` above.
+    # the `~/.ansible/roles` default above.
     #
     # `ENV["HOME"]` MUST come first: Ansible resolves `~` with
     # `os.path.expanduser`, which consults `$HOME` before the passwd

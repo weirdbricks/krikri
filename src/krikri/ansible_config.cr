@@ -232,6 +232,46 @@ module Krikri
       nil
     end
 
+    # [defaults] collections_path / ANSIBLE_COLLECTIONS_PATH (`pathspec`) -
+    # ansible's COLLECTIONS_PATHS, live-verified with `ansible-config dump`
+    # against 2.21.6 (issue #2010):
+    #   - either source REPLACES the defaults, so `~/.ansible/collections`
+    #     and `/usr/share/ansible/collections` are not searched behind it;
+    #   - unlike split_pathspec, an empty entry is kept: ansible resolves
+    #     it like any relative path, to the base directory itself, and an
+    #     env var set to "" is a one-entry list (`/x::/y` and `""` both
+    #     put the invocation directory in the list);
+    #   - entries are NOT stripped (`/a : /b` is `['/a ', '<base>/ /b']`
+    #     in ansible too), so this keeps split_pathspec's strip out;
+    #   - the plural ANSIBLE_COLLECTIONS_PATHS / `collections_paths`
+    #     spellings are no longer read;
+    #   - unset, the defaults are `$ANSIBLE_HOME/collections` (ANSIBLE_HOME
+    #     defaulting to `~/.ansible`) and `/usr/share/ansible/collections`.
+    # Ansible's `sys.path` ansible_collections scan
+    # (COLLECTIONS_SCAN_SYS_PATH) and the playbook-adjacent `collections/`
+    # dir are independent of this list; CollectionIndex.roots and
+    # RoleLoader.collections_paths add them.
+    def self.collections_paths : Array(String)
+      if from_env = ENV["ANSIBLE_COLLECTIONS_PATH"]?
+        return split_pathspec_keeping_empty(from_env, base_dir)
+      end
+      if from_ini = get("defaults", "collections_path")
+        return split_pathspec_keeping_empty(from_ini, ini_base_dir)
+      end
+      home = resolve_path(ENV["ANSIBLE_HOME"]? || "~/.ansible", base_dir)
+      [File.join(home, "collections"), "/usr/share/ansible/collections"]
+    end
+
+    private def self.split_pathspec_keeping_empty(value : String, basedir : String) : Array(String)
+      entries = value.empty? ? [""] : value.split(':')
+      # unfrackpath normalizes a trailing slash away (`/abs/` -> `/abs`);
+      # File.expand_path keeps it.
+      entries.map do |entry|
+        resolved = resolve_path(entry, basedir)
+        resolved.rstrip('/').presence || "/"
+      end.uniq!
+    end
+
     # [defaults] library / ANSIBLE_LIBRARY (`pathspec`) - ansible's
     # DEFAULT_MODULE_PATH. Like roles_path this replaces the default list.
     def self.library_paths : Array(String)?

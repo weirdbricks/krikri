@@ -1,0 +1,3 @@
+- name: report which tree served ns.co.r
+  ansible.builtin.debug:
+    msg: "ns.co.r from ANSIBLE_COLLECTIONS_PATH"

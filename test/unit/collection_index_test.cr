@@ -309,4 +309,21 @@ describe Krikri::CollectionIndex do
     roots.any?(&.includes?(".ansible/collections")).must_equal(true)
     roots.includes?("/usr/share/ansible/collections").must_equal(true)
   end
+
+  # Issue #2010: the memoized execution roots follow COLLECTIONS_PATHS, so a
+  # set ANSIBLE_COLLECTIONS_PATH replaces the two default install locations.
+  it "drops the default collection roots when ANSIBLE_COLLECTIONS_PATH is set" do
+    prev = ENV["ANSIBLE_COLLECTIONS_PATH"]?
+    begin
+      ENV["ANSIBLE_COLLECTIONS_PATH"] = "/only-this-root"
+      Krikri::CollectionIndex.reset!
+      roots = Krikri::CollectionIndex.roots
+      roots.first.must_equal("/only-this-root")
+      roots.any?(&.includes?(".ansible/collections")).must_equal(false)
+      roots.includes?("/usr/share/ansible/collections").must_equal(false)
+    ensure
+      prev ? (ENV["ANSIBLE_COLLECTIONS_PATH"] = prev) : ENV.delete("ANSIBLE_COLLECTIONS_PATH")
+      Krikri::CollectionIndex.reset!
+    end
+  end
 end

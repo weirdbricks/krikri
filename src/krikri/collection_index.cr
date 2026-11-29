@@ -96,18 +96,10 @@ module Krikri
       cached = @@roots
       return cached if cached
 
-      roots = [] of String
-      if configured = ENV["ANSIBLE_COLLECTIONS_PATH"]? || ENV["ANSIBLE_COLLECTIONS_PATHS"]?
-        configured.split(':').each do |entry|
-          next if entry.empty?
-          candidate = entry.chomp('/')
-          roots << candidate unless roots.includes?(candidate)
-        end
-      end
-      if home = ENV["HOME"]?
-        roots << File.join(home, ".ansible", "collections")
-      end
-      roots << "/usr/share/ansible/collections"
+      # COLLECTIONS_PATHS exactly as ansible-core computes it: the
+      # ANSIBLE_COLLECTIONS_PATH entries REPLACE the two default install
+      # locations (issue #2010), they are not searched ahead of them.
+      roots = AnsibleConfig.collections_paths
 
       # The python package directories, where a distro/pip ansible-core
       # install keeps its shipped ansible_collections tree. Only an

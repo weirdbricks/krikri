@@ -25,6 +25,9 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_SSH_ARGS
   ANSIBLE_FORKS
   ANSIBLE_DEPRECATION_WARNINGS
+  ANSIBLE_COLLECTIONS_PATH
+  ANSIBLE_COLLECTIONS_PATHS
+  ANSIBLE_HOME
 ]
 
 private def with_ansible_cfg(content : String, & : String ->)
@@ -74,6 +77,53 @@ describe "ansible.cfg reading" do
         File.join(ENV["HOME"]? || Path.home.to_s, "galaxy-roles"),
       ])
       Krikri::AnsibleConfig.library_paths.must_equal([File.join(dir, "library")])
+    end
+  end
+
+  # Issue #2010: COLLECTIONS_PATHS as `ansible-config dump` (2.21.6) reports
+  # it. Either source REPLACES the two default install locations, and an
+  # empty entry resolves to the base directory instead of being dropped.
+  it "resolves [defaults] collections_path like ansible, empty entries included" do
+    with_ansible_cfg("[defaults]\ncollections_path = rel:~/a::/b\n") do |dir|
+      Krikri::AnsibleConfig.collections_paths.must_equal([
+        File.join(dir, "rel"),
+        File.join(ENV["HOME"]? || Path.home.to_s, "a"),
+        dir,
+        "/b",
+      ])
+    end
+  end
+
+  it "lets ANSIBLE_COLLECTIONS_PATH replace both the ini value and the defaults" do
+    with_ansible_cfg("[defaults]\ncollections_path = ./inicoll\n") do |dir|
+      ENV["ANSIBLE_COLLECTIONS_PATH"] = "envcoll:/abs/"
+      Krikri::AnsibleConfig.collections_paths.must_equal([File.join(dir, "envcoll"), "/abs"])
+      ENV["ANSIBLE_COLLECTIONS_PATH"] = ""
+      Krikri::AnsibleConfig.collections_paths.must_equal([dir])
+    end
+  end
+
+  it "falls back to ANSIBLE_HOME/collections and the system dir only when unset" do
+    with_ansible_cfg("[defaults]\ncollections_paths = /plural-ini\n") do |dir|
+      # Neither plural spelling is read by ansible-core any more.
+      ENV["ANSIBLE_COLLECTIONS_PATHS"] = "/plural"
+      ENV["ANSIBLE_HOME"] = "ahome"
+      Krikri::AnsibleConfig.collections_paths.must_equal([
+        File.join(dir, "ahome", "collections"),
+        "/usr/share/ansible/collections",
+      ])
+      ENV.delete("ANSIBLE_HOME")
+      Krikri::AnsibleConfig.collections_paths.must_equal([
+        File.join(ENV["HOME"]? || Path.home.to_s, ".ansible", "collections"),
+        "/usr/share/ansible/collections",
+      ])
+    end
+  end
+
+  it "searches the playbook-adjacent collections dir ahead of the configured paths" do
+    with_ansible_cfg("[defaults]\n") do
+      ENV["ANSIBLE_COLLECTIONS_PATH"] = "/only"
+      Krikri::RoleLoader.collections_paths("/pb").must_equal(["/pb/collections", "collections", "/only"])
     end
   end
 

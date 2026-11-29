@@ -51,7 +51,7 @@ module Krikri
       return find_bare_source(name.lchop(LEGACY_PREFIX), playbook_dir) if name.starts_with?(LEGACY_PREFIX)
 
       parts = name.split('.')
-      return find_collection_source(parts[0], parts[1], parts[2]) if parts.size == 3
+      return find_collection_source(parts[0], parts[1], parts[2], playbook_dir) if parts.size == 3
       find_bare_source(name, playbook_dir)
     end
 
@@ -63,10 +63,11 @@ module Krikri
       nil
     end
 
-    private def find_collection_source(namespace : String, collection : String, name : String) : String?
+    private def find_collection_source(namespace : String, collection : String, name : String,
+                                       playbook_dir : String?) : String?
       relative = File.join("ansible_collections", namespace, collection,
         "plugins", "connection", "#{name}.py")
-      RoleLoader.collections_paths.each do |base|
+      RoleLoader.collections_paths(playbook_dir || ".").each do |base|
         candidate = File.join(base, relative)
         return candidate if File.file?(candidate)
       end
