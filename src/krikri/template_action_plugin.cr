@@ -470,7 +470,7 @@ module Krikri
         nil
       end
 
-      template_vars = prepare_template_vars_json(template_path)
+      template_vars = prepare_template_vars_json(template_path, parsed_template)
 
       # The read deprecations this file's AST names trip are emitted once
       # the render outcome is known (see
@@ -1134,6 +1134,7 @@ module Krikri
       when KrikriJinja::Nodes::IncludeNode, KrikriJinja::Nodes::ExtendsNode, KrikriJinja::Nodes::ImportNode
         # The include machinery resolves its template name at runtime,
         # outside the enclosing frame's prologue.
+        @tree_reads_other_files = true
         @gate_render_failed ? false : template_reads_name?(matcher, node.template, bound)
       when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
         exprs_read_names?(matcher, node.items, bound)
@@ -1203,6 +1204,11 @@ module Krikri
     @frame_gate_names : Set(String)? = nil
     @frame_gate_bound = Set(String).new
     @for_entry_memo = {} of KrikriJinja::Nodes::ForNode => {Bool, Bool}
+
+    # Set by the walk when it reaches an include/import/extends: that file's
+    # own reads are invisible to this template's AST (see
+    # #template_reads_other_files?).
+    @tree_reads_other_files = false
 
     # Walk-position state for the same gate. @gate_dead sticks once the
     # render has died at an earlier spot (nothing after it runs);
@@ -1686,7 +1692,62 @@ module Krikri
     # scope as the message-carrying strict Undefined real 2.19.11 would
     # have instead of silently-renderable raw text (rounds 5300003
     # wasilak.centos-hashiui / 5300004 SathiyarajPeriyannan.vsphere).
-    private def prepare_template_vars_json(template_path : String) : Hash(String, JSON::Any)
+
+    # The stored names this render can reach, from the template's own AST, or
+    # nil when one file cannot answer it. An include/import/extends loads a
+    # file whose reads are only known during the render, and a read in
+    # FULL_SCOPE_NAMES reaches every stored name; both fall back to preparing
+    # the entire scope, the way every template did before issue #2049.
+    private def prepared_var_names(template : KrikriJinja::Nodes::TemplateNode?) : Set(String)?
+      return nil unless template
+      return nil if template_reads_other_files?(template)
+
+      names = Set(String).new
+      collect_template_names(template, names)
+      names.any? { |name| FULL_SCOPE_NAMES.includes?(name) } ? nil : names
+    end
+
+    # Names whose read reaches the whole stored scope: the `vars` dict itself,
+    # and the controller-side lookup entry points - a lookup plugin is handed
+    # every stored name, and `lookup('vars', 'x')` reads one by string.
+    FULL_SCOPE_NAMES = Set{"vars", "lookup", "query"}
+
+    # Whether this file hands its render to another template file (include,
+    # import, extends). The walk runs with no gate armed so a macro body in
+    # any position is visited, the same over-approximation the deprecation
+    # probes use.
+    private def template_reads_other_files?(template : KrikriJinja::Nodes::TemplateNode) : Bool
+      previous_engine = @frame_gate_engine
+      previous_scope = @frame_gate_scope
+      previous_names = @frame_gate_names
+      @frame_gate_engine = nil
+      @frame_gate_scope = nil
+      @frame_gate_names = nil
+      @tree_reads_other_files = false
+      begin
+        probe_walk(->(_name : String) { false }, template)
+        @tree_reads_other_files
+      ensure
+        @frame_gate_engine = previous_engine
+        @frame_gate_scope = previous_scope
+        @frame_gate_names = previous_names
+      end
+    end
+
+    # *template* is this render's parsed file; nil when it did not parse, in
+    # which case the whole scope is prepared as before - the render never gets
+    # far enough to read any of it.
+    #
+    # Only the names the template can read are re-rendered up front. Real
+    # ansible-core templates a variable's value where the template USES it,
+    # so re-rendering the whole scope ran controller-side effects of values
+    # this template never reads: a play var holding
+    # `{{ lookup('kpg_sideeffect') }}` beside a plain template wrote the
+    # lookup's side-effect file on krikri's host and left real ansible's
+    # clean (kpg issue #2049).
+    private def prepare_template_vars_json(template_path : String,
+                                           template : KrikriJinja::Nodes::TemplateNode? = nil) : Hash(String, JSON::Any)
+      prepared_names = prepared_var_names(template)
       substitutor = VarSubstitutor.new(vars: @vars)
       # Strict-undefined COLLECTION for this render's walk (defer_unresolved
       # + a non-nil deferred_leaves tells JinjaRenderer to mark leaves that
@@ -1712,6 +1773,13 @@ module Krikri
       host_name = @vars["inventory_hostname"]?.try(&.as_s?) || @host.name
       vars = {} of String => JSON::Any
       @vars.each do |key, value|
+        unless prepared_names.nil? || prepared_names.includes?(key)
+          # Unread by this file: real never templates it, so its own text is
+          # kept verbatim - a lookup or an unresolvable name in there must not
+          # run (issue #2049).
+          vars[key] = value
+          next
+        end
         if key == "hostvars"
           # The hostvars magic is NOT one host's value: each entry must
           # re-render in ITS OWN host's scope (Ansible's HostVarsVars

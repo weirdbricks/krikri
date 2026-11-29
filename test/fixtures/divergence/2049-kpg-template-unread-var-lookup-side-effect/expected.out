@@ -1,0 +1,17 @@
+
+PLAY [kpg template 26.0] *******************************************************
+
+TASK [Template #26.0] **********************************************************
+changed: [localhost]
+
+TASK [Did the unread variable's lookup run?] ***********************************
+ok: [localhost]
+
+TASK [Report the side effect] **************************************************
+ok: [localhost] => {
+    "msg": "lookup side effect: False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
