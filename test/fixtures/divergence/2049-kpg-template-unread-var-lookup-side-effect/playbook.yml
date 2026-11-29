@@ -1,0 +1,28 @@
+# kpg's "Template #26.0" from 000026-multi-template-happy, reduced to the
+# trigger: the play's other vars and its delegated/looped template task are
+# unrelated to it. The play var holds a controller-side lookup with a side
+# effect, which real ansible runs only when the template reads it; the plain
+# src.txt never does, so neither does real - the stat/debug pair below makes
+# that visible in the transcript instead of only in host state.
+- name: kpg template 26.0
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kpg_lookup_value: "{{ lookup('pipe', 'printf ran > ./lookup-sideeffect.txt') }}"
+  tasks:
+    - name: 'Template #26.0'
+      ansible.builtin.template:
+        backup: false
+        dest: "{{ playbook_dir }}/out2.cfg"
+        force: false
+        newline_sequence: \n
+        src: "{{ playbook_dir }}/src.txt"
+        trim_blocks: true
+    - name: Did the unread variable's lookup run?
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/lookup-sideeffect.txt"
+      register: kpg_side_effect
+    - name: Report the side effect
+      ansible.builtin.debug:
+        msg: "lookup side effect: {{ kpg_side_effect.stat.exists }}"

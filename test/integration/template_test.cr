@@ -980,3 +980,67 @@ describe "template vars with an unresolvable lookup" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
+
+describe "template vars holding a side-effecting lookup" do
+  # Live-verified against ansible-core 2.21.6 (kpg issue #2049): the lookup
+  # runs where the template reads its variable, so a play var this render
+  # never reads must not run it either - the kpg probe wrote a file from such
+  # a var beside a plain template and only krikri's host had it.
+  it "does not run a lookup held by a variable the template never reads" do
+    src = tmp_path("side_effect_unread.j2")
+    dest = tmp_path("side_effect_unread.out")
+    marker = tmp_path("side_effect_unread.marker")
+    File.write(src, "plain\n")
+
+    playbook = File.tempname("template-param-spec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          unread_lookup: "{{ lookup('pipe', 'printf ran > #{marker}') }}"
+        tasks:
+          - name: render
+            ansible.builtin.template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+    output = run_playbook(playbook)
+
+    File.read(dest).must_equal("plain\n")
+    output.must_include("changed: [localhost]")
+    File.exists?(marker).must_equal(false)
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(marker) if marker && File.exists?(marker)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "runs the lookup of a variable the template reads" do
+    src = tmp_path("side_effect_read.j2")
+    dest = tmp_path("side_effect_read.out")
+    File.write(src, "value={{ read_lookup }}\n")
+
+    playbook = File.tempname("template-param-spec", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          read_lookup: "{{ lookup('pipe', 'printf read') }}"
+        tasks:
+          - name: render
+            ansible.builtin.template:
+              src: #{src}
+              dest: #{dest}
+      YAML
+    run_playbook(playbook)
+
+    File.read(dest).must_equal("value=read\n")
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end
