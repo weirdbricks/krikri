@@ -1,0 +1,18 @@
+
+PLAY [Repro issue 2029: package_facts with an unusable apt manager] ************
+
+TASK [Gather package facts] ****************************************************
+[ERROR]: Task failed: Module failed: Could not detect a supported package manager from the following list: ['apt'], or the required Python library is not installed. Check warnings for details.
+Origin: <WORK>/playbook.yml:15:7
+
+13     PATH: "{{ playbook_dir }}/no-apt-bin"
+14   tasks:
+15     - name: Gather package facts
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not detect a supported package manager from the following list: ['apt'], or the required Python library is not installed. Check warnings for details."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Requested package manager apt was not usable by this module: Failed to import the required Python library (apt) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter

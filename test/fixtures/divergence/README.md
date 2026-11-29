@@ -91,6 +91,12 @@ the normalized transcript to `expected.out`. Capture rules:
     path in the failure, so the recording could otherwise only pin the wall
     clock of its own capture. The log directory, the `-debug-<n>.log` suffix and
     the message around it are still compared.
+  - the recording machine's own name in `missing_required_lib`'s
+    `on <hostname>'s Python <interpreter>` text (issue #2029): both engines
+    report the run machine (`platform.node()`/the target's own uname), so a
+    committed recording that kept it could only replay where it was captured.
+    Only that context is rewritten, to `<HOST>`; the interpreter path, the
+    library name and every surrounding word are still compared.
 - A case whose trigger lives in the RUNNING process's environment rather than in
   the play (issue #1643: the synchronize module's `get_bin_path` probe only fails
   when no rsync is on PATH, and the play's `environment:` keyword reaches only
