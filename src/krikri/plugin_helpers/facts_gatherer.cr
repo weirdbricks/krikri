@@ -981,8 +981,12 @@ module Krikri
         # to ID_LIKE for names family_for doesn't know (e.g. "Rocky Linux"
         # from an NA-entry parse) exactly like Ansible's own order.
         if file_facts = Krikri::PluginHelpers::DistributionFacts.distribution_file_facts(os_info["ID"]? || "")
-          file_facts.each { |key, value| facts[key] = value }
-          if refined = file_facts["distribution"]?
+          # The collector's internal bare spellings are namespaced before they
+          # reach ansible_facts - see DistributionFacts.namespaced_file_facts
+          # (issue #2020).
+          namespaced = Krikri::PluginHelpers::DistributionFacts.namespaced_file_facts(file_facts)
+          namespaced.each { |key, value| facts[key] = value }
+          if refined = namespaced["ansible_distribution"]?
             facts["ansible_distribution"] = refined
             new_family = Krikri::PluginHelpers::DistributionFacts.family_for(refined)
             if new_family.nil?

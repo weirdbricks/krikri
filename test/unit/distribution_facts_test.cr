@@ -87,4 +87,35 @@ describe Krikri::PluginHelpers::DistributionFacts do
       Krikri::PluginHelpers::DistributionFacts.family_for("Nonesuch").must_be_nil
     end
   end
+
+  describe ".namespaced_file_facts" do
+    # A RedHat-family parse (Rocky's /etc/redhat-release) is the shape that
+    # used to leak bare keys into the fact store and make an author var named
+    # `distribution` read as the deprecated fact (issue #2020).
+    it "prefixes the parse's bare overrides and leaves the file_* keys alone" do
+      Krikri::PluginHelpers::DistributionFacts.namespaced_file_facts({
+        "ansible_distribution_file_variety" => "RedHat",
+        "ansible_distribution_file_path"    => "/etc/redhat-release",
+        "ansible_distribution_file_parsed"  => "True",
+        "distribution"                      => "Rocky",
+      }).must_equal({
+        "ansible_distribution_file_variety" => "RedHat",
+        "ansible_distribution_file_path"    => "/etc/redhat-release",
+        "ansible_distribution_file_parsed"  => "True",
+        "ansible_distribution"              => "Rocky",
+      })
+    end
+
+    it "prefixes every bare override a parse can produce, including version keys" do
+      Krikri::PluginHelpers::DistributionFacts.namespaced_file_facts({
+        "ansible_distribution_file_variety" => "Alpine",
+        "distribution"                      => "Alpine",
+        "distribution_version"              => "3.19.1",
+      }).keys.sort!.must_equal([
+        "ansible_distribution",
+        "ansible_distribution_file_variety",
+        "ansible_distribution_version",
+      ])
+    end
+  end
 end

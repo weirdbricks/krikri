@@ -334,6 +334,25 @@ module Krikri
         end
         nil
       end
+
+      # #distribution_file_facts with every key in the form ansible_facts
+      # actually carries it. Ansible's collector keeps the bare spellings
+      # internally (`distribution`, `distribution_version`, ...) and the
+      # fact namespace prefixes them on the way out, so no bare key is ever
+      # a top-level variable. A store that kept them made the INJECT_FACTS_
+      # AS_VARS lookup accept an author var whose name happened to match
+      # one: on a RedHat-family host the file parse's `distribution` key
+      # made `distribution: '{{ ansible_distribution }}'` (read from a
+      # with_first_found candidate) look like the deprecated fact itself,
+      # and the block was Origined at the candidate instead of the value's
+      # own declaration (arillso.logrotate, issue #2020).
+      def self.namespaced_file_facts(file_facts : Hash(String, String)) : Hash(String, String)
+        namespaced = Hash(String, String).new
+        file_facts.each do |key, value|
+          namespaced[key.starts_with?("ansible_") ? key : "ansible_#{key}"] = value
+        end
+        namespaced
+      end
     end
   end
 end
