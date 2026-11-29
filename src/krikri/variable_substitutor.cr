@@ -2541,45 +2541,31 @@ module Krikri
       found.first?
     end
 
-    # The same path for the FIRST leaf, in declaration order, whose stored
-    # template text NAMES one of the injected top-level facts - the static
-    # template-file scan's shape
-    # (TemplateActionPlugin#re_rendered_var_fact_origin). A templating
-    # operation keeps only a fact's FIRST access (see
-    # #current_fact_deprecation_op) and a container's leaves render in
-    # declaration order, so a template that consumes the whole value warns
-    # once, at the earliest fact-naming leaf (issue #1354: totaldebug
-    # .motd's motd_info list names five facts and real pins its one block
-    # at the first).
-    #
-    # *access* is the key/index path the template itself subscripts the
-    # name with, when the parsed AST showed one: that read reaches only
-    # the named subtree, so a fact-naming sibling never gets the warning.
-    # A path that does not resolve there reads nothing real would warn
-    # about (an undefined subscript, a plain leaf), so the answer is nil.
-    def self.fact_leaf_components(container : JSON::Any?, vars : Hash(String, JSON::Any), access : Array(String)? = nil) : Array(String)?
+    # The subtree *access* - the key/index path the template itself
+    # subscripts a variable with (see
+    # TemplateActionPlugin#record_read_path) - reaches inside *container*,
+    # or nil when the path does not resolve there. A read through such a
+    # path reaches only that subtree, so a fact-naming sibling never gets
+    # its deprecation (issue #1354), and an undefined subscript reads
+    # nothing real would warn about.
+    def self.access_subtree(container : JSON::Any?, access : Array(String)?) : JSON::Any?
       base = container
-      prefix = [] of String
-      if access
-        access.each do |component|
-          case raw = base.try(&.raw)
-          when Array
-            index = component.to_i?
-            return nil unless index && index >= 0 && index < raw.size
-            base = raw[index]
-          when Hash
-            entry = raw[component]?
-            return nil unless entry
-            base = entry
-          else
-            return nil
-          end
-          prefix << component
+      return base unless access
+      access.each do |component|
+        case raw = base.try(&.raw)
+        when Array
+          index = component.to_i?
+          return nil unless index && index >= 0 && index < raw.size
+          base = raw[index]
+        when Hash
+          entry = raw[component]?
+          return nil unless entry
+          base = entry
+        else
+          return nil
         end
       end
-      found = [] of Array(String)
-      collect_fact_leaf_components(base, vars, prefix, found)
-      found.first?
+      base
     end
 
     # The same path for the unique leaf whose stored template text READS
@@ -2617,22 +2603,6 @@ module Krikri
         end
       when String
         found << path if raw == text
-      end
-    end
-
-    private def self.collect_fact_leaf_components(value : JSON::Any?, vars : Hash(String, JSON::Any), path : Array(String), found : Array(Array(String))) : Nil
-      case raw = value.try(&.raw)
-      when Array
-        raw.each_with_index do |item, index|
-          collect_fact_leaf_components(item, vars, path + [index.to_s], found)
-        end
-      when Hash
-        raw.each do |key, item|
-          collect_fact_leaf_components(item, vars, path + [key], found)
-        end
-      when String
-        return unless raw.includes?("{{") || raw.includes?("{%")
-        found << path if raw.scan(/ansible_[A-Za-z0-9_]+/).any? { |match| top_level_fact_name?(match[0], vars) }
       end
     end
 

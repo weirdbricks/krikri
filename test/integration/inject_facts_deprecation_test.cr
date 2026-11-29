@@ -1358,6 +1358,37 @@ describe "INJECT_FACTS_AS_VARS deprecation from a template task's variable scope
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
+  # Issue #2005 (ajsalminen.hosts): the template loops a role default whose
+  # leaves only FORWARD to other values, so no leaf of that container names
+  # the fact itself - real templates each leaf lazily and Origin'd the block
+  # at the address leaf two containers down, while krikri's container scan
+  # stopped at "no leaf names a fact" (live-verified against 2.21.6).
+  it "warns at the innermost declaration of a container leaf that only forwards" do
+    dir = template_role_dir("inject-facts-template-container-chain")
+    File.write(File.join(dir, "roles", "vm_like", "defaults", "main.yml"), <<-YAML)
+      ---
+      hosts_default_ipv4_hosts:
+        address: "{{ ansible_default_ipv4.address }}"
+        hostnames:
+          - "{{ inventory_hostname }}"
+
+      hosts_default_hosts:
+        - "{{ hosts_default_ipv4_hosts }}"
+
+      hosts_all_hosts: "{{ hosts_default_hosts | union([]) }}"
+      YAML
+    File.write(File.join(dir, "roles", "vm_like", "templates", "config.j2"),
+      "{% for definition in hosts_all_hosts %}{{ definition.address }}\n{% endfor %}")
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", File.join(dir, "play.yml")], output: stdout, error: stderr, chdir: dir)
+
+    stderr = stderr.to_s
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("Origin: #{File.join(dir, "roles", "vm_like", "defaults", "main.yml")}:3:12\n")
+  end
+
   # Issue #1603 (Anthony25.postfix): a template that BOTH reaches a fact
   # through another value's own template and names the fact directly is
   # still ONE templating operation, and real keeps only its first access -
