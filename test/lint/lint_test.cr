@@ -412,6 +412,23 @@ module Krikri::Lint
       end
     end
 
+    it "validates an empty-captured collection's module args instead of refusing the task" do
+      # ansible-lint's controller had amazon.aws installed, so its syntax
+      # check resolved these tasks and its args rule reported the invalid
+      # ones; krikri's empty baked tree must not turn them into unknown
+      # modules (issue #2015).
+      dir = PluginSpecHelper.tmp_path("lint_amazon_aws_args")
+      FileUtils.mkdir_p(dir)
+      path = File.join(dir, "play.yml")
+      File.write(path, "---\n- name: AWS play\n  hosts: all\n  tasks:\n" \
+                        + "    - name: K1 missing required name\n      amazon.aws.ec2_key:\n" \
+                           + "    - name: K2 force non-bool\n      amazon.aws.ec2_key:\n" \
+                              + "        name: k\n        force: notabool\n")
+      violations = Runner.new(RuleRegistry.default).run([path])
+      violations.map(&.rule_id).wont_include("syntax-check[unknown-module]")
+      violations.select { |v| v.rule_id == "args[module]" }.map(&.line).must_equal([5, 7])
+    end
+
     it "reports only the syntax-check match on a playbook whose module names the controller cannot resolve" do
       # Upstream: the unresolvable `krikri_ok` fails ansible's playbook
       # syntax check (syntax-check[unknown-module]) and no other rule

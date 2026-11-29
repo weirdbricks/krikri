@@ -1,0 +1,12 @@
+---
+# The baked amazon.aws record carries an empty plugin tree, but the release
+# real's loader imports ships ec2_key, so ansible-lint validates this task's
+# arguments and reports args[module]. Reading that empty tree as "no such
+# module" made krikri-lint refuse the whole playbook instead (issue #2015).
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: State outside the choices list
+      amazon.aws.ec2_key:
+        name: k
+        state: bogus
