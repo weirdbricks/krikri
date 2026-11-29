@@ -97,4 +97,34 @@ describe Krikri::YamlSourceMap do
     map.at?("").must_equal({1, 1})
     map.at?("0/tasks/0").must_be_nil
   end
+
+  it "finds the nested leaf that names something under a container value" do
+    # `leaf_naming` answers which nested VALUE of a container a warning's
+    # Origin belongs to (issue #2034: a fact read inside a set_fact list
+    # leaf is attributed to that leaf, not to the list item above it).
+    # Keys themselves are never recorded, so a container key spelling the
+    # needle cannot answer for a leaf.
+    content = <<-YAML
+      - name: play
+        hosts: all
+        tasks:
+        - name: produce
+          ansible.builtin.set_fact:
+            tmpmon:
+              - proto: http
+                name: '{{ ansible_fqdn }}'
+              - proto: https
+                name: '{{ ansible_hostname }}'
+      YAML
+
+    map = Krikri::YamlSourceMap.scan(content)
+    value_path = "0/tasks/0/ansible.builtin.set_fact/tmpmon"
+    map.key_value_after("tmpmon", 5).try(&.[0]).must_equal(value_path)
+    map.leaf_naming(value_path, "ansible_fqdn").must_equal({8, 17})
+    map.leaf_naming(value_path, "ansible_hostname").must_equal({10, 17})
+    map.leaf_naming(value_path, "http").must_equal({7, 18})
+    map.leaf_naming(value_path, "set_fact").must_be_nil
+    # A scalar value node has no leaves below it to confuse.
+    map.leaf_naming("0/tasks/0/name", "ansible_fqdn").must_be_nil
+  end
 end

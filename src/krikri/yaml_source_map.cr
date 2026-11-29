@@ -26,6 +26,11 @@ module Krikri
     alias DuplicateKey = Tuple(String, Int32, Int32)
 
     @positions = Hash(String, Pos).new
+    # The scalar text of every recorded VALUE leaf, keyed like @positions.
+    # A caller that must find which nested value of a container names
+    # something (a deprecation Origin belongs to the leaf, not to the
+    # container) cannot answer that from the marks alone.
+    @leaf_texts = Hash(String, String).new
     @duplicate_keys = Array(DuplicateKey).new
     @collection_key_pos : Pos? = nil
 
@@ -101,6 +106,21 @@ module Krikri
     # find which nested value of a YAML subtree names something.
     def leaves_under(prefix : String) : Array(Pos)
       @positions.select { |path, _| path == prefix || path.starts_with?("#{prefix}/") }.values
+    end
+
+    # The first VALUE scalar nested under *prefix* whose own text includes
+    # *needle*, in document order. ansible-core tags every YAML scalar with
+    # its defining position, so a template read reached while a container
+    # value renders is attributed to that leaf's token rather than to the
+    # container's key; the first match is the leaf real reaches first when
+    # it renders the container's leaves in declaration order.
+    def leaf_naming(prefix : String, needle : String) : Pos?
+      @positions.each do |path, pos|
+        next unless path.starts_with?("#{prefix}/")
+        next unless (text = @leaf_texts[path]?)
+        return pos if text.includes?(needle)
+      end
+      nil
     end
 
     # The top-level sequence entries as (index, start line) pairs sorted
@@ -214,7 +234,9 @@ module Krikri
         return
       end
 
-      @positions[node_path(stack)] = pos(mark)
+      path = node_path(stack)
+      @positions[path] = pos(mark)
+      @leaf_texts[path] = text if text
     end
 
     # Builds the path for the node about to be recorded, consuming the

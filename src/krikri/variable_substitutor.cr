@@ -2357,6 +2357,16 @@ module Krikri
       end
       return unless site = current_task_param
       return site.origin if site.origin
+      # A container param value's own nested leaves are separate YAML
+      # scalars, each tagged with its defining position, and real templates
+      # a container argument leaf by leaf - so a fact read inside one is
+      # pinned at THAT leaf's value token, not at the argument key or the
+      # list item it sits under (issue #2034: criecm.nginx's `set_fact:`
+      # list literal reported the `- proto: http` item line where real
+      # named the `name: '{{ ansible_fqdn }}'` leaf).
+      if name && (leaf_origin = ResultDisplay.param_container_leaf_origin(site.source_file, site.source_line, site.key, name))
+        return leaf_origin
+      end
       # A block-sequence param value is its own set of YAML scalars, and
       # real tags each of them, so a fact read inside one is pinned at the
       # ITEM that named it - `debug: msg: [...]` containing the fact
@@ -2785,10 +2795,58 @@ module Krikri
     # `ansible_facts[...]` read all build a fresh untagged value and stay
     # silent (issue #1871, live-verified against 2.21.6). The as-written
     # value text comes from the write, see #set_fact_value_text.
+    #
+    # The tag rides LEAF values, so a CONTAINER keeps it wherever one of
+    # its leaves copied such a value through: a list literal whose leaf is
+    # `name: '{{ ansible_fqdn }}'`, or the new list a `union(tmpmon)` build
+    # from it, still accesses a tagged leaf on every later read and warns
+    # again (issue #2034, criecm.nginx, live-verified against 2.21.6).
+    # Only a read that rebuilds a scalar - a concatenation, a length, a
+    # join - drops it.
     private def self.set_fact_fact_tagged_value?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
       return false if depth > 8
       text = set_fact_value_text(host_name, name) || return false
       stripped = text.strip
+      if container = json_container_text(stripped)
+        return container_carries_tagged_leaf?(container, vars, depth)
+      end
+      if single_top_level_span?(stripped) && (stored = vars[name]?) && (stored.as_h? || stored.as_a?)
+        return true if ConditionalEvaluator.referenced_names(stripped[2..-3].strip).any? { |referenced| top_level_fact_name?(referenced, vars, depth + 1) }
+      end
+      tagged_fact_copy_text?(stripped, vars, depth)
+    end
+
+    # The container a set_fact param's as-written wire text carries. A
+    # literal mapping/sequence value reaches the write as JSON (see
+    # parse_module_params' set_fact branch); a `{{ }}` template does not,
+    # so a value that merely STARTS with a brace cannot pass for one.
+    private def self.json_container_text(text : String) : JSON::Any?
+      return nil unless text.starts_with?('{') || text.starts_with?('[')
+      return nil if text.starts_with?("{{")
+      parsed = JSON.parse(text)
+      parsed.raw.is_a?(Hash) || parsed.raw.is_a?(Array) ? parsed : nil
+    rescue JSON::ParseException
+      nil
+    end
+
+    private def self.container_carries_tagged_leaf?(node : JSON::Any, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+      case raw = node.raw
+      when Hash
+        raw.each_value.any? { |value| container_carries_tagged_leaf?(value, vars, depth) }
+      when Array
+        raw.any? { |item| container_carries_tagged_leaf?(item, vars, depth) }
+      when String
+        tagged_fact_copy_text?(raw.strip, vars, depth)
+      else
+        false
+      end
+    end
+
+    # Whether one value text is a bare copy of an already-tagged spelling -
+    # the whole value is one `{{ }}` span a filter chain may pass through
+    # unchanged (see #identity_preserving_filter?), rooted at a name that
+    # still reads a tagged value.
+    private def self.tagged_fact_copy_text?(stripped : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
       return false unless single_top_level_span?(stripped)
       chain = VariableSubstitutor::FilterEngine.split_chain(stripped[2..-3].strip)
       return false if chain.empty?
