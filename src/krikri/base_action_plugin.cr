@@ -85,7 +85,16 @@ module Krikri
     # nil only for direct test construction.
     getter action_name : String?
 
-    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil)
+    # The task's resolved become:/become_user:, handed over by the
+    # executor's own dispatch sites. Ansible's action plugin sees both on
+    # play_context, and ansible.posix's synchronize derives the remote
+    # rsync's `--rsync-path` from them (see
+    # SynchronizeActionPlugin#apply_become_rsync_path!); no other
+    # controller-side action consults them today.
+    getter? become : Bool
+    getter become_user : String?
+
+    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil, @become : Bool = false, @become_user : String? = nil)
     end
 
     # Execute action on controller

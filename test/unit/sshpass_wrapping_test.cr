@@ -218,10 +218,11 @@ end
 describe "SynchronizeRsync rsh sshpass decision (sshpass_wrapping_test.cr)" do
   it "wraps the rsh ssh in sshpass -e by default and unwraps it on the askpass path" do
     params = {} of String => String
+    ssh = Krikri::SynchronizeRsync.resolve_bin_path("ssh") || "ssh"
     wrapped = Krikri::SynchronizeRsync.build_argv("/tmp/src", "root@h:/tmp/dest", params, password: "pw")
     rsh = wrapped.find(&.starts_with?("--rsh="))
     rsh.nil?.must_equal(false)
-    (rsh || "").includes?("sshpass -e ssh -S none").must_equal(true)
+    (rsh || "").includes?("sshpass -e #{ssh} -S none").must_equal(true)
 
     unwrapped = Krikri::SynchronizeRsync.build_argv("/tmp/src", "root@h:/tmp/dest", params, password: "pw", wrap_rsh_sshpass: false)
     rsh2 = unwrapped.find(&.starts_with?("--rsh="))

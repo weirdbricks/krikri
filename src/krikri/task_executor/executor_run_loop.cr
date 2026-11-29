@@ -3260,8 +3260,11 @@ module Krikri
 
       # Ansible validates the become: keyword for every task before any
       # action plugin runs, so a non-boolean templated become: fails debug:
-      # and the other controller-side actions too (issue #143).
-      begin
+      # and the other controller-side actions too (issue #143). The value
+      # also rides into the dispatch: real's action plugin reads
+      # play_context.become (synchronize derives its remote rsync's
+      # --rsync-path from it).
+      task_become = begin
         resolve_task_become(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
@@ -3284,7 +3287,8 @@ module Krikri
         # directory"). Batchable tasks never carry delegate_to:, so this is
         # nil in practice here.
         action_result = ActionPluginManager.execute_action(task.module_name, substituted_params, vars_context, host, @inventory, task.delegate_to ? host : nil, resolve_task_check_mode(task, vars_context), nil, task.action_name,
-          task_source_file: task.source_file, task_source_line: task.source_line, task_raw_params: task.params)
+          task_source_file: task.source_file, task_source_line: task.source_line, task_raw_params: task.params,
+          become: task_become, become_user: substituted_become_user)
         emit_assert_that_deprecations(task, substituted_params, action_result, vars_context)
 
         unless action_result.success?
@@ -4088,8 +4092,10 @@ module Krikri
 
       # Ansible validates the become: keyword before any action plugin runs,
       # so a non-boolean templated become: fails debug: and the other
-      # controller-side actions too (issue #143).
-      begin
+      # controller-side actions too (issue #143). The value also rides into
+      # the dispatch: real's action plugin reads play_context.become
+      # (synchronize derives its remote rsync's --rsync-path from it).
+      task_become = begin
         resolve_task_become(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
@@ -4123,7 +4129,9 @@ module Krikri
             task.action_name,
             task_source_file: task.source_file,
             task_source_line: task.source_line,
-            task_raw_params: task.params
+            task_raw_params: task.params,
+            become: task_become,
+            become_user: substituted_become_user
           )
         end
         # The deadline expired during the action stage itself (real's

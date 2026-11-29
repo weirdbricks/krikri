@@ -54,13 +54,15 @@ module Krikri
   # action plugin passes to that delegate-side module is not sent (this
   # engine never ships a connection password to a remote plugin binary),
   # so a PASSWORD-authenticated inventory host needs key/agent auth for
-  # rsync's own ssh from the delegate; (2) become: is not rewritten into
-  # `rsync_path: sudo rsync` (unmodeled for every shape, delegate or not)
-  # and the delegate-side module is dispatched with the task's own become
-  # setting where real clears it; (3) the `_substitute_controller` flag
-  # real's action plugin raises BY ITSELF for a localhost inventory host
-  # with a remote delegate is still not raised here (an explicitly
-  # requested one is honored - see #substitute_controller_paths).
+  # rsync's own ssh from the delegate; (2) the become-derived
+  # `rsync_path: sudo -u <user> rsync` is applied to the ssh and remote-
+  # delegate shapes but not the aws_ssm transport, whose hidden rsh takes
+  # no `sudo` command line, and the delegate-side module is dispatched
+  # with the task's own become setting where real clears it; (3) the
+  # `_substitute_controller` flag real's action plugin raises BY ITSELF
+  # for a localhost inventory host with a remote delegate is still not
+  # raised here (an explicitly requested one is honored - see
+  # #substitute_controller_paths).
   class SynchronizeActionPlugin < ActionPlugin
     # synchronize's `type: bool` options (ansible.posix.synchronize spec,
     # declaration order). AnsibleModule converts every provided bool param
@@ -395,8 +397,42 @@ module Krikri
 
       dest_port = resolve_dest_port
 
+      # Only when rsync's own end is remote (dest_is_local false in real):
+      # a local-connection task needs no escalation on the far side.
+      apply_become_rsync_path! unless local_connection?
       argv = SynchronizeRsync.build_argv(src, dest, @params, private_key, dest_port, conn_password, wrap_rsh_sshpass: SSHManager.sshpass_available?)
       finish(argv, conn_password)
+    end
+
+    # ansible.posix's action plugin derives the remote rsync's command line
+    # from the task's own privilege escalation whenever the task sets no
+    # rsync_path: of its own:
+    #
+    #   if self._play_context.become and not rsync_path:
+    #       rsync_path = 'sudo -u %s rsync' % become_user
+    #
+    # (its sudo branch, the only become method this engine escalates
+    # through). The round's transcript shows the result: a play-level
+    # `become: true` makes real report `--rsync-path='sudo -u root rsync'`
+    # even though the module itself runs unescalated on the controller.
+    # sudo's own become_user option defaults to root, so play_context
+    # always carries a user there. nil when the task has become off.
+    private def become_rsync_path : String?
+      return nil unless @become
+      user = @become_user
+      user = "root" if user.nil? || user.empty?
+      "sudo -u #{user} rsync"
+    end
+
+    # The same derivation for the paths that run rsync from this process.
+    # A task's explicit rsync_path: keeps its value; Python's falsy empty
+    # string counts as absent, exactly like an omitted one.
+    private def apply_become_rsync_path! : Nil
+      existing = @params["rsync_path"]?
+      return if existing && !existing.empty?
+      if path = become_rsync_path
+        @params["rsync_path"] = path
+      end
     end
 
     private def delegate_to_local_controller_path(src : String, dest : String, mode : String, private_key : String?, conn_password : String?) : ActionResult?
@@ -410,6 +446,7 @@ module Krikri
           end
           src, dest = substitute_controller_paths(src, dest)
           dest_port = resolve_dest_port(task_host)
+          apply_become_rsync_path!
           argv = SynchronizeRsync.build_argv(src, dest, @params, private_key, dest_port, conn_password, wrap_rsh_sshpass: SSHManager.sshpass_available?)
           return finish(argv, conn_password)
         end
@@ -548,6 +585,13 @@ module Krikri
       params = @params.dup
       params["src"] = src
       params["dest"] = dest
+      # The delegate's module is real's module process, so the
+      # become-derived rsync_path has to travel in the params that
+      # binary builds its argv from.
+      existing = params["rsync_path"]?
+      if (path = become_rsync_path) && (existing.nil? || existing.empty?)
+        params["rsync_path"] = path
+      end
       # The action plugin always hands the module the ssh port of the
       # OTHER end (inv_port from the ORIGIN's task vars). The module's own
       # fallback would read the DELEGATE's port, which it now runs on.

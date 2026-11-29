@@ -117,6 +117,17 @@ describe Krikri::SynchronizeRsync do
       rsh.must_include("-o UserKnownHostsFile=/dev/null")
     end
 
+    # The module resolves its ssh through get_bin_path('ssh',
+    # required=True), so real's reported cmd carries the absolute path
+    # (/usr/bin/ssh), never the bare name a shell would have to look up.
+    it "names the get_bin_path-resolved ssh binary in --rsh" do
+      ssh = Krikri::SynchronizeRsync.resolve_bin_path("ssh")
+      skip "no ssh binary on this machine" unless ssh
+      argv = Krikri::SynchronizeRsync.build_argv("/local", "root@web:/remote", Hash(String, String).new, dest_port: 22)
+      rsh = argv.find! { |arg| arg.starts_with?("--rsh=") }
+      rsh.must_equal("--rsh=#{ssh} -S none -o Port=22 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null")
+    end
+
     it "omits the host-key-check pair when verify_host is true" do
       argv = Krikri::SynchronizeRsync.build_argv("/local", "root@web:/remote", {
         "verify_host" => "yes",

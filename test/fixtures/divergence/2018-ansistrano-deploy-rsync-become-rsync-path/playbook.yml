@@ -1,0 +1,31 @@
+---
+# The task krikri-role-tester extracted from ansistrano.deploy (round
+# round29932121); only the play is adapted, the task body is the role's own
+# (roles/ansistrano.deploy/tasks/update-code/rsync.yml:6). The role defaults
+# it reads are spelled out because the task runs inline instead of through
+# the role; the three `| default(omit)` params are left out, which is the
+# same absence real receives.
+#
+# The play keeps the role's play-level `become: true` and an ssh task host:
+# both decide the rsync argv ansible.posix builds (the become-derived
+# --rsync-path and the get_bin_path('ssh')-resolved --rsh), and rsync fails
+# on the dead endpoint's ssh before touching either path. The inventory's
+# ansible_connection=ssh is what keeps the target remote even though the
+# corpus harness passes -c local.
+- hosts: target
+  become: true
+  gather_facts: false
+  vars:
+    ansistrano_deploy_from: "{{ playbook_dir }}/"
+    ansistrano_shared_rsync_copy_path: /var/www/my-app/shared/.shared-copy
+    ansistrano_rsync_set_remote_user: yes
+  tasks:
+    - name: ANSISTRANO | RSYNC | Rsync application files to remote shared copy
+      synchronize:
+        src: "{{ ansistrano_deploy_from }}"
+        dest: "{{ ansistrano_shared_rsync_copy_path }}"
+        set_remote_user: "{{ ansistrano_rsync_set_remote_user }}"
+        recursive: yes
+        delete: yes
+        archive: yes
+        compress: yes

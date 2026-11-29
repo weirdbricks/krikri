@@ -1323,6 +1323,15 @@ module Krikri
       end
 
       if ActionPluginManager.has_action_plugin?(handler.module_name)
+        # real's action plugin reads play_context.become (synchronize
+        # derives its remote rsync's --rsync-path from it), and real
+        # resolves/validates the become: keyword before handler.run, so the
+        # dispatch resolves it the same way the module path below does.
+        action_become = begin
+          resolve_task_become(handler, host, vars_context, substitutor)
+        rescue ex : UndefinedVariableError
+          return keyword_failure_json(ex, handler)
+        end
         # task_host is the TASK's own host, passed only when delegate_to: is
         # in play - same rule as the regular-task call sites in
         # executor_run_loop.cr (synchronize's dest_is_local branch must not
@@ -1341,7 +1350,9 @@ module Krikri
             handler.action_name,
             task_source_file: handler.source_file,
             task_source_line: handler.source_line,
-            task_raw_params: handler.params
+            task_raw_params: handler.params,
+            become: action_become,
+            become_user: substituted_become_user
           )
         end
         # The deadline expired during the action stage itself - same
