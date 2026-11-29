@@ -79,11 +79,87 @@ module Krikri
   # asking the interpreter is just how Ansible's own message gets built.
   def self.target_python_executable : String?
     return nil unless python = discovered_target_python
+    python_executable(python)
+  end
 
+  # sys.executable of one specific interpreter (a task's
+  # ansible_python_interpreter pin, or discovery's hit), reported the way
+  # the module process real runs under would report it.
+  def self.python_executable(interpreter : String) : String
     io = IO::Memory.new
-    status = Process.run(python, {"-c", "import sys; print(sys.executable)"}, output: io, error: Process::Redirect::Close)
+    status = Process.run(interpreter, {"-c", "import sys; print(sys.executable)"}, output: io, error: Process::Redirect::Close)
     reported = io.to_s.strip
-    status.success? && !reported.empty? ? reported : python
+    status.success? && !reported.empty? ? reported : interpreter
+  end
+
+  # community.crypto's COLLECTION_MINIMUM_CRYPTOGRAPHY_VERSION. Every module
+  # in that collection builds its backend through
+  # assert_required_cryptography_version, so a target whose interpreter
+  # cannot import Python's `cryptography` - or has one older than this -
+  # fails the task before the module reads a single file. krikri implements
+  # the openssl_* modules natively and does not need the library, which is
+  # why it used to carry on where Ansible stopped (issue #2024,
+  # pacifica.ansible_certinfra: Ansible failed "Generate an OpenSSL private
+  # key ROOT" with the missing-library message while krikri reported it
+  # changed).
+  CRYPTOGRAPHY_MINIMUM_VERSION = "3.3"
+
+  # The failure text community.crypto's assert_required_cryptography_version
+  # produces, or nil when the gate passes (the module would run). `python` is
+  # the interpreter the task's module would run under; nil means Ansible's
+  # own discovery.
+  def self.cryptography_gate(python : String? = nil,
+                             minimum : String = CRYPTOGRAPHY_MINIMUM_VERSION) : String?
+    interpreter = python || discovered_target_python
+    return nil unless interpreter
+
+    probe = "import json\n" \
+            "try:\n" \
+            "    import cryptography\n" \
+            "    from cryptography import x509\n" \
+            "except ImportError:\n" \
+            "    print(json.dumps({'found': False}))\n" \
+            "else:\n" \
+            "    print(json.dumps({'found': True, 'version': cryptography.__version__, 'file': cryptography.__file__}))\n"
+    io = IO::Memory.new
+    status = Process.run(interpreter, {"-c", probe}, output: io, error: Process::Redirect::Close)
+    return nil unless status.success?
+
+    data = begin
+      JSON.parse(io.to_s)
+    rescue
+      return nil
+    end
+    found = data["found"]?.try(&.as_bool?)
+    return nil if found.nil?
+
+    unless found
+      return missing_required_lib_message("cryptography >= #{minimum}", python_executable(interpreter))
+    end
+
+    version = data["version"]?.try(&.as_s?) || "0.0"
+    return nil if version_at_least?(version, minimum)
+    # No hostname in this branch, unlike missing_required_lib: it names the
+    # version it found and the library's own file.
+    file = data["file"]?.try(&.as_s?) || ""
+    "Cannot detect the required Python library cryptography (>= #{minimum})." \
+    " Only found a too old version (#{version}) at #{file}."
+  end
+
+  # LooseVersion's numeric comparison, which is what the collection uses
+  # (`LooseVersion(minimum) > CRYPTOGRAPHY_VERSION`). Cryptography releases
+  # are all dotted integers; a trailing non-numeric part is ignored the way
+  # LooseVersion ranks it below the plain version.
+  private def self.version_at_least?(version : String, minimum : String) : Bool
+    current = version.scan(/\d+/).map(&.[0].to_i)
+    required = minimum.scan(/\d+/).map(&.[0].to_i)
+    [current.size, required.size].max.times do |index|
+      left = current[index]? || 0
+      right = required[index]? || 0
+      return true if left > right
+      return false if left < right
+    end
+    true
   end
 
   # nil when <import_stmt> imports cleanly under the target's Python -

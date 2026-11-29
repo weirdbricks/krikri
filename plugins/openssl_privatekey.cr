@@ -4,6 +4,7 @@ require "json"
 require "openssl"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/openssl_pkey"
+require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
   # openssl_privatekey plugin (community.crypto.openssl_privatekey) -
@@ -89,7 +90,15 @@ module Krikri
       state = @params["state"]? || "present"
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      return remove(path, check_mode) if state == "absent"
+      if state == "absent"
+        # Real validates the args, checks the directory and builds the
+        # backend (community.crypto's cryptography gate) before dispatching
+        # on state, so state=absent needs the library too.
+        if gate = cryptography_gate_failure
+          return gate
+        end
+        return remove(path, check_mode)
+      end
 
       type = @params["type"]? || "RSA"
       size = (@params["size"]? || "4096").to_i
@@ -124,6 +133,13 @@ module Krikri
           name: base_dir)
       end
 
+      # Real's select_backend runs here, after the directory check and before
+      # any key handling, and refuses a target whose Python lacks
+      # `cryptography` (or has < 3.3) - the library only its backend needs.
+      if gate = cryptography_gate_failure
+        return gate
+      end
+
       existing = File.exists?(path)
       # Mirrors PrivateKeyBackend#needs_regeneration exactly, including
       # the order of its checks - the passphrase check comes first and
@@ -149,6 +165,14 @@ module Krikri
       # attribute step unconditionally).
       changed = apply_attrs(path, default_mode: true)
       result(changed, path, type, size, curve, nil)
+    end
+
+    # community.crypto's assert_required_cryptography_version, joined with
+    # the interpreter real would run the module under (the task's pin wins
+    # over discovery, as in Ansible's _get_shebang).
+    private def cryptography_gate_failure : PluginResult?
+      return nil unless msg = Krikri.cryptography_gate(Krikri.interpreter_from_vars(@vars))
+      failure(msg)
     end
 
     private def curve_failure(type : String, curve : String?) : PluginResult?

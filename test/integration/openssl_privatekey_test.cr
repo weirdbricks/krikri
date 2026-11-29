@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "../../src/krikri/plugin_helpers/python_lib_gate"
 
 # community.crypto.openssl_privatekey. Every expectation here was
 # differentialed against the Ansible module (community.crypto 3.1.1 on
@@ -27,6 +28,19 @@ private def key_text(path : String, passphrase : String? = nil) : String
   args = ["pkey", "-in", path, "-noout", "-text"]
   args.concat(["-passin", "pass:#{passphrase}"]) if passphrase
   `openssl #{args.join(" ")} 2>/dev/null`
+end
+
+# An interpreter that resolves `cryptography` to *stub_dir* (where the caller
+# put either a module that fails to import or a stub package with an old
+# __version__) instead of whatever the machine has installed - a target the
+# collection's assert_required_cryptography_version refuses.
+private def python_with_cryptography_stub(stub_dir : String) : String?
+  python = %w[python3 python].find { |name| Process.find_executable(name) }
+  return nil unless python
+  path = File.join(stub_dir, "gate-python")
+  File.write(path, "#!/bin/sh\nPYTHONPATH=\"#{stub_dir}\" exec #{python} \"$@\"\n")
+  File.chmod(path, 0o755)
+  path
 end
 
 describe "openssl_privatekey plugin" do
@@ -292,6 +306,52 @@ describe "openssl_privatekey plugin" do
       {"path" => path, "size" => "2048", "_ansible_check_mode" => "true"})
 
     result["changed"].as_bool.must_equal(true)
+    File.exists?(path).must_equal(false)
+  end
+
+  # community.crypto builds every module's backend through
+  # assert_required_cryptography_version, so a target whose Python cannot
+  # import `cryptography` fails the task before any key is touched. krikri's
+  # native backend never imports it; without reproducing the gate it
+  # generated the key where real failed the task (issue #2024,
+  # pacifica.ansible_certinfra).
+  it "reproduces the module's missing-cryptography gate" do
+    dir = PluginSpecHelper.tmp_path("missing-cryptography")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "cryptography.py"), "raise ImportError(\"No module named 'cryptography'\")\n")
+    interpreter = python_with_cryptography_stub(dir)
+    skip "python3 not available" unless interpreter
+
+    path = File.join(dir, "gated.key")
+    result = PluginSpecHelper.run("openssl_privatekey", {"path" => path},
+      vars: {"ansible_python_interpreter" => interpreter})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      Krikri.missing_required_lib_message("cryptography >= 3.3", Krikri.python_executable(interpreter)))
+    File.exists?(path).must_equal(false)
+  end
+
+  # The other half of the same collection gate: an importable but too old
+  # library names its version and its own file instead of the interpreter.
+  it "reproduces the module's too-old-cryptography gate" do
+    dir = PluginSpecHelper.tmp_path("old-cryptography")
+    package = File.join(dir, "cryptography")
+    FileUtils.mkdir_p(package)
+    File.write(File.join(package, "__init__.py"), %(__version__ = "3.2"\n))
+    File.write(File.join(package, "x509.py"), "")
+    interpreter = python_with_cryptography_stub(dir)
+    skip "python3 not available" unless interpreter
+
+    path = File.join(dir, "gated.key")
+    result = PluginSpecHelper.run("openssl_privatekey", {"path" => path},
+      vars: {"ansible_python_interpreter" => interpreter})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Cannot detect the required Python library cryptography (>= 3.3). " \
+      "Only found a too old version (3.2) at #{File.join(package, "__init__.py")}.")
     File.exists?(path).must_equal(false)
   end
 end
