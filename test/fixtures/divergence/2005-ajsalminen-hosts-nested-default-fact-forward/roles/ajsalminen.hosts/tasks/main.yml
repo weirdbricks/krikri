@@ -1,0 +1,9 @@
+---
+# tasks file for hosts
+
+- name: Include OS-specific variables.
+  include_vars: "{{ ansible_os_family }}.yml"
+  when: (ansible_os_family == 'FreeBSD' or ansible_os_family == 'Darwin')
+
+- include_tasks: hostname.yml
+- include_tasks: hosts.yml

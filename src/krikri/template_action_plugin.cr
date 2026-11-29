@@ -717,16 +717,31 @@ module Krikri
     # unrendered template text naming a gathered fact's top-level alias -
     # the warning a template file's READ of *name* draws, attributed to the
     # value's defining site rather than to the file (see the caller; issue
-    # #961). A container value whose nested leaf names the fact points at
-    # the LEAF's own declaration instead (real tags every stored value,
-    # nested scalars included - issue #1030, Turgon37.bind's
-    # `bind__zones_entry_default` whose `SOA.data.serial` leaf is the
-    # `{{ ansible_date_time.year~... }}` real Origin'd at defaults/main
-    # .yml:219:15). A value that forwards through another value attributes
-    # to the innermost value naming the fact, the same chain rule the
-    # `vars`-dict probe follows: the scope's eager pre-render is silent (see
+    # #961). A value that forwards through another value attributes to the
+    # innermost value naming the fact, the same chain rule the `vars`-dict
+    # probe follows.
+    #
+    # A container value points at the leaf real renders FIRST that reads a
+    # fact: the leaf's own declaration when its stored template names the
+    # fact (real tags every stored value, nested scalars included - issue
+    # #1030, Turgon37.bind's `bind__zones_entry_default` whose
+    # `SOA.data.serial` leaf is the `{{ ansible_date_time.year~... }}` real
+    # Origin'd at defaults/main.yml:219:15), otherwise the innermost value
+    # that leaf only FORWARDS to. A templating operation keeps a fact's
+    # FIRST access (see #current_fact_deprecation_op) and a container's
+    # leaves render in declaration order, so the earliest fact-reading leaf
+    # wins (issue #1354: totaldebug.motd's motd_info list names five facts
+    # and real pins its one block at the first).
+    #
+    # The scope's eager pre-render is silent (see
     # #prepare_template_vars_json), so this probe is the only thing left to
-    # print a fact reading a template reaches through a forwarding chain.
+    # print a fact read a template reaches this way - including through a
+    # chain of containers whose leaves each only forward (issue #2005:
+    # ajsalminen.hosts' hosts.j2 loops a role default that forwards to
+    # `hosts_default_hosts`, whose own leaf forwards to
+    # `hosts_default_ipv4_hosts`, whose address leaf is the fact read real
+    # Origin'd at defaults/main.yml:10:12).
+    #
     # nil otherwise: no such value, a value with no template in it (nothing
     # re-renders, so no fact is read), several chain candidates that
     # disagree, or a defining site the executor cannot place. *access* is
@@ -738,17 +753,51 @@ module Krikri
       return nil unless seen.add?(name)
       value = @vars[name]? || return nil
       host_name = @vars["inventory_hostname"]?.try(&.as_s?)
-      case raw = value.raw
+      case value.raw
+      when String
+        container_fact_origin(value, name, host_name, [] of String, seen)
+      when Hash, Array
+        base = VarSubstitutor.access_subtree(value, access) || return nil
+        container_fact_origin(base, name, host_name, access || [] of String, seen)
+      end
+    end
+
+    # The first fact read at or below *base* - the subtree *access* reaches
+    # from *name*'s whole value, whose *prefix* is the path real reports the
+    # read's declaration at (see #re_rendered_var_fact_origin).
+    private def container_fact_origin(base : JSON::Any, name : String, host_name : String?,
+                                      prefix : Array(String), seen : Set(String)) : String?
+      case raw = base.raw
+      when Array
+        raw.each_with_index do |item, index|
+          origin = container_fact_origin(item, name, host_name, prefix + [index.to_s], seen)
+          return origin if origin
+        end
+        nil
+      when Hash
+        raw.each do |key, item|
+          origin = container_fact_origin(item, name, host_name, prefix + [key], seen)
+          return origin if origin
+        end
+        nil
       when String
         return nil unless raw.includes?("{{") || raw.includes?("{%")
-        return VarSubstitutor.published_var_origin(host_name, name) if raw.scan(/ansible_[A-Za-z0-9_]+/).any? { |match| VarSubstitutor.top_level_fact_name?(match[0], @vars) }
-        origins = referenced_var_names(raw).compact_map { |ref| re_rendered_var_fact_origin(ref, seen) }.uniq!
-        origins.size == 1 ? origins[0] : nil
-      when Hash, Array
-        components = VarSubstitutor.fact_leaf_components(value, @vars, access)
-        return nil unless components
-        VarSubstitutor.published_var_origin(host_name, name, components)
+        return VarSubstitutor.published_var_origin(host_name, name, prefix) if names_top_level_fact?(raw)
+        forwarded_fact_origin(raw, seen)
       end
+    end
+
+    # The Origin block of the value a leaf's own template text forwards to -
+    # a chain hop real renders lazily at the moment the leaf is read, so the
+    # warning names the innermost value that reads the fact.
+    private def forwarded_fact_origin(text : String, seen : Set(String)) : String?
+      origins = referenced_var_names(text).compact_map { |ref| re_rendered_var_fact_origin(ref, seen) }.uniq!
+      origins.size == 1 ? origins[0] : nil
+    end
+
+    # Whether *text* names a gathered fact's top-level injected spelling.
+    private def names_top_level_fact?(text : String) : Bool
+      text.scan(/ansible_[A-Za-z0-9_]+/).any? { |match| VarSubstitutor.top_level_fact_name?(match[0], @vars) }
     end
 
     # The same probe for the internal `vars`-dict deprecation (issue
