@@ -620,18 +620,15 @@ module Krikri
       create_failure_msg = nil
       create_failure_exception = nil
       create_failure_result = nil
-      failing_component = path
+      components = ensure_directory_components(path)
+      failing_component = components.last? || path
       diff_data : JSON::Any? = nil
       created = begin
-        missing_components = [] of String
-        cursor = path
-        until cursor.empty? || cursor == "/" || Dir.exists?(cursor)
-          missing_components << cursor
-          cursor = File.dirname(cursor)
-        end
-        missing_components.reverse_each do |component|
+        leaf = components.last?
+        components.each do |component|
+          next if Dir.exists?(component)
           failing_component = component
-          diff_data = create_component(component, path, prev_state, diff_data)
+          diff_data = create_component(component, leaf, prev_state, diff_data)
         end
         true
       rescue ex : AttributeSyscallError
@@ -699,11 +696,27 @@ module Krikri
     # side is the umask-derived mode the bare mkdir just produced. The leaf
     # is created last and its entries are the ones real's diff ends up
     # carrying, so earlier components keep the diff they were handed.
-    private def create_component(component : String, path : String, prev_state : String, diff_data : JSON::Any?) : JSON::Any?
+    private def create_component(component : String, leaf_path : String?, prev_state : String, diff_data : JSON::Any?) : JSON::Any?
       Dir.mkdir(component) unless Dir.exists?(component)
-      diff = component == path ? get_attribute_diff(component, prev_state, "directory") : diff_data
+      diff = component == leaf_path ? get_attribute_diff(component, prev_state, "directory") : diff_data
       apply_file_attributes(component, recursive: false)
       diff
+    end
+
+    # file.py's ensure_directory rebuilds the path one component at a time
+    # (`path.strip('/').split('/')`, each joined back on with '/'), so a
+    # trailing slash never reaches the curpath it mkdirs and reports in a
+    # failure's path: a newly-created "/etc/traefik/" fails with
+    # "path": "/etc/traefik" (arillso.traefik, issue #2031). A relative
+    # path also loses the leading slash that the join adds.
+    private def ensure_directory_components(path : String) : Array(String)
+      absolute = path.starts_with?('/')
+      cursor = ""
+      path.strip('/').split('/').map do |dirname|
+        cursor = "#{cursor}/#{dirname}"
+        cursor = cursor.lstrip('/') unless absolute
+        cursor
+      end
     end
 
     # Handle state=file

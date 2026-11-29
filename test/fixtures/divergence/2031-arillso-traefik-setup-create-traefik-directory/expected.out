@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [setup | create traefik directory] ****************************************
+[ERROR]: Task failed: 'traefik_host_vol' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: setup | create traefik directory
+        ^ column 7
+
+<<< caused by >>>
+
+'traefik_host_vol' is undefined
+Origin: <WORK>/playbook.yml:17:11
+
+15         mode: 0550
+16       with_items:
+17         - "{{ traefik_host_vol }}"
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'traefik_host_vol' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
