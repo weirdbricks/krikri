@@ -244,6 +244,30 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.must_include("              ^ column 13")
   end
 
+  # A free-form param spelled `name=` shares its key with the task's own
+  # `- name:` line, which opens the task's mapping above it. Real anchors
+  # the read inside the param's value at the `name=` token in the
+  # directive, never at the task name - live-verified against 2.21.6:
+  # anarcher.docker's `apt: name="linux-image-extra-{{ ansible_kernel }}"`
+  # under `- name: Add linux-image-extra package (for AUFS)` reported
+  # 3:8 (issue #1993).
+  it "places a free-form name= param's fact read at its key= token, not the task name" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Add linux-image-extra package (for AUFS)
+            debug: name="linux-image-extra-{{ ansible_kernel }}"
+      PLAYBOOK
+
+    stderr.must_include("INJECT_FACTS_AS_VARS")
+    stderr.must_include(":6:14\n")
+    stderr.must_include("6       debug: name=\"linux-image-extra-{{ ansible_kernel }}\"\n")
+    stderr.must_include("               ^ column 14")
+    stderr.includes?(":5:13").must_equal(false)
+  end
+
   it "attributes a role task file's filtered when: Origin to the clause value token" do
     # The cockpit shape: the clause lives in the role's own tasks/main.yml
     # and filters the fact before comparing, so the Origin must point into
