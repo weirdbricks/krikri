@@ -80,3 +80,43 @@ describe "package: unsigned .rpm install - ansible's GPG-validation failure (iss
     end
   end
 end
+
+# Issue #2035 (sbaerlocher.do-agent, Rocky 9): DigitalOcean's repo key is
+# SHA1-signed, so rpm refuses to import it and dnf's own
+# _get_key_for_package raises "Key import failed (code 2)", decorated by
+# dnf with the failing nevra and the repo's key URLs. Ansible forwards
+# that exception verbatim as the GPG-validation msg; the CLI prints the
+# same text under libdnf/rpm's key-import log lines, which this engine
+# used to dump whole as "Failed to install do-agent: <stderr>".
+DO_AGENT_KEY_STDERR =
+  "Importing GPG key 0xA4C6383F:\n" \
+  " Userid     : \"DigitalOcean Insights Engineering <sonar-agent@digitalocean.com>\"\n" \
+  " Fingerprint: 9FE3 B226 BD77 5196 D8C2 E599 DE88 104A A4C6 383F\n" \
+  " From       : https://repos.sonar.digitalocean.com/sonar-agent.asc\n" \
+  "warning: Signature not supported. Hash algorithm SHA1 not available.\n" \
+  "Key import failed (code 2). Failing package is: do-agent-1505419656:0.5.1-1.x86_64\n" \
+  " GPG Keys are configured as: https://repos.sonar.digitalocean.com/sonar-agent.asc\n" \
+  "Error: GPG check FAILED\n"
+DO_AGENT_GPG_MSG =
+  "Failed to validate GPG signature for do-agent-1505419656:0.5.1-1.x86_64: " \
+  "Key import failed (code 2). Failing package is: do-agent-1505419656:0.5.1-1.x86_64\n" \
+  " GPG Keys are configured as: https://repos.sonar.digitalocean.com/sonar-agent.asc"
+
+describe "package: dnf GPG key-import failure - ansible's decorated msg (issue 2035)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "reports the multi-line GPG msg, no stderr or failures key" do
+    with_gpg_failing_dnf_shim("", DO_AGENT_KEY_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "do-agent", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(DO_AGENT_GPG_MSG)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.has_key?("failures").must_equal(false)
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+    end
+  end
+end
