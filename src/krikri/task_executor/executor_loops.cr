@@ -1631,8 +1631,11 @@ module Krikri
     # When `missing` names the undefined variable ansible reported on, the
     # position narrows to the first list ELEMENT whose own template
     # references it - ansible templates the items in order and stops at
-    # the first failing one (issue #228).
-    private def locate_loop_source_line(lines : Array(String), task : Task, missing : String? = nil) : {Int32, Int32}?
+    # the first failing one (issue #228). With `element_index` - the ordinal
+    # of the literal list element whose own render raised - the block-sequence
+    # branch pins THAT element's value token instead of the first one, which
+    # is where ansible's per-element Templar call reports it (issue #2001).
+    private def locate_loop_source_line(lines : Array(String), task : Task, missing : String? = nil, element_index : Int32? = nil) : {Int32, Int32}?
       # The dedicated with_* parser branches (with_subelements:, the
       # templated-entry array forms of with_nested:/with_together:, and
       # with_community.general.filetree:) record their sources in their own
@@ -1699,6 +1702,10 @@ module Krikri
           # without this the walk broke inside the first element and the
           # Origin fell back to that element's start).
           element_dash_idx : Int32? = nil
+          # Sibling-element ordinal, counted only for the elements the walk
+          # actually visits (a nested list under a block-mapping element is
+          # a continuation, not a sibling).
+          element_ordinal = 0
           ((idx + 1)...lines.size).each do |val_idx|
             val_line = lines[val_idx]
             val_stripped = val_line.strip
@@ -1713,6 +1720,11 @@ module Krikri
               element_dash_idx = dash_idx
               after_dash = val_line[(dash_idx + 1)..]
               pos = {val_idx, dash_idx + 2 + (after_dash.size - after_dash.lstrip.size)}
+              if missing.nil? && element_index
+                return pos if element_ordinal == element_index
+                element_ordinal += 1
+                next
+              end
               # A flow-mapping/flow-list element (`- { line: 'Port {{ x }}' }`)
               # is pinned by ansible at the failing scalar's opening quote,
               # not at the `{` (live-verified vs 2.19, issue #312).
@@ -1958,6 +1970,10 @@ module Krikri
         # several leaves read the same fact warns once (live-verified vs
         # 2.21.6), not once per item.
         pass_op = task.loop_flattened ? "loop-items:#{task.source_file}:#{task.source_line}:#{task.object_id}" : nil
+        # Which element's own render raised, so the failure's cause stanza
+        # can point at that element instead of the loop keyword's first one
+        # (issue #2001).
+        failing_item_index : Int32? = nil
         rendered_items = VarSubstitutor.with_loop_item_render_op(pass_op) do
           VarSubstitutor.with_preparing_loop_source_containers(nested_containers, vars_context, host_name) do
             VarSubstitutor.with_preparing_loop_source_container(task.loop_template, vars_context, host_name) do
@@ -1965,7 +1981,8 @@ module Krikri
                 loop_items.each { pending_fact_reads << source_tether }
                 loop_items
               else
-                loop_items.map do |item|
+                loop_items.map_with_index do |item, index|
+                  failing_item_index = index
                   rendered, read_fact = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
                   pending_fact_reads << (read_fact || source_tether)
                   rendered
@@ -2005,12 +2022,16 @@ module Krikri
           end
           return nil if skippable
         end
-        raise when_error_for(ex)
+        err = when_error_for(ex)
+        err.failing_item_index = failing_item_index
+        raise err
       rescue ex : KrikriJinja::TemplateError
         # The engine re-wraps anything a registered lookup/filter function
         # raises, so a plugin's own failure reaches here as a TemplateError
         # carrying its wording - routed like the raw exceptions below.
-        raise loop_item_render_failure(task, ex)
+        err = loop_item_render_failure(task, ex)
+        err.failing_item_index = failing_item_index
+        raise err
       rescue ex : Exception
         # A lookup failure inside a loop item's own template (`lookup('file',
         # '~/.ssh/id_rsa.pub')` on a host without that file, ngine_io.
@@ -2025,7 +2046,9 @@ module Krikri
         # finalization happens before the when: verdict matters - the
         # dockpack.gitlab_runner delegate_to case), and a lookup error is
         # a host-state problem, not an undefined reference.
-        raise loop_item_render_failure(task, ex)
+        err = loop_item_render_failure(task, ex)
+        err.failing_item_index = failing_item_index
+        raise err
       end
     end
 

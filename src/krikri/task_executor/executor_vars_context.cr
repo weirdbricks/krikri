@@ -2571,6 +2571,13 @@ module Krikri
       # the template FILE itself (see TemplateRenderUndefinedError).
       property cause_origin : String?
 
+      # The ordinal of the literal loop item whose own render raised (see
+      # render_loop_items_strict_or_raise): ansible templates each list
+      # element through its own Templar call, so its cause stanza points at
+      # THAT element's value token, never at the loop keyword's first one
+      # (igor_nikiforov.etcd, issue #2001).
+      property failing_item_index : Int32?
+
       def initialize(message : String? = nil, @cause_text : String? = nil)
         super(message)
       end
@@ -8399,7 +8406,8 @@ module Krikri
     # rather than a mislabeled one. The caller marks the failed result
     # (_ansible_loop_error_emitted) so ResultDisplay does not print a
     # second, differently-shaped block for the same failure.
-    private def emit_loop_error_chain(task : Task, msg : String, host : Host? = nil, cause_origin : String? = nil) : Nil
+    private def emit_loop_error_chain(task : Task, msg : String, host : Host? = nil, cause_origin : String? = nil,
+                                      failing_item_index : Int32? = nil) : Nil
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
       path = task.source_file || @playbook_file
       return unless path && File.file?(path)
@@ -8488,7 +8496,13 @@ module Krikri
           # (`loop: "{{ d.ns }}"` over a dict literal, issue #239) still
           # lands on the loop keyword's token below.
           cause_context = origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
-        elsif pos = locate_loop_source_line(lines, task)
+        elsif (pos = locate_loop_source_line(lines, task, element_index: failing_item_index)) ||
+              (pos = locate_loop_source_line(lines, task))
+          # A literal item list whose element's OWN template carries the
+          # miss (`- "{{ etcd_config['data-dir'] }}"` over a `{}` default) has
+          # no defining var to name, so real pins the cause stanza at that
+          # element's value token - the position of the Templar call that
+          # raised (igor_nikiforov.etcd, issue #2001).
           cause_context = origin_context_block(path, lines, pos[0] + 1, pos[1])
         end
       elsif inner.to_s.matches?(/\A(#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)}|#{Regex.escape(Krikri::LAZY_TEMPLATE_LIST_TYPE)}) object has no element .+\z/) &&

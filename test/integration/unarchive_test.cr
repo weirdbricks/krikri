@@ -474,6 +474,37 @@ describe "unarchive plugin" do
     result["changed"].as_bool.must_equal(false)
   end
 
+  it "applies mode: to members selected by --wildcards glob operands, not just literal ones" do
+    # Real bug found in round 29931816 (igor_nikiforov.etcd, issue #2001):
+    # its `extra_opts: ['--strip-components=1', '--wildcards', '*/etcd',
+    # '*/etcdctl']` names the members as GLOB PATTERNS, which tar itself
+    # resolves while listing and extracting. The attribute pass matched
+    # those operands literally, so no member survived the filter, the
+    # owner:/group:/mode: pass silently no-oped, and a warm rerun reported
+    # ok where real - whose pass walks tar's own filtered listing - applied
+    # the attributes and reported changed.
+    dest = fresh_dest("tar-extra-opts-wildcards")
+    extra_opts = ["--strip-components=1", "--wildcards", "*/index.php"].join(",")
+    result = PluginSpecHelper.run("unarchive", {
+      "src"        => File.join(TMP_DIR, "wrapped.tar.gz"),
+      "dest"       => dest,
+      "mode"       => "0700",
+      "extra_opts" => extra_opts,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(File.join(dest, "index.php")).must_equal("<?php")
+    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+
+    result = PluginSpecHelper.run("unarchive", {
+      "src"        => File.join(TMP_DIR, "wrapped.tar.gz"),
+      "dest"       => dest,
+      "mode"       => "0700",
+      "extra_opts" => extra_opts,
+    })
+    result["changed"].as_bool.must_equal(false)
+  end
+
   it "scopes the attribute pass to include:-filtered members" do
     # Real bug found in round 2100210 (alecunsolo.chezmoi): the include:
     # filter applies to the EXTRACTION but the owner:/group:/mode:
