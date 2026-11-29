@@ -1165,8 +1165,11 @@ module Krikri
     # preserved) creation mode and report the drift itself
     # (lineinfile's "line added and ownership, perms or SE linux
     # context changed" msg suffix depends on that post-write drift
-    # being real; live-verified vs 2.19.11).
-    private def staging_temp_mode(dest : String, new_file_base : Int32, preserve_dest_mode : Bool = true, apply_task_mode : Bool = true) : Int32
+    # being real; live-verified vs 2.19.11). *src_mode* is copy's
+    # remote_src staging, where the real module mkstemps a temp and
+    # shutil.copystat()s the SOURCE over it, so the overwrite takes the
+    # source file's mode instead of the dest's (issue #2051).
+    private def staging_temp_mode(dest : String, new_file_base : Int32, preserve_dest_mode : Bool = true, apply_task_mode : Bool = true, src_mode : Int32? = nil) : Int32
       if apply_task_mode && (raw_mode = @params["mode"]?.presence) && raw_mode =~ /\A0?[0-7]{3,4}\z/
         return raw_mode.to_i(8)
       end
@@ -1182,7 +1185,7 @@ module Krikri
         nil
       end
 
-      dest_mode || (new_file_base & ~creation_umask)
+      dest_mode || src_mode || (new_file_base & ~creation_umask)
     end
 
     # Reads the process umask. POSIX has no read-only umask call, so

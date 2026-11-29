@@ -310,6 +310,29 @@ describe "copy plugin - parameter coverage (checksum/attributes/SELinux/follow/l
       File.delete(dest) if dest && File.exists?(dest)
     end
 
+    # copy.py's remote_src staging is mkstemp + shutil.copystat(src, tmp)
+    # and atomic_move(keep_dest_attrs=False), so a no-mode overwrite takes
+    # the SOURCE file's mode, not the existing dest's (issue #2051: a 0444
+    # dest copied over with a 0644 src stayed 0444 here).
+    it "gives a no-mode remote_src overwrite the source file's mode" do
+      src = File.tempname("copy-remote-mode-src")
+      File.write(src, "remote body\n")
+      File.chmod(src, 0o600)
+      dest = File.tempname("copy-remote-mode-dest")
+      File.write(dest, "locked body\n")
+      File.chmod(dest, 0o444)
+
+      result = PluginSpecHelper.run("copy", {"src" => src, "dest" => dest, "remote_src" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      File.read(dest).must_equal("remote body\n")
+      File.info(dest).permissions.value.must_equal(0o600)
+    ensure
+      File.delete(src) if src && File.exists?(src)
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
     # Live-verified against ansible-core 2.19.4: a missing remote_src
     # source fails with exactly "Source <src> not found" (module-side,
     # since nothing controller-side runs for remote_src).
