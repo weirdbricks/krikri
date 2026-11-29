@@ -1091,6 +1091,18 @@ because anyone intends to fix them.
   `test/integration/copy_diff_header_test.cr` pins it, and the divergence corpus case
   `2050-kpg-copy-check-diff-empty-content` replays it with the random components normalized.
 
+- **`known_hosts:`'s check-mode diff hashes the host with a per-run salt (kpg known_hosts cases,
+  issue #2053).** Under `--check --diff` with `hash_host: true`, the hunk's only content line is
+  `|1|<salt>|<digest> ssh-ed25519 <blob>`: `hash_host_key` draws that salt from `os.urandom(20)`
+  before the lookup, and the check-mode exit inside `enforce_state` prints the diff for the key it
+  just hashed. Every run - of either engine - prints a different field, so the two sides can never
+  agree there byte for byte. Everything else in the output matches (the `--- before: /dev/null` and
+  `+++ after:` headers, `changed`, the task order, the recap), so this is not a krikri gap: the
+  generator needs a mask for the two 28-character base64 fields the hashed host is made of (20
+  bytes each, one `=` pad, still followed by the untouched key type and blob).
+  `test/integration/key_order_accounts_test.cr` pins that shape, and the check-mode exit's
+  `[changed, diff]` result, so a mask has a stable anchor.
+
 - **`hostname:`'s `--diff` before side is the run host's own name (kpg hostname cases, issues
   #1547/#1550).** The module's diff is the text-string pair `hostname = <name_before>` /
   `hostname = <name>` (the shape issue #1504 fixed), and `name_before` is whatever the run host
