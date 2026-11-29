@@ -61,6 +61,51 @@ describe "package_facts plugin" do
     end
   end
 
+  it "warns with real's unusable-apt text when python3-apt is missing (issue #2029)" do
+    # The round's Rocky 9 target had no python3-apt and no apt CLI at all:
+    # real's APT manager is a RespawningLibMgr, so is_available(handle_
+    # exceptions=False) raised missing_required_lib("apt"), and
+    # package_facts.py warned because 'apt' is literally in the requested
+    # manager list. This plugin yielded nothing silently, so the run's
+    # trailing [WARNING] line was missing while every other line matched.
+    # PATH is pinned to a nonexistent directory for the module process (the
+    # task's `environment:`), reproducing the CLI-less target: with a hit,
+    # real prefixes "Found executable at <path>. " instead.
+    dir = PluginSpecHelper.tmp_path("no-python-apt")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "apt.py"), "raise ImportError('python3-apt is not installed')\n")
+
+    result = PluginSpecHelper.run("package_facts", {
+      "manager"      => "apt",
+      "_environment" => %({"PATH":"/nonexistent-krikri-package-facts-bin"}),
+    }, {"ansible_python_interpreter" => "/usr/bin/python3"}, env: {"PYTHONPATH" => dir})
+
+    python = Krikri.python_executable("/usr/bin/python3")
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Could not detect a supported package manager from the following list: ['apt'], or the required Python library is not installed. Check warnings for details.")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Requested package manager apt was not usable by this module: " \
+      "#{Krikri.missing_required_lib_message("apt", python)}",
+    ])
+  end
+
+  it "keeps the unusable-apt case silent under manager: auto, like Ansible" do
+    # Real warns only when the CANONICAL manager name is in
+    # module.params['manager'], so `auto` (which expands to every known
+    # manager) fails the found==0 path without the apt warning.
+    dir = PluginSpecHelper.tmp_path("no-python-apt-auto")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "apt.py"), "raise ImportError('python3-apt is not installed')\n")
+
+    result = PluginSpecHelper.run("package_facts", {
+      "manager"      => "auto",
+      "_environment" => %({"PATH":"/nonexistent-krikri-package-facts-bin"}),
+    }, {"ansible_python_interpreter" => "/usr/bin/python3"}, env: {"PYTHONPATH" => dir})
+
+    warnings = result["warnings"]?.try(&.as_a?).try(&.map(&.as_s)) || [] of String
+    warnings.any? { |text| text.includes?("package manager apt") }.must_equal(false)
+  end
+
   it "gathers through the rpm CLI even when python cannot import rpm (issue #1724)" do
     # The Rocky 9 trigger: rpm installed, python3-rpm absent for the
     # interpreter ansible-core discovers. Real 2.21.6 gathers through the

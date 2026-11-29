@@ -33,6 +33,25 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(text, "").must_equal(text)
   end
 
+  it "hides the recording machine's name in a missing-library message" do
+    # missing_required_lib reports "on <platform.node()>'s Python <interpreter>",
+    # and both engines report the run machine's own name; a committed recording
+    # that kept it could only replay where it was captured (issue #2029).
+    text = "Failed to import the required Python library (apt) on build-host's Python " \
+           "/usr/bin/python3. Please read the module documentation.\n"
+    Krikri::DivergenceTranscript
+      .normalize(text, "", "build-host")
+      .must_equal("Failed to import the required Python library (apt) on <HOST>'s Python " \
+                  "/usr/bin/python3. Please read the module documentation.\n")
+  end
+
+  it "leaves the machine's name alone outside a missing-library message" do
+    # The hostname shows up in plenty of other output where both engines already
+    # agree on it, and a case must not be forced equal by an over-broad replace.
+    text = "hostname = build-host\nchanged: [build-host]\n"
+    Krikri::DivergenceTranscript.normalize(text, "", "build-host").must_equal(text)
+  end
+
   it "sorts the boolean enumeration, whose order real randomizes per process" do
     # convert_bool iterates a frozenset, so two real ansible runs disagree on
     # this tail; sorting is what makes a recording and its replays comparable.

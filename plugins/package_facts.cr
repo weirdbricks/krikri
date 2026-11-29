@@ -3,6 +3,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/python_apt_probe"
+require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
   # PackageFacts Plugin - populate the ansible_facts.packages dict with the
@@ -59,7 +60,9 @@ module Krikri
   #     not installed. Check warnings for details." The apt manager is
   #     unusable whenever no system python can import python3-apt - real
   #     respawns into /usr/bin/python3 to find it, and when nothing can,
-  #     the apt manager gathers nothing (issue #276, robertdebock.debug).
+  #     the apt manager gathers nothing (issue #276, robertdebock.debug)
+  #     and warns with its missing-library text whenever `apt` itself was
+  #     requested (issue #2029, ANXS.postgresql).
   class PackageFactsPlugin < BasePlugin
     # krikri's gatherable set, in Ansible's sorted-name order (apt
     # before rpm) so 'auto' expansion order matches the Ansible module's
@@ -78,6 +81,12 @@ module Krikri
     # ['apt', 'rpm'] (issue #276, robertdebock.debug).
     ANSIBLE_PKG_MANAGER_NAMES = ["apk", "apt", "pacman", "pkg", "pkg_info", "portage",
                                  "rpm", "dnf", "dnf5", "yum", "zypper", "pkg5", "pkgng", "openbsd_pkg"]
+
+    # package_facts.py's APT.CLI_BINARIES, in real's probe order. Each one
+    # is a package-manager install hint to the RespawningLibMgr
+    # availability check, so its presence changes the unusable message
+    # (see apt_unavailable_message).
+    APT_CLI_BINARIES = ["apt", "apt-get", "aptitude"]
 
     # Canonical names this engine can gather + Ansible's ALIASES
     # (package_facts.py, added in ansible-core 2.18). No "dpkg":
@@ -183,6 +192,21 @@ module Krikri
           next
         end
 
+        # Real's APT manager is a RespawningLibMgr too: when no candidate
+        # python can import python3-apt, is_available(handle_exceptions=
+        # false) raises its missing-library text, and main() turns that
+        # into the same "Requested package manager ..." warning - again
+        # only for the CANONICAL name in the requested list. This used to
+        # be silent here, so a Rocky target failed the found==0 path with
+        # the warning line missing entirely (issue #2029,
+        # ANXS.postgresql's `package_facts: manager: apt`).
+        if canonical == "apt" && !PluginHelpers::PythonAptProbe.imports_python_apt?
+          if requested.includes?("apt")
+            warnings << "Requested package manager apt was not usable by this module: #{apt_unavailable_message}"
+          end
+          next
+        end
+
         entries = canonical == "rpm" ? rpm_packages : apt_packages
         # Real code only counts a manager as 'found' when it yields a
         # non-empty dict; an unusable one just warns and keeps going.
@@ -239,6 +263,49 @@ module Krikri
         (Array(String).from_json(raw) rescue nil).try { |parsed| return parsed }
       end
       raw.split(",").map(&.strip).reject(&.empty?)
+    end
+
+    # Real's unusable-apt message, from APT.is_available(handle_exceptions=
+    # false) on a host whose pythons cannot import python3-apt.
+    # RespawningLibMgr probes the manager's CLI_BINARIES
+    # (apt/apt-get/aptitude) through get_bin_path: whichever it finds is
+    # named in "Found executable at <path>. " before the missing-library
+    # text, because real still raises from inside that loop. With none of
+    # them installed (the issue's Rocky target) the raise happens after
+    # the loop and the text is bare.
+    private def apt_unavailable_message : String
+      # sys.executable of the interpreter the module would have run under,
+      # as missing_required_lib reports it - the task's pin first, else
+      # Ansible's own discovery order on the target. A pin that cannot run
+      # at all would fail the task before real reached this warning, so the
+      # bare path is reported rather than letting the probe crash.
+      interpreter = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python || "/usr/bin/python3"
+      python = begin
+        Krikri.python_executable(interpreter)
+      rescue File::Error
+        interpreter
+      end
+      message = Krikri.missing_required_lib_message("apt", python)
+      if binary = apt_cli_binary
+        "Found executable at #{binary}. #{message}"
+      else
+        message
+      end
+    end
+
+    # package_facts.py's APT.CLI_BINARIES in real's probe order, each
+    # resolved the way get_bin_path does (module process PATH plus its sbin
+    # fallbacks), returning the first hit.
+    private def apt_cli_binary : String?
+      search_paths = missing_executable_search_paths
+      APT_CLI_BINARIES.each do |name|
+        search_paths.each do |dir|
+          next if dir.empty?
+          candidate = File.join(dir, name)
+          return candidate if File.file?(candidate) && File::Info.executable?(candidate)
+        end
+      end
+      nil
     end
 
     # The rpm manager's CLIMgr availability check (get_bin_path), which
