@@ -454,12 +454,16 @@ module Krikri
 
       return {ssh_file, nil} if ssh_file.starts_with?('/')
 
-      unless check_mode || remote_dir_exists?(home)
+      unless check_mode || remote_path_exists?(home)
         # real user.py's ssh_key_gen turns get_ssh_key_path's raise into
         # (1, '', str(e)) and main() then fails with `fail_json(name=
         # user.name, msg=err, rc=rc)` - so this failure carries the
         # account name and rc=1 like every other user.py command failure,
         # not just the message (live-verified against 2.19.11).
+        #
+        # get_ssh_key_path gates on os.path.exists(info[5]), not isdir: a
+        # home that is a regular file passes, and the task then fails in
+        # ssh_key_gen's own mkdir instead (issue #2047).
         return {nil, PluginResult.new(changed: false, failed: true,
           msg: "User #{name} home directory does not exist", name: name, rc: 1, key_order: USER_CMD_FAIL_ORDER)}
       end
@@ -495,7 +499,7 @@ module Krikri
       pub_path = key_path + ".pub"
       key_dir = File.dirname(key_path)
 
-      dir_missing = !remote_dir_exists?(key_dir)
+      dir_missing = !remote_path_exists?(key_dir)
       priv_exists = remote_file_exists?(key_path)
       pub_exists = remote_file_exists?(pub_path)
       overwrite = true?(@params["force"]?)
@@ -519,7 +523,7 @@ module Krikri
         uid = facts.try(&.uid)
         gid = facts.try(&.gid)
         mkdir = remote_exec("mkdir #{shell_single_quote(key_dir)} && chmod 0700 #{shell_single_quote(key_dir)}")
-        return command_failure("create ssh key directory", mkdir) unless mkdir[:exit_code] == 0
+        return ssh_key_dir_failure(key_dir, mkdir[:stderr]) unless mkdir[:exit_code] == 0
         if uid && gid
           remote_exec("chown #{shell_single_quote("#{uid}:#{gid}")} #{shell_single_quote(key_dir)}")
         end
@@ -569,6 +573,54 @@ module Krikri
         result.extra["ssh_fingerprint"] = JSON::Any.new(fingerprint[:stdout].strip)
       end
       result
+    end
+
+    # Python's str(OSError) for the errno real user.py's os.mkdir raised.
+    # The text after the errno is glibc's strerror, which is also what the
+    # remote mkdir(1) puts at the tail of its own stderr, so a failure the
+    # remote shell already described can be reworded byte for byte.
+    SSH_KEY_MKDIR_ERRNOS = {
+      "No such file or directory" => 2,
+      "Permission denied"         => 13,
+      "File exists"               => 17,
+      "Not a directory"           => 20,
+      "No space left on device"   => 28,
+      "Read-only file system"     => 30,
+    }
+
+    # real user.py's ssh_key_gen wraps its os.mkdir + os.chown in one try and
+    # returns 'Failed to create %s: %s' % (ssh_dir, to_native(e)), which
+    # main() turns into fail_json(name=, msg=, rc=1). Echoing mkdir(1)'s own
+    # stderr instead was a divergence (issue #2047: a home that is a regular
+    # FILE passes get_ssh_key_path's exists() check, and os.mkdir then raises
+    # NotADirectoryError).
+    private def ssh_key_dir_failure(key_dir : String, stderr : String) : PluginResult
+      errno, reason = ssh_key_dir_failure_cause(key_dir, stderr)
+      PluginResult.new(changed: false, failed: true,
+        msg: "Failed to create #{key_dir}: [Errno #{errno}] #{reason}: '#{key_dir}'",
+        name: @params["name"]?, rc: 1, key_order: USER_CMD_FAIL_ORDER)
+    end
+
+    private def ssh_key_dir_failure_cause(key_dir : String, stderr : String) : {Int32, String}
+      stderr.lines.reverse_each do |line|
+        _head, separator, tail = line.rpartition(": ")
+        next if separator.empty?
+        reason = tail.strip
+        errno = SSH_KEY_MKDIR_ERRNOS[reason]?
+        return {errno, reason} if errno
+      end
+      # mkdir(1) said something this table does not know: classify from the
+      # filesystem the way os.mkdir would have failed. A writable, existing
+      # directory parent leaves only the chown half of ansible's try, which
+      # fails EPERM for an unprivileged caller.
+      parent = File.dirname(key_dir)
+      return {2, "No such file or directory"} unless remote_path_exists?(parent)
+      return {20, "Not a directory"} unless remote_dir_exists?(parent)
+      {1, "Operation not permitted"}
+    end
+
+    private def remote_path_exists?(path : String) : Bool
+      remote_exec("test -e #{shell_single_quote(path)}")[:exit_code] == 0
     end
 
     private def attach_user_facts(result : PluginResult, facts : PluginHelpers::UserState::User) : Nil

@@ -199,4 +199,33 @@ describe "user plugin generate_ssh_key" do
     result["name"].as_s.must_equal(account_name)
     result["rc"].as_i.must_equal(1)
   end
+
+  # Issue #2047 (kpg generator's `User #25.1`): real user.py's ssh_key_gen
+  # wraps its os.mkdir in a try and answers `Failed to create <dir>: <str(e)>`,
+  # so a key directory whose parent is a regular FILE fails with Python's own
+  # `[Errno 20] Not a directory` text. krikri echoed mkdir(1)'s stderr instead,
+  # which carries the same errno in different words. An absolute ssh_key_file
+  # keeps the account's real home untouched and the mkdir fails before
+  # anything is written.
+  it "reports ansible's Failed to create text when the key directory cannot be made" do
+    dir = PluginSpecHelper.tmp_path("user-ssh-key-not-a-dir")
+    FileUtils.mkdir_p(dir)
+    not_a_dir = File.join(dir, "home.txt")
+    File.write(not_a_dir, "not a directory")
+    key_dir = File.join(not_a_dir, ".ssh")
+
+    result = PluginSpecHelper.run("user", {
+      "name"             => TEST_USER,
+      "generate_ssh_key" => "true",
+      "ssh_key_type"     => "ed25519",
+      "ssh_key_file"     => File.join(key_dir, "id_ed25519"),
+    })
+
+    result["changed"].as_bool.must_equal(false)
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to create #{key_dir}: [Errno 20] Not a directory: '#{key_dir}'")
+    result["name"].as_s.must_equal(TEST_USER)
+    result["rc"].as_i.must_equal(1)
+    File.directory?(key_dir).must_equal(false)
+  end
 end
