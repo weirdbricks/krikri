@@ -1041,6 +1041,21 @@ describe "file plugin" do
       (File.info(File.join(root, "middle"), follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
       (File.info(leaf, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
     end
+
+    it "reports a newly-created leaf without the path's trailing slash when the group lookup fails" do
+      # Ansible's ensure_directory rejoins path.strip('/').split('/'), so
+      # the curpath it applies attributes to (and reports in fail_json's
+      # path) has no trailing slash: arillso.traefik's
+      # "path: /etc/traefik/" failure names "/etc/traefik" (issue #2031).
+      root = tmp_path("nesteddir-trailing-slash")
+      Dir.mkdir_p(root)
+      result = PluginSpecHelper.run("file", {"path" => "#{root}/leaf/", "state" => "directory", "group" => "nosuchgroup2031"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("chgrp failed: failed to look up group nosuchgroup2031")
+      result["path"].as_s.must_equal("#{root}/leaf")
+      result["state"].as_s.must_equal("directory")
+    end
   end
 
   describe "attr:/attributes: (chattr flags)" do
