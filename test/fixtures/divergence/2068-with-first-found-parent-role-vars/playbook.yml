@@ -1,0 +1,16 @@
+---
+# sbaerlocher.qemu-guest-agent lists arillso.repositories as a meta/main.yml
+# dependency, so the dependency's include_vars: searches the PARENT role's
+# vars/ dir too (issue #2068). The play pins RedHat facts so the fallback
+# chain reaches RedHat.yml, which only the parent role ships.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_distribution: RedHat
+    ansible_distribution_version: "9.5"
+    ansible_distribution_major_version: "9"
+    ansible_os_family: RedHat
+    ansible_system: Linux
+  roles:
+    - role: sbaerlocher.qemu-guest-agent

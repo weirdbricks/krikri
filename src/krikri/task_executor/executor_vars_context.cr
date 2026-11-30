@@ -2191,6 +2191,19 @@ module Krikri
     # templates/ keeps its historical slot between tasks/ and vars/. The
     # include_tasks: carve-out (no role subdirs at all - a vars file can
     # never be a valid include target) does NOT go through this helper.
+    #
+    # A role reached through another role's meta/main.yml dependencies (or
+    # an include_role:) keeps searching its CALLING roles' directories,
+    # nearest parent first, right after its own root and before its own
+    # tasks/ dir: real's ansible_search_path for such a task is
+    # [own role, parent, grandparent, own role/tasks, playbook] (probed
+    # live against 2.21.6 with a 3-level dependency chain), and each entry
+    # is probed with the same <entry>/<subdir>/<file> then <entry>/<file>
+    # pair. sbaerlocher.qemu-guest-agent's arillso.repositories dependency
+    # (issue #2068) is what surfaced this: its "add OS specific variables"
+    # include_vars: + with_first_found: paths: ['vars'] had no RedHat.yml
+    # in the dependency's own vars/, and real resolved the PARENT role's
+    # vars/RedHat.yml while krikri fell through to vars/defaults.yml.
     private def first_found_context_dirs(task : Task) : Array(String)
       dirs = [] of String
       if task.include_vars?
@@ -2201,6 +2214,8 @@ module Krikri
       else
         task.role_files_dir.try { |dir| dirs << dir }
       end
+      task.role_path.try { |role_dir| dirs << role_dir }
+      parent_role_context_dirs(task).each { |dir| dirs << dir }
       task.include_file_dir.try { |dir| dirs << dir }
       task.role_path.try { |role_dir| dirs << File.join(role_dir, "tasks") }
       unless task.include_vars?
@@ -2208,6 +2223,23 @@ module Krikri
         task.role_vars_dir.try { |dir| dirs << dir }
       end
       dirs.uniq
+    end
+
+    # The calling roles' own candidate directories, nearest parent first -
+    # each contributing its context subdir (vars/ for an include_vars:,
+    # files/ for every other action, the subdir real's first_found picks
+    # from the task's action name) and its role root. Ancestors are
+    # root-first in role_parent_paths, so they walk in reverse.
+    private def parent_role_context_dirs(task : Task) : Array(String)
+      parents = task.role_parent_paths
+      return [] of String unless parents
+      subdir = task.include_vars? ? "vars" : "files"
+      dirs = [] of String
+      parents.reverse_each do |parent|
+        dirs << File.join(parent, subdir)
+        dirs << parent
+      end
+      dirs
     end
 
     private def resolve_fileglob(task : Task, host : Host, vars_context : Hash(String, JSON::Any), shared : VarSubstitutor? = nil) : Array(JSON::Any)?

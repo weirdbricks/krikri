@@ -334,4 +334,122 @@ describe "with_first_found: default search roots vs the task's action" do
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  it "searches the declaring (parent) role's vars/ from a meta dependency, nearest parent first" do
+    # Issue #2068: sbaerlocher.qemu-guest-agent lists arillso.repositories
+    # as a meta/main.yml dependency and both ship this same "add OS
+    # specific variables" task. On Rocky no vars/RedHat.yml exists in the
+    # dependency, and real resolves the PARENT role's copy - its
+    # ansible_search_path is [dep, parent, dep/tasks, playbook_dir] and
+    # every entry is probed for <entry>/vars/<file> - while krikri fell
+    # through to the dependency's own vars/defaults.yml.
+    src_dir = File.tempname("first-found-parent-role-vars")
+    dep = File.join(src_dir, "roles", "dep")
+    outer = File.join(src_dir, "roles", "outer")
+    Dir.mkdir_p(File.join(outer, "meta"))
+    Dir.mkdir_p(File.join(outer, "vars"))
+    Dir.mkdir_p(File.join(dep, "tasks"))
+    Dir.mkdir_p(File.join(dep, "vars"))
+    File.write(File.join(outer, "meta", "main.yml"), <<-YAML)
+      dependencies:
+        - role: dep
+      YAML
+    File.write(File.join(outer, "vars", "RedHat.yml"), <<-YAML)
+      os_marker: from-parent-redhat
+      YAML
+    File.write(File.join(dep, "vars", "defaults.yml"), <<-YAML)
+      os_marker: from-dependency-defaults
+      YAML
+    File.write(File.join(dep, "tasks", "main.yml"), <<-YAML)
+      - name: add OS specific variables
+        include_vars: '{{ loop_vars }}'
+        with_first_found:
+          - files:
+              - '{{ distribution }}.yml'
+              - '{{ ansible_os_family }}.yml'
+              - defaults.yml
+            paths:
+              - 'vars'
+        loop_control:
+          loop_var: loop_vars
+        vars:
+          distribution: '{{ ansible_distribution }}'
+      - name: show loaded marker
+        ansible.builtin.debug:
+          msg: "os_marker={{ os_marker }}"
+      YAML
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          ansible_distribution: RedHat
+          ansible_os_family: RedHat
+        roles:
+          - outer
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: src_dir)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("item=#{File.join(outer, "vars", "RedHat.yml")}")
+    output.to_s.must_include("os_marker=from-parent-redhat")
+    output.to_s.wont_include("from-dependency-defaults")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
+  it "keeps the dependency's own vars/ ahead of the declaring role's for an include_vars: candidate both ship" do
+    src_dir = File.tempname("first-found-parent-role-vars-own-wins")
+    dep = File.join(src_dir, "roles", "dep2")
+    outer = File.join(src_dir, "roles", "outer2")
+    Dir.mkdir_p(File.join(outer, "meta"))
+    Dir.mkdir_p(File.join(outer, "vars"))
+    Dir.mkdir_p(File.join(dep, "tasks"))
+    Dir.mkdir_p(File.join(dep, "vars"))
+    File.write(File.join(outer, "meta", "main.yml"), <<-YAML)
+      dependencies:
+        - role: dep2
+      YAML
+    File.write(File.join(outer, "vars", "RedHat.yml"), <<-YAML)
+      os_marker: from-parent-redhat
+      YAML
+    File.write(File.join(dep, "vars", "RedHat.yml"), <<-YAML)
+      os_marker: from-dependency-redhat
+      YAML
+    File.write(File.join(dep, "tasks", "main.yml"), <<-YAML)
+      - name: add OS specific variables
+        include_vars: '{{ loop_vars }}'
+        with_first_found:
+          - files:
+              - '{{ ansible_os_family }}.yml'
+              - defaults.yml
+            paths:
+              - 'vars'
+        loop_control:
+          loop_var: loop_vars
+      - name: show loaded marker
+        ansible.builtin.debug:
+          msg: "os_marker={{ os_marker }}"
+      YAML
+    File.write(File.join(src_dir, "pb2.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          ansible_os_family: RedHat
+        roles:
+          - outer2
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "pb2.yml"], output: output, error: output, chdir: src_dir)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("os_marker=from-dependency-redhat")
+    output.to_s.wont_include("from-parent-redhat")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end
