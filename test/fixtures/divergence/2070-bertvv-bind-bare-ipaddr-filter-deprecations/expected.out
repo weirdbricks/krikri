@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Main BIND config file] ***************************************************
+[ERROR]: Task failed: Syntax error in template: No filter named 'ipaddr'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22         - 2001:db8::/64
+23   tasks:
+24     - name: Main BIND config file
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: No filter named 'ipaddr'.
+Origin: <WORK>/templates/etc_named.conf.j2:3
+
+1 {% for network in bind_zone.ipv6_networks %}
+2
+3 zone "{{ (network | ipaddr('revdns'))[-(9+(network|regex_replace('^.*/','')|int)//2):] }}" IN {
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: No filter named 'ipaddr'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

@@ -1,0 +1,4 @@
+{% for network in bind_zone.ipv6_networks %}
+
+zone "{{ (network | ipaddr('revdns'))[-(9+(network|regex_replace('^.*/','')|int)//2):] }}" IN {
+{% endfor %}

@@ -241,6 +241,23 @@ describe "module_utils import deprecations come from the baked payload capture" 
     Krikri::ModuleUtilsDeprecations.text_import_deprecation_symbols("totally.absent.mount").must_equal(["to_bytes", "to_native"])
   end
 
+  it "models the collection a bare filter redirect names (issue #2070)" do
+    # A bare spelling reaches its collection through ansible-core's builtin
+    # filter redirect, and real imports that collection's whole filter
+    # package - so `ipaddr` warns exactly like `ansible.netcommon.ipaddr`,
+    # whether or not the pinned release ships the filter itself. An unknown
+    # bare name has no redirect, so real imports nothing and warns nothing.
+    expected = [
+      Krikri::ModuleUtilsDeprecations::COLLECTIONS_COMPAT_DEPRECATION_TEXT,
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_text("to_native"),
+      Krikri::ModuleUtilsDeprecations.text_import_deprecation_text("to_text"),
+    ]
+    Krikri::ModuleUtilsDeprecations.filter_import_deprecation_texts(["ipaddr"]).must_equal(expected)
+    Krikri::ModuleUtilsDeprecations.filter_import_deprecation_texts(["ansible.builtin.ipaddr"]).must_equal(expected)
+    Krikri::ModuleUtilsDeprecations.filter_import_deprecation_texts(["ansible.netcommon.ipaddr"]).must_equal(expected)
+    Krikri::ModuleUtilsDeprecations.filter_import_deprecation_texts(["totally_unknown_filter"]).must_equal([] of String)
+  end
+
   it "models docker_container's _collections_compat event until community.docker 4.8.0 (issue #1318)" do
     # The hand-modeled fallback still honors the release gate for a name
     # the capture does not carry.

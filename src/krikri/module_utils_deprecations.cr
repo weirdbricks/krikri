@@ -194,6 +194,44 @@ module Krikri
       "ansible.utils"     => {6, 1, 0},
     }
 
+    # The bare filter names ansible-core's own runtime data redirects into a
+    # catalogued collection (ansible_builtin_runtime.yml's plugin_routing.
+    # filter table). Real resolves the bare spelling to the collection FQCN
+    # before it touches any plugin file, then imports that collection's whole
+    # plugins/filter package - so a bare `ipaddr` imports ansible.netcommon's
+    # filter directory and prints its deprecated module_utils lines exactly
+    # like the explicit FQCN spelling, even though the pinned 8.1.0 release
+    # ships no ipaddr plugin and the compile still fails with "No filter named
+    # 'ipaddr'." (issue #2070: bertvv.bind's etc_named.conf.j2; live-verified
+    # against 2.21.6 with the pinned collections on the path). A bare name with
+    # no entry here imports nothing and warns nothing (an unknown bare filter
+    # prints no deprecations, live-verified the same way).
+    BARE_FILTER_REDIRECTS = {
+      "cidr_merge"          => "ansible.netcommon.cidr_merge",
+      "comp_type5"          => "ansible.netcommon.comp_type5",
+      "hash_salt"           => "ansible.netcommon.hash_salt",
+      "hwaddr"              => "ansible.netcommon.hwaddr",
+      "ip4_hex"             => "ansible.netcommon.ip4_hex",
+      "ipaddr"              => "ansible.netcommon.ipaddr",
+      "ipmath"              => "ansible.netcommon.ipmath",
+      "ipsubnet"            => "ansible.netcommon.ipsubnet",
+      "ipv4"                => "ansible.netcommon.ipv4",
+      "ipv6"                => "ansible.netcommon.ipv6",
+      "ipwrap"              => "ansible.netcommon.ipwrap",
+      "network_in_network"  => "ansible.netcommon.network_in_network",
+      "network_in_usable"   => "ansible.netcommon.network_in_usable",
+      "next_nth_usable"     => "ansible.netcommon.next_nth_usable",
+      "nthhost"             => "ansible.netcommon.nthhost",
+      "parse_cli"           => "ansible.netcommon.parse_cli",
+      "parse_cli_textfsm"   => "ansible.netcommon.parse_cli_textfsm",
+      "parse_xml"           => "ansible.netcommon.parse_xml",
+      "previous_nth_usable" => "ansible.netcommon.previous_nth_usable",
+      "reduce_on_network"   => "ansible.netcommon.reduce_on_network",
+      "slaac"               => "ansible.netcommon.slaac",
+      "type5_pw"            => "ansible.netcommon.type5_pw",
+      "vlan_parser"         => "ansible.netcommon.vlan_parser",
+    }
+
     # The `ansible.errors` names ansible-core 2.21 deprecates through that
     # module's own __getattr__, the `_text` shim's twin: Display merges the
     # entry's help text into the console line instead of the help text
@@ -272,17 +310,14 @@ module Krikri
     end
 
     # The collection whose plugins/filter directory real's loader imports to
-    # resolve `filter_name`: the name's own namespace.collection. nil for a
-    # builtin or BARE name - a bare spelling still reaches a collection
-    # through the builtin runtime's redirect table (bare `ipaddr` ->
-    # ansible.netcommon.ipaddr), but whether that scan prints anything
-    # depends on whether the tree real resolves ships a plugins/filter
-    # PACKAGE at all: issue #2064's playbook-adjacent netcommon 8.1.0 shadow
-    # carries only MANIFEST.json/meta/runtime.yml, so real imports nothing
-    # and warns nothing, and krikri must not inspect that tree to tell the
-    # two apart (see KNOWN_MISSING.md's "never consults an installed
-    # ansible-core or collections tree"). The explicit FQCN spelling, where
-    # the play states which collection it names, is modeled.
+    # resolve `filter_name`: the name's own namespace.collection, or - for a
+    # bare spelling - the target of ansible-core's builtin filter redirect
+    # (see BARE_FILTER_REDIRECTS). nil for a bare name with no redirect entry:
+    # real scans no collection for it and imports nothing. Whether the
+    # resolved collection's tree actually ships the package is not consulted:
+    # like the version gates elsewhere, the answer follows the pinned release
+    # (KNOWN_MISSING.md's "never consults an installed ansible-core or
+    # collections tree").
     private def self.filter_provider_collection(filter_name : String) : String?
       name = filter_name.strip
       # ansible.legacy sits in front of ansible-core's own plugins, so a
@@ -290,6 +325,10 @@ module Krikri
       name = name.lchop("ansible.legacy.") if name.starts_with?("ansible.legacy.")
       name = name.lchop("ansible.builtin.") if name.starts_with?("ansible.builtin.")
       parts = name.split('.')
+      if parts.size < 3
+        redirect = BARE_FILTER_REDIRECTS[name]? || return nil
+        parts = redirect.split('.')
+      end
       return nil if parts.size < 3
       "#{parts[0]}.#{parts[1]}"
     end
