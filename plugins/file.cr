@@ -864,20 +864,10 @@ module Krikri
       return result if result
 
       # Create symbolic link
-      created = begin
+      begin
         File.symlink(src, path)
-        true
-      rescue ex
-        @last_error = ex.message
-        false
-      end
-      unless created
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Failed to create symbolic link",
-          stderr: @last_error || ""
-        )
+      rescue ex : File::Error
+        return link_creation_failure(path, src, ex)
       end
 
       created_link_result(path, src)
@@ -1109,20 +1099,10 @@ module Krikri
       end
 
       # Create hard link
-      created = begin
+      begin
         File.link(src, path)
-        true
-      rescue ex
-        @last_error = ex.message
-        false
-      end
-      unless created
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Failed to create hard link",
-          stderr: @last_error || ""
-        )
+      rescue ex : File::Error
+        return link_creation_failure(path, src, ex)
       end
 
       PluginResult.new(
@@ -1975,6 +1955,22 @@ module Krikri
     # syscall ever runs.
     private def oserror_text(errno : Int32 | UInt16 | UInt32, path : String) : String
       "[Errno #{errno}] #{String.new(LibC.strerror(errno))}: b'#{path}'"
+    end
+
+    # file.py's fail_json(msg=f"Error while linking: {to_native(e)}",
+    # path=path), shared by ensure_symlink and ensure_hardlink. The OSError
+    # it formats carries Python's b'' repr of TWO names - src first, then
+    # the dest path - and the failed result holds no stderr key (the raw
+    # strerror text lives only inside msg).
+    private def link_creation_failure(path : String, src : String, ex : File::Error) : PluginResult
+      errno = ex.os_error.try(&.value)
+      detail = errno ? "#{oserror_text(errno, src)} -> b'#{path}'" : (ex.message || "OSError")
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Error while linking: #{detail}",
+        path: path
+      )
     end
 
     # Ansible's check mode still resolves owner:/group: through
