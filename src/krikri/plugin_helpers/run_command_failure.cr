@@ -24,9 +24,16 @@ module Krikri
     # The errno/reason pairs come from the execve failure the module's
     # subprocess.Popen would see: ENOENT (2, "No such file or
     # directory") for a missing file, EACCES (13, "Permission denied")
-    # for an existing non-executable one.
+    # for an existing non-executable one, ENOEXEC (8, "Exec format
+    # error") for a file the kernel will not run (see
+    # #executable_format?).
     module RunCommandFailure
       extend self
+
+      # The ELF e_machine this host's own binfmt_elf accepts; 0 when the
+      # build's architecture is not named here, which skips the machine
+      # half of the format check rather than guessing at it.
+      ELF_MACHINE = {% if flag?(:x86_64) %} 62 {% elsif flag?(:aarch64) %} 183 {% elsif flag?(:i386) %} 3 {% elsif flag?(:arm) %} 40 {% else %} 0 {% end %}
 
       # exec never started (OSError shape). *errno*/*reason* describe the
       # execve failure; *exe* is the binary path exactly as the module
@@ -88,12 +95,54 @@ module Krikri
           # (live-verified vs 2.19.11, npm #184).
           return {13, "Permission denied"} if File.directory?(exe)
           return {13, "Permission denied"} unless File::Info.executable?(exe)
+          return {8, "Exec format error"} unless executable_format?(exe)
           nil
         else
           # A bare name goes through the execvpe PATH search.
-          return {2, "No such file or directory"} unless Process.find_executable(exe)
+          path = Process.find_executable(exe)
+          return {2, "No such file or directory"} unless path
+          return {8, "Exec format error"} unless executable_format?(path)
           nil
         end
+      end
+
+      # Whether execve() would accept *path* as a runnable image. The
+      # kernel takes exactly two shapes: a script whose first two bytes
+      # are "#!" (it starts the named interpreter itself) and an ELF
+      # image matching this host's class and machine. Anything else - the
+      # zero-byte restic-0.15.1 a failed `bzip2 -dc > file` redirect
+      # leaves behind (l3d.restic's "(INSTALL) Test the binary", round
+      # 1796026179), a truncated download, a binary built for another
+      # architecture - is ENOEXEC, which Ansible's run_command reports as
+      # rc 8 because its Popen execve()s the file directly. This can only
+      # be a pre-check: Crystal's Process.new goes through execvpe, whose
+      # glibc compatibility fallback re-runs such a file through /bin/sh
+      # instead of returning the errno, so an empty one exits 0.
+      def executable_format?(path : String) : Bool
+        File.open(path, "rb") do |file|
+          head = Bytes.new(20)
+          read = file.read(head)
+          return false if read < 2
+          return true if head[0] == 0x23 && head[1] == 0x21
+          return false unless read == 20 && elf_magic?(head)
+          # e_ident[EI_CLASS]: 1 is 32-bit, 2 is 64-bit.
+          return false unless head[4] == (sizeof(Void*).to_u8 == 8 ? 2_u8 : 1_u8)
+          machine = if head[5] == 2 # e_ident[EI_DATA]: big endian
+                      (head[18].to_i << 8) | head[19]
+                    else
+                      (head[19].to_i << 8) | head[18]
+                    end
+          ELF_MACHINE == 0 || machine == ELF_MACHINE
+        end
+      rescue File::Error
+        # An execute-only file is still runnable (execve needs +x, not +r),
+        # and one deleted between the caller's stat and this read reaches
+        # the spawn's own ENOENT - either way nothing here can claim ENOEXEC.
+        true
+      end
+
+      private def elf_magic?(head : Bytes) : Bool
+        head[0] == 0x7f && head[1] == 'E'.ord && head[2] == 'L'.ord && head[3] == 'F'.ord
       end
     end
   end

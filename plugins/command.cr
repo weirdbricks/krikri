@@ -478,6 +478,19 @@ module Krikri
           command_name = resolved if resolved
         end
 
+        # Ansible's command module hands the argv to Popen, which execve()s
+        # it directly (shell=False), so a file the kernel will not run fails
+        # the module with that OSError's errno: rc 8, "Exec format error"
+        # (l3d.restic's "(INSTALL) Test the binary" on a zero-byte
+        # restic-0.15.1 left behind by a failed `bzip2 -dc > ...`, round
+        # 1796026179). The Process.new below cannot report it - it uses
+        # execvpe, whose glibc compatibility fallback runs such a file
+        # through /bin/sh instead, so an empty one exits 0 and the task was
+        # reported ok where Ansible failed.
+        if format_failure = exec_format_failure(command_name, reported_cmd)
+          return with_executable_warning(format_failure)
+        end
+
         # Give this process (and therefore the command spawned below,
         # and everything under it) a controlling terminal, the way
         # ansible-core's `ssh -tt` does for the whole remote process
@@ -603,6 +616,10 @@ module Krikri
     # display layer reads that key and drops it from the dumped result
     # exactly like Ansible's.
     private def spawn_failure_result(ex : Exception, argv : Array(String), command_name : String) : PluginResult
+      spawn_failure_result(spawn_errno(ex), spawn_exception_text(ex, command_name), argv)
+    end
+
+    private def spawn_failure_result(errno : Int32, exception_text : String, argv : Array(String)) : PluginResult
       result = PluginResult.new(
         changed: false,
         failed: true,
@@ -617,10 +634,35 @@ module Krikri
         cmd: argv.map { |arg| shlex_quote(arg) }.join(' '),
         stdout_lines: [] of String,
         stderr_lines: [] of String,
-        rc: spawn_errno(ex)
+        rc: errno
       )
-      result.extra["exception"] = JSON::Any.new(spawn_exception_text(ex, command_name))
+      result.extra["exception"] = JSON::Any.new(exception_text)
       result
+    end
+
+    # The ENOEXEC (rc 8) verdict Process.new swallows (see the call site):
+    # only an ABSOLUTE, existing, executable path is probed, because a
+    # relative one resolves against the task's chdir: for the spawn but
+    # against this process's cwd here, and a bare name the PATH search
+    # cannot place is left to the spawn's own ENOENT.
+    private def exec_format_failure(command_name : String, argv : Array(String)) : PluginResult?
+      path = resolve_exec_path(command_name)
+      return nil unless path && path.starts_with?('/')
+      return nil unless File.file?(path) && File::Info.executable?(path)
+      return nil if PluginHelpers::RunCommandFailure.executable_format?(path)
+      spawn_failure_result(8, "[Errno 8] Exec format error: b'#{path}'", argv)
+    end
+
+    # Crystal's PATH search is its own executable's directory logic and reads
+    # the CURRENT directory, so it raises when this process was started in
+    # one that has since been deleted (a real `chdir:` + become_user state,
+    # see the chdir spec); the spawn below reports that case's errno itself.
+    private def resolve_exec_path(command_name : String) : String?
+      return nil if command_name.empty?
+      return command_name if command_name.includes?('/')
+      Process.find_executable(command_name)
+    rescue File::NotFoundError
+      nil
     end
 
     # Crystal raises a per-errno File::Error subclass out of Process.new

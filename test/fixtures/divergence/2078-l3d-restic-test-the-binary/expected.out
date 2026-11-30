@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Corpus-only setup - the role creates the download directory] *************
+changed: [localhost]
+
+TASK [Corpus-only setup - the zero-byte binary a failed decompress leaves] *****
+changed: [localhost]
+
+TASK [(INSTALL) Test the binary] ***********************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 8] Exec format error: b'<WORK>/broken-bin/restic-0.15.1'
+Origin: <WORK>/playbook.yml:24:7
+
+22         mode: '0755'
+23
+24     - name: (INSTALL) Test the binary
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": "<WORK>/broken-bin/restic-0.15.1 version", "msg": "Error executing command.", "rc": 8, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [(INSTALL) Remove faulty binary] ******************************************
+skipping: [localhost]
+
+TASK [(INSTALL) Fail if restic could not be installed] *************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=2    rescued=0    ignored=1   
+

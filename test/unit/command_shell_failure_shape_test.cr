@@ -362,4 +362,86 @@ describe "command/shell failure-path result shape" do
       ])
     end
   end
+
+  # Issue #2078 (l3d.restic's "(INSTALL) Test the binary" on a zero-byte
+  # restic-0.15.1, round 1796026179): real command.py execve()s the argv,
+  # so a file the kernel will not run fails with ENOEXEC - rc 8, "Exec
+  # format error" (live-verified against ansible-core 2.21.6). This
+  # engine's Process.new uses execvpe, whose glibc compatibility fallback
+  # re-runs such a file through /bin/sh instead, and an empty script exits
+  # 0 - the task reported ok where Ansible failed.
+  describe "command with a file the kernel will not run" do
+    it "fails with ENOEXEC (8) for a zero-byte executable" do
+      path = File.tempname("krikri-command-empty")
+      File.write(path, "")
+      File.chmod(path, 0o755)
+      begin
+        result = PluginSpecHelper.run("command", {"cmd" => "#{path} version"})
+      ensure
+        File.delete(path)
+      end
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error executing command.")
+      result["rc"].as_i.must_equal(8)
+      result["cmd"].as_s.must_equal("#{path} version")
+      result["stdout"].as_s.must_equal("")
+      result["stderr"].as_s.must_equal("")
+      result["exception"].as_s.must_equal("[Errno 8] Exec format error: b'#{path}'")
+    end
+
+    it "fails with ENOEXEC (8) for a text file without a shebang" do
+      path = File.tempname("krikri-command-no-shebang")
+      File.write(path, "echo this-is-not-a-script\n")
+      File.chmod(path, 0o755)
+      begin
+        result = PluginSpecHelper.run("command", {"cmd" => path})
+      ensure
+        File.delete(path)
+      end
+
+      result["failed"].as_bool.must_equal(true)
+      result["rc"].as_i.must_equal(8)
+      result["exception"].as_s.must_equal("[Errno 8] Exec format error: b'#{path}'")
+    end
+
+    {% if flag?(:x86_64) %}
+      it "fails with ENOEXEC (8) for an ELF built for another machine" do
+        path = File.tempname("krikri-command-foreign-elf")
+        header = Bytes.new(20)
+        header[0] = 0x7f
+        header[1] = 'E'.ord.to_u8
+        header[2] = 'L'.ord.to_u8
+        header[3] = 'F'.ord.to_u8
+        header[4] = 2    # e_ident[EI_CLASS]: 64-bit
+        header[5] = 1    # e_ident[EI_DATA]: little endian
+        header[18] = 183 # e_machine: EM_AARCH64
+        File.write(path, header)
+        File.chmod(path, 0o755)
+        begin
+          result = PluginSpecHelper.run("command", {"cmd" => path})
+        ensure
+          File.delete(path)
+        end
+
+        result["failed"].as_bool.must_equal(true)
+        result["rc"].as_i.must_equal(8)
+      end
+    {% end %}
+
+    it "still runs a shebang script, whose interpreter the kernel starts" do
+      path = File.tempname("krikri-command-shebang")
+      File.write(path, "#!/bin/sh\necho script-ok\n")
+      File.chmod(path, 0o755)
+      begin
+        result = PluginSpecHelper.run("command", {"cmd" => path})
+      ensure
+        File.delete(path)
+      end
+
+      result["rc"].as_i.must_equal(0)
+      result["stdout"].as_s.must_equal("script-ok")
+    end
+  end
 end
