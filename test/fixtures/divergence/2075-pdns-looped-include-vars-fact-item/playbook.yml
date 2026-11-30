@@ -1,0 +1,10 @@
+# PowerDNS.pdns' first task, verbatim from tasks/main.yml:3-12 of the round's
+# role tree. Its literal `loop:` list is what names the injected facts, so the
+# INJECT_FACTS_AS_VARS block real prints belongs to the loop ITEM that read one
+# (`ansible_os_family` on the first entry), not to the keyword line or a later
+# task - issue #2075.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - PowerDNS.pdns
