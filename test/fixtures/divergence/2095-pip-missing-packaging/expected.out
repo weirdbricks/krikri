@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create a Python interpreter without packaging or setuptools] *************
+changed: [localhost]
+
+TASK [Ensure required Python packages are installed] ***************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (packaging) on <HOST>'s Python <WORK>/venv/bin/python. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter: No module named 'packaging'
+Origin: <WORK>/playbook.yml:22:7
+
+20         chdir: "{{ playbook_dir }}"
+21
+22     - name: Ensure required Python packages are installed
+         ^ column 7
+
+failed: [localhost] (item={'name': 'python-openstackclient', 'version': None}) => {"ansible_loop_var": "item", "changed": false, "item": {"name": "python-openstackclient", "version": null}, "msg": "Failed to import the required Python library (packaging) on <HOST>'s Python <WORK>/venv/bin/python. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

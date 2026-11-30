@@ -1,0 +1,33 @@
+---
+# The task krikri-role-tester extracted from stackhpc.os-openstackclient
+# (tasks/main.yml: "Ensure required Python packages are installed"). The
+# first task is the scaffold the replay needs: the round's host had a Python
+# interpreter that could run pip but could import neither `packaging` nor
+# setuptools' pkg_resources, and no such interpreter can be committed, so the
+# play builds an empty venv and runs the divergent task under it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    os_openstackclient_state: present
+    os_openstackclient_version: null
+    os_openstackclient_venv: null
+    os_openstackclient_upper_constraints_file: null
+  tasks:
+    - name: Create a Python interpreter without packaging or setuptools
+      command: "{{ ansible_python_interpreter }} -m venv --without-pip venv"
+      args:
+        chdir: "{{ playbook_dir }}"
+
+    - name: Ensure required Python packages are installed
+      vars:
+        ansible_python_interpreter: "{{ playbook_dir }}/venv/bin/python"
+      pip:
+        name: "{{ item.name }}"
+        version: "{{ item.version or omit }}"
+        state: "{{ os_openstackclient_state }}"
+        virtualenv: "{{ os_openstackclient_venv or omit }}"
+        extra_args: "{% if os_openstackclient_upper_constraints_file %}-c {{ os_openstackclient_upper_constraints_file }}{% endif %}"
+      with_items:
+        - name: python-openstackclient
+          version: "{{ os_openstackclient_version }}"

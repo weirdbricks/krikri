@@ -131,17 +131,15 @@ module Krikri
         return validation_error
       end
 
-      # pip.py's module-level `from packaging.requirements import
-      # Requirement` (pkg_resources being the older fallback), which
-      # main() turns into a missing_required_lib("packaging") failure when
-      # NEITHER imports. This plugin is native and imports neither, so it
-      # used to sail past where Ansible stops and run pip itself (issue
-      # #2094: stackhpc.os_openstacksdk's install task on a target whose
-      # python lost pkg_resources when the role's own `setuptools: latest`
-      # step upgraded it - Ansible failed the task there, krikri installed
-      # openstacksdk).
-      if missing_packaging = missing_packaging_result
-        return missing_packaging
+      # pip.py imports `packaging` at module scope, falls back to setuptools'
+      # pkg_resources, and fails main() with missing_required_lib before it
+      # reads a single parameter when NEITHER imports. This plugin is native
+      # Crystal and needs neither library, so it used to carry on and install
+      # where real stopped (issues #2094 and #2095: stackhpc.os_openstacksdk's
+      # install task, then stackhpc.os-openstackclient's pip/setuptools
+      # upgrade - ansible failed the task where krikri reported changed/ok).
+      if packaging_gate = packaging_import_gate
+        return packaging_gate
       end
 
       state = @params["state"]? || "present"
@@ -190,6 +188,28 @@ module Krikri
 
       result = run_state_action(pip_bin, state, name, requirements)
       overlay_venv_creation_change(result)
+    end
+
+    # pip.py's module-scope import gate, under the interpreter the module
+    # itself would run as (a task's ansible_python_interpreter pin, else
+    # discovery - the same pair every other import gate uses). The probes
+    # are pip.py's OWN imports: `Requirement` from packaging, then the
+    # setuptools fallback's `Requirement` from pkg_resources. A bare
+    # `import pkg_resources` is not enough - pip uninstalling the distro
+    # setuptools leaves an empty pkg_resources directory that imports as a
+    # namespace package while the from-import real does fails (issue
+    # #2095, Rocky 9). The exception detail real passes along is the FIRST
+    # import's own error, which is why the packaging probe's text is the
+    # one reported even when pkg_resources is missing too.
+    private def packaging_import_gate : PluginResult?
+      interpreter = Krikri.interpreter_from_vars(@vars)
+      gate = Krikri.missing_python_import("packaging", "from packaging.requirements import Requirement", interpreter)
+      return nil unless gate
+      # setuptools' pkg_resources satisfies pip.py's fallback, so the task
+      # only fails when that import is unavailable as well.
+      return nil unless Krikri.missing_python_import("pkg_resources", "from pkg_resources import Requirement", interpreter)
+
+      PluginResult.new(changed: false, failed: true, msg: gate[:msg], _ansible_error_detail: gate[:detail])
     end
 
     # Whether the target virtualenv still needs creating (check mode must
@@ -886,26 +906,6 @@ module Krikri
         return mutex
       end
       required_one_of_error
-    end
-
-    # pip.py's import gate, under the interpreter the module itself runs
-    # under: `from packaging.requirements import Requirement` first, and
-    # only when that raises does it try `import pkg_resources`. Missing
-    # BOTH is the one failing case, and it is reported as
-    # missing_required_lib("packaging") - never pkg_resources - so a
-    # target with only the (deprecated) setuptools shim keeps working.
-    private def missing_packaging_result : PluginResult?
-      python = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
-      if python.nil?
-        return nil
-      end
-
-      gate = Krikri.missing_python_library("packaging", "packaging.requirements", python)
-      return nil unless gate
-      return nil unless Krikri.missing_python_library("pkg_resources", "pkg_resources", python)
-
-      PluginResult.new(changed: false, failed: true, msg: gate[:msg],
-        _ansible_error_detail: gate[:detail])
     end
 
     # Ansible's required_one_of counts a parameter as given when
