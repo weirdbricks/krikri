@@ -117,8 +117,10 @@ module Krikri
       return JSON::Any.new(nil) if structured && structured.raw.nil?
       # A bool item stays a real bool (ansible natively types the loop
       # source), else its "True" text fails a later strict `when:` on a
-      # fact set from `item` (issue #469).
-      return structured if structured && !structured.as_bool?.nil?
+      # fact set from `item` (issue #469). Ansible types every non-string
+      # scalar the same way, so `loop: ["{{ port | default(omit) }}"]`
+      # iterates a real int rather than its "443" text (issue #2065).
+      return structured if structured && !structured.as_s?
       JSON::Any.new(result)
     end
 

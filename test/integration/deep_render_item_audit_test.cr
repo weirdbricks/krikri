@@ -164,4 +164,85 @@ describe "loop: item whose native-type value is itself unrendered Jinja" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # Issue #2065, buluma.httpd: `loop: ["{{ httpd_port }}", "{{
+  # httpd_ssl_port | default(omit) }}"]` on the seport task. The second
+  # entry is a whole-span FILTER CHAIN, so it fell past the bare-reference
+  # fast path and through the generic #substitute path, which stringified
+  # the native int 443. Live-verified against ansible-core 2.21.6: both
+  # items stay ints (the registered result shows 443, not "443").
+  it "keeps a whole-span filter-chain loop item's native int type" do
+    dir = PluginSpecHelper.tmp_path("deep-render-item-int-chain-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-YAML)
+      - name: repro
+        hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          httpd_port: 80
+          httpd_ssl_port: 443
+        tasks:
+          - name: loop over two templated ports
+            ansible.builtin.debug:
+              var: item
+            loop:
+              - "{{ httpd_port }}"
+              - "{{ httpd_ssl_port | default(omit) }}"
+            register: result
+          - name: assert
+            ansible.builtin.assert:
+              that:
+                - result.results[0].item == 80
+                - result.results[0].item is number
+                - result.results[1].item == 443
+                - result.results[1].item is number
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("All assertions passed")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  # Same issue, the other loop-source shape: a SINGLE-element array source
+  # takes find_loop_template's special case (resolved as a whole loop
+  # source, then scalar-wrapped by #filter_chain_loop_item), which also
+  # stringified a real int until it kept every non-string structured
+  # scalar. Live-verified against ansible-core 2.21.6: item is int 80.
+  it "keeps a single-element filter-chain loop source's native int type" do
+    dir = PluginSpecHelper.tmp_path("deep-render-item-int-chain-single-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-YAML)
+      - name: repro
+        hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          httpd_port: 80
+        tasks:
+          - name: loop over one templated port
+            ansible.builtin.debug:
+              var: item
+            loop:
+              - "{{ httpd_port | int }}"
+            register: result
+          - name: assert
+            ansible.builtin.assert:
+              that:
+                - result.results[0].item == 80
+                - result.results[0].item is number
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("All assertions passed")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
