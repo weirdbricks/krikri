@@ -58,14 +58,17 @@ describe "Krikri::PluginManager task_end_cleanup_failure_result (task_end_cleanu
       Krikri::PluginManager.task_end_cleanup_failure_result(module_result, cleanup).must_equal(module_result)
     end
 
-    it "falls back to a bare detail when the transport failure carried no text" do
+    it "keeps the detail empty when the transport failure carried no text" do
       module_result = JSON.parse({"changed" => true, "rc" => 0}.to_json)
       # bare 255 with nothing in either stream is ssh's own mid-execution
-      # death (the silent-transport-death rule) - the ssh stderr is empty
+      # death (the silent-transport-death rule); ansible's msg keeps the
+      # empty tail after its "Failed to connect to the host via ssh:"
+      # lead, so no local placeholder may stand in for it (issue #2106)
       cleanup = {exit_code: 255, stdout: "", stderr: ""}
       result = Krikri::PluginManager.task_end_cleanup_failure_result(module_result, cleanup)
       result["unreachable"].as_bool?.must_equal(true)
-      result["msg"].as_s?.must_equal("Failed to connect to the host via ssh: connection lost")
+      result["msg"].as_s?.must_equal("Failed to connect to the host via ssh:")
+      result["stderr"].as_s?.must_equal("")
     end
   end
 

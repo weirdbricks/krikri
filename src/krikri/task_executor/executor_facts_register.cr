@@ -322,13 +322,14 @@ module Krikri
     # first surfaces as interpret_remote_result's generic msg while
     # ssh's "Connection closed by ..." line sits in stderr - reporting
     # the generic msg verbatim hides the cause ansible shows (issue
-    # #1659). Public as a spec seam.
+    # #1659). When ssh printed nothing at all, ansible's msg ends with
+    # the empty "... over ssh:" tail, so the generic msg must not stand
+    # in for the missing detail (issue #2106). Public as a spec seam.
     def self.facts_failure_message(result : JSON::Any) : String
       stderr = result["stderr"]?.try(&.as_s?)
       unreachable = result["unreachable"]?.try(&.as_bool?) == true
       if unreachable
-        detail = stderr.try(&.strip)
-        return detail unless detail.nil? || detail.empty?
+        return stderr.try(&.strip) || ""
       end
       msg = result["msg"]?.try(&.as_s) || "Unknown error"
       # The transport-unreachable shape carries the ssh stderr inside its

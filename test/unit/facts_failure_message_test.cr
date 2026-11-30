@@ -1,5 +1,5 @@
 require "../minitest_helper"
-require "../../src/krikri/task_executor/executor_facts_register"
+require "../../src/krikri/task_executor"
 
 # Issue #1659 (follow-up to #1543): a second run whose changed ssh_args
 # break the connection fails the implicit Gathering Facts task at the
@@ -26,10 +26,12 @@ describe "Krikri::TaskExecutor.facts_failure_message (facts_failure_message_test
       .must_equal("Connection closed by UNKNOWN port 65535")
   end
 
-  it "keeps the generic msg for an unreachable gather with no stderr to show" do
-    # ssh's silent mid-execution death (exit 255, both streams empty) has
-    # no detail of its own; ansible falls back to the connection host, so
-    # an empty string must not replace the msg here.
+  it "leaves the detail empty for an unreachable gather whose ssh printed nothing" do
+    # Issue #2106: with a warm plugin-state cache the module exec is the
+    # host's first ssh usage, and a broken ssh_args can fail it silently
+    # (exit 255, both streams empty). ansible-playbook's msg then ends
+    # with the empty "... over ssh:" tail, so the generic wire msg must
+    # not be reported in its place.
     result = JSON.parse({
       "changed"     => false,
       "failed"      => true,
@@ -38,8 +40,18 @@ describe "Krikri::TaskExecutor.facts_failure_message (facts_failure_message_test
       "unreachable" => true,
     }.to_json)
 
-    Krikri::TaskExecutor.facts_failure_message(result)
-      .must_equal("Plugin execution failed on remote")
+    Krikri::TaskExecutor.facts_failure_message(result).must_equal("")
+  end
+
+  it "leaves the detail empty when an unreachable gather carries no stderr field at all" do
+    result = JSON.parse({
+      "changed"     => false,
+      "failed"      => true,
+      "msg"         => "Plugin execution failed on remote",
+      "unreachable" => true,
+    }.to_json)
+
+    Krikri::TaskExecutor.facts_failure_message(result).must_equal("")
   end
 
   it "still appends the plugin's stderr to a module-level gather failure" do
