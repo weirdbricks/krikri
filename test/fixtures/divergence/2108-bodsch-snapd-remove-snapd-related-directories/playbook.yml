@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from bodsch.snapd; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: remove snapd-related directories
+      become: true
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ snapd_files }}"
+      loop_control:
+        label: "{{ item }}"

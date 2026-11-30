@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [remove snapd-related directories] ****************************************
+[ERROR]: Task failed: 'snapd_files' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: remove snapd-related directories
+        ^ column 7
+
+<<< caused by >>>
+
+'snapd_files' is undefined
+Origin: <WORK>/playbook.yml:13:13
+
+11         path: "{{ item }}"
+12         state: absent
+13       loop: "{{ snapd_files }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'snapd_files' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

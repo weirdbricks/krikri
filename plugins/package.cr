@@ -481,37 +481,6 @@ module Krikri
         .map { |opt| "-o Dpkg::Options::=--#{Shell.quote_arg(opt)}" }.join(" ")
     end
 
-    # `name:` may be several space-separated package names (this module's
-    # own space-joining of a templated list var - see the JSON-array
-    # handling in #execute above). True only if *every* one is installed,
-    # not merely one of them.
-    # One `dpkg-query` round trip for the whole package list (see
-    # apt.cr's dpkg_installed_status for the full rationale - duplicated
-    # here because apt.cr and package.cr are separate plugin binaries).
-    private def dpkg_installed_status(packages : Array(String)) : Hash(String, {Bool, String?})
-      statuses = Hash(String, {Bool, String?}).new
-      return statuses if packages.empty?
-
-      bare_names = packages.map(&.split('=').first)
-      name_list = bare_names.map { |pkg| shell_single_quote(pkg) }.join(" ")
-      result = remote_exec("dpkg-query -W -f='${db:Status-Abbrev} ${Version} ${Package}
-' #{name_list} 2>/dev/null")
-      result[:stdout].each_line do |line|
-        parts = line.split(/\s+/, 3)
-        next unless parts.size == 3
-        bare = parts[2].strip.split(":").first
-        next if statuses.has_key?(bare)
-        # The STATE letter (second), not the whole pair: apt's - and
-        # python-apt's `Package.installed`, which Ansible's apt module
-        # asks - idea of "installed" ignores the desired action, so a
-        # hold-pinned "hi" package is installed like an "ii" one (see
-        # AptDebInstall#dpkg_installed_status for the issue #413 case).
-        installed = parts[0].ends_with?("i")
-        statuses[bare] = {installed, installed ? parts[1] : nil}
-      end
-      statuses
-    end
-
     # apt.py's package_status() resolution of a PURELY VIRTUAL name: a name
     # the apt cache only knows as virtual (apt-cache policy's "Candidate:
     # (none)", i.e. no versions of its own) that exactly one package
@@ -530,7 +499,7 @@ module Krikri
     # path, which does reach apt-get and so is changed in check mode.
     # Mirrors apt.cr's own helper (issue #1102); the two plugins are
     # separate binaries, so it is duplicated rather than shared.
-    private def with_virtual_provider_installs(installed_status : Hash(String, {Bool, String?}), base_names : Array(String)) : Hash(String, {Bool, String?})
+    private def with_virtual_provider_installs(installed_status : Hash(String, {Bool, String?, String}), base_names : Array(String)) : Hash(String, {Bool, String?, String})
       missing = base_names.uniq.select do |name|
         next false if name.empty?
         status = installed_status[name]?
@@ -2086,13 +2055,13 @@ module Krikri
     # separators (the seven-space run before "install"), and each plain
     # name carrying its resolved candidate version - not this dispatch's
     # own simpler run line.
-    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
+    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
       # install() sends only the not-already-satisfied specs to apt-get
       # (package_status's per-spec installed check), so the msg's package
       # list excludes installed names the same way.
       to_install = specs.select do |pkg|
         base_name, pinned_version = split_name_version(pkg)
-        installed, installed_ver = installed_status[base_name]?.try { |pair| pair } || {false, nil}
+        installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
         !(installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv))))
       end
       to_install = specs if to_install.empty?
@@ -2325,7 +2294,7 @@ module Krikri
       # reported the pinned spec ok and skipped that failure entirely.
       is_installed = apt_names.all? do |pkg|
         base_name, pinned_version = split_name_version(pkg)
-        installed, installed_ver = installed_status[base_name]?.try { |pair| pair } || {false, nil}
+        installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
         installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv)))
       end
       shell_pkg = pkg_tokens
@@ -2498,9 +2467,23 @@ module Krikri
         # and removed nothing where Ansible removes the installed half
         # (live-verified against ansible-playbook: iptables installed,
         # libiptc0 not, state=absent removes iptables).
+        #
+        # purge: true widens that list the way apt.py's own
+        # `installed_version or (has_files and purge)` gate does: a
+        # package dpkg still has config files for (`rc`) is a removal
+        # target even though it is not installed, and the run carries
+        # --purge so dpkg's postrm drops that config. Without it nothing
+        # a purge removes beyond the package itself ever went away, so
+        # issue #2108's bodsch.snapd left /etc/apt/apt.conf.d/20snapd.conf,
+        # /snap, /var/lib/snapd and /var/cache/snapd behind and its next
+        # `file: state=absent` loop reported them changed where real
+        # ansible found them already gone.
+        purge = true?(@params["purge"]?)
+        purge_flag = purge ? "--purge " : ""
         to_remove = apt_names.select do |pkg|
           base_name = pkg.split('=').first
-          installed_status[base_name]?.try { |pair| pair[0] } || false
+          installed, _, abbrev = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
+          installed || (purge && abbrev.includes?('c'))
         end
         remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
         if to_remove.empty?
@@ -2520,7 +2503,7 @@ module Krikri
             # protection) surfaces as run_command's failure shape.
             # --simulate before the operation, for the reason on the
             # install branch above (issue #1238).
-            sim = remote_exec("apt-get --simulate remove #{remove_pkg} 2>&1")
+            sim = remote_exec("apt-get #{purge_flag}--simulate remove #{remove_pkg} 2>&1")
             if sim[:exit_code] == 0
               return simulate_result(sim[:stdout], sim[:stderr])
             end
@@ -2535,7 +2518,7 @@ module Krikri
             )
           end
 
-          remove_result = apt_with_lock_retry("#{apt_environment_prefix} apt-get remove -y #{dpkg_opts} #{remove_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
+          remove_result = apt_with_lock_retry("#{apt_environment_prefix} apt-get #{purge_flag}remove -y #{dpkg_opts} #{remove_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
           if remove_result[:exit_code] == 0
             PluginResult.new(
               changed: true,
