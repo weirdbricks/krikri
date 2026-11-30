@@ -1,0 +1,24 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Ensure the destination directory exists] *********************************
+changed: [localhost]
+
+TASK [Seed the fixture archive] ************************************************
+ok: [localhost]
+
+TASK [Unarchive #15.1] *********************************************************
+[ERROR]: Task failed: Module failed: chgrp failed: failed to look up group {{ kpg_group }}
+Origin: <WORK>/playbook.yml:28:7
+
+26       changed_when: false
+27
+28     - name: 'Unarchive #15.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 1000, "group": "labros", "mode": "0644", "msg": "chgrp failed: failed to look up group {{ kpg_group }}", "owner": "labros", "path": "<WORK>/tree/inner.txt", "size": 6, "state": "file", "uid": 1000}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
