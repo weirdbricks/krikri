@@ -1373,6 +1373,33 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
   end
 
+  it "warns at a folded block scalar loop source's own token" do
+    # Issue #2091, openmicroscopy.network-cloud-interfaces: the role's
+    # `with_items: >` writes its whole expression on the indented lines
+    # BELOW the key, and real tags that scalar at its START - the `>`
+    # indicator itself - rendering it as one templating operation, so the
+    # fact read inside warns at 8:19 below (live-verified against 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: loop over a folded source
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_items: >
+              {{
+                ansible_interfaces | select('search', '^lo$') | list
+              }}
+      PLAYBOOK
+
+    stdout.must_include("(item=lo)")
+    stderr.must_include(":8:19\n")
+    stderr.must_include("8       with_items: >\n")
+    stderr.must_include("^ column 19")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "warns at a skipped block's when: clause that opens the task mapping" do
     # Issue #1022, dubzland.nginx's `tasks/packages.yml`: a nameless
     # block's `when:` can be the mapping's FIRST key, on the dash line
