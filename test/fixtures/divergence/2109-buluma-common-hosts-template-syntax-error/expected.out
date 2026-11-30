@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Fill /etc/hosts] *********************************************************
+[ERROR]: Task failed: Syntax error in template: expected token ',', got 'default_ipv4'
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:11
+
+7         - ansible_connection not in [ "container", "docker", "community.docker.docker" ]
+8       block:
+9         - name: Fill /etc/hosts
+            ^ column 11
+
+<<< caused by >>>
+
+Syntax error in template: expected token ',', got 'default_ipv4'
+Origin: <WORK>/templates/hosts.j2:6
+
+4 {% for host in common_hosts | sort %}
+5 {% if host != "localhost" %}
+6 {% if hostvars[host]['ansible_facts['default_ipv4']'] is defined %}
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: expected token ',', got 'default_ipv4'"}
+
+TASK [Comfort users] ***********************************************************
+ok: [localhost] => {
+    "msg": [
+        "The file /etc/hosts could not be modified.",
+        "This is likely because it is mapped from the Docker host to the Docker container."
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=1    ignored=0   
+
