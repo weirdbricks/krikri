@@ -1272,6 +1272,15 @@ module Krikri
       # spelling's absence here leaves untouched (same split as
       # docker_service above).
       "kubernetes.core.k8s_facts" => "The 'kubernetes.core.k8s_facts' module has been removed. Use kubernetes.core.k8s_info instead. This feature was removed from collection 'kubernetes.core' version 2.0.0.",
+      # kubernetes.core 0.1.0 also tombstoned k8s_raw (its meta/runtime.yml,
+      # removal_version 0.1.0). jiri_kremser.spark_operator writes the BARE
+      # `k8s_raw:` name (round 29934570, issue #2112), which real resolves
+      # through ansible_builtin_runtime.yml's redirect onto this FQCN and
+      # then refuses the whole playbook at load: rc=1, zero tasks run, this
+      # message plus the task's Origin. While it was not tombstoned this
+      # engine ran on, failed the role's earlier pip task and reported a
+      # different message, Origin and exit code (2 vs real's 1).
+      "kubernetes.core.k8s_raw" => "The 'kubernetes.core.k8s_raw' module has been removed. The k8s_raw module was slated for deprecation in Ansible 2.10 and has been removed. Use kubernetes.core.k8s instead. This feature was removed from collection 'kubernetes.core' version 0.1.0.",
     }
   end
 end

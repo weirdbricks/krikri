@@ -556,3 +556,48 @@ describe "kubernetes.core.k8s_facts tombstone (issue #847)" do
     stdout.wont_include("PLAY RECAP")
   end
 end
+
+describe "kubernetes.core.k8s_raw tombstone (issue #2112)" do
+  # jiri_kremser.spark_operator writes the BARE `k8s_raw:` name, which
+  # real resolves through ansible_builtin_runtime.yml's redirect onto
+  # kubernetes.core.k8s_raw and then refuses at load on that
+  # collection's meta/runtime.yml tombstone (0.1.0) - rc=1, zero tasks
+  # run, the collection's own removal message plus the task's Origin.
+  it "refuses the FQCN spelling with the collection's exact removal message" do
+    assert_raises_message(Krikri::RemovedModuleError,
+      "The 'kubernetes.core.k8s_raw' module has been removed. " \
+      "The k8s_raw module was slated for deprecation in Ansible 2.10 " \
+      "and has been removed. Use kubernetes.core.k8s instead. This " \
+      "feature was removed from collection 'kubernetes.core' version " \
+      "0.1.0.") do
+      Krikri::PlaybookParser.parse_string(<<-YAML
+        - hosts: all
+          tasks:
+            - name: removed module
+              kubernetes.core.k8s_raw:
+                state: present
+                src: operator.yaml
+        YAML
+      )
+    end
+  end
+
+  it "refuses the bare spelling through the builtin-runtime redirect hop" do
+    assert_raises_message(Krikri::RemovedModuleError,
+      "The 'kubernetes.core.k8s_raw' module has been removed. " \
+      "The k8s_raw module was slated for deprecation in Ansible 2.10 " \
+      "and has been removed. Use kubernetes.core.k8s instead. This " \
+      "feature was removed from collection 'kubernetes.core' version " \
+      "0.1.0.") do
+      Krikri::PlaybookParser.parse_string(<<-YAML
+        - hosts: all
+          tasks:
+            - name: removed module, bare spelling
+              k8s_raw:
+                state: present
+                src: operator.yaml
+        YAML
+      )
+    end
+  end
+end
