@@ -172,13 +172,14 @@ module Krikri
     end
 
     # The str() text of python-apt's SystemError-wrapped FetchFailedException:
-    # the W:/E: diagnostic lines of that update attempt, with the space
-    # after the letter marker stripped (python-apt reports "W:GPG error ...",
-    # the CLI prints "W: GPG error ..." - verified live in a jammy container:
-    # attempt 0's exception text was exactly the two CLI W:/E: lines so
-    # transformed), joined with ", ". Empty for the bare-exception class
-    # (plain fetch failures), whose warnings and final msg stay empty - the
-    # round-1100002-verified shape.
+    # the W:/E: diagnostics of that update attempt, with the space after the
+    # letter marker stripped (python-apt reports "W:GPG error ...", the CLI
+    # prints "W: GPG error ..." - verified live in a jammy container: attempt
+    # 0's exception text was exactly the two CLI W:/E: lines so transformed),
+    # each diagnostic's own continuation lines kept under it (see the
+    # three-space note in the method), and all of them joined with ", ".
+    # Empty for the bare-exception class (plain fetch failures), whose
+    # warnings and final msg stay empty - the round-1100002-verified shape.
     #
     # Every REFUSED repo ("E: The repository ..." - apt's
     # MessageInsecureRepository pushes the refusal error followed by the
@@ -208,12 +209,40 @@ module Krikri
     def apt_fetch_failure_reason(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : String
       return "" unless apt_fetch_signature_failure?(result)
       combined = "#{result[:stdout]}\n#{result[:stderr]}"
-      lines = combined.split('\n').select { |line| line.starts_with?("W:") || line.starts_with?("E:") }
-        .map(&.sub(/\A([WE]): /, "\\1:"))
+      entries = [] of String
+      in_entry = false
+      combined.split('\n').each do |line|
+        if line.starts_with?("W:") || line.starts_with?("E:")
+          entries << line.sub(/\A([WE]): /, "\\1:")
+          in_entry = true
+        elsif in_entry && line.starts_with?("   ")
+          # apt's CLI prints one diagnostic as "<MARKER> <text>" and
+          # indents each following text line by three spaces (the
+          # marker's width, error.cc's display form), while python-apt's
+          # exception text keeps that diagnostic's own text verbatim
+          # under the marker - so a "File has unexpected size ..."
+          # failure's "Hashes of expected file:" / " - Filesize:..." /
+          # "Release file created at: ..." lines are part of the SAME
+          # ", "-joined entry, not lines to drop (round 29933506,
+          # dj-wasabi.telegraf: real ansible quoted them all five
+          # times, krikri only the first line).
+          entries[entries.size - 1] += "\n#{line[3..]}"
+        else
+          in_entry = false
+        end
+      end
       separated = [] of String
-      lines.each do |line|
-        separated << line
-        separated << APT_FETCH_SECURE_REPO_PREPEND if apt_fetch_reason_refused_repo?(line)
+      entries.each do |entry|
+        # apt builds a multi-line acquire diagnostic's text by appending
+        # every continuation line WITH its newline ("formatHashsum" and the
+        # "Release file created at: ..." append "\n" after the text), and
+        # its CLI display swallows that final newline; python-apt keeps it
+        # inside the entry, so "..., release line\n, E:Some index files
+        # failed ..." is the shape real ansible quotes. Single-line
+        # diagnostics carry no trailing newline.
+        text = entry.includes?('\n') ? "#{entry}\n" : entry
+        separated << text
+        separated << APT_FETCH_SECURE_REPO_PREPEND if apt_fetch_reason_refused_repo?(text)
       end
       separated.pop if separated.last? == APT_FETCH_SECURE_REPO_PREPEND
       separated.join(", ")

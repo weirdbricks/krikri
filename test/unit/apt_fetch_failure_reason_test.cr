@@ -76,6 +76,41 @@ private VPROTECT_RESULT = {
   stderr:    VPROTECT_STDERR,
 }
 
+# Issue #2066, round 29933506 dj-wasabi.telegraf: `apt-get update` against
+# an index whose served size no longer matches the Release file, exactly as
+# apt's CLI prints it (captured locally against apt 3.0.4, with a clearsigned
+# InRelease signed by a throwaway key so python-apt's missing-InRelease audit
+# warning stays out of the comparison). apt indents one diagnostic's
+# continuation lines by the marker's width; python-apt's exception text keeps
+# them verbatim under the same entry.
+private SIZE_MISMATCH_RESULT = {
+  exit_code: 100,
+  stdout:    "Get:2 http://127.0.0.1:8099 stable Release [1,417 B]\nGet:4 http://127.0.0.1:8099 stable/main amd64 Packages [115 B]\nErr:4 http://127.0.0.1:8099 stable/main amd64 Packages\n  File has unexpected size (200 != 115). Mirror sync in progress? [IP: 127.0.0.1 8099]\n  Hashes of expected file:\n   - Filesize:115 [weak]\n   - SHA512:eae9f3831b6b5f8f7247cd20a2ff9da1ef2790213731aefc270700d65cb46bfaecca27578706bd9fa3debd4baf22f209fb0140c2ae413bdf30cb18d792853586\n  Release file created at: Mon, 30 Nov 2026 04:09:45 +0000\n",
+  stderr:    "W: OpenPGP signature verification failed: http://127.0.0.1:8099 stable InRelease: Sub-process /usr/bin/sqv returned an error code (1), error message is: Missing key 2F33374611572AE5C8F55BF614733B51BF463DED, which is needed to verify signature.\n" \
+          "E: Failed to fetch http://127.0.0.1:8099/dists/stable/main/binary-amd64/Packages.gz  File has unexpected size (200 != 115). Mirror sync in progress? [IP: 127.0.0.1 8099]\n" \
+          "   Hashes of expected file:\n" \
+          "    - Filesize:115 [weak]\n" \
+          "    - SHA512:eae9f3831b6b5f8f7247cd20a2ff9da1ef2790213731aefc270700d65cb46bfaecca27578706bd9fa3debd4baf22f209fb0140c2ae413bdf30cb18d792853586\n" \
+          "    - SHA256:2d2d238fca27c0ac1b8ff8873770b8b43f1f91f28da8fceb8568f472f780a3ea\n" \
+          "    - SHA1:cd1f788b0423039eed459fc9e17b49cfb11d97de [weak]\n" \
+          "    - MD5Sum:0bbf61a0b84a98d126549c29e92013dc [weak]\n" \
+          "   Release file created at: Mon, 30 Nov 2026 04:09:45 +0000\n" \
+          "E: Some index files failed to download. They have been ignored, or old ones used instead.\n",
+}
+
+private def size_mismatch_reason : String
+  "W:OpenPGP signature verification failed: http://127.0.0.1:8099 stable InRelease: Sub-process /usr/bin/sqv returned an error code (1), error message is: Missing key 2F33374611572AE5C8F55BF614733B51BF463DED, which is needed to verify signature., " \
+  "E:Failed to fetch http://127.0.0.1:8099/dists/stable/main/binary-amd64/Packages.gz  File has unexpected size (200 != 115). Mirror sync in progress? [IP: 127.0.0.1 8099]\n" \
+  "Hashes of expected file:\n" \
+  " - Filesize:115 [weak]\n" \
+  " - SHA512:eae9f3831b6b5f8f7247cd20a2ff9da1ef2790213731aefc270700d65cb46bfaecca27578706bd9fa3debd4baf22f209fb0140c2ae413bdf30cb18d792853586\n" \
+  " - SHA256:2d2d238fca27c0ac1b8ff8873770b8b43f1f91f28da8fceb8568f472f780a3ea\n" \
+  " - SHA1:cd1f788b0423039eed459fc9e17b49cfb11d97de [weak]\n" \
+  " - MD5Sum:0bbf61a0b84a98d126549c29e92013dc [weak]\n" \
+  "Release file created at: Mon, 30 Nov 2026 04:09:45 +0000\n" \
+  ", E:Some index files failed to download. They have been ignored, or old ones used instead."
+end
+
 # Two [trusted=yes] GPG-broken repos plus a 404 one, exactly as apt's CLI
 # prints that combination: two adjacent "W: GPG error ..." warnings with
 # no refusal line under either (live-verified in-process on jammy 22.04,
@@ -176,6 +211,14 @@ describe Krikri::AptLockRetry do
 
     it "stays empty for the bare-exception class" do
       Krikri::AptLockRetryTestProbe.new.apt_fetch_failure_reason(BARE_FETCH_RESULT).must_equal("")
+    end
+
+    # Issue #2066: python-apt's exception text keeps each diagnostic's own
+    # continuation lines ("Hashes of expected file:", the hash list, "Release
+    # file created at:") under the same ", "-joined entry - only the leading
+    # three spaces apt's CLI adds for display are dropped.
+    it "keeps a diagnostic's continuation lines under the same entry" do
+      Krikri::AptLockRetryTestProbe.new.apt_fetch_failure_reason(SIZE_MISMATCH_RESULT).must_equal(size_mismatch_reason)
     end
 
     it "returns the vprotect repo's W:/E: lines unchanged, with no untrusted-repo prefix" do
@@ -326,6 +369,20 @@ describe Krikri::AptLockRetry do
       # untrusted-repo diagnostic lines to the exception text
       outcome[:warnings][2].starts_with?("Failed to update cache after 2 retries due to W:Updating from such a repository can't be done securely").must_equal(true)
       outcome[:last_reason].starts_with?("W:Updating from such a repository can't be done securely").must_equal(true)
+    end
+
+    # Issue #2066 (round 29933506): the multi-line exception text of a
+    # size-mismatched index rides into every retry warning and the final
+    # "Failed to update apt cache after N retries" reason, exactly as real
+    # ansible's module.warn() pairs printed it.
+    it "quotes a size-mismatch failure's continuation lines in the warnings" do
+      reason = Krikri::AptLockRetryTestProbe.new.apt_fetch_failure_reason(SIZE_MISMATCH_RESULT)
+      harness = FetchRetryHarness.new
+      outcome = harness.run(2, 0, SIZE_MISMATCH_RESULT, initial_reason: reason)
+      outcome[:recovered].must_equal(false)
+      outcome[:warnings][0].must_equal("Failed to update cache after 1 retries due to #{reason}, retrying")
+      outcome[:warnings][2].must_equal("Failed to update cache after 2 retries due to #{reason}, retrying")
+      outcome[:last_reason].must_equal(reason)
     end
 
     it "recovers on a GPG-warning-only update that exits 0" do
