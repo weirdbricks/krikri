@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [bertvv.bind : Main BIND config file] *************************************
+[ERROR]: Task failed: Syntax error in template: No filter named 'ipaddr'.
+
+Task failed.
+Origin: <WORK>/roles/bertvv.bind/tasks/main.yml:1:3
+
+1 - name: Main BIND config file
+    ^ column 3
+
+<<< caused by >>>
+
+Syntax error in template: No filter named 'ipaddr'.
+Origin: <WORK>/roles/bertvv.bind/templates/etc_named.conf.j2:183
+
+181 {% for network in bind_zone.ipv6_networks %}
+182
+183 zone "{{ (network | ipaddr('revdns'))[-(9+(network|regex_replace('^.*/','')|int)//2):] }}" IN {
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: No filter named 'ipaddr'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

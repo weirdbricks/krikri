@@ -292,16 +292,22 @@ describe Krikri::IpAddrCore do
 
   # ---- FilterEngine integration (the `{{ }}` evaluator path) ----
 
-  it "resolves through FilterEngine under both the FQCN and the redirected bare spellings" do
+  it "resolves through FilterEngine under the FQCN spellings only" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new
     engine.apply(j("192.168.0.1/24"), "ansible.utils.ipaddr('network')").must_equal(j("192.168.0.0"))
-    # ansible-core's builtin runtime redirects the bare spelling through
-    # ansible.netcommon to ansible.utils, so real resolves it (live-
-    # verified on ansible-core 2.21.6, bertvv.bind round).
-    engine.apply(j("192.168.0.1/24"), "ipaddr('network')").must_equal(j("192.168.0.0"))
+    # krikri implements the ansible.netcommon spelling directly
+    # (KNOWN_MISSING.md's netcommon note).
     engine.apply(j("192.168.0.1/24"), "ansible.netcommon.ipaddr('network')").must_equal(j("192.168.0.0"))
-    # The rest of the family's bare names have no redirect hop and stay
-    # unknown (issue #134).
+    # The BARE spelling must not resolve. ansible-core's builtin runtime
+    # redirects it to ansible.netcommon, and the release krikri pins
+    # (8.1.0) ships no ipaddr plugin and no onward redirect to
+    # ansible.utils, so real fails it (issue #2064, bertvv.bind).
+    assert_raises_message(
+      Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError, "No filter named 'ipaddr'."
+    ) do
+      engine.apply(j("192.168.0.1/24"), "ipaddr('network')")
+    end
+    # The rest of the family's bare names stay unknown (issue #134).
     assert_raises_message(
       Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError, "No filter named 'ipwrap'."
     ) do

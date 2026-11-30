@@ -130,11 +130,12 @@ describe Krikri::KrikriJinjaFilters do
     end
   end
 
-  it "registers the ipaddr family (FQCN and the redirected bare names), jmespath, and conversion filters" do
-    # ansible-core's builtin runtime redirects bare ipaddr/ipv4/ipv6 to
-    # ansible.utils through ansible.netcommon, so those resolve; the rest
-    # of the family's bare names have no redirect chain and stay unknown
-    # ("No filter named 'ipwrap'." - issues #134/#335).
+  it "registers the ipaddr family (FQCN only), jmespath, and conversion filters" do
+    # The family's filters live in collections, so only the FQCN
+    # spellings resolve. Bare `ipaddr` is unknown against the
+    # ansible.netcommon release krikri pins (8.1.0), which ships no
+    # ipaddr plugin and no redirect to ansible.utils (issue #2064);
+    # bare `ipwrap` is unknown for the same reason (issues #134/#335).
     render("{{ '192.168.1.0/24' | ansible.utils.ipaddr('net') }}").must_equal("192.168.1.0/24")
     render("{{ '192.168.1.10' | ansible.utils.ipaddr('address') }}").must_equal("192.168.1.10")
     render("{{ '10.0.0.0/8' | ansible.utils.ipmath(1) }}").must_equal("10.0.0.1")
@@ -142,11 +143,12 @@ describe Krikri::KrikriJinjaFilters do
     # nthhost takes the index as a string in the plugin's argspec, but
     # an int literal works too (live-verified, 2.19.11)
     render("{{ '192.168.1.5/255.255.255.0' | ansible.utils.nthhost(200) }}").must_equal("192.168.1.200")
-    # The bare spellings ansible-core's own routing resolves, verified live
-    # against ansible-core 2.21.6.
-    render("{{ '192.168.1.0/24' | ipaddr('net') }}").must_equal("192.168.1.0/24")
-    render("{{ '192.168.1.0/24' | ipv4('netmask') }}").must_equal("255.255.255.0")
-    render("{{ '2001:db8::/32' | ipv6('netmask') }}").must_equal("ffff:ffff::")
+    # krikri implements the ansible.netcommon spelling directly
+    # (KNOWN_MISSING.md's netcommon note).
+    render("{{ '192.168.1.0/24' | ansible.netcommon.ipaddr('net') }}").must_equal("192.168.1.0/24")
+    assert_raises(KrikriJinja::TemplateError) do
+      render("{{ '192.168.1.0/24' | ipaddr('net') }}")
+    end
     assert_raises(KrikriJinja::TemplateError) do
       render("{{ '::1' | ipwrap }}")
     end
