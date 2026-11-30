@@ -1,0 +1,21 @@
+- name: find nap mountpoints
+  ansible.builtin.set_fact:
+    snap_mounts: "{{ ansible_mounts | snap_mounts }}"
+
+- name: unmount snap
+  ansible.posix.mount:
+    path: "{{ item }}"
+    state: unmounted
+  loop:
+    - "{{ snap_mounts }}"
+  when:
+    - snap_mounts | count > 0
+
+- name: remove snap mountpoint^
+  ansible.posix.mount:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ snap_mounts }}"
+  when:
+    - snap_mounts | count > 0

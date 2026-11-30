@@ -2984,9 +2984,48 @@ module Krikri
         return container_carries_tagged_leaf?(container, vars, depth)
       end
       if single_top_level_span?(stripped) && (stored = vars[name]?) && (stored.as_h? || stored.as_a?)
-        return true if ConditionalEvaluator.referenced_names(stripped[2..-3].strip).any? { |referenced| top_level_fact_name?(referenced, vars, depth + 1) }
+        return true if container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth)
       end
       tagged_fact_copy_text?(stripped, vars, depth)
+    end
+
+    # Whether a single-span set_fact value that renders a CONTAINER still
+    # holds ansible's tagged object anywhere. The tag rides the injected
+    # fact VALUE, so a filter that builds its result from that value's own
+    # tagless elements drops it: bodsch.snapd's
+    # `snap_mounts: "{{ ansible_mounts | snap_mounts }}"` stores a fresh
+    # list of mount paths, so every later read of `snap_mounts` is silent
+    # (issue #2117, live-verified against 2.21.6 - the fact's inner dicts
+    # are untagged, only the list the cache injected is). A name whose
+    # STORED container already holds a tagged leaf keeps it through the
+    # filters that rebuild containers (criecm.nginx's `union(tmpmon)`,
+    # issue #2034), and a container LITERAL in the expression puts a
+    # fact's own tagged value inside the result as a leaf.
+    private def self.container_value_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+      names = ConditionalEvaluator.referenced_names(expr)
+      return false if names.empty?
+      literal = expr.starts_with?('[') || expr.starts_with?('{')
+      host_name = host_from_vars(vars)
+      names.any? do |referenced|
+        next false unless top_level_fact_name?(referenced, vars, depth + 1)
+        literal || set_fact_container_holds_tagged_leaf?(host_name, referenced, vars, depth + 1)
+      end
+    end
+
+    # Whether *name*'s stored set_fact value is a container holding a
+    # tagged object inside it, as opposed to a name whose own value object
+    # carries the tag - only the former survives a filter that rebuilds the
+    # container from the input's elements (see
+    # #container_value_keeps_tagged_leaf?).
+    private def self.set_fact_container_holds_tagged_leaf?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+      return false if depth > 8
+      text = set_fact_value_text(host_name, name) || return false
+      stripped = text.strip
+      if container = json_container_text(stripped)
+        return container_carries_tagged_leaf?(container, vars, depth)
+      end
+      return false unless single_top_level_span?(stripped)
+      container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth)
     end
 
     # The container a set_fact param's as-written wire text carries. A
