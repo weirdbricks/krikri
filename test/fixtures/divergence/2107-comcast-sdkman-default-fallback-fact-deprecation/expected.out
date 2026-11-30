@@ -1,0 +1,84 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Comcast.sdkman : Install SDKMAN] *****************************************
+included: <WORK>/roles/Comcast.sdkman/tasks/install.yml for localhost
+
+TASK [Comcast.sdkman : Set SDKMAN user/group vars] *****************************
+ok: [localhost]
+
+TASK [Comcast.sdkman : Run SDKMAN script] **************************************
+ok: [localhost] => {
+    "msg": "hi"
+}
+
+TASK [Comcast.sdkman : Fix permissions on SDKMAN_DIR] **************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:7:19
+
+5   set_fact:
+6     sdkman_user: '{{ sdkman_user | default(ansible_user_id) }}'
+7     sdkman_group: '{{ sdkman_group | default(ansible_user_gid) }}'
+                    ^ column 19
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:6:18
+
+4 - name: Set SDKMAN user/group vars
+5   set_fact:
+6     sdkman_user: '{{ sdkman_user | default(ansible_user_id) }}'
+                   ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:16:11
+
+14       ansible.builtin.debug:
+15         msg: hi
+16   become: '{{ sdkman_user != ansible_user_id }}'
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:17:16
+
+15         msg: hi
+16   become: '{{ sdkman_user != ansible_user_id }}'
+17   become_user: '{{ sdkman_user }}'
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:24:12
+
+22     state: directory
+23     owner: '{{ sdkman_user }}'
+24     group: '{{ sdkman_group }}'
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:23:12
+
+21     path: '{{ sdkman_dir }}'
+22     state: directory
+23     owner: '{{ sdkman_user }}'
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

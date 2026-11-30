@@ -1,0 +1,25 @@
+---
+# tasks for installing SDKMAN, trimmed to the reads that diverged
+
+- name: Set SDKMAN user/group vars
+  set_fact:
+    sdkman_user: '{{ sdkman_user | default(ansible_user_id) }}'
+    sdkman_group: '{{ sdkman_group | default(ansible_user_gid) }}'
+
+# The role's Download SDKMAN / Run SDKMAN script block: its become: and
+# become_user: keywords render the same set_fact copies (the module tasks
+# themselves would need the network and root, so a debug stands in).
+- block:
+    - name: Run SDKMAN script
+      ansible.builtin.debug:
+        msg: hi
+  become: '{{ sdkman_user != ansible_user_id }}'
+  become_user: '{{ sdkman_user }}'
+
+- name: Fix permissions on SDKMAN_DIR
+  file:
+    path: '{{ sdkman_dir }}'
+    state: directory
+    owner: '{{ sdkman_user }}'
+    group: '{{ sdkman_group }}'
+    recurse: true

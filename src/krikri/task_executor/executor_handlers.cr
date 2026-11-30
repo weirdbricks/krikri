@@ -1162,6 +1162,21 @@ module Krikri
         host_name: host.name
       )
 
+      # Same keyword-first ordering as execute_task_once: become: comes
+      # before become_user: (PlayContext's field order), so its error wins
+      # and a task naming a fact in both prints the blocks in that order.
+      if handler.become_expr
+        begin
+          resolve_task_become_flag(handler, host, vars_context, substitutor)
+        rescue ex : UndefinedVariableError
+          result = keyword_failure_json(ex, handler)
+          if register_name = handler.register
+            register_result(host, register_name, result) unless register_name.empty?
+          end
+          return result
+        end
+      end
+
       # Same keyword-first ordering as execute_task_once (Ansible templates
       # become_user before finalizing module args).
       substituted_become_user = begin
@@ -1181,20 +1196,6 @@ module Krikri
           register_result(host, register_name, result) unless register_name.empty?
         end
         return result
-      end
-
-      # Same keyword-first ordering as execute_task_once (issue #465):
-      # a templated become: renders before any module arg is finalized.
-      if handler.become_expr
-        begin
-          resolve_task_become_flag(handler, host, vars_context, substitutor)
-        rescue ex : UndefinedVariableError
-          result = keyword_failure_json(ex, handler)
-          if register_name = handler.register
-            register_result(host, register_name, result) unless register_name.empty?
-          end
-          return result
-        end
       end
 
       # Issue #735: same diff:/check_mode: keyword post-validation as

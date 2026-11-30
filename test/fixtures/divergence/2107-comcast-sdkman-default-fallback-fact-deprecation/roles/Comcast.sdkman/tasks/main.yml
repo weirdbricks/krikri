@@ -1,0 +1,9 @@
+---
+# Comcast.sdkman's install tasks whose owner:/group: (and the role's later
+# become_user:) read the set_fact copies of `ansible_user_id`/
+# `ansible_user_gid`. Both copies are `default()` fallbacks, so the write
+# stores the deprecated fact's own tagged value and every later read warns.
+# `become: yes` is dropped from the file task so the case runs as the
+# invoking user inside its scratch directory.
+- name: Install SDKMAN
+  include_tasks: install.yml

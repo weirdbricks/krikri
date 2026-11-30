@@ -3096,6 +3096,22 @@ module Krikri
         return keyword_failure_json(ex, task)
       end
 
+      # become: before become_user: - PlayContext declares them in that
+      # order, so an undefined become: wins the keyword error over an
+      # undefined become_user:, and a task naming a fact in both prints its
+      # two deprecation blocks in that order (live-verified vs 2.21.6).
+      unless pre_become_flag_done
+        if pre_become_flag_error.is_a?(UndefinedVariableError)
+          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
+        elsif task.become_expr
+          begin
+            resolve_task_become_flag(task, host, vars_context, substitutor)
+          rescue ex : UndefinedVariableError
+            return keyword_failure_json(ex, task)
+          end
+        end
+      end
+
       # Ansible templates the become_user keyword before any module arg is
       # finalized, so an undefined keyword reports its own error even when
       # an arg is undefined too. A member with a `when:` already rendered
@@ -3118,26 +3134,6 @@ module Krikri
         resolve_task_become_flags(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
-      end
-
-      # Ansible post-validates the become keyword before it finalizes the
-      # task args, so a templated become: that renders to a non-bool fails
-      # with its own keyword error even when an arg is also undefined
-      # (issue #465) - arg templating used to win with the wrong error.
-      # A member with a `when:` already rendered the keyword ahead of its
-      # conditional (execute_batch_group's pre-render), so report the
-      # error that render hit instead: real only surfaces the keyword
-      # error once the conditional has passed (issue #1845).
-      unless pre_become_flag_done
-        if pre_become_flag_error.is_a?(UndefinedVariableError)
-          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
-        elsif task.become_expr
-          begin
-            resolve_task_become_flag(task, host, vars_context, substitutor)
-          rescue ex : UndefinedVariableError
-            return keyword_failure_json(ex, task)
-          end
-        end
       end
 
       # Issue #735: ansible post-validates the diff:/check_mode: bool
@@ -3813,6 +3809,21 @@ module Krikri
         }.to_json), vars_context, host)
       end
 
+      # become: before become_user: (PlayContext's own field order), which
+      # also fixes the keyword-error precedence and the two blocks'
+      # emission order (live-verified vs 2.21.6).
+      unless pre_become_flag_done
+        if pre_become_flag_error.is_a?(UndefinedVariableError)
+          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
+        elsif task.become_expr
+          begin
+            resolve_task_become_flag(task, host, vars_context, substitutor)
+          rescue ex : UndefinedVariableError
+            return keyword_failure_json(ex, task)
+          end
+        end
+      end
+
       # Same keyword-first ordering as prepare_batch_step. task.become_user
       # itself is never mutated here, since Task is shared/reused across
       # hosts and loop iterations. A task with a `when:` already rendered
@@ -3832,24 +3843,6 @@ module Krikri
                                     return keyword_failure_json(ex, task)
                                   end
                                 end
-
-      # Same keyword-first ordering as prepare_batch_step (issue #465):
-      # a templated become: renders before any module arg is finalized.
-      # A task with a `when:` already rendered the keyword ahead of its
-      # conditional (see the pre-render above), so report the error that
-      # render hit instead: real only surfaces the keyword error once the
-      # conditional has passed (issue #1845).
-      unless pre_become_flag_done
-        if pre_become_flag_error.is_a?(UndefinedVariableError)
-          return keyword_failure_json(pre_become_flag_error.as(UndefinedVariableError), task)
-        elsif task.become_expr
-          begin
-            resolve_task_become_flag(task, host, vars_context, substitutor)
-          rescue ex : UndefinedVariableError
-            return keyword_failure_json(ex, task)
-          end
-        end
-      end
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # prepare_batch_step.
