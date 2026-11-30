@@ -6331,16 +6331,29 @@ module Krikri
         inherited.become = apply_become
       else
         inherited.become = task.become?
+        # A loaded task is a real task of its own, so its play context
+        # re-templates the become-family keywords it inherited - and a
+        # top-level fact read there prints its INJECT_FACTS_AS_VARS block
+        # Origin'd at the BLOCK that wrote the value, not at the loaded
+        # task's own file (which holds no such line). The include statement
+        # carries that template and its recorded token, so hand both down
+        # (issue #2107: Comcast.sdkman's block-level become:/become_user:
+        # around a dynamic include printed nothing for either keyword).
+        inherited.become_expr = task.become_expr
+        inherited.become_invalid = task.become_invalid
       end
       inherited.become_user = task.include_apply_become_user || task.become_user
       inherited.become_flags = task.include_apply_become_flags || task.become_flags
+      inherited.inherited_become_origins = task.inherited_become_origins
       # An unconvertible apply: become: is the implicit block's own value,
       # so it shadows the ambient one and fails the loaded tasks at its own
       # token (issue #1497).
       if task.include_apply_become_written?
         inherited.become_invalid = task.include_apply_become_invalid
         if origin = task.include_apply_become_origin
-          inherited.inherited_become_origins = {"become" => origin}
+          origins = (inherited.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
+          origins["become"] = origin
+          inherited.inherited_become_origins = origins
         end
       end
       inherited.check_mode = task.include_apply_check_mode

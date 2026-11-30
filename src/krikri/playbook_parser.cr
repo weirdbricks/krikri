@@ -7870,10 +7870,16 @@ module Krikri
       # An unconvertible or templated block-level become: is resolved per
       # child as it runs, labeled at the BLOCK's own value token (issue
       # #1497, #1845) - the child's file holds no such line to scan.
-      if task_hash["become"]? && (play.become_invalid || play.become_expr)
-        if block_become_origin = ambient_become_origins(task_hash, source_file, source_map, source_prefix, source_index).try(&.["become"]?)
+      # become_user:/become_flags: need the same record even for a plain
+      # template: a dynamic include's children are parsed from ANOTHER
+      # file, so their own keyword scan can never find the block's line,
+      # and real prints the read at the block's value token when their
+      # play context re-templates the inherited keyword (issue #2107).
+      if written = ambient_become_origins(task_hash, source_file, source_map, source_prefix, source_index)
+        recorded = written.reject { |keyword, _| keyword == "become" && !(play.become_invalid || play.become_expr) }
+        unless recorded.empty?
           origins = (play.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
-          origins["become"] = block_become_origin
+          recorded.each { |keyword, origin| origins[keyword] = origin }
           play.inherited_become_origins = origins
         end
       end

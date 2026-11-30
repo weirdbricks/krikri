@@ -18,8 +18,14 @@ ok: [localhost] => {
 TASK [Comcast.sdkman : Fix permissions on SDKMAN_DIR] **************************
 changed: [localhost]
 
+TASK [Comcast.sdkman : Run SDKMAN tasks] ***************************************
+included: <WORK>/roles/Comcast.sdkman/tasks/sdkman.yml for localhost
+
+TASK [Comcast.sdkman : Configure SDKMAN] ***************************************
+changed: [localhost]
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=7    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 
 [WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
 [DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
@@ -78,6 +84,46 @@ Origin: <WORK>/roles/Comcast.sdkman/tasks/install.yml:23:12
 21     path: '{{ sdkman_dir }}'
 22     state: directory
 23     owner: '{{ sdkman_user }}'
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/main.yml:22:11
+
+20     SDKMAN_DIR: '{{ sdkman_dir }}'
+21     SDKMAN_OFFLINE_MODE: 'false'
+22   become: '{{ sdkman_user != ansible_user_id }}'
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/main.yml:23:16
+
+21     SDKMAN_OFFLINE_MODE: 'false'
+22   become: '{{ sdkman_user != ansible_user_id }}'
+23   become_user: '{{ sdkman_user }}'
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/sdkman.yml:12:12
+
+10     dest: '{{ sdkman_dir }}/config'
+11     owner: '{{ sdkman_user }}'
+12     group: '{{ sdkman_group }}'
+              ^ column 12
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/Comcast.sdkman/tasks/sdkman.yml:11:12
+
+ 9     src: sdkman_config.j2
+10     dest: '{{ sdkman_dir }}/config'
+11     owner: '{{ sdkman_user }}'
               ^ column 12
 
 Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.

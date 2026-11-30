@@ -6890,7 +6890,11 @@ module Krikri
     # render's own failure is dropped here the way real drops it for a
     # skipped task; only its deprecation side effect is observable.
     private def emit_skipped_task_become_deprecation(task : Task, host : Host) : Nil
-      return unless task.become_expr
+      # Only a templated value can read a fact, and building the child's
+      # vars context is not free - a literal `become_user: root` has no
+      # block to print.
+      become_user_templated = task.become_user.try { |raw| raw.includes?("{{") || raw.includes?("{%") } || false
+      return unless task.become_expr || become_user_templated
 
       vars_context = begin
         build_vars_context(task, host)
@@ -6900,6 +6904,17 @@ module Krikri
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       begin
         resolve_task_become_flag(task, host, vars_context, substitutor)
+      rescue
+        # see the comment above
+      end
+      # PlayContext templates become_user: as its own operation right
+      # after become:, so a skipped block's child prints that keyword's
+      # reads too - ansible keeps both blocks even though the block's
+      # when: never let the child run (issue #2107: Comcast.sdkman's
+      # when:-gated download block lost only its become_user: block).
+      return unless become_user_templated
+      begin
+        resolve_task_become_user(task, host, vars_context, substitutor)
       rescue
         # see the comment above
       end
