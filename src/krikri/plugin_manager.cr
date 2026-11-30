@@ -1269,7 +1269,11 @@ module Krikri
       # rsync/scp instead lost it: those dials race the dead master's
       # control socket and answer "Shared connection ... closed.".
       if SSHManager.connection_level_failure?(list_result[:exit_code], list_result[:stderr], list_result[:stdout])
-        detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || "connection lost"
+        # No local placeholder when both streams are empty: ansible's
+        # unreachable msg carries only what ssh itself printed, so a
+        # silent death leaves the "... over ssh:" tail empty (issue
+        # #2106).
+        detail = {list_result[:stderr], list_result[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
         raise SSHManager::SshTransportFailureError.new(detail)
       end
       target_arch : String? = nil
@@ -2338,15 +2342,20 @@ module Krikri
     # Gathering Facts booking, notably) must still see a failure.
     def self.task_end_cleanup_failure_result(module_result : JSON::Any, cleanup : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : JSON::Any
       return module_result unless SSHManager.connection_level_failure?(cleanup[:exit_code], cleanup[:stderr], cleanup[:stdout])
-      detail = {cleanup[:stderr], cleanup[:stdout]}.map(&.strip).find { |text| !text.empty? } || "connection lost"
+      # A silent death keeps the empty tail ansible shows after its
+      # "Failed to connect to the host via ssh:" lead - never a local
+      # placeholder (issue #2106).
+      detail = {cleanup[:stderr], cleanup[:stdout]}.map(&.strip).find { |text| !text.empty? } || ""
       # The plain lead even under pipelining (SSHUnreachableMsg's other
       # shape): real's cleanup exec is an in_data-less exec_command, so its
       # 255 exits through _handle_error, never the pipelined "Data could not
-      # be sent" wrap.
+      # be sent" wrap. The msg's trailing whitespace is trimmed the way
+      # ansible's task error does it (`str(value).rstrip`), so an empty
+      # detail leaves it ending at the colon.
       JSON.parse({
         "changed"     => false,
         "failed"      => true,
-        "msg"         => "Failed to connect to the host via ssh: #{detail}",
+        "msg"         => "Failed to connect to the host via ssh: #{detail}".rstrip,
         "stderr"      => detail,
         "unreachable" => true,
       }.to_json)
