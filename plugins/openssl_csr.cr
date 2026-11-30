@@ -441,7 +441,7 @@ module Krikri
     private def backup(path : String) : String?
       return nil unless true?(@params["backup"]?)
       return nil unless File.exists?(path)
-      dest = "#{path}.#{Process.pid}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
+      dest = "#{path}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
       File.copy(path, dest)
       dest
     end

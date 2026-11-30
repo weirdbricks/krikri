@@ -399,4 +399,44 @@ describe "fat plugin binary --daemon mode" do
       File.delete(script) if script && File.exists?(script)
     end
   end
+
+  # Issue #2074 (kpg playbook 000028, "Copy #28.1"): a loop copying over
+  # one dest with backup: true runs every iteration in the SAME daemon
+  # process, so each iteration's backup name carried the same Process.pid
+  # (and the same second-resolution timestamp) - the later File.copy
+  # overwrote the earlier backup, and the host ended up with ONE backup
+  # where ansible, which runs a fresh module process per item, leaves one
+  # per iteration. Two requests are enough to pin the naming.
+  it "keeps a backup for every copy request served by one daemon process" do
+    skip "fat plugin binary not built (run ./build.sh first)" unless File.exists?(daemon_binary)
+
+    dir = PluginSpecHelper.tmp_path("daemon-copy-backups")
+    Dir.mkdir_p(dir)
+    dest = File.join(dir, "dest.txt")
+    File.write(dest, "seed\n")
+    sources = ["one\n", "two\n"].map_with_index do |body, index|
+      src = File.join(dir, "src-#{index}.txt")
+      File.write(src, body)
+      src
+    end
+
+    process = spawn_fat_daemon
+    begin
+      sources.each do |src|
+        result = daemon_send(process, "copy", {
+          "host"   => {"name" => "localhost", "user" => ENV["USER"]? || "root", "port" => 22},
+          "vars"   => {"ansible_connection" => "local"},
+          "params" => {"src" => src, "dest" => dest, "backup" => "true"},
+        })
+        result["backup_file"]?.try(&.as_s?).wont_be_nil
+      end
+    ensure
+      process.input.close rescue nil
+      process.wait rescue nil
+    end
+
+    backups = Dir.glob("#{dest}.*~").sort
+    backups.size.must_equal(2)
+    backups.map { |backup| File.read(backup) }.sort!.must_equal(["one\n", "seed\n"])
+  end
 end

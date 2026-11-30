@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the 0440 destination] ***********************************************
+ok: [localhost]
+
+TASK [Copy #28.1] **************************************************************
+changed: [localhost] => (item=<WORK>/src-a.txt)
+changed: [localhost] => (item=<WORK>/src-b.txt)
+changed: [localhost] => (item=<WORK>/src-c.txt)
+changed: [localhost] => (item=<WORK>/src-d.txt)
+
+TASK [Observe the backups the loop left behind] ********************************
+ok: [localhost]
+
+TASK [Report the backup sizes] *************************************************
+ok: [localhost] => {
+    "msg": "backup sizes=4,5,6,13"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

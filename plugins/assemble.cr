@@ -329,7 +329,7 @@ module Krikri
       # backup_local stamps LOCAL time (same as copy/template's backups)
       backup_file = ""
       if existing && true?(@params["backup"]?)
-        backup_file = "#{dest}.#{Process.pid}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
+        backup_file = "#{dest}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
         # Ansible's backup_local copies with shutil.copy2, so the backup
         # keeps the destination's own mode - a 0444 dest leaves a 0444
         # backup, not one created at the umask default (live-verified vs
