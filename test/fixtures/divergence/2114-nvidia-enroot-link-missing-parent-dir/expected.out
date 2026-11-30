@@ -1,0 +1,17 @@
+
+PLAY [Replay nvidia.enroot's bash-completion link into a missing directory] ****
+
+TASK [install bash completions] ************************************************
+[ERROR]: Task failed: Module failed: Error while linking: [Errno 2] No such file or directory: b'<WORK>/playbook.yml' -> b'<WORK>/missing-dir/enroot.bash_completion'
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: install bash completions
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error while linking: [Errno 2] No such file or directory: b'<WORK>/playbook.yml' -> b'<WORK>/missing-dir/enroot.bash_completion'", "path": "<WORK>/missing-dir/enroot.bash_completion"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
