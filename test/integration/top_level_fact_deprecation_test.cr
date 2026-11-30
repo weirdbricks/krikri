@@ -1429,6 +1429,37 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(3)
   end
 
+  it "keeps a set_fact list a filter rebuilds from a fact untagged" do
+    # Issue #2117, bodsch.snapd: real tags the list object the fact cache
+    # injects, whose mount dicts are untagged, so a filter that collects a
+    # new list of paths from them stores an UNtagged value (the role's own
+    # `snap_mounts` filter; the builtin chain below stands in for it) and
+    # the two mount tasks' later loop/when reads stay silent. krikri read
+    # any stored container whose write named a fact as tagged and printed
+    # five extra blocks, one per read. Only the write's own block remains
+    # (live-verified against 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: find nap mountpoints
+            ansible.builtin.set_fact:
+              snap_mounts: "{{ ansible_mounts | map(attribute='mount') | select('search', '^/var/snap') | list }}"
+          - name: unmount snap
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            loop:
+              - "{{ snap_mounts }}"
+            when:
+              - snap_mounts | count > 0
+      PLAYBOOK
+
+    stdout.must_include("(item=[])")
+    stderr.must_include(":7:22\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "warns at a folded block scalar loop item's own token" do
     # Issue #1871: the role's NodeSource repo entries are `- >-` items
     # whose text sits on the indented lines BELOW the dash. Real anchors
