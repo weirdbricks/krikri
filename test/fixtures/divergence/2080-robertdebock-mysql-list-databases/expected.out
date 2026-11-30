@@ -1,0 +1,17 @@
+
+PLAY [robertdebock.mysql] ******************************************************
+
+TASK [List databases] **********************************************************
+[ERROR]: Task failed: Module failed: A MySQL module is required: for Python 2.7 either PyMySQL, or MySQL-python, or for Python 3.X mysqlclient or PyMySQL. Consider setting ansible_python_interpreter to use the intended Python version.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: List databases
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

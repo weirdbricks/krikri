@@ -1,0 +1,8 @@
+#!/bin/sh
+# A Python that imports neither MySQL driver upstream accepts: -S keeps the
+# site module (and with it site-packages, where PyMySQL lives) off, and
+# PYTHONPATH is cleared so this machine's own ansible tree - which the
+# capture/round env puts on it - cannot smuggle PyMySQL back in. ansible's
+# module payload carries module_utils itself, so the module still runs.
+unset PYTHONPATH
+exec python3 -S "$@"

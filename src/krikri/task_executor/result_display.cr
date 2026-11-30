@@ -1552,6 +1552,23 @@ module Krikri
       "dest is required",
     }
 
+    # The mysql_* modules krikri runs through its own native driver gate
+    # (plugin_helpers/mysql_connection.cr).
+    private NO_LOG_SAFE_MYSQL_MODULES = {
+      "mysql_db",
+      "mysql_info",
+      "mysql_query",
+      "mysql_user",
+      "mysql_variables",
+    }
+
+    # Upstream module_utils/mysql.py's import-gate text, kept byte-identical
+    # to PluginHelpers::MysqlConnection::MYSQL_DRIVER_FAIL_MSG.
+    private MYSQL_DRIVER_FAIL_MSG = "A MySQL module is required: for Python 2.7 either PyMySQL, or " \
+                                    "MySQL-python, or for Python 3.X mysqlclient or PyMySQL. " \
+                                    "Consider setting ansible_python_interpreter to use " \
+                                    "the intended Python version."
+
     private def self.no_log_error_block_allowed?(module_name : String?, msg : String, source_task : Task? = nil) : Bool
       copy_task = module_name.try { |name| name == "copy" || name.ends_with?(".copy") }
       # The template action's non-iteration TypeError joins them, keyed
@@ -1608,6 +1625,20 @@ module Krikri
       # requested - none of the task's data - so the block prints like
       # real's does (live-verified: before the censored fatal line).
       return true if msg =~ /\A(?:Task failed: Module failed: )?Could not detect a supported package manager from the following list: \[[^\]]*\], or the required Python library is not installed\. Check warnings for details\.\z/
+      # mysql_* modules' driver-import gate (issue #2080, observed on
+      # robertdebock.mysql's no_log "List databases" under --check on a host
+      # whose interpreter has neither PyMySQL nor MySQLdb): module_utils/
+      # mysql.py fails before any connection with this fixed text, built
+      # only from the driver names it accepts and the interpreter advice -
+      # none of the task's data - so real prints the block above the
+      # censored fatal line. The "Task failed: Module failed: " brief is
+      # optional for the same reason as the gates above (crash-mimicking
+      # plugins compose it into their own msg while a fail_json result
+      # carries the bare text).
+      if module_name.try { |name| NO_LOG_SAFE_MYSQL_MODULES.includes?(name.split('.').last) }
+        return true if msg == MYSQL_DRIVER_FAIL_MSG ||
+                       msg == "Task failed: Module failed: #{MYSQL_DRIVER_FAIL_MSG}"
+      end
       # command/shell's non-zero exit (issue #623): the wording is
       # ansible's own fixed command-action text, naming none of the
       # task's data, and the command's stdout/stderr are never part of

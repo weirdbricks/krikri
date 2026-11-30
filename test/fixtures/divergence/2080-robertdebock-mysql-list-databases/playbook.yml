@@ -1,0 +1,13 @@
+- name: robertdebock.mysql
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: List databases
+      ansible.mysql.mysql_info:
+        login_unix_socket: /run/mysqld/mysqld.sock
+        login_user: root
+        login_password: root
+        filter: databases
+      register: mysql_info
+      no_log: true
