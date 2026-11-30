@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../../src/krikri/plugin_helpers/run_command_failure"
 
 # Failure-path result SHAPE parity for command/shell, found via the
 # podman-diff harness (testing/podman-diff/cases/command_edge_cases.yml):
@@ -443,5 +444,74 @@ describe "command/shell failure-path result shape" do
       result["rc"].as_i.must_equal(0)
       result["stdout"].as_s.must_equal("script-ok")
     end
+  end
+
+  # Issue #2104: the ENOEXEC pre-check answered the LINUX image shapes on
+  # every host, so a macOS controller - whose kernel runs Mach-O, and where
+  # /bin/cat, /usr/bin/true and every other system binary IS Mach-O - failed
+  # EVERY `command:` with "[Errno 8] Exec format error", while `shell:` kept
+  # working because it never takes the pre-check. Real ansible-core executes
+  # those same files on that host, so the verdict has to be the host
+  # kernel's, not Linux's.
+  describe "the ENOEXEC pre-check answers the host kernel's image shapes" do
+    it "takes a Mach-O image for runnable, the way macOS execve does" do
+      thin = Bytes[
+        0xcf_u8, 0xfa_u8, 0xed_u8, 0xfe_u8, # MH_CIGAM_64, arm64 macOS
+        0x0c_u8, 0x00_u8, 0x00_u8, 0x01_u8, # CPU_TYPE_ARM64
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, # cpusubtype
+        0x02_u8, 0x00_u8, 0x00_u8, 0x00_u8, # MH_EXECUTE
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8, # ncmds
+      ]
+      universal = Bytes[
+        0xca_u8, 0xfe_u8, 0xba_u8, 0xbe_u8, # FAT_MAGIC
+        0x00_u8, 0x00_u8, 0x00_u8, 0x02_u8, # nfat_arch: two slices
+        0x01_u8, 0x00_u8, 0x00_u8, 0x0c_u8,
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+      ]
+      # CAFEBABE is a Java class file's magic too, and macOS does not exec one.
+      java_class = Bytes[
+        0xca_u8, 0xfe_u8, 0xba_u8, 0xbe_u8,
+        0x00_u8, 0x00_u8, 0x00_u8, 0x34_u8, # minor 0, major 52
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+        0x00_u8, 0x00_u8, 0x00_u8, 0x00_u8,
+      ]
+      elf = Bytes[
+        0x7f_u8, 0x45_u8, 0x4c_u8, 0x46_u8, # \x7fELF
+        0x02_u8, 0x01_u8, 0x01_u8, 0x00_u8,
+      ] + Bytes.new(12)
+
+      Krikri::PluginHelpers::RunCommandFailure.macho_format?(thin, thin.size).must_equal(true)
+      Krikri::PluginHelpers::RunCommandFailure.macho_format?(universal, universal.size).must_equal(true)
+      Krikri::PluginHelpers::RunCommandFailure.macho_format?(java_class, java_class.size).must_equal(false)
+      Krikri::PluginHelpers::RunCommandFailure.macho_format?(elf, elf.size).must_equal(false)
+    end
+
+    {% if flag?(:darwin) %}
+      it "runs the Mach-O system binary that a bare `echo` resolves to" do
+        result = PluginSpecHelper.run("command", {"cmd" => "/bin/echo hi"})
+
+        result["rc"].as_i.must_equal(0)
+        result["stdout"].as_s.must_equal("hi")
+      end
+    {% else %}
+      it "keeps refusing a Mach-O image, which the Linux kernel cannot run" do
+        path = File.tempname("krikri-command-macho-on-linux")
+        File.write(path, Bytes[
+          0xcf_u8, 0xfa_u8, 0xed_u8, 0xfe_u8,
+          0x0c_u8, 0x00_u8, 0x00_u8, 0x01_u8,
+        ] + Bytes.new(12))
+        File.chmod(path, 0o755)
+        begin
+          result = PluginSpecHelper.run("command", {"cmd" => "#{path} version"})
+        ensure
+          File.delete(path)
+        end
+
+        result["rc"].as_i.must_equal(8)
+        result["exception"].as_s.must_equal("[Errno 8] Exec format error: b'#{path}'")
+      end
+    {% end %}
   end
 end

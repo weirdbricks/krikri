@@ -106,39 +106,114 @@ module Krikri
         end
       end
 
+      # Everything either image format needs identified: a "#!" pair, an
+      # ELF's class/endianness/e_machine (offset 18) or a Mach-O magic.
+      FORMAT_HEADER_BYTES = 20
+
+      # A universal ("fat") Mach-O identifies its slices in the 4 bytes
+      # after the magic.
+      FAT_HEADER_BYTES = 8
+
+      # <mach-o/loader.h>: MH_MAGIC/MH_CIGAM/MH_MAGIC_64/MH_CIGAM_64, the
+      # four values a file's first 4 bytes spell out in either byte order.
+      MACHO_MAGICS = [0xfeedface_u32, 0xfeedfacf_u32, 0xcefaedfe_u32, 0xcffaedfe_u32]
+
+      # <mach-o/fat.h>: FAT_MAGIC/FAT_MAGIC_64. The same two values read
+      # little-endian are FAT_CIGAM/FAT_CIGAM_64. 0xcafebabe is also the
+      # Java class-file magic, which is why #macho_format? sanity-checks
+      # the slice count instead of trusting the magic alone.
+      FAT_MAGICS = [0xcafebabe_u32, 0xcafebabf_u32]
+
+      # Real universal binaries carry a handful of slices (an Intel
+      # macOS one has 2-3); a Java class file's major version lands well
+      # above this, so the bound separates the two.
+      MAX_FAT_SLICES = 16
+
       # Whether execve() would accept *path* as a runnable image. The
-      # kernel takes exactly two shapes: a script whose first two bytes
-      # are "#!" (it starts the named interpreter itself) and an ELF
-      # image matching this host's class and machine. Anything else - the
-      # zero-byte restic-0.15.1 a failed `bzip2 -dc > file` redirect
-      # leaves behind (l3d.restic's "(INSTALL) Test the binary", round
-      # 1796026179), a truncated download, a binary built for another
-      # architecture - is ENOEXEC, which Ansible's run_command reports as
-      # rc 8 because its Popen execve()s the file directly. This can only
-      # be a pre-check: Crystal's Process.new goes through execvpe, whose
-      # glibc compatibility fallback re-runs such a file through /bin/sh
-      # instead of returning the errno, so an empty one exits 0.
+      # answer is the PLATFORM's, because each kernel takes its own small
+      # set of shapes: a script whose first two bytes are "#!" is one
+      # everywhere, then Linux's binfmt_elf wants an ELF matching this
+      # host's class and machine while macOS wants a Mach-O image (thin
+      # or universal). Answering the Linux set everywhere failed EVERY
+      # command on a macOS controller (issue #2104: `command: echo hi`
+      # reported "[Errno 8] Exec format error: b\"/bin/cat\"", because
+      # /bin/cat, /usr/bin/true and every other macOS binary is Mach-O;
+      # `shell` was unaffected because it never takes this pre-check).
+      # Anything else - the zero-byte restic-0.15.1 a failed
+      # `bzip2 -dc > file` redirect leaves behind (l3d.restic's
+      # "(INSTALL) Test the binary", round 1796026179), a truncated
+      # download, a binary built for another architecture - is ENOEXEC,
+      # which Ansible's run_command reports as rc 8 because its Popen
+      # execve()s the file directly. This can only be a pre-check:
+      # Crystal's Process.new goes through execvpe, whose glibc
+      # compatibility fallback re-runs such a file through /bin/sh
+      # instead of returning the errno, so an empty one exits 0 (and on
+      # macOS, where there is no such fallback, the raised File::Error
+      # carries no errno Crystal can read back, so ansible's rc 8 would
+      # arrive as 257).
       def executable_format?(path : String) : Bool
         File.open(path, "rb") do |file|
-          head = Bytes.new(20)
+          head = Bytes.new(FORMAT_HEADER_BYTES)
           read = file.read(head)
           return false if read < 2
           return true if head[0] == 0x23 && head[1] == 0x21
-          return false unless read == 20 && elf_magic?(head)
-          # e_ident[EI_CLASS]: 1 is 32-bit, 2 is 64-bit.
-          return false unless head[4] == (sizeof(Void*).to_u8 == 8 ? 2_u8 : 1_u8)
-          machine = if head[5] == 2 # e_ident[EI_DATA]: big endian
-                      (head[18].to_i << 8) | head[19]
-                    else
-                      (head[19].to_i << 8) | head[18]
-                    end
-          ELF_MACHINE == 0 || machine == ELF_MACHINE
+          {% if flag?(:darwin) %}
+            macho_format?(head, read)
+          {% else %}
+            elf_format?(head, read)
+          {% end %}
         end
       rescue File::Error
         # An execute-only file is still runnable (execve needs +x, not +r),
         # and one deleted between the caller's stat and this read reaches
         # the spawn's own ENOENT - either way nothing here can claim ENOEXEC.
         true
+      end
+
+      # Linux's binfmt_elf verdict: an ELF of this host's class whose
+      # e_machine this host's kernel accepts.
+      def elf_format?(head : Bytes, read : Int32) : Bool
+        return false unless read == FORMAT_HEADER_BYTES && elf_magic?(head)
+        # e_ident[EI_CLASS]: 1 is 32-bit, 2 is 64-bit.
+        return false unless head[4] == (sizeof(Void*).to_u8 == 8 ? 2_u8 : 1_u8)
+        machine = if head[5] == 2 # e_ident[EI_DATA]: big endian
+                    (head[18].to_i << 8) | head[19]
+                  else
+                    (head[19].to_i << 8) | head[18]
+                  end
+        ELF_MACHINE == 0 || machine == ELF_MACHINE
+      end
+
+      # macOS's Mach-O verdict: a thin image of either class or byte
+      # order, or a universal one naming at least one slice. The CPU type
+      # is deliberately not checked - Rosetta runs an x86_64 slice on
+      # Apple silicon, so a slice this build's own architecture does not
+      # name is still runnable and claiming ENOEXEC for it would be wrong.
+      def macho_format?(head : Bytes, read : Int32) : Bool
+        return false unless read >= FAT_HEADER_BYTES
+        magic_be = uint32_be(head, 0)
+        magic_le = uint32_le(head, 0)
+        return true if MACHO_MAGICS.includes?(magic_be) || MACHO_MAGICS.includes?(magic_le)
+        count = fat_slice_count(head, magic_be, magic_le)
+        !count.nil? && 1 <= count <= MAX_FAT_SLICES
+      end
+
+      private def fat_slice_count(head : Bytes, magic_be : UInt32, magic_le : UInt32) : UInt32?
+        if FAT_MAGICS.includes?(magic_be)
+          uint32_be(head, 4)
+        elsif FAT_MAGICS.includes?(magic_le)
+          uint32_le(head, 4)
+        end
+      end
+
+      private def uint32_be(bytes : Bytes, offset : Int32) : UInt32
+        (bytes[offset].to_u32 << 24) | (bytes[offset + 1].to_u32 << 16) |
+          (bytes[offset + 2].to_u32 << 8) | bytes[offset + 3].to_u32
+      end
+
+      private def uint32_le(bytes : Bytes, offset : Int32) : UInt32
+        (bytes[offset + 3].to_u32 << 24) | (bytes[offset + 2].to_u32 << 16) |
+          (bytes[offset + 1].to_u32 << 8) | bytes[offset].to_u32
       end
 
       private def elf_magic?(head : Bytes) : Bool
