@@ -60,6 +60,22 @@ describe "template task_error_chain shapes" do
     Krikri::ErrorBlock.brief_message(chain).must_equal("Task failed: " + msg)
   end
 
+  it "uses the Action-failed chain for the delegated copy action's dest check" do
+    # An empty dest fails the copy ACTION plugin template hands its args to,
+    # which returns a failed result rather than raising, so real wraps it with
+    # the "Action failed." middle segment (live-verified vs ansible-core
+    # 2.21.6, issue #2098).
+    chain = Krikri::ResultDisplay.task_error_chain("ansible.builtin.template", "dest is required", "Origin: /pb.yml:6")
+
+    chain.msg.must_equal("Task failed.")
+    middle = chain.chain.as(Krikri::ErrorBlock::Node)
+    middle.msg.must_equal("Action failed.")
+    cause = middle.chain.as(Krikri::ErrorBlock::Node)
+    cause.msg.must_equal("dest is required")
+    cause.chain.must_be_nil
+    Krikri::ErrorBlock.brief_message(chain).must_equal("Task failed: Action failed: dest is required")
+  end
+
   it "keeps the collapsed chain for a generic message" do
     msg = "some other template failure"
     chain = Krikri::ResultDisplay.task_error_chain("ansible.builtin.template", msg, "Origin: /pb.yml:6")

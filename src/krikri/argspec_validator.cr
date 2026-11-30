@@ -787,11 +787,28 @@ module Krikri
     # then a real "", not a null) keeps falling through to the spec
     # checks.
     private def template_action_failure(params : Hash(String, String)) : Failure?
-      if !provided_param?(params, "content") && (!params.has_key?("src") || !params.has_key?("dest"))
+      # `source is None or dest is None` in template.py, so an explicitly
+      # null src:/dest: counts as absent (live-verified vs 2.21.6: both
+      # report "src and dest are required", not a not-found/deploy path).
+      if !provided_param?(params, "content") && (!provided_param?(params, "src") || !provided_param?(params, "dest"))
         return Failure.new("src and dest are required", true)
       end
       if provided_param?(params, "state")
         return Failure.new("'state' cannot be specified on a template", true)
+      end
+      # Past its own None check, template.py hands the args to the copy
+      # ACTION plugin (ansible.legacy.copy), whose required-param check is
+      # a Python TRUTHINESS one - so an empty dest fails there with copy's
+      # wording (live-verified vs 2.21.6: robertdebock.php's `dest: "{{
+      # php_ini_location | default(php_found_ini_location.stdout) }}"
+      # renders empty under --check because the finding shell task skips,
+      # and real fails "dest is required" where krikri deployed the
+      # template). A non-string dest like `false`/`0` never trips that
+      # check: template.py's own ensure_type(value, 'string') coercion
+      # (above its checks) stringifies it first, leaving a truthy "False"/
+      # "0" (live-verified vs 2.21.6).
+      if provided_param?(params, "dest") && params["dest"]? == ""
+        return Failure.new("dest is required", true)
       end
       nil
     end

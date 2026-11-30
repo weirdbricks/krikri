@@ -127,6 +127,39 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     copy_src.as(Failure).msg.must_equal("src (or content) is required")
   end
 
+  it "template's truthiness check on a present dest follows the copy action it delegates to" do
+    vars = Hash(String, JSON::Any).new
+
+    # A dest that template's own None check lets through is then rejected by
+    # the delegated copy action's truthiness check (live-verified vs
+    # ansible-core 2.21.6: issue #2098's role renders the dest empty under
+    # --check).
+    empty = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template", {"src" => "x", "dest" => ""}, vars)
+    empty.as(Failure).msg.must_equal("dest is required")
+    empty.as(Failure).action_level?.must_equal(true)
+
+    # template.py's own ensure_type(..., 'string') coercion stringifies a
+    # non-string dest before the delegated copy action sees it, so `false`/
+    # `0` stay truthy and are NOT rejected (live-verified vs 2.21.6).
+    marked = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template",
+      {"src" => "x", "dest" => Krikri::NON_STRING_PARAM_PREFIX + "false"}, vars)
+    marked.must_be_nil
+
+    # An explicitly null src:/dest: is None to template.py, so the pair check
+    # reports its own wording - not a truthiness rejection or a deploy attempt.
+    null_dest = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template",
+      {"src" => "x", "dest" => Krikri::NONE_SENTINEL}, vars)
+    null_dest.as(Failure).msg.must_equal("src and dest are required")
+    null_src = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template",
+      {"src" => Krikri::NONE_SENTINEL, "dest" => "/tmp/x"}, vars)
+    null_src.as(Failure).msg.must_equal("src and dest are required")
+
+    # state's own check comes first, exactly like template.py's elif chain.
+    state_first = Krikri::ArgspecValidator.validate("template", "ansible.builtin.template",
+      {"src" => "x", "dest" => "", "state" => "present"}, vars)
+    state_first.as(Failure).msg.must_equal("'state' cannot be specified on a template")
+  end
+
   it "cron: cron_file without user and the cron_file basename warning follow cron.py" do
     result = PluginSpecHelper.run("cron", {"name" => "x", "job" => "true", "cron_file" => File.join(scratch_dir, "bad.name")})
     result["msg"].as_s.must_equal("To use cron_file=... parameter you must specify user=... as well")

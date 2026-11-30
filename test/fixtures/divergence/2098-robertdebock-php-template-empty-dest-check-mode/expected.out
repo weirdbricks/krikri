@@ -1,0 +1,20 @@
+
+PLAY [Repro issue 2098: robertdebock.php renders an empty dest under --check] ***
+
+TASK [Find used php.ini] *******************************************************
+skipping: [localhost]
+
+TASK [Configure php] ***********************************************************
+[ERROR]: Task failed: Action failed: dest is required
+Origin: <WORK>/playbook.yml:24:7
+
+22         - php_ini_location is not defined
+23
+24     - name: Configure php
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "dest is required"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

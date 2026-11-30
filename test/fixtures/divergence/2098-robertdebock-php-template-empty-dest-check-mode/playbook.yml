@@ -1,0 +1,30 @@
+---
+- name: 'Repro issue 2098: robertdebock.php renders an empty dest under --check'
+  hosts: local
+  gather_facts: false
+  vars:
+    php_ini_command: "php -r 'phpinfo();' | awk '/Loaded Configuration File/{ print $NF }'"
+    php_memory_limit: 128M
+    php_date_timezone: Europe/Amsterdam
+  handlers:
+    - name: Restart httpd
+      ansible.builtin.debug:
+        msg: restarting httpd
+  tasks:
+    - name: Find used php.ini
+      ansible.builtin.shell:
+        cmd: "set -o pipefail && {{ php_ini_command }}"
+        executable: /bin/bash
+      register: php_found_ini_location
+      changed_when:
+        - false
+      when:
+        - php_ini_location is not defined
+
+    - name: Configure php
+      ansible.builtin.template:
+        src: php.ini.j2
+        dest: "{{ php_ini_location | default(php_found_ini_location.stdout) }}"
+        mode: "0644"
+      notify:
+        - Restart httpd
