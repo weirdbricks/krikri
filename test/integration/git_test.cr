@@ -383,6 +383,40 @@ describe "git plugin" do
     second["_ansible_module_exception"].as_bool.must_equal(true)
   end
 
+  it "fails the warm run over a bare clone with depth like ansible's unreadable head ref (issue #2084)" do
+    # git.py's fetch() is the one get_head_branch() caller that omits
+    # bare=, so over a bare checkout it reads <dest>/.git/HEAD - a path a
+    # bare clone never creates - and dies on head_splitter()'s None.
+    # krikri read the bare HEAD at <dest>/HEAD, fetched, and reported
+    # "Already up to date" where real ansible failed the task.
+    repo = tmp_path("git-fixture-bare-depth-warm")
+    build_fixture_repo(repo)
+    dest = tmp_path("git-bare-depth-warm-dest")
+    `rm -rf #{dest}`
+    params = {"repo" => repo, "dest" => dest, "bare" => "yes", "depth" => "28", "remote" => "wibhes"}
+
+    first = PluginSpecHelper.run("git", params)
+    first["changed"].as_bool.must_equal(true)
+    falsey?(first["failed"]?.try(&.as_bool)).must_equal(true)
+
+    # --diff makes git.py's get_diff() hand back the first checkout's
+    # payload, which the callback prints above the changed line.
+    first_diff = PluginSpecHelper.run("git", {"repo" => repo, "dest" => tmp_path("git-bare-diff-dest"),
+                                              "bare" => "yes", "depth" => "28", "remote" => "wibhes",
+                                              "_ansible_diff" => "true"})
+    first_diff["changed"].as_bool.must_equal(true)
+    first_diff["diff"]["prepared"].as_s.must_match(/\A>> Newly checked out [0-9a-f]{40}\z/)
+
+    second = PluginSpecHelper.run("git", params)
+
+    second["failed"].as_bool.must_equal(true)
+    second["changed"].as_bool.must_equal(false)
+    second["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'startswith'")
+    second["_ansible_module_exception"].as_bool.must_equal(true)
+    # The crash happens before get_diff(), so real's result carries none.
+    second["diff"]?.must_be_nil
+  end
+
   it "fails with a clear message for an unresolvable version" do
     repo = tmp_path("git-fixture-badversion")
     build_fixture_repo(repo)

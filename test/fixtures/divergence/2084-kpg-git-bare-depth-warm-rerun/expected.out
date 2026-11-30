@@ -1,0 +1,25 @@
+
+PLAY [2084: warm re-run of the kpg git task] ***********************************
+
+TASK [create the repository the playbook clones] *******************************
+changed: [localhost]
+
+TASK [Git #3.1] ****************************************************************
+>> Newly checked out 8cb86e952391678a46548fb313a72ba6e1a6cf0c
+changed: [localhost]
+
+TASK [Git #3.1] ****************************************************************
+[ERROR]: Task failed: Module failed: 'NoneType' object has no attribute 'startswith'
+Origin: <WORK>/playbook.yml:52:7
+
+50       ignore_errors: true
+51
+52     - name: "Git #3.1"
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: 'NoneType' object has no attribute 'startswith'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

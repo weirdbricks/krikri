@@ -323,7 +323,7 @@ module Krikri
       # Relocate the git dir when separate_git_dir points somewhere else
       # (Ansible's relocate_repo path in main()).
       relocated = false
-      if dest && (sep = @separate_git_dir) && !@bare && (rp = repo_path_of(dest))
+      if dest && (sep = @separate_git_dir) && !@bare && (rp = repo_path_of(dest)) && Dir.exists?(rp)
         if File.expand_path(rp) != File.expand_path(sep)
           return PluginResult.new(changed: false, failed: true,
             msg: "Separate-git-dir path #{sep} already exists.") if File.exists?(sep)
@@ -626,7 +626,13 @@ module Krikri
       refspecs = [] of String
       depth_flag = ""
       if dep = @depth
-        currenthead = get_head_branch(d)
+        # fetch() is the one get_head_branch() call site that never passes
+        # bare=, so a bare checkout makes it read <dest>/.git/HEAD, which a
+        # bare clone never creates: the module dies on head_splitter()'s
+        # None instead of fetching (#2084 - the warm re-run over a bare
+        # clone with depth: failed in ansible where krikri read the bare
+        # HEAD at <dest>/HEAD and reported "Already up to date").
+        currenthead = get_head_branch(d, bare: false)
         if rs = @refspec
           refspecs << rs
         elsif @version == "HEAD"
@@ -1151,8 +1157,8 @@ module Krikri
     # refs/remotes/<remote>/HEAD while in a detached-HEAD state. A head
     # ref that head_splitter() cannot read is real's crash point, not a
     # nil to fall back from - see HeadBranchUnreadable.
-    private def get_head_branch(d : String) : String?
-      rp = repo_path_of(d) || return nil
+    private def get_head_branch(d : String, bare : Bool = @bare) : String?
+      rp = repo_path_of(d, bare) || return nil
       head_file = File.join(rp, "HEAD")
       head_file = File.join(rp, "refs", "remotes", @remote, "HEAD") if detached_head?(d)
       raise HeadBranchUnreadable.new unless File.exists?(head_file)
@@ -1166,18 +1172,14 @@ module Krikri
 
     # Ansible's get_repo_path: dest itself for bare repos, dest/.git
     # otherwise, following a "gitdir:" pointer file (separate_git_dir).
-    private def repo_path_of(dest : String) : String?
-      return dest if @bare
+    # The path comes back even when nothing exists at it - an unbuilt
+    # checkout still answers <dest>/.git - because get_head_branch()
+    # probes that missing file; nil is only the invalid-pointer case.
+    private def repo_path_of(dest : String, bare : Bool = @bare) : String?
+      return dest if bare
       dotgit = File.join(dest, ".git")
-      # An unreadable parent makes Crystal's stat helpers raise; ansible's
-      # os.path.exists just says no and lets `git clone` report the
-      # permission failure.
-      is_dir = begin
-        Dir.exists?(dotgit)
-      rescue File::Error
-        return nil
-      end
-      return dotgit if is_dir
+      # An unreadable parent makes Crystal's stat helpers raise where
+      # ansible's os.path.exists just says no - treat that entry as absent.
       is_file = begin
         File.file?(dotgit)
       rescue File::Error
@@ -1190,7 +1192,7 @@ module Krikri
         gitdir = File.expand_path(gitdir, dest) unless gitdir.starts_with?("/")
         return Dir.exists?(gitdir) ? gitdir : nil
       end
-      nil
+      dotgit
     end
 
     # Ansible's unfrackgitpath comparison: exact match, or equal
