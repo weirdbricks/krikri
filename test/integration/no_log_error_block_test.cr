@@ -228,6 +228,37 @@ describe "failed no_log copy's [ERROR] block" do
     block_precedes_fatal?(output).must_equal(true, output)
   end
 
+  # mysql_* modules' driver-import gate (issue #2080, robertdebock.mysql's
+  # no_log "List databases" under --check): module_utils/mysql.py fails
+  # before any connection with this fixed text, so real prints the block
+  # above the censored fatal line. The gate probes the task's own
+  # interpreter for PyMySQL/MySQLdb; the shim keeps site-packages off (and
+  # clears PYTHONPATH), so the failure does not depend on what this host
+  # has installed.
+  it "prints the block above the censored fatal for mysql's missing driver gate" do
+    scratch = PluginSpecHelper.tmp_path("no-log-mysql-driver")
+    FileUtils.mkdir_p(scratch)
+    File.write(File.join(scratch, "python3"), "#!/bin/sh\nunset PYTHONPATH\nexec python3 -S \"$@\"\n")
+    File.chmod(File.join(scratch, "python3"), 0o755)
+
+    output = run_playbook_in(scratch, <<-YAML)
+          - name: List databases
+            ansible.mysql.mysql_info:
+              login_unix_socket: /run/mysqld/mysqld.sock
+              login_user: root
+              login_password: root
+              filter: databases
+            register: mysql_info
+            no_log: true
+            vars:
+              ansible_python_interpreter: ./python3
+    YAML
+
+    output.must_include("[ERROR]: Task failed: Module failed: A MySQL module is required: for Python 2.7 either PyMySQL, or MySQL-python, or for Python 3.X mysqlclient or PyMySQL. Consider setting ansible_python_interpreter to use the intended Python version.")
+    block_precedes_fatal?(output).must_equal(true, output)
+    output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
+  end
+
   # The shim path behind the gate (issue #557 on a target WITHOUT
   # ansible-core): py_module runs the raw module script against the
   # shim bundle its probe triggers, and a module that imports
