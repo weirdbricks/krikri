@@ -122,4 +122,34 @@ describe "an undefined become_user: wins over an undefined module arg" do
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  # PlayContext validates become: before become_user: (its field order),
+  # so with both templated to undefined references real reports become:'s
+  # error first (live-verified against 2.21.6). krikri resolved
+  # become_user: first and reported that keyword instead.
+  it "reports the become keyword error when both become: and become_user: are undefined" do
+    root = PluginSpecHelper.tmp_path("become-keyword-precedence")
+    Dir.mkdir_p(root)
+    File.write(File.join(root, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: both bad
+            debug:
+              msg: hi
+            become: '{{ bad_one }}'
+            become_user: '{{ bad_two }}'
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: root)
+
+    text = output.to_s
+    status.success?.must_equal(false, text)
+    text.must_include("Task failed: Error processing keyword 'become': 'bad_one' is undefined")
+    text.wont_include("Error processing keyword 'become_user'")
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end

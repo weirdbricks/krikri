@@ -2977,6 +2977,7 @@ module Krikri
     # join - drops it.
     private def self.set_fact_fact_tagged_value?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
       return false if depth > 8
+      return true if set_fact_default_fact_tagged?(host_name, name)
       text = set_fact_value_text(host_name, name) || return false
       stripped = text.strip
       if container = json_container_text(stripped)
@@ -3828,6 +3829,47 @@ module Krikri
     def self.set_fact_value_text(host_name : String?, name : String) : String?
       return nil unless host_name
       @@set_fact_value_texts[host_name]?.try(&.[name]?)
+    end
+
+    # Names whose set_fact value was a `default()`/`d()` FALLBACK to a
+    # deprecated top-level fact - `{{ base | default(ansible_<fact>) }}`
+    # hands back the tagged fact itself when *base* is undefined, so every
+    # later read of the name trips the deprecation again (issue #2107:
+    # Comcast.sdkman's `sdkman_user: '{{ sdkman_user | default(ansible_user_id) }}'`
+    # warns at each later `become_user:`/`owner:`/`group:` render,
+    # live-verified against 2.21.6). Recorded at the WRITE because only
+    # the pre-write scope can say whether the fallback was taken - a read
+    # sees the name already defined by the set_fact itself.
+    @@set_fact_default_fact_tagged_names = Hash(String, Set(String)).new
+
+    def self.set_set_fact_default_fact_tagged(host_name : String?, name : String, tagged : Bool) : Nil
+      return unless host_name
+      set = @@set_fact_default_fact_tagged_names[host_name] ||= Set(String).new
+      tagged ? set.add(name) : set.delete(name)
+    end
+
+    def self.set_fact_default_fact_tagged?(host_name : String?, name : String) : Bool
+      return false unless host_name
+      @@set_fact_default_fact_tagged_names[host_name]?.try(&.includes?(name)) || false
+    end
+
+    # Whether a set_fact value's whole-span expression is a jinja
+    # `default`/`d` filter whose fallback is a top-level fact's tagged
+    # value and whose input name is UNDEFINED in the writing scope, so the
+    # fallback is what the write stores. Later identity-preserving filters
+    # pass the same object through; a filter or operator that rebuilds the
+    # value drops the tag like any other fresh object.
+    def self.set_fact_default_fact_tagged_value?(text : String, vars : Hash(String, JSON::Any)) : Bool
+      stripped = text.strip
+      return false unless single_top_level_span?(stripped)
+      chain = VariableSubstitutor::FilterEngine.split_chain(stripped[2..-3].strip)
+      return false if chain.size < 2
+      base = chain[0]
+      return false unless base.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      return false if vars.has_key?(base)
+      return false unless chain[1..].all? { |segment| identity_preserving_filter?(segment) }
+      fallback = chain[1].match(/\A(?:default|d)\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:,.*)?\)\z/m)
+      (name = fallback.try(&.[1]?)) ? top_level_fact_name?(name, vars) : false
     end
 
     # Names whose STORED VALUE still carries ansible-core's

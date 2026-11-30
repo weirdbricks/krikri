@@ -1311,6 +1311,91 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
   end
 
+  it "warns for a set_fact default() fallback to a fact, at each later read" do
+    # Issue #2107, Comcast.sdkman: `sdkman_user: '{{ sdkman_user |
+    # default(ansible_user_id) }}'` takes the fallback because its input
+    # is undefined, and jinja hands back the injected fact's own tagged
+    # value - so every later render of the name warns again (live-verified
+    # against 2.21.6: the write's block at 7:17, the read's at 10:14).
+    # Pre-fix krikri printed only the write's block: its provenance check
+    # knew bare fact copies and `vars`-dict reads, not a `default()`
+    # fallback.
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: produce
+            ansible.builtin.set_fact:
+              copied: "{{ copied | default(ansible_system) }}"
+          - name: consume
+            ansible.builtin.debug:
+              msg: "{{ copied }}"
+      PLAYBOOK
+
+    stdout.must_include("\"msg\": \"Linux\"")
+    stderr.must_include(":7:17\n")
+    stderr.must_include(":10:14\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+  end
+
+  it "stays silent at a later read when a default() fallback's base is defined" do
+    # The fallback is only taken for an undefined input; with the base
+    # defined the write stores the base's own untagged value. The fact
+    # read inside the filter's ARGUMENT still happens (jinja evaluates it
+    # eagerly), so the write's block prints and the read's does not
+    # (live-verified against 2.21.6: one block, at 10:17).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: produce
+            ansible.builtin.set_fact:
+              base: hello
+          - name: copy through a defined base
+            ansible.builtin.set_fact:
+              copied: "{{ base | default(ansible_system) }}"
+          - name: consume
+            ansible.builtin.debug:
+              msg: "{{ copied }}"
+      PLAYBOOK
+
+    stdout.must_include("\"msg\": \"hello\"")
+    stderr.must_include(":10:17\n")
+    stderr.wont_include(":13:14\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "warns once per become keyword, in PlayContext's become-then-become_user order" do
+    # become: and become_user: are two separate templating operations, in
+    # that order (PlayContext's field order), so a task naming a fact in
+    # both prints one block per keyword (live-verified against 2.21.6:
+    # 8:15 for become, 9:20 for become_user). krikri registered no site
+    # for become_user: - the read had no placeable Origin and stayed
+    # silent - and resolved it before become:, which would have flipped a
+    # both-templated task's blocks.
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: both keywords
+            ansible.builtin.debug:
+              msg: hi
+            become: '{{ ansible_system == "x" }}'
+            become_user: '{{ ansible_user_id }}'
+      PLAYBOOK
+
+    stdout.must_include("\"msg\": \"hi\"")
+    become_at = stderr.index(":8:15\n")
+    become_user_at = stderr.index(":9:20\n")
+    become_at.wont_be_nil
+    become_user_at.wont_be_nil
+    assert become_at.not_nil! < become_user_at.not_nil!, stderr
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+  end
+
   it "warns at a container leaf and again at each later read of its list" do
     # Issue #2034, criecm.nginx: real tags fact VALUES, so the tag rides
     # the `name:` leaf of a set_fact list literal and survives the new

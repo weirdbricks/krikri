@@ -1,0 +1,10 @@
+---
+# The role's `Fix permissions on SDKMAN_DIR` task, whose owner:/group:
+# render the set_fact copies that fell back to ansible_user_id and
+# ansible_user_gid.
+- hosts: local
+  gather_facts: true
+  vars:
+    sdkman_dir: '{{ playbook_dir }}/sdkman_dir'
+  roles:
+    - Comcast.sdkman

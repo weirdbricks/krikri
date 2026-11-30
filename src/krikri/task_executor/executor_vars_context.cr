@@ -3026,9 +3026,18 @@ module Krikri
       # role default (issue #420).
       task.become_user.try do |raw_user|
         begin
+          # Registered like become:'s own render above: a top-level fact
+          # read inside the keyword prints its INJECT_FACTS_AS_VARS block
+          # Origin'd at this value token. PlayContext templates become:
+          # and become_user: as two separate operations, so a task naming
+          # a fact in both prints one block per keyword (live-verified
+          # against 2.21.6, issue #2107).
+          VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "become_user", raw_user, origin: keyword_value_origin(task, "become_user"))
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_user, strict: true)
         rescue e : UndefinedVariableError
           raise UndefinedVariableError.new("Task failed: Error processing keyword 'become_user': #{e.message}")
+        ensure
+          VarSubstitutor.pop_current_task_param
         end
       end
     end
@@ -4116,6 +4125,11 @@ module Krikri
         if native_containers
           VarSubstitutor.set_vars_dict_tagged_name(substitutor.host_name, rendered_key,
             VarSubstitutor.vars_dict_tagged_value?(value, substitutor))
+          # The write's own scope decides whether a `base | default(<fact>)`
+          # took its fallback - see
+          # VarSubstitutor#set_fact_default_fact_tagged_value?.
+          VarSubstitutor.set_set_fact_default_fact_tagged(substitutor.host_name, rendered_key,
+            VarSubstitutor.set_fact_default_fact_tagged_value?(value, substitutor.vars))
         end
         result[rendered_key] = substituted_value
       end
