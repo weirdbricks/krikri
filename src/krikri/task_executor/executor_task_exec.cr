@@ -2475,7 +2475,11 @@ module Krikri
             # stringified "True" would later fail a strict `when: item`
             # / `when: fact_set_from_item` where ansible's native-typed
             # loop item passes (live-verified, issue #469).
-            return evaluated if evaluated && (evaluated.as_a? || evaluated.as_h? || !evaluated.as_bool?.nil?)
+            # Ansible also types the other native scalars itself: a
+            # whole-span `{{ httpd_ssl_port | default(omit) }}` binds a
+            # real int, so the stringified "443" showed up in buluma.
+            # httpd's seport result where real prints 443 (issue #2065).
+            return evaluated if evaluated && !evaluated.as_s?
           rescue
             # Not a list/dict, or not even valid JSON (an ordinary
             # rendered string) - fall through to the generic path below,
