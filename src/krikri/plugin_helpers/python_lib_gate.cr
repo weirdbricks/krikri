@@ -178,11 +178,24 @@ module Krikri
   # [ERROR]-only detail rather than appended to the message.
   def self.missing_python_library(library : String, import_stmt : String,
                                   interpreter : String? = nil) : {msg: String, detail: String}?
+    missing_python_import(library, "import #{import_stmt}", interpreter)
+  end
+
+  # #missing_python_library for a module whose import is a `from ... import
+  # ...` statement. pip.py imports `Requirement` from packaging (falling
+  # back to setuptools' pkg_resources), and a bare `import pkg_resources`
+  # is NOT equivalent: uninstalling the distro setuptools can leave an
+  # empty pkg_resources directory that imports as a namespace package
+  # while `from pkg_resources import Requirement` raises (issue #2095,
+  # observed on Rocky 9 - krikri passed its gate and installed where real
+  # failed).
+  def self.missing_python_import(library : String, statement : String,
+                                 interpreter : String? = nil) : {msg: String, detail: String}?
     python = interpreter || discovered_target_python
     return nil unless python
 
     err = IO::Memory.new
-    status = Process.run(python, {"-c", "import #{import_stmt}"}, error: err, output: Process::Redirect::Close)
+    status = Process.run(python, {"-c", statement}, error: err, output: Process::Redirect::Close)
     return nil if status.success?
 
     # The interpreter just proved it runs, so asking it for its own
