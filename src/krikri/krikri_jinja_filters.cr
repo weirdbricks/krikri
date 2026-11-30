@@ -967,7 +967,6 @@ module Krikri
         "b64encode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
         "b64decode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64decode(s) },
         "urldecode"       => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
-        "regex_escape"    => ->(s : String) { VariableSubstitutor::FilterCore.regex_escape(s) },
         "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
         "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
         "dirname"         => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
@@ -1131,7 +1130,7 @@ module Krikri
       # a hand-rolled one can never drift apart.
       %w(
         fileglob flatten
-        regex_replace regex_search regex_findall
+        regex_replace regex_search regex_findall regex_escape
         vault unvault splitlines
         expandvars hash
         map_format password_hash realpath strftime to_json

@@ -176,6 +176,12 @@ describe Krikri::KrikriJinjaFilters do
 
     render("{{ nested | flatten | join(',') }}", vars, host_context: context).must_equal("a,b,c")
     render("{{ 'a-b' | regex_replace('-', '_') }}", vars, host_context: context).must_equal("a_b")
+    # Ansible's regex filters stringify a container input with Python's str()
+    # (to_text(..., nonstring='simplerepr')), so a list renders as its repr,
+    # never as JSON text (caddy_ansible's own regex_replace, issue #2088).
+    render("{{ ['a-b', 'c'] | regex_replace('-', '_') }}", vars, host_context: context)
+      .must_equal("['a_b', 'c']")
+    render("{{ ['a.b'] | regex_escape }}", vars, host_context: context).must_equal("\\['a\\.b'\\]")
     render("{{ {'a': 1} | dict2items | first | tojson }}", vars, host_context: context)
       .must_equal(%({"key": "a", "value": 1}))
     render("{{ {300: ['x']} | dict2items | first | tojson }}", vars, host_context: context)

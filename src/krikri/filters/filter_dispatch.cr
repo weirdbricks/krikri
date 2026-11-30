@@ -925,7 +925,7 @@ module Krikri
             options |= Regex::Options::IGNORE_CASE if truthy?(kw)
           end
 
-          case result = FilterCore.regex_search(as_string(value), pattern, group_refs, options)
+          case result = FilterCore.regex_search(as_simplerepr_text(value), pattern, group_refs, options)
           when String
             JSON::Any.new(result)
           when Array
@@ -970,7 +970,7 @@ module Krikri
             options |= Regex::Options::IGNORE_CASE
           end
 
-          JSON::Any.new(FilterCore.regex_findall(as_string(value), pattern, options).map do |entry|
+          JSON::Any.new(FilterCore.regex_findall(as_simplerepr_text(value), pattern, options).map do |entry|
             entry.is_a?(String) ? JSON::Any.new(entry) : JSON::Any.new(entry.map { |group| JSON::Any.new(group) })
           end)
         when "regex_replace"
@@ -1009,7 +1009,7 @@ module Krikri
             options |= Regex::Options::MULTILINE_ONLY
           end
 
-          JSON::Any.new(FilterCore.regex_replace(as_string(value), pattern, replacement, options))
+          JSON::Any.new(FilterCore.regex_replace(as_simplerepr_text(value), pattern, replacement, options))
         when "hash"
           # hash(algorithm='sha1') - Ansible's own filter
           # (ansible.plugins.filter.core), wrapping Python's
@@ -1282,7 +1282,7 @@ module Krikri
           # regex_escape(re_type='python') - Ansible filter, escapes
           # regex special characters so the value can be embedded
           # literally into a larger pattern.
-          JSON::Any.new(FilterCore.regex_escape(as_string(value)))
+          JSON::Any.new(FilterCore.regex_escape(as_simplerepr_text(value)))
         when "to_nice_json"
           # to_nice_json(indent=4, sort_keys=True) - Ansible filter,
           # a pretty-printed JSON dump (the mirror of to_nice_yaml).

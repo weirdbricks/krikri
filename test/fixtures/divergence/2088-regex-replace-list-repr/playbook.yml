@@ -1,0 +1,23 @@
+---
+- name: caddy_ansible.caddy_ansible
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The role slurps `<caddy_home>/releases.txt` (GitHub's releases API
+    # response) and b64decodes/from_jsons it; the parsed list is all the
+    # failing tasks read, so the case carries it directly.
+    caddy_releases_json:
+      - ref: refs/tags/v0.10.0
+      - ref: refs/tags/v0.10.1
+      - ref: refs/tags/v2.6.2
+  tasks:
+    # The role's own task is `json_query('[].ref') | regex_replace(...)`;
+    # json_query lives in community.general, which the corpus capture's
+    # scratch HOME does not carry, and map/list yields the same list.
+    - name: Set variable with list of available releases
+      ansible.builtin.set_fact:
+        caddy_available_releases: "{{ caddy_releases_json | map(attribute='ref') | list | regex_replace('refs/tags/', '') }}"
+    - name: Show available Caddy releases
+      ansible.builtin.debug:
+        msg: "Available Releases: {{ caddy_available_releases }}"

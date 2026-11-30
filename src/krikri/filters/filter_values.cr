@@ -1,5 +1,7 @@
 require "json"
 require "../param_sentinels"
+# as_simplerepr_text renders containers through ResultDisplay.python_repr.
+require "../task_executor/result_display"
 
 module Krikri
   module VariableSubstitutor
@@ -152,6 +154,26 @@ module Krikri
           value.to_json
         else
           value.to_s
+        end
+      end
+
+      # The stringification Ansible's regex filters apply to their own input:
+      # `to_text(value, errors='surrogate_or_strict', nonstring='simplerepr')`
+      # (ansible/plugins/filter/core.py's regex_replace/regex_search/
+      # regex_findall/regex_escape), i.e. Python's str() for anything that is
+      # not already text - a list becomes "['a', 'b']" (single quotes, ", "
+      # separators) and a dict "{'k': v}", never as_string's JSON text.
+      # caddy_ansible's own `json_query('[].ref') | regex_replace(...)` hands
+      # a list to the filter and debug-prints the result, so the repr is
+      # user-visible (issue #2088).
+      private def as_simplerepr_text(value : JSON::Any) : String
+        case value.raw
+        when Array, Hash
+          ResultDisplay.python_repr(value)
+        when Nil
+          "None"
+        else
+          as_string(value)
         end
       end
 
