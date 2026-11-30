@@ -89,15 +89,20 @@ describe "collection filter plugin import deprecations" do
     text.wont_include("Importing 'to_native' from 'ansible.module_utils._text' is deprecated.")
   end
 
-  it "prints nothing for a bare name, whose scan depends on the resolved tree" do
-    # Bare `ipaddr` reaches ansible.netcommon through the builtin runtime's
-    # redirect table, but a playbook-adjacent netcommon tree can shadow the
-    # release with one that ships no plugins/filter package at all - issue
-    # #2064's case pins exactly that, and real then imports nothing and
-    # prints no import deprecation. krikri does not inspect that tree, so it
-    # only models the explicit FQCN spelling.
+  it "prints the redirect target's imports for a bare name (issue #2070)" do
+    # ansible-core's builtin runtime redirects the bare `ipaddr` name to
+    # ansible.netcommon before it touches a plugin file, so real imports
+    # that collection's whole plugins/filter package and prints the same
+    # three module_utils lines the explicit FQCN spelling does. krikri
+    # models the pinned release's package without inspecting any
+    # playbook-adjacent tree, so a bare name with no redirect entry imports
+    # nothing (issue #2070: bertvv.bind's etc_named.conf.j2, whose pinned
+    # netcommon 8.1.0 ships the package but no ipaddr plugin).
     text = run_dead_branch_template("bare-ipaddr", "ipaddr('private')")
 
-    text.wont_include(COMPAT_LINE)
+    text.scan(COMPAT_LINE).size.must_equal(1, text)
+    text.scan(TO_NATIVE_LINE).size.must_equal(1, text)
+    text.scan(TO_TEXT_LINE).size.must_equal(1, text)
+    assert_emitted_in_order(text, COMPAT_LINE, TO_NATIVE_LINE, TO_TEXT_LINE)
   end
 end

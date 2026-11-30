@@ -27,11 +27,15 @@ unpinned controller, which the round shows is wrong).
 ## Corpus fit
 
 `env.txt` points `ANSIBLE_COLLECTIONS_PATH` at the case's `envcoll/` tree,
-which holds a trimmed ansible.netcommon **8.1.0**: only its MANIFEST.json
-and meta/runtime.yml, so it shadows the controller's newer netcommon and
-reproduces the pinned snapshot's routing (a bare, empty path would not:
-ansible-core's `COLLECTIONS_SCAN_SYS_PATH` then falls back to the bundled
-8.7.1 found on PYTHONPATH).
+which holds the ansible.netcommon **8.1.0** release: its MANIFEST.json,
+meta/runtime.yml and the plugins/filter package, so it shadows the
+controller's newer netcommon and reproduces the pinned snapshot's routing (a
+bare, empty path would not: ansible-core's `COLLECTIONS_SCAN_SYS_PATH` then
+falls back to the bundled 8.7.1 found on PYTHONPATH). The filter package is
+part of the round's output, not just of its routing: ansible's loader imports
+it while resolving the bare name, and the pinned 8.1.0 files print the three
+`ansible.module_utils` deprecations krikri models since issue #2070 - hence
+the bigger tree and the trailer in `expected.out`.
 
 The play runs the real task as a trimmed `bertvv.bind` role (verbatim task
 + the real `etc_named.conf.j2` + the real handler), with only
