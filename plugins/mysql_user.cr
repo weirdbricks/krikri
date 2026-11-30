@@ -90,6 +90,12 @@ module Krikri
     # CREATE/ALTER statement shape (see #salted_auth_hash).
     @salt : String? = nil
 
+    # SELECT VERSION() as read right after the connect, and whether this
+    # run takes a path that asks upstream's get_user_implementation (see
+    # #mariadb_warning_version).
+    @server_version : String? = nil
+    @server_implementation_checked : Bool = false
+
     def execute : PluginResult
       # Ansible's `name:` param has NO `user:` alias (verified against the
       # installed ansible.mysql 5.2.0 module source, which
@@ -141,19 +147,35 @@ module Krikri
       # mysql_user.py's account work happens after mysql_connect, so the
       # connector warn inside it has been recorded even on a failed
       # statement path: everything that leaves from here on carries it.
-      PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
+      add_connection_warnings(result)
     rescue ex : ModuleFailError
-      PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-        PluginResult.new(changed: false, failed: true, msg: ex.message || ""))
+      add_connection_warnings(PluginResult.new(changed: false, failed: true, msg: ex.message || ""))
     rescue ex : DB::ConnectionRefused
       # community.mysql's own connection-failure wrapper, with the driver's
       # own exception repr as its tail (see
       # MysqlConnection.connection_failed_result).
-      PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
+      add_connection_warnings(
         PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars,
           connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
     rescue ex : MySql::Connection::PacketError
-      PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
+      add_connection_warnings(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
+    end
+
+    # mysql_connect's connector warn is recorded first, then the MariaDB
+    # one get_user_implementation raises - the pair in that order is what
+    # a result from real carries (see MysqlConnection.add_mariadb_warning).
+    private def add_connection_warnings(result : PluginResult) : PluginResult
+      PluginHelpers::MysqlConnection.add_mariadb_warning(
+        PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result),
+        mariadb_warning_version)
+    end
+
+    # Non-empty only where upstream runs user_add/user_mod (the two
+    # callers of get_user_implementation in module_utils/user.py), so the
+    # version probe's own warn lands on exactly the results real warns on.
+    private def mariadb_warning_version : String
+      return "" unless @server_implementation_checked
+      @server_version || ""
     end
 
     private record ParsedParams, name : String, host : String, state : String, password : String?,
@@ -296,6 +318,11 @@ module Krikri
       end
 
       DB.open(uri) do |connection|
+        # module_utils/user.py's get_user_implementation reads SELECT
+        # VERSION() to pick the MariaDB or MySQL implementation, and that
+        # read is also what module.warn()s about MariaDB on the server.
+        @server_version = connection.query_one("SELECT VERSION()", as: String)
+
         if host_all
           run_host_all(connection, name, state, password, update_password, host,
             plugin, plugin_hash_string, plugin_auth_string, check_mode)
@@ -311,6 +338,11 @@ module Krikri
                              plugin : String?, plugin_hash_string : String?, plugin_auth_string : String?,
                              check_mode : Bool) : PluginResult
       existing_hosts = user_hosts(connection, name)
+      # user_mod asks for the implementation for every existing host row;
+      # the no-rows branch is user_add's, which in check mode returns its
+      # "User added" answer BEFORE that ask (so no warn), and real's
+      # module fail_jsons on that branch rather than warning.
+      @server_implementation_checked = state == "present" && !existing_hosts.empty?
       if state == "absent"
         ensure_absent_all_hosts(connection, name, existing_hosts, check_mode)
       else
@@ -324,6 +356,10 @@ module Krikri
                                 priv : String?, append_privs : Bool, plugin : String?, plugin_hash_string : String?,
                                 plugin_auth_string : String?, check_mode : Bool) : PluginResult
       exists = user_exists?(connection, name, host)
+      # user_mod (an existing account) asks for the implementation before
+      # its check-mode handling, user_add (a create) after it: a check
+      # mode create is the one present path where real stays silent.
+      @server_implementation_checked = state == "present" && (exists || !check_mode)
 
       if state == "absent"
         ensure_absent(connection, name, host, exists, check_mode)
