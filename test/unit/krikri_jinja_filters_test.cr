@@ -214,6 +214,18 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     render("{{ 4 | root }}").must_equal("2.0")
   end
 
+  # Jinja2's make_attrgetter turns an all-digit attribute into an integer
+  # index, so `zip | selectattr('0', ...)` reads each pair's first element.
+  # Without that, buluma.zabbix_repository's GPG colon-listing parse kept
+  # no primary keys and its fingerprint assertion failed (issue #2087).
+  it "resolves an all-digit selectattr/rejectattr attribute as an index" do
+    vars = {"lines" => JSON.parse(%(["pub:1", "fpr:AAA", "uid:2", "fpr:BBB"]))}
+    render("{{ lines | zip(lines[1:]) | selectattr('0', 'match', '^pub:') | map(attribute='1') | map('upper') | join(',') }}", vars)
+      .must_equal("FPR:AAA")
+    render("{{ lines | zip(lines[1:]) | rejectattr('0', 'match', '^pub:') | map(attribute='1') | join(',') }}", vars)
+      .must_equal("uid:2,fpr:BBB")
+  end
+
   it "shuffles with Python's seeded permutation" do
     render("{{ [1, 2, 3, 4, 5] | shuffle(seed='host1') | join(',') }}").must_equal("5,3,1,2,4")
     render("{{ [1, 2, 3, 4, 5] | shuffle(seed=42) | join(',') }}").must_equal("4,2,3,5,1")

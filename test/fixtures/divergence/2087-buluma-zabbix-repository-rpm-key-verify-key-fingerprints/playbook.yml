@@ -1,0 +1,57 @@
+---
+# The task krikri-role-tester extracted from buluma.zabbix_repository; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    # The role's own values for these came from vars/main.yml and the
+    # preceding gpg tasks; replaying the role's "Collect key fingerprints"
+    # and its assertion needs them, so the case feeds what the round saw.
+    _zabbix_repository_rpm_key_url: https://repo.zabbix.com/zabbix-official-repo.key
+    _zabbix_repository_rpm_key_fingerprints:
+      - FBABD5FB20255ECAB22EE194D13D58E479EA5ED4
+      - A1848F5352D022B9471D83D0082AB56BA14FE591
+      - 4C3D6F2CC75F5146754FC374D913219AB5333005
+      - 84162C39F000750DDAEB816305A7FAEC227618D8
+    # `gpg --show-keys --with-colons --with-fingerprint` output for the
+    # downloaded bundle: each pub line is followed by its primary key's fpr
+    # line, and the fpr lines after sub lines belong to subkeys.
+    _zabbix_repository_rpm_key_info:
+      stdout_lines:
+        - "pub:-:2048:1:FBABD5FB20255ECAB22EE194D13D58E479EA5ED4:1700000000:::-:::scESC::::::23::0:"
+        - "fpr:::::::::FBABD5FB20255ECAB22EE194D13D58E479EA5ED4:"
+        - "uid:-::::1700000000::1B2C3D4E5F607182:Zabbix SIA <info@zabbix.com>::::::::::0:"
+        - "sub:-:2048:1:A1848F5352D022B9471D83D0082AB56BA14FE591:1700000000::::::e::::::23:"
+        - "fpr:::::::::A1848F5352D022B9471D83D0082AB56BA14FE591:"
+        - "pub:-:2048:1:4C3D6F2CC75F5146754FC374D913219AB5333005:1700000000:::-:::scESC::::::23::0:"
+        - "fpr:::::::::4C3D6F2CC75F5146754FC374D913219AB5333005:"
+        - "uid:-::::1700000000::A1B2C3D4E5F60718:Zabbix <info@zabbix.com>::::::::::0:"
+        - "pub:-:4096:1:84162C39F000750DDAEB816305A7FAEC227618D8:1700000000:::-:::scESC::::::23::0:"
+        - "fpr:::::::::84162C39F000750DDAEB816305A7FAEC227618D8:"
+  tasks:
+    # The role's task whose filter chain the divergence came from: on krikri
+    # the bare all-digit selectattr attribute matched nothing, so the verified
+    # key list reached the assertion below empty.
+    - name: rpm-key | Collect key fingerprints
+      ansible.builtin.set_fact:
+        _zabbix_repository_rpm_key_found: >-
+          {{ _zabbix_repository_rpm_key_info.stdout_lines
+          | zip(_zabbix_repository_rpm_key_info.stdout_lines[1:])
+          | selectattr('0', 'match', '^pub:')
+          | map(attribute='1')
+          | map('regex_replace', '^fpr:+([0-9A-Fa-f]+):.*$', '\1')
+          | map('upper')
+          | list }}
+
+    - name: rpm-key | Verify key fingerprints
+      ansible.builtin.assert:
+        that:
+          - _zabbix_repository_rpm_key_found | length > 0
+          - _zabbix_repository_rpm_key_found | difference(_zabbix_repository_rpm_key_fingerprints | map('upper') | list) | length == 0
+        fail_msg: >-
+          The key downloaded from {{ _zabbix_repository_rpm_key_url }} holds
+          primary keys with the fingerprints {{ _zabbix_repository_rpm_key_found | join(', ') }},
+          only {{ _zabbix_repository_rpm_key_fingerprints | join(', ') }} are
+          trusted, refusing to import it.
+        quiet: true
