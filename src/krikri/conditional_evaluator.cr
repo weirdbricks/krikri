@@ -2904,12 +2904,12 @@ module Krikri
     # accepts under its bare name, the full dotted name otherwise (so an
     # unknown collection filter errors under its complete FQCN, as Ansible
     # names it). *after* is the index just past the name, unchanged for a
-    # bare name. The ansible.netcommon spellings of `ipaddr`/`ipv4`/`ipv6`
-    # are checked whole against KNOWN_FILTER_NAMES, which lists them: the
-    # dispatch reaches them through ansible-core's own builtin runtime
-    # redirect chain to ansible.utils, the same chain that makes the bare
-    # spellings known (bertvv.bind round). The rest of the family keeps
-    # only its ansible.utils FQCN spellings.
+    # bare name. The ansible.utils ipaddr family has NO entry here since
+    # issue #335: the dispatch accepts only its FQCN spellings (bare
+    # `ipaddr` etc. are not core filters), so the FQCN is checked whole
+    # against KNOWN_FILTER_NAMES and the bare spelling stays unknown.
+    # The ansible.netcommon spellings krikri implements directly
+    # (KNOWN_MISSING.md's netcommon note) are checked whole the same way.
     private def self.normalize_filter_fqcn(name : String, after : Int32) : {String, Int32}?
       return {name, after} unless name.includes?(".")
 

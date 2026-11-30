@@ -17,11 +17,6 @@ module Krikri
       # matches them whole, so the dotted name reaches the dispatch.
       REGEX_FILTER_CALL = /^([\w.]+)\s*\((.*)\)$/m
 
-      # The bare ipaddr-family names ansible-core's ansible_builtin_runtime.yml
-      # redirects (to ansible.netcommon, whose meta/runtime.yml redirects
-      # them onward to ansible.utils). Nothing else in the family has a hop.
-      BARE_IPADDR_REDIRECTS = Set{"ipaddr", "ipv4", "ipv6"}
-
       # Apply a single filter to a value.
       # Example: myvar | default('value')
       #
@@ -75,21 +70,18 @@ module Krikri
         # (round 30). Stripped once here so every filter branch below
         # matches either spelling.
         filter_expr = filter_expr.lchop("ansible.builtin.") if filter_expr.starts_with?("ansible.builtin.")
-        # ansible-core's builtin runtime data redirects the BARE
-        # `ipaddr`/`ipv4`/`ipv6` names to ansible.netcommon, whose own
-        # runtime redirects them onward to ansible.utils, so all three
-        # spellings resolve (live-verified on ansible-core 2.21.6; the
-        # ansible.builtin. strip above covers that spelling too). The rest
-        # of the family has no hop in either runtime file - bare `ipwrap`,
-        # `ipsubnet`, `ipmath`, `ip4_hex`, `nthhost` and
-        # `next_nth_usable` stay unknown ("No filter named 'ipwrap'." -
-        # issues #134/#335), so the netcommon strip is gated on the three
-        # redirected leaves rather than applied to the whole family.
-        if filter_expr.starts_with?("ansible.netcommon.")
-          rest = filter_expr.lchop("ansible.netcommon.")
-          bare = rest.match(/^(\w+)/).try(&.[1])
-          filter_expr = rest if bare && BARE_IPADDR_REDIRECTS.includes?(bare)
-        end
+        # The ansible.utils ipaddr family's FQCN spelling (`| ansible.utils.
+        # ipaddr`) dispatches under the dotted name itself (see the family
+        # branch below); the BARE spelling (`| ipaddr`) must never resolve:
+        # it is not a core filter and real ansible-core fails it ("Syntax
+        # error in template: No filter named 'ipaddr'.") against the
+        # ansible.netcommon release krikri pins (8.1.0), which ships no
+        # ipaddr plugin and no redirect to ansible.utils - bersace.dockerdns
+        # round, issue #335, the same treatment ipwrap gets (#134). The
+        # ansible.netcommon FQCN spellings are implemented directly (see
+        # KNOWN_MISSING.md's netcommon note), so they are NOT stripped.
+        # Deliberately NO "strip to the bare name, like ansible.builtin."
+        # carve-out here.
         # Same treatment for community.general's collection-qualified
         # spellings (`| community.general.lists_mergeby`) - a community.
         # general filter is commonly reachable both ways, so gate the
@@ -1697,14 +1689,15 @@ module Krikri
           # "skipped") that would recur in any role using this common
           # required-facts guard pattern.
           JSON::Any.new(FilterCore.difference(FilterCore.to_set_items(value), FilterCore.to_set_items(resolve_expression(filter_args))))
-          # The bare `ipaddr`/`ipv4`/`ipv6` spellings are in this when-list
-          # (ansible-core's own runtime redirects them to ansible.utils, see
-          # BARE_IPADDR_REDIRECTS); every other bare family name is not, so
-          # `ipwrap`/`ipsubnet`/`ipmath`/... still fall through to
+          # No BARE ansible.utils name is in this when-list: they are
+          # collection filters, not core, so they fall through to
           # krikri's unknown-filter failure like ansible-core does (issues
-          # #134 and #335). ansible.netcommon's spelling arrives here
-          # already stripped to the bare name for the same three.
-        when "ipaddr", "ipv4", "ipv6",
+          # #134 and #335 - bersace.dockerdns rounds run bare
+          # `ipaddr`/`ipaddr(1)`, the exact shapes real fails at template
+          # compile or finalization). The ansible.netcommon FQCN spellings
+          # of the three redirecting names are implemented directly
+          # (KNOWN_MISSING.md's netcommon note).
+        when "ansible.netcommon.ipaddr", "ansible.netcommon.ipv4", "ansible.netcommon.ipv6",
              "ansible.utils.ipaddr", "ansible.utils.ipv4", "ansible.utils.ipv6",
              "ansible.utils.ipsubnet", "ansible.utils.ipmath",
              "ansible.utils.next_nth_usable", "ansible.utils.previous_nth_usable",

@@ -187,9 +187,9 @@ describe "template compiles filter names in never-executed branches" do
     src = File.tempname("toplevel-unknown-filter", ".j2")
     dest = File.tempname("toplevel-unknown-filter-dest")
     playbook = File.tempname("toplevel-unknown-filter", ".yml")
-    # ansible.netcommon.ipaddr is NOT unknown (ansible-core's builtin
-    # runtime redirects it to ansible.utils), so name a leaf the
-    # collection provably does not ship.
+    # ansible.netcommon.ipaddr is NOT unknown here (krikri implements the
+    # netcommon spelling directly, KNOWN_MISSING.md's netcommon note), so
+    # name a leaf the collection provably does not ship.
     File.write(src, <<-J2)
       rev = {{ name | ansible.netcommon.krikri_verify_nofilter_xyz('revdns') }}
       J2
@@ -220,7 +220,7 @@ describe "template compiles filter names in never-executed branches" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "renders a collection-qualified ipaddr name ansible-core's routing resolves" do
+  it "renders a collection-qualified ipaddr name krikri implements for netcommon" do
     src = File.tempname("netcommon-ipaddr", ".j2")
     dest = File.tempname("netcommon-ipaddr-dest")
     playbook = File.tempname("netcommon-ipaddr", ".yml")
