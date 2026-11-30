@@ -521,6 +521,52 @@ describe "DnfInstallFailures parser - requested expansion (issue 213)" do
   end
 end
 
+# Issue #2116 (robertdebock.nextcloud, Rocky 9): the role's
+# `package: name: "{{ nextcloud_requirements }}"` asks for php-imagick
+# (absent) and php-redis (module-filtered) in one transaction, and dnf
+# 4.14's summary line names BOTH specs ("Error: Unable to find a match:
+# php-imagick php-redis") while libdnf's MarkingError for the
+# modular-filtered one is only the filtering text. Real ansible therefore
+# carries one failures entry for php-redis - the modular-filtering wording
+# - where parsing the CLI text also read the summary's reading of it as a
+# second, missing-package entry. Both lines below are the install's real
+# stdout/stderr, captured on Rocky 9.9.
+MODULAR_SUMMARY_2116_STDOUT = "No match for argument: php-imagick\nAll matches were filtered out by modular filtering for argument: php-redis\n"
+MODULAR_SUMMARY_2116_STDERR = "Error: Unable to find a match: php-imagick php-redis\n"
+
+describe "dnf modular-filtered spec listed in the missing summary (issue 2116)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "reports the modular-filtered spec under its own wording only (package: path)" do
+    with_failing_dnf_shim(MODULAR_SUMMARY_2116_STDOUT, MODULAR_SUMMARY_2116_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "php-imagick,php-redis", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal([
+        "No package php-imagick available.",
+        "php-redis All matches were filtered out by modular filtering for argument: php-redis",
+      ])
+      result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
+  it "keeps each spec's verdict at its own request position (dnf module path)" do
+    DnfFailuresParseHarness.new.parse_dnf_install_failures(
+      MODULAR_SUMMARY_2116_STDOUT, MODULAR_SUMMARY_2116_STDERR, ["php-redis", "php-imagick"]).must_equal(
+      ["php-redis All matches were filtered out by modular filtering for argument: php-redis",
+       "No package php-imagick available."])
+  end
+
+  it "drops the summary's missing-package reading when no request list is given" do
+    DnfFailuresParseHarness.new.parse_dnf_install_failures(
+      MODULAR_SUMMARY_2116_STDOUT, MODULAR_SUMMARY_2116_STDERR).must_equal(
+      ["No package php-imagick available.",
+       "php-redis All matches were filtered out by modular filtering for argument: php-redis"])
+  end
+end
+
 describe "DnfInstallFailures depsolve_failure_msg (issue 216)" do
   it "lifts the whole 'Problem:' block as ansible's Depsolve Error msg" do
     DnfFailuresParseHarness.new.depsolve_failure_msg(DEPSOLVE_STDERR).must_equal(DEPSOLVE_MSG)
