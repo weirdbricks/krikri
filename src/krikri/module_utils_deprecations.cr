@@ -165,6 +165,35 @@ module Krikri
       "docker_network_info",
     }
 
+    # A collection filter name is resolved by importing the collection's
+    # WHOLE plugins/filter package, not just the file that defines the name:
+    # Jinja2's compiler looks every filter name up while compiling a
+    # template (inside a never-executed branch too), and ansible-core's
+    # Jinja2Loader answers by walking the collection's filter directory with
+    # pkgutil.iter_modules, importing each file in name order (issue #2063:
+    # arillso.hosts' template names `ansible.netcommon.ipaddr` in a branch
+    # that never runs). The files of the captured releases still import the
+    # deprecated module_utils paths, so real prints their lines even though
+    # krikri's native implementation never touches the python files. Keyed
+    # by the collection real's loader scans, with the imported symbols in
+    # the captured release's own import order (netcommon 8.1.0's first
+    # `_text` importer is plugin_utils/parse_cli.py, while ansible.utils
+    # 6.0.0 reaches fact_diff.py before index_of.py).
+    FILTER_DIR_IMPORT_DEPRECATIONS = {
+      "ansible.netcommon" => [COLLECTIONS_COMPAT_SYMBOL, "to_native", "to_text"],
+      "ansible.utils"     => [COLLECTIONS_COMPAT_SYMBOL, "to_text", "to_native"],
+    }
+
+    # The first release whose plugins/filter directory moved those imports
+    # onto collections.abc/common.text.converters (source-verified against
+    # the tagged releases: netcommon 8.2.0's plugin_utils and
+    # ansible.utils 6.1.0's fact_diff.py no longer name the deprecated
+    # paths), so a later captured snapshot models nothing.
+    FILTER_DIR_MIGRATION_BOUNDARIES = {
+      "ansible.netcommon" => {8, 2, 0},
+      "ansible.utils"     => {6, 1, 0},
+    }
+
     # The `ansible.errors` names ansible-core 2.21 deprecates through that
     # module's own __getattr__, the `_text` shim's twin: Display merges the
     # entry's help text into the console line instead of the help text
@@ -217,6 +246,52 @@ module Krikri
       text_import_deprecation_symbols(name, collection_version).map do |symbol|
         symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
       end
+    end
+
+    # The deprecation texts real prints while COMPILING a template that
+    # names one of `filter_names`, deduplicated in first-seen order. A
+    # collection outside the catalogued set contributes nothing (krikri has
+    # no captured evidence its filter directory still makes those imports),
+    # and a captured release at or past its migration boundary contributes
+    # nothing either (see FILTER_DIR_MIGRATION_BOUNDARIES).
+    def self.filter_import_deprecation_texts(filter_names : Array(String)) : Array(String)
+      texts = [] of String
+      filter_names.each do |name|
+        collection = filter_provider_collection(name) || next
+        if boundary = FILTER_DIR_MIGRATION_BOUNDARIES[collection]?
+          version = CollectionIndex.collection_version(collection)
+          next unless CollectionIndex.version_before?(version, boundary[0], boundary[1], boundary[2])
+        end
+        symbols = FILTER_DIR_IMPORT_DEPRECATIONS[collection]? || next
+        symbols.each do |symbol|
+          text = symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
+          texts << text unless texts.includes?(text)
+        end
+      end
+      texts
+    end
+
+    # The collection whose plugins/filter directory real's loader imports to
+    # resolve `filter_name`: the name's own namespace.collection. nil for a
+    # builtin or BARE name - a bare spelling still reaches a collection
+    # through the builtin runtime's redirect table (bare `ipaddr` ->
+    # ansible.netcommon.ipaddr), but whether that scan prints anything
+    # depends on whether the tree real resolves ships a plugins/filter
+    # PACKAGE at all: issue #2064's playbook-adjacent netcommon 8.1.0 shadow
+    # carries only MANIFEST.json/meta/runtime.yml, so real imports nothing
+    # and warns nothing, and krikri must not inspect that tree to tell the
+    # two apart (see KNOWN_MISSING.md's "never consults an installed
+    # ansible-core or collections tree"). The explicit FQCN spelling, where
+    # the play states which collection it names, is modeled.
+    private def self.filter_provider_collection(filter_name : String) : String?
+      name = filter_name.strip
+      # ansible.legacy sits in front of ansible-core's own plugins, so a
+      # collection-qualified spelling there reaches the same redirect table.
+      name = name.lchop("ansible.legacy.") if name.starts_with?("ansible.legacy.")
+      name = name.lchop("ansible.builtin.") if name.starts_with?("ansible.builtin.")
+      parts = name.split('.')
+      return nil if parts.size < 3
+      "#{parts[0]}.#{parts[1]}"
     end
 
     # The `deprecations` entries those imports leave on the module result
