@@ -277,7 +277,7 @@ describe "unarchive plugin" do
     (File.info(sibling).permissions.value & 0o777).must_equal(0o644)
   end
 
-  it "fails the task when owner: can't actually be applied, instead of silently succeeding" do
+  it "fails an unresolvable owner: with basic.py's own wording and the first member's path info" do
     # Proactive audit fix (same "real command failure silently
     # discarded" shape as apt_repository.cr's own update_cache bug and
     # sysctl.cr's own apply_kernel_value bug found this round):
@@ -286,15 +286,57 @@ describe "unarchive plugin" do
     # variable mistake) silently "succeeded" instead of failing the
     # task, matching Ansible's own AnsibleModule.set_owner_if_
     # different behavior of failing on a real chown error.
+    #
+    # set_owner_if_different resolves the NAME before it compares the
+    # path's current uid, and its fail_json(path=..., msg='chown
+    # failed: failed to look up user <name>') never receives res_args
+    # (issue #2061): the failure carries the FIRST member's stat block,
+    # no dest/src/handler/extract_results keys, and the executor's
+    # default changed: false - even when the extraction before it did
+    # change the tree.
     dest = fresh_dest("tar-bad-owner")
     result = PluginSpecHelper.run("unarchive", {
-      "src"   => File.join(TMP_DIR, "archive.tar.gz"),
+      "src"   => File.join(TMP_DIR, "no_dir_entries.tar.gz"),
       "dest"  => dest,
       "owner" => "crystal_ansible_spec_nonexistent_user",
     })
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("owner")
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user crystal_ansible_spec_nonexistent_user")
+    result["path"].as_s.must_equal(File.join(dest, "top", "inner.txt"))
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i.must_equal(5)
+    result.as_h.has_key?("dest").must_equal(false)
+    result.as_h.has_key?("extract_results").must_equal(false)
+    # The registered result's key order real emits, live-verified vs
+    # 2.21.6: the controller's changed/exception around fail_json's
+    # failed/msg/path, then add_path_info's stat block.
+    result.as_h.keys.must_equal(%w[changed failed exception msg path uid gid owner group mode state size])
+  end
+
+  it "fails an unresolvable group: with basic.py's own wording, before any chgrp runs" do
+    # The chaos shape issue #2061 pinned: `group: '{{ ''{{ kpg_group
+    # }}'' }}'` renders once to the literal `{{ kpg_group }}`, which is
+    # no group name on any host. Real's set_group_if_different hits
+    # KeyError in grp.getgrnam and fail_json's on the first member's
+    # path; krikri used to hand the literal to chgrp and report its own
+    # "Failed to set group under <dest>: chgrp: invalid group: ..."
+    # with changed: true.
+    dest = fresh_dest("tar-bad-group")
+    result = PluginSpecHelper.run("unarchive", {
+      "src"   => File.join(TMP_DIR, "no_dir_entries.tar.gz"),
+      "dest"  => dest,
+      "group" => "{{ kpg_group }}",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chgrp failed: failed to look up group {{ kpg_group }}")
+    result["path"].as_s.must_equal(File.join(dest, "top", "inner.txt"))
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i.must_equal(5)
+    result.as_h.has_key?("dest").must_equal(false)
   end
 
   it "fails with the real fail_json shape (msg plus handler/dest/src/extract_results plus dest path info) when extraction itself fails" do

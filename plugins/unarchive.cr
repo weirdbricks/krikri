@@ -1735,8 +1735,18 @@ module Krikri
       paths = paths.uniq { |path| path[:raw] }
       return {error: nil, changed: false, exploded: nil} if paths.empty?
 
-      attrs_changed = false
+      if failure = identity_lookup_failure(paths)
+        return {error: failure, changed: false, exploded: nil}
+      end
 
+      apply_attributes_on_chunks(paths, dest)
+    end
+
+    # One MEMBER_CHUNK_SIZE slice of the attribute pass at a time. Real
+    # walks its member list in order, so the first attribute that fails
+    # ends the whole pass, with `changed` carrying the fixups already
+    # applied before it - the same way res_args is ORed member by member.
+    private def apply_attributes_on_chunks(paths : Array(AttributePath), dest : String) : NamedTuple(error: PluginResult?, changed: Bool, exploded: {String, Int32}?)
       # find inherits the SSH login's working directory, usually /root (0700)
       # under a root login - a become_user such as prometheus cannot enter it
       # and find fails before touching any member ("Failed to change
@@ -1746,6 +1756,7 @@ module Krikri
       # A relative dest keeps the un-anchored form: it is meant to resolve
       # against the login cwd exactly as before.
       find_prefix = dest.starts_with?("/") ? "cd / && find" : "find"
+      attrs_changed = false
       paths.each_slice(MEMBER_CHUNK_SIZE) do |chunk|
         # -P (GNU find's own default, made explicit here so a future
         # edit can't silently switch to -L): a symlink member start
@@ -1767,6 +1778,62 @@ module Krikri
         return {error: nil, changed: attrs_changed, exploded: mode[:exploded]} if mode[:exploded]
       end
       {error: nil, changed: attrs_changed, exploded: nil}
+    end
+
+    # basic.py's set_owner_if_different/set_group_if_different resolve a
+    # requested NAME before comparing it against the path's current
+    # identity, and an unresolvable one is a plain fail_json(path=...,
+    # msg='chown failed: failed to look up user <name>' / 'chgrp failed:
+    # failed to look up group <name>') - note basic.py's own wording says
+    # "user"/"group", never "owner"/"group". unarchive.py's main() walks
+    # files_in_archive in listing order, so the path reported is the FIRST
+    # member the pass reaches. That fail_json never receives res_args, so
+    # the failure carries none of handler/dest/src/extract_results and no
+    # changed of its own: the executor's default false is what a run
+    # displays, even when the extraction before it did change the tree
+    # (issue #2061, kpg 000015's chaos `group: '{{ ''{{ kpg_group }}'' }}'`,
+    # whose doubly-templated value never resolves to a name).
+    #
+    # Each setter lstats its member first (user_and_group) and only then
+    # resolves the name, so a listed member that is not on disk cannot die
+    # in this lookup - real's own listing filtered it out, or the batched
+    # pass below reports the stat as "Unexpected error when accessing
+    # exploded file." the way real's OSError arm does.
+    private def identity_lookup_failure(paths : Array(AttributePath)) : PluginResult?
+      path = paths.find { |entry| File.info?(entry[:real], follow_symlinks: false) }
+      return nil unless path
+
+      message = nil
+      if owner = file_attr_param("owner")
+        message = owner_lookup_failure(owner)
+      end
+      if message.nil? && (group = file_attr_param("group"))
+        message = group_lookup_failure(group)
+      end
+      return nil unless message
+
+      failure = PluginResult.new(changed: false, failed: true, msg: message)
+      failure.extra["path"] = JSON::Any.new(path[:real])
+      add_path_info(failure, path[:real])
+      # The registered result's key order, live-verified vs 2.21.6: the
+      # controller's changed/exception around fail_json's failed/msg/path,
+      # then add_path_info's stat block.
+      failure.key_order = %w[changed failed exception msg path]
+      failure
+    end
+
+    private def owner_lookup_failure(owner : String) : String?
+      resolve_owner_uid(owner)
+      nil
+    rescue ex : OwnerLookupFailure
+      ex.message
+    end
+
+    private def group_lookup_failure(group : String) : String?
+      resolve_group_gid(group)
+      nil
+    rescue ex : OwnerLookupFailure
+      ex.message
     end
 
     # The member real's attribute pass would die on, when the batched

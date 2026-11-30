@@ -3252,6 +3252,7 @@ module Krikri
         if msg.starts_with?("Failed to find handler for ") || msg.starts_with?("Failure downloading ") ||
            msg.starts_with?("failed to unpack ") ||
            msg.starts_with?("Unexpected error when accessing exploded file") ||
+           msg.starts_with?("chown failed: ") || msg.starts_with?("chgrp failed: ") ||
            (msg.starts_with?("Source '") && msg.ends_with?("' does not exist"))
           # pick_handler's and fetch_file's failures are raised by the MODULE
           # itself (AnsibleModule.fail_json in unarchive.py), not the
@@ -3266,6 +3267,11 @@ module Krikri
           # (unarchive.py:1154/1169), so it keeps that same chain -
           # live-verified vs 2.21.6 on a task whose requested mode strips
           # a directory member's search bit (issue #1818).
+          # basic.py's set_owner_if_different/set_group_if_different
+          # fail_json an unresolvable owner:/group: name from inside the
+          # module too, so a `chown failed: failed to look up user ...` /
+          # `chgrp failed: failed to look up group ...` keeps the same
+          # chain (live-verified vs 2.21.6, issue #2061).
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Module failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
           inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
