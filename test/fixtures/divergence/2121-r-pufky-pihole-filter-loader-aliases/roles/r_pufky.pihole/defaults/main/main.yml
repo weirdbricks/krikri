@@ -1,0 +1,9 @@
+---
+# The role's own default (defaults/main/main.yml) filters the autodetected
+# nameserver list through ansible.utils.ipv4; that list comes from a gathered
+# fact in the real role, and is pinned here so the case does not depend on
+# the replay host's resolv.conf.
+pihole_nameservers:
+  - 1.1.1.1
+  - 9.9.9.9
+pihole_pihole_dns_1: "{{ pihole_nameservers | ansible.utils.ipv4() | first | default('1.1.1.1') }}#53"

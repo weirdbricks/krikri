@@ -687,6 +687,49 @@ module Krikri
       end
     end
 
+    # ansible-core 2.21's Jinja2Loader re-runs PluginLoader#__init__ with the
+    # loader's own (empty) alias mapping whenever the templating engine is
+    # deep-copied, so Display deprecates the instantiation of BOTH the filter
+    # and test loaders. The ansible.utils filters reach that copy by handing
+    # their parameters to AnsibleArgSpecValidator, whose ValidationResult
+    # deep-copies them: a list/dict argument is ansible's lazy container
+    # wrapper, and its __deepcopy__ copies the templar it carries - with both
+    # Jinja2Loaders hanging off it. Live-verified against ansible-core 2.21.6
+    # with the pinned ansible.utils 6.0.0: a list argument (from a variable or
+    # a template literal) warns, a str/int one never does, and repeated calls
+    # still print the pair once per run because Display dedupes identical
+    # deprecation text.
+    LOADER_ALIASES_HELP_TEXT = "Aliases should be defined in the collection's meta/runtime.yml file, " \
+                               "by using symlinks, or the caller should query the plugin loader for " \
+                               "each identifier. Set the DISPLAY_TRACEBACK configuration to 'deprecated' " \
+                               "to see details."
+    LOADER_ALIAS_DEPRECATION_TYPES = {"filter", "test"}
+
+    # See LOADER_ALIASES_HELP_TEXT. A mapping value never reaches the
+    # validator inside the plugins whose own type gate raises for it first
+    # (ipaddr/ipv4/ipv6/ipwrap), while the ungated plugins hand it - and any
+    # container in a later argument - straight to the deepcopy.
+    private def self.emit_loader_alias_deprecations(value : JSON::Any, args : Array(JSON::Any),
+                                                    kwargs : Hash(String, JSON::Any),
+                                                    mapping_value_rejected : Bool) : Nil
+      copied = value.raw.is_a?(Array) ||
+               (!mapping_value_rejected && value.raw.is_a?(Hash)) ||
+               args.any? { |arg| container_argument?(arg) } ||
+               kwargs.any? { |_, arg| container_argument?(arg) }
+      return unless copied
+      LOADER_ALIAS_DEPRECATION_TYPES.each do |plugin_type|
+        ResultDisplay.emit_core_deprecation(
+          "Instantiating #{plugin_type} PluginLoader with aliases is deprecated. " \
+          "#{LOADER_ALIASES_HELP_TEXT} This feature will be removed from ansible-core version 2.25."
+        )
+      end
+    end
+
+    private def self.container_argument?(value : JSON::Any) : Bool
+      raw = value.raw
+      raw.is_a?(Array) || raw.is_a?(Hash)
+    end
+
     def self.register : Nil
       KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
       # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
@@ -1452,15 +1495,18 @@ module Krikri
       # (issue #134). The engine's own unknown-filter error flows into
       # JinjaRenderer/template_action_plugin's "No filter named" wording,
       # so no krikri-side gate is needed here.
-      KrikriJinja.register_default_json_filter("ansible.utils.ipaddr") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipaddr") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.ipv4") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipv4") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 4, "ipv4")
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.ipv6") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipv6") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
       end
 
@@ -1480,44 +1526,52 @@ module Krikri
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.ipsubnet") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipsubnet") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.ipsubnet(value, ipaddr_query_text(args[0]?), ipaddr_query_text?(args[1]?))
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.ipmath") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipmath") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         amount = args[0]?.try(&.as_i?)
         raise KrikriJinja::TemplateError.new("You must pass an integer for arithmetic", 0) unless amount
         IpAddrCore.ipmath(value, amount)
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.next_nth_usable") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.next_nth_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         offset = args[0]?.try(&.as_i?)
         raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
         IpAddrCore.next_nth_usable(value, offset)
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.previous_nth_usable") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.previous_nth_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         offset = args[0]?.try(&.as_i?)
         raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
         IpAddrCore.previous_nth_usable(value, offset)
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.network_in_network") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.network_in_network") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.network_in_network(value, args[0]? || JSON::Any.new(nil))
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.network_in_usable") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.network_in_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.network_in_usable(value, args[0]? || JSON::Any.new(nil))
       end
 
-      KrikriJinja.register_default_json_filter("ansible.utils.ip4_hex") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ip4_hex") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.ip4_hex(value, ipaddr_query_text(args[0]?))
       end
 
       # nthhost's query is a string in the plugin's argspec but real
       # ansible accepts an int too; ipaddr_query_text turns both into
       # the text the core parses (same treatment ip4_hex gets).
-      KrikriJinja.register_default_json_filter("ansible.utils.nthhost") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.nthhost") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.nthhost(value, ipaddr_query_text(args[0]?))
       end
 
@@ -1525,7 +1579,8 @@ module Krikri
       # collection (Anthony25.postfix's postfix_mynetworks maps its
       # addresses through it, issue #1591); the bare `ipwrap` spelling
       # stays unknown, exactly like ipaddr (#134).
-      KrikriJinja.register_default_json_filter("ansible.utils.ipwrap") do |value, args, _kwargs|
+      KrikriJinja.register_default_json_filter("ansible.utils.ipwrap") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipwrap(value, ipaddr_query_text(args[0]?))
       end
 
