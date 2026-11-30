@@ -6927,6 +6927,12 @@ module Krikri
         task.loop_fileglob = with_fileglob.as_a?.try(&.map(&.as_s)) || [with_fileglob.as_s]
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
         task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        # The keyword a literal item list was written under is what
+        # attributes a top-level fact read inside an item: the item render
+        # is part of loop-SOURCE resolution, and real pins the block at the
+        # element that named the fact (issue #2075, PowerDNS.pdns' looped
+        # include_vars: printed none where real prints one).
+        task.loop_literal_kind = "loop"
       elsif template_loop = find_loop_template(task_hash)
         # A TEMPLATED loop: (`loop: "{{ query('first_found', params)
         # }}"` - buluma.confluence's own style, the modern idiom real
@@ -8438,9 +8444,14 @@ module Krikri
         task.loop_template_array_wrapped = template_loop[2]
       elsif loop_yaml = task_hash["loop"]?.try(&.as_a?)
         task.loop_items = loop_yaml.map { |item| JSON.parse(item.to_json) }
+        # Same literal-keyword record as the include_vars: parser above: an
+        # item that reads a top-level fact deprecates at its own element
+        # (issue #2075), which needs the keyword the list was written under.
+        task.loop_literal_kind = "loop"
       elsif with_items = task_hash["with_items"]?.try(&.as_a?)
         task.loop_items = with_items.map { |item| JSON.parse(item.to_json) }
         task.loop_items_needs_flatten = true
+        task.loop_literal_kind = "with_items"
       elsif with_list = task_hash["with_list"]?
         # with_list: IS loop: under its legacy name - see parse_with_list_items.
         task.loop_items = parse_with_list_items(with_list)

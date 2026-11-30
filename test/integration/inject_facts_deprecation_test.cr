@@ -2223,6 +2223,81 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include_vars: item" do
     err.must_include("Origin: #{playbook}:13:13\n")
     (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:13")).must_equal(true)
   end
+
+  it "origins a literal loop: item the same way (issue #2075)" do
+    # Issue #2075, PowerDNS.pdns' "Include OS-specific variables": the same
+    # looped include_vars: written with `loop:` instead of `with_items:`
+    # printed NO block for its item. The dedicated include_vars: parser
+    # recorded task.loop_items for a literal `loop:` list but never the
+    # keyword, so the item render had no loop-source site and the fact read
+    # stayed unplaceable (live-verified against 2.21.6: one block at the
+    # entry that named the fact, ahead of the next task's when:).
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-loop-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(File.join(dir, "vars"))
+    File.write(File.join(dir, "vars", "Debian.yml"), "---\ndummy: 1\n")
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: include distribution dependency variables
+            include_vars: "{{ item }}"
+            loop:
+              - "{{ ansible_distribution_file_variety }}.yml"
+
+          - name: gated by a top-level fact
+            debug:
+              msg: hi
+            when: ansible_os_family | length > 0
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    err.must_include("Origin: #{playbook}:8:11\n")
+    err.must_include("Origin: #{playbook}:13:13\n")
+    (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:13")).must_equal(true)
+  end
+end
+
+# Issue #2075's other half: the dedicated include_tasks: parser skipped the
+# same literal-keyword record for both loop: and with_items:, so a looped
+# include_tasks: whose entry read a top-level fact printed no block while
+# real prints one at that entry (live-verified against 2.21.6).
+describe "INJECT_FACTS_AS_VARS deprecation from a looped include_tasks: item" do
+  it "origins each literal loop keyword's item render at its own entry" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-tasks-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "inner.yml"), "- debug:\n    msg: inner\n")
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: looped include
+            include_tasks: inner.yml
+            loop:
+              - "{{ ansible_distribution_file_variety }}"
+
+          - name: with_items include
+            include_tasks: inner.yml
+            with_items:
+              - "{{ ansible_os_family }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    err.must_include("Origin: #{playbook}:8:11\n")
+    err.must_include("Origin: #{playbook}:13:11\n")
+    (err.index!("Origin: #{playbook}:8:11") < err.index!("Origin: #{playbook}:13:11")).must_equal(true)
+  end
 end
 
 # Issue #1516, cchurch.uwsgi: the role's `set_fact` values read their facts
