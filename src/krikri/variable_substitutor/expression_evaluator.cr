@@ -3129,6 +3129,26 @@ module Krikri
         nil
       end
 
+      # The Python class ansible's TypeError names for a number that
+      # `| length`/`| count` rejected. Ansible's yaml loader tags every
+      # scalar it reads from a yaml document, so a number arriving from a
+      # play/role var reports that tagged subclass; a literal written in
+      # the expression (or a gathered fact, or a value an earlier filter
+      # computed) is a plain Python int/float. Only a chain whose FIRST
+      # filter is the length test qualifies: any filter before it replaces
+      # the value, so the rejected input is no longer the head's own.
+      private def len_type_name(py_class : String, expr : String) : String
+        segments = FilterEngine.split_chain(expr)
+        head = segments[0]?.try(&.strip) || ""
+        first_filter = segments[1]?.try(&.strip).try(&.lchop("ansible.builtin."))
+        filter_name = first_filter.try(&.split('(').first).try(&.strip.downcase)
+        return py_class unless filter_name.in?("length", "count")
+        return py_class unless head.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\]]*\])*\z/)
+        root = head[/\A[A-Za-z_][A-Za-z0-9_]*/] || ""
+        return py_class if root.starts_with?("ansible_")
+        py_class == "float" ? "_AnsibleTaggedFloat" : "_AnsibleTaggedInt"
+      end
+
       # Evaluate expression with a (possibly chained) filter pipeline.
       # Example: myvar | default('value'), or items | sort | join(',')
       #
@@ -3178,12 +3198,18 @@ module Krikri
           # Python's own TypeError text for len() on a non-sized value:
           # "object of type 'NoneType' has no len()" - the engine words
           # it "object of type Nil has no length" with its own "line N:"
-          # prefix, neither of which Ansible ever prints.
+          # prefix, neither of which Ansible ever prints. Ansible's yaml
+          # loader tags every scalar it reads from a yaml document, so a
+          # number that reached the filter from a play/role var reports
+          # its tagged subclass where a literal (or a value an earlier
+          # filter computed) is a plain Python int/float - live-verified
+          # against 2.21.6: `when: my_float | length` on a play var says
+          # '_AnsibleTaggedFloat' while `when: 2.5 | length` says 'float'.
           cause = ex.message.not_nil!
             .sub(/\Aline \d+: /, "")
             .sub("object of type Nil", "object of type 'NoneType'")
-            .sub("object of type Float64", "object of type 'float'")
-            .sub("object of type Int64", "object of type 'int'")
+            .sub("object of type Float64", "object of type '#{len_type_name("float", expr)}'")
+            .sub("object of type Int64", "object of type '#{len_type_name("int", expr)}'")
             .sub(" has no length", " has no len()")
           raise Krikri::FilterPluginError.new(
             "The filter plugin 'ansible.builtin.length' failed: #{cause}", cause)

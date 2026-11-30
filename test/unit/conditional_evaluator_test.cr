@@ -2208,6 +2208,33 @@ describe Krikri::ConditionalEvaluator do
         "java_version > 8 and java_subversion | length > 0", v
       ).must_equal(true)
     end
+
+    # Ansible's yaml loader tags every scalar a yaml document carries, so the
+    # number the role read from defaults/main.yml reports its tagged subclass
+    # (live-verified vs 2.21.6; #2093 compared the whole transcript byte for
+    # byte, and the untagged 'float' krikri printed was the only difference).
+    it "names a yaml-sourced float by its tagged subclass" do
+      v = Hash(String, JSON::Any).new
+      v["java_subversion"] = JSON::Any.new(0.1)
+      assert_raises_message(Exception, "object of type '_AnsibleTaggedFloat' has no len()") do
+        Krikri::ConditionalEvaluator.evaluate("java_subversion | length == 0", v)
+      end
+    end
+
+    it "names a yaml-sourced int by its tagged subclass" do
+      v = Hash(String, JSON::Any).new
+      v["java_version"] = JSON::Any.new(13_i64)
+      assert_raises_message(Exception, "object of type '_AnsibleTaggedInt' has no len()") do
+        Krikri::ConditionalEvaluator.evaluate("java_version | length == 0", v)
+      end
+    end
+
+    it "keeps a literal number untagged, as Jinja builds a plain Python int/float" do
+      v = Hash(String, JSON::Any).new
+      assert_raises_message(Exception, "object of type 'float' has no len()") do
+        Krikri::ConditionalEvaluator.evaluate("2.5 | length == 0", v)
+      end
+    end
   end
 
   describe "round 189 regressions" do
