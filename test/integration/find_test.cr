@@ -55,6 +55,21 @@ describe "find plugin" do
     entry.has_key?("device_type").must_equal(false)
   end
 
+  it "never adds lnk_source/lnk_target to a symlink's per-file dict (find's statinfo does not resolve targets, even with follow: true)" do
+    # grzegorznowak.nvm_node (issue #2110) loops over find's files and
+    # prints each dict; real 2.21.6's find output ends at
+    # disk_usage_bytes for a symlink, while krikri added both lnk_
+    # fields (which only the stat module emits).
+    link = with_follow_fixture
+
+    result = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "follow_link", "file_type" => "link", "follow" => "true"})
+
+    entry = result["files"].as_a.first.as_h
+    entry["path"].as_s.must_equal(link)
+    entry.has_key?("lnk_source").must_equal(false)
+    entry.has_key?("lnk_target").must_equal(false)
+  end
+
   it "matches top-level files only, non-recursively, by default" do
     result = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "*.txt"})
 
