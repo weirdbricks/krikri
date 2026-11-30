@@ -158,6 +158,21 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ {'a': 1} | to_yaml }}").must_equal("{a: 1}\n")
   end
 
+  it "passes a non-string from_yaml/from_yaml_all input through, with the deprecation" do
+    # ansible-core 2.21 returns the value untouched for a non-string input
+    # and deprecates the input itself; `None` is the empty document list for
+    # from_yaml_all and returns before any warning. The stderr side is only
+    # observable end-to-end (the warning is a deprecation block, which a
+    # stderr capture holds back for replay), so the message text is pinned
+    # by test/integration/from_yaml_non_string_deprecation_test.cr and only
+    # the returned values are asserted here.
+    list = JSON.parse(%([{"a": 1}]))
+    render("{{ value | from_yaml | tojson }}", {"value" => list}).must_equal(%([{"a": 1}]))
+    render("{{ value | from_yaml_all | tojson }}", {"value" => list}).must_equal(%([{"a": 1}]))
+    render("{{ value | from_yaml }}", {"value" => JSON::Any.new(7_i64)}).must_equal("7")
+    render("{{ value | from_yaml_all | tojson }}", {"value" => JSON::Any.new(nil)}).must_equal("[]")
+  end
+
   it "resolves register-result tests against the host context scope" do
     vars = Hash(String, JSON::Any).new
     vars["copy"] = JSON.parse(%({"failed": true, "changed": false, "msg": "boom"}))

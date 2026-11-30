@@ -2673,6 +2673,179 @@ module Krikri
       @@var_origin_lookups[host_name]?.try(&.call(name, leaf))
     end
 
+    # One value this fiber resolved out of a named variable, kept with that
+    # variable's own raw text so a filter that deprecates its INPUT can
+    # find the tag ansible-core 2.21 would print.
+    record PreparedValue, host_name : String?, name : String, raw : JSON::Any, value : JSON::Any
+
+    # Per-fiber provenance for the templating operation in progress:
+    # ansible-core tags every YAML-sourced value with its defining position
+    # and those tags survive container access and pass-through filters, so
+    # `display.deprecated(..., obj=data)` - the shape from_yaml/
+    # from_yaml_all use - prints the tag of the VALUE the filter received.
+    # krikri's JSON values carry no tags, so the names this operation
+    # resolved stand in for them: a value the filter got is matched back to
+    # the variable (or the nested leaf of one) it came from. One array per
+    # fiber, shared by nested scopes - a template file's whole-scope
+    # preparation resolves names before the engine renders the file, and
+    # both halves are one operation to real - dropped by the outermost
+    # scope so nothing outlives the render it belongs to.
+    @@prepared_values = {} of Fiber => Array(PreparedValue)
+    @@prepared_value_depth = {} of Fiber => Int32
+
+    def self.enter_prepared_value_scope : Nil
+      fiber = Fiber.current
+      depth = @@prepared_value_depth[fiber]? || 0
+      @@prepared_values[fiber] = Array(PreparedValue).new if depth == 0
+      @@prepared_value_depth[fiber] = depth + 1
+    end
+
+    def self.exit_prepared_value_scope : Nil
+      fiber = Fiber.current
+      depth = (@@prepared_value_depth[fiber]? || 1) - 1
+      if depth == 0
+        @@prepared_values.delete(fiber)
+        @@prepared_value_depth.delete(fiber)
+      else
+        @@prepared_value_depth[fiber] = depth
+      end
+    end
+
+    def self.with_prepared_value_scope(& : -> T) : T forall T
+      enter_prepared_value_scope
+      begin
+        yield
+      ensure
+        exit_prepared_value_scope
+      end
+    end
+
+    # Records one resolved variable value for the operation in progress.
+    # Only values a filter can deprecate are kept: a string input is parsed
+    # by from_yaml/from_yaml_all and never warns, so keeping strings would
+    # make every template scope walk thousands of irrelevant entries.
+    def self.note_prepared_value(host_name : String?, name : String, raw : JSON::Any, value : JSON::Any) : Nil
+      return if value.raw.is_a?(String)
+      @@prepared_values[Fiber.current]?.try(&.<<(PreparedValue.new(host_name, name, raw, value)))
+    end
+
+    # The `Origin: ...` block real prints for the VALUE a non-string-input
+    # filter deprecated, or nil when this operation never resolved the
+    # value - the caller then reports `<unknown>` like real does for an
+    # untagged object (a template literal, or a value a filter/operator
+    # derived).
+    #
+    # A direct hit is a value read straight out of a variable that stores
+    # it as real loads it (a container, a number: its own YAML node is the
+    # tag). A template that names the value only transitively - the role
+    # case: `valid: "{{ files['x'] if ... else defaults['x'] }}"` read as
+    # `valid | from_yaml` - still carries the INNER value's tag, which is
+    # the unique nested leaf of another resolved value, so the same
+    # key/index descent the source map already performs locates it. Two
+    # different tags for one value cannot be told apart, so krikri stays
+    # silent rather than pick one.
+    def self.opaque_value_origin(value : JSON::Any) : String?
+      entries = @@prepared_values[Fiber.current]?
+      return nil unless entries
+
+      # A direct hit is the answer real would give: the tag belongs to the
+      # value the variable stores. The nested walk below is the fallback for
+      # a value only a template reached transitively, and it is the
+      # expensive one, so it never runs once a direct hit is found.
+      direct : String? = nil
+      entries.reverse_each do |entry|
+        next unless entry.value == value && !entry.raw.raw.is_a?(String)
+        candidate = published_var_origin(entry.host_name, entry.name) || next
+        return nil if direct && direct != candidate
+        direct = candidate
+      end
+      return direct if direct
+
+      nested : String? = nil
+      entries.reverse_each do |entry|
+        path = unique_nested_value_path(entry.value, value) || next
+        candidate = published_var_origin(entry.host_name, entry.name, path) || next
+        return nil if nested && nested != candidate
+        nested = candidate
+      end
+      nested
+    end
+
+    # The key/index path of the ONE node below *container* whose value is
+    # *target* - the descent real's per-value tags imply. The root itself is
+    # not a candidate (the tag belongs to the node, not to the value again),
+    # and a duplicate makes the answer ambiguous (see #opaque_value_origin).
+    private def self.unique_nested_value_path(container : JSON::Any, target : JSON::Any) : Array(String)?
+      found = [] of Array(String)
+      collect_value_paths(container, target, [] of String, found)
+      found.size == 1 ? found[0] : nil
+    end
+
+    private def self.collect_value_paths(value : JSON::Any, target : JSON::Any, prefix : Array(String), found : Array(Array(String))) : Nil
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        raw.each do |key, item|
+          path = prefix + [key]
+          found << path if item == target
+          return if found.size > 1
+          collect_value_paths(item, target, path, found)
+          return if found.size > 1
+        end
+      when Array(JSON::Any)
+        raw.each_with_index do |item, index|
+          path = prefix + [index.to_s]
+          found << path if item == target
+          return if found.size > 1
+          collect_value_paths(item, target, path, found)
+          return if found.size > 1
+        end
+      end
+    end
+
+    # ansible-core 2.21's from_yaml/from_yaml_all deprecation for a
+    # non-string input ("The from_yaml filter ignored non-string input of
+    # type 'list'. This feature will be removed from ansible-core version
+    # 2.23."): the filter returns the value untouched and warns once per
+    # Origin, the Origin being the value's own tag (see
+    # #opaque_value_origin) or `<unknown>` plus the value's Python repr.
+    # A None input returns before the warning in real, so callers never
+    # reach here for one.
+    def self.emit_non_string_filter_deprecation(filter : String, value : JSON::Any) : Nil
+      text = "The #{filter} filter ignored non-string input of type '#{python_type_name(value)}'. " \
+             "This feature will be removed from ansible-core version 2.23."
+      block = opaque_value_origin(value) || "Origin: <unknown>\n\n#{shortened_python_repr(value)}"
+      Krikri::ResultDisplay.emit_deprecation_with_source_block(text, block)
+    end
+
+    # Python's native_type_name() for the shapes a non-string value can
+    # take, which real's message quotes.
+    private def self.python_type_name(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when Array(JSON::Any)        then "list"
+      when Hash(String, JSON::Any) then "dict"
+      when String                  then Krikri.bigint_digits(raw) ? "int" : "str"
+      else                              "str"
+      end
+    end
+
+    # textwrap.shorten(str(value), width=120): the collapsed single-line
+    # Python repr, with trailing words dropped (and the default ' [...]'
+    # placeholder appended) when it does not fit. Real's `Origin: <unknown>`
+    # block prints exactly this.
+    private def self.shortened_python_repr(value : JSON::Any) : String
+      text = Krikri::ResultDisplay.python_repr(value).gsub(/\s+/, " ")
+      return text if text.size <= 120
+      words = text.split(' ')
+      while !words.empty? && words.join(' ').size > 115
+        words.pop
+      end
+      "#{words.join(' ')} [...]"
+    end
+
     # Per-host resolver answering whether *name* is a spelling real
     # actually injects at the top level for that host, published by
     # TaskExecutor#build_vars_context from the fact store's own keys (see
@@ -4260,12 +4433,17 @@ module Krikri
       # re-entering substitute) share the outer operation's memo instead of
       # starting a new one.
       self.class.enter_span_memo_scope
+      # The operation's own value provenance, for a filter that deprecates
+      # its INPUT (see #emit_non_string_filter_deprecation); nested
+      # substitute calls share the outer operation's entries.
+      self.class.enter_prepared_value_scope
       begin
         TimingProfile.measure("controller.templating", "controller") do
           substitute_measured(text, strict, output, native)
         end
       ensure
         self.class.exit_span_memo_scope
+        self.class.exit_prepared_value_scope
       end
     end
 

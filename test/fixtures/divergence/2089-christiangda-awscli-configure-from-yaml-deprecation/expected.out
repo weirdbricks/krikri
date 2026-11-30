@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Deploy "credentials" file using template] ********************************
+changed: [localhost]
+
+TASK [Deploy "config" file using template] *************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The from_yaml filter ignored non-string input of type 'list'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/vars/main.yml:29:5
+
+27
+28   credentials:
+29     - default:
+       ^ column 5
+
+[DEPRECATION WARNING]: The from_yaml filter ignored non-string input of type 'list'. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/vars/main.yml:25:5
+
+23 awscliconf_default_files:
+24   config:
+25     - default:
+       ^ column 5
+

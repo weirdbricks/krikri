@@ -100,7 +100,9 @@ module Krikri
         # var still scan those.
         Krikri::PythonFilterRunner.scan_for_filter_use(cached_template(text), @vars["playbook_dir"]?.try(&.as_s?))
         rendered = TimingProfile.measure("controller.jinja", "controller.jinja") do
-          render_measured!(text)
+          # The render's own value provenance, for a filter that deprecates
+          # its INPUT (see VarSubstitutor#opaque_value_origin).
+          VarSubstitutor.with_prepared_value_scope { render_measured!(text) }
         end
         # A template file (or a block tag) rendering a container that
         # carries the deprecated `skipped_reason` leaf serializes that
@@ -492,10 +494,14 @@ module Krikri
           # every structured-eval path (whole-span native typing, msg
           # leaves, conditional structured probes) funnels through here.
           Krikri::PythonFilterRunner.scan_for_filter_use(node, @vars["playbook_dir"]?.try(&.as_s?))
-          value = KrikriJinja.default_engine.evaluate_parsed(
-            node, resolver: jinja_resolver,
-            undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
-          )
+          value = VarSubstitutor.with_prepared_value_scope do
+            # The operation's value provenance, for a filter that deprecates
+            # its INPUT (see VarSubstitutor#opaque_value_origin).
+            KrikriJinja.default_engine.evaluate_parsed(
+              node, resolver: jinja_resolver,
+              undefined: KrikriJinja::Undefined.new(nil, chainable: true), host_context: jinja_host_context
+            )
+          end
           return nil if value.raw.is_a?(KrikriJinja::Undefined)
 
           result = JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))

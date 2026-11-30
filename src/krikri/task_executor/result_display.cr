@@ -496,6 +496,24 @@ module Krikri
       end
     end
 
+    # A core deprecation whose Origin real renders as a whole SourceContext
+    # block: the warning line, `Origin: ...`, a blank line, then the
+    # annotated source excerpt (or, for an untagged value, `<unknown>` and
+    # the value's own Python repr) and one closing blank line. Used by the
+    # filters that hand `display.deprecated` the VALUE they ignored
+    # (from_yaml/from_yaml_all's non-string input), where the Origin is the
+    # value's tag rather than a templating site. Deduped on the whole
+    # formatted block, like emit_deprecation_with_origin and real's
+    # Display._deprecations.
+    def self.emit_deprecation_with_source_block(text : String, source_block : String) : Nil
+      lines = ["[DEPRECATION WARNING]: #{text}".colorize(:light_magenta).to_s]
+      source_block.split('\n').each do |line|
+        lines << (line.empty? ? "" : line.colorize(:light_magenta).to_s)
+      end
+      lines << ""
+      emit_or_defer_deprecation(@@deprecation_texts, "#{text}\n#{source_block}", lines)
+    end
+
     # The template lookup's deprecated options, as ansible-core 2.21.6's
     # lookup plugin DOCUMENTATION marks them (convert_data and
     # jinja2_native, both removed in 2.23 and both unused by the plugin
