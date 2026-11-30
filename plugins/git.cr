@@ -352,7 +352,11 @@ module Krikri
           # repo URL directly instead of trying to read a local HEAD.
           head = get_remote_head(nil, @repo, @version)
           msg = check_mode ? "Would clone repository (check mode)" : "Repository information retrieved (clone: no)"
-          return PluginResult.new(changed: true, failed: false, msg: msg, after: head)
+          result = PluginResult.new(changed: true, failed: false, msg: msg, after: head)
+          # A clone reports no `before`, so git.py's get_diff only names the
+          # commit it would check out (issue #2083).
+          result.diff = get_diff(nil, head, nil)
+          return result
         end
         fresh_clone = true
         return missing_param("dest") unless dest
@@ -392,8 +396,10 @@ module Krikri
           remote_url = get_remote_url(d)
           remote_url_changed = remote_url ? !same_repo_location?(remote_url, @repo) : false
           head = get_remote_head(d, @remote, @version)
-          return PluginResult.new(changed: before != head || remote_url_changed, failed: false,
+          result = PluginResult.new(changed: before != head || remote_url_changed, failed: false,
             msg: "Would update repository (check mode)", before: before, after: head)
+          result.diff = get_diff(before, head, d)
+          return result
         end
 
         sur = set_remote_url(d)
@@ -454,6 +460,7 @@ module Krikri
       # skipped. msg is krikri-only and trails the pins.
       result = PluginResult.new(changed: changed, failed: false, msg: msg, before: before, after: after,
         key_order: ["changed", "before", "remote_url_changed", "after"])
+      result.diff = get_diff(before, after, d)
       # The clone path is where a plugin captured warning text must land
       # (the update path never warns); git.py's check-mode/clone:no
       # ls-remote exit short-circuits before its clone(), like ours above.
@@ -668,6 +675,58 @@ module Krikri
         msg: "Failed to download remote objects and refs: #{r[:stdout]} #{r[:stderr]}")
       result.extra["cmd"] = JSON::Any.new(cmd_argv.map { |a| JSON::Any.new(a) })
       result
+    end
+
+    # git.py's get_diff(): the module builds its own diff payload and hands
+    # it back under `prepared`, which Ansible's default callback prints
+    # verbatim - no ---/+++ headers. Live-verified against 2.21.6 for issue
+    # #2083: a --diff check-mode clone prints ">> Newly checked out <sha>"
+    # between the TASK banner and the changed: line, and an update prints the
+    # `git diff` text there. git.py only builds it in --diff mode, and an
+    # unchanged before/after pair yields no diff key at all.
+    private def get_diff(before : String?, after : String?, dest : String?) : JSON::Any?
+      return nil unless @diff_mode
+      return nil unless after
+      return nil if before == after
+
+      text = if before.nil?
+               ">> Newly checked out #{after}"
+             elsif d = dest
+               update_diff(before, after, d)
+             end
+      return nil unless text
+      JSON.parse({"prepared" => text}.to_json)
+    end
+
+    # The before != after half of git.py's get_diff(): the four shapes its
+    # `git diff` result turns into.
+    private def update_diff(before : String, after : String, dest : String) : String
+      fetch_for_diff(dest)
+      r = run_git("diff #{sq(before)} #{sq(after)}", dest)
+      if r[:exit_code] == 0
+        return r[:stdout] unless r[:stdout].empty?
+        return ">> No visual differences between #{before} and #{after}"
+      end
+      return ">> Failed to get proper diff between #{before} and #{after}" if r[:stderr].empty?
+      ">> Failed to get proper diff between #{before} and #{after}:\n>> #{r[:stderr]}"
+    end
+
+    # git.py's get_diff fetches the target commit first ("Ensure we have the
+    # object we are referring to during git diff") - a real fetch even in
+    # check mode, which is how a check-mode update can print a diff of a
+    # commit the destination does not have yet. It passes the target SHA
+    # rather than the play's version:, so neither the depth refspec set nor
+    # the branch/tag probes apply and fetch()'s full-fetch fallback is the
+    # one that always runs (--tags outside a bare repo).
+    private def fetch_for_diff(dest : String) : Nil
+      args = "fetch "
+      args += "--tags " unless @bare
+      args += "--force " if @force
+      args += sq(@remote)
+      if rs = @refspec
+        args += " #{sq(rs)}"
+      end
+      run_git(args, dest)
     end
 
     # Ansible's git_path as it appears in a reported cmd: the

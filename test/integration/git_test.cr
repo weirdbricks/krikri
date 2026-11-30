@@ -145,6 +145,53 @@ describe "git plugin" do
     Dir.exists?(dest).must_equal(false)
   end
 
+  # git.py's get_diff() builds the module's own diff text only in --diff
+  # mode, and a clone's result carries no `before`: the payload names the
+  # commit that would be checked out, which Ansible's callback prints as a
+  # bare line between the TASK banner and changed: (issue #2083).
+  it "reports the clone's commit as diff.prepared in check mode with --diff" do
+    repo = tmp_path("git-fixture-clone-diff")
+    shas = build_fixture_repo(repo)
+    dest = tmp_path("git-clone-diff-dest")
+    `rm -rf #{dest}`
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest,
+                                          "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
+
+    result["diff"]["prepared"].as_s.must_equal(">> Newly checked out #{shas["second_sha"]}")
+    Dir.exists?(dest).must_equal(false)
+  end
+
+  it "reports no diff for a check-mode clone without --diff" do
+    repo = tmp_path("git-fixture-clone-nodiff")
+    build_fixture_repo(repo)
+    dest = tmp_path("git-clone-nodiff-dest")
+    `rm -rf #{dest}`
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "_ansible_check_mode" => "true"})
+
+    result["diff"]?.must_be_nil
+  end
+
+  # The update path's payload is git's own diff text: git.py fetches the
+  # target commit first (in check mode too), then diffs before..after.
+  it "reports the commit diff as diff.prepared for a check-mode update with --diff" do
+    repo = tmp_path("git-fixture-update-diff")
+    build_fixture_repo(repo)
+    dest = tmp_path("git-update-diff-dest")
+    `rm -rf #{dest}`
+    PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "v1"})
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest, "version" => "main",
+                                          "_ansible_check_mode" => "true", "_ansible_diff" => "true"})
+
+    prepared = result["diff"]["prepared"].as_s
+    prepared.must_include("diff --git a/file.txt b/file.txt")
+    prepared.must_include("-one")
+    prepared.must_include("+two")
+    File.read(File.join(dest, "file.txt")).strip.must_equal("one")
+  end
+
   # git.py runs every get_remote_head ls-remote with check_rc=True, so an
   # unreachable remote fails with git's own stderr as msg plus
   # cmd/rc/stdout/stderr - never krikri's own "Could not determine remote
