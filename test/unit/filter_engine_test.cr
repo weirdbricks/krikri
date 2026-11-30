@@ -174,6 +174,24 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     result.as_s.must_equal("helloworld")
   end
 
+  it "regex_replace stringifies a list input with Python's str(), not JSON" do
+    # caddy_ansible's own `json_query('[].ref') | regex_replace('refs/tags/',
+    # '')` hands the whole list to the filter, and its next task debug-prints
+    # the result - Ansible's to_text(..., nonstring='simplerepr') makes that
+    # the repr's single quotes and ", " separators (issue #2088).
+    engine.apply(JSON.parse(%(["v0.10.0", "v1.0.0"])), %(regex_replace('refs/tags/', '')))
+      .as_s.must_equal("['v0.10.0', 'v1.0.0']")
+  end
+
+  it "regex_replace stringifies a dict input as Python's repr and null as None" do
+    engine.apply(JSON.parse(%({"a": 1})), %(regex_replace('1', 'X'))).as_s.must_equal("{'a': X}")
+    engine.apply(JSON::Any.new(nil), %(regex_replace('o', '0'))).as_s.must_equal("N0ne")
+  end
+
+  it "regex_escape escapes Python's repr of a list input" do
+    engine.apply(JSON.parse(%(["a.b", "c"])), "regex_escape").as_s.must_equal("\\['a\\.b',\\ 'c'\\]")
+  end
+
   it "hashes with the default sha1 algorithm when no argument is given" do
     # Real bug found benchmarking geerlingguy.supervisor's own
     # supervisord.conf.j2: `{SHA}{{ supervisor_password|hash('sha1') }}`
