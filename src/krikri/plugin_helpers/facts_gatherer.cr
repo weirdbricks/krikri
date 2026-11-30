@@ -1485,6 +1485,20 @@ module Krikri
       nil
     end
 
+    # The interface NAMES Ansible's LinuxNetwork collector reports, in the
+    # order it reports them: network/linux.py builds `interfaces` by
+    # iterating `glob.glob('/sys/class/net/*')`, and Python's glob keeps the
+    # directory's raw readdir order instead of sorting. A role's loop over
+    # `ansible_interfaces` prints its items in exactly that order (issue
+    # #2097: the round's ansible ran wlo1 before lo, its host's own readdir
+    # order, while a sorted krikri ran lo first). Kept as its own method so
+    # a spec can pin the no-sort contract against a directory whose readdir
+    # order is not alphabetical, which /sys/class/net happens not to be on
+    # every host.
+    def list_network_interfaces(dir : String) : Array(String)
+      Dir.children(dir)
+    end
+
     # Section-annotation wrapper: a crash inside one gatherer's parsing
     # (e.g. the round-5210000 ktechmidas.openvpn warm run's bare
     # "Index out of bounds" from somewhere in the network section after
@@ -1670,9 +1684,10 @@ module Krikri
       # evaluating conditional: 'ansible_interfaces' is undefined" and
       # crashed the whole run outright instead of just evaluating the
       # membership test. `/sys/class/net` lists exactly the interface
-      # names Ansible's own netifaces-based collection reports.
+      # names Ansible's own collector reports, in the order it reports
+      # them (see list_network_interfaces).
       if Dir.exists?("/sys/class/net")
-        interfaces = Dir.children("/sys/class/net").sort
+        interfaces = list_network_interfaces("/sys/class/net")
         facts["ansible_interfaces"] = interfaces
 
         # Per-interface facts - Ansible's own LinuxNetwork collector

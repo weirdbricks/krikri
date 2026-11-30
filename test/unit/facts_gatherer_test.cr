@@ -632,6 +632,36 @@ describe Krikri::FactsGatherer do
     end
   end
 
+  # Issue #2097 - openmicroscopy.network-cloud-interfaces' "add nics"
+  # task loops over `network_cloud_interfaces | default(ansible_interfaces)`,
+  # so the order the fact lists its names in is the order the run prints
+  # its (item=...) lines in. Ansible's LinuxNetwork builds `interfaces`
+  # by iterating glob.glob('/sys/class/net/*') - raw readdir order,
+  # which is not alphabetical (the round's host listed wlo1 before lo).
+  # Readdir order is filesystem-dependent, so the expectation is derived
+  # from the same listing rather than hardcoded.
+  describe "ansible_interfaces order (issue #2097)" do
+    it "keeps /sys/class/net readdir order instead of sorting the names" do
+      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+
+      facts["ansible_interfaces"].as_a.map(&.as_s).must_equal(Dir.children("/sys/class/net"))
+    end
+
+    # /sys/class/net's readdir order is alphabetical on some hosts (this
+    # box lists lo before wlo1), which would make the assertion above pass
+    # even if the names were sorted. These names are created in a
+    # non-alphabetical order, so on a directory whose readdir order is not
+    # itself alphabetical, re-adding a sort to the listing fails here.
+    it "lists a directory's entries in readdir order, never sorted" do
+      dir = PluginSpecHelper.tmp_path("interfaces-#{Random::Secure.hex(4)}")
+      Dir.mkdir_p(dir)
+      names = %w[wlo1 eth0 lo ens3 ens4 docker0 veth7f enp0s3 tun0 tunsrc]
+      names.each { |name| File.write(File.join(dir, name), "") }
+
+      Krikri::FactsGatherer.list_network_interfaces(dir).must_equal(Dir.children(dir))
+    end
+  end
+
   # Real ansible's EnvFactCollector copies the module process's whole
   # os.environ, and juju4.lxdconfigure's `debug: var=ansible_facts['env']`
   # spreads that dict straight into the play output - so a shortlist shows

@@ -1,0 +1,25 @@
+---
+# openmicroscopy.network-cloud-interfaces' four tasks from the round, run
+# against localhost in check mode (see flags.txt). Localhost adaptations
+# only: the `find` path and the template/copy destinations point into the
+# case's own absent `absent/` directory so the case never touches
+# /etc/sysconfig or /etc/dhcp, and `become: yes` is dropped for the same
+# reason.
+#
+# The role loops over `network_cloud_interfaces | default(ansible_interfaces)`.
+# `network_cloud_interfaces` is pinned, in the order the round's ansible ran
+# them, because the real source (`ansible_interfaces`) is the target's own
+# /sys/class/net listing - an interface set and readdir order that differ per
+# host and could never be pinned in a fixed recording. The pin does not hide
+# what the round caught: the expression still renders `ansible_interfaces`
+# while `default()`'s argument evaluates, so the INJECT_FACTS_AS_VARS
+# deprecation still fires, and both engines print the task's per-item lines in
+# the loop's own order.
+- hosts: localhost
+  gather_facts: true
+  vars:
+    network_cloud_interfaces:
+      - wlo1
+      - lo
+  roles:
+    - openmicroscopy.network-cloud-interfaces
