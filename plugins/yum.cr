@@ -173,6 +173,12 @@ module Krikri
         return failure
       end
 
+      # A `yum:` task is a redirect to the dnf action plugin (ansible-core
+      # 2.17 dropped the yum module; 2.21 ships no yum.py at all), so the
+      # dnf4 module's python-dnf interpreter probe runs for it too - see
+      # probe_python_dnf_bindings.
+      probe_python_dnf_bindings
+
       if list_result = list_query_result
         return list_result
       end

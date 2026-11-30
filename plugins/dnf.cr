@@ -328,6 +328,12 @@ module Krikri
         return rejection
       end
 
+      # DnfModule.__init__ probes for python-dnf right after yumdnf's own init
+      # check and before run() reaches list: or a transaction - see the
+      # helper's comment for why the probe exists here at all. The dnf5
+      # backend is dnf5.py, whose bootstrap is a different ladder entirely.
+      probe_python_dnf_bindings unless @dnf5_backend
+
       if list_result = list_query_result
         return list_result
       end

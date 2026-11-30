@@ -332,12 +332,27 @@ if ARGV[0]? == "__async_run"
     end
   end
 
-  result = Krikri::PluginManager.execute_plugin(module_name, config_json, child_host, child_vars)
+  # async_wrapper gives the module a pipe for its stderr and folds whatever
+  # lands there into the job file before ansible_job_id is appended
+  # (`if stderr: result['stderr'] = stderr`, its own except branches carry it
+  # too). That is the channel real's dnf module leaks its python-dnf
+  # interpreter-probe tracebacks through (issue #2122, pacifica.
+  # ansible_pacifica), so the job file - written here, the only place holding
+  # both the module result and the process's stderr - is where it has to be
+  # merged. async_status's own stderr/stderr_lines base keys are overlaid by
+  # the wrapped result on the controller side.
+  module_stderr = IO::Memory.new
+  result = Krikri::PluginManager.execute_plugin(module_name, config_json, child_host, child_vars,
+    stderr_capture: module_stderr)
 
-  # as_h.dup, not JSON.parse(result.to_json).as_h: only a top-level key is
+  # as_h.dup, not JSON.parse(result.to_json).as_h: only top-level keys are
   # added below, so a shallow copy is equivalent to the round trip, and
   # the round trip's cost scales with the module's whole output.
   result_hash = result.as_h.dup
+  unless (captured_stderr = module_stderr.to_s).empty?
+    result_hash["stderr"] = JSON::Any.new(captured_stderr)
+    result_hash["stderr_lines"] = JSON.parse(Krikri::PluginHelpers::AnsibleSplitlines.split(captured_stderr).to_json)
+  end
   # ansible-core 2.19.11's finished poll read renders as the JSON
   # boolean true, not the integer 1 (live-verified).
   #

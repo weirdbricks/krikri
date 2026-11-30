@@ -1099,7 +1099,14 @@ module Krikri
     # duplicate keys keep their base position with the file's value, the
     # module's own keys append in file order (for a command job: changed,
     # rc, cmd, start, end, delta, msg, failed).
-    private def async_status_wrapped_result(jid : String, status : JSON::Any, results_file : String? = nil) : JSON::Any
+    #
+    # *module_stderr* is the module process's own stderr where the job file
+    # cannot carry it: the remote worker keeps it in a sidecar file (a shell
+    # script cannot edit the job's JSON), and async_wrapper's own rule is
+    # the one applied here - only a non-empty stream becomes the result's
+    # `stderr`/`stderr_lines`, an empty one leaves the wrapper's "" and []
+    # in place (issue #2122).
+    private def async_status_wrapped_result(jid : String, status : JSON::Any, results_file : String? = nil, module_stderr : String? = nil) : JSON::Any
       merged = JSON.parse({
         "started"        => true,
         "finished"       => true,
@@ -1112,6 +1119,10 @@ module Krikri
       }.to_json).as_h
       status.as_h.each do |key, value|
         merged[key] = value
+      end
+      if (captured = module_stderr) && !captured.empty?
+        merged["stderr"] = JSON::Any.new(captured)
+        merged["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(captured).to_json)
       end
       JSON::Any.new(merged)
     end
@@ -1240,12 +1251,20 @@ module Krikri
       limit = task.async_seconds || raise "BUG: async_seconds missing"
       module_command = "#{target} < #{dir}/#{jid}.config.json"
       module_encoded = Base64.strict_encode(module_command)
+      # The module's stderr goes to its OWN file, the way async_wrapper
+      # gives the module a separate stderr pipe: a module that writes there
+      # (the dnf module's interpreter-probe tracebacks, issue #2122) would
+      # otherwise land its text in the result stream and make the whole job
+      # file unparsable. async_wrapper keeps that stream aside and folds it
+      # into the job file only when non-empty; here the controller does that
+      # fold on the finished read below, since a shell worker cannot edit
+      # the JSON it produces.
       worker = <<-WORKER
         ( umask 077; echo '#{module_encoded}' | base64 -d > #{dir}/#{jid}.mod )
         if command -v timeout >/dev/null 2>&1; then
-          timeout -s KILL #{limit} sh #{dir}/#{jid}.mod > #{dir}/#{jid}.tmp 2>&1 &
+          timeout -s KILL #{limit} sh #{dir}/#{jid}.mod > #{dir}/#{jid}.tmp 2> #{dir}/#{jid}.err &
         else
-          sh #{dir}/#{jid}.mod > #{dir}/#{jid}.tmp 2>&1 &
+          sh #{dir}/#{jid}.mod > #{dir}/#{jid}.tmp 2> #{dir}/#{jid}.err &
         fi
         mod=$!
         wait $mod
@@ -1253,10 +1272,11 @@ module Krikri
         if [ "$st" -eq 124 ] || [ "$st" -eq 137 ]; then
           printf '{"msg": "Timeout exceeded", "failed": true, "child_pid": %s}' "$mod" > #{dir}/#{jid}.timeout.tmp
           mv #{dir}/#{jid}.timeout.tmp #{dir}/#{jid}
-          rm -f #{dir}/#{jid}.tmp #{dir}/#{jid}.mod
+          rm -f #{dir}/#{jid}.tmp #{dir}/#{jid}.err #{dir}/#{jid}.mod
           exit 0
         fi
         mv #{dir}/#{jid}.tmp #{dir}/#{jid}
+        [ -s #{dir}/#{jid}.err ] || rm -f #{dir}/#{jid}.err
         rm -f #{dir}/#{jid}.mod
       WORKER
       worker_encoded = Base64.strict_encode(worker)
@@ -1333,7 +1353,19 @@ module Krikri
               # async_status ACTION plugin wraps it in its base dict, which
               # is what a registered poll>0 result (and the fatal: dump of a
               # failed one) carries on real ansible.
-              return async_status_wrapped_result(jid, status, results_file)
+              #
+              # The module's stderr sidecar (see the worker's own comment) is
+              # folded in here, once, exactly where async_wrapper folds the
+              # stderr it captured around the module run. It travels base64'd
+              # rather than straight out of the ssh command so its bytes
+              # arrive verbatim: a traceback's newlines and quoting must not
+              # go through the shell's own output handling.
+              raw = SSHManager.exec_script(connection_host, user,
+                "base64 #{dir}/#{jid}.err 2>/dev/null | tr -d '\\n'",
+                conn.port, identity_file: identity_file, extra_args: extra_args,
+                ssh_executable: conn.ssh_executable, connection: conn)[:stdout].strip
+              captured = (Base64.decode_string(raw) rescue "")
+              return async_status_wrapped_result(jid, status, results_file, module_stderr: captured)
             end
           end
         end

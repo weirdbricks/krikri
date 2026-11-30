@@ -7,6 +7,7 @@ require "../src/krikri/plugin_helpers/apt_deb_install"
 require "../src/krikri/plugin_helpers/apt_locale"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
+require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/rpm_spec_probe"
 
 module Krikri
@@ -84,6 +85,7 @@ module Krikri
     # plugins use - one source of truth for a live-verified shape.
     include PluginHelpers::DnfInstallFailures
     include PluginHelpers::DnfTransactionProbe
+    include PluginHelpers::PythonDnfProbe
     include PluginHelpers::RpmSpecProbe
     property? check_mode : Bool
     # Resolved remote path of apt-get (see #apt_get_bin), nil until first
@@ -148,6 +150,18 @@ module Krikri
 
       # Backend-argspec bool validation (see the bool_params comment above).
       validate_bool_params!
+
+      # A `package:` task dispatches to the dnf (or yum, which redirects to
+      # dnf) MODULE on an RPM host, and that module's constructor probes for
+      # python-dnf before its body runs - see probe_python_dnf_bindings. The
+      # apt backend has no such probe, and a dnf5 host dispatches to dnf5.py,
+      # whose bootstrap is a different ladder. Real's module raises its own
+      # argument-spec errors ahead of the constructor, while this engine's
+      # null-name and deb-on-a-non-apt-backend gates sit below: those two
+      # requests would carry a probe traceback in an async result where real's
+      # argspec failure has none.
+      package_backend = requested_package_manager || detect_package_manager()
+      probe_python_dnf_bindings if package_backend.in?("dnf", "yum")
 
       # Validate required parameters. `name:` isn't required when
       # update_cache: true is given with nothing else - Ansible's
@@ -799,13 +813,18 @@ module Krikri
       use || @vars["ansible_package_use"]?.try(&.as_s?)
     end
 
+    # One detection per plugin process: a single task asks several times (an
+    # explicit `use:` short-circuits every one of them), and each miss is a
+    # target round trip for the same answer.
+    @detected_package_manager : String? = nil
+    @package_manager_detected = false
+
     private def detect_package_manager : String?
+      return @detected_package_manager if @package_manager_detected
+      @package_manager_detected = true
       probe = PKG_MGR_PATHS.keys.map { |path| "[ -x #{path} ] && echo #{path}" }.join("; ")
       found = remote_exec(probe)[:stdout].to_s.lines.map(&.strip).reject(&.empty?)
-      PKG_MGR_PATHS.each do |path, name|
-        return name if found.includes?(path)
-      end
-      nil
+      @detected_package_manager = PKG_MGR_PATHS.find { |path, _name| found.includes?(path) }.try(&.[1])
     end
 
     # Ansible's dnf module builds its dnf Base and fill_sack()s EVERY

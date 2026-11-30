@@ -190,6 +190,20 @@ module Krikri
         result.extra[key] = value
       end
 
+      # A REMOTE job's module stderr lives in a sidecar file, not in the job
+      # JSON (issue #2122): its worker is a shell script, which cannot fold a
+      # captured stream into the result the way async_wrapper does, so the
+      # read folds it in here. Two of async_wrapper's own rules decide it - a
+      # job file that already carries stderr keeps it (the local path merges
+      # there), and an empty stream adds nothing (the base dict's "" and []
+      # stay).
+      if finished && !status.as_h.has_key?("stderr")
+        if (captured = AsyncJobs.read_module_stderr(jid)) && !captured.empty?
+          result.extra["stderr"] = JSON::Any.new(captured)
+          result.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(captured).to_json)
+        end
+      end
+
       order = ["started", "finished", "stdout", "stderr", "stdout_lines",
                "stderr_lines", "ansible_job_id", "results_file"]
       status.as_h.each_key do |key|
