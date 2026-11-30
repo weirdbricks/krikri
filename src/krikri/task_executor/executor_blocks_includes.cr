@@ -1086,6 +1086,14 @@ module Krikri
         if loop_items.empty?
           puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
           @results[host.name]["skipped"] += 1
+          # An empty loop still registers - real's strategy records the same
+          # "No items in the list" aggregate for ANY zero-item loop. Without
+          # it pacifica.ansible_pacifica's own `register: vars_result` (a
+          # loop over the empty `pacifica_enabled_services`) left
+          # vars_result entirely unset, so the next `set_fact` reading
+          # `vars_result.results` failed as undefined where real succeeds
+          # (issue #2115).
+          register_include_vars_empty_loop(task, host)
           return
         end
 
@@ -1876,6 +1884,29 @@ module Krikri
       name = task.include_vars_name
       return nil if name.nil? || name.empty? || !Krikri.non_string_scalar(name).nil?
       name
+    end
+
+    # The register a zero-item include_vars: loop leaves behind: real's
+    # TaskExecutor._run_loop returns this exact aggregate for an empty loop
+    # (live-verified vs 2.21.6 - an empty include_vars:, include_tasks: and
+    # debug: loop all register it), both reason keys included, with
+    # `failed: false` and an empty `results` list so the common
+    # `result.results | items2dict(...)` idiom yields an empty dict.
+    private def register_include_vars_empty_loop(task : Task, host : Host) : Nil
+      register_name = task.register
+      return if register_name.nil? || register_name.empty?
+
+      # Real tags this value with deprecate_value, so a later read of the
+      # whole aggregate warns - see ResultDisplay.emit_skipped_reason_deprecation.
+      Krikri::ResultDisplay.mark_deprecated_skipped_reason("No items in the list")
+      register_result(host, register_name, JSON::Any.new({
+        "changed"        => JSON::Any.new(false),
+        "failed"         => JSON::Any.new(false),
+        "skipped"        => JSON::Any.new(true),
+        "skip_reason"    => JSON::Any.new("No items in the list"),
+        "skipped_reason" => JSON::Any.new("No items in the list"),
+        "results"        => JSON::Any.new([] of JSON::Any),
+      } of String => JSON::Any))
     end
 
     private def finish_include_vars_failure(task : Task, host : Host, message : String) : Nil
