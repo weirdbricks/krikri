@@ -166,23 +166,29 @@ module Krikri
   # the module carries on, exactly as Ansible's does. Otherwise Ansible's
   # exact failure text.
   #
+  # `interpreter` is the Python the module ITSELF runs under when a task
+  # pins one (ansible_python_interpreter / the recorded discovery), so a
+  # caller that has the task's vars passes it; nil falls back to discovery.
+  #
   # `detail` is the ImportError's own text for the modules that pass
   # their caught exception along (`module.fail_json(msg=
   # missing_required_lib("pexpect"), exception=PEXPECT_IMP_ERR)`), which
   # real shows in the [ERROR] block only - never in the result's msg -
   # so it is returned SEPARATELY, for the caller to pass as the
   # [ERROR]-only detail rather than appended to the message.
-  def self.missing_python_library(library : String, import_stmt : String) : {msg: String, detail: String}?
-    return nil unless python = discovered_target_python
+  def self.missing_python_library(library : String, import_stmt : String,
+                                  interpreter : String? = nil) : {msg: String, detail: String}?
+    python = interpreter || discovered_target_python
+    return nil unless python
 
     err = IO::Memory.new
     status = Process.run(python, {"-c", "import #{import_stmt}"}, error: err, output: Process::Redirect::Close)
     return nil if status.success?
 
     # The interpreter just proved it runs, so asking it for its own
-    # sys.executable cannot come back empty; fall back to the discovered
+    # sys.executable cannot come back empty; fall back to the probed
     # path rather than reaching for not_nil! on a re-probe.
-    reported = target_python_executable || python
+    reported = python_executable(python)
     msg = missing_required_lib_message(library, reported)
     # Python's own ImportError tail ("No module named 'pexpect'"), which
     # is what real hands fail_json as `exception` - the traceback's last
