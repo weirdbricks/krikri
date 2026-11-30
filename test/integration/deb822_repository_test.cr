@@ -199,6 +199,30 @@ describe "deb822_repository plugin" do
       "python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it.")
   end
 
+  it "refuses a check-mode run under the DEFAULT options with the check-mode arm, not install_python_debian's (the shape geerlingguy.rabbitmq's task hits)" do
+    # Real's check-mode fail_json carries no exception, so the task's [ERROR]
+    # line names only that message; the missing_required_lib arm, which does
+    # carry the ImportError as detail, is never reached under --check.
+    skip "no python3/python on this host (the gate needs an interpreter to fail)" unless Process.find_executable("python3") || Process.find_executable("python")
+
+    stub_root = PluginSpecHelper.tmp_path("python-debian-stub-check-defaults")
+    FileUtils.mkdir_p(File.join(stub_root, "debian"))
+    File.write(File.join(stub_root, "debian", "__init__.py"),
+      "raise ImportError(\"deb822 gate spec stub: python3-debian forced absent\")\n")
+
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                => "testrepo-debian-gate-check-defaults",
+      "uris"                => "https://example.com/repo",
+      "_ansible_check_mode" => "true",
+    }, env: {"PYTHONPATH" => stub_root})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it.")
+    result["_ansible_error_detail"]?.must_be_nil
+  end
+
   it "succeeds on hosts that actually have python3-debian (skipped elsewhere; the PYTHONPATH-stub spec covers the failure branch)" do
     # Companion to the deterministic gate spec above: on a host WITH
     # python3-debian (and no PYTHONPATH override) the gate probe finds
