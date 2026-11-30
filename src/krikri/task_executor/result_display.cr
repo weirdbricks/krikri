@@ -2756,13 +2756,25 @@ module Krikri
       key_line = lines[idx]
       needle = "#{key}:"
       rest = key_line[(key_line.index!(needle) + needle.size)..]
+      key_indent = key_line.size - key_line.lstrip.size
       # A loop source written on the key line itself (`loop: "{{ x }}"`,
       # `with_items: [a, b]`) keeps the plain param-VALUE position.
       unless rest.strip.empty?
+        # A block scalar loop source (`with_items: >`) writes its template
+        # on the indented lines BELOW the key, but real tags that whole
+        # scalar at its START - the indicator itself - and renders it as
+        # one templating operation, so a fact read anywhere inside reports
+        # the indicator's column (issue #2091,
+        # openmicroscopy.network-cloud-interfaces; live-verified against
+        # 2.21.6).
+        if block_scalar_indicator?(rest.strip)
+          return param_value_origin(path, source_line, key) unless name
+          return nil unless loop_item_continuation_names?(lines, idx, key_indent, name)
+          return param_value_origin(path, source_line, key)
+        end
         return nil if name && !key_line.includes?(name)
         return param_value_origin(path, source_line, key)
       end
-      key_indent = key_line.size - key_line.lstrip.size
       ((idx + 1)...lines.size).each do |val_idx|
         val_line = lines[val_idx]
         val_stripped = val_line.strip
@@ -2793,6 +2805,13 @@ module Krikri
     # value.
     private def self.block_scalar_item?(item_text : String) : Bool
       item_text.matches?(/\A-\s+[>|][0-9+-]*\z/)
+    end
+
+    # `>`, `|`, `>-`, `|+2` - a block scalar indicator as a mapping key's
+    # whole value (`with_items: >`), whose text sits on the indented lines
+    # below it.
+    private def self.block_scalar_indicator?(rest : String) : Bool
+      rest.matches?(/\A[>|][0-9+-]*\z/)
     end
 
     # Whether a block scalar item's indented continuation lines name

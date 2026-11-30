@@ -1,0 +1,36 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | get existing config] ***
+ok: [localhost]
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | add nics] ******
+[ERROR]: Task failed: Module failed: Destination directory <WORK>/absent does not exist
+Origin: <WORK>/roles/openmicroscopy.network-cloud-interfaces/tasks/main.yml:18:3
+
+16   register: network_cloud_existing
+17
+18 - name: network cloud | add nics
+     ^ column 3
+
+failed: [localhost] (item=wlo1) => {"ansible_loop_var": "item", "changed": false, "checksum": "6b1460438dbac3a7e652a96609561a83e75a896f", "item": "wlo1", "msg": "Destination directory <WORK>/absent does not exist"}
+failed: [localhost] (item=lo) => {"ansible_loop_var": "item", "changed": false, "checksum": "b0ec1b7f9f184a3bda0e9418e6d4fb07fb0dd3e0", "item": "lo", "msg": "Destination directory <WORK>/absent does not exist"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Skipped '<WORK>/absent' path due to this access issue: '<WORK>/absent' is not a directory
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/openmicroscopy.network-cloud-interfaces/tasks/main.yml:26:15
+
+24        "/etc/sysconfig/network-scripts/ifcfg-" + item)
+25        | list | length) == 0
+26   with_items: >
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

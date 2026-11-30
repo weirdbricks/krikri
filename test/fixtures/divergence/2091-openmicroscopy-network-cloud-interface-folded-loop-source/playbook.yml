@@ -1,0 +1,15 @@
+---
+# The role's `network cloud | add nics` loop over a folded block scalar
+# source. `network_cloud_interfaces` is pinned because the fallback
+# (`ansible_interfaces`) is a fact list ansible itself emits in a random
+# order, which would make the recorded transcript differ between runs; the
+# expression still reads `ansible_interfaces` while its `default()` argument
+# renders, which is what trips the deprecation.
+- hosts: local
+  gather_facts: true
+  vars:
+    network_cloud_interfaces:
+      - wlo1
+      - lo
+  roles:
+    - openmicroscopy.network-cloud-interfaces
