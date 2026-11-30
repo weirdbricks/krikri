@@ -246,6 +246,33 @@ describe Krikri::FactsGatherer do
     end
   end
 
+  describe "#darwin_distribution_facts" do
+    # Issue #2105: macOS has no /etc/os-release, so the Linux distribution
+    # walk produced no os_family/distribution at all. Ansible's Darwin
+    # collector renames platform.system() to MacOSX and takes the version
+    # from `sw_vers -productVersion`; the baseline distribution_release
+    # (platform.release(), the Darwin kernel) is left untouched.
+    it "reports MacOSX / Darwin with the sw_vers product version" do
+      facts = Krikri::FactsGatherer.darwin_distribution_facts("26.7", "25.6.0")
+
+      facts["ansible_distribution"].must_equal("MacOSX")
+      facts["ansible_os_family"].must_equal("Darwin")
+      facts["ansible_distribution_version"].must_equal("26.7")
+      facts["ansible_distribution_major_version"].must_equal("26")
+      facts["ansible_distribution_release"].must_equal("25.6.0")
+    end
+
+    it "keeps the kernel release when sw_vers is unavailable" do
+      facts = Krikri::FactsGatherer.darwin_distribution_facts("", "25.6.0")
+
+      facts["ansible_distribution"].must_equal("MacOSX")
+      facts["ansible_os_family"].must_equal("Darwin")
+      facts["ansible_distribution_release"].must_equal("25.6.0")
+      facts.has_key?("ansible_distribution_version").must_equal(false)
+      facts.has_key?("ansible_distribution_major_version").must_equal(false)
+    end
+  end
+
   describe "#detect_virtualization" do
     it "returns a non-empty string on this real host, matching Ansible's always-populated virtualization_type" do
       # Live-environment smoke test, not a controlled-input unit test -

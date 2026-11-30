@@ -18,15 +18,22 @@ require "c/pwd"
 # uname(2) and getgid(2) aren't bound by Crystal's stdlib (only getuid is),
 # so they're declared here directly to avoid forking `uname`/`id -g`.
 lib LibC
-  UTSNAME_LENGTH = 65
+  # Darwin's struct utsname has 256-byte fields (_SYS_NAMELEN) while glibc
+  # uses 65. uname(2) copies out the kernel's own struct size, so a
+  # glibc-shaped buffer on Darwin is overrun by that call.
+  {% if flag?(:darwin) %}
+    UTSNAME_LENGTH = 256
+  {% else %}
+    UTSNAME_LENGTH = 65
+  {% end %}
 
   struct Utsname
-    sysname : StaticArray(UInt8, 65)
-    nodename : StaticArray(UInt8, 65)
-    release : StaticArray(UInt8, 65)
-    version : StaticArray(UInt8, 65)
-    machine : StaticArray(UInt8, 65)
-    domainname : StaticArray(UInt8, 65)
+    sysname : StaticArray(UInt8, UTSNAME_LENGTH)
+    nodename : StaticArray(UInt8, UTSNAME_LENGTH)
+    release : StaticArray(UInt8, UTSNAME_LENGTH)
+    version : StaticArray(UInt8, UTSNAME_LENGTH)
+    machine : StaticArray(UInt8, UTSNAME_LENGTH)
+    domainname : StaticArray(UInt8, UTSNAME_LENGTH)
   end
 
   fun uname(buf : Utsname*) : Int32
@@ -877,9 +884,54 @@ module Krikri
       lsb_facts
     end
 
+    # The system name Ansible's PlatformFactCollector reports as
+    # `ansible_system`. The release pipeline builds the plugins natively on
+    # each target, so the compile-time target is the running system.
+    PLATFORM_SYSTEM = {% if flag?(:darwin) %} "Darwin" {% else %} "Linux" {% end %}
+
+    # Ansible's DistributionFactCollector starts from platform.system() and
+    # hands off to the matching per-platform collector. Darwin's renames the
+    # distribution to MacOSX and reads `sw_vers -productVersion` for its
+    # version; it does NOT override the baseline distribution_release, which
+    # stays platform.release() (the Darwin kernel release).
+    def darwin_distribution_facts(product_version : String, kernel_release : String) : Hash(String, String)
+      darwin_facts = {
+        "ansible_distribution"         => "MacOSX",
+        "ansible_os_family"            => "Darwin",
+        "ansible_distribution_release" => kernel_release,
+      }
+      version = product_version.strip
+      unless version.empty?
+        darwin_facts["ansible_distribution_version"] = version
+        darwin_facts["ansible_distribution_major_version"] = version.split('.').first
+      end
+      darwin_facts
+    end
+
+    private def uname_values : {String, String, String}
+      utsname = uninitialized LibC::Utsname
+      return {"", "", ""} unless LibC.uname(pointerof(utsname)) == 0
+      {
+        String.new(utsname.sysname.to_unsafe).strip,
+        String.new(utsname.release.to_unsafe).strip,
+        String.new(utsname.machine.to_unsafe).strip,
+      }
+    end
+
     # Gather OS facts
     def gather_os_facts(facts)
-      os_info = parse_os_release
+      _, kernel_release, machine = uname_values
+
+      if PLATFORM_SYSTEM == "Darwin"
+        darwin_distribution_facts(capture("/usr/bin/sw_vers", ["-productVersion"]), kernel_release).each do |key, value|
+          facts[key] = value
+        end
+      end
+
+      # Ansible never runs its Linux distribution-file walk on Darwin, even
+      # when a stray /etc/os-release exists (Homebrew Linux containers and
+      # chroots can carry one): the platform's own collector wins.
+      os_info = PLATFORM_SYSTEM == "Darwin" ? nil : parse_os_release
 
       if os_info
         if id = os_info["ID"]?
@@ -1033,7 +1085,7 @@ module Krikri
 
       facts["ansible_pkg_mgr"] = detect_pkg_mgr
 
-      facts["ansible_system"] = "Linux"
+      facts["ansible_system"] = PLATFORM_SYSTEM
 
       # ansible_machine_id - Ansible reads /etc/machine-id (falling back to
       # /var/lib/dbus/machine-id) and strips the trailing newline. Roles gate
@@ -1065,12 +1117,20 @@ module Krikri
       # diverging from Ansible in exactly the environments where
       # roles gate systemd-only tasks on the fact. Found via an ad-hoc
       # CLI comparison sweep against Ansible, 2026-09-13.
-      proc_1 = begin
-        File.read("/proc/1/comm").strip
-      rescue
-        ""
+      #
+      # Ansible's collector checks the distribution BEFORE any init probe,
+      # and every macOS release since 10.4 reports launchd. Without this,
+      # Darwin (no /proc, no systemctl, no /etc/init.d) fell through to the
+      # generic "service" answer.
+      service_mgr = PLATFORM_SYSTEM == "Darwin" ? "launchd" : ""
+      if service_mgr.empty?
+        proc_1 = begin
+          File.read("/proc/1/comm").strip
+        rescue
+          ""
+        end
+        service_mgr = PluginHelpers::ServiceMgrFact.from_proc1(proc_1) || ""
       end
-      service_mgr = PluginHelpers::ServiceMgrFact.from_proc1(proc_1) || ""
       if service_mgr.empty?
         systemctl = find_fact_binary("systemctl")
         if systemctl
@@ -1202,14 +1262,10 @@ module Krikri
       facts["ansible_selinux"] = selinux_facts
       facts["ansible_selinux_python_present"] = lib_present ? "True" : "False"
 
-      utsname = uninitialized LibC::Utsname
-      uname_ok = LibC.uname(pointerof(utsname)) == 0
+      facts["ansible_kernel"] = kernel_release unless kernel_release.empty?
+      facts["ansible_kernel_version"] = kernel_release unless kernel_release.empty?
 
-      kernel = uname_ok ? String.new(utsname.release.to_unsafe).strip : ""
-      facts["ansible_kernel"] = kernel unless kernel.empty?
-      facts["ansible_kernel_version"] = kernel unless kernel.empty?
-
-      arch = uname_ok ? String.new(utsname.machine.to_unsafe).strip : ""
+      arch = machine
       facts["ansible_machine"] = arch unless arch.empty?
 
       # ansible_userspace_bits ("64" / "32") - Ansible derives this from
@@ -1267,18 +1323,27 @@ module Krikri
     # it). Ansible's own detection checks a longer, more exhaustive list
     # of package-manager binary paths and has extra dnf-vs-yum-symlink
     # disambiguation; this covers the package managers real roles actually
-    # gate on (apt/dnf/yum/zypper/pacman/apk/pkgng), checked in the same
-    # dnf-before-yum priority Ansible uses so a modern RHEL system
-    # (where /usr/bin/yum is often just a symlink to dnf) reports "dnf".
+    # gate on (apt/dnf/yum/zypper/pacman/apk/pkgng, plus macOS's homebrew
+    # and macports), checked in the same dnf-before-yum priority Ansible
+    # uses so a modern RHEL system (where /usr/bin/yum is often just a
+    # symlink to dnf) reports "dnf". Ansible's list is last-match-wins;
+    # homebrew therefore has to precede macports and pkgin here, where
+    # the first hit wins.
     def detect_pkg_mgr : String
       candidates = {
-        "/usr/bin/dnf"     => "dnf",
-        "/usr/bin/yum"     => "yum",
-        "/usr/bin/apt-get" => "apt",
-        "/usr/bin/zypper"  => "zypper",
-        "/usr/bin/pacman"  => "pacman",
-        "/sbin/apk"        => "apk",
-        "/usr/sbin/pkg"    => "pkgng",
+        "/usr/bin/dnf"           => "dnf",
+        "/usr/bin/yum"           => "yum",
+        "/usr/bin/apt-get"       => "apt",
+        "/usr/bin/zypper"        => "zypper",
+        "/usr/bin/pacman"        => "pacman",
+        "/usr/local/bin/brew"    => "homebrew",
+        "/opt/homebrew/bin/brew" => "homebrew",
+        "/opt/local/bin/port"    => "macports",
+        "/usr/pkg/bin/pkgin"     => "pkgin",
+        "/opt/local/bin/pkgin"   => "pkgin",
+        "/opt/tools/bin/pkgin"   => "pkgin",
+        "/sbin/apk"              => "apk",
+        "/usr/sbin/pkg"          => "pkgng",
       }
       candidates.find { |path, _| File.exists?(path) }.try(&.[1]) || "unknown"
     end
