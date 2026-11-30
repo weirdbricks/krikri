@@ -7,3 +7,17 @@
 # invoking user inside its scratch directory.
 - name: Install SDKMAN
   include_tasks: install.yml
+
+# The role's later block (main.yml:22-24): its become:/become_user: render
+# the same copies for the tasks the dynamic include loads. A loaded task is
+# a real task of its own, so its play context templates those inherited
+# keywords and warns at the BLOCK's value tokens - the file the loaded task
+# lives in holds no such line.
+- block:
+    - name: Run SDKMAN tasks
+      include_tasks: sdkman.yml
+  environment:
+    SDKMAN_DIR: '{{ sdkman_dir }}'
+    SDKMAN_OFFLINE_MODE: 'false'
+  become: '{{ sdkman_user != ansible_user_id }}'
+  become_user: '{{ sdkman_user }}'

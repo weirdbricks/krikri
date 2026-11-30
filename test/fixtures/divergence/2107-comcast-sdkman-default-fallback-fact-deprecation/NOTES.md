@@ -34,16 +34,35 @@ operations, in that order, so `become_user:` now registers its own
 templating site (and the two keywords resolve in PlayContext's declared
 order) - krikri printed neither block for that pair.
 
+Two more shapes of the same role kept diverging:
+
+- the push into a dynamic include: `tasks/main.yml`'s block templates its
+  `become:`/`become_user:` for the tasks `include_tasks: sdkman.yml`
+  loads. A loaded task is a real task of its own, so its play context
+  re-templates those inherited keywords and warns at the BLOCK's value
+  tokens - a file the loaded task's own keyword scan never sees. The
+  block's become-family tokens are now recorded on the ambient layer and
+  the include hands its `become:` template down to the tasks it loads.
+- a block whose own `when:` skips it: real templates `become:` and then
+  `become_user:` before evaluating the conditional, so a skipped block
+  still reports both keyword reads. The skipped-block path only rendered
+  `become:`.
+
 ## Case
 
 `playbook.yml` runs the role's install tasks trimmed to the reads that
 diverged: the verbatim `Set SDKMAN user/group vars` task, the
 `Download SDKMAN`/`Run SDKMAN script` block's `become:`/`become_user:`
 keywords (with a debug standing in for the module tasks, which would need
-the network and root) and the `Fix permissions on SDKMAN_DIR` task whose
-`owner:`/`group:` render the two names. `become: yes` is dropped from the
-file task and `sdkman_dir` points into the scratch tree, so it runs as the
-invoking user instead of touching `/usr/local/sdkman` as root.
-`expected.out` is `bin/krikri-capture-case`'s capture from ansible-core
-2.21.6: the write's two blocks, the block's `become:` and `become_user:`
-blocks in that order, then one block per read in the file task.
+the network and root), the `Fix permissions on SDKMAN_DIR` task whose
+`owner:`/`group:` render the two names, and the role's second block (the
+dynamic include into `sdkman.yml`, whose `Configure SDKMAN` template reads
+the names again). `become: yes` is dropped from the file task and
+`sdkman_dir` points into the scratch tree, so it runs as the invoking user
+instead of touching `/usr/local/sdkman` as root (the template's `dest`
+stays directly under `sdkman_dir`, the real `etc/` subdirectory being the
+SDKMAN installer's work). `expected.out` is `bin/krikri-capture-case`'s
+capture from ansible-core 2.21.6: the write's two blocks, the block's
+`become:` and `become_user:` blocks in that order, one block per read in
+the file task, then the included block's two keyword blocks followed by
+the template's `owner:`/`group:` reads.

@@ -2375,3 +2375,73 @@ describe "INJECT_FACTS_AS_VARS deprecation from a become: keyword" do
     assert become_at.not_nil! < when_at.not_nil!, stderr
   end
 end
+
+# A task a dynamic include loads is a real task of its own, so real's
+# play-context post-validation re-templates the block-level become-family
+# keywords it inherited - and a top-level fact read there warns at the
+# BLOCK's value token, a line the loaded task's own file does not hold
+# (Comcast.sdkman's "Run SDKMAN tasks" block, issue #2107). A block whose
+# own when: is False keeps both keyword blocks too: real templates become:
+# and become_user: before evaluating the conditional, in PlayContext's
+# declared field order.
+describe "INJECT_FACTS_AS_VARS deprecation from a block around a dynamic include" do
+  it "prints both keyword blocks for a block its when: skips" do
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - block:
+              - name: inner task
+                debug:
+                  msg: ok
+            become: "{{ ansible_user_id == '' }}"
+            become_user: "{{ ansible_user_id }}"
+            when: false
+      PLAYBOOK
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stdout.must_include("TASK [inner task]")
+    stdout.must_include("skipping: [localhost]")
+    stdout.wont_include("FAILED")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+    become_at = stderr.index("Origin: #{playbook}:9:15\n")
+    become_user_at = stderr.index("Origin: #{playbook}:10:20\n")
+    become_at.wont_be_nil
+    become_user_at.wont_be_nil
+    assert become_at.not_nil! < become_user_at.not_nil!, stderr
+  end
+
+  it "attributes an included task's inherited keyword reads to the block" do
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - block:
+              - name: include inner
+                include_tasks: inner.yml
+            become: "{{ ansible_user_id == '' }}"
+            become_user: "{{ ansible_user_id }}"
+      PLAYBOOK
+      "inner.yml" => <<-YAML,
+      - name: inner task
+        debug:
+          msg: ok
+      YAML
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stdout.must_include("TASK [inner task]")
+    stdout.wont_include("FAILED")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+    become_at = stderr.index("Origin: #{playbook}:8:15\n")
+    become_user_at = stderr.index("Origin: #{playbook}:9:20\n")
+    become_at.wont_be_nil
+    become_user_at.wont_be_nil
+    assert become_at.not_nil! < become_user_at.not_nil!, stderr
+  end
+end
