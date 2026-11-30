@@ -1249,7 +1249,15 @@ module Krikri
       err
     end
 
-    private def resolve_loop_items_or_raise(task : Task, host : Host, vars_context : Hash(String, JSON::Any), & : -> Array(JSON::Any)?) : Array(JSON::Any)?
+    # *enclosing_conditional_false* is set by the skip printer for a looped
+    # child of a when:-false block: real PREPENDS the block's clause to the
+    # child's own when: list, so that False clause short-circuits the whole
+    # conditional and the child's own clauses are never evaluated - not even
+    # to raise. Without it, a child whose own clause dereferences the
+    # still-unbound `item` (robertdebock.autofs's "Create mountpoints" behind
+    # `when: autofs_maps is defined`, issue #2092) reported a conditional
+    # error block real never prints.
+    private def resolve_loop_items_or_raise(task : Task, host : Host, vars_context : Hash(String, JSON::Any), enclosing_conditional_false : Bool = false, & : -> Array(JSON::Any)?) : Array(JSON::Any)?
       # A source that resolves but is never executed (a when:-false block's
       # skip printer) must not leave its one-element-array fact tether for
       # the next task's loop to pick up.
@@ -1338,7 +1346,7 @@ module Krikri
           raise err unless err.is_a?(EmptyDelegateError)
         end
       end
-      if when_condition = task.when_condition
+      if !enclosing_conditional_false && (when_condition = task.when_condition)
         # Ansible evaluates the task's own when: BEFORE the loop source
         # is ever templated, and WHAT the when: itself references decides
         # the verdict on an undefined loop source - round 701114/821007

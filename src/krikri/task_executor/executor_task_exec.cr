@@ -1935,7 +1935,11 @@ module Krikri
       loop_vars_context = loop_source_vars_context(task, host, vars_context)
       loop_shared_sub = task.loop_fileglob || task.loop_file ? VarSubstitutor.new(vars: loop_vars_context, host_name: host.name) : nil
       loop_items = begin
-        resolve_loop_items_or_raise(task, host, loop_vars_context) do
+        # The child's inherited clause is already False, and real prepends it
+        # to the child's own when: list - so the conditional never reaches
+        # those clauses, and a loop-source miss here is a plain skip
+        # (issue #2092).
+        resolve_loop_items_or_raise(task, host, loop_vars_context, enclosing_conditional_false: true) do
           task.loop_items || resolve_first_found(task, host, loop_vars_context) ||
             resolve_fileglob(task, host, loop_vars_context, shared: loop_shared_sub) ||
             resolve_with_file(task, host, loop_vars_context, shared: loop_shared_sub) ||

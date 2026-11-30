@@ -329,6 +329,44 @@ describe "looped task register shape under a when:-false block" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # The block's clause is PREPENDED to the child's own when: list, so its
+  # False verdict short-circuits the conditional: real never evaluates the
+  # child's own clauses, and an undefined loop source collapses to the plain
+  # skipping line with no conditional [ERROR] block on stderr (issue #2092,
+  # robertdebock.autofs's "Create mountpoints" behind
+  # `when: autofs_maps is defined`).
+  it "does not evaluate the child's own when: clauses once the block's clause is False" do
+    playbook = File.tempname("block-skip-undefined-loop-item-when", ".yml")
+    File.write(playbook, <<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: configure
+            when:
+              - autofs_maps is defined
+            block:
+              - name: Create mountpoints
+                ansible.builtin.file:
+                  path: "{{ item.mountpoint }}"
+                  state: directory
+                loop: "{{ autofs_maps }}"
+                when:
+                  - item.state is not defined or (item.state is defined and item.state == "present")
+                  - item.mountpoint != "/-"
+    YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status.exit_code.must_equal(0)
+    text = output.to_s
+    text.wont_include("[ERROR]")
+    text.wont_include("'item' is undefined")
+    text.lines.map(&.chomp).select { |line| line.starts_with?("skipping:") }.must_equal(["skipping: [localhost]"])
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
 
 describe "looped task register shape on the batched loop path" do
