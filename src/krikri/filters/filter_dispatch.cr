@@ -1132,6 +1132,12 @@ module Krikri
           # string into a real structure. Converts via YAML.parse ->
           # to_json -> JSON.parse (YAML's Any and JSON::Any aren't the
           # same type in Crystal) rather than hand-rolling a converter.
+          # A non-string value is returned untouched, with ansible-core
+          # 2.21's deprecation for the input (see
+          # VarSubstitutor#emit_non_string_filter_deprecation).
+          unless value.raw.is_a?(String) || value.raw.nil?
+            VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value)
+          end
           FilterCore.from_yaml(value)
         when "json_query"
           # json_query(expr) - Ansible's own filter (from

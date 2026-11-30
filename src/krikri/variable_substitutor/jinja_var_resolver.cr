@@ -120,6 +120,11 @@ module Krikri
         else
           return KrikriJinja::AnyValue.new(KrikriJinja::Undefined.new(name)) unless prepared
         end
+        # The read's own provenance: a filter that deprecates its INPUT
+        # (from_yaml/from_yaml_all) prints the tag of the value it got, which
+        # is this variable's - or a nested leaf's - defining position (see
+        # VarSubstitutor#opaque_value_origin).
+        VarSubstitutor.note_prepared_value(@substitutor.host_name, name, raw, prepared)
         KrikriJinja.from_json_any(prepared)
       end
 

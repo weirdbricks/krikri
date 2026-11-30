@@ -335,6 +335,9 @@ module Krikri
         # VarSubstitutor.capture_var_deprecations) - this resolution is
         # that consuming render.
         VarSubstitutor.flush_pending_var_deprecations(name.strip) if value
+        # The read's own provenance, for a filter that deprecates its INPUT
+        # (see VarSubstitutor#opaque_value_origin).
+        VarSubstitutor.note_prepared_value(VarSubstitutor.host_from_vars(@vars), name.strip, value, value) if value
         value
       end
 

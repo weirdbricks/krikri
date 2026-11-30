@@ -1281,7 +1281,17 @@ module Krikri
       end
 
       KrikriJinja.register_default_json_filter("from_yaml_all") do |value, _args, _kwargs|
-        VariableSubstitutor::FilterCore.from_yaml_all(py_str(value))
+        # An already-structured value passes through unchanged (real
+        # returns `data` itself) and deprecates the input, exactly like
+        # from_yaml; a None input is an empty document list instead.
+        if text = value.as_s?
+          VariableSubstitutor::FilterCore.from_yaml_all(text)
+        elsif value.raw.nil?
+          JSON::Any.new([] of JSON::Any)
+        else
+          VarSubstitutor.emit_non_string_filter_deprecation("from_yaml_all", value)
+          value
+        end
       end
 
       # `extract(container, morekeys=None)`. A miss inside `hostvars` reports
@@ -1540,8 +1550,14 @@ module Krikri
       end
 
       KrikriJinja.register_default_json_filter("from_yaml") do |value, _args, _kwargs|
-        # An already-structured value passes through unchanged.
-        next value unless text = value.as_s?
+        # An already-structured value passes through unchanged, and
+        # ansible-core 2.21 deprecates being handed one at all (see
+        # VarSubstitutor#emit_non_string_filter_deprecation). A None input
+        # returns before the warning in real.
+        unless text = value.as_s?
+          VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value) unless value.raw.nil?
+          next value
+        end
         yaml_to_json(YAML.parse(text))
       end
 

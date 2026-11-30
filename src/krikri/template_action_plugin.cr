@@ -437,7 +437,20 @@ module Krikri
     # Render a Jinja2 template with krikri-jinja. A role-local
     # `filter_plugins/*.py` filter is resolved on demand and registered on
     # this render's own engine, then the render is retried once.
+    #
+    # One value-provenance scope spans the whole render: the eager scope
+    # preparation below resolves the variables real would template lazily
+    # at their use, and a filter that deprecates its INPUT (from_yaml/
+    # from_yaml_all) runs later, during the engine's render - to real both
+    # halves are one templating operation, so the values prepared here must
+    # still be attributable there.
     private def render_template(template_content : String, template_path : String) : String?
+      VarSubstitutor.with_prepared_value_scope do
+        render_template_body(template_content, template_path)
+      end
+    end
+
+    private def render_template_body(template_content : String, template_path : String) : String?
       directive_overrides, content = extract_jinja2_directive(template_content)
       content = rewrite_crinja_compat(content) unless custom_delimiters?
 
@@ -1837,6 +1850,11 @@ module Krikri
           end
         end
         vars[key] = value
+        # The scope value's own provenance: real tags every YAML-sourced
+        # value with its defining node, and a filter that deprecates its
+        # INPUT (from_yaml/from_yaml_all) prints that tag (see
+        # VarSubstitutor#opaque_value_origin).
+        VarSubstitutor.note_prepared_value(host_name, key, @vars[key], value)
       end
 
       # Real ansible's observed behaviour (issue #727): delegate_to
