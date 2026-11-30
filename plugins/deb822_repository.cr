@@ -76,18 +76,18 @@ module Krikri
   #
   # Dependency gate: the Ansible module is Python and imports
   # `debian.deb822` unconditionally right after its own module-arg
-  # validation - a target without python3-debian FAILS the task
-  # (live-verified against ansible-core 2.19.11 on trixie with
-  # missing_required_lib wording). Core 2.20+ also accepts an
-  # install_python_debian option (default false) whose true value makes
-  # the module apt-install python3-debian and respawn before giving up;
-  # this plugin implements the default-false gate only and always
-  # reports the dependency as missing. This plugin previously
-  # skipped that gate entirely and happily wrote the file, reporting
-  # changed=1 where Ansible reports a failed (often ignore_errors'd)
-  # task - found via krikri-playbook-generator's fixed generic
-  # dependency set, which does NOT preinstall python3-debian in its
-  # real-ansible container.
+  # validation, and a target whose interpreter cannot import it walks a
+  # ladder (see python3_debian_gate) that ends either on a respawn under a
+  # system interpreter that HAS the bindings or on one of its refusals.
+  # Reproducing only the ladder's last refusal (missing_required_lib) made
+  # geerlingguy.rabbitmq's "Add Erlang repository" report the library
+  # import failure where real reports "python3-debian is not installed,
+  # and install_python_debian is False" (issue #2077). This plugin
+  # previously skipped the gate entirely and happily wrote the file,
+  # reporting changed=1 where Ansible reports a failed (often
+  # ignore_errors'd) task - found via krikri-playbook-generator's fixed
+  # generic dependency set, which does NOT preinstall python3-debian in
+  # its real-ansible container.
   class Deb822RepositoryPlugin < BasePlugin
     # ansible.builtin.deb822_repository's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.deb822_repository). Validated at
@@ -186,23 +186,90 @@ module Krikri
       add(target, check_mode)
     end
 
-    # The Ansible module's unconditional `from debian.deb822 import Deb822`
-    # (ansible-core 2.15+; 2.20+ can auto-install the dependency via
-    # install_python_debian, which this plugin does not implement): a
-    # target without python3-debian fails with missing_required_lib
-    # wording before the module does anything. Probed through the same
-    # Ansible's interpreter discovery order, reporting sys.executable; the
-    # module passes the caught ImportError as `exception`, which real shows
-    # in the [ERROR] block only ("...: No module named 'debian'").
+    # The Ansible module's unconditional `from debian.deb822 import Deb822`,
+    # under the interpreter the module itself runs under. A failed import
+    # does NOT fail the task yet: real probes /usr/bin/python3 and
+    # /usr/bin/python for the bindings and respawns under the first one that
+    # has them, so a target whose pinned/discovered interpreter lacks
+    # python3-debian still runs the task whenever a system interpreter has
+    # it. Only when none does does the ladder reach its refusals, in real's
+    # order: check mode (an auto-install would itself be a change),
+    # install_python_debian=False, the auto-install, and finally
+    # missing_required_lib with the import error. The probe also imports
+    # ansible.module_utils.basic (respawn.probe_interpreters_for_module adds
+    # it), so a target with the bindings but no ansible there respawns
+    # nowhere either.
     private def python3_debian_gate : PluginResult?
-      gate = Krikri.missing_python_library("python3-debian", "debian.deb822")
+      module_python = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
+      gate = Krikri.missing_python_library("python3-debian", "debian.deb822", module_python)
       return nil unless gate
+      return nil if python3_debian_visible_from_system_python?
+
+      if true?(@params["_ansible_check_mode"]?)
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it."
+        )
+      end
+
+      unless true?(@params["install_python_debian"]?)
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "python3-debian is not installed, and install_python_debian is False"
+        )
+      end
+
+      if failure = auto_install_python3_debian
+        return failure
+      end
+      return nil if python3_debian_visible_from_system_python?
 
       PluginResult.new(
         changed: false,
         failed: true,
         msg: gate[:msg],
         _ansible_error_detail: gate[:detail],
+      )
+    end
+
+    # The two interpreters real's respawn probe hardcodes.
+    SYSTEM_PYTHONS = ["/usr/bin/python3", "/usr/bin/python"]
+
+    private def python3_debian_visible_from_system_python? : Bool
+      SYSTEM_PYTHONS.any? do |interpreter|
+        next false unless File.exists?(interpreter)
+        Process.run(interpreter, {"-c", "import debian, ansible.module_utils.basic"},
+          output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+      end
+    end
+
+    # deb822_repository's install_python_debian(): get_bin_path('apt',
+    # required=True), then `apt update`, then `apt install python3-debian -y
+    # -q`, each failure reported as fail_json with only that command's
+    # stripped stderr (note real's stray space before the install's colon).
+    private def auto_install_python3_debian : PluginResult?
+      apt = find_required_binary("apt")
+      unless apt
+        return PluginResult.new(changed: false, failed: true, msg: missing_executable_message("apt"))
+      end
+
+      update = remote_exec("#{Shell.quote_arg(apt)} update")
+      if update[:exit_code] != 0
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "Failed update while auto installing python3-debian due to '#{update[:stderr].strip}'"
+        )
+      end
+
+      install = remote_exec("#{Shell.quote_arg(apt)} install python3-debian -y -q")
+      return nil if install[:exit_code] == 0
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Failed to auto-install python3-debian due to : '#{install[:stderr].strip}'"
       )
     end
 

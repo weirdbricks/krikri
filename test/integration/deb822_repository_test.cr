@@ -141,18 +141,20 @@ describe "deb822_repository plugin" do
     result["msg"].as_s.must_include("banana")
   end
 
-  it "gates on python3-debian deterministically: a stub `debian` package on PYTHONPATH forces the missing-lib branch on any host" do
-    # The Ansible module fails with missing_required_lib wording on any
-    # target without python3-debian - before state handling, so both
-    # states fail identically. Instead of depending on whether THIS
+  it "gates on python3-debian deterministically: a stub `debian` package on PYTHONPATH forces install_python_debian's refusal on any host" do
+    # Real's ladder fails with install_python_debian's refusal (the default
+    # option value) when neither the module's interpreter nor the two
+    # system interpreters can import the bindings - before state handling,
+    # so both states fail identically. Instead of depending on whether THIS
     # host has the library, the failure branch is forced
     # deterministically: a PYTHONPATH entry precedes site-packages in
     # sys.path, so a stub `debian` package whose __init__ raises
     # ImportError makes `from debian.deb822 import Deb822` fail on
-    # every host. The env reaches the probe because the plugin spawns
-    # python3 with an inherited environment (Process.run without an
-    # env: argument), so PYTHONPATH flows test process -> plugin ->
-    # python3.
+    # every host - and the /usr/bin/python3 respawn probe inherits the
+    # same entry, so it fails there too. The env reaches the probe because
+    # the plugin spawns python with an inherited environment (Process.run
+    # without an env: argument), so PYTHONPATH flows test process ->
+    # plugin -> python.
     skip "no python3/python on this host (the gate needs an interpreter to fail)" unless Process.find_executable("python3") || Process.find_executable("python")
 
     stub_root = PluginSpecHelper.tmp_path("python-debian-stub")
@@ -162,16 +164,39 @@ describe "deb822_repository plugin" do
 
     {"present", "absent"}.each do |state|
       result = PluginSpecHelper.run("deb822_repository", {
-        "name"                => "testrepo-debian-gate",
-        "uris"                => "https://example.com/repo",
-        "state"               => state,
-        "_ansible_check_mode" => "true",
+        "name"  => "testrepo-debian-gate",
+        "uris"  => "https://example.com/repo",
+        "state" => state,
       }, env: {"PYTHONPATH" => stub_root})
 
       result["failed"].as_bool.must_equal(true)
       result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_include("Failed to import the required Python library (python3-debian)")
+      result["msg"].as_s.must_equal("python3-debian is not installed, and install_python_debian is False")
     end
+  end
+
+  it "refuses a check-mode run before install_python_debian's auto-install (real fails the check-mode arm first)" do
+    # `install_python_debian: true` still must not run apt under --check:
+    # real's ladder tests module.check_mode before it looks at the option,
+    # because the auto-install would itself be a change.
+    skip "no python3/python on this host (the gate needs an interpreter to fail)" unless Process.find_executable("python3") || Process.find_executable("python")
+
+    stub_root = PluginSpecHelper.tmp_path("python-debian-stub-check")
+    FileUtils.mkdir_p(File.join(stub_root, "debian"))
+    File.write(File.join(stub_root, "debian", "__init__.py"),
+      "raise ImportError(\"deb822 gate spec stub: python3-debian forced absent\")\n")
+
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                  => "testrepo-debian-gate-check",
+      "uris"                  => "https://example.com/repo",
+      "install_python_debian" => "true",
+      "_ansible_check_mode"   => "true",
+    }, env: {"PYTHONPATH" => stub_root})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it.")
   end
 
   it "succeeds on hosts that actually have python3-debian (skipped elsewhere; the PYTHONPATH-stub spec covers the failure branch)" do
