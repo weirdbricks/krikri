@@ -712,3 +712,68 @@ describe "mysql_info exclude_fields plugin result shape" do
     dump["databases"].as_h["excl_shape_db"].as_h.must_equal({"tables" => JSON::Any.new(0_i64)})
   end
 end
+
+# mysql_user.py itself never calls get_server_implementation: its
+# module_utils/user.py does, from user_add and user_mod, which is why a
+# create and an update warn about MariaDB while user_add's check-mode early
+# return and user_delete (state=absent) never reach the ask. Live-verified
+# against ansible-playbook 2.21.6 + ansible.mysql 5.2.0 on MariaDB 11
+# (buluma.mysql, issue #2076).
+describe "mysql_user MariaDB deprecation warning" do
+  # Shared external DB state (the accounts these specs create): never run in
+  # parallel with sibling workers (see test/minitest_helper.cr).
+  serial!
+
+  it "registers the MariaDB warning on a create and on an update" do
+    skip "no MariaDB server at #{MYSQL_HOST}:#{MARIADB_PORT}" unless mysql_reachable?(MARIADB_PORT)
+    dump = registered_dump(task_body(<<-YAML), drop_users_play(["kru_mariadb@localhost"], MARIADB_PORT))
+            - name: create
+              community.mysql.mysql_user:
+                name: "kru_mariadb@localhost"
+                password: kru-pass
+                #{mysql_login_args(12, MARIADB_PORT)}
+              register: r
+    YAML
+    dump.as_h.keys.must_equal(%w[changed failed warnings deprecations msg user password_changed attributes])
+    dump["msg"].as_s.must_equal("User added")
+    dump["warnings"].as_a.map(&.as_s).must_equal([Krikri::PluginHelpers::MysqlConnection::MARIADB_WARNING])
+
+    dump = registered_dump(task_body(<<-YAML))
+            - name: update
+              community.mysql.mysql_user:
+                name: "kru_mariadb@localhost"
+                password: kru-pass
+                #{mysql_login_args(12, MARIADB_PORT)}
+              register: r
+    YAML
+    dump["msg"].as_s.must_equal("User unchanged")
+    dump["warnings"].as_a.map(&.as_s).must_equal([Krikri::PluginHelpers::MysqlConnection::MARIADB_WARNING])
+  end
+
+  it "stays silent where upstream never asks for the server implementation" do
+    skip "no MariaDB server at #{MYSQL_HOST}:#{MARIADB_PORT}" unless mysql_reachable?(MARIADB_PORT)
+    dump = registered_dump(task_body(<<-YAML), drop_users_play(["kru_mariadb_cm@localhost"], MARIADB_PORT))
+            - name: check-mode create
+              community.mysql.mysql_user:
+                name: "kru_mariadb_cm@localhost"
+                password: kru-pass
+                #{mysql_login_args(12, MARIADB_PORT)}
+              check_mode: true
+              register: r
+    YAML
+    dump["changed"].as_bool.must_equal(true)
+    dump["warnings"]?.must_be_nil
+
+    dump = registered_dump(task_body(<<-YAML), create_user_play("kru_mariadb_cm@localhost", MARIADB_PORT))
+            - name: delete
+              community.mysql.mysql_user:
+                name: "kru_mariadb_cm@localhost"
+                state: absent
+                #{mysql_login_args(12, MARIADB_PORT)}
+              register: r
+    YAML
+    dump["changed"].as_bool.must_equal(true)
+    dump["msg"].as_s.must_equal("User deleted")
+    dump["warnings"]?.must_be_nil
+  end
+end

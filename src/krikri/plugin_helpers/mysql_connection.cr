@@ -31,7 +31,10 @@ module Krikri
       # connection in mysql_db/mysql_info/mysql_query/mysql_variables and
       # module.warn()s whenever SELECT VERSION() contains "mariadb": the
       # text lands on the console (deduplicated per run) and in the task
-      # result's `warnings`. mysql_user never calls it, so it stays silent.
+      # result's `warnings`. mysql_user reaches it indirectly, through
+      # module_utils/user.py's get_user_implementation() inside user_add
+      # and user_mod, so a create or a modify warns while user_delete
+      # (state=absent) and user_add's check-mode early return never do.
       MARIADB_WARNING = "MariaDB has been detected: its support will be dropped in 6.0.0. " \
                         "For MariaDB automation, please use the ansible.mariadb collection instead."
 
