@@ -22,4 +22,29 @@ describe "yum: empty name: list (name: key present, resolves to [])" do
 
     result["failed"].as_bool.must_equal(true)
   end
+
+  # inverse_inc.gitlab_buildpkg_tools' "install packages from RPM repos" task
+  # (round 29933981, issue #2090) templates `name` from an UNSET
+  # lookup("env", ...), so the param arrives as the empty STRING. Real's
+  # yumdnf#listify_comma_sep_strings_in_list collapses [""] to no names at
+  # all, so with update_cache set the module only refreshes the cache; this
+  # plugin kept the empty string as a package and ran `yum install` with no
+  # PACKAGE argument, failing the task where ansible-playbook reported ok.
+  it "is a cache refresh, not a nameless yum install, for an empty name: string" do
+    shim_dir = PluginSpecHelper.tmp_path("yum-empty-name-2090")
+    Dir.mkdir_p(shim_dir)
+    yum_log = "#{shim_dir}/yum.log"
+    File.write("#{shim_dir}/yum", "#!/bin/sh\necho \"$*\" >> #{yum_log}\nexit 0\n")
+    File.chmod("#{shim_dir}/yum", 0o755)
+
+    result = PluginSpecHelper.run("yum",
+      {"name" => "", "update_cache" => "true", "state" => "present", "disable_gpg_check" => "true"},
+      vars: {"ansible_pkg_mgr" => "dnf"},
+      env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Cache updated")
+    File.read(yum_log).split("\n").reject(&.empty?).must_equal(["makecache"])
+  end
 end

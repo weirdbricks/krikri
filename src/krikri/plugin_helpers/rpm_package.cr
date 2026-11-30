@@ -882,13 +882,23 @@ module Krikri
 
         parsed_json = parse_name_param_as_json(name_param.strip)
 
-        if parsed_json
-          parsed_json
-        elsif name_param.includes?(",")
-          name_param.split(",").map(&.strip)
-        else
-          [name_param]
-        end
+        names =
+          if parsed_json
+            parsed_json
+          elsif name_param.includes?(",")
+            name_param.split(",").map(&.strip)
+          else
+            [name_param.strip]
+          end
+
+        # yumdnf#listify_comma_sep_strings_in_list turns a request that is a
+        # single empty name into no request at all, so `name: ""` - what an
+        # unset `lookup("env", ...)` hands back (inverse_inc.gitlab_buildpkg_tools'
+        # "install packages from RPM repos", issue #2090) - has to fall
+        # through to the update_cache-only / "Nothing to do" paths instead of
+        # running `yum install` with no PACKAGE argument, which real ansible
+        # never does.
+        names == [""] ? [] of String : names
       end
 
       # ----- `list:` query mode -----
