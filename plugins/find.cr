@@ -351,14 +351,16 @@ module Krikri
       return nil if options.file_type == "file" && !matches_contains?(entry_path, options.contains, options.read_whole_file, options.encoding)
       return nil if (mode = options.mode) && !PluginHelpers::FindModeFilter.matches?(stat_hash["mode"].as_s.to_i(8), mode, options.exact_mode)
 
-      add_symlink_fields(stat_hash, entry_path) if stat_hash["islnk"].as_bool
       add_checksum(stat_hash, entry_path, options.algorithm) if options.get_checksum && stat_hash["isreg"].as_bool
 
       # Real find's per-file dicts are a REDUCED stat shape - no `exists`
       # (every listed file exists by construction), no block_size/
       # device_type (live-verified vs 2.19.11 at -v; the full shape is
       # the stat module's own output, which find's docs point at but
-      # do not reproduce). 2.21 find's own statinfo() ADDS `blocks` and
+      # do not reproduce), and no `lnk_source`/`lnk_target` either: find's
+      # own statinfo() never resolves a symlink's target (live-verified
+      # vs 2.21.6 - the stat module adds those two, find does not, even
+      # with follow: true). 2.21 find's statinfo() ADDS `blocks` and
       # `disk_usage_bytes` after `isgid` (stat grew disk_usage_bytes in
       # the same release), so those two keys stay - and they already sit
       # in that position in the shared table, with block_size/device_type
@@ -777,18 +779,6 @@ module Krikri
       when "us-ascii", "ascii"                            then "ASCII"
       else                                                     name
       end
-    end
-
-    private def add_symlink_fields(stat_hash : Hash(String, JSON::Any), path : String) : Nil
-      raw_target = File.readlink(path)
-      resolved_target = begin
-        File.realpath(path)
-      rescue
-        raw_target
-      end
-
-      stat_hash["lnk_target"] = JSON::Any.new(raw_target)
-      stat_hash["lnk_source"] = JSON::Any.new(resolved_target)
     end
 
     private def add_checksum(stat_hash : Hash(String, JSON::Any), path : String, algorithm : String) : Nil
