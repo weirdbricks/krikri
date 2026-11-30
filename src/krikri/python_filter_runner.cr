@@ -186,11 +186,29 @@ module Krikri
     # "text contains |" would also fire on a pipe inside a string
     # literal, printing a warning where ansible stays silent.
     def self.scan_for_filter_use(template : KrikriJinja::Nodes::TemplateNode, playbook_dir : String?) : Nil
-      scan_unloadable_plugins(playbook_dir) unless collect_filter_calls(template).empty?
+      filter_calls = collect_filter_calls(template)
+      return if filter_calls.empty?
+      emit_collection_filter_import_deprecations(filter_calls)
+      scan_unloadable_plugins(playbook_dir)
     end
 
     def self.scan_for_filter_use(expr : KrikriJinja::Nodes::ExprNode, playbook_dir : String?) : Nil
-      scan_unloadable_plugins(playbook_dir) unless collect_filter_calls(expr).empty?
+      filter_calls = collect_filter_calls(expr)
+      return if filter_calls.empty?
+      emit_collection_filter_import_deprecations(filter_calls)
+      scan_unloadable_plugins(playbook_dir)
+    end
+
+    # Real resolves every filter NAME while compiling a template (a branch
+    # that never runs still loads the name - Jinja2's compiler looks it up),
+    # and a collection name makes ansible's loader import that collection's
+    # whole plugins/filter directory, whose files print the deprecated
+    # module_utils import warnings krikri would otherwise never produce (see
+    # ModuleUtilsDeprecations::FILTER_DIR_IMPORT_DEPRECATIONS, issue #2063).
+    private def self.emit_collection_filter_import_deprecations(filter_calls : Array({String, Int32})) : Nil
+      ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_calls.map(&.[0])).each do |text|
+        ResultDisplay.emit_core_deprecation(text)
+      end
     end
 
     # Same gate for callers that hold only the expression SOURCE text
