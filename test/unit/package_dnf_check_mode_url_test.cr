@@ -66,6 +66,15 @@ private def with_package1973_shims(
           printf '%b' "${KRIKRI_DNF_INSTALL_OUT:-}"
           exit "${KRIKRI_DNF_INSTALL_RC:-0}"
         fi
+        case " $* " in
+          *" --assumeno "*)
+            # The check-mode resolve probe's --assumeno stands in for
+            # real's check-mode stop: a goal with work to do aborts at
+            # the confirmation prompt ("Operation aborted.", rc 1).
+            echo "Operation aborted."
+            exit 1
+            ;;
+        esac
         ;;
     esac
     echo "Nothing to do"

@@ -51,6 +51,20 @@ private def divergence_case_dir(issue : Int32, slug : String) : String
   "#{issue}-#{slug}"
 end
 
+# The issue numbers `live/cases.txt` schedules for a real-host round. A
+# live-only case still gets a `<issue>-<slug>/` directory from the
+# extractor, but no playbook.yml: its `task.yml` is run there instead, so
+# the guard below must not read it as a silently skipped replay case.
+private def divergence_live_issues : Set(Int32)
+  path = File.join(DIVERGENCE_ROOT, "live", "cases.txt")
+  return Set(Int32).new unless File.exists?(path)
+  File.read_lines(path).compact_map do |line|
+    next if line.empty? || line.starts_with?("#")
+    key = line.split('\t', 2).first
+    key.to_i if key.matches?(/\A\d+\z/)
+  end.to_set
+end
+
 # Run krikri-playbook over a copy of the case in private scratch space, the
 # way the suite runs every playbook, and return its normalized transcript.
 private def replay_divergence_case(issue : Int32, slug : String) : String
@@ -119,13 +133,18 @@ describe "divergence corpus" do
   end
 
   it "names every case directory <issue>-<slug> and ships its playbook" do
+    live_issues = divergence_live_issues
     Dir.children(DIVERGENCE_ROOT)
       .select { |entry| File.directory?(File.join(DIVERGENCE_ROOT, entry)) }
       .reject { |entry| entry == "live" }
       .each do |entry|
         entry.matches?(/\A\d+-\S+\z/).must_equal(true, "#{entry} is not named <issue>-<slug>")
-        File.exists?(File.join(DIVERGENCE_ROOT, entry, "playbook.yml"))
-          .must_equal(true, "#{entry} has no playbook.yml, so the corpus would silently skip it")
+        next if File.exists?(File.join(DIVERGENCE_ROOT, entry, "playbook.yml"))
+        # A live-only case ships task.yml instead of a playbook: it cannot
+        # run in-process, and live/cases.txt (keyed by issue) schedules it.
+        issue = entry.split('-', 2).first.to_i
+        live_case = File.exists?(File.join(DIVERGENCE_ROOT, entry, "task.yml")) && live_issues.includes?(issue)
+        live_case.must_equal(true, "#{entry} has no playbook.yml, so the corpus would silently skip it")
       end
   end
 end
