@@ -16,6 +16,7 @@ require "./collection_index"
 require "./module_utils_deprecations"
 require "./plugin_helpers/strict_bool_params"
 require "./plugin_helpers/stat_fields"
+require "./plugin_helpers/invocation_serial"
 require "./plugin_helpers/controlling_tty"
 require "./plugin_helpers/ansible_splitlines"
 

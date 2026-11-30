@@ -1571,8 +1571,11 @@ module Krikri
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
       # Ansible's backup_local inserts the
       # process PID between path and timestamp, not a random number:
-      # `<path>.<pid>.<yyyy-mm-dd@hh:mm:ss>~`.
-      backup_path = "#{path}.#{Process.pid}.#{timestamp}~"
+      # `<path>.<pid>.<yyyy-mm-dd@hh:mm:ss>~`. The plugin daemon reuses one
+      # pid for a whole play, so it comes from PluginInvocation (unique per
+      # module run) instead of Process.pid - otherwise a loop's same-second
+      # backups all land on one name and overwrite each other.
+      backup_path = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
 
       begin
         File.copy(path, backup_path)

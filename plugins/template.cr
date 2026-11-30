@@ -834,7 +834,9 @@ module Krikri
       # and stamps LOCAL time - not a random number, not UTC
       # (live-verified vs 2.19.11).
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_path = "#{path}.#{Process.pid}.#{timestamp}~"
+      # PluginInvocation, not Process.pid: the plugin daemon reuses one pid
+      # for a whole play (see its own comment).
+      backup_path = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
 
       begin
         File.copy(path, backup_path)

@@ -915,7 +915,7 @@ module Krikri
     private def write_backup(path : String) : String
       # backup_local stamps LOCAL time (same as copy/template/assemble).
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_file = "#{path}.#{Process.pid}.#{timestamp}~"
+      backup_file = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
       File.copy(path, backup_file)
       backup_file
     end

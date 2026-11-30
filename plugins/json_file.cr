@@ -591,7 +591,7 @@ module Krikri
     # Ansible's own timestamped-backup naming (ini_file's copy).
     private def write_backup(path : String) : String
       timestamp = Time.utc.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_file = "#{path}.#{Process.pid}.#{timestamp}~"
+      backup_file = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
       File.copy(path, backup_file)
       backup_file
     end

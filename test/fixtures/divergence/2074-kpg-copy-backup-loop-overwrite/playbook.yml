@@ -1,0 +1,36 @@
+# Issue #2074 (kpg playbook 000028-multi-cron-chaos, "Copy #28.1"): the
+# task copied eight fixture files over one pre-seeded 0440 destination with
+# backup: true, delegated to one target host. Both engines printed the same
+# changed lines, but left different host state: ansible kept one timestamped
+# backup per loop iteration, krikri only the first. The task is copied
+# verbatim except for localhost and scratch-relative src/dest, the loop is
+# reduced to four iterations, and the trailing observe/debug pair puts the
+# backups' sizes into the transcript (the divergence is host state, not
+# output).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the 0440 destination
+      ansible.builtin.shell:
+        cmd: printf 'seed content\n' > {{ playbook_dir }}/dest.txt && chmod 0440 {{ playbook_dir }}/dest.txt
+      changed_when: false
+    - name: 'Copy #28.1'
+      ansible.builtin.copy:
+        src: '{{ item }}'
+        dest: '{{ playbook_dir }}/dest.txt'
+        backup: true
+        mode: '0440'
+      loop:
+        - '{{ playbook_dir }}/src-a.txt'
+        - '{{ playbook_dir }}/src-b.txt'
+        - '{{ playbook_dir }}/src-c.txt'
+        - '{{ playbook_dir }}/src-d.txt'
+    - name: Observe the backups the loop left behind
+      ansible.builtin.shell:
+        cmd: find {{ playbook_dir }} -maxdepth 1 -name 'dest.txt.*~' -printf '%s\n' | sort -n
+      register: kpg_backups
+      changed_when: false
+    - name: Report the backup sizes
+      ansible.builtin.debug:
+        msg: 'backup sizes={{ kpg_backups.stdout_lines | join(",") }}'

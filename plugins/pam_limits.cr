@@ -320,7 +320,7 @@ module Krikri
     # plugin uses).
     private def backup_local(path : String) : String
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_path = "#{path}.#{Process.pid}.#{timestamp}~"
+      backup_path = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
       File.copy(path, backup_path)
       backup_path
     end
