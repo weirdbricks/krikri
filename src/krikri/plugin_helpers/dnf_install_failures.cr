@@ -84,21 +84,64 @@ module Krikri
 
         return nil if parsed.empty?
 
+        # dnf's summary line names a modular-filtered spec too, so parsing
+        # yields both wordings for that one spec. libdnf's MarkingError for
+        # it is the modular-filtering text, which ansible forwards verbatim
+        # (it never carries "No match for argument:"), so the modular
+        # verdict is that spec's only failures entry - issue #2116
+        # (robertdebock.nextcloud on Rocky 9) reported php-redis under both
+        # wordings where real ansible reported one.
+        modular_specs = parsed.compact_map { |entry| modular_filtering_spec(entry) }
+        unless modular_specs.empty?
+          parsed = parsed.reject do |entry|
+            spec = missing_package_spec(entry)
+            spec ? modular_specs.includes?(spec) : false
+          end
+        end
+
         if req = requested
           # Ansible's failures array is one entry per requested spec, in
           # request order, duplicates kept - not one entry per dnf output
           # line, which dnf emits deduped.
           failures = [] of String
           req.each do |spec|
-            entry = "No package #{spec} available."
-            failures << entry if parsed.includes?(entry)
+            entry = spec_failure_entry(parsed, spec)
+            failures << entry if entry
           end
-          # Parsed entries with no requested counterpart (e.g. the
-          # modular-filtering wording) trail in parse order.
+          # Parsed entries with no requested counterpart (a spec the
+          # caller never listed) trail in parse order.
           parsed.each { |entry| failures << entry unless failures.includes?(entry) }
           failures
         else
           parsed
+        end
+      end
+
+      # The single verdict ansible's dnf module holds for a requested spec:
+      # its per-spec install attempt is what raises, so the
+      # modular-filtering text wins over the summary line's
+      # missing-package reading when dnf printed both.
+      private def spec_failure_entry(parsed : Array(String), spec : String) : String?
+        modular = "#{spec} All matches were filtered out by modular filtering for argument: #{spec}"
+        return modular if parsed.includes?(modular)
+        missing = "No package #{spec} available."
+        parsed.includes?(missing) ? missing : nil
+      end
+
+      # "<spec> All matches were filtered out by modular filtering for
+      # argument: <spec>" - the spec ansible prefixes, repeated as dnf's
+      # own argument.
+      private def modular_filtering_spec(entry : String) : String?
+        m = entry.match(/\A(.+) All matches were filtered out by modular filtering for argument: (.+)\z/)
+        return nil unless m && m[1] == m[2]
+        m[1]
+      end
+
+      # "No package <spec> available." - the canned wording for a spec the
+      # repos could not name.
+      private def missing_package_spec(entry : String) : String?
+        if m = entry.match(/\ANo package (.+) available\.\z/)
+          m[1]
         end
       end
 
@@ -132,8 +175,8 @@ module Krikri
       def missing_specs_from_failures(failures : Array(String)) : Array(String)
         specs = [] of String
         failures.each do |entry|
-          if m = entry.match(/^No package (.+) available\.$/)
-            specs << m[1] unless specs.includes?(m[1])
+          if spec = missing_package_spec(entry)
+            specs << spec unless specs.includes?(spec)
           end
         end
         specs
