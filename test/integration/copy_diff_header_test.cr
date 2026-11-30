@@ -79,6 +79,42 @@ describe "copy diff headers" do
     diff["after_header"].as_s.must_match(staged_content_tempfile_pattern)
   end
 
+  # The kpg shape that keeps re-filing this hunk (playbook
+  # 000025-multi-copy-happy, issue #2073): the same empty-content copy in
+  # CHECK mode against a pre-existing read-only dest, with the happy-path
+  # extras the generator samples (follow, unsafe_writes, a validate command,
+  # directory_mode). The header rule is unchanged by all of them - real
+  # ansible still stages the content and heads the after side with that
+  # file - and check mode must leave the dest's own bytes alone, since the
+  # whole diff is computed before any write.
+  it "heads the after side with a staged dotfile for a check-mode empty-content copy" do
+    dir = PluginSpecHelper.tmp_path("copy-diff-header-check-empty-content")
+    FileUtils.mkdir_p(dir)
+    dest = File.join(dir, "dest.txt")
+    File.write(dest, "kpg locked dest\nsecond line\n")
+    File.chmod(dest, 0o444)
+
+    result = PluginSpecHelper.run("copy", {
+      "content"             => "",
+      "dest"                => dest,
+      "directory_mode"      => "0755",
+      "follow"              => "true",
+      "unsafe_writes"       => "true",
+      "validate"            => "/bin/true %s",
+      "_ansible_check_mode" => "true",
+      "_ansible_diff"       => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    diff = result["diff"].as_a.first.as_h
+    diff["before_header"].as_s.must_equal(dest.to_s)
+    diff["before"].as_s.must_equal("kpg locked dest\nsecond line\n")
+    diff["after"].as_s.must_equal("")
+    diff["after_header"].as_s.must_match(staged_content_tempfile_pattern)
+    File.read(dest).must_equal("kpg locked dest\nsecond line\n")
+    File.chmod(dest, 0o644)
+  end
+
   # Same truthiness rule for the container branch: an EMPTY mapping/list is
   # falsy in Python, so real heads the after side with the staged tempfile
   # too, just as a truthy string keeps the dest.

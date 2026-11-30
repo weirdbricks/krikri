@@ -1077,17 +1077,21 @@ because anyone intends to fix them.
   match (Ansible's `backup_local` copies with `shutil.copy2`, so a 0444 destination leaves a 0444
   backup, which krikri now reproduces).
 
-- **`copy:`'s content diff names a per-run staging file for a FALSY content (kpg copy cases, issue
-  #2050).** Under `--diff`, `_get_diff_data` heads the after side with the destination only when
-  the task's `content` value is truthy; a falsy one (the empty string, or an empty mapping/list)
-  falls through to the staged `tempfile.mkstemp(prefix='.')` file, so `+++ after:` carries
-  `<DEFAULT_LOCAL_TMP>/ansible-local-<pid><rnd>/.<rnd>` - a name drawn at random by Ansible's
-  Python runtime, and two runs of real Ansible disagree on exactly those characters. Everything
-  else in the hunk (the `--- before` dest header, the body, `changed`) matches byte for byte, so
-  this is not a krikri gap: krikri now reproduces that path's shape
+- **`copy:`'s content diff names a per-run staging file for a FALSY content (kpg copy cases, issues
+  #2050/#2073).** Under `--diff`, `_get_diff_data` heads the after side with the destination only
+  when the task's `content` value is truthy; a falsy one (the empty string, or an empty
+  mapping/list) falls through to the staged `tempfile.mkstemp(prefix='.')` file, so `+++ after:`
+  carries `<DEFAULT_LOCAL_TMP>/ansible-local-<pid><rnd>/.<rnd>` - a name drawn at random by
+  Ansible's Python runtime, and two runs of real Ansible disagree on exactly those characters.
+  Everything else in the hunk (the `--- before` dest header, the body, `changed`) matches byte for
+  byte, so this is not a krikri gap: krikri reproduces that path's shape
   (`Krikri::LocalTmp.staged_dotfile`), while the generator's staged-path mask only accepts a
   `tmp<rnd>` component (the template/assemble shapes) and not the copy action's `.<rnd>` file, so
-  that mask needs to accept the dotfile shape too.
+  that mask needs to accept the dotfile shape too. The kpg copy cases re-filing it (#2073's
+  `000025-multi-copy-happy`, check mode, an empty `content:`) are the same hunk: both engines
+  print `ansible-local-<pid><rnd>/.<rnd>`, two runs of real Ansible differ in the same two
+  components, and the issue's transcript has every other line (delegation, the second copy's
+  dest-headed hunk, the recap) matching byte for byte.
   `test/integration/copy_diff_header_test.cr` pins it, and the divergence corpus case
   `2050-kpg-copy-check-diff-empty-content` replays it with the random components normalized.
 
