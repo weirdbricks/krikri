@@ -97,6 +97,17 @@ private def with_package753_shims(
           printf '%b' "${KRIKRI_DNF_INSTALL_ERR:-}" >&2
           exit "${KRIKRI_DNF_INSTALL_RC:-1}"
         fi
+        case " $* " in
+          *" --assumeno "*)
+            # The check-mode resolve probe's --assumeno stands in for
+            # real's check-mode stop: a goal with work to do aborts at
+            # the confirmation prompt ("Operation aborted.", rc 1). A
+            # test that models an already-satisfied goal configures
+            # KRIKRI_DNF_INSTALL_OUT/RC with the exit-0 no-op instead.
+            echo "Operation aborted."
+            exit 1
+            ;;
+        esac
         ;;
     esac
     case "$2/$3" in
@@ -728,6 +739,60 @@ describe "package plugin - check mode resolves an rpm file against the installed
       result["changed"].as_bool.must_equal(false)
       result["msg"].as_s.must_equal("Nothing to do")
       result["results"].as_a.map(&.as_s).must_equal(["Installed #{rpm}"])
+      result["rc"].as_i.must_equal(0)
+    end
+  end
+end
+
+# Issue #2111 (inmotionhosting.mysql on Rocky 9): after the role installed
+# the MariaDB repo's packages, `mariadb-server` and `mariadb-server-utils`
+# have no rpm record of their own - MariaDB-server Provides: both - yet
+# AppStream still lists same-named 10.5 packages, so dnf's own resolution
+# sees the request as already satisfied. The package plugin's classifier
+# answers Available for a repo-named spec (deliberately: issue #280's
+# `curl` beside curl-minimal must still reach the install and its
+# depsolve), ran `dnf install`, and then trusted exit 0 - reporting
+# changed on every warm rerun where real ansible's dnf module reports its
+# empty transaction (changed: false, msg "Nothing to do", results [], rc
+# 0). Live-verified in a rockylinux:9 container: `dnf install` of the
+# role's four names exits 0 printing "Nothing to do." while `rpm -q
+# mariadb-server` fails and `rpm -q --whatprovides` names MariaDB-server.
+describe "package plugin - dnf's empty transaction is the no-op ok (issue 2111)" do
+  it "a real run reports ok when the repo-named spec is already satisfied by a Provides" do
+    with_package753_shims([] of String, ["mariadb-server=3:10.5.29-5.el9"],
+      provides: ["mariadb-server=MariaDB-server-10.11.20-1.el9.x86_64"],
+      install_out: "Nothing to do.\n", install_rc: 0) do |env|
+      result = PluginSpecHelper.run("package", {
+        "name"         => "mariadb-server",
+        "state"        => "present",
+        "use"          => "dnf",
+        "_environment" => env,
+      })
+
+      result["failed"]?.try(&.as_bool).must_be_nil
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Nothing to do")
+      result["results"].as_a.map(&.as_s).must_equal([] of String)
+      result["rc"].as_i.must_equal(0)
+    end
+  end
+
+  it "check mode reports ok when dnf resolves the same goal to nothing" do
+    with_package753_shims([] of String, ["mariadb-server=3:10.5.29-5.el9"],
+      provides: ["mariadb-server=MariaDB-server-10.11.20-1.el9.x86_64"],
+      install_out: "Nothing to do.\n", install_rc: 0) do |env|
+      result = PluginSpecHelper.run("package", {
+        "name"                => "mariadb-server",
+        "state"               => "present",
+        "use"                 => "dnf",
+        "_ansible_check_mode" => "true",
+        "_environment"        => env,
+      })
+
+      result["failed"]?.try(&.as_bool).must_be_nil
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Nothing to do")
+      result["results"].as_a.map(&.as_s).must_equal([] of String)
       result["rc"].as_i.must_equal(0)
     end
   end

@@ -889,15 +889,24 @@ module Krikri
     # a failure class the real run's own parser reports surfaces here -
     # the abort and any output none of them claims is a resolvable goal,
     # never an invented failure.
-    private def dnf_check_mode_resolve_probe_failure(name : String, probe_cmd : String, names : Array(String), gpg_opt : String) : PluginResult?
+    private def dnf_check_mode_resolve_probe(name : String, probe_cmd : String, names : Array(String), gpg_opt : String) : NamedTuple(pending: Bool, failure: PluginResult?)
       probe = remote_exec(probe_cmd)
-      return nil if probe[:exit_code] == 0
+      # --assumeno never prompts when the goal resolves to dnf's empty
+      # transaction, so exit 0 is real's "Nothing to do" no-op - e.g. a
+      # repo-named spec an installed package already Provides:
+      # (`mariadb-server` beside an installed MariaDB-server). Real's
+      # --check reports ok there; only a goal with work to do aborts with
+      # "Operation aborted." (rc 1).
+      return {pending: false, failure: nil} if probe[:exit_code] == 0
       output = probe[:stdout] + "\n" + probe[:stderr]
-      return nil unless gpg_validation_failure_msg(output) || depsolve_failure_msg(output) ||
-                        repo_metadata_failure_msg(output) || group_not_available_msg(output) ||
-                        parse_dnf_install_failures(probe[:stdout], probe[:stderr])
-      dnf_depsolve_retry_failure(probe, names, gpg_opt) ||
-        dnf_install_failure_result(name, probe, names)
+      unless gpg_validation_failure_msg(output) || depsolve_failure_msg(output) ||
+             repo_metadata_failure_msg(output) || group_not_available_msg(output) ||
+             parse_dnf_install_failures(probe[:stdout], probe[:stderr])
+        return {pending: true, failure: nil}
+      end
+      failure = dnf_depsolve_retry_failure(probe, names, gpg_opt) ||
+                dnf_install_failure_result(name, probe, names)
+      {pending: true, failure: failure}
     end
 
     # The failure shape real ansible's dnf module reports for a transaction
@@ -1472,11 +1481,19 @@ module Krikri
           # mark-then-resolve order (issue #321).
           unless results.empty?
             gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-            failure = dnf_check_mode_resolve_probe_failure(name,
+            probe = dnf_check_mode_resolve_probe(name,
               "dnf install -y #{gpg_opt} --assumeno #{shell_pkg} || " \
               "yum install -y #{gpg_opt} --assumeno #{shell_pkg}",
               names, gpg_opt)
+            failure = probe[:failure]
             return failure if failure
+            # The goal resolves to dnf's empty transaction: a spec the
+            # repo list names can still be satisfied by an installed
+            # package's Provides: (MariaDB-server provides both
+            # `mariadb-server` and `mariadb-server-utils` while AppStream
+            # lists same-named packages), so real's --check is the
+            # ordinary "Nothing to do" no-op, not a would-install plan.
+            return dnf_check_mode_transaction_result(false, plan[:file_entries]) unless probe[:pending]
           end
           unless missing.empty?
             # ansible's fill_sack() fails the task before its per-spec
@@ -1524,20 +1541,27 @@ module Krikri
           gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
           install_result = remote_exec("dnf install -y #{gpg_opt} #{shell_pkg} || yum install -y #{gpg_opt} #{shell_pkg}")
           if install_result[:exit_code] == 0
-            # A URL/path `name:` skipped the `rpm -q` pre-check above
-            # (it can't tell "installed" from "valid RPM file"), so a
-            # WARM rerun against an already-installed URL package always
-            # reaches here - dnf itself still correctly no-ops and
-            # prints "Nothing to do." with exit 0, so trusting the exit
-            # code alone would report changed: true on every single
-            # rerun, never converging. Same real-no-op-vs-exit-0 check
-            # dnf.cr's own `handle_install` already does for the
-            # identical reason.
-            already_satisfied = url_or_file?(name) && install_result[:stdout].includes?("Nothing to do")
+            # dnf prints a literal "Nothing to do." when the whole goal
+            # resolves to its empty transaction, and that is never a
+            # change. Two ways a plain name reaches it despite the
+            # `rpm -q` pre-check above saying not installed: a URL/path
+            # `name:` (the pre-check never queries those - it can't tell
+            # "installed" from "valid RPM file"), and a name the repos
+            # list but an installed package already Provides:
+            # (`mariadb-server`/`mariadb-server-utils` against an
+            # installed MariaDB-server; AppStream carries same-named
+            # packages, so the classifier answers Available). Real's dnf
+            # module reports the empty transaction as ok, msg "Nothing to
+            # do", results [], rc 0; trusting exit 0 alone reported
+            # changed on every warm rerun. dnf.cr's shared
+            # run_install_batch reaches the same verdict from this text.
+            if install_result[:stdout].includes?("Nothing to do")
+              return dnf_check_mode_transaction_result(false, [] of String)
+            end
             PluginResult.new(
-              changed: !already_satisfied,
+              changed: true,
               failed: false,
-              msg: already_satisfied ? "Package #{name} already installed" : "Package #{name} installed"
+              msg: "Package #{name} installed"
             )
           else
             # Same Ansible-shaped failure the "latest" branch reports -
@@ -1670,10 +1694,11 @@ module Krikri
           # best=False resolution is pinned by its own harness, issue
           # #299).
           unless results.empty? || wildcard_latest
-            failure = dnf_check_mode_resolve_probe_failure(name,
+            probe = dnf_check_mode_resolve_probe(name,
               "dnf install -y --assumeno #{shell_pkg} || " \
               "yum install -y --assumeno #{shell_pkg}",
               names, "")
+            failure = probe[:failure]
             return failure if failure
           end
           return dnf_missing_spec_failure(missing, names) unless missing.empty?
