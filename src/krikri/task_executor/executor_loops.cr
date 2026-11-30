@@ -3784,11 +3784,26 @@ module Krikri
       # issue #1450).
       delegate_target = delegate_display_target(task, host, vars_context)
       retry_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
+      # Real's DeferredWarningContext wraps the WHOLE attempt loop
+      # (task_executor.py's _execute around _execute_internal, with
+      # utr.finalize_warnings replacing the final result's lists
+      # afterwards), so every attempt's warnings and deprecations reach the
+      # user with the task's last result, not just that attempt's own: a
+      # retried apt update prints the retry warnings of each failed attempt,
+      # while krikri showed the last attempt's only (issue #2071:
+      # dj-wasabi.telegraf). The context dedups identical entries, keeping
+      # each one's first occurrence.
+      attempt_warnings = [] of JSON::Any
+      attempt_deprecations = [] of JSON::Any
+      seen_attempt_warnings = Set(String).new
+      seen_attempt_deprecations = Set(String).new
 
       while attempt < total_runs
         attempt += 1
         result = attempt_body ? attempt_body.call : execute_task_once(task, host, vars_context, item_label: item_label, exec_host: exec_host, defer_loop_stats: defer_loop_stats)
         break unless result
+        merge_attempt_messages(result, attempt_warnings, attempt_deprecations,
+          seen_attempt_warnings, seen_attempt_deprecations)
 
         # Ansible applies a run's own ansible_facts as each attempt
         # RETURNS (the action plugin writes them inside handler.run, so
@@ -4032,6 +4047,34 @@ module Krikri
       end
 
       defer_loop_stats ? attach_looped_retry_lines(result, retry_lines) : result
+    end
+
+    # Folds one attempt's result-carried warnings and deprecations into the
+    # run-wide union (see the accumulators in run_until_retries) and writes
+    # the union back onto that attempt's result, which is the shape real's
+    # utr.finalize_warnings leaves for the callback and register.
+    private def merge_attempt_messages(
+      result : JSON::Any?,
+      warnings : Array(JSON::Any),
+      deprecations : Array(JSON::Any),
+      seen_warnings : Set(String),
+      seen_deprecations : Set(String),
+    ) : Nil
+      return unless hash = result.try(&.as_h?)
+      if list = hash["warnings"]?.try(&.as_a?)
+        list.each do |warning|
+          key = warning.as_s? || warning.to_json
+          warnings << warning if seen_warnings.add?(key)
+        end
+      end
+      if list = hash["deprecations"]?.try(&.as_a?)
+        list.each do |deprecation|
+          key = deprecation.to_json
+          deprecations << deprecation if seen_deprecations.add?(key)
+        end
+      end
+      hash["warnings"] = JSON::Any.new(warnings) unless warnings.empty?
+      hash["deprecations"] = JSON::Any.new(deprecations) unless deprecations.empty?
     end
 
     # Hangs a LOOPED until: task's retry lines on the item result so the
