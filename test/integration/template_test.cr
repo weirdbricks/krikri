@@ -1044,3 +1044,35 @@ describe "template vars holding a side-effecting lookup" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
+
+describe "template file that does not compile" do
+  # Real hands the source to its Jinja environment before any of it runs, so
+  # a syntax error is an uncaught TemplateSyntaxError - Jinja2's own wording
+  # - and the [ERROR] block's cause is tagged with the template file at the
+  # parser's line, excerpt and full-line caret run included. Verified against
+  # ansible-core 2.21.6 on buluma.common's `hosts.j2` shape (issue #2109).
+  it "fails with real's template-syntax crash shape and inner Origin" do
+    src = tmp_path("uncompilable.j2")
+    dest = tmp_path("uncompilable.out")
+    bad_line = "{% if hostvars[host]['ansible_facts['default_ipv4']'] is defined %}"
+    File.write(src, "{% for host in common_hosts | sort %}\n" \
+                    "{% if host != \"localhost\" %}\n" \
+                    "#{bad_line}\n" \
+                    "{% endif %}\n{% endif %}\n{% endfor %}\n")
+
+    playbook = render_playbook(src, dest)
+    output = run_playbook(playbook)
+
+    output.must_include("[ERROR]: Task failed: Syntax error in template: expected token ',', got 'default_ipv4'")
+    output.must_include("<<< caused by >>>\n\n" \
+                        "Syntax error in template: expected token ',', got 'default_ipv4'\n" \
+                        "Origin: #{src}:3")
+    output.must_include("3 #{bad_line}\n  #{"^" * bad_line.size}")
+    output.must_include(%("msg": "Task failed: Syntax error in template: expected token ',', got 'default_ipv4'"))
+    output.wont_include("Failed to render template")
+  ensure
+    File.delete(src) if src && File.exists?(src)
+    File.delete(dest) if dest && File.exists?(dest)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+end

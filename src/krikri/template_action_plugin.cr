@@ -80,6 +80,20 @@ module Krikri
     # wording.
     @render_error_lookup : String? = nil
 
+    # Set instead of @render_error when the template FILE does not
+    # COMPILE. Real hands the source to its Jinja environment, so a syntax
+    # error is an uncaught TemplateSyntaxError - "Task failed: Syntax error
+    # in template: expected token ',', got 'default_ipv4'" - and the
+    # [ERROR] block's cause points at the template file at the parser's
+    # line with the 2-line excerpt and a full-line caret run, not at the
+    # generic "Failed to render template" wording (live-verified vs 2.21.6,
+    # issue #2109). Holds the full cause wording.
+    @render_error_template_syntax : String? = nil
+
+    # The template line that compile failure was tagged with - the crash's
+    # inner Origin (see @render_error_template_syntax).
+    @render_error_template_syntax_line : Int32? = nil
+
     # Set when the template's own leading `#jinja2:` directive line
     # failed Ansible's literal_eval/type validation (see
     # #extract_jinja2_directive): the crash's Origin is the TEMPLATE
@@ -289,6 +303,13 @@ module Krikri
           # (live-verified vs 2.21.6, issue #1531).
           return ActionResult.crash_failure(wording, src)
         end
+        if wording = @render_error_template_syntax
+          # The file did not compile: real's Jinja environment raises
+          # before any of it runs, an uncaught TemplateSyntaxError whose
+          # cause is tagged with the template file at the failing line
+          # (live-verified vs 2.21.6, issue #2109).
+          return ActionResult.crash_failure(wording, src, origin_line: @render_error_template_syntax_line)
+        end
         detail = @render_error ? ": #{@render_error}" : ""
         return ActionResult.failure("Failed to render template#{detail}")
       end
@@ -479,7 +500,18 @@ module Krikri
         template = KrikriJinja::Parser.parse(content, options)
         parsed_template = template
         Krikri::PythonFilterRunner.scan_for_filter_use(template, @vars["playbook_dir"]?.try(&.as_s?))
-      rescue KrikriJinja::TemplateError
+      rescue ex : KrikriJinja::TemplateError
+        # Real compiles the file before any of it runs, so a syntax error
+        # fails the task right here - before a variable's own value is
+        # templated - taking the crash shape (see
+        # @render_error_template_syntax). A parse failure whose wording
+        # cannot be stated as Jinja2's is left to the render below, which
+        # re-raises it for the generic "Failed to render template" wording.
+        if wording = template_syntax_wording(ex, content, options)
+          @render_error_template_syntax = wording
+          @render_error_template_syntax_line = ex.line
+          return nil
+        end
         nil
       end
 
@@ -1679,6 +1711,54 @@ module Krikri
     private def ansible_wording(ex : KrikriJinja::TemplateError, line_prefix : Bool) : String
       base = line_prefix ? (ex.message || "template render failed") : (ex.raw_message || ex.message || "template render failed")
       Krikri.jinja_attribute_miss_wording(base)
+    end
+
+    # The full cause wording ansible-core prints for a template FILE that
+    # does not compile, or nil for a parse failure this surface cannot
+    # state as Jinja2 does.
+    #
+    # Jinja2 raises TemplateSyntaxError from the parser's own
+    # stream.expect(): "expected token <what>, got <describe_token>". The
+    # engine words the same failure as `expected "]", got "x"`, and for a
+    # list literal's trailing item or a subscript past its first argument
+    # Jinja only reaches the closing "]"/"}" through a comma - so the
+    # expectation it names there is "','" (live-verified vs 2.21.6 on
+    # `x[foo bar]`, `[1 2]` and `{'a': 1 'b': 2}`). A ")" stays out: the
+    # same engine message covers both call arguments (comma) and a
+    # parenthesized tuple (Jinja expects the ")" itself).
+    #
+    # Only a NAME token's text can be stated from the engine's message:
+    # describe_token returns a name's value bare, while every other token
+    # type is named by its TYPE ("integer", "string", ...) - see
+    # #template_token_is_name?.
+    private def template_syntax_wording(ex : KrikriJinja::TemplateError, content : String,
+                                        options : KrikriJinja::LexerOptions) : String?
+      match = ex.raw_message.match(/\Aexpected "(?:\]|\})", got "([A-Za-z_]\w*)"\z/)
+      return nil unless match
+      name = match[1]
+      return nil unless template_token_is_name?(content, options, ex.line, name)
+      "Syntax error in template: expected token ',', got '#{name}'"
+    end
+
+    # Whether the token the parser stopped at is a NAME in the source,
+    # which decides how Jinja2's describe_token words it. The engine's
+    # message carries only the token's VALUE, so the failing line is
+    # re-lexed: a value that only ever appears there as a name is a name,
+    # while one that also appears as a quoted string (whose text happens
+    # to be identifier-like) declines - that keeps the generic wording
+    # instead of claiming a message real does not print.
+    private def template_token_is_name?(content : String, options : KrikriJinja::LexerOptions,
+                                        line : Int32, value : String) : Bool
+      seen = false
+      KrikriJinja::Lexer.new(content, options).tokens.each do |token|
+        next if token.type == KrikriJinja::TokenType::Text
+        next unless token.line == line && token.value == value
+        return false unless token.type == KrikriJinja::TokenType::Ident
+        seen = true
+      end
+      seen
+    rescue KrikriJinja::TemplateError
+      false
     end
 
     # JSON-shaped counterpart of #prepare_template_vars, for the krikri-jinja
