@@ -99,6 +99,57 @@ describe "include_vars: with a literal loop: (not with_first_found:)" do
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  it "registers the No items in the list aggregate an empty loop leaves behind" do
+    # pacifica.ansible_pacifica (issue #2115): its vars.yml registers
+    # `vars_result` from a loop over pacifica_enabled_services, whose
+    # default is [], and facts.yml then reads
+    # `vars_result.results | items2dict(...)`. Real registers the empty
+    # loop's aggregate ({"changed": false, "failed": false, "results": [],
+    # "skip_reason"/"skipped_reason": "No items in the list", "skipped":
+    # true}), so items2dict over the empty list yields {}; this path
+    # registered nothing at all, so the next set_fact died with
+    # "'vars_result' is undefined".
+    src_dir = File.tempname("include-vars-empty-loop-register")
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    File.write(File.join(src_dir, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: Include Pacifica Service Vars.
+        include_vars: "defaults/{{ item }}.yml"
+        register: vars_result
+        loop: "{{ pacifica_enabled_services }}"
+      - name: Set Pacifica Service Facts.
+        set_fact:
+          default_vars: "{{ vars_result.results | items2dict(key_name='item', value_name='ansible_facts') }}"
+      - name: Set Final Pacifica Service Facts.
+        set_fact:
+          services: "{{ vars_result.results | items2dict(key_name='item', value_name='ansible_facts') }}"
+      - name: Show the merged facts
+        debug:
+          var: default_vars
+      YAML
+
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          pacifica_enabled_services: []
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+
+    status.success?.must_equal(true)
+    output.to_s.must_include("\nskipping: [localhost]\n")
+    output.to_s.must_include(%("default_vars": {}))
+    output.to_s.wont_include("is undefined")
+    output.to_s.must_include("failed=0")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end
 
 describe "include_vars: with with_fileglob: (not with_first_found:/loop:)" do

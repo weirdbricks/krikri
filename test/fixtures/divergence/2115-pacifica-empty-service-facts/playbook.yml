@@ -1,0 +1,10 @@
+---
+- name: Reproduce pacifica's empty service list facts chain
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - pacifica.ansible_pacifica
+  tasks:
+    - name: Show the merged facts
+      ansible.builtin.debug:
+        msg: "default_vars={{ default_vars | to_json }} services={{ services | to_json }}"
