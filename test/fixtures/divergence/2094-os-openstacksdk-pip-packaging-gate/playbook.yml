@@ -1,0 +1,20 @@
+---
+- name: 'Repro issue 2094: pip packaging gate'
+  hosts: local
+  gather_facts: false
+  vars:
+    os_openstacksdk_venv:
+    os_openstacksdk_state: present
+    os_openstacksdk_version:
+    os_openstacksdk_upper_constraints_file:
+  tasks:
+    - name: Ensure required Python packages are installed
+      pip:
+        name: "{{ item.name }}"
+        version: "{{ item.version or omit }}"
+        state: "{{ os_openstacksdk_state }}"
+        virtualenv: "{{ os_openstacksdk_venv or omit }}"
+        extra_args: "{% if os_openstacksdk_upper_constraints_file %}-c {{ os_openstacksdk_upper_constraints_file }}{% endif %}"
+      with_items:
+        - name: openstacksdk
+          version: "{{ os_openstacksdk_version }}"
