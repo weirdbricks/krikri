@@ -1473,14 +1473,32 @@ module Krikri
       # live-verified on Rocky 9, `dnf install --assumeno glusterfs
       # glusterfs-libs glusterfs-server` prints "Nothing to do." and
       # exits 0 there). So exit 0 is "no transaction", never
-      # "resolvable" - only the abort at the prompt, a non-zero exit
-      # none of the parsers claims, stands for a pending change.
+      # "resolvable" - and a non-zero exit none of the parsers claims is
+      # normally the abort at the prompt, i.e. a pending change.
+      #
+      # An ALREADY-INSTALLED package GROUP is that rule's exception
+      # (issue #2069, geerlingguy.ruby on Rocky 10 --check: `yum: {name:
+      # [ruby, ruby-devel, rubygems, "@development tools"], state:
+      # present}` reported changed where ansible said ok). The API
+      # ansible's module drives resolves the group away - live-verified
+      # on that target, libdnf's Base.group_install marks the group's 33
+      # packages and Base.resolve() still reports no changes, giving
+      # real its "Nothing to do" no-op - while the CLI puts a group
+      # RECORD of its own in its transaction and so aborts at the prompt
+      # with nothing left to install. The abort's Transaction Summary is
+      # what tells the two apart: an empty one is the CLI's already-
+      # installed group shape, so only a summary carrying an
+      # install/upgrade/remove count line is a pending change.
       private def check_mode_resolve_probe(specs : Array(String), options : String, all_names : Array(String)) : NamedTuple(pending: Bool, failure: PluginResult?)
         pkg_list = specs.map { |pth| quote_package(pth) }.join(" ")
         result = remote_exec_tolerating_unknown_repo("#{pkg_manager_binary} install #{options} --assumeno #{pkg_list}")
         return {pending: false, failure: nil} if result[:exit_code] == 0
         failure = install_batch_failure(result, specs, "#{options} --assumeno", all_names)
-        failure ? {pending: false, failure: failure} : {pending: true, failure: nil}
+        return {pending: false, failure: failure} if failure
+        if specs.any? { |pkg| package_group?(pkg) } && empty_transaction_summary?(result[:stdout])
+          return {pending: false, failure: nil}
+        end
+        {pending: true, failure: nil}
       end
 
       # The update-shaped twin of the probe above (`state: latest`, or
@@ -1816,7 +1834,7 @@ module Krikri
         # RPM-based code path.
         if result[:stdout].includes?("Nothing to do")
           {changed: false, message: "Package#{to_install.size > 1 ? "s" : ""} #{to_install.join(", ")} already satisfied", output: result[:stdout], failure: nil}
-        elsif to_install.any? { |pkg| package_group?(pkg) } && group_install_noop?(result[:stdout])
+        elsif to_install.any? { |pkg| package_group?(pkg) } && empty_transaction_summary?(result[:stdout])
           {changed: false, message: "Package#{to_install.size > 1 ? "s" : ""} #{to_install.join(", ")} already satisfied", output: result[:stdout], failure: nil}
         else
           {changed: true, message: "Installed: #{to_install.join(", ")}", output: result[:stdout], failure: nil}
@@ -1857,6 +1875,11 @@ module Krikri
         )
       end
 
+      # One count line per transaction kind inside dnf's "Transaction
+      # Summary" block - anything to install, upgrade or remove carries
+      # at least one, an already-satisfied goal carries none.
+      private TRANSACTION_COUNT_LINE = /\A(?:Install|Upgrade|Remove|Reinstall|Downgrade)\s+\d+\s+Packages?\z/
+
       # Real yum/dnf CLI's own no-op shape for an ALREADY-INSTALLED
       # package GROUP is different from a plain package's: the CLI never
       # prints "Nothing to do" for a group (verified live in a
@@ -1876,13 +1899,19 @@ module Krikri
       # Only consulted for batches that actually contained a group, so
       # plain-package batches keep the existing "Nothing to do"
       # detection untouched.
-      private def group_install_noop?(output : String) : Bool
+      #
+      # The same block is the answer under --check, where the probe's
+      # --assumeno abort replaces `Complete!` with `Operation aborted.`
+      # (issue #2069, see check_mode_resolve_probe): the summary is
+      # empty there too, so the first blank line after the rule stands
+      # for the end of the block either way.
+      private def empty_transaction_summary?(output : String) : Bool
         in_summary = false
         output.each_line do |line|
           stripped = line.strip
           if in_summary
-            return false if stripped.matches?(/\A(?:Install|Upgrade|Remove|Reinstall|Downgrade)\s+\d+\s+Packages?\z/)
-            return true if stripped == "Complete!"
+            return false if stripped.matches?(TRANSACTION_COUNT_LINE)
+            return true if stripped.empty? || stripped == "Complete!"
           else
             in_summary = true if stripped == "Transaction Summary"
           end
