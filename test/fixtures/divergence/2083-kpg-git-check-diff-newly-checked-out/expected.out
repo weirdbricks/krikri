@@ -1,0 +1,13 @@
+
+PLAY [2083: check-mode git clone's diff (Newly checked out)] *******************
+
+TASK [create the bare repository the task clones] ******************************
+changed: [localhost]
+
+TASK [Git #3.1] ****************************************************************
+>> Newly checked out 2a049c1897d9fe50f67d13752ff7dc3cb7fc402f
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

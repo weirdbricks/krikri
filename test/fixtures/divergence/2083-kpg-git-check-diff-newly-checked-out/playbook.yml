@@ -1,0 +1,50 @@
+---
+# The failing task is kpg playbook 000003-multi-hostname-happy's "Git #3.1"
+# verbatim (name, params, register/ignore_errors, gpg_allowlist). Only what
+# cannot run in the corpus is adapted: delegate_to/delegate_facts are dropped
+# because the case runs on localhost, the `when: kpg_task_0 is succeeded`
+# guard is dropped because the hostname task that registered it is not part of
+# this case (the issue's diff shows it succeeding), and the generator image's
+# /opt/kpg-fixtures/repo.git is rebuilt in the case's own directory with
+# pinned commit metadata so the HEAD sha the prepared line names is stable.
+- name: "2083: check-mode git clone's diff (Newly checked out)"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kpg_fixture_dir: "{{ playbook_dir }}/kpg-fixtures"
+  tasks:
+    - name: create the bare repository the task clones
+      check_mode: false
+      ansible.builtin.shell: |
+        set -e
+        export GIT_AUTHOR_NAME=kpg GIT_AUTHOR_EMAIL=kpg@example.com
+        export GIT_COMMITTER_NAME=kpg GIT_COMMITTER_EMAIL=kpg@example.com
+        export GIT_AUTHOR_DATE="2020-01-01T00:00:00 +0000"
+        export GIT_COMMITTER_DATE="2020-01-01T00:00:00 +0000"
+        rm -rf "{{ playbook_dir }}/kpg-work" "{{ kpg_fixture_dir }}"
+        mkdir -p "{{ kpg_fixture_dir }}"
+        git init -q -b main "{{ playbook_dir }}/kpg-work"
+        printf 'kpg fixture\n' > "{{ playbook_dir }}/kpg-work/out1.txt"
+        git -C "{{ playbook_dir }}/kpg-work" add out1.txt
+        git -C "{{ playbook_dir }}/kpg-work" commit -q -m "kpg fixture"
+        git clone -q --bare "{{ playbook_dir }}/kpg-work" "{{ kpg_fixture_dir }}/repo.git"
+
+    - name: 'Git #3.1'
+      ansible.builtin.git:
+        accept_hostkey: true
+        bare: true
+        clone: true
+        depth: 28
+        dest: "{{ playbook_dir }}/kpg-work/clone-out.txt"
+        gpg_allowlist:
+          - xsaijf
+          - srolog
+        recursive: false
+        remote: wibhes
+        repo: "{{ kpg_fixture_dir }}/repo.git"
+        single_branch: false
+        track_submodules: true
+        verify_commit: false
+      register: kpg_task_1
+      ignore_errors: true
