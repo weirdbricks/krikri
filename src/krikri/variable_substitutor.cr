@@ -3061,6 +3061,15 @@ module Krikri
       return false unless facts
       injected = facts[name]? || (name.starts_with?("ansible_") ? facts[name["ansible_".size..]]? : nil)
       return false unless injected
+      # ansible tags the injected VALUE, and its datatag module keeps
+      # booleans and nulls untaggable (`_untaggable_types = {type(None),
+      # bool}`), so a fact holding one carries no tag and reading it never
+      # deprecates - vihuhool.postgresql's `ansible_fips | ternary(...)`
+      # default printed a block real ansible never had (issue #2178,
+      # live-verified against 2.21.6: `{{ ansible_fips }}` and
+      # `when: ansible_fips` print nothing while the same shapes over
+      # `ansible_os_family` print their block).
+      return false if injected.raw.is_a?(Bool) || injected.raw.nil?
       if injected_fact_spelling?(host_name, name) == false
         return false
       end
