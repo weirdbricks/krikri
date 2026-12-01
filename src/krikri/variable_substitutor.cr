@@ -3951,7 +3951,14 @@ module Krikri
       ensure
         stack.pop
         @@var_deprecation_captures.delete(Fiber.current) if stack.empty?
-        @@pending_var_deprecations[name] = buffer
+        # A render that read nothing must not discard readings an EARLIER
+        # render of the same name recorded and no render has consumed yet:
+        # a dynamic include hands its rendered `vars:` values to the tasks
+        # it loads, whose own render of such a value re-reads nothing (the
+        # text is already resolved) - dropping the include's readings there
+        # lost the block real prints when one of those tasks consumes the
+        # value (issue #2177, live-verified against 2.21.6).
+        @@pending_var_deprecations[name] = buffer unless buffer.empty? && @@pending_var_deprecations.has_key?(name)
       end
     end
 

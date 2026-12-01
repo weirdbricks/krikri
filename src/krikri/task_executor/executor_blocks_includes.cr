@@ -2867,6 +2867,20 @@ module Krikri
           end
           item_label = include_item_display_label(task, rendered_item, vars_context, host)
           begin
+            # A looped include's per-item vars: render re-reads the loop
+            # item, and reading a loop variable whose item IS a deprecated
+            # fact's own value trips that block again (see
+            # VarSubstitutor#emit_loop_item_fact_deprecation) - under the
+            # value's own declaration as the Origin, since the task `vars:`
+            # value renders eagerly here. The reading is captured for the
+            # render that CONSUMES the value, which for an include is a
+            # task inside the included file: real prints the block at the
+            # include's `vars:` token when that task reads it
+            # (live-verified against 2.21.6: `tasks/main.yml:16:32` for
+            # riemers.ansible-gitlab-runner's looped validate include,
+            # issue #2177), never at the include line itself.
+            VarSubstitutor.push_loop_item_fact_state(loop_var || "item")
+            VarSubstitutor.loop_item_fact_pending = item_fact_read
             render_task_vars(task, vars_context, host.name)
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
             # Net for any template-name failure that still escapes the
@@ -2880,6 +2894,8 @@ module Krikri
             looped_when_failed = true
             any_iteration_ran = true
             next
+          ensure
+            VarSubstitutor.pop_loop_item_fact_state
           end
           # Each include_tasks loop iteration counts as one `ok` in the
           # recap, matching Ansible (which tallies the include plus

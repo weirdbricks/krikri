@@ -2915,3 +2915,68 @@ describe "INJECT_FACTS_AS_VARS deprecation from a first_found lookup's params va
     err.must_include("Origin: #{vars_file}:4:7\n")
   end
 end
+
+# Issue #2177, riemers.ansible-gitlab-runner: a looped include_tasks: whose
+# `vars:` value reads the loop item, where that item's leaf is a top-level
+# fact's own value. Real tags the item's leaf while it builds the loop
+# items (the leaf's declaration) AND re-trips the block at the include's
+# `vars:` value token when a task the include loaded consumes the value -
+# that task's own render of the inherited value is the templating
+# operation. The second block was missing: the include's readings were
+# dropped when the loaded task's render of the (already resolved) value
+# read nothing. Byte-compared against ansible-core 2.21.6.
+describe "INJECT_FACTS_AS_VARS deprecation from a looped include's vars: value" do
+  it "warns at the include's vars: token when a loaded task consumes the value" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-include-vars-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "runvars")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+
+    defaults = File.join(role, "defaults", "main.yml")
+    File.write(defaults, <<-YAML)
+      ---
+      runners:
+        - name: "{{ ansible_hostname }}"
+      YAML
+
+    tasks = File.join(role, "tasks", "main.yml")
+    File.write(tasks, <<-YAML)
+      ---
+      - name: Validate runner configuration
+        ansible.builtin.include_tasks: inner.yml
+        vars:
+          runner_name: "{{ runner.name | default(ansible_facts['hostname'] + '-' + runner_index | string) }}"
+        loop: "{{ runners }}"
+        loop_control:
+          index_var: runner_index
+          loop_var: runner
+      YAML
+
+    File.write(File.join(role, "tasks", "inner.yml"), <<-YAML)
+      ---
+      - name: Show runner
+        ansible.builtin.debug:
+          msg: "{{ runner_name }}"
+      YAML
+
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - runvars
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    # The loop item's own leaf declaration, while the loop source renders.
+    err.must_include("Origin: #{defaults}:3:11\n")
+    # Then the include's `vars:` value token, when a loaded task reads it.
+    err.must_include("Origin: #{tasks}:5:18\n")
+  end
+end
