@@ -1457,6 +1457,41 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(3)
   end
 
+  it "stays silent for a dict member a subscript does not reach" do
+    # Issue #2144, andrewrothstein.docker-compose: real keeps a variable's
+    # CONTAINER lazy, so `parent_dir[persona]` templates only the member it
+    # reaches - the sibling whose own value reads `ansible_env.HOME` never
+    # runs, and prints no block (live-verified against 2.21.6). A
+    # whole-value read of the same dict still warns, at its first
+    # fact-reading member, which the read below covers too.
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          parent_dir:
+            usr: '{{ ansible_env.HOME }}/.docker'
+            sys: /usr/local/lib/docker
+          persona: sys
+          eff_dir: '{{ parent_dir[persona] }}/cli-plugins'
+        tasks:
+          - name: mkdir {{ eff_dir }}
+            debug:
+              msg: ok
+          - name: whole value
+            debug:
+              msg: "{{ parent_dir }}"
+      PLAYBOOK
+
+    stdout.must_include("TASK [mkdir /usr/local/lib/docker/cli-plugins]")
+    stdout.must_include("/.docker")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    # The one block is the whole-value read's, at the fact-reading member
+    # itself - never at the subscripted task's `mkdir` line.
+    stderr.must_include(":6:12\n")
+  end
+
   it "keeps a set_fact list a filter rebuilds from a fact untagged" do
     # Issue #2117, bodsch.snapd: real tags the list object the fact cache
     # injects, whose mount dicts are untagged, so a filter that collects a

@@ -3,6 +3,7 @@ require "./variable_substitutor/templated_origin_span"
 require "./unsafe_values"
 require "./param_sentinels"
 require "./template_do_scanner"
+require "./variable_substitutor/expression_read_paths"
 require "./variable_substitutor/expression_evaluator"
 require "./variable_substitutor/comparison_evaluator"
 require "./variable_substitutor/filter_engine"
@@ -2493,7 +2494,7 @@ module Krikri
     # can register themselves (see #with_preparing_leaf); a *leaf* entry is
     # one of those renders, its *container* still the base variable's whole
     # value, its *text* the leaf's own stored template.
-    record PreparingVar, host_name : String?, name : String, text : String?, container : JSON::Any? = nil, leaf : Bool = false, ordered : Bool = false
+    record PreparingVar, host_name : String?, name : String, text : String?, container : JSON::Any? = nil, leaf : Bool = false, ordered : Bool = false, unreached : Bool = false
     @@preparing_vars = {} of Fiber => Array(PreparingVar)
 
     def self.push_preparing_var(host_name : String?, name : String, text : String?, container : JSON::Any? = nil) : Nil
@@ -2507,6 +2508,15 @@ module Krikri
       @@preparing_vars.delete(fiber) if stack.empty?
     end
 
+    # Whether the value being rendered right now is a container member no
+    # expression reaches (see ExpressionReadPaths and #with_preparing_leaf).
+    # Only a LEAF entry can carry that, so the container whose own
+    # preparation is in progress never blocks its members' reads.
+    private def self.current_leaf_unreached? : Bool
+      top = @@preparing_vars[Fiber.current]?.try(&.last?)
+      !!(top && top.leaf && top.unreached)
+    end
+
     # Runs *block* with *text* registered as the nested leaf being
     # re-rendered inside the container at the top of the preparing stack,
     # so a top-level fact read inside it is attributed to the LEAF's own
@@ -2516,11 +2526,18 @@ module Krikri
     # read - only the top-level fact and `vars`-dict read deprecations
     # consume these entries, so the hot nested-leaf walk stays free of
     # stack traffic for the 99% of leaves that can never read one.
+    #
+    # A leaf the current expression does NOT reach is registered either way:
+    # krikri still renders it (it has no lazy container - see
+    # ExpressionReadPaths), but real ansible never runs that member's own
+    # template, so the deprecations it would trip stay silent (issue #2144).
     def self.with_preparing_leaf(text : String, & : -> T) : T forall T
       top = @@preparing_vars[Fiber.current]?.try(&.last?)
       return yield unless top && top.text.nil? && top.container && !top.name.empty?
-      return yield unless text.includes?("ansible_") || vars_dict_named_in_text?(text)
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(PreparingVar.new(top.host_name, top.name, text, top.container, true))
+      unreached = !VariableSubstitutor::ExpressionReadPaths.reached?(top.name, top.container, text)
+      return yield unless unreached || text.includes?("ansible_") || vars_dict_named_in_text?(text)
+      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
+        PreparingVar.new(top.host_name, top.name, text, top.container, true, false, unreached))
       begin
         yield
       ensure
@@ -3393,6 +3410,9 @@ module Krikri
     # still gets it - real keeps the first ACCESS, whichever fact it named.
     def self.emit_fact_deprecation(origin : String?) : Nil
       return unless origin
+      # A read inside a container member the current expression never
+      # reaches is one real ansible never makes (issue #2144).
+      return if current_leaf_unreached?
       return if suppress_eager_scope_deprecations?
       # A capture is open (a task `vars:` value rendering eagerly at
       # vars-context build): the reading belongs to whichever render
@@ -4612,8 +4632,12 @@ module Krikri
     end
 
     private def evaluate_stripped_span(stripped : String, strict : Bool, output : Bool, native : Bool, evaluator) : String
-      with_re_rendered_value(stripped) do
-        evaluate_stripped_span_body(stripped, strict, output, native, evaluator)
+      # Which part of a container this span reaches, so a member it never
+      # reads prints no deprecation of its own (issue #2144).
+      VariableSubstitutor::ExpressionReadPaths.with_scope(stripped, @vars) do
+        with_re_rendered_value(stripped) do
+          evaluate_stripped_span_body(stripped, strict, output, native, evaluator)
+        end
       end
     end
 

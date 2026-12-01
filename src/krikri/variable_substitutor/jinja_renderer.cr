@@ -464,7 +464,17 @@ module Krikri
         @jinja_host_context ||= JinjaHostContext.new(@vars)
       end
 
+      # `when:`, `failed_when:` and the other clause evaluations enter here
+      # directly, with no span around them, so the expression's own read
+      # paths are scoped here for the same reason #evaluate_stripped_span
+      # scopes its span (issue #2144).
       private def evaluate_value_once!(expr : String) : JSON::Any?
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+          evaluate_value_once_parsed!(expr)
+        end
+      end
+
+      private def evaluate_value_once_parsed!(expr : String) : JSON::Any?
         cache = @decode ? @@jinja_decode_expression_cache : @@jinja_expression_cache
         node = cache[expr] ||= KrikriJinja.parse_expression(
           expr, KrikriJinja::LexerOptions.new(verbatim_expression_strings: !@decode)

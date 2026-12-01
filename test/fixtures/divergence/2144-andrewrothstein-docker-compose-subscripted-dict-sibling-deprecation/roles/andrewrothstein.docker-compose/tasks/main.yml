@@ -1,0 +1,10 @@
+---
+- name: mkdir {{ docker_compose_eff_install_dir }}
+  file:
+    path: '{{ docker_compose_eff_install_dir }}'
+    state: directory
+    mode: 0755
+
+- name: installing docker-compose for {{ docker_compose_os }}
+  debug:
+    msg: done

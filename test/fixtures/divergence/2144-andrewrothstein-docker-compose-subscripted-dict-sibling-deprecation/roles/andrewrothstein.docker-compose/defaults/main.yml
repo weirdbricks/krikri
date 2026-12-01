@@ -1,0 +1,5 @@
+---
+docker_compose_persona: sys
+docker_compose_parent_install_dir:
+  usr: '{{ ansible_env.HOME }}/.docker'
+  sys: '{{ playbook_dir }}/install-root'
