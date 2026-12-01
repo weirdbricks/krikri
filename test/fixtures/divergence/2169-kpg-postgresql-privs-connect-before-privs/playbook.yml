@@ -1,0 +1,26 @@
+---
+# krikri-playbook-generator playbook 000020-multi-postgresql_privs-chaos.yml's
+# "Postgresql_privs #20.0" task (issue #2169). The module args, register and
+# ignore_errors are verbatim; the play is pointed at localhost (the generator
+# ran it through a bogus connection with delegate_to: target2, which localhost
+# replaces) and login_unix_socket names a directory that exists on no host, so
+# the connection failure is the same on every machine and cannot reach a real
+# server.
+- name: postgresql_privs bogus privs, check mode
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Postgresql_privs #20.0'
+      community.postgresql.postgresql_privs:
+        ca_cert: cvchkl
+        connect_params: {}
+        login_db: dbgjbk
+        login_unix_socket: /nonexistent-krikri/socket
+        objs: kpgdb
+        privs: dfrbzt
+        roles: kpguser
+        state: '{{ ''present'' }}'
+        target_roles: efbngg
+        type: database
+      register: kpg_task_0
+      ignore_errors: true

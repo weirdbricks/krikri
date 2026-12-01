@@ -144,4 +144,39 @@ describe "postgresql_privs against a real PostgreSQL server at 127.0.0.1:15432" 
     grant["failed"].as_bool.must_equal(true)
     grant["msg"].as_s.must_include("Role 'no-such-role-here' does not exist")
   end
+
+  # #2169: real only checks privs once the connection is open, and then
+  # against its global VALID_PRIVS set with this exact wording (a Python
+  # frozenset repr). Live-verified against ansible-core 2.21.6 +
+  # community.postgresql 4.2.0.
+  it "rejects a bogus privilege name with Ansible's post-connection message" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    bad = run_privs({
+      "db"    => "postgres",
+      "privs" => "dfrbzt",
+      "type"  => "database",
+      "objs"  => "postgres",
+      "role"  => "postgres",
+    })
+    bad["failed"].as_bool.must_equal(true)
+    bad["msg"].as_s.must_equal(%(Invalid privileges specified: frozenset({'DFRBZT'})))
+  end
+
+  # #2169: target_roles: outside default_privs used to fail the task before
+  # connecting; real warns (after connecting) and ignores it.
+  it "warns instead of failing when target_roles is used outside default_privs" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    grant = run_privs({
+      "db"           => "postgres",
+      "privs"        => "CONNECT",
+      "type"         => "database",
+      "objs"         => "postgres",
+      "role"         => "postgres",
+      "target_roles" => "efbngg",
+    })
+    falsey?(grant["failed"]?.try(&.as_bool)).must_equal(true) # real registers failed: false
+    grant["warnings"].as_a.map(&.as_s).must_equal([
+      %("target_roles" will be ignored Argument "type: default_privs" is required for usage of "target_roles".),
+    ])
+  end
 end

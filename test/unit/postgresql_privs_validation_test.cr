@@ -7,9 +7,10 @@ require "../minitest_helper"
 # (#1750) had `type: database` with a `schema:` and no `privs:`, where
 # Ansible fails on the schema while this plugin used to fail on privs.
 #
-# No PostgreSQL server is needed or wanted here: every one of these fails
-# during argument validation, before any connection attempt (the login port
-# points at nothing, so a connection attempt would fail differently).
+# No PostgreSQL server is needed or wanted here: the login port points at
+# nothing, so every case stops at either the argument check under test or,
+# for a privs: valid by Ansible's pre-connection checks (#2169), the
+# connection failure that real reports first.
 private def privs_validation_msg(params : Hash(String, String)) : String
   result = PluginSpecHelper.run("postgresql_privs", {
     "login_host" => "127.0.0.1",
@@ -89,5 +90,23 @@ describe "postgresql_privs argument validation" do
       "schema"   => "",
       "type"     => "database",
     }).must_equal(%(Argument "privs" is required for type "database".))
+  end
+
+  # Issue #2169: real connects - and only then looks at privs - so a
+  # bogus privilege name (here the generator's chaos typo `dfrbzt`) on an
+  # unreachable server reports the connection failure. A target_roles:
+  # outside default_privs must not fail either: real only warns about it
+  # after connecting.
+  it "reports the connection failure before rejecting a bogus privilege name" do
+    msg = privs_validation_msg({
+      "login_db"     => "postgres",
+      "objs"         => "kpgdb",
+      "privs"        => "dfrbzt",
+      "roles"        => "kpguser",
+      "target_roles" => "efbngg",
+      "type"         => "database",
+    })
+
+    msg.starts_with?("unable to connect to database: ").must_equal(true)
   end
 end
