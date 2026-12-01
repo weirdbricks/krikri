@@ -3047,13 +3047,15 @@ module Krikri
     end
 
     # *depth* bounds the set_fact-copy chain below: a value written from
-    # another set_fact-written name asks this same question one link up.
-    def self.top_level_fact_name?(name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    # another set_fact-written name asks this same question one link up,
+    # and *history* says which write of that name to answer from when the
+    # read is a write's own self-reference (see #set_fact_history_step).
+    def self.top_level_fact_name?(name : String, vars : Hash(String, JSON::Any), depth : Int32, history : Hash(String, Int32)? = nil) : Bool
       return false if name == "ansible_local"
       return false if name.ends_with?("_interpreter")
       host_name = host_from_vars(vars)
       if set_fact_var_name?(host_name, name)
-        return set_fact_fact_tagged_value?(host_name, name, vars, depth)
+        return set_fact_fact_tagged_value?(host_name, name, vars, depth, history)
       end
       facts = vars["ansible_facts"]?.try(&.as_h?)
       return false unless facts
@@ -3085,18 +3087,22 @@ module Krikri
     # again (issue #2034, criecm.nginx, live-verified against 2.21.6).
     # Only a read that rebuilds a scalar - a concatenation, a length, a
     # join - drops it.
-    private def self.set_fact_fact_tagged_value?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    #
+    # The tag rides the OBJECT, so a write that names itself reads the
+    # generation the previous write stored (a list `+` hands the earlier
+    # leaves through) - see #set_fact_history_step.
+    private def self.set_fact_fact_tagged_value?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32, history : Hash(String, Int32)? = nil) : Bool
       return false if depth > 8
       return true if set_fact_default_fact_tagged?(host_name, name)
-      text = set_fact_value_text(host_name, name) || return false
+      text = set_fact_value_text(host_name, name, history.try(&.[name]?) || 0) || return false
       stripped = text.strip
       if container = json_container_text(stripped)
-        return container_carries_tagged_leaf?(container, vars, depth)
+        return container_carries_tagged_leaf?(container, vars, depth, name, history)
       end
       if single_top_level_span?(stripped) && (stored = vars[name]?) && (stored.as_h? || stored.as_a?)
-        return true if container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth)
+        return true if container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth, name, history)
       end
-      tagged_fact_copy_text?(stripped, vars, depth)
+      tagged_fact_copy_text?(stripped, vars, depth, name, history)
     end
 
     # Whether a single-span set_fact value that renders a CONTAINER still
@@ -3111,14 +3117,15 @@ module Krikri
     # filters that rebuild containers (criecm.nginx's `union(tmpmon)`,
     # issue #2034), and a container LITERAL in the expression puts a
     # fact's own tagged value inside the result as a leaf.
-    private def self.container_value_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    private def self.container_value_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
       names = ConditionalEvaluator.referenced_names(expr)
       return false if names.empty?
       literal = expr.starts_with?('[') || expr.starts_with?('{')
       host_name = host_from_vars(vars)
       names.any? do |referenced|
-        next false unless top_level_fact_name?(referenced, vars, depth + 1)
-        literal || set_fact_container_holds_tagged_leaf?(host_name, referenced, vars, depth + 1)
+        stepped = set_fact_history_step(history, referenced, owner)
+        next false unless top_level_fact_name?(referenced, vars, depth + 1, stepped)
+        literal || set_fact_container_holds_tagged_leaf?(host_name, referenced, vars, depth + 1, stepped)
       end
     end
 
@@ -3127,15 +3134,15 @@ module Krikri
     # carries the tag - only the former survives a filter that rebuilds the
     # container from the input's elements (see
     # #container_value_keeps_tagged_leaf?).
-    private def self.set_fact_container_holds_tagged_leaf?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    private def self.set_fact_container_holds_tagged_leaf?(host_name : String?, name : String, vars : Hash(String, JSON::Any), depth : Int32, history : Hash(String, Int32)? = nil) : Bool
       return false if depth > 8
-      text = set_fact_value_text(host_name, name) || return false
+      text = set_fact_value_text(host_name, name, history.try(&.[name]?) || 0) || return false
       stripped = text.strip
       if container = json_container_text(stripped)
-        return container_carries_tagged_leaf?(container, vars, depth)
+        return container_carries_tagged_leaf?(container, vars, depth, name, history)
       end
       return false unless single_top_level_span?(stripped)
-      container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth)
+      container_value_keeps_tagged_leaf?(stripped[2..-3].strip, vars, depth, name, history)
     end
 
     # The container a set_fact param's as-written wire text carries. A
@@ -3151,14 +3158,14 @@ module Krikri
       nil
     end
 
-    private def self.container_carries_tagged_leaf?(node : JSON::Any, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    private def self.container_carries_tagged_leaf?(node : JSON::Any, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
       case raw = node.raw
       when Hash
-        raw.each_value.any? { |value| container_carries_tagged_leaf?(value, vars, depth) }
+        raw.each_value.any? { |value| container_carries_tagged_leaf?(value, vars, depth, owner, history) }
       when Array
-        raw.any? { |item| container_carries_tagged_leaf?(item, vars, depth) }
+        raw.any? { |item| container_carries_tagged_leaf?(item, vars, depth, owner, history) }
       when String
-        tagged_fact_copy_text?(raw.strip, vars, depth)
+        tagged_fact_copy_text?(raw.strip, vars, depth, owner, history)
       else
         false
       end
@@ -3168,16 +3175,114 @@ module Krikri
     # the whole value is one `{{ }}` span a filter chain may pass through
     # unchanged (see #identity_preserving_filter?), rooted at a name that
     # still reads a tagged value.
-    private def self.tagged_fact_copy_text?(stripped : String, vars : Hash(String, JSON::Any), depth : Int32) : Bool
+    private def self.tagged_fact_copy_text?(stripped : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String? = nil, history : Hash(String, Int32)? = nil) : Bool
       return false unless single_top_level_span?(stripped)
-      chain = VariableSubstitutor::FilterEngine.split_chain(stripped[2..-3].strip)
+      tagged_fact_expression_text?(stripped[2..-3].strip, vars, depth, owner, history)
+    end
+
+    # Whether one `{{ }}` expression hands a tagged object back as its
+    # result: a bare (or identity-filtered) name read, or the arm a
+    # top-level jinja conditional actually RAN - its operator binds
+    # loosest and returns one arm's object as-is, so a list leaf
+    # `"{{ ansible_architecture if cond else ansible_architecture | ... }}"`
+    # stores the tagged fact itself, and every later read of the list
+    # warns again (issue #2149, live-verified against 2.21.6).
+    private def self.tagged_fact_expression_text?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
+      if (arm = selected_conditional_arm(expr, vars))
+        return false if arm.empty?
+        return tagged_fact_expression_text?(arm, vars, depth, owner, history)
+      end
+      chain = VariableSubstitutor::FilterEngine.split_chain(expr)
       return false if chain.empty?
       base = chain[0]
       # A dotted/subscripted access, a call or an operator builds a new
       # object just like a filter chain does.
       return false unless base.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       return false unless chain[1..].all? { |segment| identity_preserving_filter?(segment) }
-      top_level_fact_name?(base, vars, depth + 1)
+      top_level_fact_name?(base, vars, depth + 1, set_fact_history_step(history, base, owner))
+    end
+
+    # The arm a top-level `A if C else B` hands back, or nil when the
+    # expression carries no top-level `if` (or its test cannot be answered
+    # here). "" is a conditional without an `else` whose test is false:
+    # its result is undefined and carries nothing.
+    private def self.selected_conditional_arm(expr : String, vars : Hash(String, JSON::Any)) : String?
+      if_index = top_level_keyword_index(expr, "if")
+      return nil unless if_index
+      truthy = expr[0, if_index].strip
+      rest = expr[(if_index + 2)..].strip
+      else_index = top_level_keyword_index(rest, "else")
+      test = (else_index ? rest[0, else_index] : rest).strip
+      falsy = else_index ? rest[(else_index + 4)..].strip : ""
+      return nil if truthy.empty? || test.empty?
+      taken = conditional_arm_truthy?(test, vars)
+      return nil if taken.nil?
+      taken ? truthy : falsy
+    end
+
+    # Jinja's conditional binds loosest, so its keyword sits at bracket
+    # depth 0 and outside every quoted string - an `if` inside a filter
+    # argument or a string literal is not one.
+    private def self.top_level_keyword_index(expr : String, keyword : String) : Int32?
+      depth = 0
+      quote : Char? = nil
+      index = 0
+      while index < expr.size
+        char = expr[index]
+        if q = quote
+          quote = nil if char == q
+        elsif char == '\'' || char == '"'
+          quote = char
+        elsif char == '(' || char == '[' || char == '{'
+          depth += 1
+        elsif char == ')' || char == ']' || char == '}'
+          depth -= 1
+        elsif depth == 0 && keyword_at?(expr, index, keyword)
+          return index
+        end
+        index += 1
+      end
+      nil
+    end
+
+    private def self.keyword_at?(expr : String, index : Int32, keyword : String) : Bool
+      return false if index + keyword.size > expr.size
+      offset = 0
+      while offset < keyword.size
+        return false unless expr[index + offset] == keyword[offset]
+        offset += 1
+      end
+      before = index.zero? ? nil : expr[index - 1]
+      after = expr[index + keyword.size]?
+      !word_char?(before) && !word_char?(after)
+    end
+
+    private def self.word_char?(char : Char?) : Bool
+      return false unless char
+      char.ascii_alphanumeric? || char == '_'
+    end
+
+    # The truthiness of a conditional's test, or nil when it cannot be
+    # answered. Only TEXT survives of the write by the time a later read
+    # asks, so the test is evaluated the way a `when:` clause is - with
+    # the reads it makes silenced, since the write's own render already
+    # made and attributed them. Re-entering this analysis from inside an
+    # evaluation answers nil instead of looping.
+    @@conditional_arm_evaluations = {} of Fiber => Bool
+
+    private def self.conditional_arm_truthy?(test : String, vars : Hash(String, JSON::Any)) : Bool?
+      fiber = Fiber.current
+      return nil if @@conditional_arm_evaluations[fiber]?
+      @@conditional_arm_evaluations[fiber] = true
+      begin
+        suppress_eager_scope_deprecations do
+          ConditionalEvaluator.evaluate(test, vars)
+        end
+      rescue
+        nil
+      ensure
+        @@conditional_arm_evaluations.delete(fiber)
+      end
     end
 
     # Whether an unevaluated EXPRESSION names a top-level fact alias. The
@@ -4020,19 +4125,45 @@ module Krikri
     # own tagged value (#set_fact_fact_tagged_value?). The text is the
     # provenance, not the rendered value: copying the value would make
     # every name look like an untagged fresh object.
-    @@set_fact_value_texts = Hash(String, Hash(String, String)).new
+    #
+    # A name keeps its texts as a HISTORY because a write may read the name
+    # it writes: `tokens: "{{ tokens + [token] }}"` templates against the
+    # value the PREVIOUS write stored, so answering that self-reference has
+    # to step one generation back instead of re-reading the text being
+    # resolved (issue #2149, wcm_io_devops.aem_dispatcher: once the write
+    # became a `{{ }}` span, the earlier list literal that carried the
+    # tagged leaf was no longer visible and every later read went silent).
+    @@set_fact_value_texts = Hash(String, Hash(String, Array(String))).new
 
     def self.set_set_fact_value_text(host_name : String, name : String, text : String) : Nil
-      (@@set_fact_value_texts[host_name] ||= {} of String => String)[name] = text
+      texts = (@@set_fact_value_texts[host_name] ||= {} of String => Array(String))
+      (texts[name] ||= Array(String).new) << text
     end
 
     def self.clear_set_fact_value_text(host_name : String, name : String) : Nil
       @@set_fact_value_texts[host_name]?.try(&.delete(name))
     end
 
-    def self.set_fact_value_text(host_name : String?, name : String) : String?
+    # *generation* counts writes back from the newest: 0 is the text the
+    # last write templated.
+    def self.set_fact_value_text(host_name : String?, name : String, generation : Int32 = 0) : String?
       return nil unless host_name
-      @@set_fact_value_texts[host_name]?.try(&.[name]?)
+      texts = @@set_fact_value_texts[host_name]?.try(&.[name]?)
+      return nil unless texts
+      index = texts.size - 1 - generation
+      index < 0 ? nil : texts[index]
+    end
+
+    # The write-history offset every reference inside *owner*'s value text
+    # resolves at. Absent means the newest write; a name its own write
+    # names reads the generation BEFORE that write, and the step has to
+    # ride the lookups below (see @@set_fact_value_texts).
+    private def self.set_fact_history_step(history : Hash(String, Int32)?, name : String, owner : String?) : Hash(String, Int32)?
+      generation = (history.try(&.[name]?) || 0) + (owner == name ? 1 : 0)
+      return history if generation == 0
+      stepped = (history || {} of String => Int32).dup
+      stepped[name] = generation
+      stepped
     end
 
     # Names whose set_fact value was a `default()`/`d()` FALLBACK to a

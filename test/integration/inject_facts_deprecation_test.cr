@@ -2729,3 +2729,90 @@ describe "INJECT_FACTS_AS_VARS deprecation from a container value read in assert
     stderr.includes?(":3:14").must_equal(false)
   end
 end
+
+# Issue #2149, wcm_io_devops.aem_dispatcher: `tarball_name.yml` builds a list
+# whose leaf is a CONDITIONAL handing the fact through
+# (`{{ ansible_architecture if ... else ansible_architecture | ... }}`) and
+# then rewrites it from itself (`tokens: "{{ tokens + [token] }}"`). Real
+# tags the fact's own object, which the taken arm returns as-is and the list
+# `+` hands through, so every later template reading the name trips the
+# block again - one per write (live-verified against 2.21.6: origins at the
+# list leaf's own value token, the self-referencing rewrite and the join).
+describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write names" do
+  it "keeps the tag a conditional leaf carried through a self-referencing rewrite" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-self-write-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: build the token list
+            set_fact:
+              tokens:
+                - "dispatcher"
+                - "{{ ansible_system | lower }}"
+                - "{{ ansible_architecture if '4.3.3' is version('4.3.3', '>=') else ansible_architecture | regex_replace('_', '-') }}"
+          - name: add a token from the list itself
+            set_fact:
+              tokens: "{{ tokens + ['ssl'] }}"
+          - name: build the tarball name from the list
+            set_fact:
+              tarball: "{{ tokens | join('-') }}.tar.gz"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
+    err.must_include("Origin: #{playbook}:9:13\n")
+    err.must_include("Origin: #{playbook}:13:17\n")
+    err.must_include("Origin: #{playbook}:16:18\n")
+    (err.index!("Origin: #{playbook}:13:17") < err.index!("Origin: #{playbook}:16:18")).must_equal(true)
+  end
+
+  # The other half of the same rule: only the ARM THAT RAN hands its object
+  # back, and only a leaf a write actually carried keeps the tag. A
+  # conditional whose taken arm is a literal prints nothing at its later
+  # read, and a chain started from an untagged list stays silent however
+  # often it is rewritten from itself (live-verified against 2.21.6).
+  it "stays silent when the taken arm or the rewritten list carries no tag" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-self-write-silent-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          plain_list:
+            - "alpha"
+        tasks:
+          - name: a literal arm wins over the fact arm
+            set_fact:
+              picked:
+                - "{{ 'literal' if true else ansible_system }}"
+          - name: read the picked list
+            debug:
+              msg: "{{ picked | join('-') }}"
+          - name: start a chain from an untagged list
+            set_fact:
+              chain: "{{ plain_list + ['a'] }}"
+          - name: rewrite the chain from itself
+            set_fact:
+              chain: "{{ chain + ['b'] }}"
+          - name: read the chain
+            debug:
+              msg: "{{ chain | join('-') }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    err.must_include("Origin: #{playbook}:11:13\n")
+  end
+end
