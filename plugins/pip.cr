@@ -593,6 +593,58 @@ module Krikri
       (?:[-_.]?dev[-_.]?[0-9]*)?
     \z/ix
 
+    # One `name:` entry as pip.py hands it to pip: real appends
+    # `to_native(Package(pkg))`, i.e. `str(packaging's Requirement)`,
+    # which RE-SERIALIZES the requirement instead of echoing the role's
+    # own text - extras and version specifiers come out sorted
+    # (`str(SpecifierSet)` joins sorted `str(specifier)`), whitespace
+    # around the specifier disappears, and a marker is reintroduced
+    # after `"; "`. A role's `zeroc-ice>=3.6,<3.7` therefore reaches
+    # pip as `zeroc-ice<3.7,>=3.6`, and since pip.py reports that argv
+    # in the result's `cmd` key, the task output spelled it differently
+    # (ome.ice, issue #2132). Anything packaging's grammar rejects keeps
+    # pip.py's own raw fallback: `Package.package_name` is the string it
+    # was built from, so VCS urls and file paths pass through verbatim.
+    private def canonical_requirement(package : String) : String
+      return package unless parsable_requirement?(package)
+      match = /\A([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[([^\]]*)\])?(.*)\z/.match(package.strip)
+      return package unless match
+
+      rest = match[3]
+      marker = nil
+      if semicolon = rest.index(';')
+        marker = rest[(semicolon + 1)..].strip
+        # An empty marker is not something packaging's grammar accepts,
+        # so pip.py kept the raw string - hand back that same raw text.
+        return package if marker.empty?
+        rest = rest[0...semicolon]
+      end
+
+      specifier = rest.strip
+      normalized = specifier.empty? ? "" : normalized_specifier(specifier)
+      return package unless normalized
+
+      canonical = String.build do |str|
+        str << match[1]
+        if extras = match[2]?
+          items = canonical_extras(extras)
+          str << '[' << items.join(',') << ']' unless items.empty?
+        end
+        str << normalized
+        str << "; " << marker if marker
+      end
+      canonical
+    end
+
+    # packaging keeps a requirement's extras in a frozenset, so
+    # `str(Requirement)` emits them deduplicated and sorted.
+    private def canonical_extras(extras : String) : Array(String)
+      items = extras.split(',').map(&.strip).reject(&.empty?)
+      items.uniq!
+      items.sort!
+      items
+    end
+
     # `pip show pip`'s Version line (real's _get_package_info on itself).
     private def installed_pip_version(pip_bin : String) : String?
       result = remote_exec("#{quoted_command(pip_bin)} show pip")
@@ -1424,17 +1476,25 @@ module Krikri
         key_order: ["changed", "stdout"])
     end
 
+    # The install command's package words: a requirements file passes
+    # through verbatim, every other target is split back apart (see
+    # #install's comment on the parser's comma-joining) and re-serialized
+    # the way pip.py hands each Package to pip (#canonical_requirement).
+    private def install_package_words(target : String, requirements : String?) : Array(String)
+      return target.split(' ').reject(&.empty?) if requirements
+      split_requirements(target).map { |package| canonical_requirement(package) }
+    end
+
     # The shell-quoted install target: a requirements file passes through
-    # verbatim, every other target is split back apart (see #install's
-    # comment on the parser's comma-joining) and each element re-quoted,
+    # verbatim, every other target is quoted one package word at a time,
     # carrying the -e flag when editable: is set.
     private def quoted_install_target(target : String, requirements : String?, editable : Bool) : String
       return target if requirements
-      split_requirements(target).map { |tval| editable ? "-e #{Process.quote(tval)}" : Process.quote(tval) }.join(" ")
+      install_package_words(target, nil).map { |tval| editable ? "-e #{Process.quote(tval)}" : Process.quote(tval) }.join(" ")
     end
 
     private def install_argv(pip_bin : String, upgrade : Bool, force_reinstall : Bool, extra : String, requirements : String?, target : String, editable : Bool = false) : Array(String)
-      argv_target = requirements ? target.split(' ').reject(&.empty?) : split_requirements(target)
+      argv_target = install_package_words(target, requirements)
       argv_target = argv_target.flat_map { |tval| editable ? ["-e", tval] : [tval] } if editable && requirements.nil?
       pip_bin.split(' ').reject(&.empty?) + ["install"] + (upgrade ? ["-U"] : [] of String) + (force_reinstall ? ["--force-reinstall"] : [] of String) + extra.split(' ').reject(&.empty?) + argv_target
     end
