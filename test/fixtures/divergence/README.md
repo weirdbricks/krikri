@@ -130,8 +130,9 @@ localhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3
 
 That silences the discovery path in both engines and keeps the transcript
 machine-independent. The `[local]` host var is the placement both engines
-resolve identically - a play-level `vars:` pin is not enough (krikri's implicit
-gather only reads host vars and role defaults).
+resolve identically - a play-level `vars:` pin is not enough (both engines do
+honour one, but only the host pin also reaches ansible's implicit localhost
+when a play names no inventory host).
 
 ## Adding a case
 

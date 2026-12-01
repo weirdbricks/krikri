@@ -1,0 +1,5 @@
+# The role's own first task, kept so the role is a normal one: the gather
+# fails before it runs, in both engines.
+- name: configure installation
+  ansible.builtin.debug:
+    msg: "not reached: Gathering Facts fails first"

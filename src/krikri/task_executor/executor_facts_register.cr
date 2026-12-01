@@ -288,20 +288,15 @@ module Krikri
     end
 
     # The effective ansible_python_interpreter for the implicit setup
-    # task: Ansible applies role defaults at gather time too, and krikri
-    # stores role defaults unrendered, so the value may itself be Jinja
-    # (e.g. "{{ pypy_dir }}/bin/python"). Host vars win over role
-    # defaults, matching Ansible's precedence.
+    # task: the gather's context already carries the play's whole var
+    # stack, which is what ansible's setup task resolves the interpreter
+    # from too, and krikri stores the role layers unrendered, so the value
+    # may itself be Jinja (e.g. "{{ pypy_dir }}/bin/python").
     private def effective_python_interpreter(host : Host, vars_context : Hash(String, JSON::Any)) : String?
-      return nil unless host.vars.has_key?("ansible_python_interpreter") ||
-                        @all_role_defaults.has_key?("ansible_python_interpreter")
-
-      context = vars_context.dup
-      @all_role_defaults.each { |key, value| context[key] ||= value }
-      raw = context["ansible_python_interpreter"]?
+      raw = vars_context["ansible_python_interpreter"]?
       return nil unless raw
 
-      rendered = render_task_var_value(raw, context, host.name)
+      rendered = render_task_var_value(raw, vars_context, host.name)
       value = rendered.as_s?
       return nil unless value && !value.empty?
       value
@@ -421,8 +416,8 @@ module Krikri
     # the gather before any facts module runs (issue #1419,
     # jedimt.authorized_keys - ansible's fatal vs krikri's ok). See
     # check_task_connection_password for the regular-task path.
-    private def gather_connection_password_failure(host : Host) : ConnectionKeywordError?
-      context, origins = gather_connection_var_layers(host)
+    private def gather_connection_password_failure(host : Host, context : Hash(String, JSON::Any),
+                                                   origins : Hash(String, VarOrigin)) : ConnectionKeywordError?
       key = connection_password_var_key(context)
       return nil unless key
       text = context[key]?.try(&.as_s?)
@@ -446,22 +441,18 @@ module Krikri
     end
 
     private def gather_facts_for_host_measured(host : Host) : {Bool, String?, Bool}
-      vars_context = Hash(String, JSON::Any).new
-      host.vars.each { |key, value| vars_context[key] = value }
-
-      # Role defaults are visible play-wide in Ansible - the play's static
-      # roles are compiled (and their defaults merged into the play's var
-      # stack) before ANY task runs, the implicit setup task included.
-      # Lowest var layer: below the host's own inventory vars, above the
-      # play's `connection:` keyword (vars always beat keywords).
-      # vinealvees.general_configs (issue #811) lives entirely on this:
-      # its defaults set `ansible_connection: network_cli` +
-      # `ansible_network_os: ios`, Ansible's smart gather therefore
-      # resolves the ios facts module over the network connection and
-      # fails Gathering Facts fatally, while this engine's gather - which
-      # used to see only the host's own vars - happily ssh'd out, booked
-      # ok=1 and ran role tasks Ansible never reached.
-      @all_role_defaults.each { |key, value| vars_context[key] ||= value }
+      # The play's whole var stack, not just the host's inventory vars:
+      # ansible merges the play's static roles (defaults AND vars/main.yml),
+      # the play's own vars and its vars_files into every task's vars before
+      # the first one runs, so the implicit setup task resolves its
+      # connection from them too. vinealvees.general_configs (issue #811)
+      # lives on the role-default layer: its `ansible_connection:
+      # network_cli` makes ansible gather over the network connection and
+      # fail the gather. tecnativa.hetzner_rescue_installimage (issue #2150)
+      # lives on the role-vars layer: its `ansible_port: 22` outranks the
+      # inventory's 2322, so ansible dialed 22 and went UNREACHABLE while a
+      # gather that saw only the inventory port reached the host.
+      vars_context, origins = gather_connection_var_layers(host)
 
       # The implicit setup task runs under the play's connection too: the
       # play-level `connection:` keyword fills in only where no
@@ -473,14 +464,6 @@ module Krikri
       if play_connection = @connection
         vars_context["ansible_connection"] ||= JSON::Any.new(play_connection)
       end
-
-      # -e extra vars are ansible's highest-precedence var layer and apply
-      # to the implicit setup task exactly like any other task, so
-      # `-e ansible_connection=local` has to reach its connection
-      # resolution too. Without them the gather kept the inventory's
-      # connection (ssh, or an unsupported plugin) while every regular
-      # task honored the override (live-verified vs 2.21.5, issue #1836).
-      @extra_vars.each { |key, value| vars_context[key] = value }
 
       # The implicit setup task inherits the play's own become: keyword, and
       # real post-validates it on the PlayContext before resolving the
@@ -496,7 +479,7 @@ module Krikri
       # BEFORE resolving its connection plugin, so a connection keyword
       # whose own value fails to render is the failure the gather reports
       # (issue #1419) - not the plugin resolution below.
-      if keyword_failure = gather_connection_password_failure(host)
+      if keyword_failure = gather_connection_password_failure(host, vars_context, origins)
         @facts_connection_keyword_failures[host.name] = keyword_failure
         return {false, keyword_failure.message, false}
       end
