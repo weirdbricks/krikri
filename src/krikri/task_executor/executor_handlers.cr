@@ -963,6 +963,22 @@ module Krikri
       execute_handler_plugin_attempt(handler, host, vars_context)
     end
 
+    # A handler whose own when: raises gets the same two-level [ERROR]
+    # chain a regular task's does, printed under the RUNNING HANDLER
+    # banner and ahead of the fatal line (live-verified vs 2.21.6, issue
+    # #2181: lean_delivery.sonarqube's "Show logs" handler raises in
+    # check mode because its uri_result never registered a content key).
+    # A looped handler's chain prints once, before its per-item failed
+    # lines, since emit_when_error_chain dedups on the whole formatted
+    # text. no_log does not suppress it - real prints the chain and
+    # censors only the result.
+    private def handler_when_error_result(ex : WhenEvaluationError, handler : Task, host : Host) : JSON::Any
+      unless Krikri::Oneline.enabled?
+        emit_when_error_chain(handler, ex.message || "", host, cause_text: ex.cause_text)
+      end
+      when_error_result(ex, handler, host, pre_keyword_failure: true)
+    end
+
     # Real skips a when:-false handler before its attempt loop ever starts,
     # so the skipped result carries no attempts key and no FAILED - RETRYING
     # line (live-verified vs real ansible-playbook). A when: that raises is
@@ -1056,7 +1072,7 @@ module Krikri
           begin
             reached = evaluate_when_items(handler, vars_context, host)
           rescue ex : WhenEvaluationError
-            return when_error_result(ex, handler, host, pre_keyword_failure: true)
+            return handler_when_error_result(ex, handler, host)
           end
         end
         # A mapping-form `action:`/`local_action:` handler whose module
@@ -1114,8 +1130,8 @@ module Krikri
           # execute_handler_loop's per-item aggregation for a looped
           # handler) exactly like the substitute_task_params rescue just
           # below - same shape when_error_result already builds for
-          # execute_task_once.
-          return when_error_result(ex, handler, host, pre_keyword_failure: true)
+          # execute_task_once, plus the [ERROR] chain real prints for it.
+          return handler_when_error_result(ex, handler, host)
         end
 
         unless when_result
