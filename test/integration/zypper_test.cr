@@ -33,7 +33,11 @@ describe "zypper plugin argument validation" do
   end
 
   it "rejects an unknown parameter with the spec-keys-then-aliases wording" do
-    result = PluginSpecHelper.run("zypper", {"name" => "SuSEfirewall2", "bogus" => "1"})
+    result = PluginSpecHelper.run("zypper", {
+      "name"                 => "SuSEfirewall2",
+      "bogus"                => "1",
+      "_ansible_action_name" => "zypper",
+    })
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
@@ -41,6 +45,48 @@ describe "zypper plugin argument validation" do
       "allow_vendor_change, auto_import_keys, clean_deps, disable_gpg_check, disable_recommends, " \
       "extra_args, extra_args_precommand, force, force_resolution, name, oldpackage, quiet, " \
       "replacefiles, simple_errors, skip_post_errors, state, type, update_cache (pkg, refresh).")
+  end
+
+  # Real's AnsibleModule names itself after the task's action string, not
+  # after the plugin its loader resolved (issue #2170, same shape as
+  # #2159): the generated playbook's `community.general.zypper:` task with
+  # the typo'd `oldpackaeg`/`skip_post_errors_bogus` keys failed with
+  # "(community.general.zypper)" while krikri said "(zypper)".
+  it "names an FQCN task's module by the spelling the task wrote" do
+    result = PluginSpecHelper.run("zypper", {
+      "name"                 => "odqpvx",
+      "_ansible_action_name" => "community.general.zypper",
+      "_module_name"         => "community.general.zypper",
+      "oldpackaeg"           => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include(
+      "Unsupported parameters for (community.general.zypper) module: oldpackaeg.")
+  end
+
+  it "names a bare scoped task's module by the bare spelling it wrote" do
+    result = PluginSpecHelper.run("zypper", {
+      "name"                 => "odqpvx",
+      "_ansible_action_name" => "zypper",
+      "_module_name"         => "community.general.zypper",
+      "oldpackaeg"           => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Unsupported parameters for (zypper) module: oldpackaeg.")
+    result["msg"].as_s.wont_include("(community.general.zypper)")
+  end
+
+  # AnsibleModule runs its required-argument check before the type/value
+  # checks and appends UnsupportedError last, so a task carrying both a
+  # typo'd key and no `name:` fails the required check (live-verified vs
+  # ansible-core 2.21.6, issue #2170).
+  it "rejects a missing name ahead of an unsupported parameter" do
+    result = PluginSpecHelper.run("zypper", {"state" => "present", "bogus" => "1"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("missing required arguments: name")
   end
 
   it "fails a non-boolean quiet with parameters.py wording" do
