@@ -3478,6 +3478,11 @@ module Krikri
     # Literal (untemplated) notify lists never enter here - the notify
     # site dispatches them straight to #notify_handlers.
     private def notify_looped_items(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), skipped_items : Hash(Int32, SkippedLoopItem), notify_list : Array(String), base_vars_context : Hash(String, JSON::Any)?) : Nil
+      # Each item's execution left ITS OWN rendered names in the
+      # post-validation cache; this dispatch re-renders every item against
+      # its bound context, so drop the last item's entry rather than let
+      # the first item notify with names rendered for another item.
+      @rendered_notify_names.delete({task, host})
       context_base = base_vars_context || build_vars_context(task, host)
       loop_var = task.loop_var
       index_var = task.index_var

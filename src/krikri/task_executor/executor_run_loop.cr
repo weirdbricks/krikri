@@ -3179,6 +3179,11 @@ module Krikri
         return no_log_keyword_failure_json(task, undefined)
       end
 
+      # Same notify post-validation render as execute_task_once: the
+      # batched member's own execution raises the deprecation whether or
+      # not it ends up notifying (see #render_notify_post_validate).
+      render_notify_post_validate(task, host, vars_context, substitutor)
+
       begin
         substitute_block_name_chain(task, substitutor)
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
@@ -3904,6 +3909,12 @@ module Krikri
       if task.unresolvable_mapping_module? && python_module_source_for(task).nil?
         return unresolvable_mapping_module_failure(task)
       end
+
+      # Real templates the task's notify list with the task, after the
+      # conditional and before the module runs (see
+      # #render_notify_post_validate), so its fact deprecation is raised
+      # even when the result ends up unchanged or failed.
+      render_notify_post_validate(task, host, vars_context, substitutor, cache: loop_item.nil? && loop_index.nil?)
 
       begin
         substitute_block_name_chain(task, substitutor)

@@ -21,45 +21,98 @@ module Krikri
         return
       end
 
-      vars_context = override_vars_context || build_vars_context(task, host)
-      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
-      notify_list.each do |handler_name|
-        # A `notify: "{{ some_list_var }}"` whose ENTIRE value is one
-        # pure `{{ }}` span can itself resolve to a real LIST of
-        # handler names, not just a single name - Ansible notifies
-        # every element (and, for an EMPTY list, notifies nothing at
-        # all - no error). Verified live against ansible-core 2.19.12.
-        # #substitute always flattens to one STRING (Crinja's own
-        # repr for an empty list is the literal text "[]"), which used
-        # to be treated as a single handler literally NAMED "[]" -
-        # found via ome.ice's own dependency role ome.deploy_archive,
-        # whose `notify: "{{ deploy_archive_notifies }}"` (default: an
-        # empty list) crashed the whole run with "The requested
-        # handler '[]' was not found" instead of silently notifying
-        # nothing.
-        stripped = handler_name.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}")
-          structural = begin
-            VariableSubstitutor::JinjaRenderer.evaluate_structured(
-              stripped[2..-3].strip, vars_context, strict: true
-            )
-          rescue
-            nil
-          end
-          if structural && (list = structural.as_a?)
-            list.each do |item|
-              name = item.as_s? || item.to_s
-              raise_unless_handler_exists(name, task, host)
-              @handler_runner.notify(host, name)
-            end
-            next
-          end
-        end
-
-        rendered = handler_name.includes?("{{") ? (substitutor.substitute(handler_name) rescue handler_name) : handler_name
-        raise_unless_handler_exists(rendered, task, host)
-        @handler_runner.notify(host, rendered)
+      names = @rendered_notify_names.delete({task, host})
+      unless names
+        vars_context = override_vars_context || build_vars_context(task, host)
+        substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+        names = render_notify_list(task, notify_list, vars_context, substitutor)
       end
+
+      # Matching renders handler names of its own, which is not a read of
+      # THIS notify value, so it runs outside the site registered above.
+      names.each do |handler_name|
+        raise_unless_handler_exists(handler_name, task, host)
+        @handler_runner.notify(host, handler_name)
+      end
+    end
+
+    # The handler names each executed task's templated `notify:` rendered
+    # to, per host - see #render_notify_post_validate. Keyed by identity
+    # (holding the Task itself, so a looped task's per-item duplicate
+    # stays alive and cannot be confused with a later task) rather than by
+    # a name, which a reused object id could not keep apart.
+    @rendered_notify_names = Hash(Tuple(Task, Host), Array(String)).new
+
+    # Renders *task*'s templated `notify:` list for *host* WITHOUT
+    # notifying anything, keeping the names for the notifying dispatch of
+    # the same execution. Real post-validates the list as part of running
+    # the task (executor/task_executor.py's _execute_internal, after the
+    # conditional and before the module runs), so a fact read inside it
+    # prints its INJECT_FACTS_AS_VARS block even when the result turns out
+    # unchanged - or failed - and the strategy never notifies at all
+    # (live-verified against 2.21.6: an unchanged notifying task still
+    # printed the block, issue #2127).
+    private def render_notify_post_validate(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor? = nil, cache : Bool = true) : Nil
+      notify_list = task.notify
+      return if notify_list.nil? || notify_list.empty?
+      return unless notify_list.any?(&.includes?("{{"))
+      sub = substitutor || VarSubstitutor.new(vars: vars_context, host_name: host.name)
+      names = render_notify_list(task, notify_list, vars_context, sub)
+      # A LOOPED item never reuses this: #notify_looped_items re-renders
+      # every item against its bound context, so holding each item's
+      # duplicate task alive here would only grow the cache.
+      @rendered_notify_names[{task, host}] = names if cache
+    end
+
+    # Renders one task's whole `notify:` list. Real post-validates the
+    # WHOLE list in ONE templating operation (playbook/base.py's
+    # post_validate hands the list, not its entries, to Templar#template),
+    # so a top-level fact read inside it prints the INJECT_FACTS_AS_VARS
+    # block once, Origin'd at the notifying scalar. Without a render site
+    # the read had no placeable Origin and stayed silent (issue #2127:
+    # ableton.prometheus_node_exporter's `notify: "Restart node_exporter
+    # for {{ ansible_service_mgr }}"` printed nothing, while real named the
+    # notify value token and its excerpt). Live-verified against 2.21.6, a
+    # two-entry list included: one block, at the first entry that read a
+    # fact.
+    private def render_notify_list(task : Task, notify_list : Array(String), vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Array(String)
+      VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "notify", notify_list.join("\n"))
+      begin
+        notify_list.flat_map { |handler_name| render_notify_names(handler_name, vars_context, substitutor) }
+      ensure
+        VarSubstitutor.pop_current_task_param
+      end
+    end
+
+    # The handler names one `notify:` entry resolves to. A
+    # `notify: "{{ some_list_var }}"` whose ENTIRE value is one pure `{{ }}`
+    # span can itself resolve to a real LIST of handler names, not just a
+    # single name - Ansible notifies every element (and, for an EMPTY list,
+    # notifies nothing at all - no error). Verified live against
+    # ansible-core 2.19.12. #substitute always flattens to one STRING
+    # (Crinja's own repr for an empty list is the literal text "[]"), which
+    # used to be treated as a single handler literally NAMED "[]" - found
+    # via ome.ice's own dependency role ome.deploy_archive, whose
+    # `notify: "{{ deploy_archive_notifies }}"` (default: an empty list)
+    # crashed the whole run with "The requested handler '[]' was not found"
+    # instead of silently notifying nothing.
+    private def render_notify_names(handler_name : String, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Array(String)
+      stripped = handler_name.strip
+      if stripped.starts_with?("{{") && stripped.ends_with?("}}")
+        structural = begin
+          VariableSubstitutor::JinjaRenderer.evaluate_structured(
+            stripped[2..-3].strip, vars_context, strict: true
+          )
+        rescue
+          nil
+        end
+        if structural && (list = structural.as_a?)
+          return list.map { |item| item.as_s? || item.to_s }
+        end
+      end
+
+      rendered = handler_name.includes?("{{") ? (substitutor.substitute(handler_name) rescue handler_name) : handler_name
+      [rendered]
     end
 
     # Batching-only, deliberately narrower than #handler_answers_to?:
