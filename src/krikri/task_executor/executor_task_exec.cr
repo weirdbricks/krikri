@@ -392,15 +392,36 @@ module Krikri
       # post-finalization, inside the action plugin). Treating the raw
       # template text as a provided value passed validation here and pushed
       # the failure two tasks later, at the role's own assert.
-      options.each do |option_name, _spec|
-        value = effective[option_name]? || next
-        raw = value.raw
-        next unless raw.is_a?(String) && (raw.includes?("{{") || raw.includes?("{%"))
-        begin
-          rendered = substitutor.substitute(raw, strict: true)
-          effective[option_name] = Krikri.parse_json_or_python_literal(rendered)
-        rescue ex : UndefinedVariableError
-          return validate_args_templating_failure(task, host, ex.message || "", options)
+      #
+      # A fact read inside one of those values deprecates at the VALUE's own
+      # declaration and the whole dict is ONE templating operation, keeping
+      # only its FIRST such access (live-verified vs 2.21.6: systemli
+      # .jitsi_meet's `jitsi_meet_nat_local_ip` prints its
+      # INJECT_FACTS_AS_VARS block from this very task, Origin'd at
+      # defaults/main.yml:148:26, and two spec options each reading a fact
+      # print a single block, at the earlier declaration). The values come
+      # straight out of the vars context, so nothing registered their Origin
+      # the way the engine does for a variable it resolves itself.
+      VarSubstitutor.with_arguments_dict_templating do
+        options.each do |option_name, _spec|
+          value = effective[option_name]? || next
+          raw = value.raw
+          next unless raw.is_a?(String) && (raw.includes?("{{") || raw.includes?("{%"))
+          begin
+            # A provided_arguments value is the task's own YAML rather than
+            # the variable of that name, so it carries no variable
+            # declaration to attribute a read to.
+            rendered = if provided.try(&.has_key?(option_name))
+                         substitutor.substitute(raw, strict: true)
+                       else
+                         VarSubstitutor.with_value_declaration_origin(host.name, option_name, value) do
+                           substitutor.substitute(raw, strict: true)
+                         end
+                       end
+            effective[option_name] = Krikri.parse_json_or_python_literal(rendered)
+          rescue ex : UndefinedVariableError
+            return validate_args_templating_failure(task, host, ex.message || "", options)
+          end
         end
       end
 

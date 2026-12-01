@@ -371,4 +371,23 @@ describe "validate_argument_spec output parity" do
     output.wont_include("ok: [localhost]\n")
     output.must_include("ignored=1")
   end
+
+  it "prints the fact deprecation a spec option's own value trips (issue #2149)" do
+    _, output = run_playbook("play.yml", {
+      "roles/r1/meta/argument_specs.yml" => "argument_specs:\n  main:\n    short_description: Reads a fact\n    options:\n      nat_local_ip:\n        type: str\n      hostname_copy:\n        type: str\n",
+      "roles/r1/defaults/main.yml"       => "---\nnat_local_ip: \"{{ ansible_default_ipv4.address | default(ansible_all_ipv4_addresses[0]) }}\"\nhostname_copy: \"{{ ansible_hostname }}\"\n",
+      "roles/r1/tasks/main.yml"          => "---\n- ansible.builtin.debug:\n    msg: hi\n",
+      "play.yml"                         => "- hosts: all\n  gather_facts: true\n  roles:\n    - r1\n",
+    })
+
+    # Real's action templates the dict of spec values it collected out of
+    # task_vars as ONE operation (get_args_from_task_vars), so the read is
+    # attributed to the value's own declaration and the whole dict keeps
+    # only its FIRST fact access - live-verified vs 2.21.6: two such options
+    # print a single block, at the earlier declaration.
+    output.must_include("Origin: ")
+    output.must_include("roles/r1/defaults/main.yml:2:15")
+    output.must_include("^ column 15")
+    output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(1)
+  end
 end
