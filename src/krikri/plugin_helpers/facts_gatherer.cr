@@ -1646,10 +1646,17 @@ module Krikri
       # difference(ansible_facts.keys()|list) | length > 0` with
       # default_ipv6 among the required facts, so the key's permanent
       # absence made that difference non-empty on every run and re-ran a
-      # setup task Ansible skips. A host WITH an IPv6 default route also
-      # gets {} here - the route itself is not gathered (not part of
-      # this fix).
-      facts["ansible_default_ipv6"] = {} of String => JSON::Any
+      # setup task Ansible skips. A host WITH an IPv6 default route gets
+      # the route's own fields, exactly like Ansible's get_default_
+      # interfaces - GROG.fqdn (issue #2142) gates its /etc/hosts IPv6
+      # line on `ansible_default_ipv6.address is defined` and skipped the
+      # task on an IPv6-routed host that Ansible wrote there.
+      v6_route = capture("ip", ["-6", "route", "get", DEFAULT_IPV6_PROBE])
+      if default_ipv6 = parse_default_ipv6(v6_route, dev_v6_lines)
+        facts["ansible_default_ipv6"] = default_ipv6
+      else
+        facts["ansible_default_ipv6"] = {} of String => JSON::Any
+      end
 
       # Ansible's network/linux.py only appends addresses that do not start
       # with '127.' (loopback lives in ansible_lo, never here); a role looping
@@ -1786,6 +1793,68 @@ module Krikri
         entries << JSON::Any.new(entry)
       end
       entries
+    end
+
+    # Ansible's get_default_interfaces probes both families with `route get`;
+    # its IPv6 destination is ipv6.google.com, and whether that probe prints
+    # a route is what decides whether ansible_default_ipv6 has any content at
+    # all. A host with no IPv6 default route answers `RTNETLINK answers:
+    # Network is unreachable` on stderr with no stdout, which LinuxNetwork
+    # drops before parsing (its `if not out: continue`).
+    DEFAULT_IPV6_PROBE = "2404:6800:400a:800::1012"
+
+    # ansible_default_ipv6 built from that probe's output plus the host's
+    # inet6 lines: the route fills gateway/interface/address as the words
+    # appear (get_default_interfaces sets each while scanning), the matching
+    # inet6 line adds prefix/scope, and the address-owning device's sysfs
+    # files add macaddress/mtu/type (parse_ip_output). nil when the probe
+    # printed no usable route - the empty-dict host.
+    def parse_default_ipv6(route_output : String, dev_v6_lines : Hash(String, Array(String)), sysfs_dir : String = "/sys/class/net") : Hash(String, Int64 | String)?
+      words = route_output.each_line.first?.to_s.split(/\s+/)
+      # LinuxNetwork trusts only output starting with the probed destination,
+      # so a stray error line must not become a fact.
+      return nil unless words.first? == DEFAULT_IPV6_PROBE
+
+      default_ipv6 = {} of String => Int64 | String
+      index = 0
+      while index < words.size - 1
+        case words[index]
+        when "dev" then default_ipv6["interface"] = words[index + 1]
+        when "src" then default_ipv6["address"] = words[index + 1]
+        when "via"
+          # A "via" repeating the destination is a direct route, not a hop.
+          default_ipv6["gateway"] = words[index + 1] unless words[index + 1] == DEFAULT_IPV6_PROBE
+        end
+        index += 1
+      end
+
+      address = default_ipv6["address"]?
+      return default_ipv6 unless address.is_a?(String)
+
+      # The fill is keyed on the ADDRESS alone, so the device it belongs to
+      # supplies macaddress/mtu/type - not necessarily the route's `dev`.
+      dev_v6_lines.each do |dev, lines|
+        line = lines.find { |candidate| candidate.matches?(/inet6\s+#{Regex.escape(address)}\//) }
+        next unless line
+
+        if prefix = line.match(/inet6\s+\S+\/(\d+)/)
+          default_ipv6["prefix"] = prefix[1]
+        end
+        if scope = line.match(/scope\s+(\S+)/)
+          default_ipv6["scope"] = scope[1]
+        end
+        if macaddress = read_trimmed(File.join(sysfs_dir, dev, "address"))
+          default_ipv6["macaddress"] = macaddress
+        end
+        if mtu = read_trimmed(File.join(sysfs_dir, dev, "mtu")).try(&.to_i64?)
+          default_ipv6["mtu"] = mtu
+        end
+        sysfs_type = read_trimmed(File.join(sysfs_dir, dev, "type")) || ""
+        default_ipv6["type"] = ANSIBLE_INTERFACE_TYPES.fetch(sysfs_type, "unknown")
+        break
+      end
+
+      default_ipv6
     end
 
     private def ipv4_mask_octets(prefix : Int32) : Array(UInt8)
