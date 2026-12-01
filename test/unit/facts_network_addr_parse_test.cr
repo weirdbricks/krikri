@@ -143,4 +143,104 @@ describe "Krikri::FactsGatherer (facts_network_addr_parse_test.cr)" do
       Krikri::FactsGatherer.parse_ipv6_addr_output("").must_be_empty
     end
   end
+
+  # Issue #2142: GROG.fqdn gates its /etc/hosts IPv6 line on
+  # `ansible_default_ipv6.address is defined`, and on the round's
+  # IPv6-routed ubuntu host real ansible wrote the line while krikri
+  # skipped the task - ansible_default_ipv6 was hardcoded to `{}` for every
+  # host. Ansible's LinuxNetwork only fills it when its `ip -6 route get
+  # 2404:6800:400a:800::1012` probe prints a route, then adds prefix/scope
+  # from the address's own inet6 line and macaddress/mtu/type from that
+  # device's sysfs files.
+  describe "#parse_default_ipv6" do
+    private def routed_ipv6_probe : String
+      "2404:6800:400a:800::1012 from :: via fe80::1 dev eth0 proto ra src 2001:db8::5 metric 100 pref medium"
+    end
+
+    private def eth0_ipv6_lines : Hash(String, Array(String))
+      {"eth0" => ["2: eth0    inet6 2001:db8::5/64 scope global dynamic eth0"]}
+    end
+
+    # Every test below proves the fact IS built, so a nil is the failure the
+    # assertion reports rather than a whole test dying on a Nil assertion.
+    private def filled(fact : Hash(String, Int64 | String)?) : Hash(String, Int64 | String)
+      fact || raise "ansible_default_ipv6 was not built"
+    end
+
+    private def ipv6_sysfs(name : String, address : String, mtu : String, type : String) : String
+      root = PluginSpecHelper.tmp_path("facts-default-ipv6", name)
+      dir = File.join(root, "eth0")
+      FileUtils.mkdir_p(dir)
+      File.write(File.join(dir, "address"), "#{address}\n")
+      File.write(File.join(dir, "mtu"), "#{mtu}\n")
+      File.write(File.join(dir, "type"), "#{type}\n")
+      root
+    end
+
+    it "fills every field LinuxNetwork fills, in its insertion order" do
+      sysfs = ipv6_sysfs("routed", "c0:bf:be:ca:61:fa", "1500", "1")
+
+      fact = Krikri::FactsGatherer.parse_default_ipv6(routed_ipv6_probe, eth0_ipv6_lines, sysfs)
+
+      # Insertion order is observable: a debug task prints the dict as is.
+      filled(fact).keys.must_equal(
+        %w[gateway interface address prefix scope macaddress mtu type])
+      filled(fact).must_equal({
+        "gateway"    => "fe80::1",
+        "interface"  => "eth0",
+        "address"    => "2001:db8::5",
+        "prefix"     => "64",
+        "scope"      => "global",
+        "macaddress" => "c0:bf:be:ca:61:fa",
+        "mtu"        => 1500_i64,
+        "type"       => "ether",
+      } of String => Int64 | String)
+    end
+
+    it "is nil (the empty-dict host) when the probe printed no route" do
+      Krikri::FactsGatherer.parse_default_ipv6("", {} of String => Array(String)).must_be_nil
+    end
+
+    it "is nil when the output is not the probed destination's own route" do
+      # `RTNETLINK answers: Network is unreachable` lands on stderr, but a
+      # route for some other destination must not become the fact either.
+      Krikri::FactsGatherer.parse_default_ipv6(
+        "2404:6800:400a:800::1013 from :: via fe80::1 dev eth0 src 2001:db8::5",
+        {} of String => Array(String)
+      ).must_be_nil
+    end
+
+    it "omits gateway when the route's via repeats the probe destination" do
+      sysfs = ipv6_sysfs("direct", "c0:bf:be:ca:61:fa", "1500", "1")
+
+      fact = Krikri::FactsGatherer.parse_default_ipv6(
+        "2404:6800:400a:800::1012 from :: via 2404:6800:400a:800::1012 dev eth0 src 2001:db8::5",
+        eth0_ipv6_lines, sysfs
+      )
+
+      filled(fact).has_key?("gateway").must_equal(false)
+      filled(fact)["address"].must_equal("2001:db8::5")
+    end
+
+    it "keeps the route's own fields when no inet6 line carries the source address" do
+      # A route whose src the address listing does not show (an address
+      # already removed, or a namespace difference) still reaches the role
+      # as a defined address - Ansible sets default_ipv6 before its addr pass.
+      fact = Krikri::FactsGatherer.parse_default_ipv6(routed_ipv6_probe, {} of String => Array(String))
+
+      filled(fact).must_equal({
+        "gateway"   => "fe80::1",
+        "interface" => "eth0",
+        "address"   => "2001:db8::5",
+      } of String => Int64 | String)
+    end
+
+    it "reports an unmapped sysfs type as unknown, like INTERFACE_TYPE" do
+      sysfs = ipv6_sysfs("unknown-type", "c0:bf:be:ca:61:fa", "1500", "803")
+
+      fact = Krikri::FactsGatherer.parse_default_ipv6(routed_ipv6_probe, eth0_ipv6_lines, sysfs)
+
+      filled(fact)["type"].must_equal("unknown")
+    end
+  end
 end

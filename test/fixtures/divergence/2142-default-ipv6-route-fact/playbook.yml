@@ -1,0 +1,22 @@
+---
+# GROG.fqdn's own "Add entry to /etc/hosts (ipv6)" task from
+# roles/GROG.fqdn/tasks/main.yml, verbatim apart from its dest (the role writes
+# /etc/hosts; a corpus case may not mutate the machine, so it writes the
+# `hosts` fixture beside it) and the two role defaults it interpolates. The
+# round's host had an IPv6 default route - see env.txt/fakebin for why this
+# case supplies one.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    fqdn_full: localhost.localdomain
+    fqdn_short: localhost
+  tasks:
+    - name: Add entry to /etc/hosts (ipv6)
+      ansible.builtin.lineinfile:
+        dest: "{{ playbook_dir }}/hosts"
+        line: "{{ ansible_default_ipv6.address }} {{ fqdn_full }} {{ fqdn_short }}"
+        regexp: "^{{ ansible_default_ipv6.address }}"
+        state: present
+        backup: yes
+      when: ansible_default_ipv6.address is defined
