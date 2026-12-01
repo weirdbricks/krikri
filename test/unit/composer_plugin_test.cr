@@ -202,6 +202,36 @@ describe "composer plugin" do
     end
   end
 
+  it "fails an unexecutable php with run_command's OSError shape" do
+    with_composer_shim do |dir, bin_dir, state|
+      php = File.join(dir, "missing", "php")
+      work = File.join(dir, "project")
+      result = PluginSpecHelper.run("composer", {
+        "command"             => "update",
+        "working_dir"         => work,
+        "executable"          => php,
+        "composer_executable" => "17",
+        "_ansible_check_mode" => "true",
+      }, env: {"PATH" => shim_path(bin_dir)})
+
+      # composer.py hands module.run_command the argv LIST, so the php path
+      # is execve'd directly and a missing one never reaches a shell: the
+      # task reports basic.py's OSError handler, not bash's 127 line.
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error executing command.")
+      result["rc"].as_i.must_equal(2)
+      result["cmd"].as_s.must_equal(
+        "#{php} 17 help update --working-dir #{work} --no-interaction --format=json")
+      result["stdout"].as_s.must_equal("")
+      result["stderr"].as_s.must_equal("")
+      result["stdout_lines"].as_a.must_equal([] of JSON::Any)
+      result["stderr_lines"].as_a.must_equal([] of JSON::Any)
+      result["exception"].as_s.must_equal("[Errno 2] No such file or directory: b'#{php}'")
+      ran(state).must_equal("")
+    end
+  end
+
   it "fails a missing php with get_bin_path's own search list" do
     empty = PluginSpecHelper.tmp_path("composer-no-path")
     FileUtils.mkdir_p(empty)
