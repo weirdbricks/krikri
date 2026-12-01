@@ -76,31 +76,29 @@ describe Krikri::PluginHelpers::PostgresqlAcl do
     end
   end
 
-  describe ".resolve_privs" do
+  describe ".expand_privs" do
     it "expands ALL to every table privilege" do
-      Krikri::PluginHelpers::PostgresqlAcl.resolve_privs("table", "ALL").must_equal(
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", "ALL").must_equal(
         %w[SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER]
       )
     end
 
     it "expands ALL PRIVILEGES the same way" do
-      Krikri::PluginHelpers::PostgresqlAcl.resolve_privs("table", "ALL PRIVILEGES").must_equal(
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", "ALL PRIVILEGES").must_equal(
         %w[SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER]
       )
     end
 
     it "parses a comma-separated explicit list, uppercasing and trimming" do
-      Krikri::PluginHelpers::PostgresqlAcl.resolve_privs("table", " select, update ").must_equal(%w[SELECT UPDATE])
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", " select, update ").must_equal(%w[SELECT UPDATE])
     end
 
-    it "raises on an unknown privilege for the given type" do
-      assert_raises_message(Exception, /unknown table privilege/) do
-        Krikri::PluginHelpers::PostgresqlAcl.resolve_privs("table", "CONNECT")
-      end
+    it "leaves a name that is not a privilege of the type to the later check" do
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", "CONNECT").must_equal(%w[CONNECT])
     end
 
     it "resolves database privileges separately from table privileges" do
-      Krikri::PluginHelpers::PostgresqlAcl.resolve_privs("database", "ALL").must_equal(%w[CREATE CONNECT TEMPORARY])
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("database", "ALL").must_equal(%w[CREATE CONNECT TEMPORARY])
     end
   end
 
@@ -109,6 +107,12 @@ describe Krikri::PluginHelpers::PostgresqlAcl do
       Krikri::PluginHelpers::PostgresqlAcl.letter_for("table", "SELECT").must_equal('r')
       Krikri::PluginHelpers::PostgresqlAcl.letter_for("database", "CONNECT").must_equal('c')
       Krikri::PluginHelpers::PostgresqlAcl.letter_for("schema", "USAGE").must_equal('U')
+    end
+
+    it "raises on a privilege the given type does not have" do
+      assert_raises_message(Exception, /unknown table privilege/) do
+        Krikri::PluginHelpers::PostgresqlAcl.letter_for("table", "CONNECT")
+      end
     end
   end
 end

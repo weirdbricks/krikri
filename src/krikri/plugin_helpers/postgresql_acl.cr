@@ -86,20 +86,20 @@ module Krikri
         ALL_PRIVS[type]? || raise "unknown privilege type: #{type.inspect}"
       end
 
-      # Resolves "ALL"/"ALL PRIVILEGES" or a comma-separated privs: list
-      # into individual privilege names, validating each against the
-      # known set for *type*.
-      def self.resolve_privs(type : String, privs : String) : Array(String)
-        letters = PRIV_LETTERS[type]? || raise "unsupported type for postgresql_privs: #{type.inspect}"
+      # Splits a comma-separated privs: list into individual privilege
+      # names, expanding "ALL"/"ALL PRIVILEGES" against the set for
+      # *type*. The names themselves are deliberately NOT checked against
+      # it here: community.postgresql only validates privs (against its
+      # global VALID_PRIVS) after it has connected, and a name that is
+      # valid globally but not for this type is refused later, by
+      # #letter_for (or by the server).
+      def self.expand_privs(type : String, privs : String) : Array(String)
         names = privs.split(',').map(&.strip.upcase).reject(&.empty?)
 
         if names.size == 1 && (names[0] == "ALL" || names[0] == "ALL PRIVILEGES")
           return all_privs(type)
         end
 
-        names.each do |name|
-          raise "unknown #{type} privilege: #{name.inspect}" unless letters.has_key?(name)
-        end
         names
       end
 

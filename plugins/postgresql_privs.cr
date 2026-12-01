@@ -80,8 +80,9 @@ module Krikri
   #   server error, verified side by side.
   # - target_roles: comma-separated roles whose future objects the
   #   default privileges apply to (the `FOR ROLE` clause). Only valid
-  #   with `type: default_privs`, and rejected with a clear message
-  #   otherwise. When omitted, ALTER DEFAULT PRIVILEGES applies to the
+  #   with `type: default_privs`; for every other type Ansible warns
+  #   that it will be ignored and ignores it, which is what this plugin
+  #   does too. When omitted, ALTER DEFAULT PRIVILEGES applies to the
   #   role executing it, which is what `pg_default_acl.defaclrole`
   #   records and therefore what idempotency is checked against.
   # - privs: comma-separated list of privilege names, or `ALL`/
@@ -90,7 +91,10 @@ module Krikri
   #   list is passed to PostgreSQL verbatim (so `ALL` stays `ALL` in the
   #   emitted SQL, as Ansible does); it is expanded to letters only
   #   for the idempotency check, per object class, since `ALL` means
-  #   different privileges for TABLES than for SEQUENCES.
+  #   different privileges for TABLES than for SEQUENCES. The names are
+  #   validated against Ansible's own global `VALID_PRIVS` set only
+  #   after connecting (real builds its `Connection` first), so a bogus
+  #   name on an unreachable server reports the connection failure.
   # - roles: comma-separated list of role names to grant/revoke for, or
   #   `PUBLIC`
   # - state: `present` (default, GRANT) / `absent` (REVOKE)
@@ -259,6 +263,13 @@ module Krikri
           database.exec %(SET ROLE "#{session_role.gsub('"', "\"\"")}")
         end
 
+        # Real's main() builds its Connection before it looks at privs at
+        # all, so a bogus privilege name on an unreachable server reports
+        # the connection failure instead (issue #2169).
+        if invalid = invalid_privs_msg(p.type, p.privs)
+          next PluginResult.new(changed: false, failed: true, msg: invalid)
+        end
+
         run_grants(database, p)
       end
     rescue ex : DB::ConnectionRefused
@@ -297,7 +308,25 @@ module Krikri
                 else
                   apply_all_grants(database, p.type, objs, p.schema, roles, p.privs, p.state, p.grant_option, p.check_mode)
                 end
-      privs_result(changed, queries)
+      attach_target_roles_warning(privs_result(changed, queries), p)
+    end
+
+    # Ansible only WARNS about target_roles: without type: default_privs
+    # (only ALTER DEFAULT PRIVILEGES has a FOR ROLE clause, so no other
+    # type can use it) and then carries on, and it does so after the
+    # connection and its role checks - so this rides the finished result
+    # instead of failing the task before it ever connects. Wording
+    # live-verified against ansible-core 2.21.6 + community.postgresql
+    # 4.2.0.
+    private def attach_target_roles_warning(result : PluginResult, p : ResolvedParams) : PluginResult
+      return result if p.target_roles.empty? || p.type == "default_privs"
+
+      text = TARGET_ROLES_WARNING
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map { |entry| entry.as_s? || entry.to_s }
+      texts << text unless texts.includes?(text)
+      result.extra["warnings"] = JSON::Any.new(texts.map { |entry| JSON::Any.new(entry) })
+      result
     end
 
     # Ansible's own QueryBuilder, reproduced verbatim: the single
@@ -469,7 +498,9 @@ module Krikri
 
     # Each type spells "which privileges" differently: group takes none
     # at all, default_privs passes them through verbatim, everything else
-    # expands ALL against that type's own privilege set.
+    # expands ALL against that type's own privilege set. The individual
+    # names are NOT validated here - real's main() opens the connection
+    # before it checks them, so #invalid_privs_msg runs after connecting.
     private def resolve_privs_for(type : String, privs_param : String?) : Array(String)
       case type
       when "group"
@@ -479,15 +510,48 @@ module Krikri
         default_privs_list(privs_param)
       else
         raise %(Argument "privs" is required for type "#{type}".) unless privs_param
-        PluginHelpers::PostgresqlAcl.resolve_privs(type, privs_param)
+        PluginHelpers::PostgresqlAcl.expand_privs(type, privs_param)
       end
     end
 
-    private def resolve_target_roles!(type : String) : Array(String)
-      roles = (@params["target_roles"]? || "").split(',').map(&.strip).reject(&.empty?)
-      raise "target_roles is only supported for type: default_privs" if !roles.empty? && type != "default_privs"
+    # community.postgresql's own VALID_PRIVS - ONE global set, not a
+    # per-type one: `privs: SELECT` with `type: database` passes this
+    # check and is only refused later, by the server itself. Order and
+    # membership are the collection's 4.2.0 module source (the version
+    # the corpus pins), live-verified against ansible-core 2.21.6.
+    VALID_PRIVS = %w[SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER CREATE CONNECT TEMPORARY TEMP EXECUTE USAGE ALL SET ALTER_SYSTEM MAINTAIN]
 
-      roles
+    # Ansible's own wording ("Invalid privileges specified: %s" over
+    # `privs.difference(VALID_PRIVS)`), including the Python frozenset
+    # repr: real's element order is CPython's hash order, i.e. arbitrary
+    # and different between two runs for more than one invalid name, so
+    # the task's own order is used for that case. A name that is valid
+    # globally but not for this object type passes that check in real and
+    # is refused later by the server (real reports the GRANT statement it
+    # built and the server's "invalid privilege type ... for ..."), so
+    # this plugin's own wording is used for it.
+    private def invalid_privs_msg(type : String, privs : Array(String)) : String?
+      invalid = privs.reject { |priv| VALID_PRIVS.includes?(priv) }
+      unless invalid.empty?
+        return "Invalid privileges specified: frozenset({#{invalid.map { |priv| "'#{priv}'" }.join(", ")}})"
+      end
+
+      return nil if type == "default_privs"
+
+      begin
+        privs.each { |priv| PluginHelpers::PostgresqlAcl.letter_for(type, priv) }
+      rescue ex
+        return ex.message || "invalid privilege"
+      end
+      nil
+    end
+
+    # Ansible warns about (and then ignores) target_roles: for every type
+    # but default_privs; see #attach_target_roles_warning.
+    TARGET_ROLES_WARNING = %("target_roles" will be ignored Argument "type: default_privs" is required for usage of "target_roles".)
+
+    private def parse_target_roles : Array(String)
+      (@params["target_roles"]? || "").split(',').map(&.strip).reject(&.empty?)
     end
 
     private def resolve_params! : ResolvedParams
@@ -524,7 +588,7 @@ module Krikri
 
       schema = schema_param || "public"
       roles_raw = roles_param.split(',').map(&.strip).reject(&.empty?)
-      target_roles = resolve_target_roles!(type)
+      target_roles = parse_target_roles
 
       build_resolved_params(type, state, privs, privs_raw, roles_raw, objs, all_in_schema,
         target_roles, schema, login_db)
@@ -583,10 +647,9 @@ module Krikri
     # when omitted (see the class doc above for why). `ALL_IN_SCHEMA`
     # (table/sequence only) is returned as `all_in_schema: true` with an
     # empty objs list - resolved live against the DB in #execute, not
-    # here. Raises (caught alongside PostgresqlAcl.resolve_privs's own
-    # errors in #execute) rather than returning nil, so the caller
-    # doesn't need an extra nil-check branch just to get Array(String)
-    # instead of Array(String)?.
+    # here. Raises (caught by #execute's own rescue) rather than
+    # returning nil, so the caller doesn't need an extra nil-check branch
+    # just to get Array(String) instead of Array(String)?.
     private def resolve_objs!(type : String, login_db : String) : {Array(String), Bool}
       objs_param = unset_if_empty(@params["objs"]? || @params["obj"]?)
 
