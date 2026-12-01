@@ -2784,15 +2784,44 @@ module Krikri
     # served only solo tasks, so every task took one optimization and
     # forfeited the other. The daemon transport is preferred now, and
     # the script remains the fallback for the cases it cannot serve.
-    private def run_batch_steps(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step), vars : Hash(String, JSON::Any)? = nil) : Hash(Int32, JSON::Any)
-      # ansible fails a become task whose temp files root cannot chown to
-      # the become user; steps from that one on never run (fail-fast).
-      steps.each_with_index do |step, bad|
-        failure = PluginManager.become_chown_probe_failure(conn, !step.become_user.nil?, step.become_user)
-        next unless failure
-        head = bad > 0 ? run_batch_steps(host, conn, steps[0, bad], vars) : Hash(Int32, JSON::Any).new
+    #
+    # A batch is one remote round trip, so the chown probe above ran before
+    # ANY of its steps did. Ansible runs _fixup_perms2 as each task starts,
+    # after the tasks before it took effect - a role's package install and
+    # directory create are batched with the `command:` that becomes the user
+    # they create (buluma.postgres' postgres, issue #2129) - so a refusal
+    # measured at the batch's start is not final. Run the steps preceding
+    # it, then ask again; only a still-refused step is ansible's failure. A
+    # step at the head of the batch has nothing before it, so its refusal
+    # stands exactly as before.
+    private def run_batch_steps_around_chown_failure(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step), vars : Hash(String, JSON::Any)?, bad : Int32, failure : JSON::Any) : Hash(Int32, JSON::Any)
+      return {bad => failure} if bad == 0
+      head = run_batch_steps(host, conn, steps[0, bad], vars)
+      # The batch stopped at an earlier step, so this one never ran; it is
+      # booked with the refusal the up-front probe found, as before.
+      unless (0...bad).all? { |idx| head.has_key?(idx) }
         head[bad] = failure
         return head
+      end
+      if still = PluginManager.become_chown_probe_failure(conn, !steps[bad].become_user.nil?, steps[bad].become_user, refresh: true)
+        head[bad] = still
+        return head
+      end
+      # The earlier steps may have created more than one of the remaining
+      # steps' become users, so every remaining step is probed afresh too.
+      run_batch_steps(host, conn, steps[bad..], vars, reprobe_chown: true).each do |idx, result|
+        head[idx + bad] = result
+      end
+      head
+    end
+
+    private def run_batch_steps(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step), vars : Hash(String, JSON::Any)? = nil, reprobe_chown : Bool = false) : Hash(Int32, JSON::Any)
+      # ansible fails a become task whose temp files root cannot chown to
+      # the become user; steps from that one on never run (fail-fast).
+      steps.each_with_index do |step, idx|
+        if probed = PluginManager.become_chown_probe_failure(conn, !step.become_user.nil?, step.become_user, refresh: reprobe_chown)
+          return run_batch_steps_around_chown_failure(host, conn, steps, vars, idx, probed)
+        end
       end
 
       if result = try_daemon_batch(host, conn, steps, vars)

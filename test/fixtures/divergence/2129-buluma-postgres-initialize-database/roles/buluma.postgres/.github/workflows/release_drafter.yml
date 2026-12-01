@@ -1,0 +1,48 @@
+---
+#
+# Ansible managed
+#
+
+name: Release Drafter
+
+on:
+  push:
+    # branches to consider in the event; optional, defaults to default
+    branches:
+      - master
+      - main
+      - dependabot/**
+      - renovate/**
+      - testing
+    paths-ignore:
+      - "**/README.md"
+      - "**/CHANGELOG.md"
+  # pull_request event is required only for autolabeler
+  pull_request:
+    # Only following types are handled by the action, but one can default to all as well
+    types: [opened, reopened, synchronize]
+  pull_request_target:
+
+permissions: write-all
+
+concurrency:
+  group: ${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  update_release_draft:
+    permissions:
+      # write permission is required to create a github release
+      contents: write
+      # write permission is required for autolabeler
+      # otherwise, read permission is required at least
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      # Drafts your next Release notes as Pull Requests are merged into "master"
+      - uses: release-drafter/release-drafter@v7.7.0
+        # (Optional) specify config name to use, relative to .github/. Default: release-drafter.yml
+        with:
+          config-name: release-drafter.yml
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
