@@ -179,6 +179,7 @@ module Krikri
       own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
       own_vars.each { |key, value| play.all_role_vars[key] = value }
       own_var_origins.each { |key, origin| play.all_role_var_origins[key] = origin }
+      enqueue_static_import_scope(play, role_dir, playbook_dir)
       chain = play.static_preload_chain
       return if chain.includes?(role_dir)
       chain.add(role_dir)
@@ -199,6 +200,73 @@ module Krikri
       rescue
       ensure
         chain.delete(role_dir)
+      end
+    end
+
+    # Ansible compiles a STATIC import_role: into the play's own role
+    # list, so the imported role - and every role its meta/main.yml
+    # pulls in - lands in the same play-wide variable layers a `roles:`
+    # entry does. That is what makes a default reachable from tasks
+    # OUTSIDE the imported role at all, which is the whole point of the
+    # "import it to stop the undeclared variable failure" idiom
+    # (ome.omero_server's pre-tasks.yml imports ome.omero_common purely
+    # so `omero_common_basedir` resolves from ome.python3_virtualenv's
+    # own `{{ virtualenv_basedir }}/{{ env_name }}` chain, issue #2147).
+    # Only the DEFAULTS go through the queue (and only at play setup -
+    # see Play#pending_static_role_scope); the role's vars/main.yml is
+    # published by the caller above, where it has always been.
+    #
+    # Dependencies come first, matching the order Ansible appends them
+    # in; a dependency that does not resolve is skipped here rather than
+    # refused, because the runtime load of the import still reports that
+    # the way it always has.
+    private def self.enqueue_static_import_scope(play : Play, role_dir : String, playbook_dir : String, in_flight : Set(String) = Set(String).new) : Nil
+      return if in_flight.includes?(role_dir)
+      in_flight.add(role_dir)
+      dependency_dirs(role_dir, playbook_dir).each do |dep_dir|
+        enqueue_static_import_scope(play, dep_dir, playbook_dir, in_flight)
+      end
+      play.pending_static_role_scope << role_dir
+      in_flight.delete(role_dir)
+    end
+
+    # The role dirs a meta/main.yml names as dependencies, for
+    # #enqueue_static_import_scope. Tolerant on purpose: a meta file that
+    # cannot be read, or a dependency that does not resolve, is left for
+    # the import's own runtime load to report, which is where every such
+    # failure landed before this walk existed.
+    private def self.dependency_dirs(role_dir : String, playbook_dir : String) : Array(String)
+      meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
+      return [] of String unless File.exists?(meta_path)
+      deps = cached_yaml(meta_path)["dependencies"]?.try(&.as_a?)
+      return [] of String unless deps
+      dirs = [] of String
+      deps.each do |dep|
+        dep_name = begin
+          parse_role_entry(dep, meta_path, nil, nil)[0]
+        rescue
+          nil
+        end
+        next unless dep_name
+        dir = resolve_role_dir(dep_name, playbook_dir)
+        dirs << dir if dir
+      end
+      dirs
+    rescue
+      [] of String
+    end
+
+    # Publishes the queued roles' own defaults/main.yml, in queue order,
+    # once the play has been parsed - see
+    # Play#pending_static_role_scope for why the write has to wait that
+    # long.
+    def self.flush_static_role_scope(play : Play) : Nil
+      dirs = play.pending_static_role_scope
+      return if dirs.empty?
+      play.pending_static_role_scope = [] of String
+      dirs.each do |role_dir|
+        load_vars_file_main(File.join(role_dir, "defaults")).each { |key, value| play.all_role_defaults[key] = value }
+        load_vars_file_origins_main(File.join(role_dir, "defaults")).each { |key, origin| play.all_role_default_origins[key] = origin }
       end
     end
 

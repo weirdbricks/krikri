@@ -1,0 +1,4 @@
+---
+# Trimmed: the real role only creates the parent directory and probes for
+# installed services, neither of which is part of this divergence.
+[]

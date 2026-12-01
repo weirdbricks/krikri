@@ -238,4 +238,111 @@ describe "cross-role variable scope" do
       output.must_include("after=UNDEF d=UNDEF")
     end
   end
+
+  it "exposes a STATIC import_role:'s defaults to the whole play" do
+    with_root do |root|
+      write_role(root, "inner",
+        tasks: "- {name: inner, ansible.builtin.debug: {msg: inner}}\n",
+        defaults: "inner_basedir: /opt/inner\n")
+      # A role importing a role: the shape ome.omero_server uses to make
+      # its `pre-tasks.yml` chain (issue #2147).
+      write_role(root, "outer",
+        tasks: <<-YAML,
+        - ansible.builtin.import_role:
+            name: inner
+        YAML
+        defaults: "outer_basedir: \"{{ inner_basedir }}/outer\"\n")
+      write_role(root, "consumer",
+        tasks: <<-YAML)
+        - name: consumer
+          ansible.builtin.debug:
+            msg: "d={{ outer_basedir }}"
+        YAML
+
+      output = run_play(root, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: before the import
+              ansible.builtin.debug:
+                msg: "before={{ inner_basedir | default('UNDEF') }}"
+            - ansible.builtin.import_role:
+                name: outer
+            - ansible.builtin.import_role:
+                name: consumer
+            - name: after the imports
+              ansible.builtin.debug:
+                msg: "chain={{ outer_basedir }}"
+        YAML
+
+      # Ansible compiles a static import into the play's own role list, so
+      # its defaults outlive the import and are play-wide even BEFORE it
+      # runs (live-verified vs 2.21.6). The nested import's default is
+      # what makes outer's own default resolve here at all.
+      output.must_include("before=/opt/inner")
+      output.must_include("d=/opt/inner/outer")
+      output.must_include("chain=/opt/inner/outer")
+    end
+  end
+
+  it "keeps a STATIC import_role:'s meta dependency defaults play-wide, dependencies first" do
+    with_root do |root|
+      write_role(root, "depd",
+        tasks: "- {name: depd, ansible.builtin.debug: {msg: depd}}\n",
+        defaults: "col: from_dep\n")
+      write_role(root, "holder",
+        tasks: "- {name: holder, ansible.builtin.debug: {msg: holder}}\n",
+        meta: "dependencies:\n  - depd\n",
+        defaults: "col: from_holder\n")
+
+      output = run_play(root, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - ansible.builtin.import_role:
+                name: holder
+            - name: outside any role
+              ansible.builtin.debug:
+                msg: "col={{ col }}"
+        YAML
+
+      # Ansible appends the dependency before its dependent, so the
+      # dependent's own default wins the collision - and both are visible
+      # outside the roles entirely (live-verified vs 2.21.6).
+      output.must_include("col=from_holder")
+    end
+  end
+
+  it "loads a roles: entry's defaults BEFORE any static import's, however they are ordered" do
+    with_root do |root|
+      write_role(root, "listed",
+        tasks: "- {name: listed, ansible.builtin.debug: {msg: listed}}\n",
+        defaults: "col: from_listed\n")
+      write_role(root, "imported",
+        tasks: "- {name: imported, ansible.builtin.debug: {msg: imported}}\n",
+        defaults: "col: from_imported\n")
+
+      output = run_play(root, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          roles: [listed]
+          pre_tasks:
+            - ansible.builtin.import_role:
+                name: imported
+          post_tasks:
+            - name: outside any role
+              ansible.builtin.debug:
+                msg: "col={{ col }}"
+        YAML
+
+      # Ansible appends the roles: entries to the play's role list first,
+      # then the static imports in textual order, so the pre_tasks import
+      # is the LATER one and wins - even though this engine parses
+      # pre_tasks: before roles: (live-verified vs 2.21.6).
+      output.must_include("col=from_imported")
+    end
+  end
 end
