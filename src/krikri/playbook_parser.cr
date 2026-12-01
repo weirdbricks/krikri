@@ -1414,6 +1414,18 @@ module Krikri
     # while every nested static import in one parse does.
     property static_preload_chain : Set(String) = Set(String).new
 
+    # The role dirs a STATIC import_role: named, in the order Ansible's
+    # compiler appends them to the play's own role list (a role's
+    # meta/main.yml dependencies before the role itself, imports in
+    # textual order) - see RoleLoader.enqueue_static_import_scope and
+    # #flush_static_role_scope. Held back until the whole play is parsed
+    # because Ansible appends the `roles:` entries FIRST, even one
+    # written after a pre_tasks: import_role: (live-verified vs 2.21.6:
+    # `roles: [y]` plus a pre_tasks import of `x`, both defining `col`,
+    # resolves outside any role to x's value), while this engine parses
+    # pre_tasks: before roles:.
+    property pending_static_role_scope : Array(String) = [] of String
+
     # Every `roles:` entry's own defaults/main.yml and vars/main.yml,
     # merged in role order (a later role wins a name collision), kept as
     # two separate layers because Ansible ranks them either side of
@@ -3428,6 +3440,12 @@ module Krikri
         apply_play_ignore_errors(play.tasks, parse_ignore_errors(play_ignore), template_expression(play_ignore))
         apply_play_ignore_errors(play.handlers, parse_ignore_errors(play_ignore), template_expression(play_ignore))
       end
+
+      # Every STATIC import_role: this play parsed (pre_tasks:, tasks:,
+      # post_tasks:, a role's own files and their nested imports) joins
+      # the play-wide defaults layer now, i.e. after the roles: entries
+      # already published theirs - see Play#pending_static_role_scope.
+      RoleLoader.flush_static_role_scope(play)
 
       play
     end
