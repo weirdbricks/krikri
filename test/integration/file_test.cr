@@ -1108,6 +1108,29 @@ describe "file plugin" do
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     end
 
+    it "reports ok, not a failure, when chattr is not installed" do
+      # Issue #2174 (l3d.resolvconf, cold and warm): a host without
+      # e2fsprogs. basic.py's set_attributes_if_different resolves chattr
+      # with get_bin_path and, finding nothing, changes nothing and leaves
+      # the task ok; krikri ran the bare name anyway and failed the task
+      # with "chattr failed - ... No such file or directory".
+      path = tmp_path("attr_no_chattr.txt")
+      File.write(path, "x")
+
+      env = {"PATH" => "/nonexistent/2174-no-chattr-bin"}
+      result = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i"}, env: env)
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"]?.must_be_nil
+
+      # Check mode too: with no chattr to run Ansible reports nothing
+      # pending either (its `if attrcmd:` gate sits before the check-mode
+      # branch).
+      check = PluginSpecHelper.run("file", {"path" => path, "attr" => "-i", "_ansible_check_mode" => "true"}, env: env)
+      falsey?(check["failed"]?.try(&.as_bool)).must_equal(true)
+      check["changed"].as_bool.must_equal(false)
+    end
+
     it "stays idempotent for tasks without attr:" do
       path = tmp_path("attr_absent.txt")
       File.write(path, "x")

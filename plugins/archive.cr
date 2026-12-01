@@ -923,7 +923,8 @@ module Krikri
     # "chattr failed" if the chattr command itself errors, matched
     # exactly rather than silently swallowed the way chmod/chown above
     # are (that swallowing is this module's OWN documented convention,
-    # not something Ansible does for chattr).
+    # not something Ansible does for chattr). A host with no chattr
+    # installed reports ok (see BasePlugin#chattr_binary).
     private def apply_attributes(dest : String) : PluginResult?
       # chattr only runs when the flags actually differ (or the request is
       # '-'-prefixed), exactly like basic.py's set_attributes_if_different -
@@ -932,9 +933,10 @@ module Krikri
       parsed = attr_args
       return nil unless parsed
       return nil unless attr_changed?(dest)
+      chattr = chattr_binary || return nil
 
       mod, flags = parsed
-      result = remote_exec("chattr #{mod}#{shell_single_quote(flags)} #{shell_single_quote(dest)}")
+      result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{shell_single_quote(flags)} #{shell_single_quote(dest)}")
       if result[:exit_code] != 0 || !result[:stderr].empty?
         return PluginResult.new(changed: false, failed: true, msg: "chattr failed: #{result[:stdout]}#{result[:stderr]}")
       end
