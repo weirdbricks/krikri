@@ -3166,6 +3166,52 @@ module Krikri
       @@expression_op_scopes[Fiber.current]?.try(&.last?)
     end
 
+    # A task-argument DICT real templates in ONE `templar.template(args)`
+    # call - validate_argument_spec's action collects every spec option it
+    # found in task_vars and hands the whole dict to the templar. The values
+    # render under one audit context, which keeps only the FIRST fact access
+    # of the entire dict (live-verified vs 2.21.6: two spec options each
+    # reading a fact print a single block, at the earlier declaration), so
+    # this identity has to outrank the per-value expression scope a whole-
+    # value reference below it mints.
+    @@arguments_dict_templating_ops = {} of Fiber => Array(String)
+
+    def self.with_arguments_dict_templating(& : -> T) : T forall T
+      fiber = Fiber.current
+      @@expression_op_seq += 1
+      (@@arguments_dict_templating_ops[fiber] ||= Array(String).new) << "argsdict:#{@@expression_op_seq}"
+      begin
+        yield
+      ensure
+        if stack = @@arguments_dict_templating_ops[fiber]?
+          stack.pop
+          @@arguments_dict_templating_ops.delete(fiber) if stack.empty?
+        end
+      end
+    end
+
+    def self.current_arguments_dict_templating_op : String?
+      @@arguments_dict_templating_ops[Fiber.current]?.try(&.last?)
+    end
+
+    # Runs *block* with *value* - a variable's OWN stored value the caller
+    # templated itself rather than through the engine's variable
+    # resolution - registered as the value being re-rendered, so a
+    # top-level fact read inside it deprecates at that value's declaration
+    # (see #fact_read_origin). An unplaceable declaration stays unregistered:
+    # real points at the value, so the alternative would be a read this
+    # engine cannot attribute at all.
+    def self.with_value_declaration_origin(host_name : String?, name : String, value : JSON::Any, & : -> T) : T forall T
+      text = value.raw.as?(String)
+      return yield unless text && published_var_origin(host_name, name)
+      push_preparing_var(host_name, name, text, value)
+      begin
+        yield
+      ensure
+        pop_preparing_var
+      end
+    end
+
     # Real runs each LOOP ITEM in its own templating context, so the same
     # args text templated for item N+1 raises a FRESH deprecation the item's
     # own result carries (build_loop_result extends the aggregate from every
@@ -3224,6 +3270,12 @@ module Krikri
       # only the first fact access, so the pass keeps that identity (see
       # #with_loop_item_render_op).
       if op = current_loop_item_render_op
+        return op
+      end
+      # A task-argument dict templated as ONE operation outranks the scope
+      # one of its values mints: real keeps only the dict's first fact
+      # access (see #with_arguments_dict_templating).
+      if op = current_arguments_dict_templating_op
         return op
       end
       # The enclosing in-process expression evaluation is the operation
