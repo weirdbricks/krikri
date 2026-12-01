@@ -172,4 +172,76 @@ describe "skipped loop item labels under a raw-truthy no_log" do
     output.must_include("skipping: [localhost] => (item=None)")
     output.wont_include("secret-item")
   end
+
+  # Issue #2165 (and #852 before it): a `no_log:` that renders to `omit`
+  # makes the skipped result carry ansible's internal `Sentinel` class, so
+  # real's own default callback raises exporting it and prints no result
+  # line at all - only its dispatch-failure block, once per dispatch name
+  # (its Display dedupes identical text, so two such tasks give one block).
+  it "prints no result line for skipped tasks whose no_log resolves to omit" do
+    _status, output = run_skipped_no_log_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: omit no_log task one
+            ansible.builtin.command: echo never
+            no_log: '{{ item.no_log | default(omit) }}'
+            when: false
+
+          - name: omit no_log task two
+            ansible.builtin.command: echo never
+            no_log: '{{ item.no_log | default(omit) }}'
+            when: false
+      YAML
+
+    output.wont_include("skipping:")
+    output.must_include("[WARNING]: Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default': Type 'type' is unsupported for variable storage.")
+    output.must_include("<class 'ansible.module_utils.common.sentinel.Sentinel'>")
+    output.scan("[WARNING]: Callback dispatch 'v2_runner_on_skipped'").size.must_equal(1)
+    output.must_include("skipped=2")
+  end
+
+  it "drops both the item and aggregate lines of a skipped loop whose no_log resolves to omit" do
+    _status, output = run_skipped_no_log_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          awscli_users:
+        tasks:
+          - name: omit no_log loop
+            ansible.builtin.command: echo never
+            no_log: '{{ item.no_log | default(omit) }}'
+            with_items: '{{ awscli_users }}'
+            when: 'awscli_users | default(None) != None'
+      YAML
+
+    output.wont_include("skipping:")
+    output.must_include("[WARNING]: Callback dispatch 'v2_runner_item_on_skipped' failed for plugin 'default'")
+    output.must_include("[WARNING]: Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default'")
+    output.must_include("skipped=1")
+  end
+
+  # A source that resolved to ZERO items never goes through the keyword's
+  # post-validation, so real's callback exports that aggregate fine and the
+  # bare line stays.
+  it "keeps the bare skip line of an empty loop whose no_log resolves to omit" do
+    _status, output = run_skipped_no_log_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          awscli_users: []
+        tasks:
+          - name: omit no_log empty loop
+            ansible.builtin.command: echo never
+            no_log: '{{ item.no_log | default(omit) }}'
+            with_items: '{{ awscli_users }}'
+            when: 'awscli_users | default(None) != None'
+      YAML
+
+    output.must_include("skipping: [localhost]")
+    output.wont_include("Callback dispatch")
+  end
 end

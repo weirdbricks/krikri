@@ -109,6 +109,34 @@ module Krikri
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
     end
 
+    # Real's default callback dies exporting a skipped result whose
+    # `no_log:` templated to the omit sentinel, and prints no result line at
+    # all. A skip is recorded BEFORE ansible post-validates the keyword, so
+    # `Task.update_result_no_log` (playbook/base.py) stores its internal
+    # `Sentinel` class in the result's `no_log` field; exporting that result
+    # for the callback then raises `Type 'type' is unsupported for variable
+    # storage`, and `TaskQueueManager.send_callback` reports the failed
+    # dispatch instead of the line (live-verified vs ansible-core 2.21.6,
+    # issue #2165 - the same crash as #852). The banner and the recap
+    # counters are unaffected, only the result line - so this block takes its
+    # place, deduplicated by full text like every other ansible warning.
+    def self.emit_callback_skipped_dispatch_failure(item_level : Bool) : Nil
+      method_name = item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped"
+      ErrorBlock.emit_rendered_stderr(
+        "[WARNING]: Callback dispatch '#{method_name}' failed for plugin 'default': Type 'type' is unsupported for variable storage.\n" \
+        "\n" \
+        "Callback dispatch '#{method_name}' failed for plugin 'default'.\n" \
+        "\n" \
+        "#{ErrorBlock::DIRECT_CAUSE}\n" \
+        "\n" \
+        "Type 'type' is unsupported for variable storage.\n" \
+        "Origin: <unknown>\n" \
+        "\n" \
+        "<class 'ansible.module_utils.common.sentinel.Sentinel'>\n" \
+        "\n"
+      )
+    end
+
     # The -v dump for a when:-false skipped item of a debug: task: real
     # shows ONLY {false_condition, item} - with the item under the CUSTOM
     # loop_var name when loop_control sets one, plus the index_var

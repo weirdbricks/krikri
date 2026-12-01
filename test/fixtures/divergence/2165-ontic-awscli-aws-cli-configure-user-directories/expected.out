@@ -1,0 +1,22 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [AWS CLI | Configure user directories.] ***********************************
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default': Type 'type' is unsupported for variable storage.
+
+Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default'.
+
+<<< caused by >>>
+
+Type 'type' is unsupported for variable storage.
+Origin: <unknown>
+
+<class 'ansible.module_utils.common.sentinel.Sentinel'>
+

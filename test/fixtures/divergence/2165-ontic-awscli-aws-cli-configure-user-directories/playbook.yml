@@ -1,0 +1,18 @@
+---
+# The task krikri-role-tester extracted from ontic.awscli; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: 'AWS CLI | Configure user directories.'
+      become: yes
+      become_user: '{{ item.username }}'
+      no_log: '{{ item.no_log | default(omit) }}'
+      file:
+        path: '~/.aws'
+        state: 'directory'
+        owner: '{{ item.username }}'
+        group: '{{ item.group | default(item.username) }}'
+      with_items: '{{ awscli_users }}'
+      when: 'awscli_users | default(None) != None'

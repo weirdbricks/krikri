@@ -2992,8 +2992,10 @@ module Krikri
           # per-item skip result (live-verified vs 2.19.11).
           # Under the oneline stdout callback the per-item skip lines are
           # not rendered at all - the loop's single aggregate line carries
-          # the skipped items in its results array.
-          unless Krikri::Oneline.enabled?
+          # the skipped items in its results array. Real's callback also
+          # prints nothing when exporting the item result raises (see
+          # #skipped_result_callback_dropped?).
+          unless Krikri::Oneline.enabled? || skipped_result_callback_dropped?(task, item_level: true, vars_context: base_vars_context)
             puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx)}".colorize(:cyan)
           end
           # Real records EVERY iterated item in the registered `results`,
@@ -3308,7 +3310,13 @@ module Krikri
                           else
                             ""
                           end
-        puts Krikri::Oneline.skip_line(connection_host, trailing_suffix).colorize(:cyan)
+        # Real's aggregate dispatch is the second one the same skipped-item
+        # export kills - but only for a loop ITERATED and skipped by its
+        # when: (see #skipped_result_callback_dropped?); a source that
+        # resolved to zero items never goes through the keyword's
+        # post-validation at all, so its bare line always prints.
+        dropped = !skipped_items.empty? && skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
+        puts Krikri::Oneline.skip_line(connection_host, trailing_suffix).colorize(:cyan) unless dropped
         @results[host.name]["skipped"] += 1
       else
         # Any item that failed at the SSH transport level makes the whole

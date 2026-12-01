@@ -2099,6 +2099,15 @@ module Krikri
       skip_deprecations = ResultDisplay.pending_result_deprecations
 
       unless defer_display
+        # Real shows NOTHING for this result - not even the task's own
+        # captured deprecations, which its callback drops with the result -
+        # when exporting the skip to the callback raises (see
+        # #skipped_result_callback_dropped?). The recap still counts it, so
+        # only the display goes.
+        if skipped_result_callback_dropped?(task, item_level: !item_label.nil?)
+          register_skip_result(task, host, deprecations: skip_deprecations)
+          return
+        end
         # free/host_pinned's lazily-printed banner (see run_task_batch's
         # own deferral): a skipped meta: task is the one meta shape with a
         # result line, so real prints the banner - and, at -vv, the task
