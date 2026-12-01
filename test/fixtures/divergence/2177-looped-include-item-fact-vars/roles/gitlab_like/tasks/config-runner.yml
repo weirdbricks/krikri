@@ -1,0 +1,10 @@
+---
+- name: "Update config"
+  ansible.builtin.include_tasks: update-config-runner.yml
+  when:
+    - ('name = "'+gitlab_runner.name|default(ansible_facts["hostname"]+'-'+gitlab_runner_index|string)+'"') in runner_config
+    - gitlab_runner.state|default('present') == 'present'
+  loop: "{{ gitlab_runner_runners }}"
+  loop_control:
+    index_var: gitlab_runner_index
+    loop_var: gitlab_runner

@@ -2867,7 +2867,19 @@ module Krikri
           end
           item_label = include_item_display_label(task, rendered_item, vars_context, host)
           begin
-            render_task_vars(task, vars_context, host.name)
+            # A looped include's per-item vars: render re-reads the loop
+            # item, so a read of an item that IS a deprecated fact's own
+            # value belongs to this value's declaration (see
+            # with_loop_item_fact_state). The reading is captured for the
+            # render that CONSUMES the value, which for an include is a
+            # task inside the included file: real prints the block at the
+            # include's `vars:` token when that task reads it
+            # (live-verified against 2.21.6: `tasks/main.yml:16:32` for
+            # riemers.ansible-gitlab-runner's looped validate include,
+            # issue #2177), never at the include line itself.
+            with_loop_item_fact_state(task, item_fact_read) do
+              render_task_vars(task, vars_context, host.name)
+            end
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
             # Net for any template-name failure that still escapes the
             # per-item vars build (render_task_vars keeps an unknown
@@ -3039,10 +3051,32 @@ module Krikri
       groups.each { |group| run_task_batch(group[3], group[4]) }
     end
 
+    # Runs *block* inside the loop-item fact state of the include iteration
+    # being processed, so a read of the loop variable trips the
+    # INJECT_FACTS_AS_VARS block when the item IS a deprecated fact's own
+    # value (see VarSubstitutor#emit_loop_item_fact_deprecation).
+    # The loop executor pushes that state for a module task, but an
+    # include's conditional and its per-item `vars:` render are evaluated
+    # here, outside that frame - without this the block vanished for every
+    # looped include that read its item from a `when:` clause
+    # (riemers.ansible-gitlab-runner's config-runner.yml:25:7,
+    # live-verified against 2.21.6, issue #2177).
+    private def with_loop_item_fact_state(task : Task, item_fact_read : Bool, & : -> T) : T forall T
+      VarSubstitutor.push_loop_item_fact_state(task.loop_var || "item")
+      VarSubstitutor.loop_item_fact_pending = item_fact_read
+      begin
+        yield
+      ensure
+        VarSubstitutor.pop_loop_item_fact_state
+      end
+    end
+
     private def run_include_tasks_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, defer_when_stats : Bool = false, defer_run : Bool = false, collected : Array(Array(Task))? = nil, loop_entries : Array(JSON::Any)? = nil, loop_index : Int32? = nil, deferred : Array(DeferredInclude)? = nil, item_fact_read : Bool = false) : Symbol
       if task.when_condition
         begin
-          when_result = evaluate_include_when_items(task, vars_context, host)
+          when_result = with_loop_item_fact_state(task, item_fact_read) do
+            evaluate_include_when_items(task, vars_context, host)
+          end
         rescue ex : WhenEvaluationError
           # A LOOPED include's per-item when: failure must not book stats
           # here: Ansible recaps the whole looped task ONCE no matter
