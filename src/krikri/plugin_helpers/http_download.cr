@@ -1,6 +1,7 @@
 require "http/client"
 require "uri"
 require "base64"
+require "compress/gzip"
 require "./socket_connect"
 require "./cookie_jar"
 
@@ -65,7 +66,12 @@ module Krikri
         # the staged body's sha1 against dest's, so the two behaviours
         # disagree about whether a converged dest is ok or changed (issue
         # #1101) - the caller asks the target's own interpreter.
-        redirected_head_becomes_get : Bool = false
+        redirected_head_becomes_get : Bool = false,
+        # Real fetch_url's `decompress` (urls.py, default true): the body
+        # of a response whose Content-Encoding is literally gzip is
+        # inflated before the module sees it. Only get_url exposes it as a
+        # task option; every other fetch_url caller runs with the default.
+        decompress : Bool = true
 
       # What the FINAL response of a redirect-following download looked
       # like: Ansible's get_url derives a directory-dest download's
@@ -232,7 +238,7 @@ module Krikri
           # <reason>" with the reason phrase the SERVER sent.
           raise http_error(response) unless response.status_code == 200
 
-          write_body(response, dest, uri.scheme.to_s)
+          write_body(response, dest, uri.scheme.to_s, options.decompress)
           Result.new(final_url: url, headers: response.headers)
         end
       rescue ex : FetchError
@@ -631,18 +637,40 @@ module Krikri
       # A failure HERE is not fetch_url's - the request was fine and
       # returned - so it is get_url's own copyfileobj failure, reported
       # with str(ex) as the reason.
-      private def self.write_body(response : HTTP::Client::Response, dest : String, scheme : String) : Nil
+      private def self.write_body(response : HTTP::Client::Response, dest : String, scheme : String, decompress : Bool = true) : Nil
         File.open(dest, "w", 0o666) do |file|
           # A HEAD response has no body (python's http.client reads zero
           # bytes for HEAD whatever Content-Length claims), so the staged
           # file stays empty - the exact copy get_url.py's check-mode
           # comparison sees.
-          IO.copy(response.body_io, file) if response.body_io?
+          if body = response.body_io?
+            # urls.py wraps the response in GzipDecodedReader ONLY when
+            # Content-Encoding is literally "gzip" (lowercased) and the
+            # module's decompress is set; every other value - deflate,
+            # br, or the literal "None" Google Cloud Storage echoes back
+            # for a jar stored with no content-encoding - is left alone
+            # and its bytes are copied verbatim. Matching only gzip here
+            # is the whole point: the response has already been parsed
+            # with Crystal's own Content-Encoding handling switched off
+            # (see #request_headers), which is what #2151 needed.
+            if decompress && gzip_encoded?(response)
+              IO.copy(Compress::Gzip::Reader.new(body, sync_close: true), file)
+            else
+              IO.copy(body, file)
+            end
+          end
         end
       rescue IO::TimeoutError
         raise FetchError.new(FetchError::Kind::ContentCopy, "", reason: read_timeout_reason(scheme))
       rescue ex
         raise FetchError.new(FetchError::Kind::ContentCopy, "", reason: copy_failure_reason(ex))
+      end
+
+      # urls.py: `r.headers.get('content-encoding', '').lower() == 'gzip'` -
+      # the one encoding Ansible's fetch_url inflates, whatever the server
+      # called it (a `GZip` spelling still matches).
+      private def self.gzip_encoded?(response : HTTP::Client::Response) : Bool
+        response.headers["Content-Encoding"]?.try(&.downcase) == "gzip"
       end
 
       # to_native() of whatever get_url's copyfileobj handler caught. An OS
@@ -736,15 +764,32 @@ module Krikri
       # goes out without credentials and re-challenges if it needs them,
       # matching urllib's per-request auth handler rather than leaking
       # auto-added credentials to an arbitrary redirect target.
+      #
+      # Every hop also carries urllib's own `Accept-Encoding: identity`
+      # (http.client's putrequest adds it whatever the module's
+      # decompress: says; the module inflates a gzip body itself, per
+      # response - see #write_body). Sending it explicitly has a second,
+      # load-bearing effect: Crystal's HTTP::Client stops negotiating
+      # gzip on its own, and with it stops VALIDATING Content-Encoding -
+      # it abandons a response whose value it does not recognise ("not a
+      # format we support") and reports the abandoned connection as
+      # "Unexpected end of http response". urllib ignores everything
+      # except gzip. Issue #2151: Google Cloud Storage answers
+      # arknoll.selenium's jar URL with the literal
+      # `Content-Encoding: None` (the stored content-encoding, which is
+      # the string "None"), so krikri's get_url failed to download it
+      # while real ansible stored the jar - and the role's later --check
+      # run then saw a missing dest and reported changed where Ansible
+      # answered 304 and reported ok.
       private def self.request_headers(options : Options, auth_attempted : Bool) : HTTP::Headers
-        headers = options.headers
+        headers = options.headers.dup
+        headers["Accept-Encoding"] = "identity" unless headers.has_key?("Accept-Encoding")
         return headers unless options.force_basic_auth || auth_attempted
 
         u = options.username
         p = options.password
         return headers unless u && p
 
-        headers = headers.dup
         headers["Authorization"] = "Basic #{Base64.strict_encode("#{u}:#{p}")}"
         headers
       end

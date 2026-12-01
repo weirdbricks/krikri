@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Serve a GCS-shaped Selenium mirror] **************************************
+ok: [localhost]
+
+TASK [Wait for the mirror to listen] *******************************************
+ok: [localhost]
+
+TASK [create directory] ********************************************************
+changed: [localhost]
+
+TASK [Download Selenium] *******************************************************
+changed: [localhost]
+
+TASK [Download Selenium] *******************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
