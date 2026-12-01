@@ -1219,11 +1219,16 @@ because anyone intends to fix them.
   `ansible-playbook` on both hosts, same playbook) reports exactly the same hash-only state diff -
   the `file added f 0 997 600 194` line identical on both sides, the two `hash added` values
   different - so two real Ansible runs disagree here identically and no krikri change can match it.
+  The happy-path sibling (issue #2160, `name: ysjtdi` / `value: bejgyy` against an empty crontab)
+  hits the same limit at 208 bytes: 194 bytes of installer header plus the module's own 14-byte
+  variable line, so the oracle's `file added f 0 997 600 208` line matches exactly - the bodies
+  agree - and only the two `hash added` values differ, with the same `--control` result.
   The oracle needs to normalise the crontab header's staged path and timestamp before hashing that
   path. What krikri owns is pinned in-process by `test/integration/cronvar_test.cr`: an emptied
   crontab is staged as an empty file at Ansible's 20-character `/tmp/crontabXXXXXXXX` path (a longer
   File.tempfile name and the old `"\n"` body changed the installed file's size, and the newline made
-  `crontab -l` list a blank line), and a rendered one is staged verbatim.
+  `crontab -l` list a blank line), and a rendered one is staged verbatim at that same path - 14 bytes
+  for the happy-path task's line, the only part of the installed file krikri can own.
 
 - **Real ansible's own `async_status: mode: cleanup` deletes its job file under `--check`, so the kpg
   check-mode oracle counts a shared mutation as a krikri finding (kpg multi-apt_repository case,
