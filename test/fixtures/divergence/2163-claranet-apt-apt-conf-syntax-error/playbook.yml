@@ -1,0 +1,44 @@
+---
+# claranet.apt's own "Package unattended-upgrades" task (issue #2163), copied
+# from roles/claranet.apt/tasks/main.yml:69 with only what localhost needs:
+# the three role vars it interpolates are supplied at their defaults, and the
+# malformed apt configuration the role's own 99ansible template renders is
+# written into the scratch tree instead of /etc/apt/apt.conf.d (a corpus case
+# may not touch the machine). The task then hands it to apt through its own
+# `environment:`, which is how both engines make python-apt and the apt CLIs
+# read it - python-apt parses that file while importing, so the task dies
+# before any package operation runs.
+- name: claranet.apt package unattended-upgrades
+  hosts: localhost
+  gather_facts: false
+  vars:
+    apt_cache_valid_time: 0
+    apt_config_unattended_upgrades_package_state: auto
+    _apt_config_:
+      APT:
+        Periodic:
+          Unattended-Upgrade: 0
+  tasks:
+    - name: Copy the malformed apt configuration
+      ansible.builtin.copy:
+        content: |
+          // Ansible managed
+          //
+          APT::Periodic::Enable "0";
+          APT::Periodic::Unattended-Upgrade "0";
+          Unattended-Upgrade::Origins-Pattern "[ "origin=Debian, codename=bookworm, label=Debian-Security" ]";
+        dest: "{{ playbook_dir }}/99ansible"
+        mode: "0644"
+
+    - name: "Package unattended-upgrades"
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: >-
+          {%- if apt_config_unattended_upgrades_package_state == 'auto' -%}
+          {{- (_apt_config_.APT.Periodic['Unattended-Upgrade'] == 1) | ternary('present', 'absent') -}}
+          {%- else -%}
+          {{- apt_config_unattended_upgrades_package_state -}}
+          {%- endif -%}
+        cache_valid_time: "{{ apt_cache_valid_time }}"
+      environment:
+        APT_CONFIG: "{{ playbook_dir }}/99ansible"

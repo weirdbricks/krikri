@@ -445,15 +445,56 @@ module Krikri
     # instead.
     def apt_python_apt_present?(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
                                 vars : Hash(String, JSON::Any)? = nil) : Bool
+      apt_python_apt_import(exec_remote, vars)[:present]
+    end
+
+    # What that module-level `import apt` actually did, which is not a
+    # yes/no question. python-apt parses /etc/apt/apt.conf and every
+    # apt.conf.d part while importing (apt_pkg.init_config), so a host whose
+    # apt configuration will not parse raises apt_pkg.Error there - a
+    # SystemError subclass, which slips through apt.py's own module-level
+    # `except ImportError`. That is a different outcome from missing
+    # bindings: real's module dies at its first line with the exception's
+    # text as the task's only msg (issue #2163: claranet.apt's own rendered
+    # 99ansible part), where an ImportError takes the auto-install-and-
+    # respawn path instead. `crash` carries that text; `present` stays what
+    # the auto-install ladder needs.
+    def apt_python_apt_import(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                              vars : Hash(String, JSON::Any)? = nil) : NamedTuple(present: Bool, crash: String?)
       interpreters = [] of String
       if python = Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
         interpreters << python
       end
       interpreters << "/usr/bin/python3"
       interpreters << "/usr/bin/python"
-      probes = interpreters.uniq.map { |interpreter| "#{Shell.quote_arg(interpreter)} -c 'import apt' 2>/dev/null" }
+      # stderr rides along with stdout here (rather than /dev/null) because
+      # the traceback's last line IS the exception whose text real reports.
+      probes = interpreters.uniq.map { |interpreter| "#{Shell.quote_arg(interpreter)} -c 'import apt' 2>&1" }
       result = exec_remote.call(probes.join(" || "))
-      result[:exit_code] == 0
+      return {present: true, crash: nil} if result[:exit_code] == 0
+      {present: false, crash: apt_python_apt_import_crash(result[:stdout] + result[:stderr])}
+    end
+
+    # The text a failed `import apt` would report as real's task msg, when
+    # that failure was NOT missing bindings, else nil. A traceback's last
+    # line is `<exception class>: <str(exception)>`, and that str() is
+    # exactly what apt.py's get_cache fail_json hands the task
+    # (`E:Syntax error <file>:<line>: Extra junk after value`, keeping apt's
+    # own `E:` spelling). Every line is scanned, not just the last one: the
+    # probe tries several interpreters, so an interpreter that is not even
+    # installed ("open /usr/bin/python: no such file or directory") or a
+    # plain "No module named 'apt'" can follow the real failure - neither
+    # names an exception class the module import raises, and both stay a
+    # plain "absent".
+    private def apt_python_apt_import_crash(output : String) : String?
+      output.lines.reverse_each do |candidate|
+        match = candidate.strip.match(/\A(?<klass>[A-Za-z_][\w.]*(?:Error|Exception)): (?<detail>.+)\z/)
+        next unless match
+        klass = match["klass"].split('.').last
+        next if klass.ends_with?("ImportError") || klass == "ModuleNotFoundError"
+        return match["detail"]
+      end
+      nil
     end
 
     # Emulates Ansible's apt module module-start auto-install of the
@@ -495,11 +536,18 @@ module Krikri
     # reported cmd is the absolute /usr/bin/apt-get path even though this
     # engine executes the bare name through PATH - the reported string only,
     # what actually runs on the host is unchanged.
+    #
+    # `present` lets a caller that has already run #apt_python_apt_import
+    # for this task (apt.cr does, at module-start, to mirror real's own
+    # import) reuse that answer instead of paying a second probe round trip;
+    # nil probes here, which is what every other caller wants.
     def apt_auto_install_python_apt(skip_prefetch : Bool,
                                     exec_remote : Proc(String, AptLockRetry::AptCmdResult),
                                     force_absent : Bool = false,
-                                    vars : Hash(String, JSON::Any)? = nil) : NamedTuple(result: AptLockRetry::AptCmdResult, cmd: String)?
-      return nil if !force_absent && apt_python_apt_present?(exec_remote, vars)
+                                    vars : Hash(String, JSON::Any)? = nil,
+                                    present : Bool? = nil) : NamedTuple(result: AptLockRetry::AptCmdResult, cmd: String)?
+      bindings_present = present.nil? ? apt_python_apt_present?(exec_remote, vars) : present
+      return nil if !force_absent && bindings_present
 
       unless skip_prefetch
         result = exec_remote.call("apt-get update")

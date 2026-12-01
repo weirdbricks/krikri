@@ -302,7 +302,7 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       vars = {"discovered_interpreter_python" => JSON::Any.new("/usr/bin/python3.10")}
       HostClass.new.apt_python_apt_present?(recorder, vars).must_equal(false)
       probed.size.must_equal(1)
-      probed.first.starts_with?("/usr/bin/python3.10 -c 'import apt' 2>/dev/null").must_equal(true)
+      probed.first.starts_with?("/usr/bin/python3.10 -c 'import apt' 2>&1").must_equal(true)
       probed.first.must_include("|| /usr/bin/python3 -c 'import apt'")
       probed.first.must_include("|| /usr/bin/python -c 'import apt'")
     end
@@ -317,6 +317,55 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       vars = {"ansible_python_interpreter" => JSON::Any.new("/opt/venv/bin/python")}
       HostClass.new.apt_python_apt_present?(recorder, vars).must_equal(true)
       probed.first.starts_with?("/opt/venv/bin/python -c 'import apt'").must_equal(true)
+    end
+  end
+
+  # Issue #2163 (claranet.apt, round29935706): python-apt parses
+  # /etc/apt/apt.conf and every apt.conf.d part while IMPORTING, so a
+  # malformed part makes the module-level `import apt` raise apt_pkg.Error -
+  # a SystemError subclass that apt.py's own `except ImportError` does not
+  # catch, so real's module dies before AnsibleModule exists and the task
+  # reports only that exception's text. The probe must not read that as
+  # "python3-apt is missing" (which sent this engine down the auto-install
+  # path and reported apt-get update's cmd/rc/stderr shape instead).
+  describe "#apt_python_apt_import" do
+    it "reports present, with no crash, when an interpreter imports apt" do
+      stub = StubExec.new([{exit_code: 0, stdout: "", stderr: ""}])
+      result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
+      result[:present].must_equal(true)
+      result[:crash].must_be_nil
+    end
+
+    it "reports absent, with no crash, for a missing-bindings traceback" do
+      stub = StubExec.new([{exit_code: 1, stdout: "Traceback (most recent call last):\n" \
+                                                  "  File \"<string>\", line 1, in <module>\n" \
+                                                  "ModuleNotFoundError: No module named 'apt'\n" \
+                                                  "open /usr/bin/python: no such file or directory\n", stderr: ""}])
+      result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
+      result[:present].must_equal(false)
+      result[:crash].must_be_nil
+    end
+
+    it "carries the exception text when apt's own configuration kills the import" do
+      stderr = "Traceback (most recent call last):\n" \
+               "  File \"<string>\", line 1, in <module>\n" \
+               "  File \"/usr/lib/python3/dist-packages/apt/__init__.py\", line 37, in <module>\n" \
+               "    apt_pkg.init_config()\n" \
+               "apt_pkg.Error: E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after value\n"
+      stub = StubExec.new([{exit_code: 1, stdout: "", stderr: stderr}])
+      result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
+      result[:present].must_equal(false)
+      # apt's own "E:" spelling, which is what real reports (not the CLI's
+      # "E: Syntax error ...") and what the plugin's msg quotes.
+      result[:crash].must_equal("E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after value")
+    end
+
+    it "does not let a later interpreter's missing-bindings line mask the crash" do
+      stderr = "apt_pkg.Error: E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after value\n" \
+               "ModuleNotFoundError: No module named 'apt'\n"
+      stub = StubExec.new([{exit_code: 1, stdout: "", stderr: stderr}])
+      result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
+      result[:crash].must_equal("E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after value")
     end
   end
 

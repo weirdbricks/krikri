@@ -210,6 +210,25 @@ module Krikri
     def execute_inner : PluginResult
       resolve_param_aliases!
 
+      # Real apt.py's first statement - before AnsibleModule is built, so
+      # before every argument check below - is its module-level `import apt`.
+      # Its `try/except ImportError` around that import covers only missing
+      # bindings, so a host whose apt configuration will not parse kills the
+      # module right there: python-apt reads /etc/apt/apt.conf.d at import
+      # and raises apt_pkg.Error (a SystemError subclass) for a malformed
+      # part, which no fail_json ever sees. The task then reports nothing but
+      # that exception's text, with none of the module's own retvals and no
+      # warnings (issue #2163: claranet.apt's own rendered 99ansible part,
+      # "E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after
+      # value"). This engine's python3-apt probe used to read that same
+      # failed import as "bindings missing", take the auto-install path and
+      # report the apt-get update CLI failure - cmd/rc/stderr keys, apt's
+      # own "E: " spelling and the auto-install warning - instead.
+      python_apt = python_apt_import
+      if crash = python_apt[:crash]
+        return PluginResult.new(changed: false, failed: true, msg: "Task failed: Module failed: #{crash}", _ansible_error_detail: crash)
+      end
+
       # Ansible's apt module rejects ANY parameter outside its own
       # argument_spec at module-arg validation, before any action runs -
       # notably `use:`, which is a PACKAGE action-plugin parameter (the
@@ -302,7 +321,7 @@ module Krikri
       # mirrors (issue #1034: ajilraju.apache2 on Rocky - ansible
       # reported this message where this engine reported the guard's
       # "Error executing command" shape plus the auto-install warning).
-      if @check_mode && !python_apt_present?
+      if @check_mode && !python_apt[:present]
         return check_mode_no_python_apt_result
       end
 
@@ -446,7 +465,7 @@ module Krikri
       # above).
       unless @check_mode
         explicitly_no_cache = @params["update_cache"]? ? !true?(@params["update_cache"]?) : false
-        if failure = apt_auto_install_python_apt(explicitly_no_cache, ->remote_exec(String), force_absent: true?(@params["_python_apt_absent"]?), vars: @vars)
+        if failure = apt_auto_install_python_apt(explicitly_no_cache, ->remote_exec(String), force_absent: true?(@params["_python_apt_absent"]?), vars: @vars, present: python_apt[:present])
           # Real ansible's fail_json for the failed auto-install stage
           # carries the RAW command result (msg = stderr.rstrip, no custom
           # prefix) with NO cache_updated key - the module never got to
@@ -2854,11 +2873,20 @@ module Krikri
     end
 
     private def python_apt_present? : Bool
+      python_apt_import[:present]
+    end
+
+    # The module-start `import apt` outcome shared by `#execute_inner`'s
+    # crash mirror, the check-mode refusal and the auto-install stage, so a
+    # task pays for that probe once (see AptLockRetry#apt_python_apt_import).
+    private def python_apt_import : NamedTuple(present: Bool, crash: String?)
       # `_python_apt_absent` (SPEC_SEAMS) forces the absent answer so a
       # spec on a dev box that really has the bindings can still drive
-      # the check-mode refusal and auto-install paths end to end.
-      return false if true?(@params["_python_apt_absent"]?)
-      apt_python_apt_present?(->remote_exec(String), @vars)
+      # the check-mode refusal and auto-install paths end to end. It says
+      # nothing about a broken apt configuration, which is what `crash`
+      # reports, so that stays whatever the real probe found.
+      return {present: false, crash: nil} if true?(@params["_python_apt_absent"]?)
+      apt_python_apt_import(->remote_exec(String), @vars)
     end
 
     # apt.py's !HAVE_PYTHON_APT ladder's check-mode fail_json shape:
