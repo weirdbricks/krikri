@@ -92,6 +92,28 @@ describe "docker api_version client validation" do
     error.message.must_equal("Error connecting: invalid version number 'wwudbt'")
   end
 
+  it "parses the api_version before a CA file it cannot load is reached" do
+    skip "requests not importable under this host's python3" unless docker_gate_ready?
+
+    # Real's TLSConfig only stats the CA path; requests loads its content at
+    # request time, after the client's StrictVersion parse has already
+    # failed the task. A kpg-work fixture file (a regular file, not a PEM
+    # bundle) paired with a bogus api_version must therefore report the
+    # version, not the CA load (issue #2139, kpg
+    # 000012-multi-docker_volume-chaos).
+    ca_file = PluginSpecHelper.tmp_path("dest-0440.txt")
+    File.write(ca_file, "kpg fixture content\n")
+    error = assert_raises(Krikri::DockerClientConfigError) do
+      Krikri::PluginHelpers::DockerClient.build({
+        "api_version"    => "aoehtr",
+        "ca_path"        => ca_file,
+        "docker_host"    => "lnmmag",
+        "validate_certs" => "true",
+      })
+    end
+    error.message.must_equal("Error connecting: invalid version number 'aoehtr'")
+  end
+
   it "validates the docker_api_version alias too" do
     skip "requests not importable under this host's python3" unless docker_gate_ready?
 

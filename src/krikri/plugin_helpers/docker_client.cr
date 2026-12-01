@@ -512,8 +512,18 @@ module Krikri
       private def self.build_tcp(params : Hash(String, String), docker_host : String?, host : String, port : Int32) : {KrikriDocker::Client, String}
         tls_hostname = params["tls_hostname"]? || env_overlay(params)["DOCKER_TLS_HOSTNAME"]? || ENV["DOCKER_TLS_HOSTNAME"]?
 
-        tls = build_tls_context(params, docker_host)
+        # The api_version parse comes BEFORE the TLS context is built: real
+        # only stats the CA path (TLSConfig checks os.path.isfile), its
+        # content is read by requests at request time, long after the
+        # client's version parse already failed the task. Crystal's
+        # `ca_certificates=` loads the file eagerly and raises on anything
+        # that is not a PEM bundle, so building the context first reported
+        # "SSL_CTX_load_verify_locations: ... no certificate or crl found"
+        # where real reported "invalid version number" (issue #2139's
+        # docker_volume task pairs a kpg-work fixture file with a bogus
+        # api_version).
         validate_api_version!(params)
+        tls = build_tls_context(params, docker_host)
         client = KrikriDocker::Client.new(host, port, tls, tls_hostname)
         {client, "#{docker_host}#{tls ? " (TLS)" : ""}"}
       end

@@ -1,0 +1,23 @@
+---
+# kpg 000012-multi-docker_volume-chaos #12.0, the Docker_volume task
+# verbatim; the generator's /tmp/kpg-work fixture path moves under
+# playbook_dir (the corpus may only read inside its own scratch tree) and
+# the task drops its `delegate_to: target2` so it runs on the local host.
+# Nothing here reaches a daemon: the client's api_version parse fails
+# before any TLS setup or connection attempt.
+- name: 'Krikri-playbook-generator: multi-task #12.0'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Docker_volume #12.0'
+      community.docker.docker_volume:
+        api_version: aoehtr
+        ca_path: '{{ playbook_dir }}/dest-0440.txt'
+        debug: false
+        docker_host: lnmmag
+        driver: qyeyih
+        use_ssh_client: true
+        validate_certs: true
+        volume_name: cltfez
+      register: kpg_task_0
+      ignore_errors: true
