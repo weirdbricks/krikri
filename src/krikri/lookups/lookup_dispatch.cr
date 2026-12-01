@@ -560,10 +560,15 @@ module Krikri
           # raw list value keeps its nested {{ }} candidates intact for
           # evaluate_first_found's strict per-entry rendering.
           terms, kwargs = split_lookup_keyword_args(parts)
-          params = terms[1]?.try { |part| first_found_params(part) }
+          term = terms[1]?
+          params = term.try { |part| first_found_params(part) }
           return "[]" unless params
           begin
-            result = evaluate_first_found(params)
+            # The params variable's own leaves carry their declarations
+            # into this render (see #with_lookup_params_container).
+            result = VarSubstitutor.with_lookup_params_container(term, @vars) do
+              evaluate_first_found(params)
+            end
           rescue ex : FirstFoundLookupError | UndefinedVariableError
             # Ansible's generic lookup `errors='ignore'` option
             # swallows lookup errors and returns an empty result - with

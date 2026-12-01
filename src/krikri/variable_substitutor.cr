@@ -4353,6 +4353,51 @@ module Krikri
       name
     end
 
+    # `lookup('first_found', <var>)` renders the candidate and `paths:`
+    # leaves of that variable ITSELF: a task argument is a strict span, so
+    # the container reaches the lookup with every nested `{{ }}` still in
+    # place (see JinjaRenderer.prepare_rerender_walk's dict deferral) and
+    # the plugin templates each entry as it tries it. Real tags those
+    # leaves with the container's own declarations, so a top-level fact
+    # named in one warns THERE, never at the task argument that merely
+    # holds the lookup - l3d.ntp's
+    # `file: "{{ lookup('first_found', ntp__vars) }}"` over
+    # `files: ["{{ ansible_os_family }}.yml", 'fallback.yml']` reports the
+    # list item's own column (live-verified vs 2.21.6, issue #2162), while
+    # krikri printed no block at all because the read rode no placeable
+    # site. Same registration the loop-source container gets (see
+    # #with_preparing_loop_source_container): the entries render in
+    # declaration order, so the FIRST leaf naming the fact owns the
+    # operation's block.
+    def self.with_lookup_params_container(term : String?, vars : Hash(String, JSON::Any), & : -> T) : T forall T
+      name = lookup_params_container_var(term, vars)
+      return yield unless name
+      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
+        PreparingVar.new(host_from_vars(vars), name, nil, vars[name], false, true)
+      )
+      begin
+        yield
+      ensure
+        pop_preparing_var
+      end
+    end
+
+    # The container variable a first_found params TERM names - a bare
+    # `ntp__vars` or one whole `{{ ntp__vars }}` span (see
+    # #with_lookup_params_container).
+    private def self.lookup_params_container_var(term : String?, vars : Hash(String, JSON::Any)) : String?
+      return nil unless term
+      text = term.strip
+      if text.starts_with?("{{") && text.ends_with?("}}")
+        text = text[2..-3].strip
+      end
+      return nil unless text.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      value = vars[text]?
+      return nil unless value && (value.as_a? || value.as_h?)
+      return nil if resolved_var_name?(host_from_vars(vars), text)
+      text
+    end
+
     # Snapshot of every host's unsafe-name registry - the serialized form
     # travels inside a `debug:`/`assert:` plugin config (see
     # build_plugin_config) so the DETACHED plugin process an `async:` task

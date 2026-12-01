@@ -13,10 +13,15 @@ module Krikri
                                          spelled_name : String? = nil) : String?
         case lookup_type
         when "first_found"
-          params = parts[1]?.try { |part| first_found_params(part) }
+          term = parts[1]?
+          params = term.try { |part| first_found_params(part) }
           return "undefined" unless params
           begin
-            evaluate_first_found(params, spelled_name)
+            # The params variable's own leaves carry their declarations
+            # into this render (see #with_lookup_params_container).
+            VarSubstitutor.with_lookup_params_container(term, @vars) do
+              evaluate_first_found(params, spelled_name)
+            end
           rescue ex : FirstFoundLookupError | UndefinedVariableError
             # The generic lookup `errors='ignore'` option: same
             # empty-result tolerance the query()/with_ path already

@@ -1,0 +1,49 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [andrewrothstein.pkg-upgrade : resolve platform specific vars] ************
+ok: [localhost] => (item=<WORK>/roles/andrewrothstein.pkg-upgrade/vars/Debian.yml)
+
+TASK [andrewrothstein.pkg-upgrade : update...] *********************************
+skipping: [localhost]
+
+TASK [andrewrothstein.pkg-upgrade : upgrade...] ********************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/andrewrothstein.pkg-upgrade/tasks/main.yml:6:11
+
+4   with_first_found:
+5     - files:
+6         - '{{ ansible_distribution }}-{{ ansible_distribution_release }}.yml'
+            ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/andrewrothstein.pkg-upgrade/vars/Debian.yml:15:25
+
+13     upgrade: dnf upgrade -q -y
+14
+15 pkg_upgrade_update_cmd: '{{ pkg_upgrade_update_cmds[ansible_distribution_major_version]["update"] }}'
+                           ^ column 25
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/andrewrothstein.pkg-upgrade/vars/Debian.yml:16:26
+
+14
+15 pkg_upgrade_update_cmd: '{{ pkg_upgrade_update_cmds[ansible_distribution_major_version]["update"] }}'
+16 pkg_upgrade_upgrade_cmd: '{{ pkg_upgrade_update_cmds[ansible_distribution_major_version]["upgrade"] }}'
+                            ^ column 26
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

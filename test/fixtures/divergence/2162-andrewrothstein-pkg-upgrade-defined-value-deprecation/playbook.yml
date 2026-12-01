@@ -1,0 +1,10 @@
+---
+# andrewrothstein.pkg-upgrade (round 29935699): the role verbatim, except for
+# the vars file its with_first_found: picks on the case's own controller -
+# vars/Debian.yml mirrors vars/RedHat.yml's two fact-subscripting values with
+# dict keys no distribution's major version can match, so both gated tasks
+# skip instead of running a package manager.
+- hosts: local
+  gather_facts: true
+  roles:
+    - andrewrothstein.pkg-upgrade
