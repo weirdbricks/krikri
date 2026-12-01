@@ -1124,18 +1124,15 @@ module Krikri
           # paths. See build_vars_context's loop_lenient_vars comment.
           vars_context = build_vars_context(task, host, loop_lenient_vars: task_has_loop?(task))
         rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
-          # build_vars_context renders the task's own `vars:` block
-          # (render_task_vars) - and while a vars: expression that
-          # legitimately raises is dropped raise-to-absent there, an
-          # unknown filter name is deliberately re-raised (see
-          # render_task_vars's own rescue): Ansible hard-fails the
-          # task with "No filter named 'X'." (nephelaiio.pip /
-          # nephelaiio.gitlab's own nephelaiio.plugins.sorted_get).
-          # Nothing between here and krikri-playbook's top-level run
-          # caught it, so the whole process crashed with an unhandled
-          # exception instead of this one clean failed task (recapped
-          # failed=1), the same degrade-to-failed-task shape the loop-
-          # source resolution failure rescue below uses.
+          # An unknown filter name raises while COMPILING a template, and
+          # ansible-core only compiles a task-level `vars:` entry at the
+          # render that consumes it, so render_task_vars keeps such a value
+          # raw and the failure surfaces at its use site (see its own
+          # rescue, issue #2176). This stays as the net for any raise that
+          # still escapes the vars build: rather than crashing the whole
+          # process with an unhandled exception it fails this one task
+          # (recapped failed=1), the same degrade-to-failed-task shape the
+          # loop-source resolution failure rescue below uses.
           finish_single_task(task, host, when_error_result(WhenEvaluationError.new(ex.message || "Failed to render task vars"), task, host))
           return
         end
