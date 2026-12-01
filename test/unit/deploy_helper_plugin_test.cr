@@ -154,4 +154,36 @@ describe "deploy_helper plugin" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("value of state must be one of: present, absent, clean, finalize, query, got: bogus")
   end
+
+  # Real's AnsibleModule names itself after the task's action string, not
+  # after the plugin its loader resolved (issue #2159): the generated
+  # playbook's `community.general.deploy_helper:` task with a typo'd
+  # `shraed_path` key failed with "(community.general.deploy_helper)"
+  # while krikri said "(deploy_helper)".
+  it "names an FQCN task's module by the spelling the task wrote" do
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"                 => root("unsupported-fqcn"),
+      "_ansible_action_name" => "community.general.deploy_helper",
+      "_module_name"         => "community.general.deploy_helper",
+      "shraed_path"          => "/tmp/krikri-spec-shared",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include(
+      "Unsupported parameters for (community.general.deploy_helper) module: shraed_path.")
+  end
+
+  it "names a bare scoped task's module by the bare spelling it wrote" do
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"                 => root("unsupported-bare"),
+      "_ansible_action_name" => "deploy_helper",
+      "_module_name"         => "community.general.deploy_helper",
+      "shraed_path"          => "/tmp/krikri-spec-shared",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include(
+      "Unsupported parameters for (deploy_helper) module: shraed_path.")
+    result["msg"].as_s.wont_include("(community.general.deploy_helper)")
+  end
 end

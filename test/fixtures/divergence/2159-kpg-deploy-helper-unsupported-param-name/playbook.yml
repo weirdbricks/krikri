@@ -1,0 +1,29 @@
+---
+# krikri-playbook-generator playbook 000001-multi-cronvar-chaos.yml's
+# "Deploy_helper #1.1" task (issue #2159). The module args, register,
+# ignore_errors and when: are verbatim; the play is pointed at localhost, the
+# task's `delegate_to: '{{ kpg_delegate }}'`/`delegate_facts:` are dropped
+# because the case runs on localhost, and the fixture hosts' group vars for
+# the task's templated owner/group plus the preceding task's register are
+# supplied as play vars so the module is actually reached.
+- name: deploy_helper unsupported param
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_group: kpg-fixture
+    kpg_owner: kpg-fixture
+    kpg_task_0: {}
+  tasks:
+    - name: 'Deploy_helper #1.1'
+      community.general.deploy_helper:
+        clean: false
+        group: '{{ kpg_group }}'
+        owner: '{{ ''{{ kpg_owner }}'' }}'
+        path: /tmp/kpg-work/dest-0440.txt
+        releases_path: mavbqs
+        unfinished_filename: 55
+        unsafe_writes: false
+        shraed_path: /tmp/kpg-work/dest-0400.txt
+      register: kpg_task_1
+      ignore_errors: true
+      when: kpg_task_0 is not skipped

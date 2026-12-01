@@ -161,9 +161,21 @@ module Krikri
       end
 
       unsupported = unsupported_param_keys(@params, ARG_SPEC)
-      return unsupported_params_error("deploy_helper", unsupported, ARG_SPEC) unless unsupported.empty?
+      return unsupported_params_error(invoked_module_name, unsupported, ARG_SPEC) unless unsupported.empty?
 
       nil
+    end
+
+    # Real's AnsibleModule self._name is the task's own action string, so
+    # the unsupported-parameters message quotes the SOURCE spelling: an
+    # FQCN task prints the FQCN while a `collections:`-scoped bare
+    # `deploy_helper:` prints the bare name (live-verified vs 2.21.6,
+    # issue #2159). The executor hands that spelling in
+    # `_ansible_action_name`; `_module_name` is the resolved FQCN the task
+    # was dispatched as, which only matches it for an FQCN task.
+    private def invoked_module_name : String
+      @params["_ansible_action_name"]? || @params["_module_name"]? ||
+        "community.general.deploy_helper"
     end
 
     private def present_state(context : Context) : PluginResult
