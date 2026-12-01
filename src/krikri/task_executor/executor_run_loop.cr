@@ -5307,9 +5307,29 @@ module Krikri
       # this engine's PYTHONPATH trick only reaches the CONTROLLER's
       # install and fails over SSH (issue #1476). Resolved here, on the
       # controller, where the collections really live.
-      collection_utils = PythonModuleRunner.collect_collection_module_utils_files(source_text)
-      unless collection_utils.empty?
-        py_params["collection_module_utils_files"] = collection_utils
+      collection_utils = PythonModuleRunner.resolve_collection_module_utils(source_text)
+      if unresolved = collection_utils.missing
+        # ansible's builder resolves every module_utils import on the
+        # CONTROLLER before it ships anything, so a collection
+        # module_utils it cannot find fails the task there, with the
+        # builder's own error and no module ever running on the target.
+        # This runner used to stage what it found and let the target's
+        # python report the import instead, which read as a module
+        # failure ("Module failed: No module named
+        # 'ansible_collections'") where real reported a task-level one
+        # (issue #2172).
+        detail = PythonModuleRunner.module_support_code_error(
+          "ansible.legacy.#{module_name}", unresolved)
+        return JSON.parse({
+          "changed"               => false,
+          "failed"                => true,
+          "msg"                   => "Task failed: #{detail}",
+          "_ansible_error_detail" => detail,
+          "_ansible_action_level" => true,
+        }.to_json)
+      end
+      unless collection_utils.files.empty?
+        py_params["collection_module_utils_files"] = collection_utils.files
           .to_a.map { |rel, path| {rel, Base64.strict_encode(File.read(path))} }
           .to_h.to_json
       end

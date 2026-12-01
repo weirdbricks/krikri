@@ -1774,4 +1774,102 @@ describe Krikri::PythonModuleRunner do
   ensure
     FileUtils.rm_rf(fixture_root) if fixture_root
   end
+
+  # ---- collection module_utils ansible's builder cannot find (issue #2172) ----
+
+  it "reports the module_utils import ansible's builder cannot resolve" do
+    # ansible builds the payload on the CONTROLLER and dies there when a
+    # module_utils import resolves nowhere: "Could not find imported
+    # module support code for ansible.legacy.<module>. Looked for
+    # (['<fq>'])". krikri used to stage what it found and let the
+    # target's python raise ModuleNotFoundError, which read as a module
+    # failure instead of a task-level one (gucharbon.setup_loki's
+    # docker_plugin, live-verified vs 2.21.6).
+    fixture_root = PluginSpecHelper.tmp_path("pymod-coll-missing")
+    mu = File.join(fixture_root, "ansible_collections", "testns", "coll", "plugins", "module_utils")
+    Dir.mkdir_p(mu)
+    File.write(File.join(mu, "local.py"), "LOCAL = 1\n")
+    source = "#!/usr/bin/python\n" \
+             "from ansible_collections.testns.coll.plugins.module_utils.local import LOCAL\n" \
+             "from ansible_collections.testns.coll.plugins.module_utils.absent import VALUE\n"
+    resolved = Krikri::PythonModuleRunner.resolve_collection_module_utils(source, [fixture_root])
+    resolved.missing.must_equal([
+      "ansible_collections.testns.coll.plugins.module_utils.absent.VALUE",
+      "ansible_collections.testns.coll.plugins.module_utils.absent",
+    ])
+    Krikri::PythonModuleRunner.module_support_code_error("ansible.legacy.kk_absent",
+      resolved.missing.not_nil!).must_equal(
+      "Could not find imported module support code for ansible.legacy.kk_absent. Looked for " \
+      "(['ansible_collections.testns.coll.plugins.module_utils.absent.VALUE', " \
+      "'ansible_collections.testns.coll.plugins.module_utils.absent'])")
+  ensure
+    FileUtils.rm_rf(fixture_root) if fixture_root
+  end
+
+  it "names every candidate spelling when an ambiguous module_utils import resolves nowhere" do
+    # `from <pkg> import name` may name a submodule or an attribute of the
+    # package, so ansible tries both spellings and reports both when
+    # neither exists.
+    fixture_root = PluginSpecHelper.tmp_path("pymod-coll-ambiguous")
+    Dir.mkdir_p(File.join(fixture_root, "ansible_collections", "testns", "coll", "plugins", "module_utils"))
+    source = "#!/usr/bin/python\n" \
+             "from ansible_collections.testns.coll.plugins.module_utils.absent import VALUE\n"
+    resolved = Krikri::PythonModuleRunner.resolve_collection_module_utils(source, [fixture_root])
+    resolved.missing.must_equal([
+      "ansible_collections.testns.coll.plugins.module_utils.absent.VALUE",
+      "ansible_collections.testns.coll.plugins.module_utils.absent",
+    ])
+  ensure
+    FileUtils.rm_rf(fixture_root) if fixture_root
+  end
+
+  it "leaves a nested module_utils import unresolved without failing the payload" do
+    # ansible's ModuleDepFinder marks every import inside a block as
+    # optional (`if depth: optional`), so a best-effort module_utils
+    # import that resolves nowhere never fails the build.
+    fixture_root = PluginSpecHelper.tmp_path("pymod-coll-optional")
+    Dir.mkdir_p(File.join(fixture_root, "ansible_collections", "testns", "coll", "plugins", "module_utils"))
+    source = "#!/usr/bin/python\n" \
+             "try:\n" \
+             "    from ansible_collections.testns.coll.plugins.module_utils.absent import VALUE\n" \
+             "except ImportError:\n" \
+             "    VALUE = None\n"
+    Krikri::PythonModuleRunner.resolve_collection_module_utils(source, [fixture_root])
+      .missing.must_be_nil
+  ensure
+    FileUtils.rm_rf(fixture_root) if fixture_root
+  end
+
+  it "follows a collection's module_utils redirect to the target it names" do
+    # A collection's own meta/runtime.yml moves module_utils elsewhere
+    # (community.general's `docker.common: redirect: community.docker.common`).
+    # ansible builds a sys.modules alias shim for the moved name and
+    # re-scans it, so an install that carries the SOURCE but not the
+    # TARGET fails naming the target - the redirect's destination, never
+    # the redirected-away source (issue #2172's message).
+    fixture_root = PluginSpecHelper.tmp_path("pymod-coll-redirect")
+    general = File.join(fixture_root, "ansible_collections", "testns", "general")
+    Dir.mkdir_p(File.join(general, "meta"))
+    Dir.mkdir_p(File.join(general, "plugins", "module_utils"))
+    File.write(File.join(general, "meta", "runtime.yml"), <<-YAML)
+      plugin_routing:
+        module_utils:
+          docker.common:
+            redirect: testns.docker.common
+      YAML
+    source = "#!/usr/bin/python\n" \
+             "from ansible_collections.testns.general.plugins.module_utils.docker.common import VALUE\n"
+    resolved = Krikri::PythonModuleRunner.resolve_collection_module_utils(source, [fixture_root])
+    resolved.missing.must_equal(["ansible_collections.testns.docker.plugins.module_utils.common"])
+
+    # With the target installed the import is not a missing module_utils
+    # at all (ansible's shim resolves it), so nothing is reported.
+    docker = File.join(fixture_root, "ansible_collections", "testns", "docker", "plugins", "module_utils")
+    Dir.mkdir_p(docker)
+    File.write(File.join(docker, "common.py"), "VALUE = 1\n")
+    Krikri::PythonModuleRunner.resolve_collection_module_utils(source, [fixture_root])
+      .missing.must_be_nil
+  ensure
+    FileUtils.rm_rf(fixture_root) if fixture_root
+  end
 end

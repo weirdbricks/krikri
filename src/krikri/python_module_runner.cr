@@ -1,5 +1,7 @@
 require "json"
 require "base64"
+require "set"
+require "yaml"
 require "./collection_index"
 require "./bigint_json"
 require "./version"
@@ -33,6 +35,15 @@ module Krikri
     # (`sr_fingerprint`, `linux_system_roles.sr_fingerprint`, ...).
     def short_name(module_name : String) : String
       module_name.rpartition('.')[2]
+    end
+
+    # ansible's own text for a module_utils import its AnsiballZ builder
+    # could not resolve (module_common.py's _find_module_utils), with the
+    # candidate list spelled the way that message's Python repr spells it
+    # - single quotes, comma-and-space separated.
+    def module_support_code_error(module_fqn : String, candidates : Array(String)) : String
+      looked_for = candidates.map { |name| "'#{name}'" }.join(", ")
+      "Could not find imported module support code for #{module_fqn}. Looked for ([#{looked_for}])"
     end
 
     # Finds a role-private module source for *module_name*, or nil.
@@ -157,6 +168,10 @@ module Krikri
     # payload must carry too (amazon.aws' retries.py does `from .cloud
     # import CloudRetry`).
     RELATIVE_MODULE_UTILS_FROM = /\A\s*from\s+(\.+[\w.]*)\s+import\s+(.+?)\s*\z/
+    # Redirect-chain depth cap for a collection's
+    # plugin_routing.module_utils table; no real chain comes close, the
+    # cap only stops a cycle.
+    MAX_REDIRECT_HOPS = 12
 
     # Collection module_utils a module's `ansible_collections.*` imports
     # need ON THE TARGET. Real ansible's AnsiballZ wrapper never requires
@@ -176,50 +191,96 @@ module Krikri
     # -> absolute controller source path. Empty when the module imports no
     # collection module_utils, or when the collection is not installed on
     # the controller - real ansible fails identically then, since it has
-    # nothing to bundle either.
+    # nothing to bundle either (resolve_collection_module_utils reports
+    # that failure; this wrapper is the payload half alone).
     def collect_collection_module_utils_files(source : String, roots : Array(String)? = nil) : Hash(String, String)
-      files = Hash(String, String).new
-      dirs = Hash(String, String?).new
-      seen = Hash(String, Bool).new
-      queue = [] of {String, Array(String)}
+      resolve_collection_module_utils(source, roots).files
+    end
 
-      collection_dir = ->(namespace : String, collection : String) do
+    # One `ansible_collections.<ns>.<coll>.plugins.module_utils...`
+    # import a module payload needs: the full dotted path, whether a
+    # `from <pkg> import name` leaves the leaf ambiguous (a submodule OR
+    # an attribute of the package - ansible tries the submodule spelling
+    # first, then the package), and whether the import sits inside a
+    # block, which ansible's ModuleDepFinder treats as best-effort
+    # (`if depth: optional`): a nested import that resolves nowhere
+    # never fails the build, while a top-level one does.
+    record ModuleUtilsImport, parts : Array(String), ambiguous : Bool, optional : Bool
+
+    # A module's collection module_utils payload as the CONTROLLER
+    # resolves it: `files` is what to stage (target-relative path ->
+    # controller source), `missing` the candidate names of the first
+    # required import nothing resolves - ansible's own error list - or
+    # nil when the payload builds.
+    record CollectionModuleUtils, files : Hash(String, String), missing : Array(String)?
+
+    # Where ansible's AnsiballZ builder resolves each collection
+    # module_utils import, and what a module's payload therefore carries.
+    #
+    # ansible walks the module (and every module_utils file it pulls in)
+    # on the CONTROLLER and fails the task there before it ships
+    # anything: "Could not find imported module support code for
+    # <module>. Looked for ([...])" (module_common.py's
+    # _find_module_utils). That build-time failure is the whole point of
+    # the `missing` half: this runner used to stage what it found and
+    # let the target's python raise ModuleNotFoundError instead, so a
+    # role library module built on a community collection printed a
+    # different message entirely (issue #2172).
+    #
+    # A collection whose own meta/runtime.yml moves a module_utils
+    # elsewhere (community.general's `docker.common:
+    # redirect: community.docker.common`) resolves to the TARGET: ansible
+    # generates a `sys.modules` alias shim for the moved name and the
+    # builder re-scans that shim, so when the target collection does not
+    # carry the file the error names the target, never the
+    # redirected-away source. Reading that routing table is python
+    # plugin-execution support like the rest of this method (ansible
+    # reads the same file from the same install to build the payload),
+    # not baked reference data.
+    def resolve_collection_module_utils(source : String, roots : Array(String)? = nil) : CollectionModuleUtils
+      files = Hash(String, String).new
+      collections = Hash(String, String?).new
+      routing = Hash(String, YAML::Any?).new
+      seen = Set(String).new
+      pending = [] of ModuleUtilsImport
+
+      collection_dir_for = ->(namespace : String, collection : String) do
         fq = "#{namespace}.#{collection}"
-        dirs[fq] = collection_module_utils_dir(namespace, collection, roots) unless dirs.has_key?(fq)
-        dirs[fq]
+        collections[fq] = collection_dir(namespace, collection, roots) unless collections.has_key?(fq)
+        collections[fq]
+      end
+
+      module_utils_dir = ->(dotted : String) do
+        parts = dotted.split('.')
+        dir = collection_dir_for.call(parts[1], parts[2])
+        dir ? File.join(dir, "plugins", "module_utils") : nil
       end
 
       scan = ->(fq : String, package : Array(String), text : String) do
         text.each_line do |line|
+          # A nested import cannot fail ansible's build; indentation is
+          # the line-level stand-in for the AST depth it keys that on.
+          optional = line.lstrip != line
           if match = COLLECTION_MODULE_UTILS_FROM.match(line)
-            parts = match[1].split('.')
-            next if parts.size < 5 || parts[3] != "plugins" || parts[4] != "module_utils"
-            own = "#{parts[1]}.#{parts[2]}"
-            collection_dir.call(parts[1], parts[2])
-            rest = parts[5..]
-            queue << {own, rest} unless rest.empty?
-            # `from <pkg> import name` may name a SUBMODULE of the
-            # package (amazon.aws does `from . import _botocore`);
-            # ansible's recursive_finder adds such a name only when it
-            # resolves to a real file, which the resolution check below
-            # reproduces.
+            own, rest = collection_import_parts(match[1])
+            next if own.empty?
+            # ansible records ONLY the `pkg.name` spelling for a
+            # `from pkg import name`, flagged ambiguous so the package
+            # itself is still tried as the second candidate.
             import_names(match[2]).each do |name|
               next unless name.matches?(/\A\w+\z/)
-              queue << {own, rest + [name]}
+              pending << ModuleUtilsImport.new(module_utils_parts(own, rest + [name]), true, optional)
             end
           elsif match = COLLECTION_MODULE_UTILS_PLAIN.match(line)
-            parts = match[1].split('.')
-            next if parts.size < 5 || parts[3] != "plugins" || parts[4] != "module_utils"
-            collection_dir.call(parts[1], parts[2])
-            rest = parts[5..]
-            queue << {"#{parts[1]}.#{parts[2]}", rest} unless rest.empty?
+            own, rest = collection_import_parts(match[1])
+            next if own.empty?
+            pending << ModuleUtilsImport.new(module_utils_parts(own, rest), false, optional) unless rest.empty?
           elsif !fq.empty? && (match = RELATIVE_MODULE_UTILS_FROM.match(line))
-            levels = match[1].count('.')
-            base = package[0, Math.max(package.size - (levels - 1), 0)] + relative_parts(match[1])
-            queue << {fq, base} unless base.empty?
+            points = match[1].count('.')
+            base = package[0, Math.max(package.size - (points - 1), 0)] + relative_parts(match[1])
             import_names(match[2]).each do |name|
               next unless name.matches?(/\A\w+\z/)
-              queue << {fq, base + [name]}
+              pending << ModuleUtilsImport.new(module_utils_parts(fq, base + [name]), true, optional)
             end
           end
         end
@@ -229,22 +290,61 @@ module Krikri
       # package context is empty.
       scan.call("", [] of String, source)
 
-      until queue.empty?
-        fq, parts = queue.shift
-        next if parts.empty?
-        dir = dirs[fq]?
-        next unless dir
-        key = "#{fq}:#{parts.join('.')}"
-        next if seen[key]?
-        seen[key] = true
-        if found = collection_module_file(dir, parts)
-          path, package = found
-          staged = path[(dir.size + 1)..]
-          files["ansible_collections/#{fq.gsub('.', '/')}/plugins/module_utils/#{staged}"] = path
-          scan.call(fq, package, File.read(path))
+      # ansible sorts its pending list and takes the front each round,
+      # which is what decides WHICH unresolved import the message names.
+      until pending.empty?
+        pending.sort_by!(&.parts)
+        entry = pending.shift
+        next if entry.parts.size < 6
+        key = entry.parts.join('.')
+        next if seen.includes?(key)
+        seen << key
+
+        candidates = entry.ambiguous && entry.parts.size > 6 ? [entry.parts, entry.parts[0, entry.parts.size - 1]] : [entry.parts]
+        resolved = false
+        redirect_target = nil
+        candidates.each do |candidate|
+          namespace, collection = candidate[1], candidate[2]
+          next unless collection_dir_for.call(namespace, collection)
+
+          # ansible tries the collection's own routing redirect BEFORE the
+          # file (redirect_first), and a redirect stands in for the source
+          # even when a file sits there.
+          if target = module_utils_redirect_target(candidate, roots, routing)
+            redirect_target = target
+            # The target is installed, so ansible's sys.modules shim makes
+            # the import work. That shim is controller-generated payload
+            # this runner does not stage yet, so no file travels here -
+            # but the import is NOT the unstaged-module_utils failure the
+            # message below reports.
+            target_dir = module_utils_dir.call(target.join('.'))
+            resolved = !(target_dir && collection_module_file(target_dir, target[5..])).nil?
+            break
+          end
+
+          dir = module_utils_dir.call(candidate.join('.'))
+          next unless dir
+          if found = collection_module_file(dir, candidate[5..])
+            path, package = found
+            staged = path[(dir.size + 1)..]
+            files["ansible_collections/#{namespace}/#{collection}/plugins/module_utils/#{staged}"] = path
+            scan.call("#{namespace}.#{collection}", package, File.read(path))
+            resolved = true
+            break
+          end
         end
+        next if resolved
+        # A nested import nothing resolves is best-effort for ansible and
+        # for this runner alike.
+        next if entry.optional
+        # ansible raises on the first required import it cannot resolve,
+        # naming every candidate spelling it tried - and the redirect
+        # TARGET when a redirect sent it there.
+        names = redirect_target ? [redirect_target.join('.')] : candidates.map(&.join('.'))
+        return CollectionModuleUtils.new(files, names)
       end
-      files
+
+      CollectionModuleUtils.new(files, nil)
     end
 
     # Splits the names of an `import a, b as c` clause, dropping the
@@ -263,17 +363,94 @@ module Krikri
       tail.empty? ? [] of String : tail.split('.')
     end
 
-    # The collection's plugins/module_utils directory under the first
+    # `ansible_collections.<ns>.<coll>.plugins.module_utils.<rest>` -> the
+    # collection's `ns.coll` and the parts below module_utils, both empty
+    # for an import outside a collection's module_utils.
+    private def collection_import_parts(dotted : String) : {String, Array(String)}
+      parts = dotted.split('.')
+      return {"", [] of String} if parts.size < 5 || parts[3] != "plugins" || parts[4] != "module_utils"
+      {"#{parts[1]}.#{parts[2]}", parts[5..]}
+    end
+
+    # The full dotted-path parts of a collection module_utils import, the
+    # shape ansible's builder keys its pending list on.
+    private def module_utils_parts(own : String, rest : Array(String)) : Array(String)
+      ["ansible_collections"] + own.split('.') + ["plugins", "module_utils"] + rest
+    end
+
+    # The collection directory (`<tree>/<ns>/<coll>`) under the first
     # search root that has it, or nil.
-    private def collection_module_utils_dir(namespace : String, collection : String,
-                                            roots : Array(String)? = nil) : String?
+    private def collection_dir(namespace : String, collection : String,
+                               roots : Array(String)? = nil) : String?
       (roots || CollectionIndex.roots).each do |root|
         trimmed = root.chomp('/')
         tree = File.basename(trimmed) == "ansible_collections" ? trimmed : File.join(trimmed, "ansible_collections")
-        dir = File.join(tree, namespace, collection, "plugins", "module_utils")
+        dir = File.join(tree, namespace, collection)
         return dir if Dir.exists?(dir)
       end
       nil
+    end
+
+    # The module_utils path a collection's own `meta/runtime.yml`
+    # plugin_routing.module_utils redirect moves `parts` to, following a
+    # chain of them, or nil when `parts` is not redirected. ansible reads
+    # the same table from the same install (the collection package's own
+    # metadata) to decide what a module_utils import means.
+    private def module_utils_redirect_target(parts : Array(String), roots : Array(String)?,
+                                             routing : Hash(String, YAML::Any?)) : Array(String)?
+      current = parts
+      target = nil
+      MAX_REDIRECT_HOPS.times do
+        dir = collection_dir(current[1], current[2], roots)
+        break unless dir
+        redirect = module_utils_routing_redirect(dir, current[5..].join('.'), routing)
+        break unless redirect
+        moved = redirected_module_utils_parts(redirect)
+        break unless moved
+        target = moved
+        current = moved
+      end
+      target
+    end
+
+    # A collection's module_utils routing entry for `remainder` (the
+    # dotted path below module_utils), or nil. ansible looks the whole
+    # remainder up as ONE key (`docker.common`), which is why only an
+    # exact entry ever redirects.
+    private def module_utils_routing_redirect(collection_dir : String, remainder : String,
+                                              routing : Hash(String, YAML::Any?)) : String?
+      unless routing.has_key?(collection_dir)
+        path = File.join(collection_dir, "meta", "runtime.yml")
+        table = nil.as(YAML::Any?)
+        if File.file?(path)
+          begin
+            table = YAML.parse(File.read(path))["plugin_routing"]?.try(&.["module_utils"]?)
+          rescue YAML::ParseException
+            # A collection whose runtime.yml does not parse is ansible's
+            # own load error, not something this runner models.
+            table = nil
+          end
+        end
+        routing[collection_dir] = table
+      end
+      entries = routing[collection_dir]?
+      return nil unless entries
+      entry = entries[remainder]?
+      return nil unless entry
+      # A tombstoned module_utils raises its own "has been removed" error
+      # in ansible; reporting it as an unresolvable import here would
+      # replace one divergence with another, so it stays unmodelled.
+      return nil if entry["tombstone"]?
+      entry["redirect"]?.try(&.as_s?)
+    end
+
+    # A routing redirect target (`community.docker.common`) as the full
+    # module_utils parts ansible expands it into.
+    private def redirected_module_utils_parts(redirect : String) : Array(String)?
+      return redirect.split('.') if redirect.starts_with?("ansible_collections.")
+      parts = redirect.split('.')
+      return nil if parts.size < 3
+      ["ansible_collections", parts[0], parts[1], "plugins", "module_utils"] + parts[2..]
     end
 
     # A module path (e.g. ["retries"], ["_autoscaling", "foo"]) under a
