@@ -105,6 +105,27 @@ module Krikri
                           "Failed to resolve 'kxqsrj' ([Errno -2] Name or service not known)\"))")
         end
 
+        it "quotes a fixed-width heap address for a scheme-less host (the kpg docker_volume shape, issue #2138)" do
+          # The kpg case passes `docker_host: pbssuu` - no scheme, no port -
+          # so the address is the only field the round differs on and the
+          # generator's mask has to be written against its shape. Real prints
+          # Python's own `id()` unpadded; krikri pads to the 12 hex digits
+          # an x86-64 heap pointer always has there.
+          ex = begin
+            Socket::Addrinfo.resolve("krikri-no-such-host.invalid", 2376, type: Socket::Type::STREAM)
+            raise "unreachable: the .invalid TLD must not resolve"
+          rescue error : Socket::Addrinfo::Error
+            error
+          end
+          text = DockerSdkError.connect_error_text(ex, "pbssuu")
+          pointer = text[/object at (0x[0-9a-f]+)>/, 1]
+          pointer.must_match(/\A0x[0-9a-f]{12}\z/)
+          text.must_equal("Error connecting: Error while fetching server API version: " \
+                          "HTTPConnectionPool(host='pbssuu', port=2376): Max retries exceeded with url: /version " \
+                          "(Caused by NameResolutionError(\"<urllib3.connection.HTTPConnection object at #{pointer}>: " \
+                          "Failed to resolve 'pbssuu' ([Errno -2] Name or service not known)\"))")
+        end
+
         it "uses the TLS pool for a TLS TCP host" do
           text = DockerSdkError.connect_error_text(connect_error(Errno::ECONNREFUSED), "tcp://127.0.0.1:2375", true)
           text.must_include("HTTPSConnectionPool(host='127.0.0.1', port=2375)")

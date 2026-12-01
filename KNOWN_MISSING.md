@@ -302,6 +302,19 @@ live in `docs/external-plugins.md`. The deliberate v1 limits:
   SO_ERROR, so the caught errno was never the verdict real's blocking socket reports.)
   Every other docker failure surface (SDK and CLI) is verified -
   see issue #6. Decided 2026-10-10.
+- The same pointer is in the other transport branch too: an unresolvable `docker_host` never
+  reaches a socket, so urllib3 reports `NameResolutionError("<urllib3.connection.HTTPConnection
+  object at 0x...>: Failed to resolve '<host>' ([Errno -N] ...)")` and quotes that same live
+  address. The kpg round's `docker_volume` task (issue #2138, `000001-multi-docker_image-chaos`,
+  check mode, scheme-less `docker_host: pbssuu`) diverged on nothing else: real printed
+  `0x7f05553d5910` and krikri `0x727ebd4ead70`, while the pool spelling, the `port=2376`
+  default, the `[Errno -3] Temporary failure in name resolution` code, the origin block, the
+  fatal JSON and the recap (`ok=20 changed=0 ... ignored=4`) matched byte for byte. Two runs of
+  real ansible-playbook 2.21.6 on one host produced `0x7f1b122730e0` and `0x7f26d5f330e0`
+  (2026-12-01), so no engine can ever agree on that field and the generator has no
+  `object at 0x<hex>` mask. What krikri owns - the 12-hex-digit address it substitutes for
+  Python's, so the mask can be written against a fixed-width shape - is pinned by
+  `test/unit/docker_connect_error_test.cr`.
 
 ### Both SQL drivers wire TLS but cannot enforce every verification mode
 
