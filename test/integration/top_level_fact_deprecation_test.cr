@@ -2507,4 +2507,37 @@ describe "INJECT_FACTS_AS_VARS deprecation from a block around a dynamic include
     become_user_at.wont_be_nil
     assert become_at.not_nil! < become_user_at.not_nil!, stderr
   end
+
+  it "stays silent for a boolean fact, whatever reads it" do
+    # ansible tags the injected fact VALUE, and its datatag module keeps
+    # booleans and nulls untaggable, so a fact holding one never trips the
+    # deprecation - vihuhool.postgresql's `ansible_fips | ternary(...)`
+    # default printed a block real ansible never had (issue #2178,
+    # live-verified against 2.21.6: `{{ ansible_fips }}` and
+    # `when: not ansible_fips` print nothing while the same shapes over
+    # `ansible_os_family` print their block).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: bool fact in a param
+            debug:
+              msg: "{{ ansible_fips }}"
+          - name: bool fact in a when
+            debug:
+              msg: hi
+            when: not ansible_fips
+          - name: string fact still warns
+            debug:
+              msg: "{{ ansible_os_family }}"
+      PLAYBOOK
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stdout.wont_include("FAILED")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:14:14\n")
+  end
 end

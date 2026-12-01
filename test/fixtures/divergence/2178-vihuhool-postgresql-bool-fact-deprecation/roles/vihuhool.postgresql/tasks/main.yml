@@ -1,0 +1,9 @@
+---
+# The role's own configure.yml task, with dest moved into the case's tree and
+# owner/group/notify dropped: the case host has no postgres user or service.
+- name: Configure host based authentication (if entries are configured).
+  ansible.builtin.template:
+    src: "pg_hba.conf.j2"
+    dest: "{{ playbook_dir }}/pg_hba.conf"
+    mode: "0600"
+  when: postgresql_hba_entries | length > 0
