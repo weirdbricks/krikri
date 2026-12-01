@@ -2126,16 +2126,38 @@ module Krikri
       fields[0].delete('-').strip
     end
 
+    # chattr(1) resolved the way Ansible's get_bin_path('chattr') does, or
+    # nil when the host does not have it. basic.py's
+    # set_attributes_if_different looks it up and, finding nothing, skips the
+    # attribute change entirely and leaves the task's changed flag alone - so
+    # a host without e2fsprogs reports the task ok instead of failing it.
+    # Issue #2174: l3d.resolvconf's "Resolv.conf is ino longer immutable."
+    # task on a minimal rocky host, where ansible said ok and krikri failed
+    # the task trying to exec the missing binary. Probed once per plugin
+    # process: the task's own `environment:` (which decides the search path)
+    # is fixed for the whole run.
+    @chattr_binary_probed = false
+    @chattr_path : String? = nil
+
+    protected def chattr_binary : String?
+      return @chattr_path if @chattr_binary_probed
+      @chattr_path = find_required_binary("chattr")
+      @chattr_binary_probed = true
+      @chattr_path
+    end
+
     # Changed when the current flags differ from the requested ones, or
     # whenever the request is '-'-prefixed - which makes `attr: -i` never
     # converge (ansible/ansible#33745), and `+i` report changed while other
     # flags coexist (ext4's always-on extents `e`: "ie" != "i",
-    # ansible/ansible#48839). Both live-verified.
+    # ansible/ansible#48839). Both live-verified. A missing chattr is never
+    # a change (see chattr_binary).
     protected def attr_changed?(path : String) : Bool
       parsed = attr_args
       return false unless parsed
       mod, flags = parsed
       return false if flags.empty?
+      return false unless chattr_binary
       current_attr_flags(path) != flags || mod == '-'
     end
 
@@ -2282,12 +2304,15 @@ module Krikri
     end
 
     # set_attributes_if_different: the current lsattr flags against the RAW
-    # requested value, operator included ("+i", not the resolved "i").
+    # requested value, operator included ("+i", not the resolved "i"). Ansible
+    # records this diff entry only when it found chattr to run (see
+    # chattr_binary).
     private def add_attributes_diff(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), path : String) : Nil
       parsed = attr_args
       return unless parsed
       mod, flags = parsed
       return if flags.empty?
+      return unless chattr_binary
 
       current = current_attr_flags(path)
       return unless current != flags || mod == '-'

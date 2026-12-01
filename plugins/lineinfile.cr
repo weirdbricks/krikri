@@ -740,21 +740,24 @@ module Krikri
       return false unless parsed
       mod, flags = parsed
       return false if flags.empty?
+      return false unless chattr_binary
       current_attr_flags(path) != flags || mod == '-'
     end
 
     # Applies the attributes: param via the real chattr binary and fails
     # the task (like Ansible's fail_json(msg='chattr failed')) when
-    # chattr exits nonzero or writes to stderr.
+    # chattr exits nonzero or writes to stderr. A host without chattr
+    # reports ok (see BasePlugin#chattr_binary).
     private def apply_attr(path : String, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless attr_changed?(path)
+      chattr = chattr_binary || return {false, nil}
 
       parsed = attr_args
       return {false, nil} unless parsed
       mod, flags = parsed
 
       unless check_mode
-        result = remote_exec("chattr #{mod}#{flags} #{shell_single_quote(path)}")
+        result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{flags} #{shell_single_quote(path)}")
         if result[:exit_code] != 0 || !result[:stderr].strip.empty?
           return {false, PluginResult.new(changed: false, failed: true, msg: "chattr failed - Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")}
         end

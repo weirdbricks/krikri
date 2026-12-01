@@ -1916,6 +1916,7 @@ module Krikri
       return false unless parsed
       mod, flags = parsed
       return false if flags.empty?
+      return false unless chattr_binary
       current_attr_flags(path) != flags || mod == '-'
     end
 
@@ -1924,15 +1925,17 @@ module Krikri
     # when chattr exits nonzero or writes to stderr - the cold-run form
     # of the same l3d.resolvconf scenario, where chattr on a
     # systemd-resolved-managed /etc/resolv.conf symlink target on tmpfs
-    # fails with "Operation not supported while reading flags".
+    # fails with "Operation not supported while reading flags". A host
+    # without chattr reports ok instead (see BasePlugin#chattr_binary).
     private def apply_attr(path : String) : Nil
       parsed = attr_args
       return unless parsed
       mod, flags = parsed
       return if flags.empty?
       return unless current_attr_flags(path) != flags || mod == '-'
+      chattr = chattr_binary || return
 
-      result = remote_exec("chattr #{mod}#{flags} #{shell_single_quote(path)}")
+      result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{flags} #{shell_single_quote(path)}")
       if result[:exit_code] != 0 || !result[:stderr].strip.empty?
         raise "chattr failed - Error while setting attributes: #{result[:stdout]}#{result[:stderr]}"
       end
