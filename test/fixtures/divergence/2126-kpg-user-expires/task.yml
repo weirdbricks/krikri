@@ -1,0 +1,20 @@
+    - name: 'User #0.0'
+      ansible.builtin.user:
+        append: "true"
+        authorization: pfczsp
+        comment: fcnyhc
+        expires: 97.90182453979152
+        force: false
+        generate_ssh_key: false
+        groups: ""
+        name: kpgukxu55
+        non_unique: true
+        profile: zjwwnx
+        shell: /bin/bash
+        ssh_key_comment: xehpnm
+        umask: "022"
+        update_password: always
+      register: kpg_task_0
+      ignore_errors: true
+      delegate_to: '{{ kpg_delegate }}'
+      delegate_facts: true
