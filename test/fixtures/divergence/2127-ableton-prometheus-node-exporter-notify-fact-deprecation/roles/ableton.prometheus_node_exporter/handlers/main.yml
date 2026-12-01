@@ -1,0 +1,4 @@
+---
+- name: Restart node_exporter for systemd
+  ansible.builtin.debug:
+    msg: restarting node_exporter

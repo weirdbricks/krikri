@@ -140,4 +140,71 @@ describe "notify: with a templated handler name" do
     output.must_include("A_RAN")
     output.must_include("B_RAN")
   end
+
+  it "prints the top-level fact deprecation at the notify value's own token, once per list" do
+    # ableton.prometheus_node_exporter's `notify: "Restart node_exporter for
+    # {{ ansible_service_mgr }}"` printed no INJECT_FACTS_AS_VARS block at
+    # all: the notify value was rendered with no templating site registered,
+    # so the fact read had no placeable Origin and the emission was dropped.
+    # Real post-validates the task's whole notify LIST in one templating
+    # operation (live-verified against 2.21.6 with a two-entry list: ONE
+    # block, at the first entry's own value token), which is what the two
+    # fact-reading entries below pin.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: trigger
+            ansible.builtin.debug:
+              msg: hi
+            changed_when: true
+            notify:
+              - "Restart {{ ansible_system | lower }}"
+              - "Reload {{ ansible_system | lower }}"
+        handlers:
+          - name: Restart linux
+            ansible.builtin.debug:
+              msg: RESTARTED
+          - name: Reload linux
+            ansible.builtin.debug:
+              msg: RELOADED
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("RESTARTED")
+    output.must_include("RELOADED")
+    output.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    output.must_include(%(        - "Restart {{ ansible_system | lower }}"\n))
+    output.must_include("^ column 11")
+  end
+
+  it "still prints the notify fact deprecation when the task is unchanged and nothing notifies" do
+    # Real post-validates notify with the task - after the conditional and
+    # before the module runs - so the block appears for a task that ends up
+    # unchanged and never fires its handler. krikri rendered the list only
+    # on the changed path, so a warm rerun lost the block the cold run
+    # printed.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: trigger
+            ansible.builtin.debug:
+              msg: hi
+            changed_when: false
+            notify: "Restart {{ ansible_system | lower }}"
+        handlers:
+          - name: Restart linux
+            ansible.builtin.debug:
+              msg: SHOULD_NOT_RUN
+      YAML
+
+    status.success?.must_equal(true)
+    output.wont_include("SHOULD_NOT_RUN")
+    output.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    output.must_include(%(      notify: "Restart {{ ansible_system | lower }}"\n))
+    output.must_include("^ column 15")
+  end
 end
