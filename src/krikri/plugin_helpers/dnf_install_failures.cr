@@ -192,19 +192,30 @@ module Krikri
         specs.reject { |spec| spec.in?(missing) }
       end
 
-      # Ansible's dnf module reports a repo-metadata download failure
-      # (the repo's repodata/repomd.xml 404s) as JUST libdnf's own error
-      # text - its "Failed to download metadata for repo 'x': ..."
-      # summary line with dnf's "Error: " prefix stripped (issue #267)
-      # - and NOT the per-spec failures shape above: a metadata failure
-      # carries no failures list at all. The compound `dnf ... || yum
-      # ...` prints the line once per package-manager binary (yum's
-      # retry replays the identical failure against the same dead
-      # repo), so only the first hit - the task's own dnf attempt - is
-      # what ansible's msg holds.
+      # Every way loading an enabled repo's repodata fails reaches
+      # ansible's dnf module as JUST libdnf's own exception text: the
+      # "Failed to download metadata for repo 'x': ..." summary when the
+      # repo's repomd.xml 404s (issue #267), and "Cannot find a valid
+      # baseurl for repo: x" when the repo is enabled with neither a
+      # baseurl nor a mirrorlist (issue #2148 - robertdebock.powertools'
+      # "Yum update cache" handler on Rocky 9, where the role's own
+      # ini_file created a bare [powertools] section). Both are what
+      # update_cache_only()'s and ensure()'s blanket handler report as
+      # str(e), so dnf's "Error: " prefix and every warning line it
+      # printed first are dropped, and neither carries a failures list at
+      # all - not the per-spec failures shape above. The compound
+      # `dnf ... || yum ...` prints the line once per package-manager
+      # binary (the retry replays the identical failure against the same
+      # broken repo), so only the first hit - the task's own dnf attempt
+      # - is what ansible's msg holds.
+      REPO_LOAD_ERROR_TEXTS = [
+        "Failed to download metadata for repo",
+        "Cannot find a valid baseurl for repo",
+      ]
+
       def repo_metadata_failure_msg(output : String) : String?
         lines = output.lines.map(&.rstrip)
-        return nil unless line = lines.find { |candidate| candidate.includes?("Failed to download metadata for repo") }
+        return nil unless line = lines.find { |candidate| REPO_LOAD_ERROR_TEXTS.any? { |text| candidate.includes?(text) } }
         stripped = line.strip
         stripped = stripped[7..] if stripped.starts_with?("Error: ")
         stripped.strip

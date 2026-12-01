@@ -663,6 +663,22 @@ describe "DnfInstallFailures repo_metadata_failure_msg (issue 267)" do
   end
 end
 
+# Issue #2148 (robertdebock.powertools' "Yum update cache" handler on Rocky
+# 9, where the role's own ini_file created a bare [powertools] section): a
+# repo enabled with neither a baseurl nor a mirrorlist fails the same way a
+# 404ing repomd.xml does - dnf warns about the repo's missing name and then
+# prints its RepoError, and ansible's update_cache_only() forwards str(e)
+# alone.
+BASEURL_MSG_2148    = "Cannot find a valid baseurl for repo: powertools"
+BASEURL_STDERR_2148 = "Repository 'powertools' is missing name in configuration, using id.\n" +
+                      "Error: " + BASEURL_MSG_2148 + "\n"
+
+describe "DnfInstallFailures repo_metadata_failure_msg (issue 2148)" do
+  it "lifts dnf's valid-baseurl RepoError out of the warnings around it" do
+    DnfFailuresParseHarness.new.repo_metadata_failure_msg(BASEURL_STDERR_2148).must_equal(BASEURL_MSG_2148)
+  end
+end
+
 # Issue #321 (Rocky 9, `package: name: [libunwind, lttng-ust, libcurl]`
 # where libunwind doesn't exist and libcurl conflicts with the installed
 # libcurl-minimal): real's dnf module marks the missing spec into its

@@ -629,11 +629,13 @@ module Krikri
       end
 
       # Ansible's dnf module surfaces libdnf's own repo error text
-      # ("Failed to download metadata for repo ...") as the msg, without
-      # the CLI's "Error: " prefix or a "Failed to update package cache:" wrapper.
+      # ("Failed to download metadata for repo ...", "Cannot find a valid
+      # baseurl for repo: ...") as the msg, without the CLI's "Error: "
+      # prefix, the warning lines it printed first, or a
+      # "Failed to update package cache:" wrapper (issue #2148).
       private def cache_failure_msg(stderr : String) : String
-        if idx = stderr.index("Failed to download metadata for repo")
-          return stderr[idx..].lines.first.strip
+        if msg = repo_metadata_failure_msg(stderr)
+          return msg
         end
         "Failed to update package cache: #{stderr}"
       end
