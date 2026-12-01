@@ -231,6 +231,26 @@ describe "cron plugin" do
     File.exists?(tmp_path("cron-no-crontab.txt")).must_equal(false)
   end
 
+  it "refuses to manage /etc/crontab via cron_file, before resolving crontab" do
+    # cron.py main() fails on the literal "/etc/crontab" before CronTab is
+    # built, so the refusal outranks the binary check - and l3d.akku_warning
+    # (round 29934791) hit it while krikri happily wrote the system crontab.
+    empty_dir = tmp_path("cron-empty-path-dir-etc-crontab")
+    Dir.mkdir_p(empty_dir)
+
+    result = PluginSpecHelper.run("cron", {
+      "name"      => "check if akku still okay",
+      "job"       => "/opt/akku.sh",
+      "minute"    => "*/3",
+      "user"      => "root",
+      "cron_file" => "/etc/crontab",
+    }, env: {"PATH" => empty_dir})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Will not manage /etc/crontab via cron_file, see documentation.")
+  end
+
   it "reports a missing crontab binary before a missing job" do
     # cron.py main() constructs CronTab (whose __init__ resolves crontab
     # with get_bin_path(required=True)) before running its own "You must
