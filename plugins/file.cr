@@ -875,7 +875,7 @@ module Krikri
 
     private def existing_link_result(path : String, src : String) : PluginResult
       # Link exists and points to correct target
-      changed = update_attributes_if_needed(path, is_directory: false, skip_mode: true)
+      changed = update_attributes_if_needed(path, is_directory: false, skip_mode: skip_link_mode_compare?)
 
       if @check_mode
         return PluginResult.new(
@@ -906,6 +906,27 @@ module Krikri
       )
       attach_dangling_follow_warning(result, path)
       result
+    end
+
+    # ensure_symlink ends in Ansible's set_fs_attributes_if_different just
+    # like every other state, so its set_mode_if_different runs for an
+    # already-correct link too. Which stat that setters sees is decided by
+    # load_file_common_arguments: with the default follow: true the path is
+    # resolved to the link's TARGET (a mode: difference there is a real,
+    # applicable change - chmod goes through the link), while follow: false
+    # keeps the link itself, whose own bits are always 0777 and can never be
+    # changed on Linux.
+    #
+    # In a real run over a follow: false link, basic.py chmods through the
+    # link, re-reads the link's unchanged 0777 and reports ok, so not
+    # comparing mode reproduces what the run leaves behind. Under --check it
+    # returns changed before attempting the chmod ("if self.check_mode:
+    # return True" after the prev_mode != mode test), which is only ever
+    # observable there - buluma.timezone's `mode: '0644'` + `follow: false`
+    # symlink task (issue #2133).
+    private def skip_link_mode_compare? : Bool
+      return false if follow_symlinks?
+      !@check_mode
     end
 
     private def created_link_result(path : String, src : String) : PluginResult
@@ -1620,17 +1641,13 @@ module Krikri
         changed = true if group_changed?(info.st_gid, group)
       end
 
-      # Check mode - skipped for a symlink (handle_link's skip_mode: true).
-      # Linux has no real lchmod: a symlink's own permission bits are
-      # meaningless (`lrwxrwxrwx` always) and can't actually be changed,
-      # so Ansible's file module doesn't attempt to compare/apply
-      # `mode:` against the link itself for `state: link`. Previously
-      # compared the target mode against the symlink's always-0777 lstat
-      # bits, which never matched, so `state: link` + `mode:` reported
-      # changed: true on every single run even when the link already
-      # pointed at the right target - dev-sec os_hardening's own PAM
-      # `system-auth`/`password-auth` symlinks are set up exactly this
-      # way and never converged.
+      # `mode:` for `state: link` - see skip_link_mode_compare? for the two
+      # halves: a followed link's target mode is compared like any file,
+      # while a follow: false link's always-0777 lstat bits are only
+      # compared under --check (a real run leaves the target's mode
+      # untouched and reports ok, so comparing it there would never
+      # converge - dev-sec os_hardening's PAM `system-auth`/`password-auth`
+      # symlinks are set up exactly this way).
       if mode = @params["mode"]?
         changed = true if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode)
       end
