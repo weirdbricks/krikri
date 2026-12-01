@@ -5,6 +5,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/composer"
 require "../src/krikri/plugin_helpers/get_bin_path"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # community.general.composer - runs the target's PHP composer for
@@ -177,7 +178,22 @@ module Krikri
       argv.concat(command)
       argv.concat(options)
       argv.concat(arguments)
-      remote_exec(LOCALE_ENV + argv.map { |arg| Shell.quote_arg(arg) }.join(" "))
+      shell_line = argv.map { |arg| Shell.quote_arg(arg) }.join(" ")
+
+      # composer.py hands this argv LIST to module.run_command, whose
+      # Popen execs argv[0] - the php path - and nothing else: a php the
+      # kernel cannot exec (a missing path, a directory, a file without
+      # +x, an empty/foreign-arch binary) never starts php at all, so
+      # basic.py's OSError handler answers rc=errno, empty stdout/stderr
+      # and msg "Error executing command." with the whole argv as `cmd`.
+      # Running the same argv through a shell instead reported bash's own
+      # "line 1: <path>: No such file or directory" (its 127 stderr) as
+      # the module's msg.
+      if errno_reason = PluginHelpers::RunCommandFailure.exec_check(php)
+        return PluginHelpers::RunCommandFailure.exec_failure(php, errno_reason[0], errno_reason[1], shell_line)
+      end
+
+      remote_exec(LOCALE_ENV + shell_line)
     end
 
     private def resolve_binary(name : String) : String | PluginResult

@@ -1,0 +1,21 @@
+
+PLAY [Krikri-playbook-generator: multi-task #6.0] ******************************
+
+TASK [Composer #6.0] ***********************************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'<WORK>/missing/php'
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: 'Composer #6.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/missing/php 17 help install --working-dir <WORK>/missing/out2.txt --no-interaction --format=json", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Kpg notifier] ************************************************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+
