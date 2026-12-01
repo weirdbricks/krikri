@@ -1,0 +1,7 @@
+---
+# l3d.ntp (round 29935671): the role's OS-vars task verbatim, and its own
+# vars/main.yml, which is where the fact-reading candidate lives.
+- hosts: local
+  gather_facts: true
+  roles:
+    - l3d.ntp

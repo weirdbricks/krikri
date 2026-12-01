@@ -2816,3 +2816,102 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact value a later write n
     err.must_include("Origin: #{playbook}:11:13\n")
   end
 end
+
+# A whole-condition `is defined` test is answered leniently here, but real
+# answers it by TEMPLATING the name it tests - so an included vars file's
+# value that reads a top-level fact warns at the VALUE's own declaration,
+# once per clause that resolves it (issue #2162:
+# andrewrothstein.pkg-upgrade's vars/RedHat.yml defines
+# pkg_upgrade_update_cmd and pkg_upgrade_upgrade_cmd, both subscripting a
+# dict with `ansible_distribution_major_version`, and the role gates one
+# task on each - real 2.21.6, live-verified, prints a block at each value
+# where krikri printed neither).
+describe "INJECT_FACTS_AS_VARS deprecation from an is-defined test on a fact-reading value" do
+  it "warns at each value's own declaration" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-defined-value-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    vars_file = File.join(dir, "platform-vars.yml")
+    File.write(vars_file, <<-VARS)
+      ---
+      pkg_cmds:
+        '1':
+          update: yum update -q -y
+          upgrade: yum upgrade -q -y
+
+      pkg_update_cmd: '{{ pkg_cmds[ansible_distribution_major_version]["update"] }}'
+      pkg_upgrade_cmd: '{{ pkg_cmds[ansible_distribution_major_version]["upgrade"] }}'
+      VARS
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: load the platform vars
+            include_vars: platform-vars.yml
+          - name: update
+            debug:
+              msg: update
+            when: pkg_update_cmd is defined
+          - name: upgrade
+            debug:
+              msg: upgrade
+            when: pkg_upgrade_cmd is defined
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    err.must_include("Origin: #{vars_file}:7:17\n")
+    err.must_include("Origin: #{vars_file}:8:18\n")
+  end
+end
+
+# `lookup('first_found', <var>)` renders the candidate leaves of that
+# variable itself - a task argument is a strict span, so the container
+# reaches the lookup with every nested `{{ }}` still in place. Real tags
+# those leaves with their own declarations, so a fact named in one warns
+# there rather than at the argument holding the lookup (issue #2162:
+# l3d.ntp's `file: "{{ lookup('first_found', ntp__vars) }}"` over
+# `files: ["{{ ansible_os_family }}.yml", 'fallback.yml']`, live-verified
+# against 2.21.6, reports the list item's column where krikri printed no
+# block at all).
+describe "INJECT_FACTS_AS_VARS deprecation from a first_found lookup's params variable" do
+  it "warns at the candidate leaf's own declaration" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-ff-params-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "Linux.yml"), "---\nff_loaded: true\n")
+    vars_file = File.join(dir, "role-vars.yml")
+    File.write(vars_file, <<-VARS)
+      ---
+      ntp__vars:
+        files:
+          - "{{ ansible_system }}.yml"
+          - fallback.yml
+        paths:
+          - '{{ playbook_dir }}'
+      VARS
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars_files:
+          - role-vars.yml
+        tasks:
+          - name: load the OS vars
+            include_vars:
+              file: "{{ lookup('first_found', ntp__vars) }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    err = stderr.to_s
+    stdout.to_s.must_include("TASK [load the OS vars]")
+
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    err.must_include("Origin: #{vars_file}:4:7\n")
+  end
+end

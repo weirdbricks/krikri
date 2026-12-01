@@ -2538,10 +2538,23 @@ module Krikri
       # password is defined` answered True here even after the Crinja
       # side started answering False, and any role gating a
       # set-the-real-default task on `is undefined` skipped it.
+      #
+      # The probe RENDERS the value, and real answers the test the same
+      # way - by templating the name, which reads every top-level fact the
+      # value names. Those reads must deprecate at the VALUE's own
+      # declaration, so the value registers itself as the one being
+      # re-rendered for the probe's duration (issue #2162: an included
+      # vars file's two values both spelling
+      # `ansible_distribution_major_version` print one block each at their
+      # own line, live-verified vs 2.21.6, while krikri's hand-rolled
+      # is-defined path rendered them with no Origin to attribute).
       if (raw = resolved.raw).is_a?(String) &&
          !VarSubstitutor.unsafe_root?(vars, var_name) &&
          !UnsafeValues.unsafe_text?(raw) &&
-         VarSubstitutor.new(vars: vars).unresolvable_template?(raw)
+         VarSubstitutor.with_value_declaration_origin(
+           VarSubstitutor.host_from_vars(vars), var_name, resolved) do
+           VarSubstitutor.new(vars: vars).unresolvable_template?(raw)
+         end
         return false
       end
 
