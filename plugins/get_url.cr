@@ -1237,6 +1237,10 @@ module Krikri
         # older-stdlib urllib real ansible runs its module with - see
         # #redirected_head_is_get?.
         redirected_head_becomes_get: check_mode && redirected_head_is_get?,
+        # Real get_url's decompress param (default true) gates urls.py's
+        # GzipDecodedReader, i.e. ONLY the response side - the request
+        # always asks for identity, like urllib.
+        decompress: true?(@params["decompress"]?, default: true),
       )
     end
 
@@ -1471,18 +1475,13 @@ module Krikri
         headers["If-Modified-Since"] = Time::Format::HTTP_DATE.format(time)
       end
 
-      # decompress: false (real get_url's decompress param, default true)
-      # suppresses gzip at the REQUEST level, same approach uri.cr uses:
-      # Crystal's HTTP::Client otherwise always offers gzip/deflate and
-      # transparently inflates the response, while Ansible instead
-      # decides per-response. Asking the server for identity achieves the
-      # same observable result: the file gets exactly the bytes the
-      # server meant to send, undecoded. A user-supplied Accept-Encoding
-      # wins, matching real header-override order.
-      if !true?(@params["decompress"]?, default: true) && !headers.has_key?("Accept-Encoding")
-        headers["Accept-Encoding"] = "identity"
-      end
-
+      # No Accept-Encoding here: urllib's http.client sends
+      # `Accept-Encoding: identity` on every request whatever decompress:
+      # says (decompress only gates urls.py's own per-response gzip
+      # decode), and the shared download helper adds it - before these
+      # user headers, so a headers: Accept-Encoding still wins, matching
+      # real override order.
+      #
       # The headers param was already converted (or rejected) by
       # converted_headers during execute - see it for the check_type_dict
       # semantics; a failed conversion never reaches a request.

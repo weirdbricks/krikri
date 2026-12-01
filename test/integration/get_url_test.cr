@@ -188,6 +188,29 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
     else
       context.response.print(body)
     end
+  when "/gz-always.txt"
+    # A server that ignores Accept-Encoding and gzips regardless - urls.py
+    # inflates such a body when decompress is set, whether or not the
+    # request asked for it.
+    context.response.status_code = 200
+    context.response.headers["Content-Encoding"] = "gzip"
+    io = IO::Memory.new
+    Compress::Gzip::Writer.open(io, &.print("gzip-body-here"))
+    context.response.print(io.to_s)
+  when "/content-encoding-none.txt"
+    # Google Cloud Storage's own shape for a stored jar (issue #2151): the
+    # Content-Encoding header repeats the stored value, and with nothing
+    # stored that value is the literal string "None". urllib ignores a
+    # Content-Encoding it does not know, so real ansible downloads the
+    # body; Crystal's HTTP::Client instead abandons the whole response and
+    # reports "Unexpected end of http response".
+    context.response.status_code = 200
+    context.response.headers["Content-Encoding"] = "None"
+    context.response.headers["Content-Length"] = FILE_CONTENT.bytesize.to_s
+    context.response.print(FILE_CONTENT)
+  when "/echo-accept-encoding.txt"
+    context.response.status_code = 200
+    context.response.print(context.request.headers["Accept-Encoding"]? || "no-accept-encoding")
   else
     context.response.status_code = 404
   end
@@ -2047,16 +2070,48 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "requests identity encoding when decompress is false" do
-    # decompress: false (real get_url's decompress param, default true)
-    # must suppress the transparent gzip negotiation: the file gets
-    # exactly the bytes the server meant to send. The /gz.txt endpoint
-    # gzips only when the client offered gzip, so an identity request
-    # comes back un-gzipped on the wire.
+  it "requests identity encoding whether or not decompress is set" do
+    # urllib's http.client puts `Accept-Encoding: identity` on every
+    # request (putrequest) - decompress: only gates urls.py's own
+    # GzipDecodedReader, never the request - so a compressing server
+    # answers with the identity bytes real sees. Asking for identity is
+    # also what keeps Crystal's HTTP::Client from judging the response's
+    # Content-Encoding at all (see the "None" spec below).
+    {"decompress false" => "false", "decompress unset" => nil}.each do |label, decompress|
+      dest = File.tempname("get-url-spec")
+      params = {"url" => "#{GET_URL_TEST_BASE}/echo-accept-encoding.txt", "dest" => dest}
+      params["decompress"] = decompress if decompress
+      result = PluginSpecHelper.run("get_url", params)
+
+      result["changed"].as_bool.must_equal(true, label)
+      File.read(dest).must_equal("identity", label)
+      File.delete(dest) if File.exists?(dest)
+    end
+  end
+
+  it "downloads a body whose Content-Encoding is not gzip (GCS's literal None)" do
+    # Issue #2151: Google Cloud Storage answers arknoll.selenium's
+    # selenium-server-standalone jar URL with `Content-Encoding: None` -
+    # the stored content-encoding, and with nothing stored that value is
+    # the string "None". Real ansible's urllib ignores an encoding it does
+    # not know and stores the bytes; krikri let Crystal's HTTP::Client
+    # validate the header, which abandons such a response and surfaces as
+    # "Request failed: <urlopen error Unexpected end of http response>".
     dest = File.tempname("get-url-spec")
     result = PluginSpecHelper.run("get_url", {
-      "url" => "#{GET_URL_TEST_BASE}/gz.txt", "dest" => dest, "decompress" => "false",
+      "url" => "#{GET_URL_TEST_BASE}/content-encoding-none.txt", "dest" => dest,
     })
+
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("OK (#{FILE_CONTENT.bytesize} bytes)")
+    File.read(dest).must_equal(FILE_CONTENT)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "transparently decompresses a gzip response by default (decompress unset)" do
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/gz-always.txt", "dest" => dest})
 
     result["changed"].as_bool.must_equal(true)
     File.read(dest).must_equal("gzip-body-here")
@@ -2064,12 +2119,20 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "transparently decompresses a gzip response by default (decompress unset)" do
+  it "stores a gzipped body verbatim when decompress is false" do
+    # decompress: false is urls.py's "do not install GzipDecodedReader",
+    # not "do not ask for gzip" - a server that gzips anyway (identity
+    # request or not) leaves the file compressed on the wire, exactly as
+    # real stores it.
     dest = File.tempname("get-url-spec")
-    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/gz.txt", "dest" => dest})
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "#{GET_URL_TEST_BASE}/gz-always.txt", "dest" => dest, "decompress" => "false",
+    })
 
     result["changed"].as_bool.must_equal(true)
-    File.read(dest).must_equal("gzip-body-here")
+    io = IO::Memory.new
+    Compress::Gzip::Writer.open(io, &.print("gzip-body-here"))
+    File.read(dest).must_equal(io.to_s)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end

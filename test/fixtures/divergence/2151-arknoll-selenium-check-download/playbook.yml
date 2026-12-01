@@ -1,0 +1,56 @@
+---
+# arknoll.selenium tasks/main.yml's "create directory" and "Download Selenium"
+# tasks verbatim, with two adaptations for the corpus:
+#
+# - the role's URL points at http://selenium-release.storage.googleapis.com,
+#   replaced by this case's own mirror (mirror.py) on loopback. It is a
+#   GCS-shaped endpoint: the SAME literal `Content-Encoding: None` header GCS
+#   answers this jar download with, the same 2016 Last-Modified, and the same
+#   If-Modified-Since/304 handling.
+# - the role's download task appears twice: once with check_mode: false, which
+#   is the cold/warm run that really fetched the jar, and once verbatim, which
+#   is the check-mode run the round compared.
+#
+# The round's --check divergence was decided by the state those earlier real
+# runs left behind: GCS's `Content-Encoding: None` made krikri's download die,
+# so its host had no jar and its --check run reported changed, while ansible -
+# whose download had stored the jar - sent If-Modified-Since, got a 304 and
+# reported ok. Running the cold half with check_mode: false puts both engines
+# in the same state inside ONE --check run instead of depending on an earlier
+# one, so this case reproduces the round's ok-vs-changed under --check and
+# nothing else.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    selenium_install_dir: "{{ playbook_dir }}/opt"
+    selenium_version: "2.53.0"
+    selenium_mirror_port: 18451
+  tasks:
+    - name: Serve a GCS-shaped Selenium mirror
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/mirror.py {{ selenium_mirror_port }}"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the mirror to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ selenium_mirror_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: create directory
+      file: "path={{ selenium_install_dir }}/selenium state=directory recurse=yes"
+      check_mode: false
+
+    - name: Download Selenium
+      get_url:
+        url: "http://127.0.0.1:{{ selenium_mirror_port }}/{{ selenium_version | regex_replace('\\.[0-9]+$', '') }}/selenium-server-standalone-{{ selenium_version }}.jar"
+        dest: "{{ selenium_install_dir }}/selenium/selenium-server-standalone-{{ selenium_version }}.jar"
+      check_mode: false
+
+    - name: Download Selenium
+      get_url:
+        url: "http://127.0.0.1:{{ selenium_mirror_port }}/{{ selenium_version | regex_replace('\\.[0-9]+$', '') }}/selenium-server-standalone-{{ selenium_version }}.jar"
+        dest: "{{ selenium_install_dir }}/selenium/selenium-server-standalone-{{ selenium_version }}.jar"
