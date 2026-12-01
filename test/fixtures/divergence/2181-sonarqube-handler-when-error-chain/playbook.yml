@@ -1,0 +1,38 @@
+---
+# lean_delivery.sonarqube's "Show logs" handler (roles/<role>/handlers/main.yml,
+# copied verbatim), with the "Wait for Sonarqube" handler that registers the
+# uri_result it reads. Under --check the uri task skips, so real still registers
+# a result dict without a content key, and Show logs' when: raises. The play
+# notifies both handlers in the role's own restart order.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    sonar_check_url: http://127.0.0.1:9000
+    sonar_installation: /opt/sonarqube
+  tasks:
+    - name: Notify the restart handlers
+      ansible.builtin.debug:
+        msg: restart
+      changed_when: true
+      notify:
+        - Wait for Sonarqube
+        - Show logs
+
+  handlers:
+    - name: Wait for Sonarqube
+      ansible.builtin.uri:
+        url: '{{ sonar_check_url }}/api/system/status'
+        return_content: true
+        validate_certs: false
+      register: uri_result
+      until: "'UP' in uri_result.content"
+      retries: 100
+      delay: 3
+      ignore_errors: true
+
+    - name: Show logs
+      ansible.builtin.shell: 'cat {{ sonar_installation }}/logs/*'
+      register: logs
+      changed_when: logs.rc != 0
+      when: "'UP' not in uri_result.content"

@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify the restart handlers] *********************************************
+changed: [localhost] => {
+    "msg": "restart"
+}
+
+RUNNING HANDLER [Wait for Sonarqube] *******************************************
+skipping: [localhost]
+
+RUNNING HANDLER [Show logs] ****************************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'content'
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: Show logs
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'content'
+Origin: <WORK>/playbook.yml:38:13
+
+36       register: logs
+37       changed_when: logs.rc != 0
+38       when: "'UP' not in uri_result.content"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'content'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
