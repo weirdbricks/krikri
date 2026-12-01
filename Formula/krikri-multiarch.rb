@@ -1,7 +1,7 @@
 class KrikriMultiarch < Formula
   desc "Ansible-compatible automation tool (macOS controller bundle with Linux plugins)"
   homepage "https://github.com/weirdbricks/krikri"
-  version "0.9.3316"
+  version "0.9.3339"
   license "GPL-3.0-or-later"
 
   # The bundle is a macOS controller build plus Linux plugin sets; on a
@@ -9,8 +9,8 @@ class KrikriMultiarch < Formula
   # matching its own platform, so there is nothing extra to install here.
   depends_on :macos
 
-  url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3316/krikri-v0.9.3316-darwin-with-linux-multiarch.tar.gz"
-  sha256 "edf305456ed5d04410321030cc98625c2794f1fef6a3ca58f1d1da14a9fda8dc"
+  url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3339/krikri-v0.9.3339-darwin-with-linux-multiarch.tar.gz"
+  sha256 "5398bb05ec0dda1cd41cea3afeb845fe88763d3065e1e430f3ebe84e133b7367"
 
   # Same dynamically-linked macOS binaries as the default `krikri` formula.
   # The declared set must cover every Homebrew library the shipped Mach-O
