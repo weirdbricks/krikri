@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[ERROR]: Task failed: Action failed: The following modules failed to execute: ansible.legacy.setup.
+
+Task failed: Action failed.
+
+<<< caused by >>>
+
+The following modules failed to execute: ansible.legacy.setup.
+
++--[ Sub-Event 1 of 1 ]---
+| 
+| The module interpreter '/nonexistent/python9' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output.
+| 
++--[ End Sub-Event ]---
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "changed": false, "failed_modules": {"ansible.legacy.setup": {"changed": false, "deprecations": [], "exception": "(traceback unavailable)", "failed": true, "module_stderr": "/bin/sh: 1: /nonexistent/python9: not found\n", "module_stdout": "", "msg": "The module interpreter '/nonexistent/python9' was not found.", "rc": 127, "warnings": []}}, "msg": "The following modules failed to execute: ansible.legacy.setup."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

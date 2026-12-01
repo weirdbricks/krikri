@@ -1,0 +1,9 @@
+---
+# The round's site.yml for tecnativa.hetzner_rescue_installimage, verbatim
+# apart from `become: true` (dropped for the localhost replay) and the host
+# pattern (the corpus runs one [local] host). The divergence is at the
+# implicit Gathering Facts task, before any of the role's own tasks run.
+- hosts: localhost
+  gather_facts: true
+  roles:
+    - tecnativa.hetzner_rescue_installimage

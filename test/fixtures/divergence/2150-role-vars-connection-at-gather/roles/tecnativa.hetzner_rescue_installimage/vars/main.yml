@@ -1,0 +1,8 @@
+# The role's vars/main.yml verbatim, except `ansible_python_interpreter`: the
+# round's value is `python3`, which a localhost replay cannot tell apart from
+# the interpreter inventory.ini pins, so it is pinned to a path that cannot
+# exist to make the precedence visible. `ansible_port: 22` stays: it is the
+# var that actually diverged on the round's hosts (real ansible dialed 22 and
+# went UNREACHABLE), and a local connection ignores it in both engines.
+ansible_port: 22
+ansible_python_interpreter: /nonexistent/python9
