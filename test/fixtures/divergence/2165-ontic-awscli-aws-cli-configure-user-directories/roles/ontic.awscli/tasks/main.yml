@@ -1,0 +1,16 @@
+# Copyright (c) Ontic. (http://www.ontic.com.au). All rights reserved.
+# See the COPYING file bundled with this package for license details.
+
+---
+
+- import_tasks: 'package.yml'
+  tags:
+    - 'awscli'
+    - 'awscli-package'
+    - 'package'
+
+- import_tasks: 'configure.yml'
+  tags:
+    - 'awscli'
+    - 'awscli-configure'
+    - 'configure'

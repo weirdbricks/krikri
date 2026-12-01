@@ -3195,6 +3195,25 @@ module Krikri
       nil
     end
 
+    # Whether real's callback dies exporting this task's skipped result, so
+    # that its result line (and the deprecations riding it) never reach the
+    # console. The mechanism is
+    # ResultDisplay.emit_callback_skipped_dispatch_failure's: a `no_log:` that
+    # is a template resolving to `omit` is the trigger, while any other shape
+    # leaves the result's `no_log` a real bool. The RAW expression is
+    # re-rendered against live vars, like resolve_task_no_log above - with no
+    # vars context it behaves exactly like that helper's minimal fallback, so
+    # `{{ item.no_log | default(omit) }}` reaches `omit` through the undefined
+    # item it is given on a when:-false skip.
+    private def skipped_result_callback_dropped?(task : Task, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      expr = task.no_log_expr
+      return false unless expr
+      vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
+      return false unless VarSubstitutor.new(vars: vars).substitute(expr) == OMIT_SENTINEL
+      Krikri::ResultDisplay.emit_callback_skipped_dispatch_failure(item_level)
+      true
+    end
+
     # ── issue #317: a templated no_log: whose variable is UNDEFINED ──
     #
     # ansible-core 2.19 strictly templates every task keyword before the
