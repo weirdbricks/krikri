@@ -142,15 +142,27 @@ module Krikri
       probe_zypper || success
     end
 
-    # AnsibleModule construction: unsupported params, required params,
-    # bool/choices conversion - all of it before main() ever reaches the
-    # zypper binary.
-    private def validate_arguments : PluginResult?
-      unsupported = unsupported_param_keys(@params, SPEC)
-      unless unsupported.empty?
-        return unsupported_params_error("zypper", unsupported, SPEC)
-      end
+    # Real's AnsibleModule self._name is the task's own action string, so
+    # its unsupported-parameters message quotes the SOURCE spelling: an
+    # FQCN task prints the FQCN while a `collections:`-scoped bare
+    # `zypper:` prints the bare name (live-verified vs 2.21.6, issue
+    # #2170, same shape as #2159). The executor hands that spelling in
+    # `_ansible_action_name`; `_module_name` is the resolved FQCN the task
+    # was dispatched as, which only matches it for an FQCN task.
+    private def invoked_module_name : String
+      @params["_ansible_action_name"]? || @params["_module_name"]? ||
+        "community.general.zypper"
+    end
 
+    # AnsibleModule construction: required params, bool/choices conversion,
+    # unsupported params LAST - all of it before main() ever reaches the
+    # zypper binary. The order is real's (module_utils/common/arg_spec.py
+    # runs check_required_arguments and the type/value checks before
+    # appending the UnsupportedError at the very end), and a module
+    # surfaces its FIRST error, so a task carrying both a typo and a
+    # missing `name:` fails "missing required arguments: name"
+    # (live-verified vs 2.21.6, issue #2170).
+    private def validate_arguments : PluginResult?
       unless @params["name"]? || @params["pkg"]?
         return PluginResult.new(changed: false, failed: true,
           msg: "missing required arguments: name")
@@ -171,6 +183,13 @@ module Krikri
       if type && !TYPE_CHOICES.includes?(type)
         return choices_error("type", TYPE_CHOICES, type)
       end
+
+      unsupported = unsupported_param_keys(@params, SPEC)
+      unless unsupported.empty?
+        return unsupported_params_error(invoked_module_name, unsupported, SPEC)
+      end
+
+      nil
     end
 
     # get_want_state: anything URL-shaped is fetched rather than named,
