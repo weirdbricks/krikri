@@ -6,6 +6,7 @@ require "./facts_gatherer"
 require "./http_download"
 require "./fetch_tempfile"
 require "./multiext_split"
+require "./python_dnf_probe"
 require "./rpm_spec_probe"
 require "../base_plugin"
 
@@ -33,6 +34,7 @@ module Krikri
       # this module (it also serves apt).
       include DnfInstallFailures
       include DnfTransactionProbe
+      include PythonDnfProbe
       include RpmSpecProbe
       # ----- shared execution path (moved verbatim from yum.cr, whose
       # install path was the more-refactored of the two; dnf.cr now

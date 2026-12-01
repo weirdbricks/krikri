@@ -14,6 +14,21 @@ require "../../src/krikri/plugin_helpers/facts_gatherer"
 # (explicit use_backend or the pkg_mgr fact, fetched on demand when
 # missing), so every test here simulates the post-resolution context
 # of a dnf host. The fact-LESS path has its own test below.
+#
+# The module's stderr is kept out of the parsed stream: real ansible's
+# connection captures a module's stderr separately and drops it once the
+# result parses, and the dnf/yum modules really do write there - dnf.py's
+# python-dnf interpreter probe leaves a traceback per failing candidate
+# (issue #2122).
+private def run_plugin_result(binary : String, config : String) : JSON::Any
+  stdout = IO::Memory.new
+  stderr = IO::Memory.new
+  Process.run(binary, input: IO::Memory.new(config), output: stdout, error: stderr)
+  JSON.parse(stdout.to_s)
+rescue ex : JSON::ParseException
+  raise "#{binary} did not print a JSON result (#{ex.message}); its stderr was: #{stderr}"
+end
+
 private def run_dnf(params : Hash(String, String)) : JSON::Any
   config = {
     "params" => params,
@@ -24,9 +39,7 @@ private def run_dnf(params : Hash(String, String)) : JSON::Any
     "vars" => {"ansible_pkg_mgr" => JSON::Any.new("dnf")} of String => JSON::Any,
     "host" => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
   }.to_json
-  stdout = IO::Memory.new
-  Process.run("bin/plugins/dnf", input: IO::Memory.new(config), output: stdout, error: stdout)
-  JSON.parse(stdout.to_s)
+  run_plugin_result("bin/plugins/dnf", config)
 end
 
 # Same harness but taking the raw params JSON, so a spec can send an
@@ -38,9 +51,7 @@ private def run_dnf_raw(params_json : String) : JSON::Any
     "vars"   => {"ansible_pkg_mgr" => JSON::Any.new("dnf")} of String => JSON::Any,
     "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
   }.to_json
-  stdout = IO::Memory.new
-  Process.run("bin/plugins/dnf", input: IO::Memory.new(config), output: stdout, error: stdout)
-  JSON.parse(stdout.to_s)
+  run_plugin_result("bin/plugins/dnf", config)
 end
 
 private def run_yum_raw(params_json : String) : JSON::Any
@@ -49,9 +60,7 @@ private def run_yum_raw(params_json : String) : JSON::Any
     "vars"   => {"ansible_pkg_mgr" => JSON::Any.new("dnf")} of String => JSON::Any,
     "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
   }.to_json
-  stdout = IO::Memory.new
-  Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stdout)
-  JSON.parse(stdout.to_s)
+  run_plugin_result("bin/plugins/yum", config)
 end
 
 describe "dnf: argument-spec validation" do
@@ -108,7 +117,8 @@ describe "dnf: argument-spec validation" do
       "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
     }.to_json
     stdout = IO::Memory.new
-    Process.run("bin/plugins/dnf", input: IO::Memory.new(config), output: stdout, error: stdout)
+    stderr = IO::Memory.new
+    Process.run("bin/plugins/dnf", input: IO::Memory.new(config), output: stdout, error: stderr)
     result = JSON.parse(stdout.to_s)
     if {"dnf", "dnf4", "dnf5", "yum", "yum4"}.includes?(detected)
       result["msg"].as_s.must_include("krikri_bogus")
@@ -201,7 +211,8 @@ describe "yum: argument-spec validation" do
       "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
     }.to_json
     stdout = IO::Memory.new
-    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stdout)
+    stderr = IO::Memory.new
+    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stderr)
     result = JSON.parse(stdout.to_s)
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("Unsupported parameters for (ansible.builtin.yum) module: krikri_not_a_yum_param")
@@ -214,7 +225,8 @@ describe "yum: argument-spec validation" do
       "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
     }.to_json
     stdout = IO::Memory.new
-    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stdout)
+    stderr = IO::Memory.new
+    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stderr)
     result = JSON.parse(stdout.to_s)
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("The value 'sometimes' is not a valid boolean")
@@ -241,7 +253,8 @@ describe "yum: argument-spec validation" do
       "host"   => {"name" => "localhost", "vars" => Hash(String, JSON::Any).new},
     }.to_json
     stdout = IO::Memory.new
-    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stdout)
+    stderr = IO::Memory.new
+    Process.run("bin/plugins/yum", input: IO::Memory.new(config), output: stdout, error: stderr)
     result = JSON.parse(stdout.to_s)
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.wont_include("NoneType")

@@ -1560,11 +1560,18 @@ module Krikri
     # config itself and injects `ansible_connection` for the remote case.
     # Retained for `__async_run`, which reads an already-serialized config
     # back from a job file and has no separate become context to pass.
+    #
+    # *stderr_capture* asks for the plugin process's own stderr as well:
+    # Ansible's async_wrapper folds it into the job file as the result's
+    # `stderr` (`if stderr: result['stderr'] = stderr`), so the only caller
+    # that passes one is `__async_run` (issue #2122).
     def self.execute_plugin(
       plugin_name : String,
       config : JSON::Any,
       host : Host,
       vars : Hash(String, JSON::Any),
+      *,
+      stderr_capture : IO? = nil,
     ) : JSON::Any
       become, become_user, become_error = resolve_become(config)
       return become_error if become_error
@@ -1574,10 +1581,10 @@ module Krikri
         execute_remote_plugin(plugin_name, with_local_connection(config), host, vars, become, become_user, nil, become_flags)
       elsif controller_only?(plugin_name)
         # See the other execute_plugin overload's own comment.
-        execute_local_plugin(plugin_name, config.to_json, host, false, nil)
+        execute_local_plugin(plugin_name, config.to_json, host, false, nil, stderr_capture: stderr_capture)
       else
         execute_local_plugin(plugin_name, config.to_json, host, become, become_user, Passwords.become(vars, host), nil, become_flags, nil,
-          AdminUsers.resolve(vars, host.vars))
+          AdminUsers.resolve(vars, host.vars), stderr_capture: stderr_capture)
       end
     end
 
@@ -1595,7 +1602,7 @@ module Krikri
     end
 
     # Execute plugin locally
-    private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT) : JSON::Any
+    private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT, *, stderr_capture : IO? = nil) : JSON::Any
       # ansible fails the task inside its action plugin, before the module
       # payload is even copied, when the escalation it would need cannot be
       # set up (see become_chown_failure_local); nothing may be dispatched
@@ -1615,11 +1622,18 @@ module Krikri
       # nested measure in the same "transport" group is not recorded at
       # all (see TimingProfile.measure's group rule), and the daemon round
       # trip is its own transport bucket the way the ssh daemon's is.
-      if result = try_local_daemon(plugin_name, config, host, become, become_user, become_password, task_timeout, become_flags, daemon_scope)
-        return result
+      #
+      # A caller asking for the plugin's stderr takes the one-shot path: the
+      # daemon's response is the plugin's JSON and nothing else, so a
+      # daemon-served run would silently lose the stream async's job file
+      # needs (issue #2122).
+      if stderr_capture.nil?
+        if result = try_local_daemon(plugin_name, config, host, become, become_user, become_password, task_timeout, become_flags, daemon_scope)
+          return result
+        end
       end
       TimingProfile.measure("transport.local_exec", "transport") do
-        execute_local_plugin_impl(plugin_name, config, become, become_user, become_password, task_timeout, become_flags)
+        execute_local_plugin_impl(plugin_name, config, become, become_user, become_password, task_timeout, become_flags, stderr_capture: stderr_capture)
       end
     rescue ex : PluginUnavailableError
       # Same clean failed task the remote dispatch paths produce (see
@@ -1979,7 +1993,7 @@ module Krikri
       false
     end
 
-    private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil) : JSON::Any
+    private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
       plugin_path = get_local_plugin_path(plugin_name)
       plugin_path = staged_local_plugin_path(plugin_name, plugin_path) if become && become_user
 
@@ -2124,6 +2138,13 @@ module Krikri
           process.wait
           output = stdout.to_s
         end
+
+        # Everything the plugin process wrote to its own stderr, handed to a
+        # caller that has to reproduce async_wrapper's job file - which
+        # merges the module's stderr whether or not the module died (its
+        # `except` branches carry `stderr` too), so the copy happens before
+        # the parse below.
+        stderr_capture.try { |capture| capture.print(stderr.to_s) }
 
         # Try to parse JSON output
         begin

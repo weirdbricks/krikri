@@ -62,6 +62,28 @@ module Krikri
       File.join(dir, "#{jid}.config.json")
     end
 
+    # Where the REMOTE async worker keeps the module process's own stderr
+    # (issue #2122): its launch script hands the module a stderr file of its
+    # own instead of merging both streams into the result stream, and the
+    # reader that turns the finished job into a result folds it in
+    # afterwards.
+    def self.stderr_path(jid : String) : String
+      raise InvalidJidError.new("invalid jid: #{jid}") unless valid_jid?(jid)
+      File.join(dir, "#{jid}.err")
+    end
+
+    # That sidecar's content, or nil when the job has none. Only a remote
+    # job writes one - the local path's __async_run already merges the
+    # module's stderr into the status file itself, exactly as async_wrapper
+    # merges it into the job file.
+    def self.read_module_stderr(jid : String) : String?
+      path = stderr_path(jid)
+      return nil unless File.exists?(path)
+      File.read(path)
+    rescue File::Error
+      nil
+    end
+
     # Atomic (write-then-rename) so a concurrent reader never sees a
     # half-written file. Written 0600 - status payloads can carry module
     # output, and the dir path is predictable.
@@ -148,17 +170,17 @@ module Krikri
 
     # Deletes one job's status, config and launch sidecar files
     # (`async_status: mode: cleanup` for a single jid). The remote launch
-    # owns four paths beside each other: the status file, the args file
-    # (<jid>.config.json), a become-password wrapper (<jid>.run) and a
-    # transient result (<jid>.tmp); all four are removed so a play that
-    # cleanups its jobs leaves nothing behind. Cleanup is meant for a
-    # finished or abandoned job: removing <jid>.tmp under a still-running
-    # worker drops that job's result rather than keeping it. Returns true
-    # when anything was removed.
+    # owns five paths beside each other: the status file, the args file
+    # (<jid>.config.json), a become-password wrapper (<jid>.run), a
+    # transient result (<jid>.tmp) and the module's stderr (<jid>.err); all
+    # five are removed so a play that cleanups its jobs leaves nothing
+    # behind. Cleanup is meant for a finished or abandoned job: removing
+    # <jid>.tmp under a still-running worker drops that job's result rather
+    # than keeping it. Returns true when anything was removed.
     def self.cleanup(jid : String) : Bool
       removed = false
       status = status_path(jid)
-      [status, config_path(jid), "#{status}.run", "#{status}.tmp"].each do |path|
+      [status, config_path(jid), stderr_path(jid), "#{status}.run", "#{status}.tmp"].each do |path|
         next unless File.exists?(path)
         begin
           File.delete(path)
