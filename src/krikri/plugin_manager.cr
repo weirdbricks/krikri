@@ -1921,12 +1921,17 @@ module Krikri
     # "leave a nonexistent user to sudo's own error" split was invisible
     # until a target's sudo wording did not match, and it also let a whole
     # module run under an escalation ansible never starts).
-    def self.become_chown_probe_failure(conn : ConnectionSettings, become : Bool, become_user : String?) : JSON::Any?
+    #
+    # `refresh` re-asks despite a cached answer. The batch runner needs it:
+    # it probes every step before ANY of the batch ran, while _fixup_perms2
+    # asks when each task starts, after the tasks before it took effect (a
+    # batched install creates the user that a later step becomes, #2129).
+    def self.become_chown_probe_failure(conn : ConnectionSettings, become : Bool, become_user : String?, refresh : Bool = false) : JSON::Any?
       return nil unless become_user && !become_user.empty?
       return nil unless AdminUsers.admin?(conn.admin_users, conn.become_baseline_user) &&
                         become_needed?(become, become_user, conn.become_baseline_user)
       key = "#{conn.conn_host}|#{conn.port}|#{conn.user}|#{become_user}"
-      ok = @@chown_probe_mutex.synchronize { @@chown_probe_cache[key]? }
+      ok = refresh ? nil : @@chown_probe_mutex.synchronize { @@chown_probe_cache[key]? }
       if ok.nil?
         ok = begin
           r = SSHManager.exec_script(conn.conn_host, conn.user, chown_probe_script(become_user), conn.port,

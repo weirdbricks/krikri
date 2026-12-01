@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from buluma.postgres; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Initialize database
+      ansible.builtin.command:
+        cmd: initdb -D {{ postgres_dir }}
+        creates: "{{ postgres_dir }}/PG_VERSION"
+      when:
+        - ansible_facts['os_family'] != "Debian"
+      become_user: postgres
+      become: true
