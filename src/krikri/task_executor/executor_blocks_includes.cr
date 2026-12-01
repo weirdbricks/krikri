@@ -2869,13 +2869,13 @@ module Krikri
           begin
             render_task_vars(task, vars_context, host.name)
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
-            # An unknown filter with `item` now BOUND is the real
-            # per-iteration verdict (the pre-loop render was made lenient
-            # for looped tasks - see build_vars_context's
-            # loop_lenient_vars comment): channel it through the same
-            # per-item when-failure path run_include_tasks_once's own
-            # rescue uses, so the looped caller's aggregate booking
-            # reports it instead of crashing the process.
+            # Net for any template-name failure that still escapes the
+            # per-item vars build (render_task_vars keeps an unknown
+            # filter's value raw so it fails at its own use site - issue
+            # #2176): channel it through the same per-item when-failure
+            # path run_include_tasks_once's own rescue uses, so the looped
+            # caller's aggregate booking reports it instead of crashing
+            # the process.
             swallow_when_error(task, host, WhenEvaluationError.new(ex.message), item_label: item_label, defer_stats: true, emit_chain_for_item: true, loop_item: vars_context[loop_var || "item"]?)
             looped_when_failed = true
             any_iteration_ran = true
@@ -3915,9 +3915,8 @@ module Krikri
           begin
             render_task_vars(task, vars_context, host.name)
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
-            # Same unknown-filter-with-item-bound channeling as the
-            # looped include_tasks path above - the per-iteration verdict,
-            # not a process crash.
+            # Same per-item net as the looped include_tasks path above -
+            # one failed iteration, not a process crash.
             swallow_when_error(task, host, WhenEvaluationError.new(ex.message), item_label: include_item_display_label(task, item, vars_context, host), loop_item: vars_context[loop_var || "item"]?)
             next
           end

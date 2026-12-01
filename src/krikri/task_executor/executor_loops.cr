@@ -2324,14 +2324,12 @@ module Krikri
               next if loop_set_fact_keys.includes?(key) || set_fact_outranks_task_var?(host.name, key)
               vars_context[key] = raw_value
             end
-            # A filter failure with `item` now BOUND is the real
-            # verdict (the pre-loop render was made lenient for
-            # looped tasks - see build_vars_context's
-            # loop_lenient_vars comment), including a genuinely
-            # unknown filter: channel it as WhenEvaluationError
-            # so the execute_looped_task call site's existing
-            # degrade-to-one-clean-failed-task rescue reports it
-            # instead of crashing the process out of the map.
+            # Net for any template-name failure that still escapes the
+            # vars build (render_task_vars keeps an unknown filter's value
+            # raw so it fails at its own use site - issue #2176): channel
+            # it as WhenEvaluationError so the execute_looped_task call
+            # site's existing degrade-to-one-clean-failed-task rescue
+            # reports it instead of crashing the process out of the map.
             begin
               render_task_vars(task, vars_context, host.name)
             rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError

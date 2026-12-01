@@ -1,0 +1,51 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [nephelaiio.pip : Set variable overrides] *********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_pip_packages': Syntax error in template: No filter named 'nephelaiio.plugins.sorted_get'.
+
+Task failed.
+Origin: <WORK>/roles/nephelaiio.pip/tasks/main.yml:2:3
+
+1 ---
+2 - name: Set variable overrides
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/nephelaiio.pip/tasks/main.yml:3:3
+
+1 ---
+2 - name: Set variable overrides
+3   ansible.builtin.set_fact:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for '_pip_packages'.
+Origin: <WORK>/roles/nephelaiio.pip/tasks/main.yml:4:20
+
+2 - name: Set variable overrides
+3   ansible.builtin.set_fact:
+4     _pip_packages: "{{ pip_packages | default(_pip_packages_default) }}"
+                     ^ column 20
+
+<<< caused by >>>
+
+Syntax error in template: No filter named 'nephelaiio.plugins.sorted_get'.
+Origin: <WORK>/roles/nephelaiio.pip/tasks/main.yml:6:28
+
+4     _pip_packages: "{{ pip_packages | default(_pip_packages_default) }}"
+5   vars:
+6     _pip_packages_default: "{{ pip_packages_default | nephelaiio.plugins.sorted_get(overrides) }}"
+                             ^ column 28
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_pip_packages': Syntax error in template: No filter named 'nephelaiio.plugins.sorted_get'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

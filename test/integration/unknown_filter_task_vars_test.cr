@@ -1,24 +1,22 @@
 require "file_utils"
 require "../minitest_helper"
 
-# Runs the compiled binary against a real playbook - an unknown filter
-# inside a task's OWN `vars:` block surfaces in TaskExecutor#build_vars_
-# context (render_task_vars re-raises it), not in the main task-body
-# param substitution whose rescue already degrades cleanly, so only a
-# live TaskExecutor run can prove the process survives it.
+# Runs the compiled binary against a real playbook. An unknown filter
+# inside a task's OWN `vars:` block is a Jinja2 TemplateAssertionError
+# that ansible-core only raises while COMPILING the value, i.e. at the
+# render that consumes it: a `vars:` entry nothing reads passes, and one
+# a module arg reads fails that arg's finalization with the chain
+# "... failed: Error while resolving value for 'KEY': Syntax error in
+# template: No filter named 'X'." and its innermost Origin at the
+# definition (live-verified vs ansible-core 2.21.6, issue #2176 on
+# nephelaiio.pip's own `nephelaiio.plugins.sorted_get`).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
 describe "unknown filter in a task's own vars: block" do
-  # nephelaiio.pip / nephelaiio.gitlab's own `nephelaiio.plugins.sorted_get`
-  # inside a set_fact task's vars: block: krikri detected the unknown filter
-  # and raised the right error, but nothing between render_task_vars and
-  # krikri-playbook's top-level run caught it, so the whole process crashed
-  # with an unhandled Crystal exception. ansible-playbook fails just
-  # that task ("No filter named 'X'.") and recaps failed=1.
-  it "fails the task cleanly instead of crashing the whole process" do
-    playbook = File.tempname("unknown-filter-task-vars", ".yml")
+  it "runs the task when nothing consumes the entry, like ansible" do
+    playbook = File.tempname("unknown-filter-task-vars-unused", ".yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
         connection: local
@@ -37,22 +35,56 @@ describe "unknown filter in a task's own vars: block" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
 
-    status.success?.must_equal(false)
-    status.exit_code.must_equal(2)
+    status.success?.must_equal(true)
     output.to_s.wont_include("Unhandled exception")
-    output.to_s.must_include("No filter named 'nephelaiio.plugins.sortedget'.")
-    output.to_s.must_include("failed=1")
+    output.to_s.wont_include("No filter named")
+    output.to_s.must_include("ok=2")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "fails the arg that consumes the entry with ansible's finalization chain" do
+    playbook = File.tempname("unknown-filter-task-vars-used", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Set variable overrides
+            ansible.builtin.set_fact:
+              _pip_packages: "{{ pip_packages | default(_pip_packages_default) }}"
+            vars:
+              _pip_packages_default: "{{ pip_packages_default | nephelaiio.plugins.sorted_get(overrides) }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.exit_code.must_equal(2)
+    text = output.to_s
+    text.wont_include("Unhandled exception")
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_pip_packages': Syntax error in template: No filter named 'nephelaiio.plugins.sorted_get'.")
+    text.must_include("Finalization of task args for 'ansible.builtin.set_fact' failed.")
+    text.must_include("Error while resolving value for '_pip_packages'.")
+    # dense chain: task, module, arg, then the definition the filter lives in
+    text.scan("<<< caused by >>>").size.must_equal(3)
+    text.must_include("Origin: #{playbook}:5:7")
+    text.must_include("Origin: #{playbook}:6:7")
+    text.must_include("Origin: #{playbook}:7:24")
+    text.must_include("Origin: #{playbook}:9:32")
+    text.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_pip_packages': Syntax error in template: No filter named 'nephelaiio.plugins.sorted_get'."}))
+    text.must_include("failed=1")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
   end
 end
 
 # stackhpc.luks's shape: an unknown (role-local, e.g. luks_key) filter
-# referenced from a `vars:` block on an include_tasks: STATEMENT itself.
-# The include dispatches to the include_tasks paths in executor_blocks_
-# includes.cr before execute_task's generic build_vars_context rescue
-# (0.9.885) is ever reached, so neither include path caught the raise and
-# the whole process crashed with an unhandled exception.
-# ansible-playbook fails just the include task ("No filter named 'X'.")
-# and recaps failed=1.
+# referenced from a `vars:` block on an include_tasks: STATEMENT itself -
+# reached through the include dispatches in executor_blocks_includes.cr,
+# not execute_task's own build_vars_context. Neither include path may
+# crash the process, and (like ansible) the unused entry must not fail
+# anything at all.
 private def write_include_playbook(dir : String, extra_task_keys : String) : String
   Dir.mkdir_p(dir)
   File.write(File.join(dir, "included.yml"), <<-YAML)
@@ -79,34 +111,32 @@ private def write_include_playbook(dir : String, extra_task_keys : String) : Str
 end
 
 describe "unknown filter in an include_tasks: statement's own vars: block" do
-  it "fails the include task cleanly instead of crashing (multi-host batched include path)" do
+  it "includes and runs on, like ansible (multi-host batched include path)" do
     playbook = write_include_playbook(File.tempname("unknown-filter-include-tasks-multi"), "")
     dir = File.dirname(playbook)
 
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
 
-    status.success?.must_equal(false)
-    status.exit_code.must_equal(2)
+    status.success?.must_equal(true)
     output.to_s.wont_include("Unhandled exception")
-    output.to_s.must_include("No filter named 'luks_key'.")
-    output.to_s.must_include("failed=1")
+    output.to_s.wont_include("No filter named")
+    output.to_s.must_include("ok=3")
   ensure
     FileUtils.rm_rf(dir) if dir
   end
 
-  it "fails the include task cleanly instead of crashing (solo include path, looped include)" do
+  it "includes and runs on, like ansible (solo include path, looped include)" do
     playbook = write_include_playbook(File.tempname("unknown-filter-include-tasks-solo"), "loop:\n            - 1")
     dir = File.dirname(playbook)
 
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
 
-    status.success?.must_equal(false)
-    status.exit_code.must_equal(2)
+    status.success?.must_equal(true)
     output.to_s.wont_include("Unhandled exception")
-    output.to_s.must_include("No filter named 'luks_key'.")
-    output.to_s.must_include("failed=1")
+    output.to_s.wont_include("No filter named")
+    output.to_s.must_include("ok=3")
   ensure
     FileUtils.rm_rf(dir) if dir
   end

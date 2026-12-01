@@ -1800,23 +1800,21 @@ module Krikri
           else
             vars_context[key] = raw
           end
-        rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
-          unless loop_lenient
-            # An unknown filter name is NOT a legitimate raise-to-absent
-            # case: Ansible hard-fails the task that uses the var with
-            # "No filter named 'X'." (a Jinja2 TemplateAssertionError -
-            # Jinja validates filter names against its registered filter set
-            # before ever calling). Silently dropping the var here fed the
-            # downstream `default(...)` chain the literal text "undefined"
-            # instead (nephelaiio.pip / nephelaiio.gitlab's own
-            # `nephelaiio.plugins.sorted_get` set_fact: - `apt install
-            # undefined`), a different, silently-wrong later failure.
-            raise e
-          end
-          # Lenient (looped-task pre-loop) mode: see build_vars_context's
-          # loop_lenient_vars comment - the per-iteration re-render (with
-          # `item` bound) or the zero-iteration skip owns the real verdict.
-          vars_context.delete(key)
+        rescue VariableSubstitutor::FilterEngine::UnknownFilterError
+          # An unresolvable filter name is Jinja2's TemplateAssertionError,
+          # raised while COMPILING the value - and ansible-core compiles a
+          # task-level `vars:` entry only at the render that consumes it,
+          # so one nothing consumes never fails (live-verified vs 2.21.6,
+          # issue #2176: an unused bad-filter entry runs past where this
+          # eager pre-render used to fail the task). Keeping the raw text
+          # leaves the verdict with the value itself: the consuming render
+          # raises it again, worded for that use site - "Error while
+          # resolving value for 'KEY': Syntax error in template: No filter
+          # named 'X'." inside the finalization chain, its innermost Origin
+          # at this definition (nephelaiio.pip's
+          # `pip_packages | default(_pip_packages_default)` set_fact:).
+          vars_context[key] = raw
+          next
         rescue e
           if e.message.try(&.starts_with?("The lookup plugin '"))
             # ansible-core keeps even a failing lookup's vars: value LAZY
