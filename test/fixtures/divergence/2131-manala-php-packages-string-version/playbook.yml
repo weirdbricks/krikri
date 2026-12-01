@@ -1,0 +1,12 @@
+# manala.php's `tasks/install.yml:3-31` "install > Packages presents",
+# run through its real role tree (defaults, vars and lookup_plugins) the
+# way the round's site.yml does. Only the `apt:` module is swapped for a
+# local `echo`: the divergence is in the task's own argument templating -
+# the role's manala_php_packages lookup receiving `manala_php_version|string`
+# - which happens before any module runs, and apt itself mutates a real
+# host (issue #2131).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - manala.php
