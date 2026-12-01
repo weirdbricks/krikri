@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [gucharbon.setup_loki : include_tasks] ************************************
+included: <WORK>/roles/gucharbon.setup_loki/tasks/loki_docker_plugin.yml for localhost
+
+TASK [gucharbon.setup_loki : Install loki docker plugin] ***********************
+[ERROR]: Task failed: Could not find imported module support code for ansible.legacy.docker_plugin. Looked for (['ansible_collections.community.docker.plugins.module_utils.common'])
+Origin: <WORK>/roles/gucharbon.setup_loki/tasks/loki_docker_plugin.yml:2:3
+
+1 ---
+2 - name: Install loki docker plugin
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Could not find imported module support code for ansible.legacy.docker_plugin. Looked for (['ansible_collections.community.docker.plugins.module_utils.common'])"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

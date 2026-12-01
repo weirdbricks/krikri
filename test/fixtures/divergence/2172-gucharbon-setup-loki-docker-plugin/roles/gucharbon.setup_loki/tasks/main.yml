@@ -1,0 +1,10 @@
+---
+# The role's own last include (tasks/main.yml), trimmed to the one block
+# issue #2172 diverged in: the role installs loki before it, which a corpus
+# case cannot do (package/systemd mutation).
+- include_tasks: loki_docker_plugin.yml
+  when: install_loki_docker_plugin|bool
+  tags:
+    - loki
+    - docker
+    - plugin

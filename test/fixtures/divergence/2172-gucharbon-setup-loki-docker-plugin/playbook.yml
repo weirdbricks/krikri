@@ -1,0 +1,8 @@
+---
+# gucharbon.setup_loki's play, trimmed to the role step that failed: the
+# `Install loki docker plugin` include (tasks/main.yml's last one, and the
+# only one this case ships).
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - gucharbon.setup_loki
