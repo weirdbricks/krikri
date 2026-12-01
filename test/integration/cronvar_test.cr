@@ -330,6 +330,19 @@ describe "cronvar plugin" do
 
       content.must_equal("MAILTO=admin@example.com\n")
     end
+
+    # kpg cronvar happy path (issue #2160): the installed crontab is the
+    # installer's own 194-byte header (staged path + run moment) followed
+    # by this variable line, so the oracle's identical `file ... 600 208`
+    # line for both engines is exactly what this and the shape above pin -
+    # only the header's stamp differs between two runs.
+    it "stages a happy-path variable at Ansible's path, 14 bytes long" do
+      content, path = staged_install({"name" => "ysjtdi", "value" => "bejgyy"}, "happy-path")
+
+      content.must_equal("ysjtdi=bejgyy\n")
+      content.bytesize.must_equal(14)
+      path.must_match(%r{\A/tmp/crontab[a-z0-9_]{8}\z})
+    end
   end
 
   # Real community.general cronvar's result shape (live-verified against
