@@ -105,6 +105,12 @@ module Krikri
       if failure = arg_spec_failure
         return failure
       end
+      # cron.py main() refuses the system crontab by name before it even
+      # builds CronTab: /etc/crontab's lines carry a user column, which this
+      # module's cron.d-shaped writer would corrupt.
+      if @params["cron_file"]? == "/etc/crontab"
+        return PluginResult.new(changed: false, failed: true, msg: "Will not manage /etc/crontab via cron_file, see documentation.")
+      end
       # Ansible's CronTab.__init__ resolves the crontab binary with
       # get_bin_path(required=True) before any read or write, so even a
       # cron_file: entry (binary never invoked) fails on a host without

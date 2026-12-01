@@ -1,0 +1,19 @@
+---
+# l3d.akku_warning's "Check akku every 3 minutes" task
+# (roles/l3d.akku_warning/tasks/main.yml), only adapted to run against
+# localhost. The role's `become: yes` is dropped: the module refuses this
+# cron_file before it touches the host, and the corpus never runs as root.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    # the role's defaults/main.yml
+    akku_user: "{{ ansible_user_id }}"
+  tasks:
+    - name: Check akku every 3 minutes
+      cron:
+        name: check if akku still okay
+        job: /opt/akku.sh
+        minute: '*/3'
+        user: '{{ akku_user }}'
+        cron_file: /etc/crontab
