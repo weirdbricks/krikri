@@ -2941,7 +2941,7 @@ module Krikri
     # item's dash, joined the way YAML folds a plain scalar. A one-line item
     # comes back unchanged.
     private def self.folded_list_item_text(lines : Array(String), item_idx : Int32, item_indent : Int32) : String
-      pieces = [lines[item_idx].strip[2..].strip]
+      pieces = [strip_yaml_comment(lines[item_idx].strip[2..].strip)]
       ((item_idx + 1)...lines.size).each do |idx|
         line = lines[idx]
         stripped = line.strip
@@ -2949,9 +2949,42 @@ module Krikri
         # blank line sits at indent 0); a comment line is not content.
         break if (line.size - line.lstrip.size) <= item_indent
         break if stripped.starts_with?("#")
-        pieces << stripped
+        pieces << strip_yaml_comment(stripped)
       end
       pieces.join(" ")
+    end
+
+    # A line's text with its trailing `# ...` COMMENT removed. YAML ends a
+    # plain scalar at an unquoted `#` that starts the line or follows
+    # whitespace (and never inside a quoted scalar), so the clause real
+    # templated never carries it. Keeping it made the evaluated-clause match
+    # fail and left the by-name fallback pinning a later item at the FIRST
+    # item naming the same fact: both then reported one Origin, whose
+    # second block the per-Origin dedupe dropped (issue #2137: a when: list
+    # reading ansible_virtualization_type twice, only one warning printed).
+    private def self.strip_yaml_comment(line : String) : String
+      quote : Char? = nil
+      escaped = false
+      chars = line.chars
+      i = 0
+      while i < chars.size
+        char = chars[i]
+        if open = quote
+          if escaped
+            escaped = false
+          elsif char == '\\' && open == '"'
+            escaped = true
+          elsif char == open
+            quote = nil
+          end
+        elsif char == '\'' || char == '"'
+          quote = char
+        elsif char == '#' && (i == 0 || chars[i - 1].whitespace?)
+          return line[0...i].rstrip
+        end
+        i += 1
+      end
+      line
     end
 
     # Whether a block-sequence ITEM's own scalar - already folded across

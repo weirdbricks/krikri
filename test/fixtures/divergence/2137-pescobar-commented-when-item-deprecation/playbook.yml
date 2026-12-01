@@ -1,0 +1,29 @@
+---
+# pescobar.upgrade_all_packages' tasks/main.yml, verbatim "Debian/Ubuntu |
+# Reboot the machine if needed" - the when: list keeps the role's own trailing
+# `# skip reboot if this is a CI test in a container` comments, which is what
+# hid the later item's scalar from the Origin match.
+#
+# The role's `reboot:` module is a real-host step the in-process corpus cannot
+# run and is left out: the divergence is the conditional's deprecation blocks.
+# The first item's stat and the role's default keep it feedable on any host -
+# the role stats /var/run/reboot-required, here the play's own directory, so
+# the list reaches the two fact-reading items instead of short-circuiting.
+- hosts: local
+  gather_facts: true
+  vars:
+    upgrade_all_packages_reboot: true
+  tasks:
+    - name: Debian/Ubuntu | Check if file /var/run/reboot-required exists
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}"
+      register: reboot_required_file
+
+    - name: Debian/Ubuntu | Reboot the machine if needed
+      ansible.builtin.debug:
+        msg: reboot
+      when:
+        - reboot_required_file.stat.exists
+        - upgrade_all_packages_reboot | bool
+        - not ansible_virtualization_type == "docker"       # skip reboot if this is a CI test in a container
+        - not ansible_virtualization_type == "containerd"   # skip reboot if this is a CI test in a container
