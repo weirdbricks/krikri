@@ -1,0 +1,45 @@
+
+PLAY [local] *******************************************************************
+
+TASK [wcm_io_devops.aem_dispatcher : Build Dispatcher tarball filename for environment.] ***
+included: <WORK>/roles/wcm_io_devops.aem_dispatcher/tasks/tarball_name.yml for localhost
+
+TASK [wcm_io_devops.aem_dispatcher : Get installed version of Apache.] *********
+skipping: [localhost]
+
+TASK [wcm_io_devops.aem_dispatcher : Create apache_version variable.] **********
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'apache_version': object of type 'list' has no attribute 2
+
+Task failed.
+Origin: <WORK>/roles/wcm_io_devops.aem_dispatcher/tasks/tarball_name.yml:9:3
+
+7     - skip_ansible_lint
+8
+9 - name: Create apache_version variable.
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/wcm_io_devops.aem_dispatcher/tasks/tarball_name.yml:10:3
+
+ 8
+ 9 - name: Create apache_version variable.
+10   set_fact:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'apache_version': object of type 'list' has no attribute 2
+Origin: <WORK>/roles/wcm_io_devops.aem_dispatcher/tasks/tarball_name.yml:11:21
+
+ 9 - name: Create apache_version variable.
+10   set_fact:
+11     apache_version: "{{ _apache_version.stdout.split()[2].split('/')[1] }}"
+                       ^ column 21
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'apache_version': object of type 'list' has no attribute 2"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
