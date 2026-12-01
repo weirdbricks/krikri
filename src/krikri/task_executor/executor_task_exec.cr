@@ -3606,6 +3606,17 @@ module Krikri
       # tempfile.cr), and the plugin has no other way to recover the
       # invoked spelling after FQCN-stripping dispatch.
       final_params["_module_name"] = task.module_name
+      # The spelling the task WROTE (bare or FQCN), which is the name real
+      # reports in a module's own messages: the action layer passes
+      # "_ansible_module_name = self._task.action" when no action plugin
+      # names a module itself (plugins/action/__init__.py) and basic.py
+      # promotes it to self._name, so an FQCN task's
+      # "Unsupported parameters for (...)" quotes the FQCN while a
+      # `collections:`-scoped bare `deploy_helper:` quotes the bare name
+      # (live-verified vs 2.21.6, issue #2159). `_module_name` cannot
+      # serve: dispatch stores the RESOLVED name there, which is the
+      # collection FQCN for both spellings.
+      final_params["_ansible_action_name"] = task.action_name || task.module_name
       # debug.cr's own verbosity: gate reads this back out - previously
       # never set at all, so a role's `debug: ... verbosity: 2` always
       # compared against a hardcoded 0 regardless of real -v/-vv/-vvv
