@@ -1,0 +1,21 @@
+
+PLAY [claranet.apt installing required packages (check mode)] ******************
+
+TASK [Installing required packages] ********************************************
+[ERROR]: Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value
+Origin: <WORK>/playbook.yml:25:7
+
+23       - gpg
+24   tasks:
+25     - name: "Installing required packages"
+         ^ column 7
+
+failed: [localhost] (item=python3-apt) => {"ansible_loop_var": "item", "changed": false, "item": "python3-apt", "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+failed: [localhost] (item=apt-transport-https) => {"ansible_loop_var": "item", "changed": false, "item": "apt-transport-https", "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+failed: [localhost] (item=aptitude) => {"ansible_loop_var": "item", "changed": false, "item": "aptitude", "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+failed: [localhost] (item=python3-pycurl) => {"ansible_loop_var": "item", "changed": false, "item": "python3-pycurl", "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+failed: [localhost] (item=gpg) => {"ansible_loop_var": "item", "changed": false, "item": "gpg", "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,5 @@
+// Ansible managed
+//
+APT::Periodic::Enable "0";
+APT::Periodic::Unattended-Upgrade "0";
+Unattended-Upgrade::Origins-Pattern "[ "origin=Debian, codename=bookworm, label=Debian-Security" ]";
