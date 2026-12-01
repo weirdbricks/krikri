@@ -130,6 +130,28 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
       end
     end
 
+    it "raises the list-out-of-range message for an index the chain keeps reading past (issue #2152)" do
+      # wcm_io_devops.aem_dispatcher under --check: the `apachectl -v`
+      # shell task is skipped, so the registered stdout is "" and
+      # `.split()[2]` runs off the end of the list. Live-verified against
+      # ansible-core 2.21.6: the same "object of type 'list' has no
+      # attribute 2" wording a TRAILING index gets, because further chain
+      # steps after the index don't defer the failure.
+      vars = {"_apache_version" => JSON.parse(%({"stdout": ""}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /object of type 'list' has no attribute 2/) do
+        sub.substitute(%({{ _apache_version.stdout.split()[2].split('/')[1] }}), strict: true)
+      end
+    end
+
+    it "keeps an `is defined` test lenient over the same mid-chain index (issue #2152)" do
+      # Ansible answers False here rather than failing: the undefined
+      # index only PROPAGATES to the tested value.
+      vars = {"short_list" => JSON.parse(%(["a", "b"]))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      sub.substitute("{{ short_list[5].path is defined }}", strict: true).must_equal("False")
+    end
+
     it "words an empty bare-identifier list's index 0 with ansible's lazy list class (issue #582)" do
       # Play/role/set_fact lists reach ansible's evaluator wrapped in
       # _AnsibleLazyTemplateList, and its index-0 miss carries Jinja's

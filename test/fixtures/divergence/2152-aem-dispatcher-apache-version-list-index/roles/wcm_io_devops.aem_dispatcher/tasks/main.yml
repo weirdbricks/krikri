@@ -1,0 +1,8 @@
+---
+# wcm_io_devops.aem_dispatcher tasks/main.yml lines 5-7 verbatim: the rest of
+# the role's main.yml (the stat/download/unpack/setup includes) is unreachable
+# once the included tarball_name.yml fails, and it is real-host package and
+# service work the round covers on its own.
+- name: Build Dispatcher tarball filename for environment.
+  include_tasks: tarball_name.yml
+  when: aem_dispatcher_tarball_name is undefined

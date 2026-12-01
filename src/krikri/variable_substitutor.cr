@@ -1315,6 +1315,9 @@ module Krikri
        (msg = plain_chain_empty_list_index0_message(stripped, vars))
       return msg
     end
+    if msg = mid_chain_index_failure_message(stripped, vars)
+      return msg
+    end
     indices = [] of Int32
     rest = expr.strip
     while (open = trailing_top_level_bracket_index(rest))
@@ -1363,6 +1366,96 @@ module Krikri
       end
     end
     nil
+  end
+
+  # Issue #2152 (wcm_io_devops.aem_dispatcher, live-verified vs
+  # ansible-core 2.21.6): an out-of-range list index is fatal for real
+  # Ansible even when more chain steps follow it.
+  # `_apache_version.stdout.split()[2].split('/')[1]` (a check-mode run
+  # skips the `apachectl -v` shell task, so the registered stdout is "")
+  # fails arg finalization with "object of type 'list' has no attribute
+  # 2", where the trailing walk below - which only sees an index that is
+  # the expression's LAST step - found nothing and the value degraded to
+  # this codebase's lenient "undefined" sentinel, running the task green.
+  #
+  # Walks the TOP-LEVEL integer subscripts left to right, resolving each
+  # one's prefix structurally, and reports the first that lands past the
+  # end of a real list or string (Ansible words both "object of type
+  # '<native type>' has no attribute <N>"). Deliberately narrow, so the
+  # shapes real Ansible answers leniently keep today's behaviour:
+  # - an index at the very end is the trailing walk's, whose wording is
+  #   live-verified byte for byte (including the lazy-list "no element 0"
+  #   form), so it is skipped here;
+  # - index 0 keeps the lazy-list machinery's wording for the same
+  #   reason (only the non-zero wording is pinned down here);
+  # - a top-level `|` means a `default(...)`-style guard may consume the
+  #   undefined, and `if`/`else`/`is`/`and`/`or`/`not` may make Ansible
+  #   never evaluate the subscript at all (a ternary's other arm, an
+  #   `is defined` test, a short-circuited boolean);
+  # - a side-effecting lookup(...)/query(...) is never evaluated twice,
+  #   and a prefix that does not resolve on its own (dict-key miss,
+  #   unknown method) keeps the lenient fallback.
+  private def self.mid_chain_index_failure_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    return nil if VariableSubstitutor::FilterEngine.split_chain(expr).size > 1
+    return nil if expr.matches?(/\b(?:if|else|is|and|or|not)\b/)
+    top_level_bracket_spans(expr).each do |(open, close)|
+      next if close == expr.size - 1
+      index = expr[(open + 1)...close].strip.to_i32?
+      next unless index
+      prefix = expr[0...open].strip
+      next if prefix.empty?
+      return nil if prefix.includes?("lookup(") || prefix.includes?("query(")
+      base = begin
+        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(prefix)
+      rescue
+        return nil
+      end
+      next unless base
+      list = base.raw
+      next unless list.is_a?(Array) || list.is_a?(String)
+      in_range = index.negative? ? index >= -list.size : index < list.size
+      next if in_range || index == 0
+      return "object of type '#{list.is_a?(Array) ? "list" : "str"}' has no attribute #{index}"
+    end
+    nil
+  end
+
+  # Open/close positions of every TOP-level `[...]` group in *expr* -
+  # top_level_bracket_contents' depth/quote tracking, keeping the
+  # position so a subscript's PREFIX can be evaluated on its own.
+  private def self.top_level_bracket_spans(expr : String) : Array({Int32, Int32})
+    spans = [] of {Int32, Int32}
+    depth = 0
+    open = -1
+    quote : Char? = nil
+    i = 0
+    while i < expr.size
+      char = expr[i]
+      if quote
+        if char == '\\' && i + 1 < expr.size
+          i += 2
+          next
+        end
+        quote = nil if char == quote
+      else
+        case char
+        when '\'', '"'
+          quote = char
+        when '(', '['
+          depth += 1
+          open = i if depth == 1 && char == '['
+        when ')', ']'
+          if char == ']' && open >= 0 && depth == 1
+            spans << {open, i}
+            open = -1
+          end
+          depth -= 1 if depth > 0
+        else
+        end
+      end
+      i += 1
+    end
+    spans
   end
 
   # The chain walk behind bracket_index_failure_message's mid-chain

@@ -1,0 +1,9 @@
+---
+# wcm_io_devops.aem_dispatcher (round 29935326) under --check: the role's own
+# tarball_name.yml, whose `apachectl -v` shell task is skipped in check mode,
+# so `_apache_version.stdout` is "" and `.split()[2]` runs off the end of the
+# list. No facts are involved in the failing task, so gathering is off.
+- hosts: local
+  gather_facts: false
+  roles:
+    - wcm_io_devops.aem_dispatcher
