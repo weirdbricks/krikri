@@ -1615,14 +1615,28 @@ module Krikri
             .map { |pkg| "No match for argument: #{pkg}" }
           return dnf_check_mode_transaction_result(!removed.empty?, no_match + removed)
         end
-        if !is_installed
+        # Real's absent path calls base.remove() for EVERY spec and keeps
+        # going when one is a MarkingError ("No match for argument:
+        # <spec>" just lands in results), so only the INSTALLED half of a
+        # mixed list reaches the transaction: `name: chrony,ntp` with
+        # only chrony installed is changed=True and removes chrony. The
+        # present branch's all-installed question (`is_installed`) made
+        # that task a no-op, so idiv_biodiversity.systemd_timesyncd's
+        # purge task reported ok where ansible-playbook reported changed
+        # (issue #2173).
+        to_remove = names.select do |pkg|
+          status = installed_status[pkg]?
+          status == DnfSpecResolution::Installed || status == DnfSpecResolution::Virtual
+        end
+        remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
+        if to_remove.empty?
           PluginResult.new(
             changed: false,
             failed: false,
             msg: "Package #{name} not installed"
           )
         else
-          remove_result = remote_exec("dnf remove -y #{shell_pkg} || yum remove -y #{shell_pkg}")
+          remove_result = remote_exec("dnf remove -y #{remove_pkg} || yum remove -y #{remove_pkg}")
           if remove_result[:exit_code] == 0
             PluginResult.new(
               changed: true,
