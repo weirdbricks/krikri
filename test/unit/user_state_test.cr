@@ -291,6 +291,36 @@ describe UserState do
     end
   end
 
+  describe ".expires_timestamp" do
+    # ansible-core's expires: is type='int', so check_type_int runs first:
+    # a native YAML float truncates toward zero and a decimal string goes
+    # through int(Decimal(...)). Issue #2126: reading only the demoted text
+    # with to_i64? dropped a fractional literal's whole -e branch.
+    it "truncates a native YAML float toward zero, like the int-typed param" do
+      UserState.expires_timestamp(JSON::Any.new(97.90182453979152), "97.90182453979152").must_equal(97_i64)
+      UserState.expires_timestamp(JSON::Any.new(1.9), "1.9").must_equal(1_i64)
+      UserState.expires_timestamp(JSON::Any.new(-1.9), "-1.9").must_equal(-1_i64)
+    end
+
+    it "keeps a native int and mirrors Python's int(True)/int(False)" do
+      UserState.expires_timestamp(JSON::Any.new(1893456000_i64), "1893456000").must_equal(1893456000_i64)
+      UserState.expires_timestamp(JSON::Any.new(true), "True").must_equal(1_i64)
+      UserState.expires_timestamp(JSON::Any.new(false), "False").must_equal(0_i64)
+    end
+
+    it "reads a plain integer or decimal string the way int()/Decimal() would" do
+      UserState.expires_timestamp(nil, "1893456000").must_equal(1893456000_i64)
+      UserState.expires_timestamp(nil, "97.90182453979152").must_equal(97_i64)
+      UserState.expires_timestamp(nil, "-1").must_equal(-1_i64)
+    end
+
+    it "is nil when the param is absent or not a number" do
+      UserState.expires_timestamp(nil, nil).must_be_nil
+      UserState.expires_timestamp(nil, "").must_be_nil
+      UserState.expires_timestamp(nil, "soon").must_be_nil
+    end
+  end
+
   describe ".expires_changed?" do
     it "is false when the requested timestamp maps to the same calendar day already set" do
       # 2015-01-28 00:00:00 UTC and 2015-01-28 23:59:59 UTC are the same

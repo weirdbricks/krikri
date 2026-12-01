@@ -1,3 +1,5 @@
+require "json"
+
 require "../shell"
 
 module Krikri
@@ -235,6 +237,41 @@ module Krikri
           next unless fields.size >= 8 && fields[0] == name
           return fields[7].empty? ? nil : fields[7].to_i?
         end
+        nil
+      end
+
+      # `expires:`'s own value as ansible's user module sees it. The param
+      # is type='int', so ansible-core's check_type_int runs before the
+      # module body: a native YAML float truncates toward zero (a task
+      # asking for `expires: 97.90182453979152` reaches user.py as 97),
+      # and a decimal STRING goes through int(Decimal(...))'s own
+      # truncation. Every param reaches a plugin as text plus, for a
+      # non-string YAML literal, the parser's native view, so reading the
+      # demoted text with to_i64? alone made the whole expires: branch
+      # silently disappear for a fractional literal - issue #2126: the new
+      # account's shadow expire field stayed empty where ansible's
+      # `useradd -e 1970-01-01` wrote `0`.
+      def self.expires_timestamp(native : JSON::Any?, raw : String?) : Int64?
+        if native
+          return case value = native.raw
+          when Int64   then value
+          when Float64 then truncate_float(value)
+          when Bool    then value ? 1_i64 : 0_i64
+          end
+        end
+        return nil unless text = raw
+        if int = text.to_i64?
+          return int
+        end
+        text.to_f64?.try { |float| truncate_float(float) }
+      end
+
+      # Python's int() on a float: truncation toward zero, nil for the
+      # non-finite values Decimal/int() reject too.
+      private def self.truncate_float(value : Float64) : Int64?
+        return nil unless value.finite?
+        value.to_i64
+      rescue OverflowError
         nil
       end
 

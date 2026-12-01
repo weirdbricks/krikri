@@ -761,7 +761,7 @@ module Krikri
         args.unshift(local ? "-n" : "-N")
       end
 
-      expires = @params["expires"]?.try(&.to_i64?)
+      expires = requested_expires
       if expires && !local
         name_arg = args.pop
         args << "-e" << "'#{PluginHelpers::UserState.expires_date(expires)}'" << name_arg
@@ -991,6 +991,13 @@ module Krikri
       raw.nil? || true?(raw)
     end
 
+    # `expires:` as the module receives it after ansible-core's own
+    # type='int' conversion (see UserState.expires_timestamp) - the raw
+    # @params text alone drops a fractional YAML literal silently.
+    private def requested_expires : Int64?
+      PluginHelpers::UserState.expires_timestamp(non_string_param("expires"), @params["expires"]?)
+    end
+
     private def password_and_expiry_flags(name : String, local : Bool) : Array(String)
       flags = [] of String
 
@@ -1007,7 +1014,7 @@ module Krikri
       # no expiry flag; Ansible's own local branch routes expires:
       # through a separate `lchage -E <days>` instead).
       unless local
-        if expires = @params["expires"]?.try(&.to_i64?)
+        if expires = requested_expires
           if PluginHelpers::UserState.expires_changed?(expires, shadow_expire_days(name))
             flags << "-e" << "'#{PluginHelpers::UserState.expires_date(expires)}'"
           end
@@ -1022,7 +1029,7 @@ module Krikri
     # (lusermod has no expiry flag, mirroring Ansible's own local
     # branch). lchage takes whole DAYS since epoch, not a date.
     private def pending_local_expiry(name : String) : Int64?
-      expires = @params["expires"]?.try(&.to_i64?)
+      expires = requested_expires
       return nil unless expires
       return nil unless PluginHelpers::UserState.expires_changed?(expires, shadow_expire_days(name))
 

@@ -213,6 +213,51 @@ describe "user plugin - parameter coverage" do
     end
   end
 
+  describe "expires" do
+    # The parser hands a non-string YAML literal to the plugin under
+    # NON_STRING_PARAM_PREFIX, with the native value alongside - the same
+    # value ansible-core's own type='int' conversion sees. Issue #2126:
+    # `expires: 97.90182453979152` silently dropped the whole -e branch, so
+    # the new account's shadow expire field stayed empty where ansible's
+    # `useradd -e 1970-01-01` wrote `0`.
+    it "passes -e at creation for a fractional native float, truncated like the int param" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name"         => "shim-new",
+          "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(97.90182453979152).to_json,
+          "_environment" => env,
+        })
+        expect_ok(result)
+        call_for(log, "useradd").must_include("-e 1970-01-01")
+      end
+    end
+
+    it "reissues -e on the modify path when the float's day differs from shadow's" do
+      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name"         => EXISTING_USER,
+          "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(97.90182453979152).to_json,
+          "_environment" => env,
+        })
+        expect_ok(result)
+        call_for(log, "usermod").must_include("-e 1970-01-01")
+      end
+    end
+
+    it "leaves a same-day expires: alone even when it arrives as a float" do
+      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name"         => EXISTING_USER,
+          "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(1641643200.75).to_json,
+          "_environment" => env,
+        })
+        expect_ok(result)
+        result["changed"].as_bool.must_equal(false)
+        read_calls(log).empty?.must_equal(true)
+      end
+    end
+  end
+
   describe "move_home" do
     it "emits -m alongside -d when the home changes (live-verified shape)" do
       with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
