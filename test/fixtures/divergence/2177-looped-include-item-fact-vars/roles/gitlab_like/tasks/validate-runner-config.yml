@@ -1,0 +1,4 @@
+---
+- name: "Check for deprecated settings: {{ actual_gitlab_runner_name }}"
+  ansible.builtin.debug:
+    msg: "checking {{ actual_gitlab_runner_name }}"

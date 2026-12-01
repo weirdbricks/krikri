@@ -1,0 +1,17 @@
+---
+# riemers.ansible-gitlab-runner's looped include_tasks: statements (the
+# role's tasks/main.yml and its tasks/config-runners.yml ->
+# config-runner.yml chain, trimmed to the includes whose `vars:`/`when:`
+# values read the loop item). The item's `name` leaf is itself a top-level
+# fact's value, which is what makes each include print an
+# INJECT_FACTS_AS_VARS block at its own value token. `runner_configs`
+# plays the part of the config file sections the role splits into an
+# outer loop; `runner_config` is that loop's variable.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    runner_configs:
+      - 'name = "{{ ansible_facts["hostname"] }}"'
+  roles:
+    - gitlab_like

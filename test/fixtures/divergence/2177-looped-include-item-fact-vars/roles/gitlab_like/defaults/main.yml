@@ -1,0 +1,4 @@
+---
+gitlab_runner_runners:
+  - name: "{{ ansible_hostname }}"
+    state: present
