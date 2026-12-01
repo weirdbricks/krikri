@@ -854,4 +854,108 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   ensure
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
+
+  # Issue #2171: RedHatOfficial.rhel7_stig's "Gather list of packages" ends
+  # its when: LIST with a bare `- ''` (a role-side typo). ansible strips
+  # every conditional and rejects an empty one before compiling it
+  # (_strip_conditional_handle_empty), so the task FAILS on real ansible
+  # while krikri treated the clause as truthy and ran the module.
+  it "fails a when: list item that is an empty string" do
+    playbook = File.tempname("when-empty-clause", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: empty list item
+            ansible.builtin.debug:
+              msg: SHOULD_NOT_PRINT
+            when:
+              - true | bool
+              - ''
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    msg = "Task failed: A 'when' expression failed: Empty conditional expressions are not allowed."
+    output.to_s.must_include("[ERROR]: #{msg}", output.to_s)
+    # Real 2.21 shortens the middle link to the clause label and pins the
+    # detail as a third record at the same empty item's token.
+    item_origin = "#{File.expand_path(playbook)}:10:11"
+    output.to_s.must_include("<<< caused by >>>\n\nA 'when' expression failed.\nOrigin: #{item_origin}", output.to_s)
+    output.to_s.must_include("<<< caused by >>>\n\nEmpty conditional expressions are not allowed.\nOrigin: #{item_origin}", output.to_s)
+    output.to_s.must_include("Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.", output.to_s)
+    output.to_s.must_include(%({"msg": "#{msg}"}), output.to_s)
+    output.to_s.must_include("failed=1")
+    # The module never ran - the clause is rejected before it.
+    output.to_s.wont_include("ok: [localhost]")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  # Real re-runs the empty check on an all-template clause's RENDER result,
+  # so a clause that resolves to nothing fails exactly like a literally
+  # empty one (live-verified vs 2.21.6).
+  it "fails a when: clause that renders to an empty string" do
+    playbook = File.tempname("when-empty-render", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          empty_var: ""
+        tasks:
+          - name: renders to nothing
+            ansible.builtin.debug:
+              msg: SHOULD_NOT_PRINT
+            when: "{{ empty_var }}"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    msg = "Task failed: A 'when' expression failed: Empty conditional expressions are not allowed."
+    output.to_s.must_include("[ERROR]: #{msg}", output.to_s)
+    output.to_s.must_include(%({"msg": "#{msg}"}), output.to_s)
+    output.to_s.wont_include("ok: [localhost]")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  # A whitespace-only clause strips to the same empty expression, and real
+  # still prints the full three-record chain with the Origin at that item
+  # (live-verified vs 2.21.6) - the lookup must tolerate the spaces a
+  # quoted `- '   '` item keeps.
+  it "fails a whitespace-only when: list item and pins the chain at it" do
+    playbook = File.tempname("when-blank-clause", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: blank list item
+            ansible.builtin.debug:
+              msg: SHOULD_NOT_PRINT
+            when:
+              - true | bool
+              - '   '
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    item_origin = "#{File.expand_path(playbook)}:10:11"
+    output.to_s.must_include("<<< caused by >>>\n\nA 'when' expression failed.\nOrigin: #{item_origin}", output.to_s)
+    output.to_s.must_include("<<< caused by >>>\n\nEmpty conditional expressions are not allowed.\nOrigin: #{item_origin}", output.to_s)
+    output.to_s.wont_include("ok: [localhost]")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end

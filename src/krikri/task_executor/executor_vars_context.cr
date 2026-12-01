@@ -7171,7 +7171,13 @@ module Krikri
             quoted = item.size >= 2 &&
                      (item.starts_with?('"') && item.ends_with?('"') ||
                       item.starts_with?('\'') && item.ends_with?('\''))
-            next unless item == raw.strip || (quoted && item[1..-2] == raw.strip)
+            # A whitespace-only clause reaches here stripped to "", while its
+            # YAML item keeps those spaces inside the quotes (`- '   '`), so
+            # the quote-stripped text has to be compared ignoring surrounding
+            # whitespace too - an exact-only match dropped the whole Origin
+            # chain for that item where real prints it (issue #2171).
+            unquoted = quoted ? item[1..-2] : item
+            next unless item == raw.strip || unquoted.strip == raw.strip
             dash_idx = item_line.index!("- ")
             item_rest = item_line[(dash_idx + 2)..]
             column = dash_idx + 2 + (item_rest.size - item_rest.lstrip.size) + 1
@@ -7928,7 +7934,12 @@ module Krikri
         # (live-verified vs 2.21.6, issue #1822). The clause's own
         # unbraced-expression failure keeps its separate "Error rendering
         # expression:" class above.
-        inner.starts_with?("Error rendering template:")
+        inner.starts_with?("Error rendering template:") ||
+        # An empty (or whitespace-only) clause is its own broken-conditional
+        # wording class, and real decorates it exactly like the non-boolean
+        # one: the two-level [ERROR] chain plus the ALLOW_BROKEN_CONDITIONALS
+        # hint (live-verified vs 2.21.6, issue #2171).
+        inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
     end
 
     # Real prints the ALLOW_BROKEN_CONDITIONALS hint after a conditional
@@ -8137,12 +8148,16 @@ module Krikri
         # The cause record carries no Origin of its own (live-verified vs
         # 2.21.6: the block ends at the cause text, then a blank line).
         cause_stanza = cause_text + "\n"
-      elsif inner.starts_with?("Conditional result (") && !clause_label.empty?
+      elsif !clause_label.empty? &&
+            (inner.starts_with?("Conditional result (") ||
+            inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE))
         # ansible-core 2.21 shortens the middle link of a NON-BOOLEAN
         # conditional failure to its bare clause label and adds the detail
         # as a third record pinned at the same clause token (live-verified
         # vs 2.21.6 for when:, until: and changed_when:/failed_when: alike;
-        # 2.19 printed the detail in the middle link and no third record):
+        # 2.19 printed the detail in the middle link and no third record).
+        # The empty-clause wording (`when: ''`) gets the same shape, with
+        # the empty message as the third record (issue #2171):
         #
         #   <<< caused by >>>
         #   A 'when' expression failed.

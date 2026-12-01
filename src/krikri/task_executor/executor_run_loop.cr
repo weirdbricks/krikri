@@ -1664,6 +1664,15 @@ module Krikri
     end
 
     private def evaluate_when(when_condition : String, vars_context : Hash(String, JSON::Any), host : Host, substitutor : VarSubstitutor? = nil, task : Task? = nil) : Bool
+      # Real strips every conditional before it looks at anything else, so
+      # an empty (or whitespace-only) clause is the "broken conditional"
+      # error rather than an expression - a when: LIST's bare `- ''` item
+      # included, which is why RedHatOfficial.rhel7_stig's "Gather list of
+      # packages" fails the task on real ansible and never reaches its
+      # package_facts: call (issue #2171).
+      if ConditionalEvaluator.empty_conditional?(when_condition)
+        raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}")
+      end
       # Ansible compiles the raw conditional as an expression (no `{{ }}`
       # pre-render), so delimiters outside a string literal are its
       # "Template delimiters are not supported in expressions" syntax
@@ -1761,6 +1770,16 @@ module Krikri
                      "Error while evaluating conditional: #{ex.message}"
                    end
           raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{detail}")
+        end
+
+        # Real re-runs the empty check on an all-template clause's render
+        # result (_strip_conditional_handle_empty after the template call),
+        # so `when: "{{ empty_var }}"` - and a `{# #}`-only clause, which
+        # renders to nothing - is the same broken-conditional error as a
+        # literally empty clause. Any other clause keeps its text through
+        # substitute, so this can only fire where real raises too.
+        if ConditionalEvaluator.empty_conditional?(substituted_condition)
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}")
         end
 
         # ansible resolves every name the clause's Jinja expression mentions

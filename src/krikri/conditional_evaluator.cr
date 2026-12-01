@@ -339,6 +339,19 @@ module Krikri
       "Syntax error in expression.#{clause}".rstrip(". ") + ": #{message}"
     end
 
+    # Ansible rejects an empty (or whitespace-only) conditional outright,
+    # before compiling it: _strip_conditional_handle_empty runs on the raw
+    # clause AND on the all-template render's result, so `when: ''`,
+    # `when: '   '` and `when: "{{ empty_var }}"` all fail the task with
+    # this message (issue #2171: RedHatOfficial.rhel7_stig ends a when:
+    # LIST with a bare `- ''`, which real fails the task on while this
+    # evaluator ran it).
+    EMPTY_CONDITIONAL_MESSAGE = "Empty conditional expressions are not allowed."
+
+    def self.empty_conditional?(conditional : String) : Bool
+      conditional.strip.empty?
+    end
+
     # Ansible's own all-template detection shape (the same condition the
     # conditional-as-template deprecation in executor_vars_context.cr
     # uses): delimiters wrap the WHOLE conditional and no inner `{{`

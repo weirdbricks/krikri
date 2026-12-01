@@ -10292,12 +10292,20 @@ module Krikri
     # The same when:-list, kept as its own per-item condition strings for
     # the STRICT evaluation path (see Task#when_condition_list for why
     # the joined string can't serve there). nil unless `when:` is a list
-    # with more than one non-empty item - single-item lists and scalars
-    # evaluate identically through either representation.
+    # with more than one item - single-item lists and scalars evaluate
+    # identically through either representation.
+    #
+    # Empty STRING clauses are kept: real evaluates a when: list clause by
+    # clause and rejects an empty one as a broken conditional, so dropping
+    # it here (as the joined string does) let a role's leftover `- ''`
+    # vanish from the condition and run the task real fails (issue #2171,
+    # RedHatOfficial.rhel7_stig's "Gather list of packages"). An explicit
+    # YAML null is different - real treats it as no clause at all and runs
+    # the task (live-verified vs 2.21.6 for `when: [~]`).
     def self.condition_to_list(yaml : YAML::Any) : Array(String)?
       return nil unless list = yaml.as_a?
 
-      clauses = list.map { |item| safe_yaml_to_string(item).strip }.reject(&.empty?)
+      clauses = list.reject { |item| item.raw.nil? }.map { |item| safe_yaml_to_string(item).strip }
       return nil if clauses.size <= 1
 
       clauses
