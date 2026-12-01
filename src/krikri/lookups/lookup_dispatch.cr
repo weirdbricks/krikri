@@ -665,6 +665,24 @@ module Krikri
            (term_value = @vars[stripped]?) && Krikri.bigint_digits(term_value)
           return term_value
         end
+        # Ansible hands each query()/lookup() term to the plugin as the
+        # Jinja expression's own VALUE. The rendered-text path below can
+        # only approximate that: it re-types the text by its own shape to
+        # recover the containers a text render flattens, so an expression
+        # yielding TEXT reached the plugin as a non-string - manala.php's
+        # `manala_php_version|string` (role default `~`) became a real
+        # None and crashed its own manala_php_packages lookup with
+        # Python's `can only concatenate str (not "NoneType") to str`
+        # (issue #2131), and a variable whose value merely looks like a
+        # list (`"['a','b']"`) is likewise a string in Ansible. Take the
+        # engine's typed evaluation - the one every other `{{ }}` span
+        # goes through - whenever nothing would run twice; a
+        # side-effecting call keeps the text path, which owns its own
+        # sentinel and double-templating handling.
+        unless Krikri.probe_has_side_effecting_call?(part)
+          typed = (evaluate_structured(part) rescue nil)
+          return typed if typed
+        end
         rendered = evaluate(part)
         # A bare-name variable whose own TEMPLATE renders bare digits too
         # wide for Int64 (its value is `{{ 0 | some_big_filter }}`, not a
