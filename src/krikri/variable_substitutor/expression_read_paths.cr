@@ -1,0 +1,244 @@
+require "json"
+require "krikri-jinja/krikri_jinja"
+
+module Krikri
+  module VariableSubstitutor
+    # ansible-core 2.19+ keeps variable CONTAINERS lazy: templating one leaves
+    # every member unrendered until an access reaches it, so a subscripted
+    # read (`pdir[docker_compose_persona]`) renders only the selected member -
+    # the sibling whose own value is `{{ ansible_env.HOME }}/.docker` never
+    # runs, and prints no INJECT_FACTS_AS_VARS block (issue #2144,
+    # live-verified against 2.21.6: a whole-value `{{ pdir }}` prints the
+    # block at the first fact-reading member, while `{{ pdir.usr }}` prints it
+    # only when `usr` itself is the member read).
+    #
+    # krikri renders a container WHOLE once an expression reads it (the
+    # recursive re-templating in JinjaRenderer.prepare_var), so that laziness
+    # is recovered here instead: the expression being evaluated is parsed for
+    # the subscript path it reads each name through, and a member outside
+    # every such path keeps the deprecations its own template would trip to
+    # itself. Nothing about the rendered VALUES changes - only which reads
+    # real ansible would have made, and therefore warned about.
+    class ExpressionReadPaths
+      @@scopes = {} of Fiber => Array(ExpressionReadPaths)
+
+      @parsed = false
+      @paths : Hash(String, Array(Array(String))?)?
+
+      def initialize(@expr : String, @vars : Hash(String, JSON::Any))
+      end
+
+      # Runs *block* with *expr* recorded as the expression being evaluated.
+      # Only a dotted/subscripted expression can reach part of a container
+      # (everything else reads the value as a whole, or not at all), so the
+      # parse is skipped - and paid lazily on the first container member
+      # render - for the vast majority of spans.
+      def self.with_scope(expr : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
+        return yield unless expr.includes?('[') || expr.includes?('.')
+        fiber = Fiber.current
+        (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(expr, vars))
+        begin
+          yield
+        ensure
+          if stack = @@scopes[fiber]?
+            stack.pop
+            @@scopes.delete(fiber) if stack.empty?
+          end
+        end
+      end
+
+      # Whether the member at *path* inside *name*'s container is inside one
+      # of the subtrees the expression being evaluated reads. True - nothing
+      # is narrowed - whenever the expression reads *name* as a whole value,
+      # reads it through a shape this cannot resolve, does not name it at all,
+      # or when the member cannot be placed uniquely.
+      def self.reached?(name : String, container : JSON::Any?, text : String) : Bool
+        return true unless stack = @@scopes[Fiber.current]?
+        scope = nil
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          scope = candidate
+          break
+        end
+        return true unless scope
+        path = VarSubstitutor.leaf_components(container, text) || return true
+        scope.reached?(name, path)
+      end
+
+      def mentions?(name : String) : Bool
+        paths.try(&.has_key?(name)) || false
+      end
+
+      def reached?(name : String, path : Array(String)) : Bool
+        map = paths || return true
+        map.has_key?(name) || return true
+        accesses = map[name] || return true
+        accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+      end
+
+      # Name -> the subscript paths the expression reads it through, or nil
+      # for a whole-value read. Nil overall when the expression cannot be
+      # parsed or holds a node type this walk does not know: an unread shape
+      # must not silence a warning real prints.
+      private def paths : Hash(String, Array(Array(String))?)?
+        return @paths if @parsed
+        @parsed = true
+        @paths = begin
+          collected = {} of String => Array(Array(String))?
+          collect(KrikriJinja.parse_expression(@expr), [] of String, collected) ? collected : nil
+        rescue
+          nil
+        end
+      end
+
+      # *outer* is the subscript path applied to this node's value, ordered
+      # outermost-first - so it is reversed into the container's own key
+      # order once a name is reached.
+      private def collect(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
+                          paths : Hash(String, Array(Array(String))?)) : Bool
+        return collect_chain(node, outer, paths) if chain_node?(node)
+        children = whole_value_children(node)
+        return false unless children
+        collect_all(children, paths)
+      end
+
+      private def chain_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        node.is_a?(KrikriJinja::Nodes::NameNode) || node.is_a?(KrikriJinja::Nodes::GetattrNode) ||
+          node.is_a?(KrikriJinja::Nodes::GetitemNode)
+      end
+
+      private def collect_chain(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
+                                paths : Hash(String, Array(Array(String))?)) : Bool
+        case node
+        when KrikriJinja::Nodes::NameNode
+          record(paths, node.name, outer)
+        when KrikriJinja::Nodes::GetattrNode
+          collect_chain(node.obj, outer.try { |outer_path| outer_path + [node.attr] }, paths)
+        when KrikriJinja::Nodes::GetitemNode
+          collect_subscript(node, outer, paths)
+        else
+          false
+        end
+      end
+
+      # The key is a value read of its own (`pdir[key]` reads `key` whole); the
+      # object is read through that key.
+      private def collect_subscript(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
+                                    paths : Hash(String, Array(Array(String))?)) : Bool
+        getitem = node.as(KrikriJinja::Nodes::GetitemNode)
+        return false unless collect(getitem.key, nil, paths)
+        component = subscript_key(getitem.key, @vars)
+        collect(getitem.obj, component.try { |key_path| outer.try { |outer_path| outer_path + [key_path] } }, paths)
+      end
+
+      # Every expression a NON-chain node reads as a whole value, or nil for a
+      # node type this walk does not know - which keeps the whole expression
+      # unnarrowed rather than mis-reading a shape.
+      private def whole_value_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
+        sequence_children(node) || operator_children(node) || call_children(node) || leaf_children(node)
+      end
+
+      private def sequence_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
+        case node
+        when KrikriJinja::Nodes::ListExprNode
+          node.items
+        when KrikriJinja::Nodes::TupleExprNode
+          node.items
+        when KrikriJinja::Nodes::ConcatNode
+          node.parts
+        when KrikriJinja::Nodes::DictExprNode
+          node.keys + node.values
+        end
+      end
+
+      private def operator_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
+        case node
+        when KrikriJinja::Nodes::BinOpNode
+          [node.left, node.right]
+        when KrikriJinja::Nodes::UnaryOpNode
+          [node.operand]
+        when KrikriJinja::Nodes::CompareNode
+          [node.left] + node.comparators
+        when KrikriJinja::Nodes::CondExprNode
+          children = [node.test, node.truthy]
+          if falsy = node.falsy
+            children << falsy
+          end
+          children
+        when KrikriJinja::Nodes::SliceNode
+          [node.obj] + [node.start, node.stop, node.step].compact
+        end
+      end
+
+      # A FILTER/TEST reads its target as a whole value; a method CALL
+      # materializes its receiver the same way (`pdir.keys()`), so the call's
+      # own attribute must never read as a subscript path.
+      private def call_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
+        case node
+        when KrikriJinja::Nodes::FilterNode
+          [node.target] + node.args + kwargs_exprs(node.kwargs)
+        when KrikriJinja::Nodes::TestNode
+          [node.target] + node.args + kwargs_exprs(node.kwargs)
+        when KrikriJinja::Nodes::CallExprNode
+          [node.func] + node.args + kwargs_exprs(node.kwargs)
+        end
+      end
+
+      private def leaf_children(node : KrikriJinja::Nodes::ExprNode) : Array(KrikriJinja::Nodes::ExprNode)?
+        case node
+        when KrikriJinja::Nodes::ConstNode, KrikriJinja::Nodes::InTestNode
+          [] of KrikriJinja::Nodes::ExprNode
+        end
+      end
+
+      private def kwargs_exprs(kwargs : Array(Tuple(String, KrikriJinja::Nodes::ExprNode))) : Array(KrikriJinja::Nodes::ExprNode)
+        kwargs.map { |kwarg| kwarg[1] }
+      end
+
+      private def collect_all(nodes : Enumerable(KrikriJinja::Nodes::ExprNode),
+                              paths : Hash(String, Array(Array(String))?)) : Bool
+        nodes.all? { |node| collect(node, nil, paths) }
+      end
+
+      private def record(paths : Hash(String, Array(Array(String))?), name : String,
+                         outer : Array(String)?) : Bool
+        path = outer.try(&.reverse)
+        if path
+          return true if path.empty?
+          if existing = paths[name]?
+            existing << path unless existing.includes?(path)
+            return true
+          end
+          paths[name] = [path] of Array(String)
+        else
+          # A whole-value read wins over every subscript path of the same
+          # name: the container is materialized anyway.
+          paths[name] = nil
+        end
+        true
+      end
+
+      # The dict key / list index *node* subscripts with, when the expression
+      # itself determines it: a literal, or a name whose value is one. A
+      # genuinely computed key keeps the whole container read.
+      private def subscript_key(node : KrikriJinja::Nodes::ExprNode,
+                                vars : Hash(String, JSON::Any)) : String?
+        case node
+        when KrikriJinja::Nodes::ConstNode
+          key_component(node.value)
+        when KrikriJinja::Nodes::NameNode
+          key_component(vars[node.name]?.try(&.raw))
+        end
+      end
+
+      private def key_component(value) : String?
+        case value
+        when String
+          value
+        when Int64
+          value.to_s
+        end
+      end
+    end
+  end
+end
