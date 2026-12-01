@@ -1,0 +1,14 @@
+---
+# The task krikri-role-tester extracted from andrewrothstein.java-oracle's
+# alpine-glibc-shim dependency, verbatim; only the surrounding play is adapted
+# to run it against localhost. Ansible rejects the include while LOADING the
+# tasks, so `alpine.yml` never opens and the `when:` never evaluates.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: fix alpine
+      when: ansible_os_family == 'Alpine'
+      become: yes
+      become_user: root
+      include_tasks: alpine.yml

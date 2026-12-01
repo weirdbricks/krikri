@@ -48,6 +48,28 @@ describe "Krikri::PlaybookParser (playbook_parser_include_strict_test.cr)" do
       end
     end
 
+    it "names become_user: when a line carries both become: and become_user: (issue #2161)" do
+      # Ansible raises on the first member of
+      # `set(ds.keys()).difference(VALID_INCLUDE_KEYWORDS)` in Python set
+      # iteration order, not on the playbook's first offending key: with
+      # PYTHONHASHSEED=0 (what the benchmark rounds pin) that is
+      # `become_user`, even though `become:` is written first. The role's
+      # andrewrothstein.alpine-glibc-shim dependency has exactly this line.
+      assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'become_user' is not a valid attribute for a TaskInclude/) do
+        Krikri::PlaybookParser.parse_string(<<-YAML)
+          - name: t
+            hosts: all
+            gather_facts: false
+            tasks:
+              - name: fix alpine
+                when: ansible_os_family == 'Alpine'
+                become: yes
+                become_user: root
+                include_tasks: alpine.yml
+          YAML
+      end
+    end
+
     it "rejects become_user: on include_role: like Ansible" do
       assert_raises_message(Krikri::PlaybookParser::InvalidIncludeAttributeError, /'become_user' is not a valid attribute for a IncludeRole/) do
         Krikri::PlaybookParser.parse_string(<<-YAML)

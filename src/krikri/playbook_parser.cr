@@ -5,6 +5,7 @@ require "./yaml_source_map"
 require "./deprecation_hint"
 require "./var_origin"
 require "./module_registry"
+require "./python_set_order"
 require "./loop_resolver"
 require "./python_module_runner"
 require "./role_loader"
@@ -8310,35 +8311,46 @@ module Krikri
     # source position the render stays nil and the exception prints
     # bare, matching every other Origin-bearing parse error here.
     private def self.validate_include_keys(task_hash : Hash(YAML::Any, YAML::Any), kind : String, directive_key : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, task_pos_prefix : String = "") : Nil
-      task_hash.each_key do |key|
-        key_str = key.to_s
-        # The include directive key itself ("include_tasks",
-        # "include_role") is the task's "action" - not a sibling
-        # attribute, and not in Ansible's allowlist, so skip
-        # it explicitly. Same for "name", which is on the
-        # allowlist anyway but the same skip-by-exception would
-        # land here; the allowlist check below covers it.
-        next if key_str == directive_key
-        # Any with_-prefixed key is a legacy loop keyword in
-        # Ansible (with_url:, with_lines:, ...) - accepted on an
-        # include the same way loop: is, and converted to a lookup
-        # loop at execution time.
-        next if key_str.starts_with?("with_")
-        next if TASK_INCLUDE_VALID_KEYWORDS.includes?(key_str)
-        # Match Ansible's exact error message so any tooling
-        # that greps for it stays compatible, and the user sees a
-        # familiar shape pointing them at the offending key. The
-        # typed exception (vs a bare `raise "..."`) is what the
-        # parse_tasks rescue chain looks for to bypass the
-        # graceful-degradation "Skipping task" path.
-        render = nil
-        if source_map && (pos = source_map.at?(task_pos_prefix))
-          render = origin_error_render_at(
-            "'#{key_str}' is not a valid attribute for a #{kind}",
-            source_file, source_map, pos)
-        end
-        raise InvalidIncludeAttributeError.new(key_str, kind, render)
+      key_strings = task_hash.keys.map(&.to_s)
+      illegal = key_strings.reject { |key_str| allowed_include_key?(key_str, directive_key) }
+      return if illegal.empty?
+
+      # Ansible raises on the first member of
+      # `set(ds.keys()).difference(VALID_INCLUDE_KEYWORDS)`'s iteration order,
+      # which is a hash-slot artifact of the KEY SET, not the playbook's own
+      # key order (issue #2161: a `become:` + `become_user:` include line is
+      # reported as `become_user` by Ansible even though `become:` is written
+      # first). One offending key needs no ordering - both sides name it.
+      key_str = illegal.size == 1 ? illegal.first : PythonSetOrder.first_rejected(key_strings, illegal)
+      # Match Ansible's exact error message so any tooling
+      # that greps for it stays compatible, and the user sees a
+      # familiar shape pointing them at the offending key. The
+      # typed exception (vs a bare `raise "..."`) is what the
+      # parse_tasks rescue chain looks for to bypass the
+      # graceful-degradation "Skipping task" path.
+      render = nil
+      if source_map && (pos = source_map.at?(task_pos_prefix))
+        render = origin_error_render_at(
+          "'#{key_str}' is not a valid attribute for a #{kind}",
+          source_file, source_map, pos)
       end
+      raise InvalidIncludeAttributeError.new(key_str, kind, render)
+    end
+
+    private def self.allowed_include_key?(key_str : String, directive_key : String) : Bool
+      # The include directive key itself ("include_tasks",
+      # "include_role") is the task's "action" - not a sibling
+      # attribute, and not in Ansible's allowlist, so skip
+      # it explicitly. Same for "name", which is on the
+      # allowlist anyway but the same skip-by-exception would
+      # land here; the allowlist check below covers it.
+      return true if key_str == directive_key
+      # Any with_-prefixed key is a legacy loop keyword in
+      # Ansible (with_url:, with_lines:, ...) - accepted on an
+      # include the same way loop: is, and converted to a lookup
+      # loop at execution time.
+      return true if key_str.starts_with?("with_")
+      TASK_INCLUDE_VALID_KEYWORDS.includes?(key_str)
     end
 
     # Parse an include_tasks: task - unlike import_tasks (spliced into the
