@@ -1,0 +1,13 @@
+---
+# ableton.nix's "Run installer script" task, the one that diverged in the
+# real-host round (role tasks/main.yml), kept in the role so the transcript
+# pins the same Origin block. Adapted to run against the harness's local
+# host: `become`/`become_user` are dropped (the corpus never runs as root,
+# and root would also add the installer's "installing Nix as root" line),
+# and the role's nix_script_dir points at this case's copy of the script
+# instead of the download destination.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ableton.nix

@@ -501,11 +501,10 @@ module Krikri
         # ansible-playbook itself inherited (usually none), and a
         # manufactured tty there turns a /dev/tty reader that real sees EOF
         # on - sudo's password prompt - into a permanent hang (issue
-        # #1728). stdin/stdout/stderr of the spawned command are untouched
-        # by this: the tty is reachable only by explicitly opening
-        # /dev/tty, so stdout and stderr stay the separate pipes they
-        # already were (Ansible's own module keeps them separate too - only
-        # its ssh-level channel is merged by -tt).
+        # #1728). stdout and stderr stay the separate pipes they already
+        # were (Ansible's own module keeps them separate too - only its
+        # ssh-level channel is merged by -tt); stdin is the pty's slave,
+        # discussed below.
         ControllingTty.ensure if @params["__krikri_remote_tty"]?
 
         # Without stdin: Ansible's child always has a valid fd 0 (inherited
@@ -514,9 +513,21 @@ module Krikri
         # re-read main.cf and so how many "overriding earlier entry"
         # warnings it printed (triplepoint.secure_emailer). /dev/null keeps
         # fd 0 occupied and reads as immediate EOF.
+        #
+        # On a remote dispatch that inherited fd 0 is real's pty, not
+        # /dev/null (see ControllingTty#slave_io), so the manufactured
+        # pty's slave takes its place: programs branch on `[ -t 0 ]`
+        # (nix's installer's per-store-path dots, issue #2143) and a read
+        # still sees EOF at once (VMIN=0) exactly like ssh's closed
+        # controller stdin. A task's own `stdin:` keeps its pipe - real's
+        # run_command switches to subprocess.PIPE for `data:` too.
+        remote_tty = @params["__krikri_remote_tty"]? ? ControllingTty.slave_io : nil
         if stdin_data
           process = Process.new(command_name, args, env: task_environment, chdir: chdir,
             output: stdout, error: stderr, input: Process::Redirect::Pipe)
+        elsif remote_tty
+          process = Process.new(command_name, args, env: task_environment, chdir: chdir,
+            output: stdout, error: stderr, input: remote_tty)
         else
           process = File.open("/dev/null", "r") do |null_stdin|
             Process.new(command_name, args, env: task_environment, chdir: chdir,

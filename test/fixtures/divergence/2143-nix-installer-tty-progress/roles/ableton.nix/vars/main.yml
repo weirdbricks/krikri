@@ -1,0 +1,4 @@
+---
+# The role's vars/main.yml, with the download destination replaced by the
+# case's own copy of the script.
+nix_script_dir: "{{ playbook_dir }}"

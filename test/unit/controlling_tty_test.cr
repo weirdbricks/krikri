@@ -69,6 +69,25 @@ describe "controlling terminal for command:/shell: subprocesses" do
     result["stdout"].as_s.must_equal("shell-ok")
   end
 
+  # Issue #2143: real's `ssh -tt` session puts the module's own pty on
+  # fd 0, and AnsibleModule.run_command hands it straight to the child
+  # (stdin=None when the task sets no stdin:), so a `[ -t 0 ]` branch
+  # takes the interactive path - nix's installer prints one dot per
+  # store path only there, and that progress line was the whole
+  # ableton.nix divergence (3 dots captured against real's 66). A read
+  # on the same fd must still see EOF at once, like real's
+  # already-closed controller stdin, or a command that reads stdin
+  # would hang instead of finishing.
+  it "gives a remote command: child a tty on stdin whose reads see EOF" do
+    result = PluginSpecHelper.run("command", {
+      "__krikri_remote_tty" => "1",
+      "argv"                => %(["/bin/sh", "-c", "if [ -t 0 ]; then printf 'tty:'; else printf 'notty:'; fi; cat; printf 'end'"]),
+    })
+
+    result["rc"].as_i.must_equal(0)
+    result["stdout"].as_s.must_equal("tty:end")
+  end
+
   # Issue #1728: real's LOCAL connection never asks ssh for a pty, so a
   # local module's children see exactly the terminal ansible-playbook
   # itself inherited - usually none. A manufactured tty there made

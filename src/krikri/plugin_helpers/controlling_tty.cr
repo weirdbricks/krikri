@@ -71,10 +71,10 @@ module Krikri
     # Held for the life of the process on purpose. The master keeps the
     # pty alive (so a write to /dev/tty by a child never gets EIO), and
     # the slave keeps a reader-visible endpoint open (so the drain fiber
-    # below parks on an empty read instead of spinning on EOF) - both
-    # close-on-exec, so neither leaks into any spawned command.
+    # below parks on an empty read instead of spinning on EOF).
     @@master : IO::FileDescriptor? = nil
-    @@slave_fd : LibC::Int = -1
+    # The slave end as a spawnable IO - see #slave_io.
+    @@slave : IO::FileDescriptor? = nil
 
     # Idempotent: safe to call before every spawn, and in particular
     # safe in the `--persistent-daemon` remote half, where one resident
@@ -90,6 +90,27 @@ module Krikri
       return @@acquired if @@attempted
       @@attempted = true
       @@acquired = present? || acquire
+    end
+
+    # The manufactured pty's slave end, or nil when no tty could be
+    # manufactured (local run, pty-less target).
+    #
+    # Real hands a `command:` child exactly this, as its stdin: `ssh -tt`
+    # allocates a remote pty for the ssh session, the module process
+    # inherits it, and AnsibleModule.run_command passes stdin=None (so
+    # the child inherits it too) unless the task sets `stdin:`. A
+    # program's own `[ -t 0 ]` branch therefore takes its interactive
+    # path - nix's installer prints one dot per store path only there,
+    # and that progress line was the whole `ableton.nix` difference
+    # (issue #2143). configure_slave's VMIN=0/VTIME=0 is what makes the
+    # read side behave like real's already-closed controller stdin: a
+    # read returns 0 at once instead of parking for a line.
+    #
+    # Only a remote dispatch may ask: this manufactures a tty where none
+    # exists, which real's local connection never has (issue #1728).
+    def self.slave_io : IO::FileDescriptor?
+      self.ensure
+      @@slave
     end
 
     # True if this process already has a controlling terminal - the
@@ -155,7 +176,13 @@ module Krikri
       master.close_on_exec = true
       LibC.fcntl(slave_fd, LibC::F_SETFD, LibC::FD_CLOEXEC)
       @@master = master
-      @@slave_fd = slave_fd
+      # The slave is a character device too, so the wrapper's own
+      # auto-detection flips it non-blocking - but real's sshd pty is
+      # blocking, and a child inheriting O_NONBLOCK would see EAGAIN
+      # where real sees a terminal that is merely at EOF.
+      slave = IO::FileDescriptor.new(slave_fd)
+      IO::FileDescriptor.set_blocking(slave_fd, true)
+      @@slave = slave
 
       # A pty's line discipline holds only a few KB. Nothing on the
       # controller ever reads this side (Ansible's equivalent
