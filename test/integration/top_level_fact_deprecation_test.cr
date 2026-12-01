@@ -1237,6 +1237,34 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.wont_include(":12:11")
   end
 
+  it "warns at each when: item that carries a trailing comment, pinned at that item" do
+    # Issue #2137, pescobar.upgrade_all_packages: `- not ansible_
+    # virtualization_type == "containerd"   # skip reboot if this is a CI
+    # test in a container` - YAML ends the item's scalar at the comment, so
+    # the evaluated clause never carries it. Comparing the raw line left
+    # the clause unmatched and the by-name fallback pinned both items at the
+    # first one naming the fact, whose duplicate Origin the per-Origin
+    # dedupe dropped: real printed one block per item (9:11 and 10:11,
+    # live-verified against 2.21.6).
+    stdout, stderr, dir = run_files({"play.yml" => <<-PLAYBOOK})
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: commented when items
+            ansible.builtin.debug:
+              msg: hi
+            when:
+              - ansible_hostname | length > 0    # first commented item
+              - ansible_hostname | length >= 0   # second commented item
+      PLAYBOOK
+
+    stdout.must_include("TASK [commented when items]")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:9:11\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:10:11\n")
+  end
+
   it "stays silent when a same-named play var shadows the injected fact" do
     # real tags the injected VALUE, not the name: a play var (whose tier
     # outranks the injected facts) resolves untagged, so reading it prints
