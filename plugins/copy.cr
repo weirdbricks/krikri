@@ -1549,7 +1549,7 @@ module Krikri
     # (real copy.py's validate failure result carries them unmerged and
     # unstripped).
     private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, stdout: String, stderr: String)
-      cmd = validate_cmd.gsub("%s", shell_single_quote(path))
+      cmd = ansible_validate_command(validate_cmd, path)
       out_io = IO::Memory.new
       err_io = IO::Memory.new
 
