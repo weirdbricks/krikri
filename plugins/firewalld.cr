@@ -109,6 +109,18 @@ module Krikri
     # fw_service.py loads, /etc winning over /usr/lib.
     SERVICE_DIRS = ["/usr/lib/firewalld/services", "/etc/firewalld/services"]
 
+    # ansible.posix's module_utils/_respawn.py SYSTEM_PYTHON_INTERPRETERS,
+    # verbatim - the order respawn_module("firewall") probes. The first
+    # entry is upstream's own typo (/usr/bin/libexec instead of
+    # /usr/libexec) and never resolves; it is kept so the probe order
+    # stays Ansible's.
+    SYSTEM_PYTHON_INTERPRETERS = [
+      "/usr/bin/libexec/platform-python",
+      "/usr/bin/python3",
+      "/usr/bin/python2",
+      "/usr/bin/python",
+    ]
+
     # Which change contexts the current request touches, set by
     # #validate_permanent_immediate (see its own comment).
     @do_runtime = false
@@ -148,10 +160,14 @@ module Krikri
       # missing_required_lib('firewall') + the version suffix). It
       # runs BEFORE the offline/permanent validation and the zone
       # resolution, so a target without the python3-firewall bindings
-      # fails with that exact message regardless of anything else.
+      # fails with that exact message regardless of anything else -
+      # unless one of the system interpreters sanity_check respawns
+      # under can import them (see #respawnable_python?).
       if gate = Krikri.missing_python_library("firewall", "firewall.config")
-        return PluginResult.new(changed: false, failed: true,
-          msg: "#{gate[:msg]}. Version 0.2.11 or newer required (0.3.9 or newer for offline operations)")
+        unless respawnable_python?
+          return PluginResult.new(changed: false, failed: true,
+            msg: "#{gate[:msg]}. Version 0.2.11 or newer required (0.3.9 or newer for offline operations)")
+        end
       end
 
       zone = resolve_zone
@@ -646,6 +662,33 @@ module Krikri
       raise ex
     rescue
       false
+    end
+
+    # firewalld.py's module_utils calls `respawn_module("firewall")` from
+    # sanity_check's import_failure branch: a task interpreter that cannot
+    # import the bindings re-executes the WHOLE module under the first
+    # SYSTEM_PYTHON_INTERPRETERS entry that can, and that copy's flow is
+    # the same zone/permanent logic this plugin runs - so finding one
+    # makes real proceed exactly as if the task interpreter had them.
+    # Only when no candidate imports them does real fall through to its
+    # missing_required_lib failure. This is the shape a Rocky 9 target
+    # produces (issue #2219, tenhishadow.manage_bind): discovery picks
+    # /usr/bin/python3.12 while firewalld's RPM installs the bindings into
+    # python3.9's site-packages, so real reported changed/ok and krikri
+    # fataled the role at the gate. The statement probed is the gate's own
+    # (`firewall.config`), so a candidate counts only when the import the
+    # module needs actually succeeded. The env override is a spec seam: a
+    # colon-separated list replaces the probe order.
+    private def respawnable_python? : Bool
+      candidates = ENV["KRIKRI_FIREWALLD_RESPAWN_INTERPRETERS"]?.try(&.split(':')) || SYSTEM_PYTHON_INTERPRETERS
+      candidates.any? do |interpreter|
+        next false if interpreter.empty?
+
+        Process.run(interpreter, {"-c", "import firewall.config"},
+          output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+      rescue
+        false
+      end
     end
 
     # Ports Ansible's own `permanent`/`immediate`/`offline` twisty
