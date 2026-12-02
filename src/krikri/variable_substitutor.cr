@@ -840,6 +840,15 @@ module Krikri
   # None"). nil = a string key, which keeps the quoted wording above.
   @@miss_key_json : JSON::Any? = nil
 
+  # The host name a `hostvars[<host>]` root subscript missed with, when
+  # that miss is the one being reported. ansible's hostvars is not a plain
+  # dict: `HostVars.raw_get` hands back `_jinja_bits._undef("hostvars[%r]")`
+  # for a host the inventory does not carry, and that undefined's own text
+  # - `hostvars['slurm-master.cluster.com']` - is what the failure reports
+  # (live-verified vs 2.21.6, round 29936766's scicore.slurm). nil keeps
+  # the ordinary dict-attribute wording.
+  @@miss_hostvars_host : String? = nil
+
   # Python truthiness of a JSON value (None/False/0/0.0/""/[]/{} are
   # falsy) - ansible's display callbacks gate the ` => (item=...)` suffix
   # and non-string miss wording on the label/key OBJECT, not its text.
@@ -860,6 +869,10 @@ module Krikri
   def self.dict_attribute_miss_message(missing_key : String, miss_type : String) : String
     key = @@miss_key_json
     @@miss_key_json = nil
+    if (host = @@miss_hostvars_host)
+      @@miss_hostvars_host = nil
+      return "hostvars[#{Krikri::ResultDisplay.python_repr_string(host)}]"
+    end
     if key && !key.as_s?
       shown = Krikri::ResultDisplay.python_repr(key)
       if python_falsy?(key)
@@ -905,6 +918,7 @@ module Krikri
   def self.dict_attribute_miss_name(expr : String, vars : Hash(String, JSON::Any)) : String?
     @@miss_type = "dict"
     @@miss_key_json = nil
+    @@miss_hostvars_host = nil
     return nil unless expr.matches?(PLAIN_CHAIN_SHAPE)
 
     base_end = expr.index(/\.|\[/) || expr.size
@@ -934,6 +948,16 @@ module Krikri
     hostvars_root = hostvars_raw.is_a?(Hash) ? hostvars_raw : nil
     in_hostvars_entry = false
     expr[base_end..].scan(/\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]+\]/).each do |match|
+      # A host the inventory does not carry is ansible's hostvars undefined
+      # (`hostvars['<name>']`), not a dict-attribute miss on the magic
+      # variable - whatever the chain reads past that subscript. A key that
+      # is not statically a string keeps the dict wording below.
+      if !hostvars_root.nil? && (current_raw = current.raw).is_a?(Hash) &&
+         current_raw.same?(hostvars_root) && (host = dict_chain_key_json(match[0], vars).try(&.as_s?)) &&
+         !hostvars_root.has_key?(host)
+        @@miss_hostvars_host = host
+        return host
+      end
       miss, next_value = dict_chain_step(current, match[0], vars, in_hostvars_entry)
       return miss if miss
       return nil unless next_value

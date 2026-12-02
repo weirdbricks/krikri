@@ -568,7 +568,7 @@ module Krikri
         expr.name == "hostvars" ? 1 : 0
       when KrikriJinja::Nodes::GetitemNode
         depth = collect_hostvars_fact_reads(expr.obj, vars, reads)
-        if depth == 2
+        if depth == 2 && hostvars_entry_reached?(expr.obj, vars)
           key = expr.key.as?(KrikriJinja::Nodes::ConstNode).try(&.value)
           reads << key if key.is_a?(String) && hostvars_fact_name?(key, vars)
         end
@@ -576,13 +576,48 @@ module Krikri
         depth.zero? || depth >= 3 ? 0 : depth + 1
       when KrikriJinja::Nodes::GetattrNode
         depth = collect_hostvars_fact_reads(expr.obj, vars, reads)
-        reads << expr.attr if depth == 2 && hostvars_fact_name?(expr.attr, vars)
+        if depth == 2 && hostvars_entry_reached?(expr.obj, vars) && hostvars_fact_name?(expr.attr, vars)
+          reads << expr.attr
+        end
         depth.zero? || depth >= 3 ? 0 : depth + 1
       when KrikriJinja::Nodes::ConstNode
         0
       else
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         0
+      end
+    end
+
+    # Whether the hostvars entry the first-key node *entry_expr* walks
+    # through can be known to exist. ansible hands back an undefined Marker
+    # for a host the inventory does not carry, so no variable dict is ever
+    # fetched and no tagged fact is read - `hostvars['nope']['ansible_os_family']`
+    # prints nothing where the same read on a real host warns
+    # (live-verified vs 2.21.6, round 29936766's scicore.slurm). A key only
+    # known at render time (`hostvars[item]`) keeps the over-approximation
+    # these callers are built on.
+    private def self.hostvars_entry_reached?(entry_expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : Bool
+      hosts = vars["hostvars"]?.try(&.as_h?)
+      return true unless hosts
+      host = if entry_expr.is_a?(KrikriJinja::Nodes::GetitemNode)
+               hostvars_entry_name(entry_expr.key, vars)
+             elsif entry_expr.is_a?(KrikriJinja::Nodes::GetattrNode)
+               entry_expr.attr
+             end
+      return true unless host
+      # get_host() creates the implicit hosts on demand, so they answer
+      # even when the inventory never listed them.
+      return true if host == "localhost" || host == "127.0.0.1" || host == "::1"
+      hosts.has_key?(host)
+    end
+
+    # The host name a `hostvars[...]` subscript names, when its key is a
+    # literal or a plain variable holding a string; nil otherwise.
+    private def self.hostvars_entry_name(key_expr : KrikriJinja::Nodes::ExprNode, vars : Hash(String, JSON::Any)) : String?
+      if key_expr.is_a?(KrikriJinja::Nodes::ConstNode)
+        key_expr.value.as?(String)
+      elsif key_expr.is_a?(KrikriJinja::Nodes::NameNode)
+        vars[key_expr.name]?.try(&.as_s?)
       end
     end
 

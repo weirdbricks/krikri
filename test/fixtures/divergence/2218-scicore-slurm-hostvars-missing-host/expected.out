@@ -1,0 +1,63 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Add slurm master to /etc/hosts] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.blockinfile' failed: Error while resolving value for 'block': hostvars['slurm-master.cluster.com']
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:11
+
+15       block:
+16
+17         - name: Add slurm master to /etc/hosts
+             ^ column 11
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.blockinfile' failed.
+Origin: <WORK>/playbook.yml:18:11
+
+16
+17         - name: Add slurm master to /etc/hosts
+18           ansible.builtin.blockinfile:
+             ^ column 11
+
+<<< caused by >>>
+
+Error while resolving value for 'block': hostvars['slurm-master.cluster.com']
+Origin: <WORK>/playbook.yml:23:20
+
+21             marker_begin: "BEGIN slurm master host"
+22             marker_end: "END slurm master host"
+23             block: |
+                      ^ column 20
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.blockinfile' failed: Error while resolving value for 'block': hostvars['slurm-master.cluster.com']"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:28:11
+
+26       when:
+27         - slurm_update_etc_hosts_file | bool
+28         - not ansible_virtualization_type == "docker"       # we cannot modify /etc/hosts in container
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:29:11
+
+27         - slurm_update_etc_hosts_file | bool
+28         - not ansible_virtualization_type == "docker"       # we cannot modify /etc/hosts in container
+29         - not ansible_virtualization_type == "containerd"   # we cannot modify /etc/hosts in container
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
