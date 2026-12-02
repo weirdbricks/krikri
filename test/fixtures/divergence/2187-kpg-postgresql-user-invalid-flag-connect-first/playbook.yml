@@ -1,0 +1,26 @@
+# krikri-playbook-generator playbook 000031-multi-add_host-chaos.yml's
+# "Postgresql_user #31.1" task (issue #2187). The module args, register and
+# ignore_errors are verbatim; the play is pointed at localhost (the generator
+# ran it through a bogus connection with delegate_to: target2, which localhost
+# replaces) and login_unix_socket names a directory that exists on no host, so
+# the connection failure is the same on every machine and cannot reach a real
+# server.
+- name: postgresql_user bogus role_attr_flags, check mode
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Postgresql_user #31.1'
+      community.postgresql.postgresql_user:
+        encrypted: true
+        expires: nuvrgb
+        login_db: rafgwc
+        login_unix_socket: /nonexistent-krikri/socket
+        login_user: 10
+        name: svftqi
+        no_password_changes: false
+        reset_unspecified_configuration: '{{ true }}'
+        role_attr_flags: nooqsd
+        session_role: skoana
+        state: present
+      register: kpg_task_1
+      ignore_errors: true

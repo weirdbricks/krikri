@@ -18,10 +18,19 @@ describe Krikri::PluginHelpers::PostgresqlRoleFlags do
         .must_equal({"LOGIN" => true, "CREATEDB" => false})
     end
 
-    it "raises on an unknown flag" do
-      assert_raises_message(Exception, /unknown role attribute flag/) do
-        Krikri::PluginHelpers::PostgresqlRoleFlags.parse("NOTAREALFLAG")
+    it "raises real's InvalidFlagsError wording for an unknown flag" do
+      ex = assert_raises(Krikri::PluginHelpers::PostgresqlRoleFlags::InvalidFlagsError) do
+        Krikri::PluginHelpers::PostgresqlRoleFlags.parse("nooqsd")
       end
+      ex.message.must_equal("Invalid role_attr_flags specified: NOOQSD")
+      ex.flags.must_equal(["NOOQSD"])
+    end
+
+    it "reports every unknown flag once, in the order given" do
+      ex = assert_raises(Krikri::PluginHelpers::PostgresqlRoleFlags::InvalidFlagsError) do
+        Krikri::PluginHelpers::PostgresqlRoleFlags.parse("login,bogus,alsono,CREATEDB")
+      end
+      ex.message.must_equal("Invalid role_attr_flags specified: BOGUS ALSONO")
     end
   end
 
