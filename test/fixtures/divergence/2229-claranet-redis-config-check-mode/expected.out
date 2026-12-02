@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Start the redis instance the role configures] ****************************
+changed: [localhost]
+
+TASK [Wait for the redis instance] *********************************************
+ok: [localhost]
+
+TASK [ensure redis conf is set without password] *******************************
+ok: [localhost] => (item={'key': 'appendfilename', 'value': '6379.aof'})
+ok: [localhost] => (item={'key': 'bind', 'value': '0.0.0.0'})
+ok: [localhost] => (item={'key': 'dbfilename', 'value': '6379.dbf'})
+ok: [localhost] => (item={'key': 'dir', 'value': '/var/lib/redis'})
+ok: [localhost] => (item={'key': 'logfile', 'value': '/var/log/redis/redis-server_6379.log'})
+changed: [localhost] => (item={'key': 'maxmemory', 'value': 806145228})
+ok: [localhost] => (item={'key': 'maxmemory-policy', 'value': 'allkeys-lru'})
+ok: [localhost] => (item={'key': 'pidfile', 'value': '/var/run/redis/redis-server_6379.pid'})
+ok: [localhost] => (item={'key': 'port', 'value': 6379})
+ok: [localhost] => (item={'key': 'protected-mode', 'value': 'no'})
+ok: [localhost] => (item={'key': 'replica-priority', 'value': '100'})
+ok: [localhost] => (item={'key': 'save', 'value': '900 1 300 100 60 10000'})
+ok: [localhost] => (item={'key': 'supervised', 'value': 'systemd'})
+
+TASK [Stop the redis instance] *************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
