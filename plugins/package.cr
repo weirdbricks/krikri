@@ -855,6 +855,19 @@ module Krikri
       @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
     end
 
+    # dnf's own --allowerasing transaction flag: the CLI spelling of the
+    # `base.resolve(allow_erasing=self.allowerasing)` ansible-core's dnf
+    # module runs for every resolution it makes. `package:` hands each task
+    # arg to the backend module untouched, so a role's `allowerasing: true`
+    # reaches dnf on real ansible (robertdebock.gnome asks for
+    # "@Server with GUI" with it because the group pulls the non-minimal
+    # coreutils/curl, whose depsolve conflicts with the installed
+    # coreutils-single/curl-minimal) - issue #2245. Empty (so the option
+    # string is unchanged) unless the task asks for it.
+    private def dnf_allowerasing_option : String
+      true?(@params["allowerasing"]?) ? " --allowerasing" : ""
+    end
+
     # Issue #1019 (aaditya2801.k8s_master): a request whose specs are ALL
     # already installed is not an early ok. Ansible's dnf module builds
     # its dnf Base and fill_sack()s every enabled repo before it resolves
@@ -883,8 +896,8 @@ module Krikri
     private def dnf_present_noop_probe_failure(name : String, shell_pkg : String, names : Array(String)) : PluginResult?
       gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
       probe = remote_exec(
-        "dnf install -y #{gpg_opt} --nobest --setopt=tsflags=test #{shell_pkg} || " \
-        "yum install -y #{gpg_opt} --nobest --setopt=tsflags=test #{shell_pkg}"
+        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --nobest --setopt=tsflags=test #{shell_pkg} || " \
+        "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --nobest --setopt=tsflags=test #{shell_pkg}"
       )
       return nil if probe[:exit_code] == 0
       dnf_install_failure_result(name, probe, names)
@@ -1069,7 +1082,8 @@ module Krikri
       return nil if remaining.empty? || remaining.size == names.size
       retry_pkg = remaining.map { |pkg| shell_single_quote(pkg) }.join(" ")
       retry_result = remote_exec(
-        "dnf install -y #{gpg_opt} --assumeno #{retry_pkg} || yum install -y #{gpg_opt} --assumeno #{retry_pkg}"
+        "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{retry_pkg} || " \
+        "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{retry_pkg}"
       )
       depsolve_msg = depsolve_failure_msg(retry_result[:stdout] + "\n" + retry_result[:stderr]) || return nil
       PluginResult.new(
@@ -1503,8 +1517,8 @@ module Krikri
           unless results.empty?
             gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
             probe = dnf_check_mode_resolve_probe(name,
-              "dnf install -y #{gpg_opt} --assumeno #{shell_pkg} || " \
-              "yum install -y #{gpg_opt} --assumeno #{shell_pkg}",
+              "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{shell_pkg} || " \
+              "yum install -y #{gpg_opt}#{dnf_allowerasing_option} --assumeno #{shell_pkg}",
               names, gpg_opt)
             failure = probe[:failure]
             return failure if failure
@@ -1560,7 +1574,10 @@ module Krikri
           # `package:` with a URL/path `name:` shells straight to
           # dnf/yum with no gpgcheck override at all.
           gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-          install_result = remote_exec("dnf install -y #{gpg_opt} #{shell_pkg} || yum install -y #{gpg_opt} #{shell_pkg}")
+          install_result = remote_exec(
+            "dnf install -y #{gpg_opt}#{dnf_allowerasing_option} #{shell_pkg} || " \
+            "yum install -y #{gpg_opt}#{dnf_allowerasing_option} #{shell_pkg}"
+          )
           if install_result[:exit_code] == 0
             # dnf prints a literal "Nothing to do." when the whole goal
             # resolves to its empty transaction, and that is never a
@@ -1730,8 +1747,8 @@ module Krikri
           # #299).
           unless results.empty? || wildcard_latest
             probe = dnf_check_mode_resolve_probe(name,
-              "dnf install -y --assumeno #{shell_pkg} || " \
-              "yum install -y --assumeno #{shell_pkg}",
+              "dnf install -y#{dnf_allowerasing_option} --assumeno #{shell_pkg} || " \
+              "yum install -y#{dnf_allowerasing_option} --assumeno #{shell_pkg}",
               names, "")
             failure = probe[:failure]
             return failure if failure
@@ -1756,9 +1773,15 @@ module Krikri
         # URL-package rationale).
         update_result = if wildcard_latest
                           gpg_opt = true?(@params["disable_gpg_check"]?) ? "--nogpgcheck" : "--setopt=localpkg_gpgcheck=1"
-                          remote_exec("dnf upgrade -y #{gpg_opt} --nobest || yum upgrade -y #{gpg_opt} --nobest")
+                          remote_exec(
+                            "dnf upgrade -y #{gpg_opt}#{dnf_allowerasing_option} --nobest || " \
+                            "yum upgrade -y #{gpg_opt}#{dnf_allowerasing_option} --nobest"
+                          )
                         else
-                          remote_exec("dnf install -y #{shell_pkg} || yum install -y #{shell_pkg}")
+                          remote_exec(
+                            "dnf install -y#{dnf_allowerasing_option} #{shell_pkg} || " \
+                            "yum install -y#{dnf_allowerasing_option} #{shell_pkg}"
+                          )
                         end
         # Real ansible fails `state: latest` for unresolvable specs exactly
         # like `state: present` (msg "Failed to install some of the
