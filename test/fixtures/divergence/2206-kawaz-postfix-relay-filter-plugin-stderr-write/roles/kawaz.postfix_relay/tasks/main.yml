@@ -1,0 +1,4 @@
+---
+- name: setup configs
+  set_fact:
+    postfix_relay_configs_merged: "{{ postfix_relay_configs_template|combine(postfix_relay_configs) }}"

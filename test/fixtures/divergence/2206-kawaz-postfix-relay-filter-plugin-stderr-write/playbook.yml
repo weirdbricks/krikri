@@ -1,0 +1,9 @@
+---
+# The round's site.yml for kawaz.postfix_relay; only the target is adapted to
+# localhost and the role is trimmed to the task that first loads its
+# filter_plugins/ (the round's later tasks need a real postfix install).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - kawaz.postfix_relay

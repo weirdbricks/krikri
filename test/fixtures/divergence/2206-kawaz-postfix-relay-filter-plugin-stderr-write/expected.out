@@ -1,0 +1,12 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [kawaz.postfix_relay : setup configs] *************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: WorkerProcess for [localhost/TASK: kawaz.postfix_relay : setup configs] errantly sent data directly to stderr instead of using Display:
+    kawaz.postfix_relay filter plugin import noise
+

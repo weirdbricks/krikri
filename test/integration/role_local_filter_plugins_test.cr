@@ -1393,3 +1393,49 @@ describe "batch-built filter_plugins import deprecation (issue #1565)" do
     end
   end
 end
+
+# A role-local filter plugin is imported controller-side, so anything its file
+# writes straight to stderr lands in the worker's own stream instead of going
+# through Display. Real's WorkerProcess reports that as a [WARNING] naming the
+# host and the role-qualified task the worker ran (issue #2206: kawaz.
+# postfix_relay's to_smtp_credentials.py imports an invalid escape sequence, so
+# Python 3.12+'s SyntaxWarning vanished here while ansible printed it).
+describe "role-local filter_plugins direct stderr writes" do
+  it "reports a plugin's import-time stderr write as real's WorkerProcess warning (issue #2206)" do
+    root = File.tempname("filter-plugin-worker-stderr")
+    begin
+      Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+      Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+      File.write(File.join(root, "roles", "myrole", "filter_plugins", "noisy.py"), <<-PYTHON)
+        import sys
+        sys.stderr.write("plugin import noise\\n")
+
+
+        class FilterModule(object):
+            def filters(self):
+                return {"double": lambda x: x * 2}
+        PYTHON
+      File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+        - name: use noisy filter
+          ansible.builtin.debug:
+            msg: "{{ 21 | double }}"
+        YAML
+
+      status, output = run_playbook(root, <<-YAML)
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          roles:
+            - myrole
+        YAML
+
+      status.success?.must_equal(true, output)
+      output.must_include("42", output)
+      output.scan("errantly sent data directly to stderr").size.must_equal(1, output)
+      output.must_include("[WARNING]: WorkerProcess for [localhost/TASK: myrole : use noisy filter] " \
+                          "errantly sent data directly to stderr instead of using Display:\n    plugin import noise")
+    ensure
+      FileUtils.rm_rf(root) if root
+    end
+  end
+end
