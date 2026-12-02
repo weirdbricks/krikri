@@ -1,0 +1,16 @@
+---
+# usegalaxy_eu.flower (round 29936783): the role's own "Check if the app
+# directory exists" task, verbatim, over the role's defaults for the value
+# it reads (defaults/main.yml's `flower_app_dir: ""`). Real find's
+# `paths` spec is `type='list', elements='path'`, which keeps the blank
+# element, so the search path is `''` - not a directory, hence the warn.
+- hosts: local
+  gather_facts: false
+  vars:
+    flower_app_dir: ""
+  tasks:
+    - name: Check if the app directory exists
+      ansible.builtin.find:
+        paths: "{{ flower_app_dir }}"
+        file_type: directory
+      register: appdir

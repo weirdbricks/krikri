@@ -217,6 +217,24 @@ describe "find plugin" do
     result["skipped_paths"].as_h.has_key?(missing).must_equal(true)
   end
 
+  it "keeps a blank paths entry so an empty search path warns like real find" do
+    # usegalaxy_eu.flower's `paths: "{{ flower_app_dir }}"` over the role's
+    # empty default (issue #2213): real find's `type='list'` spec keeps the
+    # blank element, so it still walks one search path, `''`, which is not
+    # a directory - skipped, warned about, and the msg flips to "Not all
+    # paths examined" (live-verified against 2.21.6). Dropping blank
+    # entries gave krikri zero paths and no warning at all.
+    result = PluginSpecHelper.run("find", {"paths" => "", "file_type" => "directory"})
+
+    result["matched"].as_i64.must_equal(0)
+    result["examined"].as_i64.must_equal(0)
+    result["msg"].as_s.must_equal("Not all paths examined, check warnings for details")
+    result["skipped_paths"].as_h[""].as_s.must_equal("'' is not a directory")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Skipped '' path due to this access issue: '' is not a directory\n",
+    ])
+  end
+
   it "warns and records an entry whose lstat fails instead of dropping it silently" do
     # Real find lstats every walked entry before any filtering and turns
     # a failing lstat into a per-entry skip: the entry is dropped,

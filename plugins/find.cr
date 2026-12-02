@@ -152,7 +152,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "missing required argument: paths")
       end
 
-      paths = parse_list_param(paths_param)
+      paths = parse_list_param(paths_param, keep_empty: true)
       # Same argument_spec alias family as paths' `path`/`name` above:
       # Ansible's find declares the singular `pattern` for `patterns`
       # and `exclude` for `excludes` - a hardcoded single-pattern task
@@ -294,7 +294,18 @@ module Krikri
     # repeatedly elsewhere (apt.cr/package.cr/dnf.cr's own
     # `parse_package_names`) - each plugin that accepts a list-shaped
     # param needs this same defensive re-parse; find.cr never got it.
-    private def parse_list_param(raw : String) : Array(String)
+    #
+    # A `paths:` entry that renders EMPTY is still one search path to real
+    # find - its `type='list', elements='path'` spec splits the value on
+    # commas and keeps the blank element, so `paths: ""` becomes `[""]`,
+    # fails `os.path.isdir('')` and warns "Skipped '' path ... '' is not a
+    # directory" (usegalaxy_eu.flower's `paths: "{{ flower_app_dir }}"`
+    # over the role's empty default, issue #2213). Dropping blank
+    # elements here left krikri with zero paths, no warning and `msg: All
+    # paths examined`. patterns/excludes keep dropping them: an empty
+    # pattern list is what makes real substitute its `*`/`.*` match-all,
+    # so a blank entry there is not a search subject at all.
+    private def parse_list_param(raw : String, keep_empty : Bool = false) : Array(String)
       trimmed = raw.strip
       if trimmed.starts_with?('[') && trimmed.ends_with?(']')
         parsed = begin
@@ -310,10 +321,15 @@ module Krikri
         # serialized it to (see substitute_task_params's
         # whole-single-span comment), which the plain JSON parse above
         # already handles.
-        return parsed.map(&.strip).reject(&.empty?) if parsed
+        return clean_entries(parsed, keep_empty) if parsed
       end
 
-      trimmed.split(",").map(&.strip).reject(&.empty?)
+      clean_entries(trimmed.split(","), keep_empty)
+    end
+
+    private def clean_entries(entries : Array(String), keep_empty : Bool) : Array(String)
+      entries = entries.map(&.strip)
+      keep_empty ? entries : entries.reject(&.empty?)
     end
 
     # Returns the stat hash for entry_path if it passes every filter, nil
