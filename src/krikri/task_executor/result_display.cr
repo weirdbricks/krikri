@@ -137,6 +137,23 @@ module Krikri
       )
     end
 
+    # Merge a loop item's bindings into a per-item result hash the way
+    # Ansible's result export does. `UnifiedTaskResult.as_result_dict`
+    # exports a field only when its value is not None, so a None item
+    # keeps ansible_loop_var (a name string) in the dump while the item
+    # key is omitted entirely - never `"item": null` (live-verified vs
+    # 2.21.6: `with_items` over a null variable's failed item line is
+    # {"ansible_loop_var": "item", "changed": false, "msg": ...}). The
+    # item LABEL follows from the same drop: real's `_ansible_item_label`
+    # is dropped too, its callback falls back to a missing `item`, and the
+    # line still reads `(item=None)`.
+    def self.merge_loop_item_bindings(hash : Hash(String, JSON::Any), item : JSON::Any, loop_var_name : String?) : Hash(String, JSON::Any)
+      var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
+      hash["ansible_loop_var"] = JSON::Any.new(var_name)
+      hash[var_name] = item unless item.raw.nil?
+      hash
+    end
+
     # The -v dump for a when:-false skipped item of a debug: task: real
     # shows ONLY {false_condition, item} - with the item under the CUSTOM
     # loop_var name when loop_control sets one, plus the index_var
@@ -154,7 +171,10 @@ module Krikri
                                   else              JSON::Any.new(when_text)
                                   end
       end
-      dump[(loop_var && !loop_var.empty? ? loop_var : "item")] = item
+      # A null item is dropped by real's result export like every other
+      # None-valued binding (see merge_loop_item_bindings), so this dump
+      # can legitimately shrink to false_condition alone.
+      dump[(loop_var && !loop_var.empty? ? loop_var : "item")] = item unless item.raw.nil?
       dump[index_var] = JSON::Any.new(idx.to_i64) if index_var
       return "" if dump.empty?
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
@@ -204,9 +224,7 @@ module Krikri
                   top.reject("skipped", "skipped_reason", "failed", "invocation", "warnings", "deprecations")
                 end
       if item
-        var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
-        cleaned["ansible_loop_var"] = JSON::Any.new(var_name)
-        cleaned[var_name] = item
+        cleaned = ResultDisplay.merge_loop_item_bindings(cleaned, item, loop_var_name)
       end
       return "" if cleaned.empty?
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(cleaned))}"
@@ -1455,10 +1473,7 @@ module Krikri
         # so restore them here.
         if item = loop_item
           h = dumped.as_h.try(&.dup) || Hash(String, JSON::Any).new
-          var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
-          h["ansible_loop_var"] = JSON::Any.new(var_name)
-          h[var_name] = item
-          dumped = JSON::Any.new(h)
+          dumped = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
         end
         if result["_ansible_verbose_always"]?.try(&.as_bool) == true
           puts "failed: [#{host_label}] (item=#{item_label}) => #{dump_pretty(dumped)}".colorize(:red)
@@ -1500,16 +1515,14 @@ module Krikri
             # while the msg:-form survives only under underscore names
             # (live-verified vs 2.19: a looped var: "{{ item }}" dumps
             # {"item": ..., "<var>": ...} with no ansible_loop_var).
-            if !result["msg"]? || var_name.starts_with?('_')
+            if (!result["msg"]? || var_name.starts_with?('_')) && !item.raw.nil?
               h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
               h[var_name] = item
               cleaned = JSON::Any.new(h)
             end
           else
             h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
-            h["ansible_loop_var"] = JSON::Any.new(var_name)
-            h[var_name] = item
-            cleaned = JSON::Any.new(h)
+            cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
           end
         end
         puts "#{status}: [#{host_label}]#{suffix} => #{dump_pretty(cleaned)}"
@@ -1523,10 +1536,7 @@ module Krikri
         cleaned = clean_for_display(result)
         if item_label && (item = loop_item)
           h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
-          var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
-          h["ansible_loop_var"] = JSON::Any.new(var_name)
-          h[var_name] = item
-          cleaned = JSON::Any.new(h)
+          cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
         end
         dump = Krikri::RunOptions.verbosity >= 3 ? dump_pretty(cleaned) : ResultDisplay.python_json_dump(cleaned)
         puts "#{status}: [#{host_label}]#{suffix} => #{dump}"

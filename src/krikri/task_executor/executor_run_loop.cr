@@ -2417,9 +2417,11 @@ module Krikri
               dump = {
                 "ansible_loop_var" => JSON::Any.new(loop_var_name),
                 "changed"          => JSON::Any.new(false),
-                loop_var_name      => loop_item,
                 "msg"              => JSON::Any.new(display_msg),
               } of String => JSON::Any
+              # Real's result export drops a null item, keeping only the
+              # loop-var name.
+              dump[loop_var_name] = loop_item unless loop_item.raw.nil?
               puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.python_json_dump(JSON::Any.new(dump))}".colorize(:red)
             else
               puts "failed: [#{host_label}] (item=#{item_label}) => {\"changed\": false, \"msg\": #{display_msg.to_json}}".colorize(:red)
