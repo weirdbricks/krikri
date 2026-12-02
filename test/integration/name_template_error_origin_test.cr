@@ -1273,3 +1273,45 @@ describe "block-tag variable values in the name marker render (issue #419)" do
     FileUtils.rm_rf(src_dir)
   end
 end
+
+# Issue #2220 (RedHatOfficial.rhel7_cis): YAML folds a task `name:` written
+# across more than one physical line into a single space-joined value, and
+# real ansible Origins such a name's template-error warning at the name
+# VALUE's own line either way - the opening quote of a quoted scalar, the
+# first character of a plain one. The locator that finds the task's
+# `- name:` line compared only that one line's raw text, so a folded name
+# matched no line and the warning printed with NO Origin section at all
+# (29 of the role's 65 check-phase warning Origins went missing).
+describe "folded multi-line task names keep their template-error Origin" do
+  it "Origins a quoted folded name at its opening quote and a plain one at its first character" do
+    src_dir = File.tempname("name-warn-folded")
+    Dir.mkdir_p(src_dir)
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: 'Quoted folded name for {{ pam_file_path }} with
+              different control'
+            ansible.builtin.debug:
+              msg: one
+          - name: Plain folded name present
+              in {{ pam_file_path }}
+            ansible.builtin.debug:
+              msg: two
+      YAML
+    )
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: src_dir)
+    text = output.to_s
+    playbook = File.expand_path(File.join(src_dir, "pb.yml"))
+
+    text.must_include("TASK [Quoted folded name for << error 1 - 'pam_file_path' is undefined >> with different control]")
+    text.must_include("TASK [Plain folded name present in << error 1 - 'pam_file_path' is undefined >>]")
+    text.scan("[WARNING]: Encountered 1 template error.").size.must_equal(2)
+    text.must_include("Origin: #{playbook}:5:13")
+    text.must_include("Origin: #{playbook}:9:13")
+    FileUtils.rm_rf(src_dir)
+  end
+end
