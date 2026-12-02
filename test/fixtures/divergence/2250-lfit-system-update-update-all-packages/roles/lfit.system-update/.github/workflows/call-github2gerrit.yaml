@@ -1,0 +1,62 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2024 The Linux Foundation <abelur@linux.com>
+
+name: call-github2gerrit-reusable-workflow
+
+# yamllint disable-line rule:truthy
+on:
+  workflow_dispatch:
+    inputs:
+      PR_NUMBER:
+        description: "PR number to process; 0 processes all open PRs"
+        required: false
+        default: "0"
+        type: string
+      GERRIT_CHANGE_URL:
+        description: "Gerrit change URL from a Gerrit event dispatch"
+        required: false
+        default: ""
+        type: string
+      GERRIT_EVENT_TYPE:
+        description: "Gerrit event type (e.g. change-merged)"
+        required: false
+        default: ""
+        type: string
+      GERRIT_BRANCH:
+        description: "Target branch override from a Gerrit event dispatch"
+        required: false
+        default: ""
+        type: string
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, closed]
+    branches:
+      - master
+      - main
+  push:
+    branches: [main, master]
+
+concurrency:
+  # yamllint disable-line rule:line-length
+  group: ${{ github.workflow }}-${{ github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  call-in-g2g-workflow:
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    # yamllint disable-line rule:line-length
+    uses: lfreleng-actions/github2gerrit-action/.github/workflows/github2gerrit.yaml@8da085e2b744165ca7dfaedf070750715de8bff2 # v2.4.6
+    with:
+      GERRIT_KNOWN_HOSTS: ${{ vars.GERRIT_KNOWN_HOSTS }}
+      GERRIT_SSH_USER_G2G: ${{ vars.GERRIT_SSH_USER_G2G }}
+      GERRIT_SSH_USER_G2G_EMAIL: ${{ vars.GERRIT_SSH_USER_G2G_EMAIL }}
+      ORGANIZATION: ${{ vars.ORGANIZATION }}
+      PR_NUMBER: ${{ inputs.PR_NUMBER || '0' }}
+      GERRIT_CHANGE_URL: ${{ inputs.GERRIT_CHANGE_URL || '' }}
+      GERRIT_EVENT_TYPE: ${{ inputs.GERRIT_EVENT_TYPE || '' }}
+      GERRIT_BRANCH: ${{ inputs.GERRIT_BRANCH || '' }}
+    secrets:
+      GERRIT_SSH_PRIVKEY_G2G: ${{ secrets.GERRIT_SSH_PRIVKEY_G2G }}

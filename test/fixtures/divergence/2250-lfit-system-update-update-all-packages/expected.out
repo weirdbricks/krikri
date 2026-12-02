@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Update all packages] *****************************************************
+[ERROR]: The lookup plugin 'first_found' failed: No file was found when using first_found.
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The lookup plugin 'first_found' failed: No file was found when using first_found."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

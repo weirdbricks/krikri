@@ -1,0 +1,4 @@
+.molecule/
+.tox/
+__pycache__/
+*.pyc
