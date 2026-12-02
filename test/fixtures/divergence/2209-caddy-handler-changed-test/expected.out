@@ -1,0 +1,12 @@
+
+PLAY [samdoran.caddy (trimmed to the handler gate)] ****************************
+
+TASK [Start and enable Caddy] **************************************************
+changed: [localhost]
+
+RUNNING HANDLER [reload caddy] *************************************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
