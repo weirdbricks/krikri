@@ -8,8 +8,9 @@
 # tag (appended when name carries none), state (present/absent), force
 # (re-pull even when the image exists; changed when the image ID moved),
 # username/password (passed as --creds to pull), executable (default
-# podman), pull_extra_args. The module's push:/build-from-Containerfile
-# paths are not ported.
+# podman), pull_extra_args, check mode (--check reports the pull/removal
+# as a change without running either). The module's push:/build-from-
+# Containerfile paths are not ported.
 #
 # The module's AnsibleModule validation surface IS fully implemented
 # below (required name, bool/int type conversion, state/pull_policy
@@ -77,6 +78,7 @@ module Krikri
       state = @params["state"]? || "present"
       force = true?(@params["force"]?)
       executable = @params["executable"]?.presence || "podman"
+      check_mode = true?(@params["_ansible_check_mode"]?)
 
       # Ansible hands every one of these to module.run_command as
       # separate argv elements (executable resolved once via get_bin_path,
@@ -105,6 +107,13 @@ module Krikri
         unless image_exists
           return censor(shape(false, JSON.parse("{}")))
         end
+        # podman_image.py's absent() gates only the rmi call on
+        # `not module.check_mode`, after it has already recorded the
+        # "Removed image" action and changed: true - so --check reports the
+        # removal without running podman (issue #2199).
+        if check_mode
+          return censor(shape(true, JSON.parse(%({"state":"Deleted"})), ["Removed image #{name}"]))
+        end
         rmi = podman(executable, "rmi -f #{Shell.quote_arg(reference)}")
         return censor(PluginResult.new(changed: false, failed: true,
           msg: "Failed to remove image #{reference}: #{rmi[:stderr]}")) if rmi[:exit_code] != 0
@@ -113,6 +122,18 @@ module Krikri
 
       if image_exists && !force
         return censor(shape(false, find_image(executable, reference)))
+      end
+
+      # podman_image.py's present() records the pull action and, under
+      # --check, skips pull_image() altogether and then forces changed: true
+      # rather than comparing image IDs - so a missing image is a reported
+      # change without a pull ever running, and the `image` key keeps the
+      # module's initial empty dict when find_image() still finds nothing
+      # (live-verified against 2.21.6 + containers.podman 1.17.0: "image":
+      # {}, actions ["Pulled image <ref>"], changed true).
+      if check_mode
+        image = image_exists ? find_image(executable, reference) : JSON.parse("{}")
+        return censor(shape(true, image, ["Pulled image #{reference}"]))
       end
 
       image_id_before = image_id(executable, reference)

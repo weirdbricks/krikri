@@ -184,4 +184,58 @@ describe "podman_image result shape" do
     result["stderr"]?.must_be_nil
     result["stdout"]?.must_be_nil
   end
+
+  # Issue #2199: containers.podman 1.17.0 declares supports_check_mode=True and
+  # gates only the pull itself on `not module.check_mode` - so --check records
+  # the "Pulled image" action and forces changed: true without running podman
+  # pull at all, and the image key keeps the module's initial empty dict
+  # (real's find_image() finds nothing and never assigns it). Live-verified
+  # against 2.21.6 + containers.podman 1.17.0 at -v:
+  # {"actions": ["Pulled image <ref>"], "changed": true, "image": {},
+  #  "stdout": "", "stdout_lines": []}
+  it "reports a would-be pull without pulling under check mode", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    reference = "docker.io/library/krikri-pi-check:#{Process.pid}"
+    result = PluginSpecHelper.run("podman_image", {
+      "name"                => "docker.io/library/krikri-pi-check",
+      "tag"                 => Process.pid.to_s,
+      "_ansible_check_mode" => "True",
+    })
+    result["failed"].as_bool.must_equal(false)
+    result["changed"].as_bool.must_equal(true)
+    result["actions"].as_a.map(&.as_s).must_equal(["Pulled image #{reference}"])
+    result["image"].as_h.empty?.must_equal(true)
+    result["podman_actions"].as_a.map(&.as_s).any? { |action| action.includes?(" pull") }
+      .must_equal(false)
+  end
+
+  # Same check-mode gate on absent(): the rmi never runs, but the removal is
+  # still reported exactly like a real one (live-verified against 2.21.6 +
+  # containers.podman 1.17.0: changed true, "image": {"state": "Deleted"}).
+  it "reports a would-be removal without removing under check mode", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    skip "alpine image not present locally" unless tag_alpine("docker.io/library/krikri-pi-check2:1")
+    begin
+      result = PluginSpecHelper.run("podman_image", {
+        "name"                => "docker.io/library/krikri-pi-check2",
+        "tag"                 => "1",
+        "state"               => "absent",
+        "_ansible_check_mode" => "True",
+      })
+      result["failed"].as_bool.must_equal(false)
+      result["changed"].as_bool.must_equal(true)
+      result["actions"].as_a.map(&.as_s).must_equal(["Removed image docker.io/library/krikri-pi-check2"])
+      result["image"].as_h["state"].as_s.must_equal("Deleted")
+      result["podman_actions"].as_a.map(&.as_s).any? { |action| action.includes?(" rmi") }
+        .must_equal(false)
+      Process.run("podman", ["image", "exists", "docker.io/library/krikri-pi-check2:1"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+        .must_equal(true)
+    ensure
+      Process.run("podman", ["rmi", "-f", "docker.io/library/krikri-pi-check2:1"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
+    end
+  end
 end
