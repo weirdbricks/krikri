@@ -1,0 +1,15 @@
+---
+# The play krikri-role-tester generates for ayltai.macos_setup (rocky round
+# 1796226765), cut down to the role whose task failed - ayltai.macos_setup
+# include_role:s ayltai.macos_preferences, whose settings.yml opens with these
+# ungated `osx_defaults:` tasks. The round ran the whole chain over ssh as
+# root; the first settings task fails before it needs any of that.
+#
+# gather_facts is off because the failing task needs no facts, and real
+# ansible-core 2.21.6 gathers them without printing a task (krikri still
+# prints its Gathering Facts block, a separate divergence).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ayltai.macos_preferences
