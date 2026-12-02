@@ -24,6 +24,7 @@ private ANSIBLE_ENV_KEYS = %w[
   ANSIBLE_REMOTE_USER
   ANSIBLE_SSH_ARGS
   ANSIBLE_FORKS
+  ANSIBLE_POLL_INTERVAL
   ANSIBLE_DEPRECATION_WARNINGS
   ANSIBLE_COLLECTIONS_PATH
   ANSIBLE_COLLECTIONS_PATHS
@@ -222,6 +223,35 @@ describe "ansible.cfg reading" do
         ENV["ANSIBLE_FORKS"] = raw
         Krikri::AnsibleConfig.invalid_forks_setting.must_equal({raw, "env: ANSIBLE_FORKS"}, raw)
       end
+    end
+  end
+
+  # DEFAULT_POLL_INTERVAL decides WHEN an async task without its own
+  # `poll:` is checked again, so its 15-second default is what puts
+  # krikri's ticks on ansible's: the old hardcoded 10 let a job that
+  # finished in between be seen still running by krikri and already
+  # finished by real, one extra ASYNC POLL line (issue #2196).
+  it "reads ANSIBLE_POLL_INTERVAL and [defaults] poll_interval as DEFAULT_POLL_INTERVAL" do
+    with_ansible_cfg("") do
+      Krikri::AnsibleConfig.poll_interval.must_equal(15)
+
+      ENV["ANSIBLE_POLL_INTERVAL"] = "4"
+      Krikri::AnsibleConfig.poll_interval.must_equal(4)
+
+      ENV["ANSIBLE_POLL_INTERVAL"] = "nope"
+      Krikri::AnsibleConfig.poll_interval.must_equal(15)
+    end
+
+    with_ansible_cfg("[defaults]\npoll_interval = 7\n") do
+      Krikri::AnsibleConfig.poll_interval.must_equal(7)
+
+      ENV["ANSIBLE_POLL_INTERVAL"] = "2"
+      Krikri::AnsibleConfig.poll_interval.must_equal(2)
+
+      # An empty variable counts as unset and still outranks the file,
+      # the DEFAULT_FORKS rule above.
+      ENV["ANSIBLE_POLL_INTERVAL"] = ""
+      Krikri::AnsibleConfig.poll_interval.must_equal(15)
     end
   end
 

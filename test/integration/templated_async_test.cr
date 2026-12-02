@@ -11,7 +11,7 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
-private def run_playbook(body : String) : {Process::Status, String}
+private def run_playbook(body : String, env : Hash(String, String) = {} of String => String) : {Process::Status, String}
   # The async job files go under $HOME/.ansible_async, which is host-wide
   # on the dev box; a per-test HOME keeps concurrent minitest workers from
   # touching each other's jobs.
@@ -20,7 +20,8 @@ private def run_playbook(body : String) : {Process::Status, String}
   playbook = File.tempname("templated-async", ".yml")
   File.write(playbook, body)
   output = IO::Memory.new
-  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, env: {"HOME" => home})
+  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output,
+    env: {"HOME" => home}.merge(env))
   {status, output.to_s}
 ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
@@ -126,5 +127,31 @@ describe "templated async:/poll: resolved at execution time" do
     status.success?.must_equal(true, output)
     output.wont_match(/ASYNC (POLL|OK)/)
     output.must_include("jid=none")
+  end
+end
+
+# A poll-less async task is re-checked every DEFAULT_POLL_INTERVAL - 15s
+# in ansible-core, overridable through ANSIBLE_POLL_INTERVAL or
+# [defaults] poll_interval. krikri hardcoded 10, so a job that finished
+# between the two ticks was still running at krikri's first check and
+# already finished at real's: one extra ASYNC POLL line (issue #2196,
+# pacifica.ansible_pacifica's async package install). A one-second
+# interval over a two-second job makes the tick visible without waiting
+# out the 15s default.
+describe "async poll interval" do
+  it "checks a poll-less async task once per ANSIBLE_POLL_INTERVAL" do
+    status, output = run_playbook(<<-YAML, env: {"ANSIBLE_POLL_INTERVAL" => "1"})
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: async without a poll interval
+            ansible.builtin.command: /bin/sleep 2
+            async: 30
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_match(/ASYNC POLL on localhost: jid=\S+ started=True finished=False/)
+    output.must_match(/ASYNC OK on localhost: jid=\S+/)
   end
 end
