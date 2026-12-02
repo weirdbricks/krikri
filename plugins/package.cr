@@ -966,13 +966,15 @@ module Krikri
       # reports the whole block once as the msg with no per-spec failure
       # recorded, so ansible-core 2.21's empty-failures fail_json wrapper
       # leaves the failures key out entirely: changed, msg, rc, results
-      # (issues #216, #989).
+      # (issues #216, #989) - `results` holding whatever the module had
+      # already marked before resolve() raised, e.g. "Group <id>
+      # installed." for a group in `name:` (issue #2216).
       if depsolve_msg = depsolve_failure_msg(install_result[:stdout] + "\n" + install_result[:stderr])
         return PluginResult.new(
           changed: false,
           failed: true,
           msg: depsolve_msg,
-          results: [] of String,
+          results: dnf_transaction_probe_results(names),
           rc: install_result[:exit_code],
           key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER
         )
@@ -1075,7 +1077,7 @@ module Krikri
         failed: true,
         msg: depsolve_msg,
         failures: failures,
-        results: [] of String,
+        results: dnf_transaction_probe_results(names),
         rc: install_result[:exit_code],
         key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_FAILURE_ORDER
       )
