@@ -3184,6 +3184,20 @@ module Krikri
         value = render_via_jinja_value(expr)
         value ? @lookup.format_value(value) : "undefined"
       rescue ex : KrikriJinja::TemplateError
+        # A lookup plugin that RAN and failed reaches here re-wrapped by the
+        # engine as a runtime TemplateError ("line 0: The lookup plugin
+        # 'file' failed: ..."). It is real ansible's hard task failure, so
+        # it must NOT fall back to the hand-rolled chain: that path resolves
+        # a filter ARGUMENT by name (see #evaluate_with_filter_fallback),
+        # so the failing lookup silently became nil and the chain answered
+        # a different branch - live-verified with
+        # `{{ true | ternary(lookup('file', <missing>), 'B') }}`: real
+        # fails on the lookup, the fallback printed "B" (issue #2240's
+        # role reaches the same shape through its own
+        # `(x == 'file') | ternary(lookup('file', src), src)` var).
+        if detail = Krikri::LookupPluginError.executed_detail(ex.message)
+          raise Krikri::LookupPluginError.new(detail)
+        end
         # A filter's OWN runtime TypeError (Python's len(None) ->
         # "object of type ... has no length") is the CORRECT semantic
         # failure, not a Crinja capability gap - falling back to the
@@ -3232,6 +3246,18 @@ module Krikri
           end
         end
         evaluate_with_filter_fallback(expr)
+      rescue ex : Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError
+        # A lookup plugin that RAN and failed is real ansible's own hard
+        # task failure, never a reason to re-evaluate the chain on the
+        # hand-rolled fallback: that path resolves a filter ARGUMENT by
+        # name (resolve_base_expression treats `lookup('file', ...)` as a
+        # bare variable reference), so the failing lookup silently became
+        # `nil` and the chain answered a DIFFERENT branch - live-verified
+        # with `{{ true | ternary(lookup('file', <missing>), 'B') }}`:
+        # real fails on the lookup, this path printed "B" (issue #2240's
+        # role reaches the same shape through its own
+        # `(x == 'file') | ternary(lookup('file', src), src)` var).
+        raise ex
       rescue
         evaluate_with_filter_fallback(expr)
       end

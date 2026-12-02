@@ -66,11 +66,11 @@ module Krikri
       # than silently ignoring the term.
       private def lookup_random_string(parts : Array(String), kwargs : Array(String)) : String
         unless parts[1..].empty?
-          raise "The lookup plugin 'random_string' does not accept search terms, only keyword arguments"
+          raise LookupPluginError.new("The lookup plugin 'random_string' does not accept search terms, only keyword arguments")
         end
         terms = kwargs.map(&.strip)
         unless terms.all?(&.includes?('='))
-          raise "The lookup plugin 'random_string' does not accept search terms, only keyword arguments"
+          raise LookupPluginError.new("The lookup plugin 'random_string' does not accept search terms, only keyword arguments")
         end
         opts = terms.compact_map do |term|
           key, sep, value = term.partition('=')

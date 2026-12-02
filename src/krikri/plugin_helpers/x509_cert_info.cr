@@ -747,6 +747,34 @@ module Krikri
       {"unknown", data}
     end
 
+    # The private-key half of the same text walk, shared by the
+    # openssl_privatekey_info MODULE and its FILTER twin: openssl prints a
+    # private key's components as the same labeled hex blocks (RSA
+    # prime1/prime2/privateExponent, ECC priv:), so the private_data dict
+    # the module returns under return_private_key_data is the public
+    # classification plus those blocks.
+    def self.classify_private_key(text : String) : Tuple(String, Hash(String, JSON::Any), Hash(String, JSON::Any))
+      private_data = {} of String => JSON::Any
+      key_type, public_data = classify_public_key(text)
+      case key_type
+      when "RSA"
+        if p = labeled_hex_value(text, "prime1")
+          private_data["p"] = p
+        end
+        if q = labeled_hex_value(text, "prime2")
+          private_data["q"] = q
+        end
+        if d = labeled_hex_value(text, "privateExponent")
+          private_data["exponent"] = d
+        end
+      when "ECC"
+        if d = labeled_hex_value(text, "priv:")
+          private_data["multiplier"] = d
+        end
+      end
+      {key_type, public_data, private_data}
+    end
+
     private def self.parse_hex_int_block(text : String, header : String) : JSON::Any
       hex = hex_block_after(text, header)
       json_int(big_hex_to_decimal(hex))

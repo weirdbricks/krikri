@@ -130,7 +130,7 @@ module Krikri
       res.extra["public_key"] = JSON::Any.new(pub_pem) if pub_pem
       res.extra["public_key_fingerprints"] = X509CertInfo.fingerprints_any(spki_der) if spki_der
 
-      key_type, public_data, private_data = classify_key(text || "")
+      key_type, public_data, private_data = X509CertInfo.classify_private_key(text || "")
       res.extra["type"] = JSON::Any.new(key_type)
       res.extra["public_data"] = JSON::Any.new(public_data.to_h { |k, v| {k, v} })
       res.extra["private_data"] = JSON::Any.new(private_data.to_h { |k, v| {k, v} }) if true?(@params["return_private_key_data"]?)
@@ -195,33 +195,6 @@ module Krikri
       stdout_io = IO::Memory.new
       status = Process.run("openssl", args, output: stdout_io)
       status.success? ? stdout_io.to_slice : nil
-    end
-
-    private def classify_key(text : String) : Tuple(String, Hash(String, JSON::Any), Hash(String, JSON::Any))
-      private_data = {} of String => JSON::Any
-      key_type, public_data = X509CertInfo.classify_public_key(text)
-      case key_type
-      when "RSA"
-        # The private key text carries the RSA private components too
-        # (openssl prints them as prime1/prime2/privateExponent).
-        if p = X509CertInfo.labeled_hex_value(text, "prime1")
-          private_data["p"] = p
-        end
-        if q = X509CertInfo.labeled_hex_value(text, "prime2")
-          private_data["q"] = q
-        end
-        if d = X509CertInfo.labeled_hex_value(text, "privateExponent")
-          private_data["exponent"] = d
-        end
-        return {"RSA", public_data, private_data}
-      when "ECC"
-        if d = X509CertInfo.labeled_hex_value(text, "priv:")
-          private_data["multiplier"] = d
-        end
-        return {"ECC", public_data, private_data}
-      else
-        return {key_type, public_data, private_data}
-      end
     end
   end
 end

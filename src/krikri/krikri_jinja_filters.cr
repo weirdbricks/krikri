@@ -2,6 +2,7 @@ require "json"
 require "krikri-jinja/krikri_jinja"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
+require "./crypto_filter_core"
 require "./jmespath"
 require "./python_lookup_runner"
 require "./python_test_runner"
@@ -730,6 +731,16 @@ module Krikri
       when Int64   then raw.to_s
       when Float64 then raw.to_s
       end
+    end
+
+    # The community.crypto info filters take PEM TEXT; the collection's own
+    # Python refuses anything else up front with "The <fqcn> input must be a
+    # text type, not <python type>" before it ever looks at the PEM.
+    private def self.crypto_filter_text(value : JSON::Any, name : String) : String
+      value.as_s? || raise KrikriJinja::TemplateError.new(
+        "The filter plugin '#{name}' failed: " \
+        "The #{name} input must be a text type", 0
+      )
     end
 
     # ansible-core 2.21's Jinja2Loader re-runs PluginLoader#__init__ with the
@@ -1639,6 +1650,51 @@ module Krikri
       KrikriJinja.register_default_json_filter("ansible.utils.ipwrap") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
         IpAddrCore.ipwrap(value, ipaddr_query_text(args[0]?))
+      end
+
+      # community.crypto's content-only filters (issue #2240). They run on
+      # the CONTROLLER over PEM text, so unlike the collection's modules
+      # there is nothing to upload - the values come from the same
+      # X509CertInfo helper the info modules use (see crypto_filter_core).
+      # Only the FQCN spellings resolve, exactly like the ansible.utils
+      # family above: real 2.21.6 with community.crypto 3.1.1 installed
+      # refuses a bare `split_pem` with "No filter named 'split_pem'.".
+      KrikriJinja.register_default_json_filter("community.crypto.split_pem") do |value, _args, _kwargs|
+        unless text = value.as_s?
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin 'community.crypto.split_pem' failed: " \
+            "The community.crypto.split_pem input must be a text type", 0
+          )
+        end
+        JSON::Any.new(Krikri::CryptoFilterCore.split_pem(text).map { |item| JSON::Any.new(item) })
+      end
+
+      KrikriJinja.register_default_json_filter("community.crypto.x509_certificate_info") do |value, _args, _kwargs|
+        text = crypto_filter_text(value, "community.crypto.x509_certificate_info")
+        info = Krikri::CryptoFilterCore.x509_certificate_info(text)
+        unless info
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin 'community.crypto.x509_certificate_info' failed: " \
+            "#{Krikri::CryptoFilterCore::PEM_LOAD_ERROR}", 0
+          )
+        end
+        JSON::Any.new(info)
+      end
+
+      KrikriJinja.register_default_json_filter("community.crypto.openssl_privatekey_info") do |value, _args, kwargs|
+        name = "community.crypto.openssl_privatekey_info"
+        text = crypto_filter_text(value, name)
+        info = Krikri::CryptoFilterCore.openssl_privatekey_info(
+          text,
+          kwargs["passphrase"]?.try(&.as_s?),
+          kwargs["return_private_key_data"]?.try(&.raw) == true
+        )
+        unless info
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin '#{name}' failed: #{Krikri::CryptoFilterCore::PEM_LOAD_ERROR}", 0
+          )
+        end
+        JSON::Any.new(info)
       end
 
       KrikriJinja.register_default_json_filter("json_query") do |value, args, _kwargs|

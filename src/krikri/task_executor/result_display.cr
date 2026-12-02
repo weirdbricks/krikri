@@ -2028,6 +2028,7 @@ module Krikri
          msg.starts_with?("Task failed: Error rendering expression") ||
          msg.starts_with?("Task failed: The test plugin ") ||
          msg.starts_with?("Task failed: The filter plugin ") ||
+         msg.starts_with?("Task failed: The lookup plugin ") ||
          msg == "Task failed: Encountered untrusted template or expression." ||
          msg.starts_with?("Task failed: Conditional result"))
         if emit_assert_that_chain(source_task, msg["Task failed: ".size..], idx.to_i, loop_item) &&
