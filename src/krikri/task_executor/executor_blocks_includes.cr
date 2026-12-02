@@ -2769,10 +2769,10 @@ module Krikri
         warn_loop_var_collision(task, base_vars_context)
         loop_var = task.loop_var
         index_var = task.index_var
-        # One flag per (flattened) item: whether its value IS a deprecated
-        # fact's own value, so its when:-skip line's label read trips that
+        # One entry per (flattened) item: the paths of its own values that
+        # ARE a deprecated fact's own value, so a read of one trips that
         # block again (see VarSubstitutor#emit_loop_item_fact_deprecation).
-        pending_fact_reads = [] of Bool
+        tagged_item_paths = [] of Array(Array(String))
         # Item rendering IS loop-source resolution: real templates the whole
         # loop list strictly before iterating (`run()`'s _get_loop_items),
         # so an undefined name inside an item's own `{{ }}` fails this
@@ -2787,7 +2787,7 @@ module Krikri
         # deferred in _get_loop_items once the conditional did not skip.
         rendered_items = begin
           with_loop_source_site(task) do
-            render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, pending_fact_reads)
+            render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths)
           end
         rescue ex : WhenEvaluationError
           prefixed = ex.message.to_s.starts_with?("Task failed: ") ? ex.message.to_s : "Task failed: #{ex.message}"
@@ -2805,18 +2805,18 @@ module Krikri
         if task.loop_items_needs_flatten?
           # with_items:'s implicit flatten(levels=1) runs on the rendered
           # values, so each element of a spliced nested list inherits its
-          # source item's fact-read flag.
-          aligned_fact_reads = [] of Bool
+          # source item's tagged paths.
+          aligned_tagged_paths = [] of Array(Array(String))
           loop_items.each_with_index do |item, idx|
-            read_fact = pending_fact_reads[idx]? || false
+            tagged_paths = tagged_item_paths[idx]? || [] of Array(String)
             if inner = item.as_a?
-              inner.size.times { aligned_fact_reads << read_fact }
+              inner.size.times { aligned_tagged_paths << tagged_paths }
             else
-              aligned_fact_reads << read_fact
+              aligned_tagged_paths << tagged_paths
             end
           end
           loop_items = flatten_with_items_one_level(loop_items)
-          pending_fact_reads = aligned_fact_reads
+          tagged_item_paths = aligned_tagged_paths
         end
         looped_when_failed = false
         looped_keyword_failed = false
@@ -2841,7 +2841,7 @@ module Krikri
           # value here would let a bare `when: mount.enabled | bool` see
           # unrendered "{{ ... }}" text instead of the real value.
           rendered_item = item
-          item_fact_read = pending_fact_reads[idx]? || false
+          item_tagged_paths = tagged_item_paths[idx]? || [] of Array(String)
           # loop_control.loop_var REPLACES "item" - ansible-core binds
           # the item ONLY under the custom name (see the task-loop sites in
           # executor_loops.cr).
@@ -2877,7 +2877,7 @@ module Krikri
             # (live-verified against 2.21.6: `tasks/main.yml:16:32` for
             # riemers.ansible-gitlab-runner's looped validate include,
             # issue #2177), never at the include line itself.
-            with_loop_item_fact_state(task, item_fact_read) do
+            with_loop_item_fact_state(task, item_tagged_paths) do
               render_task_vars(task, vars_context, host.name)
             end
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
@@ -2910,7 +2910,7 @@ module Krikri
             loop_entries: include_loop_entries,
             loop_index: idx,
             deferred: deferred,
-            item_fact_read: item_fact_read)
+            item_tagged_paths: item_tagged_paths)
           looped_when_failed = true if status == :failed
           looped_keyword_failed = true if status == :failed_keyword
           block_vars_context = vars_context
@@ -3061,9 +3061,9 @@ module Krikri
     # looped include that read its item from a `when:` clause
     # (riemers.ansible-gitlab-runner's config-runner.yml:25:7,
     # live-verified against 2.21.6, issue #2177).
-    private def with_loop_item_fact_state(task : Task, item_fact_read : Bool, & : -> T) : T forall T
+    private def with_loop_item_fact_state(task : Task, item_tagged_paths : Array(Array(String)), & : -> T) : T forall T
       VarSubstitutor.push_loop_item_fact_state(task.loop_var || "item")
-      VarSubstitutor.loop_item_fact_pending = item_fact_read
+      VarSubstitutor.loop_item_fact_tagged_paths = item_tagged_paths
       begin
         yield
       ensure
@@ -3071,10 +3071,10 @@ module Krikri
       end
     end
 
-    private def run_include_tasks_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, defer_when_stats : Bool = false, defer_run : Bool = false, collected : Array(Array(Task))? = nil, loop_entries : Array(JSON::Any)? = nil, loop_index : Int32? = nil, deferred : Array(DeferredInclude)? = nil, item_fact_read : Bool = false) : Symbol
+    private def run_include_tasks_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, defer_when_stats : Bool = false, defer_run : Bool = false, collected : Array(Array(Task))? = nil, loop_entries : Array(JSON::Any)? = nil, loop_index : Int32? = nil, deferred : Array(DeferredInclude)? = nil, item_tagged_paths : Array(Array(String)) = [] of Array(String)) : Symbol
       if task.when_condition
         begin
-          when_result = with_loop_item_fact_state(task, item_fact_read) do
+          when_result = with_loop_item_fact_state(task, item_tagged_paths) do
             evaluate_include_when_items(task, vars_context, host)
           end
         rescue ex : WhenEvaluationError
@@ -3107,7 +3107,7 @@ module Krikri
           # (live-verified vs 2.21.6; issue #1417, dzangolab.gitlab_runner's
           # looped skipped `include_tasks:`). A RUNNING include never shows
           # it: real's "included:" path drops the result's warnings.
-          emit_loop_item_label_fact_deprecation(task) if item_fact_read
+          emit_loop_item_label_fact_deprecation(task) unless item_tagged_paths.empty?
           shown = skipped_loop_item_censored_label(task, vars_context) || item_label
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the

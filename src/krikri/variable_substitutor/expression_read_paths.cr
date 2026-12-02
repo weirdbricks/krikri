@@ -65,6 +65,37 @@ module Krikri
         scope.reached?(name, path)
       end
 
+      # Whether the expression being evaluated reads any of *tagged* - the
+      # key/index paths of a loop item's own leaves whose value IS a
+      # deprecated fact's value. Real keeps a loop item's members unrendered
+      # until an access reaches them, so only a read of such a leaf runs the
+      # fact access that trips the block (see
+      # VarSubstitutor#emit_loop_item_fact_deprecation); a read of the loop
+      # variable alone (`item.token is defined`) renders no member and prints
+      # nothing. A whole-value read of *name*, an expression this cannot
+      # parse, and an expression that never names it all reach every path.
+      def self.reads_any?(name : String, tagged : Array(Array(String))) : Bool
+        return true unless stack = @@scopes[Fiber.current]?
+        scope = nil
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          scope = candidate
+          break
+        end
+        return true unless scope
+        scope.reads_any?(name, tagged)
+      end
+
+      def reads_any?(name : String, tagged : Array(Array(String))) : Bool
+        map = paths || return true
+        return true unless map.has_key?(name)
+        accesses = map[name]
+        return true unless accesses
+        tagged.any? do |path|
+          accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+        end
+      end
+
       def mentions?(name : String) : Bool
         paths.try(&.has_key?(name)) || false
       end
@@ -195,9 +226,13 @@ module Krikri
         kwargs.map { |kwarg| kwarg[1] }
       end
 
+      # A non-chain node's children are read as whole values, but a child
+      # that IS a chain keeps its own subscript path: `pdir.usr | upper`
+      # reaches only `usr`, since an empty starting path still collects the
+      # attributes (a nil one would record the whole container instead).
       private def collect_all(nodes : Enumerable(KrikriJinja::Nodes::ExprNode),
                               paths : Hash(String, Array(Array(String))?)) : Bool
-        nodes.all? { |node| collect(node, nil, paths) }
+        nodes.all? { |node| collect(node, [] of String, paths) }
       end
 
       private def record(paths : Hash(String, Array(Array(String))?), name : String,

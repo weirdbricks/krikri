@@ -1999,7 +1999,7 @@ module Krikri
       end
 
       rendered_items = begin
-        render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, [] of Bool, emit_when_error: false)
+        render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, [] of Array(Array(String)), emit_when_error: false)
       rescue
         nil
       end
@@ -2354,12 +2354,15 @@ module Krikri
     # values are marked in UnsafeValues instead; every item this method IS
     # called on is author-template text receiving its first render, with
     # hostile content inside it held verbatim by the UnsafeValues gates.
-    private def deep_render_item(item : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32 = 0, strict : Bool = true) : JSON::Any
+    # *path* is where in the loop item this value sits, so a tagged fact
+    # value's own read can be traced back to the member holding it (see
+    # VarSubstitutor.with_fact_read_probe).
+    private def deep_render_item(item : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32 = 0, strict : Bool = true, path : Array(String) = [] of String) : JSON::Any
       return item if depth > 10
       case raw = item.raw
       when Hash
         rendered = raw.each_with_object({} of String => JSON::Any) do |(key, value), acc|
-          rendered_value = deep_render_item(value, vars_context, host_name, strict: strict)
+          rendered_value = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [key])
           # Ansible drops a loop item's key whose value is omit (issue
           # #664: xanmanning.k3s items print as {'name': ...} with no
           # `path`, so `item.path is defined` is False), rather than
@@ -2369,7 +2372,7 @@ module Krikri
         end
         JSON::Any.new(rendered)
       when Array
-        JSON::Any.new(raw.map { |value| deep_render_item(value, vars_context, host_name, strict: strict) })
+        JSON::Any.new(raw.map_with_index { |value, index| deep_render_item(value, vars_context, host_name, strict: strict, path: path + [index.to_s]) })
       when String
         return item if UnsafeValues.unsafe_text?(raw)
         # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,
@@ -2413,7 +2416,7 @@ module Krikri
           # it (render_loop_items_strict_or_raise's rescue).
           native = begin
             VarSubstitutor.enter_strict_span if strict
-            VarSubstitutor.note_bare_fact_reference(stripped[2..-3].strip, vars_context)
+            VarSubstitutor.note_bare_fact_reference(stripped[2..-3].strip, vars_context, path)
             VariableSubstitutor::VariableLookup.new(vars_context).resolve(stripped[2..-3].strip)
           ensure
             VarSubstitutor.exit_strict_span if strict
@@ -2445,12 +2448,12 @@ module Krikri
                (native_text.includes?("{{") || native_text.includes?("{%") || native_text.includes?("{#"))
               VarSubstitutor.push_preparing_var(host_name, ref, native_text, native)
               begin
-                return render_resolved_loop_item(native, vars_context, host_name, depth, strict)
+                return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
               ensure
                 VarSubstitutor.pop_preparing_var
               end
             end
-            return render_resolved_loop_item(native, vars_context, host_name, depth, strict)
+            return render_resolved_loop_item(native, vars_context, host_name, depth, strict, path)
           end
 
           # `native` is nil here for anything past a bare/dotted
@@ -2538,7 +2541,7 @@ module Krikri
 
     # Renders the value a loop item's bare `{{ name }}` reference resolved
     # to (see #deep_render_item), keeping its native type.
-    private def render_resolved_loop_item(native : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32, strict : Bool) : JSON::Any
+    private def render_resolved_loop_item(native : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, depth : Int32, strict : Bool, path : Array(String) = [] of String) : JSON::Any
       if (raw2 = native.raw).is_a?(String) && raw2.includes?("{{")
         # RECURSE (round165: buluma.confluence) rather than
         # falling through to the generic #substitute path below,
@@ -2562,7 +2565,7 @@ module Krikri
         # nested-hash dotted lookup) correctly reported
         # "undefined" against a value that was never actually a
         # Hash to begin with.
-        return deep_render_item(JSON::Any.new(raw2), vars_context, host_name, depth + 1, strict: strict)
+        return deep_render_item(JSON::Any.new(raw2), vars_context, host_name, depth + 1, strict: strict, path: path)
       end
       # A plain VARIABLE reference resolving to a container whose
       # string leaves are still unrendered templates (the real

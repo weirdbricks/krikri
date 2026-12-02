@@ -3,6 +3,12 @@ require "../filetree_lookup"
 
 module Krikri
   class TaskExecutor
+    # The empty key/index path: the loop item ITSELF is the tagged value (a
+    # scalar item rendered from a bare fact reference), so any read of the
+    # loop variable reaches it (see
+    # VarSubstitutor#emit_loop_item_fact_deprecation).
+    WHOLE_ITEM_PATH = [] of String
+
     private def task_has_loop?(task : Task) : Bool
       !task.loop_items.nil? || !task.loop_fileglob.nil? || !task.loop_first_found.nil? ||
         !task.loop_template.nil? || !task.loop_flattened.nil? || !task.loop_subelements_list.nil? ||
@@ -1943,7 +1949,7 @@ module Krikri
       loop_items : Array(JSON::Any),
       vars_context : Hash(String, JSON::Any),
       host : Host,
-      pending_fact_reads : Array(Bool),
+      tagged_item_paths : Array(Array(Array(String))),
       source_tether : Bool = false,
       emit_when_error : Bool = true,
     ) : Array(JSON::Any)?
@@ -1956,9 +1962,9 @@ module Krikri
         # loop_items_derive_from_unsafe_data?). Author-template items always
         # get their first render.
         #
-        # Each item's render is probed for whether its value ENDED UP being
-        # a deprecated fact's own value, since ansible tags the value and
-        # every later read of such an item warns again (see
+        # Each item's render is probed for where a deprecated fact's own
+        # value ended up, since ansible tags the value and a later read
+        # that reaches it warns again (see
         # VarSubstitutor#emit_loop_item_fact_deprecation). Its own first
         # render is the block at the item's declaration.
         # with_nested:/with_together: carry their bare `{{ var }}` sources
@@ -1988,13 +1994,13 @@ module Krikri
           VarSubstitutor.with_preparing_loop_source_containers(nested_containers, vars_context, host_name) do
             VarSubstitutor.with_preparing_loop_source_container(task.loop_template, vars_context, host_name) do
               if unsafe_items
-                loop_items.each { pending_fact_reads << source_tether }
+                loop_items.each { tagged_item_paths << (source_tether ? [WHOLE_ITEM_PATH] : [] of Array(String)) }
                 loop_items
               else
                 loop_items.map_with_index do |item, index|
                   failing_item_index = index
-                  rendered, read_fact = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
-                  pending_fact_reads << (read_fact || source_tether)
+                  rendered, tagged_paths = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
+                  tagged_item_paths << (source_tether ? tagged_paths + [WHOLE_ITEM_PATH] : tagged_paths)
                   rendered
                 end
               end
@@ -2146,10 +2152,10 @@ module Krikri
       # render sees the alias-free snapshot (Ansible's own scoping,
       # see #synthesize_legacy_ssh_aliases), while the per-iteration
       # task-arg context below keeps the full one.
-      pending_fact_reads = [] of Bool
+      tagged_item_paths = [] of Array(Array(String))
       source_tether = VarSubstitutor.take_loop_source_fact_tether
       rendered_items = with_loop_source_site(task) do
-        render_loop_items_strict_or_raise(task, loop_items, loop_source_vars_context(task, host, base_vars_context), host, pending_fact_reads, source_tether)
+        render_loop_items_strict_or_raise(task, loop_items, loop_source_vars_context(task, host, base_vars_context), host, tagged_item_paths, source_tether)
       end
       if rendered_items.nil?
         # Strict item templating failed but the task's own when: evaluates
@@ -2163,17 +2169,17 @@ module Krikri
         return
       end
       if task.loop_items_needs_flatten?
-        aligned = [] of Bool
+        aligned = [] of Array(Array(String))
         rendered_items.each_with_index do |item, idx|
-          flag = pending_fact_reads[idx]? || false
+          tagged_paths = tagged_item_paths[idx]? || [] of Array(String)
           if inner = item.as_a?
-            inner.size.times { aligned << flag }
+            inner.size.times { aligned << tagged_paths }
           else
-            aligned << flag
+            aligned << tagged_paths
           end
         end
         rendered_items = flatten_with_items_one_level(rendered_items)
-        pending_fact_reads = aligned
+        tagged_item_paths = aligned
       end
 
       # Per-item fact target, for delegate_to:/delegate_facts: - only ever
@@ -2235,7 +2241,7 @@ module Krikri
       ResultDisplay.begin_task_deprecation_capture
       item_results = begin
         if loop_batch_eligible?(task, host, exec_host, base_vars_context)
-          execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, pending_fact_reads, item_deprecation_ranges)
+          execute_looped_task_batched(task, host, base_vars_context, rendered_items, skipped_items, tagged_item_paths, item_deprecation_ranges)
         else
           # A running (not re-dup'd-from-base) vars_context
           # carries each iteration's ansible_facts forward
@@ -2262,7 +2268,7 @@ module Krikri
           rendered_items.map_with_index do |item, idx|
             item_deprecation_start = ResultDisplay.task_deprecation_capture_size
             vars_context = running_vars_context.dup
-            VarSubstitutor.loop_item_fact_pending = (pending_fact_reads[idx]? || false)
+            VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
             VarSubstitutor.loop_item_fact_index = idx
             # loop_control.loop_var REPLACES "item" -
             # ansible-core binds the item ONLY under the custom
@@ -2473,7 +2479,7 @@ module Krikri
       end
 
       attach_looped_item_result_deprecations(item_results, item_deprecation_ranges, item_deprecations)
-      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, pending_fact_reads, item_deprecations)
+      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations)
     end
 
     # Files each iteration's own controller-side deprecation entries on that
@@ -2573,7 +2579,7 @@ module Krikri
       base_vars_context : Hash(String, JSON::Any),
       loop_items : Array(JSON::Any),
       skipped_items : Hash(Int32, SkippedLoopItem),
-      pending_fact_reads : Array(Bool),
+      tagged_item_paths : Array(Array(Array(String))),
       item_deprecation_ranges : Array(Tuple(Int32, Int32)?),
     ) : Array(JSON::Any?)
       item_results = Array(JSON::Any?).new(loop_items.size, nil)
@@ -2586,7 +2592,7 @@ module Krikri
       loop_items.each_with_index do |item, idx|
         item_deprecation_start = ResultDisplay.task_deprecation_capture_size
         vars_context = base_vars_context.dup
-        VarSubstitutor.loop_item_fact_pending = (pending_fact_reads[idx]? || false)
+        VarSubstitutor.loop_item_fact_tagged_paths = (tagged_item_paths[idx]? || [] of Array(String))
         VarSubstitutor.loop_item_fact_index = idx
         # Same loop_var-replaces-item rule as the one-at-a-time path above.
         vars_context["item"] = item unless loop_var
@@ -2906,7 +2912,7 @@ module Krikri
     # both the batched and one-at-a-time paths) so register:/notify:/
     # stats/halt bookkeeping stays byte-identical regardless of which
     # transport produced the results.
-    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, pending_fact_reads : Array(Bool)? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation) : Nil
+    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation) : Nil
       results = [] of JSON::Any
       any_changed = false
       any_failed = false
@@ -2973,7 +2979,7 @@ module Krikri
         # reading an item that IS a deprecated fact's own value trips the
         # deprecation there, so this block lands after the item's when:/args
         # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
-        emit_loop_item_label_fact_deprecation(task) if pending_fact_reads.try(&.[idx]?)
+        emit_loop_item_label_fact_deprecation(task) if tagged_item_paths.try(&.[idx]?).try(&.present?)
         # A per-item `when:`-false iteration (batched path only - the
         # one-at-a-time path prints its own skips inline in execute_task_
         # once): print it here, in iteration order, so the "skipping:" line

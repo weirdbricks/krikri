@@ -122,7 +122,14 @@ module Krikri
       def resolve(expr : String) : JSON::Any?
         saved = @origin
         @origin = nil
-        resolve_scoped(expr)
+        # The expression's own read paths, so a name reached through a
+        # dotted access narrows to the members it reads. The definedness
+        # probes outside JinjaRenderer's own scopes resolve a dotted loop
+        # item path here too, and an untagged sibling must not warn
+        # (issue #2183).
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expr, @vars) do
+          resolve_scoped(expr)
+        end
       ensure
         @origin = saved
       end
