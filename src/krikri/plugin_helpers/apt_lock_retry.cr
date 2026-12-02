@@ -421,6 +421,32 @@ module Krikri
       result[:stdout].strip.to_i
     end
 
+    # respawn.probe_interpreters_for_module's system candidates, in the
+    # order apt.py passes them. The module's OWN interpreter is not one of
+    # them: real's module-level `import apt` is a separate, silent
+    # try/except and only its failure enters this ladder.
+    APT_RESPAWN_PROBE_INTERPRETERS = ["/usr/bin/python3", "/usr/bin/python"]
+
+    # The ladder's argv for a target that cannot see the bindings, run
+    # verbatim because the probe's own stderr is the observable part:
+    # probe_interpreters_for_module does not capture its subprocess's
+    # stderr, so every failing candidate's traceback lands on the module's
+    # stderr, and a `-c` traceback renders the offending source line from
+    # python 3.13 on - real's text carries these exact words.
+    # `ansible.module_utils.basic` is real's own compatibility import (its
+    # probe makes the ansiballz payload importable through PYTHONPATH);
+    # krikri has no payload, so a failure naming ansible - never apt - still
+    # means that interpreter can see the bindings.
+    APT_RESPAWN_PROBE_SCRIPT = "import apt, ansible.module_utils.basic"
+
+    # Whether this instance already printed the ladder's tracebacks: real
+    # runs that ladder ONCE per module invocation, and a krikri plugin asks
+    # its probe more than once per task (apt.cr's module-start read and its
+    # cache-present? re-read; package.cr's check-mode refusal and its
+    # auto-install), each of which would otherwise reprint them into the
+    # async job file.
+    @apt_respawn_probe_reported : Bool = false
+
     # Can the target's Python see the python3-apt bindings? The
     # interpreter the MODULE would run under is consulted first: real
     # apt.py's module-level `import apt` runs under exactly that
@@ -459,20 +485,72 @@ module Krikri
     # 99ansible part), where an ImportError takes the auto-install-and-
     # respawn path instead. `crash` carries that text; `present` stays what
     # the auto-install ladder needs.
+    #
+    # `stderr` is where the missing-bindings ladder's tracebacks go - the
+    # module's own stream, which async_wrapper folds into the job file
+    # (`if stderr: result['stderr'] = stderr`) while a sync run drops it,
+    # exactly as real does (issue #2200, pacifica.ansible_pacifica: the
+    # module ran under a python apt.py could not import the bindings from,
+    # so the ladder printed a traceback that real's async result carried and
+    # krikri's did not).
     def apt_python_apt_import(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
-                              vars : Hash(String, JSON::Any)? = nil) : NamedTuple(present: Bool, crash: String?)
-      interpreters = [] of String
+                              vars : Hash(String, JSON::Any)? = nil,
+                              *, stderr : IO = STDERR) : NamedTuple(present: Bool, crash: String?)
       if python = Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
-        interpreters << python
+        # stderr rides along with stdout here (rather than /dev/null)
+        # because the traceback's last line IS the exception whose text real
+        # reports.
+        result = exec_remote.call("#{Shell.quote_arg(python)} -c 'import apt' 2>&1")
+        return {present: true, crash: nil} if result[:exit_code] == 0
+        if crash = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+          return {present: false, crash: crash}
+        end
       end
-      interpreters << "/usr/bin/python3"
-      interpreters << "/usr/bin/python"
-      # stderr rides along with stdout here (rather than /dev/null) because
-      # the traceback's last line IS the exception whose text real reports.
-      probes = interpreters.uniq.map { |interpreter| "#{Shell.quote_arg(interpreter)} -c 'import apt' 2>&1" }
-      result = exec_remote.call(probes.join(" || "))
-      return {present: true, crash: nil} if result[:exit_code] == 0
-      {present: false, crash: apt_python_apt_import_crash(result[:stdout] + result[:stderr])}
+      probe = apt_respawn_probe(exec_remote, APT_RESPAWN_PROBE_INTERPRETERS)
+      unless @apt_respawn_probe_reported
+        @apt_respawn_probe_reported = true
+        stderr.print(probe[:stderr])
+      end
+      {present: probe[:present], crash: nil}
+    end
+
+    # real's ladder over *interpreters*, run for both of its outcomes: the
+    # verdict (what decides whether apt.py auto-installs python3-apt and
+    # respawns, which the caller mirrors) and the tracebacks every failing
+    # candidate leaves on the module's stderr. A path that does not exist is
+    # skipped without output (`test -x` is real's os.path.exists; an
+    # interpreter that is there but cannot be executed prints nothing for
+    # real's probe either), and the ladder stops at the first candidate that
+    # can import the bindings - python's own subprocess output is the text,
+    # so no formatting is guessed at here.
+    private def apt_respawn_probe(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                                  interpreters : Array(String)) : NamedTuple(present: Bool, stderr: String)
+      captured = IO::Memory.new
+      interpreters.each do |interpreter|
+        result = exec_remote.call(
+          "test -x #{Shell.quote_arg(interpreter)} && " \
+          "#{Shell.quote_arg(interpreter)} -c #{Shell.quote_arg(APT_RESPAWN_PROBE_SCRIPT)}"
+        )
+        if result[:exit_code] == 0 || apt_respawn_probe_only_missed_payload?(result[:stderr])
+          return {present: true, stderr: captured.to_s}
+        end
+        captured.print(result[:stderr])
+      end
+      {present: false, stderr: captured.to_s}
+    end
+
+    # Did this failed probe name only the payload module real's own probe
+    # provides (ansible.module_utils.basic), never the bindings? Then the
+    # interpreter CAN import apt, real's probe found it and respawned
+    # silently - see APT_RESPAWN_PROBE_SCRIPT.
+    private def apt_respawn_probe_only_missed_payload?(output : String) : Bool
+      output.lines.reverse_each do |line|
+        match = line.strip.match(/\AModuleNotFoundError: No module named '(?<name>[^']+)'\z/)
+        next unless match
+        name = match["name"]
+        return name == "ansible" || name.starts_with?("ansible.")
+      end
+      false
     end
 
     # The text a failed `import apt` would report as real's task msg, when
@@ -480,12 +558,11 @@ module Krikri
     # line is `<exception class>: <str(exception)>`, and that str() is
     # exactly what apt.py's get_cache fail_json hands the task
     # (`E:Syntax error <file>:<line>: Extra junk after value`, keeping apt's
-    # own `E:` spelling). Every line is scanned, not just the last one: the
-    # probe tries several interpreters, so an interpreter that is not even
-    # installed ("open /usr/bin/python: no such file or directory") or a
-    # plain "No module named 'apt'" can follow the real failure - neither
-    # names an exception class the module import raises, and both stay a
-    # plain "absent".
+    # own `E:` spelling). Every line is scanned, not just the last one: an
+    # interpreter that is not installed ("open ...: No such file or
+    # directory") or a plain "No module named 'apt'" can follow the real
+    # failure in the same stream, and neither names an exception class the
+    # module import raises, so both stay a plain "absent".
     private def apt_python_apt_import_crash(output : String) : String?
       output.lines.reverse_each do |candidate|
         match = candidate.strip.match(/\A(?<klass>[A-Za-z_][\w.]*(?:Error|Exception)): (?<detail>.+)\z/)
