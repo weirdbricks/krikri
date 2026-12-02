@@ -118,8 +118,14 @@ module Krikri
       image_id_before = image_id(executable, reference)
       creds = build_creds
       pull = podman(executable, "pull#{creds} #{Shell.quote_arg(reference)}#{extra_args}")
+      # The pinned 1.17.0 release fails the pull with `fail_json(msg="Failed
+      # to pull image {image_name}")` and NOTHING else - no stderr/stdout
+      # keys, no podman output glued onto the message (live-verified vs
+      # 2.21.6 + containers.podman 1.17.0; issue #2197's round transcript
+      # shows the same `{"changed": false, "msg": "Failed to pull image
+      # docker.io/minio/minio:latest"}`).
       return censor(PluginResult.new(changed: false, failed: true,
-        msg: "Failed to pull image #{reference}: #{pull[:stderr].presence || pull[:stdout]}")) if pull[:exit_code] != 0
+        msg: "Failed to pull image #{reference}")) if pull[:exit_code] != 0
 
       image_id_after = image_id(executable, reference)
       changed = !image_exists || image_id_before != image_id_after
