@@ -13,6 +13,12 @@ Runs both tools with parseable output over the same targets, extracts
 Targets are linted under the nearest .ansible-lint above each one (passed
 as -c), so a case dir can carry its own config - a `kinds:` entry, say.
 
+ansible-lint runs with its collection search path starting at the trees
+krikri's baked argument-spec table was captured from (see
+capture_collection_roots), so a controller that also has a newer copy of a
+collection installed under ansible-core's own site-packages cannot make the
+two linters judge a task against different releases.
+
 It also diffs the two rule catalogues (`ansible-lint -L` against
 `krikri-lint --list-rules` families), because a rule id krikri does not
 implement is otherwise invisible until some corpus file happens to trip it -
@@ -61,6 +67,43 @@ OPT_IN_RULES = (
     "only-builtins",
 )
 ENABLE_OPT_IN = [arg for rule in OPT_IN_RULES for arg in ("--enable-list", rule)]
+
+# The collection trees krikri's baked argument-spec table (data/argspecs.json)
+# was captured from - scripts/gen_argspecs.py's DIST and COLL_ROOTS, whose
+# order is ansible's own resolution order. ansible-lint judges a task against
+# whatever release of the module's collection it resolves here, so comparing it
+# with krikri needs the same trees first on its search path: a pip-installed
+# ansible-core adds its own site-packages/ansible_collections directory to the
+# path, and a second, newer copy of a collection there wins over the captured
+# one, which makes every version-sensitive args[module] verdict diverge for a
+# reason no baked table can follow (issue #2188: containers.podman 1.21.2 in
+# the pip tree shadowed the captured 1.17.0, so ansible-lint accepted a
+# `platform` option krikri-lint reports as unsupported). Points at the capture
+# tree with KRIKRI_CAPTURE_COLLECTION_ROOTS (os.pathsep-separated) when it
+# lives elsewhere.
+def capture_collection_roots():
+    override = os.environ.get("KRIKRI_CAPTURE_COLLECTION_ROOTS")
+    if override:
+        return [root for root in override.split(os.pathsep) if root]
+    return [
+        os.path.expanduser("~/.ansible/collections/ansible_collections"),
+        "/usr/lib/python3/dist-packages/ansible_collections",
+    ]
+
+
+def ansible_lint_env():
+    """The environment ansible-lint runs in: its collection search path starts
+    at the captured trees, with any path the caller set kept behind them."""
+    roots = [root for root in capture_collection_roots() if os.path.isdir(root)]
+    env = dict(os.environ)
+    if not roots:
+        return env
+    existing = env.get("ANSIBLE_COLLECTIONS_PATH")
+    if existing:
+        roots.append(existing)
+    env["ANSIBLE_COLLECTIONS_PATH"] = os.pathsep.join(roots)
+    return env
+
 
 # Upstream ids that can never appear as a krikri triple, so the catalogue check
 # must not report them as gaps. Everything else that is missing is a real gap:
@@ -114,8 +157,8 @@ def parse_krikri(text: str):
     return parse_ansible(text)
 
 
-def run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+def run(cmd, env=None):
+    proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
     if proc.returncode not in (0, 2):
         print(f"harness: {cmd[0]} exited {proc.returncode}", file=sys.stderr)
         print(proc.stderr[-2000:], file=sys.stderr)
@@ -198,12 +241,14 @@ def main():
     targets = [str(Path(t).resolve()) for t in args.targets]
     ours: set = set()
     theirs: set = set()
+    lint_env = ansible_lint_env()
     for config, group in config_groups(targets).items():
         flags = ["-c", str(config)] if config else []
         ours |= set(parse_krikri(
             run([args.krikri, "-p", "--nocolor", *ENABLE_OPT_IN, *flags, *group])))
         theirs |= set(parse_ansible(
-            run([args.ansible_lint, "--nocolor", "-p", *ENABLE_OPT_IN, *flags, *group])))
+            run([args.ansible_lint, "--nocolor", "-p", *ENABLE_OPT_IN, *flags, *group],
+                env=lint_env)))
     known = implemented_rules(args.krikri)
 
     # normalize to repo-relative paths
