@@ -68,25 +68,25 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | dubzland.networking | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933582, 0.9.3271 debug, ansible-core 2.21.6). |
 | evrardjp.keepalived | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933484, 0.9.3271 debug, ansible-core 2.21.6). |
 | gantsign.golang | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933552, 0.9.3271 debug, ansible-core 2.21.6). |
-| geerlingguy.apache | ✅ Clean (rocky, round29937058, 0.9.3387 debug, ansible-core 2.21.6). |
+| geerlingguy.apache | ✅ Clean (rocky, round29937213, 0.9.3391 debug, ansible-core 2.21.6). |
 | geerlingguy.apache-php-fpm | ✅ Clean (rocky, round29933525, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.certbot | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933478, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.clamav | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933521, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.daemonize | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933571, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.elasticsearch | ✅ Clean (ubuntu, round29933492, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.firewall | ✅ Clean (ubuntu, round29933488, 0.9.3271 debug, ansible-core 2.21.6). |
-| geerlingguy.git | ✅ Clean (ubuntu, round29937059, 0.9.3387 debug, ansible-core 2.21.6). |
+| geerlingguy.git | ✅ Clean (ubuntu, round29937214, 0.9.3391 debug, ansible-core 2.21.6). |
 | geerlingguy.gitlab | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933533, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.glusterfs | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933486, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.helm | ✅ Clean (ubuntu, round29933530, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.htpasswd | ✅ Clean (ubuntu, round29933568, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.kibana | ✅ Clean (rocky, round29933493, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.mailhog | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933526, 0.9.3271 debug, ansible-core 2.21.6). |
-| geerlingguy.nginx | ✅ Clean (ubuntu, round29937057, 0.9.3387 debug, ansible-core 2.21.6). |
+| geerlingguy.nginx | ✅ Clean (ubuntu, round29937212, 0.9.3391 debug, ansible-core 2.21.6). |
 | geerlingguy.node_exporter | ✅ Clean (rocky, round29934574, 0.9.3303 debug, ansible-core 2.21.6). |
-| geerlingguy.redis | ✅ Clean (ubuntu, round29937061, 0.9.3387 debug, ansible-core 2.21.6). |
+| geerlingguy.redis | ✅ Clean (ubuntu, round29937216, 0.9.3391 debug, ansible-core 2.21.6). |
 | geerlingguy.ruby | ✅ Clean (rocky, round29933519, 0.9.3271 debug, ansible-core 2.21.6). |
-| geerlingguy.security | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937060, 0.9.3387 debug, ansible-core 2.21.6). |
+| geerlingguy.security | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937215, 0.9.3391 debug, ansible-core 2.21.6). |
 | geerlingguy.supervisor | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29933524, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.swap | ✅ Clean (rocky, round29933487, 0.9.3271 debug, ansible-core 2.21.6). |
 | geerlingguy.varnish | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933535, 0.9.3271 debug, ansible-core 2.21.6). |
@@ -231,7 +231,7 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | stackhpc.timezone | ✅ Clean (rocky, round29933800, 0.9.3281 debug, ansible-core 2.21.6). |
 | staticdev.pyenv | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933826, 0.9.3281 debug, ansible-core 2.21.6). |
 | stefangweichinger.ansible_rclone | ✅ Clean (rocky, round29933774, 0.9.3281 debug, ansible-core 2.21.6). |
-| stuvusIT.reverse_proxy | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29936665, 0.9.3370 debug, ansible-core 2.21.6). |
+| stuvusIT.reverse_proxy | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937219, 0.9.3391 debug, ansible-core 2.21.6). |
 | timorunge.sssd | ✅ Clean (ubuntu, round29933783, 0.9.3281 debug, ansible-core 2.21.6). |
 | weareinteractive.environment | ✅ Clean (ubuntu, round29933791, 0.9.3281 debug, ansible-core 2.21.6). |
 | weareinteractive.openssl | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29933858, 0.9.3281 debug, ansible-core 2.21.6). |
@@ -1181,7 +1181,7 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | juju4_falco | ❌ TF_APPLY_FAILED (ubuntu, round29936730, 0.9.3377 debug, ansible-core 2.21.6). |
 | kevincoakley.facter | ✅ Clean (ubuntu, round29936738, 0.9.3377 debug, ansible-core 2.21.6). |
 | lean_delivery.jenkins_slave | ❌ Divergent - issue #2217 (rocky, round29936763, 0.9.3377 debug, ansible-core 2.21.6). |
-| levonet.ci_github_rm_branch | ❌ Divergent - issue #2227 (rocky, round29936968, 0.9.3387 debug, ansible-core 2.21.6). |
+| levonet.ci_github_rm_branch | ✅ Clean (rocky, round29937113, 0.9.3391 debug, ansible-core 2.21.6). |
 | marcelnijenhof.firewalld | ✅ Clean (rocky, round29936739, 0.9.3377 debug, ansible-core 2.21.6). |
 | markosamuli.linuxbrew | ❌ Divergent - issue #2216 (rocky, round29936805, 0.9.3377 debug, ansible-core 2.21.6). |
 | markosamuli.pyenv | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29936789, 0.9.3377 debug, ansible-core 2.21.6). |
@@ -1269,7 +1269,7 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | gantsign.zswap | ✅ Clean (ubuntu, round29936983, 0.9.3387 debug, ansible-core 2.21.6). |
 | geerlingguy.solr | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29936957, 0.9.3387 debug, ansible-core 2.21.6). |
 | gkarthiks.ansible_drill | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937065, 0.9.3387 debug, ansible-core 2.21.6). |
-| grycap.kubernetes | ❌ Divergent - issue #2227 (ubuntu, round29937033, 0.9.3387 debug, ansible-core 2.21.6). |
+| grycap.kubernetes | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937114, 0.9.3391 debug, ansible-core 2.21.6). |
 | grycap.nfs | ✅ Clean (ubuntu, round29936993, 0.9.3387 debug, ansible-core 2.21.6). |
 | gzevd.docuum | ✅ Clean (rocky, round29937000, 0.9.3387 debug, ansible-core 2.21.6). |
 | hifis.redis | ✅ Clean (ubuntu, round29937029, 0.9.3387 debug, ansible-core 2.21.6). |
@@ -1309,3 +1309,105 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | wcm_io_devops.jenkins_service | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937053, 0.9.3387 debug, ansible-core 2.21.6). |
 | weareinteractive.docker_compose | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937019, 0.9.3387 debug, ansible-core 2.21.6). |
 | weareinteractive.nodejs | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937051, 0.9.3387 debug, ansible-core 2.21.6). |
+| Comcast.pypi | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937169, 0.9.3391 debug, ansible-core 2.21.6). |
+| Oefenweb.rstudio_server | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937121, 0.9.3391 debug, ansible-core 2.21.6). |
+| Rheinwerk.update_logrotate_config | ✅ Clean (ubuntu, round29937190, 0.9.3391 debug, ansible-core 2.21.6). |
+| Tripwire.te_agent | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937159, 0.9.3391 debug, ansible-core 2.21.6). |
+| ableton.rustup_init | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937141, 0.9.3391 debug, ansible-core 2.21.6). |
+| agmalpartida.sshkeys | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937220, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.anaconda | ❌ Divergent - issue #2231 (ubuntu, round29937172, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.couchdb-cluster | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937136, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.curl | ✅ Clean (rocky, round29937125, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.docker-cleanup | ❌ Divergent - issue #2232 (ubuntu, round29937204, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.jaeger | ✅ Clean (ubuntu, round29937180, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.juicefs | ✅ Clean (ubuntu, round29937118, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.kafka | ✅ Clean (rocky, round29937195, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.kpack | ✅ Clean (ubuntu, round29937160, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.powershell | ✅ Clean (rocky, round29937185, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.r | ✅ Clean (rocky, round29937135, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.tea | ✅ Clean (ubuntu, round29937188, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.tigerbeetle | ✅ Clean (ubuntu, round29937146, 0.9.3391 debug, ansible-core 2.21.6). |
+| andrewrothstein.tkn | ✅ Clean (rocky, round29937187, 0.9.3391 debug, ansible-core 2.21.6). |
+| ansible-network.cloud_vpn | ❌ Divergent - issue #2233 (rocky, round29937189, 0.9.3391 debug, ansible-core 2.21.6). |
+| appsilon.rstudio_connect | ❌ Divergent (ubuntu, round29937120, 0.9.3391 debug, ansible-core 2.21.6). |
+| arillso.docker | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937179, 0.9.3391 debug, ansible-core 2.21.6). |
+| aruhier.systemd_networkd | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937175, 0.9.3391 debug, ansible-core 2.21.6). |
+| asg1612.docker | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937116, 0.9.3391 debug, ansible-core 2.21.6). |
+| ayltai.macos_setup | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937221, 0.9.3391 debug, ansible-core 2.21.6). |
+| bertvv.pxeserver | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937170, 0.9.3391 debug, ansible-core 2.21.6). |
+| btravouillon.clustershell | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937202, 0.9.3391 debug, ansible-core 2.21.6). |
+| buluma.go | ✅ Clean (rocky, round29937131, 0.9.3391 debug, ansible-core 2.21.6). |
+| buluma.haproxy | ✅ Clean (ubuntu, round29937168, 0.9.3391 debug, ansible-core 2.21.6). |
+| ccdc.cpp_gui_dev_tools | ❌ Divergent - issue #2231 (ubuntu, round29937206, 0.9.3391 debug, ansible-core 2.21.6). |
+| consensys.hyperledger_besu | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937139, 0.9.3391 debug, ansible-core 2.21.6). |
+| crazikpl.bind_exporter | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937142, 0.9.3391 debug, ansible-core 2.21.6). |
+| crazikpl.node_exporter | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937144, 0.9.3391 debug, ansible-core 2.21.6). |
+| crazikpl.pdns_exporter | ❌ Divergent (rocky, round29937147, 0.9.3391 debug, ansible-core 2.21.6). |
+| darkwizard242.goofys | ✅ Clean (rocky, round29937173, 0.9.3391 debug, ansible-core 2.21.6). |
+| darkwizard242.lazydocker | ✅ Clean (ubuntu, round29937158, 0.9.3391 debug, ansible-core 2.21.6). |
+| dborisov.java | ✅ Clean (rocky, round29937167, 0.9.3391 debug, ansible-core 2.21.6). |
+| dev-sec.mysql-hardening | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937164, 0.9.3391 debug, ansible-core 2.21.6). |
+| diodonfrost.java | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937186, 0.9.3391 debug, ansible-core 2.21.6). |
+| diodonfrost.packer | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937127, 0.9.3391 debug, ansible-core 2.21.6). |
+| drwahl.roundcube | ❌ Divergent - issue #2234 (ubuntu, round29937152, 0.9.3391 debug, ansible-core 2.21.6). |
+| ecgalaxy.task | ✅ Clean (ubuntu, round29937140, 0.9.3391 debug, ansible-core 2.21.6). |
+| enix.postgresql_replication | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937148, 0.9.3391 debug, ansible-core 2.21.6). |
+| entercloudsuite.filesystem | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937163, 0.9.3391 debug, ansible-core 2.21.6). |
+| f500.ufw | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937133, 0.9.3391 debug, ansible-core 2.21.6). |
+| futurice.pip | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937161, 0.9.3391 debug, ansible-core 2.21.6). |
+| galaxyproject.gxadmin | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937192, 0.9.3391 debug, ansible-core 2.21.6). |
+| geerlingguy.bad_judgement | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937130, 0.9.3391 debug, ansible-core 2.21.6). |
+| giner.barman | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937191, 0.9.3391 debug, ansible-core 2.21.6). |
+| giner.tfenv | ✅ Clean (ubuntu, round29937174, 0.9.3391 debug, ansible-core 2.21.6). |
+| gsoft.azure_devops_agent | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937184, 0.9.3391 debug, ansible-core 2.21.6). |
+| hashbangcode.imagemagick | ✅ Clean (ubuntu, round29937128, 0.9.3391 debug, ansible-core 2.21.6). |
+| idealista.mysql_role | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937134, 0.9.3391 debug, ansible-core 2.21.6). |
+| idealista.prometheus_apache_exporter-role | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937138, 0.9.3391 debug, ansible-core 2.21.6). |
+| jedimt.nvidia_container_toolkit | ✅ Clean (rocky, round29937183, 0.9.3391 debug, ansible-core 2.21.6). |
+| jradtilbrook.pgbouncer | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937157, 0.9.3391 debug, ansible-core 2.21.6). |
+| jtyr.sudo | ✅ Clean (rocky, round29937181, 0.9.3391 debug, ansible-core 2.21.6). |
+| konstruktoid.docker_rootless | ✅ Clean (ubuntu, round29937166, 0.9.3391 debug, ansible-core 2.21.6). |
+| lifeofguenter.nullmailer | ❌ Divergent - issue #2235 (ubuntu, round29937150, 0.9.3391 debug, ansible-core 2.21.6). |
+| lkiesow.dnf_autoupdate | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937178, 0.9.3391 debug, ansible-core 2.21.6). |
+| maxim-nazarenko.zabbix-common | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937149, 0.9.3391 debug, ansible-core 2.21.6). |
+| mediapop.unarchive | ✅ Clean (ubuntu, round29937162, 0.9.3391 debug, ansible-core 2.21.6). |
+| nephelaiio.centos_installer | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937196, 0.9.3391 debug, ansible-core 2.21.6). |
+| newrelic.newrelic_java_agent | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937132, 0.9.3391 debug, ansible-core 2.21.6). |
+| oasis_roles.molecule_docker_ci | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937129, 0.9.3391 debug, ansible-core 2.21.6). |
+| oatakan.rhn | ❌ Divergent - issue #2236 (ubuntu, round29937208, 0.9.3391 debug, ansible-core 2.21.6). |
+| ome.prometheus | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937112, 0.9.3391 debug, ansible-core 2.21.6). |
+| openmicroscopy.ice | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937211, 0.9.3391 debug, ansible-core 2.21.6). |
+| openmicroscopy.postgresql | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937143, 0.9.3391 debug, ansible-core 2.21.6). |
+| ovirt.disaster-recovery | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937205, 0.9.3391 debug, ansible-core 2.21.6). |
+| pluggero.nerdfonts | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937207, 0.9.3391 debug, ansible-core 2.21.6). |
+| pluggero.rustup | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937123, 0.9.3391 debug, ansible-core 2.21.6). |
+| ricsanfre.backup | ✅ Clean (rocky, round29937165, 0.9.3391 debug, ansible-core 2.21.6). |
+| ricsanfre.fluentbit | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937197, 0.9.3391 debug, ansible-core 2.21.6). |
+| ricsanfre.iscsi_target | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937155, 0.9.3391 debug, ansible-core 2.21.6). |
+| robertdebock.spamassassin | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937198, 0.9.3391 debug, ansible-core 2.21.6). |
+| robertdebock.zabbix_server | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937176, 0.9.3391 debug, ansible-core 2.21.6). |
+| roots.msmtp | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937182, 0.9.3391 debug, ansible-core 2.21.6). |
+| sansible.kibana | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937194, 0.9.3391 debug, ansible-core 2.21.6). |
+| scicore.biomedit_transfers_tool | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937199, 0.9.3391 debug, ansible-core 2.21.6). |
+| sebamontini.memcached | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937203, 0.9.3391 debug, ansible-core 2.21.6). |
+| sebamontini.openresty | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937193, 0.9.3391 debug, ansible-core 2.21.6). |
+| sebdanielsson.cloudflared | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937154, 0.9.3391 debug, ansible-core 2.21.6). |
+| siamaksade.openshift_gogs | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937119, 0.9.3391 debug, ansible-core 2.21.6). |
+| siamaksade.openshift_sonatype_nexus | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937200, 0.9.3391 debug, ansible-core 2.21.6). |
+| siamaksade.openshift_workshopper | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937209, 0.9.3391 debug, ansible-core 2.21.6). |
+| sleighzy.kafka | ❌ Divergent - issue #2231 (ubuntu, round29937156, 0.9.3391 debug, ansible-core 2.21.6). |
+| stackhpc.stackhpc_prometheus_slurm_exporter | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937217, 0.9.3391 debug, ansible-core 2.21.6). |
+| staticdev.python_developer | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937177, 0.9.3391 debug, ansible-core 2.21.6). |
+| stuvusIT.smartd | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937210, 0.9.3391 debug, ansible-core 2.21.6). |
+| stuvusIT.zfs-storage | ✅ Clean (ubuntu, round29937218, 0.9.3391 debug, ansible-core 2.21.6). |
+| tbaczynski.blackbox_exporter | ✅ Clean (rocky, round29937145, 0.9.3391 debug, ansible-core 2.21.6). |
+| thomaslorentsen.ansible-git-client | ✅ Clean (rocky, round29937115, 0.9.3391 debug, ansible-core 2.21.6). |
+| thomaslorentsen.golang | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937126, 0.9.3391 debug, ansible-core 2.21.6). |
+| thomaslorentsen.ssh-client | ❌ Divergent - issue #2237 (ubuntu, round29937124, 0.9.3391 debug, ansible-core 2.21.6). |
+| thomaslorentsen.ssh-server | ✅ Clean (ubuntu, round29937122, 0.9.3391 debug, ansible-core 2.21.6). |
+| thomaslorentsen.sudo | ✅ Clean (rocky, round29937117, 0.9.3391 debug, ansible-core 2.21.6). |
+| torian.docker | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937137, 0.9.3391 debug, ansible-core 2.21.6). |
+| torian.elasticsearch | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937201, 0.9.3391 debug, ansible-core 2.21.6). |
+| torian.strongswan | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937171, 0.9.3391 debug, ansible-core 2.21.6). |
+| usegalaxy_eu.apptainer | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937153, 0.9.3391 debug, ansible-core 2.21.6). |
+| weareinteractive.apache2 | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29937151, 0.9.3391 debug, ansible-core 2.21.6). |
