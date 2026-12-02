@@ -1262,12 +1262,47 @@ module Krikri
         when String
           rerender_string_value(raw, value, substitutor, defer_unresolved, deferred_leaves)
         when Array
-          JSON::Any.new(raw.map { |item| rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves) })
+          rerender_array_items(raw, substitutor, defer_unresolved, deferred_leaves)
         when Hash
           JSON::Any.new(raw.transform_values { |item| rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves) })
         else
           value
         end
+      end
+
+      # #rerender_nested_templates' list arm, which announces the reads real
+      # ansible never makes rather than truncating the list.
+      #
+      # Real templates a container's items lazily and IN ORDER, and an item
+      # that bottoms out at a name set nowhere ends that render: every item
+      # after it stays unrendered, so the reads it would have made never
+      # happen. One item's text can still be needed (a filter chain that only
+      # counts, sorts or indexes the list must see them all, and #422 keeps a
+      # deferred ITEM itself raw for exactly that reason), so the walk keeps
+      # rendering them and silences the fact reads instead. timorunge
+      # .freeipa_client's install options put an undefined `--domain=` item
+      # before a `default(ansible_fqdn)` one, `| join` raises on the first,
+      # and real printed no INJECT_FACTS_AS_VARS block at all where rendering
+      # the last item printed one (issue #2252).
+      private def self.rerender_array_items(raw : Array(JSON::Any), substitutor : VarSubstitutor, defer_unresolved : Bool, deferred_leaves : Hash(String, String)?) : JSON::Any
+        past_unresolvable = false
+        rendered = raw.map do |item|
+          if past_unresolvable
+            VarSubstitutor.suppress_eager_scope_deprecations do
+              rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves)
+            end
+          else
+            deferrals_before = VarSubstitutor.deferred_leaf_count
+            value = rerender_nested_templates(item, substitutor, defer_unresolved, deferred_leaves)
+            # Only a DEFERRAL ends real's render. A missing name the item's
+            # own template tolerates (`default()`, `is defined`) renders
+            # there, so the walk goes on past it, as does one this walk
+            # would raise on instead of deferring.
+            past_unresolvable = defer_unresolved && VarSubstitutor.deferred_leaf_count > deferrals_before
+            value
+          end
+        end
+        JSON::Any.new(rendered)
       end
     end
   end

@@ -2723,6 +2723,50 @@ describe "INJECT_FACTS_AS_VARS deprecation from a block around a dynamic include
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
     stderr.must_include("Origin: #{playbook}:14:14\n")
   end
+
+  it "warns for list items only up to the one real's render stops at" do
+    # Issue #2252, timorunge.freeipa_client: `| join` over a role default's
+    # list raises on its FIRST item (`--domain={{ freeipa_client_domain }}`,
+    # an unset caller variable) - real renders a lazy list in order and
+    # never reaches the last item's `default(ansible_fqdn)`, so the first
+    # task's transcript carries no block at all (live-verified against
+    # 2.21.6). krikri's task-`vars:` pre-render and its filter-chain head
+    # re-templating both walked the whole list and printed one for that
+    # last item. `ignore_errors` keeps the second task running: real renders
+    # the fact item BEFORE the undefined one, so that block is real and
+    # must survive (live-verified: one block, at 17:13).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: unset item before the fact item
+            command: "{{ opts | join(' ') }}"
+            ignore_errors: true
+            vars:
+              opts:
+                - "--domain={{ freeipa_client_domain }}"
+                - "--hostname={{ freeipa_client_fqdn | default(ansible_fqdn) }}"
+          - name: fact item before the unset item
+            command: "{{ opts | join(' ') }}"
+            ignore_errors: true
+            vars:
+              opts:
+                - "--hostname={{ freeipa_client_fqdn | default(ansible_fqdn) }}"
+                - "--domain={{ freeipa_client_domain }}"
+      PLAYBOOK
+    })
+
+    playbook = File.join(dir, "play.yml")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:17:13\n")
+    stderr.wont_include("Origin: #{playbook}:10:13\n")
+    # Both tasks fail on the same unset name: 3 mentions per failure chain
+    # (the headline, the module-arg msg and the innermost cause). The chain
+    # goes to stdout; only the deprecation block reaches stderr.
+    stdout.scan(/'freeipa_client_domain' is undefined/).size.must_equal(6)
+  end
 end
 
 # Issue #2251, mrlesmithjr.etc-hosts: real reports the `Deprecated` tags one

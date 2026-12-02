@@ -1785,7 +1785,7 @@ module Krikri
           vars_context[key] = VarSubstitutor.capture_var_deprecations(key) do
             VarSubstitutor.push_preparing_var(host_name, key, raw.raw.as?(String), raw)
             begin
-              render_task_var_value(raw, vars_context, host_name)
+              render_task_var_value(raw, vars_context, host_name, stop_at_miss: true)
             ensure
               VarSubstitutor.pop_preparing_var
             end
@@ -1887,14 +1887,36 @@ module Krikri
       end
     end
 
-    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String) : JSON::Any
+    # *stop_at_miss*: set only by #render_task_vars' eager pass. Real
+    # ansible-core templates a `vars:` value LAZILY, at the render that
+    # consumes it, and that render walks a container in order and raises at
+    # the FIRST leaf bottoming out at a name set nowhere - nothing after that
+    # leaf renders, so the fact reads it would have made are never made. The
+    # eager pass here records its reads for the consuming render to replay
+    # (see VarSubstitutor#capture_var_deprecations), so it has to stop where
+    # real stops rather than walk the rest of the value: timorunge
+    # .freeipa_client's install options put an undefined `--domain=` leaf
+    # first and a `default(ansible_fqdn)` leaf last, and real printed no
+    # INJECT_FACTS_AS_VARS block at all where this pass recorded the last
+    # item's read (issue #2252).
+    private def render_task_var_value(value : JSON::Any, vars_context : Hash(String, JSON::Any), host_name : String, stop_at_miss : Bool = false) : JSON::Any
       case raw = value.raw
       when Hash
         result_hash = Hash(String, JSON::Any).new
-        raw.each { |k, v| result_hash[k] = render_task_var_value(v, vars_context, host_name) }
+        raw.each do |k, v|
+          miss_signal = KrikriJinja.miss_count
+          result_hash[k] = render_task_var_value(v, vars_context, host_name, stop_at_miss)
+          break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
+        end
         JSON::Any.new(result_hash)
       when Array
-        JSON::Any.new(raw.map { |v| render_task_var_value(v, vars_context, host_name) })
+        rendered = Array(JSON::Any).new(raw.size)
+        raw.each do |v|
+          miss_signal = KrikriJinja.miss_count
+          rendered << render_task_var_value(v, vars_context, host_name, stop_at_miss)
+          break if stop_at_miss && task_var_render_stops_at?(v, miss_signal, vars_context)
+        end
+        JSON::Any.new(rendered)
       when String
         return value unless raw.includes?("{{")
 
@@ -1916,6 +1938,17 @@ module Krikri
       else
         value
       end
+    end
+
+    # Whether real ansible's own in-order render of the enclosing value would
+    # STOP right after *value* (see #render_task_var_value's *stop_at_miss*).
+    # The cheap miss_count delta keeps the strict probe off every ordinary
+    # leaf, and the probe is what tells a real miss from a legitimate one the
+    # value forgives - a `default()`/`is defined`-guarded leaf renders in
+    # real, so the render walks on past it.
+    private def task_var_render_stops_at?(value : JSON::Any, miss_signal : Int32, vars_context : Hash(String, JSON::Any)) : Bool
+      return false if KrikriJinja.miss_count == miss_signal
+      !VarSubstitutor.suppress_eager_scope_deprecations { strict_var_value_miss(value, vars_context) }.nil?
     end
 
     # A raw value that's EXACTLY one bare `{{ expr }}` span (nothing else

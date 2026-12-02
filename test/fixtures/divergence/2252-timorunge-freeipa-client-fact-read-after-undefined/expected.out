@@ -1,0 +1,55 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [timorunge.freeipa_client : include_tasks] ********************************
+included: <WORK>/roles/timorunge.freeipa_client/tasks/freeipa-client-install.yml for localhost
+
+TASK [timorunge.freeipa_client : Run the FreeIPA client installer] *************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'freeipa_client_domain' is undefined
+
+Task failed.
+Origin: <WORK>/roles/timorunge.freeipa_client/tasks/freeipa-client-install.yml:3:3
+
+1 ---
+2
+3 - name: Run the FreeIPA client installer
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.command' failed.
+Origin: <WORK>/roles/timorunge.freeipa_client/tasks/freeipa-client-install.yml:6:3
+
+4   args:
+5     creates: /etc/ipa/default.conf
+6   command: "{{ freeipa_client_install_base_command }} {{ freeipa_client_install_options | join(' ') }}"
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for '_raw_params'.
+Origin: <WORK>/roles/timorunge.freeipa_client/tasks/freeipa-client-install.yml:6:12
+
+4   args:
+5     creates: /etc/ipa/default.conf
+6   command: "{{ freeipa_client_install_base_command }} {{ freeipa_client_install_options | join(' ') }}"
+             ^ column 12
+
+<<< caused by >>>
+
+'freeipa_client_domain' is undefined
+Origin: <WORK>/roles/timorunge.freeipa_client/defaults/main.yml:14:5
+
+12 # Type: List
+13 freeipa_client_install_options:
+14   - "--domain={{ freeipa_client_domain }}"
+       ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': 'freeipa_client_domain' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
