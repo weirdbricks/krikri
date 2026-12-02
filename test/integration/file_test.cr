@@ -850,6 +850,23 @@ describe "file plugin" do
       result["msg"].as_s.must_include("chgrp failed: failed to look up group nonexistent_group_xyz_abc")
     end
 
+    it "skips a chown whose owner/group already match and fails in the mode step like Ansible (issue #2237)" do
+      # thomaslorentsen.ssh-client's "set permissions for authorised keys"
+      # set mode: 0640 on an already root-owned file on a read-only
+      # filesystem. basic.py's set_owner_if_different/set_group_if_different
+      # compare before calling os.lchown, so real skipped both and died in
+      # set_mode_if_different, whose re-raised OSError is an UNCAUGHT module
+      # exception ("Task failed: Module failed: <errno text>", no path/stat
+      # block). /proc/version is the cheapest path every kernel refuses to
+      # chmod (EPERM) while staying root-owned.
+      result = PluginSpecHelper.run("file", {"path" => "/proc/version", "state" => "file", "mode" => "0640", "owner" => "root", "group" => "root"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_match(/\ATask failed: Module failed: \[Errno \d+\] [^:]+: b'\/proc\/version'\z/)
+      result["path"]?.must_be_nil
+      result["uid"]?.must_be_nil
+    end
+
     it "reports the chown-already-applied owner when a later group lookup fails (issue #1166)" do
       # Ansible's set_fs_attributes_if_different runs set_owner_if_different
       # to completion (chown included) before set_group_if_different looks
