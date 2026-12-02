@@ -1,0 +1,34 @@
+---
+# geerlingguy.repo-dotdeb's tasks/main.yml block:, verbatim except for the
+# three edits the in-process corpus needs:
+#   - the role's leading "Warn user this does nothing on Debian > 8." debug
+#     task is left out: its `when: ansible_distribution_version | int >= 9`
+#     decides skip-vs-run from the HOST's distribution version, which a
+#     capture box and a replay box disagree on.
+#   - the block's own when: reads ansible_os_family instead of
+#     `ansible_distribution_version | int < 9`, the Debian-family-stable
+#     spelling of the same "this block does not apply here" verdict (the
+#     role's clause is TRUE on an LMDE box and FALSE on Ubuntu, and a TRUE
+#     verdict runs apt_repository).
+#   - the looped child hides the per-item label with a constant
+#     loop_control.label: `(item=deb ... {{ ansible_distribution_release }}
+#     all)` would otherwise pin the capture box's codename (the role's own
+#     defaults/main.yml value under test is untouched).
+- block:
+    - name: Install DotDeb repo.
+      apt_repository:
+        repo: "{{ item }}"
+      with_items: "{{ dotdeb_sources }}"
+      register: dotdeb_apt_repo_result
+      loop_control:
+        label: "dotdeb source"
+
+    - name: Import DotDeb GPG key.
+      apt_key:
+        url: "{{ dotdeb_repo_gpg_key_url }}"
+      register: dotdeb_apt_key_result
+
+    - name: Update apt cache if repo or key added.
+      apt: update_cache=yes
+      when: dotdeb_apt_repo_result.changed or dotdeb_apt_key_result.changed
+  when: ansible_os_family == 'RedHat'
