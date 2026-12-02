@@ -1,0 +1,20 @@
+---
+version: v3
+teleport:
+  auth_token: ""
+  ca_pin: ""
+  log:
+    output: stderr
+    severity: INFO
+    format:
+      output: text
+  diag_addr: ""
+ssh_service:
+  enabled: "yes"
+proxy_service:
+  enabled: "no"
+  https_keypairs: []
+  https_keypairs_reload_interval: 0s
+  acme: {}
+auth_service:
+  enabled: "no"

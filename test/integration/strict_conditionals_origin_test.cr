@@ -194,4 +194,70 @@ describe "strict conditional origin for compound expressions" do
     output.wont_include("must not run")
     output.must_include("failed=0")
   end
+
+  # Issue #2195 (mdsketch.teleport): a value a runtime `from_yaml` parse
+  # produced is tagged with its position inside the PARSED DOCUMENT, and
+  # because a parsed string has no file behind it the tag prints as
+  # `<unknown>:<line>:<col>`. The role's `old_conf` comes from
+  # `slurp | b64decode | from_yaml` and its `when:` tests
+  # `old_conf.teleport.auth_token | string` - live-verified vs 2.21.6,
+  # real labels the failure with the auth_token VALUE token's position in
+  # the parsed config (`<unknown>:4:15`), not the when: token.
+  it "labels a when: on a from_yaml leaf with the parsed document position" do
+    status, output, _playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        cfg_text: |
+          ---
+          version: v3
+          teleport:
+            auth_token: ""
+            ca_pin: ""
+      tasks:
+        - name: Set the precedent configuration as a fact.
+          set_fact:
+            old_conf: "{{ cfg_text | from_yaml }}"
+        - name: Set fact teleport_auth_token from precedent configuration
+          set_fact:
+            teleport_auth_token: "{{ old_conf.teleport.auth_token }}"
+          when:
+            - old_conf.teleport.auth_token is defined
+            - old_conf.teleport.auth_token | string
+            - not teleport_auth_token | string
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'str' at '<unknown>:4:15'. Conditionals must have a boolean result.")
+  end
+
+  # The same leaf through a filter that BUILDS a new value: real keeps no
+  # parse tag on it, so the when: token is the origin (live-verified vs
+  # 2.21.6 - `| string` over an already-str value is a pass-through and
+  # keeps `<unknown>:4:15`, `| trim` does not).
+  it "keeps the when: token for a rebuild filter over a from_yaml leaf" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        cfg_text: |
+          ---
+          version: v3
+          teleport:
+            auth_token: ""
+      tasks:
+        - name: Set the precedent configuration as a fact.
+          set_fact:
+            old_conf: "{{ cfg_text | from_yaml }}"
+        - name: Test the trimmed token
+          debug:
+            msg: hi
+          when: old_conf.teleport.auth_token | trim
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'str' at '#{playbook}:17:13'. Conditionals must have a boolean result.")
+  end
 end
