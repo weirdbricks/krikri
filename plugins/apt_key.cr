@@ -196,15 +196,18 @@ module Krikri
       begin
         if key_id.nil?
           # No id: given - Ansible derives it from the key material
-          # itself (get_key_id_from_file, first parsed key wins), which
+          # itself (get_key_id_from_data for url:/data: material,
+          # get_key_id_from_file for file:, first parsed key wins), which
           # is also what makes its idempotency + post-add verification
           # work for the common url:-only shape.
           staged_result = stage_key_material(url, data, file_path, tmp_path)
           return staged_result if staged_result
           staged = true
 
-          derived = get_key_id_from_file(tmp_path)
-          return PluginResult.new(changed: false, failed: true, msg: "Unable to extract key from #{tmp_path}") if derived[:exit_code] != 0
+          derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
+          if derived[:exit_code] != 0
+            return key_extraction_failure(file_path, derived)
+          end
           return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless derived_key = derived[:key_id]
           key_id = derived_key
         end
@@ -604,38 +607,72 @@ module Krikri
       first[/\Acurl: \(60\) SSL certificate problem: (.+)/, 1]?
     end
 
-    # Extracts the first key id from the ASCII-armored/binary key
-    # material at *path* WITHOUT importing it into any keyring, the way
-    # Ansible.builtin.apt_key's get_key_id_from_file does:
-    # `gpg --with-colons <file>`, then parse_output_for_keys on the
-    # output (its "assume we only want first key?" comment). The
-    # throwaway --homedir isolation matters as much as the parse - see
-    # the comment above it.
-    private def get_key_id_from_file(path : String) : NamedTuple(exit_code: Int32, key_id: String?)
-      # A bare `gpg ...` with no `--homedir`/`--keyring` override touches
-      # the SHARED default `~/.gnupg` - on a host with no prior `~/.gnupg`
-      # at all, GnuPG 2.1+ auto-creates it (with an empty `pubring.kbx`,
-      # KEYBOX format) as a side effect of ANY gpg invocation, even this
-      # read-only parse. Once that shared homedir exists, a LATER
-      # `apt-key --keyring X add` (#add_key, right after this call)
-      # apparently inherits its keybox backend preference for the
-      # brand-new keyring file X too, instead of the classic OpenPGP
-      # binary format apt's own `trusted.gpg.d` reader requires -
-      # producing a keyring apt rejects outright ("the key(s) ... are
-      # ignored as the file has an unsupported filetype"), silently
-      # breaking every subsequent `apt-get update`/`apt-add-repository`
-      # against that key. Found benchmarking round167's buluma.gitlab_ce
-      # on Ubuntu 22.04, so this parse gets its OWN throwaway `--homedir`
-      # it can't poison shared state through. (`rm -rf` runs before
-      # `exit`, so the shell's exit status is gpg's own.)
-      # Random::Secure + a bare `mkdir` (no -p): mkdir -p happily
-      # followed a symlink planted at the guessable Random.rand path,
-      # pointing gpg's root-side homedir writes anywhere.
-      tmp_home = "/tmp/.krikri-playbook-apt-key-gnupghome-#{Random::Secure.hex(8)}"
-      quoted_home = Shell.quote_arg(tmp_home)
-      result = remote_exec("mkdir #{quoted_home} && chmod 700 #{quoted_home} && gpg --homedir #{quoted_home} --with-colons #{Shell.single_quote(path)} 2>/dev/null; gpg_rc=$?; rm -rf #{quoted_home}; exit $gpg_rc")
+    alias KeyDerivation = NamedTuple(exit_code: Int32, key_id: String?, stdout: String, stderr: String)
+
+    # Extracts the first key id from the key material at *path* WITHOUT
+    # importing it into any keyring, the way Ansible.builtin.apt_key's
+    # get_key_id_from_file does: `gpg --with-colons <file>` under
+    # lang_env's locale, then parse_output_for_keys on the output (its
+    # "assume we only want first key?" comment).
+    private def get_key_id_from_file(path : String) : KeyDerivation
+      run_key_parse(path)
+    end
+
+    # ansible's get_key_id_from_data is get_key_id_from_file('-', data):
+    # gpg reads the bytes from STDIN instead of a path. One call serves
+    # both url: and data: material (download_key turns a fetched url into
+    # a byte string first), and it is the only reason their failure
+    # reports 'inline data' instead of a filename.
+    private def get_key_id_from_data(path : String) : KeyDerivation
+      run_key_parse("-", stdin_path: path)
+    end
+
+    # gpg's parse as ansible's run_command runs it: gpg, its --with-colons
+    # listing, and lang_env's four locale vars (run_command's
+    # environ_update) so a localized gpg cannot reword what ansible
+    # records in English.
+    #
+    # Deliberately NO --homedir override and NO redirected stderr: this
+    # is the one gpg call ansible's own module makes, so its side
+    # effects and its output have to be ansible's. On a host with no
+    # ~/.gnupg yet, GnuPG 2.1+ creates it as a side effect of ANY
+    # invocation, and ansible's failure transcripts carry that
+    # ("gpg: directory '/root/.gnupg' created", round29936768's
+    # darkwizard242.adoptopenjdk host). A throwaway --homedir would
+    # both reword those lines with its own path and suppress the
+    # "no valid OpenPGP data found" diagnostics that are the whole
+    # error report (issue #2214).
+    private def run_key_parse(path : String, stdin_path : String? = nil) : KeyDerivation
+      locale = best_parsable_locale { |command| remote_exec(command) }
+      env_prefix = "LANG=#{locale} LC_ALL=#{locale} LC_MESSAGES=#{locale} LANGUAGE=#{locale} "
+      command = if stdin_path
+                  "#{env_prefix}gpg --with-colons - < #{Shell.single_quote(stdin_path)}"
+                else
+                  "#{env_prefix}gpg --with-colons #{Shell.single_quote(path)}"
+                end
+      result = remote_exec(command)
       keys = parse_output_for_keys(result[:stdout])
-      {exit_code: result[:exit_code], key_id: keys.first?}
+      {exit_code: result[:exit_code], key_id: keys.first?, stdout: result[:stdout], stderr: result[:stderr]}
+    end
+
+    # ansible's fail_json for a failed key-material parse, verbatim: the
+    # message names the material's SOURCE inside its own quotes -
+    # 'inline data' for url:/data: (its get_key_id_from_data passes '-'
+    # as the filename and the bytes on stdin, so a path is not even
+    # available), the file: path otherwise - and the parse's
+    # stdout/stderr ride out under their own keys, plus the *_lines
+    # splits the module protocol derives from them. Both the task's
+    # [ERROR] line and its fatal: dump print the message, so ansible's
+    # constants here are not cosmetic: naming krikri's staging tempfile
+    # put a random path where ansible has a fixed string, and dropped
+    # the "no valid OpenPGP data found" lines that are the entire
+    # diagnostic (issue #2214).
+    private def key_extraction_failure(file_path : String?, derived : KeyDerivation) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: "Unable to extract key from '#{file_path || "inline data"}'",
+        stdout: derived[:stdout], stderr: derived[:stderr],
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(derived[:stdout]),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(derived[:stderr]))
     end
 
     # Ansible.builtin.apt_key's parse_output_for_keys, mirrored:
@@ -773,8 +810,10 @@ module Krikri
         begin
           staged_result = stage_key_material(url, data, file_path, tmp_path)
           return staged_result if staged_result
-          derived = get_key_id_from_file(tmp_path)
-          return PluginResult.new(changed: false, failed: true, msg: "Unable to extract key from #{tmp_path}") if derived[:exit_code] != 0
+          derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
+          if derived[:exit_code] != 0
+            return key_extraction_failure(file_path, derived)
+          end
           return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless derived_key = derived[:key_id]
           key_id = derived_key
         ensure
