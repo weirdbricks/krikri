@@ -353,6 +353,30 @@ module Krikri
       raw ? boolean(raw) : nil
     end
 
+    # DEFAULT_POLL_INTERVAL: ANSIBLE_POLL_INTERVAL (`integer`) or
+    # [defaults] poll_interval - how often an async task without its own
+    # `poll:` is checked again. ansible-core's built-in value is 15
+    # seconds; krikri hardcoded 10, and that difference is user-visible: a
+    # job that finished between the two ticks was still running at
+    # krikri's first check, so a failed async package install carried one
+    # extra "ASYNC POLL" line real never printed (issue #2196,
+    # pacifica.ansible_pacifica).
+    #
+    # An empty env value counts as unset and still outranks the ini, like
+    # DEFAULT_FORKS below; an unparsable one keeps the built-in 15, where
+    # ansible's own `integer` coercion refuses it while loading the task -
+    # a refusal this reader does not model.
+    DEFAULT_POLL_INTERVAL = 15
+
+    def self.poll_interval : Int32
+      if env_value = ENV["ANSIBLE_POLL_INTERVAL"]?
+        body = env_value.strip
+        return DEFAULT_POLL_INTERVAL if body.empty?
+        return body.to_i? || DEFAULT_POLL_INTERVAL
+      end
+      get("defaults", "poll_interval").try(&.strip).try(&.to_i?) || DEFAULT_POLL_INTERVAL
+    end
+
     # DEFAULT_FORKS: ANSIBLE_FORKS (`integer`) or [defaults] forks.
     # ansible-core's constants.py resolves this setting while it is being
     # IMPORTED, which makes it the one config value that stops

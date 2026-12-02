@@ -989,7 +989,11 @@ module Krikri
         error: Process::Redirect::Close
       )
 
-      poll = task.poll_seconds || 10
+      # ansible's own DEFAULT_POLL_INTERVAL (15s, or whatever
+      # ANSIBLE_POLL_INTERVAL/[defaults] poll_interval sets) - see
+      # AnsibleConfig.poll_interval for why the tick time has to be that
+      # value and not a local constant.
+      poll = task.poll_seconds || AnsibleConfig.poll_interval
       if poll <= 0
         # ansible-core 2.19.11's fire-and-forget registered shape
         # (live-verified by dumping the registered var keys AND values):
@@ -1319,7 +1323,7 @@ module Krikri
       # fork and child_pid would name the exiting parent instead.
       remote_child_pid = launched[:stdout].lines.find(&.starts_with?(ASYNC_CHILD_PID_MARKER)).try(&.lchop(ASYNC_CHILD_PID_MARKER).strip).try(&.to_i64?)
 
-      poll = task.poll_seconds || 10
+      poll = task.poll_seconds || AnsibleConfig.poll_interval
       if poll <= 0
         return JSON.parse({
           "changed"        => true,
