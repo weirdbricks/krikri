@@ -1,0 +1,41 @@
+---
+# collivier.xtesting's `Start Jenkins` (tasks/jenkins.yml, the branch for a
+# non-host network mode), with the role's own defaults inlined in place of its
+# `{{ }}` variables and the task pointed at the Docker-API stub beside this
+# playbook. The stub reports the container Docker really has on any host after
+# that task once ran: opnfv/xtesting-jenkins:lts-slim ships a CasC config
+# without the matrix-auth plugin, Jenkins exits on every start, and Docker
+# keeps it in State "restarting" with State.Running still true while the
+# `restart_policy: always` backoff runs. The daemon-dependent parameters
+# (published_ports, volumes) are left out: comparing them equal needs a real
+# daemon's own normalization, and none of them decides the question this case
+# pins.
+#
+# The stub listens on a loopback port rather than a unix socket because the
+# suite replays the case from a deep scratch path, longer than AF_UNIX allows.
+#
+# `check_mode: true` on the task is what the round's `--check` run did; it is
+# per task here because the play's first task has to really run the stub.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Serve the Docker-API stub
+      ansible.builtin.shell: |
+        python3 {{ playbook_dir }}/fake-docker-api.py 23759 30 >/dev/null 2>&1 &
+        sleep 1
+      changed_when: false
+
+    - name: Start Jenkins
+      check_mode: true
+      community.docker.docker_container:
+        name: jenkins
+        image: 'opnfv/xtesting-jenkins:lts-slim'
+        image_comparison: current-image
+        pull: true
+        recreate: false
+        restart_policy: always
+        env:
+          JENKINS_OPTS: '--prefix=/'
+        container_default_behavior: no_defaults
+        docker_host: 'tcp://127.0.0.1:23759'
