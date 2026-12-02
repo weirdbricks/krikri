@@ -731,7 +731,7 @@ module Krikri
     # exhausted SpawnError propagates - filter_names turns it into the
     # stderr introspection warning. The "call" action is never routed
     # through here, since a filter may have side effects.
-    private def run_wrapper_retrying(payload) : JSON::Any?
+    private def run_wrapper_retrying(payload) : WrapperAnswer
       run_wrapper(payload)
     rescue ex : SpawnError
       err = ex
@@ -783,6 +783,7 @@ module Krikri
     def filter_names(sources : Array(String)) : Set(String)
       names = Set(String).new
       deprecations = [] of String
+      worker_noise = ""
       sources.each do |path|
         mtime = (File.info(path).modification_time.to_unix_ms rescue nil)
         next unless mtime
@@ -794,7 +795,7 @@ module Krikri
           end
         end
 
-        result = begin
+        answer = begin
           run_wrapper_retrying({
             "action" => "list",
             "paths"  => [path],
@@ -805,6 +806,10 @@ module Krikri
           emit_spawn_warning(path, ex.message || "unknown spawn failure")
           nil
         end
+        if captured = answer.try(&.captured)
+          worker_noise += worker_stream_noise(captured)
+        end
+        result = answer.try(&.json)
         set = Set(String).new
         if result && result["ok"]?.try(&.as_bool?)
           result["names"]?.try(&.as_a?).try do |exposed|
@@ -828,6 +833,7 @@ module Krikri
         set.each { |set_name| names << set_name }
       end
       deprecations.each { |line| ResultDisplay.emit_core_deprecation(line) }
+      emit_worker_stream_noise(worker_noise)
       names
     end
 
@@ -839,7 +845,7 @@ module Krikri
     def call_filter(name : String, sources : Array(String), value : JSON::Any,
                     args : Array(JSON::Any), kwargs : Hash(String, JSON::Any),
                     vars : Hash(String, JSON::Any)? = nil) : JSON::Any
-      result = begin
+      answer = begin
         run_wrapper({
           "action" => "call",
           "paths"  => sources,
@@ -854,6 +860,10 @@ module Krikri
         # spawn text into the FilterError.
         raise FilterError.new("filter plugin wrapper failed to spawn: #{ex.message}")
       end
+      if captured = answer.captured
+        emit_worker_stream_noise(worker_stream_noise(captured))
+      end
+      result = answer.json
       raise FilterError.new("filter plugin wrapper produced no result (is python3 available?)") unless result
       # The call path re-imports the plugin files in a fresh process, so a
       # first dispatch before any "list" introspection still reports the
@@ -882,6 +892,84 @@ module Krikri
 
     private def emit_spawn_warning(path : String, error : String) : Nil
       warning_sink.puts "[WARNING]: Filter plugin introspection failed (#{File.expand_path(path)}): #{error}"
+    end
+
+    # The `[WARNING]` prefix ControllerPython#stderr_deprecations keys on: those
+    # lines are replayed through Display, so in real they reach the controller
+    # over the worker's queue and never land in its own stderr buffer.
+    DEPRECATION_LINE_MARKER = "[DEPRECATION WARNING]: "
+
+    # WorkerProcess._run reports the first 256 characters of whatever a
+    # worker's own stderr collected, indented four spaces
+    # (ansible/executor/process/worker.py).
+    WORKER_STREAM_LIMIT = 256
+
+    # The task a controller-side write belongs to, as real's worker formats it:
+    # the host it ran for and the task's own label (`TASK: <role> : <name>`).
+    # The label is a proc because rendering a templated `name:` builds a whole
+    # vars context, and the overwhelming majority of names need none.
+    record WorkerTask, host_name : String, label : Proc(String)
+
+    # Fiber-scoped stack of the tasks being executed, innermost last - the
+    # same per-fiber shape the substitutor's render state uses, so a nested
+    # task (a block's child, an included role) names itself and then restores
+    # its parent's.
+    @@worker_tasks = {} of Fiber => Array(WorkerTask)
+
+    def with_worker_task(host_name : String, label : Proc(String), &) : Nil
+      stack = (@@worker_tasks[Fiber.current] ||= [] of WorkerTask)
+      stack.push(WorkerTask.new(host_name, label))
+      begin
+        yield
+      ensure
+        stack.pop
+      end
+    end
+
+    # Everything the plugin files wrote straight to the wrapper's stderr, minus
+    # the deprecation lines replayed through Display (see the marker above).
+    # This is what real reports as a WorkerProcess warning: a role-local filter
+    # plugin's import IS a controller-side write, so its SyntaxWarning or bare
+    # stderr print used to vanish here while real printed it under the task
+    # that first loaded the plugin (issue #2206).
+    private def worker_stream_noise(captured : ControllerPython::Captured) : String
+      captured[:stderr].lines(chomp: false).reject(&.includes?(DEPRECATION_LINE_MARKER)).join
+    end
+
+    # Real only produces this warning for a worker's own stream, so a write
+    # outside any task (a play- or inventory-level render) stays silent - which
+    # is also where krikri's controller-side plugins run without a task around
+    # them.
+    private def emit_worker_stream_noise(noise : String) : Nil
+      return if noise.empty?
+      task = @@worker_tasks[Fiber.current]?.try(&.last?)
+      return unless task
+      label = worker_task_label(task)
+      return unless label
+      stream = noise[0, WORKER_STREAM_LIMIT]
+      return if stream.empty?
+      ResultDisplay.emit_display_warning(
+        "WorkerProcess for [#{task.host_name}/#{label}] errantly sent data directly to stderr instead of using Display:\n" \
+        "#{indent_worker_stream(stream)}")
+    end
+
+    # textwrap.indent's default predicate: only lines that carry content get
+    # the four spaces, so a blank line inside the text stays blank.
+    private def indent_worker_stream(text : String) : String
+      text.lines(chomp: false).map { |line| line.strip.empty? ? line : "    #{line}" }.join
+    end
+
+    # Rendering a templated `name:` can look a filter up and so write to stderr
+    # again; without the task popped that write would demand the very label
+    # being built. The popped task is restored no matter how the render ends.
+    private def worker_task_label(task : WorkerTask) : String?
+      stack = @@worker_tasks[Fiber.current]?
+      popped = stack.try(&.pop?)
+      begin
+        task.label.call
+      ensure
+        stack.try(&.push(popped)) if popped
+      end
     end
 
     # The wrapper replays a plugin file's IMPORT-time deprecations (the
@@ -928,13 +1016,18 @@ module Krikri
       end
     end
 
-    # Runs the wrapper script below against one request. Returns the
-    # parsed response JSON, nil when the wrapper RAN but did not answer
-    # (nonzero exit, unparseable output, a post-spawn I/O failure), and
-    # raises Krikri::SpawnError only when python3 could not be spawned
-    # at all - LocalExecutor's #704 rule, so a wrapper that ran is never
-    # reclassified as a spawn failure.
-    private def run_wrapper(payload) : JSON::Any?
+    # One wrapper round trip: the parsed response, nil when the wrapper RAN but
+    # did not answer, plus the process's captured streams so a caller can
+    # report what the plugin files wrote straight to stderr (real's
+    # WorkerProcess warning - see #emit_worker_stream_noise).
+    record WrapperAnswer, json : JSON::Any?, captured : ControllerPython::Captured?
+
+    # Runs the wrapper script below against one request. Returns nil json when
+    # the wrapper RAN but did not answer (nonzero exit, unparseable output, a
+    # post-spawn I/O failure), and raises Krikri::SpawnError only when python3
+    # could not be spawned at all - LocalExecutor's #704 rule, so a wrapper
+    # that ran is never reclassified as a spawn failure.
+    private def run_wrapper(payload) : WrapperAnswer
       # unquote_bigint_json: a bigint marker must reach the filter as a
       # real Python int, the way Ansible passes its own int objects.
       # ControllerPython retries an interpreter that answered "ansible is
@@ -942,20 +1035,20 @@ module Krikri
       # (issue #778: the plain python3 on PATH need not have ansible).
       captured = ControllerPython.run_wrapper(python_executable, WRAPPER,
         Krikri.unquote_bigint_json(payload.to_json))
-      return nil unless captured
-      return nil unless captured[:status].success?
+      return WrapperAnswer.new(nil, captured) unless captured
+      return WrapperAnswer.new(nil, captured) unless captured[:status].success?
 
       # BigJson, not JSON.parse: a filter result with an integer wider
       # than Int64 made plain JSON.parse raise "Invalid Int64".
       parsed = (Krikri::BigJson.parse(captured[:stdout]) rescue nil)
-      return nil unless parsed && parsed.as_h?
+      return WrapperAnswer.new(nil, captured) unless parsed && parsed.as_h?
       # The import's controller-context deprecations (see
       # ControllerPython#stderr_deprecations) are on stderr only, so print
       # them here - real shows them at the load, before the result.
       ControllerPython.stderr_deprecations(captured).each do |text|
         ResultDisplay.emit_core_deprecation(text)
       end
-      parsed
+      WrapperAnswer.new(parsed, captured)
     end
 
     # The controller-side wrapper: imports each plugin file, merges

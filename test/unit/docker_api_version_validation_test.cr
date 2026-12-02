@@ -189,6 +189,27 @@ describe "docker api_version client validation" do
     Krikri::PluginHelpers::DockerClient.build({} of String => String)
   end
 
+  it "validates the task environment: overlay's DOCKER_API_VERSION" do
+    skip "requests not importable under this host's python3" unless docker_gate_ready?
+
+    error = assert_raises(Krikri::DockerClientConfigError) do
+      Krikri::PluginHelpers::DockerClient.build(
+        {"_environment" => %({"DOCKER_API_VERSION":"atoobk"})})
+    end
+    error.message.must_equal("Error connecting: invalid version number 'atoobk'")
+  end
+end
+
+# The one spec here that mutates the PROCESS environment: a plugin child another
+# spec spawns inherits DOCKER_API_VERSION (PluginSpecHelper.run passes the
+# suite's own ENV through to the plugin binary), and a serial! window does not
+# stop a non-serial test running beside it, so a concurrent docker spec's child
+# reported "invalid version number 'atoobk'" instead of its dead socket's SDK
+# failure. exclusive! quiesces the process for the window, the same treatment
+# docker_sdk_gate_test's PATH spec needs.
+describe "docker api_version client validation: process environment" do
+  exclusive!
+
   it "validates the DOCKER_API_VERSION env fallback" do
     skip "requests not importable under this host's python3" unless docker_gate_ready?
 
@@ -206,15 +227,5 @@ describe "docker api_version client validation" do
         ENV.delete("DOCKER_API_VERSION")
       end
     end
-  end
-
-  it "validates the task environment: overlay's DOCKER_API_VERSION" do
-    skip "requests not importable under this host's python3" unless docker_gate_ready?
-
-    error = assert_raises(Krikri::DockerClientConfigError) do
-      Krikri::PluginHelpers::DockerClient.build(
-        {"_environment" => %({"DOCKER_API_VERSION":"atoobk"})})
-    end
-    error.message.must_equal("Error connecting: invalid version number 'atoobk'")
   end
 end

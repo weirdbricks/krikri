@@ -1,5 +1,6 @@
 require "./executor"
 require "../controller_python"
+require "../python_filter_runner"
 require "../plugin_helpers/ansible_splitlines"
 require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
@@ -1031,6 +1032,17 @@ module Krikri
     # per-task host loop itself via `--forks`, landed separately in
     # `0.9.77`. See git log for both.
     private def execute_task(task : Task, host : Host) : Nil
+      # Named for the duration of the task so a controller-side plugin the task
+      # triggers (a role-local filter plugin's import, see
+      # PythonFilterRunner#with_worker_task) can report its direct stderr writes
+      # the way real's WorkerProcess does - naming this host and task.
+      label = -> { "TASK: #{task_role_prefix(task)}#{render_task_name_for_display(task, host)}" }
+      PythonFilterRunner.with_worker_task(host.name, label) do
+        execute_task_body(task, host)
+      end
+    end
+
+    private def execute_task_body(task : Task, host : Host) : Nil
       # A `meta: end_role` for this host consumes every remaining task of
       # the calling role silently - no banner, no result, no recap
       # counter (Ansible's iterator peek/consume behavior). The
