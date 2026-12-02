@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Limit Password Reuse: password-auth - Check if expected PAM module line is present in << error 1 - 'pam_file_path' is undefined >>] ***
+skipping: [localhost]
+
+TASK [Limit Password Reuse: password-auth - Check if required PAM module line is present in << error 1 - 'pam_file_path' is undefined >> with different control] ***
+skipping: [localhost]
+
+TASK [Limit Password Reuse: password-auth - Ensure the correct control for the required PAM module line in << error 1 - 'pam_file_path' is undefined >>] ***
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'pam_file_path' is undefined
+Origin: <WORK>/playbook.yml:13:13
+
+11   gather_facts: false
+12   tasks:
+13     - name: 'Limit Password Reuse: password-auth - Check if expected PAM module line is present in {{ pam_file_pat...
+               ^ column 13
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'pam_file_path' is undefined
+Origin: <WORK>/playbook.yml:24:15
+
+22     - name: 'Limit Password Reuse: password-auth - Include or update the PAM module line in {{ pam_file_path }}'
+23       block:
+24       - name: 'Limit Password Reuse: password-auth - Check if required PAM module line is present in {{ pam_file_p...
+                 ^ column 15
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'pam_file_path' is undefined
+Origin: <WORK>/playbook.yml:33:15
+
+31         changed_when: false
+32         register: result_pam_line_other_control_present
+33       - name: 'Limit Password Reuse: password-auth - Ensure the correct control for the required PAM module line i...
+                 ^ column 15
+

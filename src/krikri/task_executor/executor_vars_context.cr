@@ -6338,13 +6338,53 @@ module Krikri
         # infOpen.archive-files, issue #1362). Matching only `name:` made
         # such a task look nameless, demoting it to the two-level block.
         next unless (name_match = stripped.match(/\A-\s*name[ \t]*:[ \t]*(.+)\z/))
-        name_value = unquote_yaml_scalar_name(name_match[1].strip)
-        next unless name_value == task.name
+        next unless name_line_matches?(lines, idx, name_match[1].strip, task.name)
         col = line.index("name")
         return {idx, (col || 0) + 1} if col && idx == task.source_line - 1 && task.source_line > 0
         first = {idx, col + 1} if col && !first
       end
       first
+    end
+
+    # The most physical lines one `name:` value can fold over before the
+    # locator gives up (a name is display text, never a multi-paragraph
+    # scalar; this only bounds the scan's cost on a malformed file).
+    private MAX_FOLDED_NAME_LINES = 20
+
+    # Whether the text after a `- name:` key parses to the task's own name.
+    # YAML folds a scalar over several physical lines into one value (each
+    # line break becomes a single space, the continuation's indentation is
+    # dropped), and a multi-line name is ordinary in real roles
+    # (RedHatOfficial.rhel7_cis writes every long task name that way).
+    # Comparing only the raw text of the `name:` line itself found no line
+    # at all for those tasks, so their template-error warning printed with
+    # no Origin section (issue #2220). A quoted scalar ends at its closing
+    # quote, a plain one at the first line at or left of the key's indent,
+    # so the fold can be compared as it grows.
+    private def name_line_matches?(lines : Array(String), source_idx : Int32, raw : String, task_name : String) : Bool
+      return true if unquote_yaml_scalar_name(raw) == task_name
+      return false if raw.empty?
+      quote = raw[0]
+      quoted = quote == '"' || quote == '\''
+      return false if quoted && raw.index(quote, 1)
+      folded = raw
+      key_indent = lines[source_idx].size - lines[source_idx].lstrip.size
+      ((source_idx + 1)...Math.min(lines.size, source_idx + MAX_FOLDED_NAME_LINES)).each do |idx|
+        line = lines[idx]
+        break if line.strip.empty?
+        break if line.size - line.lstrip.size <= key_indent
+        folded = "#{folded} #{line.strip}"
+        return true if unquote_yaml_scalar_name(folded) == task_name
+        # Past a quoted scalar's closing quote the text is no longer part
+        # of the name, and a plain scalar that stopped being a prefix of
+        # the task's name can never fold back into it.
+        if quoted
+          break if folded.index(quote, 1)
+        else
+          break unless task_name.starts_with?(unquote_yaml_scalar_name(folded))
+        end
+      end
+      false
     end
 
     # The parsed scalar value hiding in a `- name:` line's raw text: quote
