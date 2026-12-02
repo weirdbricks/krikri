@@ -86,7 +86,7 @@ MODULAR_STDERR = "Error: All matches for argument: mysql-devel were filtered out
 DEPSOLVE_STDERR = "Error: \n Problem: package perl-File-Temp-1:0.231.100-4.el9.noarch from appstream requires perl(Carp), but none of the providers can be installed\n  - conflicting requests\n  - package perl-Carp-1.50-460.el9.0.1.noarch from appstream is filtered out by exclude filtering\n(try to add '--skip-broken' to skip uninstallable packages or '--nobest' to use not only best candidate packages)\nError: \n Problem: package perl-File-Temp-1:0.231.100-4.el9.noarch from appstream requires perl(Carp), but none of the providers can be installed\n  - conflicting requests\n  - package perl-Carp-1.50-460.el9.0.1.noarch from appstream is filtered out by exclude filtering\n(try to add '--skip-broken' to skip uninstallable packages or '--nobest' to use not only best candidate packages)\n"
 DEPSOLVE_MSG    = "Depsolve Error occurred: \n Problem: package perl-File-Temp-1:0.231.100-4.el9.noarch from appstream requires perl(Carp), but none of the providers can be installed\n  - conflicting requests\n  - package perl-Carp-1.50-460.el9.0.1.noarch from appstream is filtered out by exclude filtering"
 
-private def with_failing_dnf_shim(stdout : String, stderr : String, probe_results : Array(String)? = nil, &)
+private def with_failing_dnf_shim(stdout : String, stderr : String, probe_results : Array(String)? = nil, probe_error : String? = nil, &)
   shim_dir = PluginSpecHelper.tmp_path("fake-dnf-fail")
   Dir.mkdir_p(shim_dir)
   script = "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
@@ -101,8 +101,14 @@ private def with_failing_dnf_shim(stdout : String, stderr : String, probe_result
   # The would-transaction probe shells out to the target's python-dnf
   # (issue #1038); on the spec host no interpreter has the dnf module,
   # so a canned python3 stands in for the probe's first candidate.
+  # probe_error models a goal the replay itself raises on (its marked
+  # entries ride along, see issue #2216).
   if probe_results
-    probe_json = {"results" => probe_results}.to_json
+    probe_json = if error = probe_error
+                   {"error" => error, "results" => probe_results}.to_json
+                 else
+                   {"results" => probe_results}.to_json
+                 end
     File.write("#{shim_dir}/python3", "#!/bin/sh\nprintf '%s\\n' '#{probe_json}'\n")
     File.chmod("#{shim_dir}/python3", 0o755)
   end
@@ -464,6 +470,44 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
 
       result["msg"].as_s.must_equal(DEPSOLVE_MSG)
       result.as_h.has_key?("failures").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+    end
+  end
+
+  it "carries a marked group through a bare depsolve error (issue 2216)" do
+    # markosamuli.linuxbrew's `yum: name: ["@Development Tools", git,
+    # curl, ...]` fails its resolve on Rocky 9 (the installed
+    # curl-minimal conflicts with curl), and the round's own ansible
+    # dict still carried results ["Group development installed."]:
+    # dnf.py's _ensure marks every group BEFORE base.resolve() raises
+    # and its DepsolveError catch passes results=response['results'].
+    # The probe reports what it had marked alongside its error, and
+    # this engine sent [] instead.
+    with_failing_dnf_shim("", DEPSOLVE_STDERR,
+      probe_results: ["Group development installed."], probe_error: "Depsolve Error occurred") do
+      result = PluginSpecHelper.run("yum",
+        {"name" => "[\"@Development Tools\", \"curl\"]", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
+      result.as_h.has_key?("failures").must_equal(false)
+      result["results"].as_a.map(&.as_s).must_equal(["Group development installed."])
+      result["rc"].as_i.must_equal(1)
+      result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
+    end
+  end
+
+  it "carries a marked group through package:'s bare depsolve error (issue 2216)" do
+    with_failing_dnf_shim("", DEPSOLVE_STDERR,
+      probe_results: ["Group development installed."], probe_error: "Depsolve Error occurred") do
+      result = PluginSpecHelper.run("package",
+        {"name" => "[\"@Development Tools\", \"curl\"]", "state" => "present", "use" => "dnf"})
+
+      result["msg"].as_s.must_equal(DEPSOLVE_MSG)
+      result.as_h.has_key?("failures").must_equal(false)
+      result["results"].as_a.map(&.as_s).must_equal(["Group development installed."])
       result.as_h.keys.first(5).must_equal(["changed", "msg", "rc", "results", "failed"])
     end
   end

@@ -243,7 +243,7 @@ module Krikri
             return results
 
 
-        def main():
+        def main(response_results):
             base = dnf.Base()
             _configure_base(base, cfg)
 
@@ -286,7 +286,6 @@ module Krikri
             download_only = cfg.get('download_only', False)
             allowerasing = cfg.get('allowerasing', False)
             names = cfg.get('names', [])
-            response_results = []
 
             if names == ['*'] and state == 'latest':
                 base.upgrade_all()
@@ -386,10 +385,18 @@ module Krikri
 
             return _transaction_results(base, response_results, base.resolve(allow_erasing=allowerasing), download_only)
 
+        _response_results = []
+
         try:
-            print(json.dumps({'results': main()}))
+            print(json.dumps({'results': main(_response_results)}))
         except Exception as exc:
-            print(json.dumps({'error': str(exc)}))
+            # Ansible's module raises its failure AFTER marking the request
+            # (dnf.py's _ensure raises _DnfScriptError(msg=, failures=,
+            # results=response['results']) from its base.resolve() catch),
+            # so the entries marked before the raise - "Group <id>
+            # installed." for a group in `name:`, issue #2216 - ride the
+            # fatal dict's `results`.
+            print(json.dumps({'error': str(exc), 'results': _response_results}))
         PYTHON
 
       # The `results` entries Ansible's dnf module would carry on its
@@ -533,15 +540,18 @@ module Krikri
       end
 
       # A probe that ran prints exactly one JSON object: {"results": [...]}
-      # on an answer, {"error": ...} when the goal is not answerable.
-      # Anything else (no output at all, a traceback) means THIS
-      # interpreter could not run the probe - try the next one.
+      # on an answer, {"error": ..., "results": [...]} when the goal is
+      # not answerable (the entries the module had already marked ride
+      # along, see the PROBE_PROGRAM's exception handler). Anything else
+      # (no output at all, a traceback) means THIS interpreter could not
+      # run the probe - try the next one.
       private def parse_probe_output(stdout : String) : Array(String)?
         parsed = JSON.parse(stdout.strip.lines.last? || "")
         return nil unless parsed.as_h?
         if error = parsed["error"]?
           return nil unless error.as_s?
-          return [] of String
+          marked = parsed["results"]?.try(&.as_a?)
+          return marked ? marked.map(&.as_s) : [] of String
         end
         results = parsed["results"]?.try(&.as_a?) || return nil
         results.map(&.as_s)

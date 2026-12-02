@@ -1406,8 +1406,14 @@ module Krikri
         # it goes through that same empty-failures fail_json wrapper:
         # msg/results/rc and no failures key (issue #989; #216 saw the
         # key only because its case also marked a spec unresolvable).
+        # `results` still carries whatever the module had marked before
+        # its resolve() raised - "Group <id> installed." when `name:`
+        # held a group, which the round's own ansible dict showed for a
+        # `@Development Tools` batch whose depsolve failed (issue #2216,
+        # markosamuli.linuxbrew) - so it comes from the same marking
+        # replay as every other entry of this shape.
         if depsolve_msg = depsolve_failure_msg(result[:stdout] + "\n" + result[:stderr])
-          return PluginResult.new(changed: false, failed: true, msg: depsolve_msg, results: [] of String, rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER)
+          return PluginResult.new(changed: false, failed: true, msg: depsolve_msg, results: dnf_transaction_probe_results(all_names), rc: result[:exit_code], key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_EMPTY_FAILURE_ORDER)
         end
         # A repo-metadata download failure (the repo's repomd.xml
         # 404s) matches none of the parse lines and used to reach the
@@ -1439,7 +1445,7 @@ module Krikri
           # install-failure msg for that task. The CLI's own
           # missing-spec abort hides that verdict, so the retry below
           # goes and re-resolves without the specs it can't name.
-          if depsolve_failure = depsolve_retry_failure(failures, to_install, options, result)
+          if depsolve_failure = depsolve_retry_failure(failures, to_install, options, result, all_names)
             return depsolve_failure
           end
           # Ansible's fail_json for this shape carries the survivors'
@@ -1870,7 +1876,7 @@ module Krikri
       # ansible's depsolve catch reports as the msg. nil keeps the
       # caller's canned install-failure shape - nothing was stripped,
       # nothing remains, or the survivors re-resolve clean.
-      private def depsolve_retry_failure(failures : Array(String), to_install : Array(String), options : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult?
+      private def depsolve_retry_failure(failures : Array(String), to_install : Array(String), options : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), all_names : Array(String)) : PluginResult?
         remaining = specs_without_missing(to_install, failures)
         return nil if remaining.empty? || remaining.size == to_install.size
         retry_list = remaining.map { |pth| quote_package(pth) }.join(" ")
@@ -1883,7 +1889,7 @@ module Krikri
           failed: true,
           msg: depsolve_msg,
           failures: failures,
-          results: [] of String,
+          results: dnf_transaction_probe_results(all_names),
           rc: result[:exit_code],
           key_order: PluginHelpers::DnfInstallFailures::DNF_DEPSOLVE_FAILURE_ORDER
         )
