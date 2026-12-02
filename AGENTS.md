@@ -271,9 +271,8 @@ the same investigation - not one per file touched.
 `krikri-role-tester`'s `just accuracy` (its `queries/accuracy.sql` over the stats db) shows
 full-fleet accuracy - `(CLEAN + MATCHED_FAILURE) / scored` on the `discovery` series, so agent
 reruns and fixed panels stay out - at or above 97% for a full week. The gate reads the aggregate of a
-rolling 7-day window of full-fleet rounds, never one run or one day: a 51-round run that came back
-100% (2026-11-29) is not the bar, and a week whose aggregate sits below 97% keeps the gate shut until
-a later window holds.
+rolling 7-day window of full-fleet rounds, never one run or one day: a single high-scoring run cannot
+unlock it, and a week whose aggregate sits below 97% keeps the gate shut until a later window holds.
 
 ## The real-host benchmark-round workflow
 
