@@ -7404,8 +7404,22 @@ module Krikri
         # and the `at '...'` lineage clause silently drops out of the
         # message (issue #547, lean_delivery.gitlab_runner's
         # `gitlab_ci_token | length` clause).
-        return msg unless (tok = when_token_position(task, clause_key, clause_raw || raw))
-        return with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
+        if (tok = when_token_position(task, clause_key, clause_raw || raw))
+          return with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
+        end
+        # A `block:`'s when: is evaluated on its CHILDREN, so the clause
+        # real's lineage clause points at sits ABOVE the child in the file,
+        # where the forward scan from the child's own name line never
+        # reaches it. The block's recorded per-clause positions are keyed by
+        # the exact clause the child evaluates, so a hit labels the very
+        # token real names (issue #2198, webarchitect609.jet_brains_toolbox:
+        # the block's `when: toolbox_install_for_user | length` reported
+        # 6:9 by real, no lineage clause at all by us).
+        if clause_key == "when" &&
+           (inherited_pos = task.block_inherited_when.try(&.origins).try(&.[raw]?))
+          return with_origin_clause(msg, "'#{inherited_pos[0]}:#{inherited_pos[1]}:#{inherited_pos[2]}'")
+        end
+        return msg
       end
       if h = host
         origin = var_origin_for(task, h, raw, runtime_marker: true)
