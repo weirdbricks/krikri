@@ -1,0 +1,10 @@
+---
+# The round's site.yml for lean_delivery.jenkins_slave (rocky,
+# round29936763), with the target adapted to localhost and the role
+# trimmed to its `Install requirements` task - the round's later tasks
+# (service/group/user) need root and a real jenkins master.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - lean_delivery.jenkins_slave

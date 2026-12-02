@@ -1745,6 +1745,10 @@ module Krikri
       # defer_captured_deprecations_for_display), so one attach covers both
       # paths.
       result = ResultDisplay.attach_pending_result_deprecations(result)
+      # A role (or the playbook tree) shipping its OWN module_utils copy
+      # SHADOWS ansible-core's for the module a task in it runs - see
+      # attach_role_module_utils_shadow_deprecations.
+      result = attach_role_module_utils_shadow_deprecations(task, result)
 
       if register_name = task.register
         register_result(host, register_name, result) unless register_name.empty?
@@ -4689,6 +4693,54 @@ module Krikri
     private def module_utils_import_deprecation_texts(module_name : String, collection_version : String?) : Array(String)?
       texts = ModuleUtilsDeprecations.text_import_deprecation_texts(module_name, collection_version)
       texts.empty? ? nil : texts
+    end
+
+    # Real's AnsiballZ builder searches a role's own module_utils/ BEFORE
+    # ansible-core's, so a role that vendors `module_utils/urls.py` - the
+    # usual way a role pinned itself against an older core's urls helpers -
+    # REPLACES core's copy inside every module payload a task in that role
+    # runs. The vendored file's own imports then execute with the module,
+    # and its deprecated `_text` imports deprecate exactly like the
+    # module's own would, however deep the module sits from the import
+    # statement that pulled it in (live-verified vs 2.21.6 with
+    # lean_delivery.jenkins_slave 2.1.0's module_utils/urls.py: its
+    # `package:` task carries all three to_bytes/to_native/to_text lines,
+    # issue #2217). A native plugin has no python payload to import the
+    # file with, so the model lands on the result here, controller-side,
+    # where the role tree is visible.
+    private def attach_role_module_utils_shadow_deprecations(task : Task, result : JSON::Any) : JSON::Any
+      return result unless ModuleUtilsDeprecations.payload_shadows_role_module_utils?(task.module_name)
+      hash = result.as_h? || return result
+      # Only a payload that really ran imports anything: an unreachable
+      # host, a dispatch-level failure that produced no module JSON, and a
+      # skipped result - which every plugin here reports from the ACTION
+      # layer, before a module exists - all leave the import unexecuted.
+      return result if hash["unreachable"]?.try(&.as_bool?)
+      return result if hash["_connection_failure"]?.try(&.as_bool?)
+      return result if hash["skipped"]?.try(&.as_bool?)
+      files = PythonModuleRunner.collect_module_utils_files(task.role_path, @playbook_dir)
+      return result if files.empty?
+      texts = ModuleUtilsDeprecations.role_shadow_import_deprecation_texts(task.module_name, files)
+      return result if texts.empty?
+
+      existing_entries = hash["deprecations"]?.try(&.as_a?) || [] of JSON::Any
+      existing_msgs = existing_entries.compact_map { |entry| entry["msg"]?.try(&.as_s?) }
+      fresh_entries = ModuleUtilsDeprecations
+        .role_shadow_import_deprecation_result_entries(task.module_name, files)
+        .reject { |entry| existing_msgs.includes?(entry["msg"].as_s) }
+      unless fresh_entries.empty?
+        hash["deprecations"] = JSON::Any.new(existing_entries.to_a + fresh_entries)
+      end
+
+      existing_texts = hash["_ansible_core_deprecations"]?.try(&.as_a?) || [] of JSON::Any
+      fresh_texts = texts.reject do |text|
+        existing_texts.any? { |present| present.as_s? == text }
+      end
+      unless fresh_texts.empty?
+        hash["_ansible_core_deprecations"] = JSON::Any.new(
+          existing_texts.to_a + fresh_texts.map { |text| JSON::Any.new(text) })
+      end
+      JSON::Any.new(hash)
     end
 
     # Whether wait_for_connection's four numeric args would all survive the
