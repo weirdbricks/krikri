@@ -1,0 +1,5 @@
+---
+toolbox_version: "3.2.0.65851"
+toolbox_install_for_user: ""
+toolbox_install_dir: "/home/{{ toolbox_install_for_user }}/.local/share/JetBrains/Toolbox"
+inotify_max_user_watches: "524288"

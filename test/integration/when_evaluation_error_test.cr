@@ -689,6 +689,53 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  # Issue #2198: a block:'s when: is evaluated on its CHILDREN, so real
+  # labels the resulting strict-conditional error with the BLOCK's own
+  # when: value token (webarchitect609.jet_brains_toolbox prints 6:9 for
+  # `when: toolbox_install_for_user | length` on the role's block). The
+  # forward scan from the failing child's name line can never reach a
+  # keyword sitting above it, so the block's recorded per-clause position
+  # is what the lineage clause has to follow.
+  it "labels a block-inherited int conditional with the block's when: token position" do
+    dir = File.tempname("when-block-int-origin", ".d")
+    Dir.mkdir(dir)
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
+      ---
+      toolbox_install_for_user: ""
+      YAML
+    tasks_file = File.join(dir, "roles", "testrole", "tasks", "main.yml")
+    File.write(tasks_file, <<-YAML)
+      ---
+      - name: "Install for user {{ toolbox_install_for_user }}"
+        when: toolbox_install_for_user | length
+        block:
+          - name: "Ensure installation dir exists"
+            ansible.builtin.debug:
+              msg: never runs
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - testrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    # The block's `when: ` value token sits on line 3, column 9.
+    expected = "was derived from value of type 'int' at '#{tasks_file}:3:9'"
+    output.to_s.must_include(expected, output.to_s)
+    output.to_s.must_include(%({"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '#{tasks_file}:3:9'. Conditionals must have a boolean result."}), output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
   # Issue #325: an import_tasks:'s when: is merged ahead of each imported
   # task's own when: as TWO SEPARATE strict conditionals (playbook_parser
   # keeps them in when_condition_list), so a non-boolean failure belongs to
