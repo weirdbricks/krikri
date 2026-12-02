@@ -567,6 +567,18 @@ module Krikri
       # ansible-core 2.19.4 resolves them; crystal 0.9.622 warned and
       # skipped.
       "community.crypto",
+      # containers.podman (issue #2197): smlloyd.minio_podman writes the
+      # bare `podman_image:` (the collection's other modules are written
+      # the same way in real roles). Ansible resolves the bare name
+      # against the installed collection and RUNS the module -
+      # live-verified vs 2.21.6, where the task does reach podman and
+      # fails on the pull itself. Without this entry the resolver never
+      # tries the `containers.podman.` prefix, so the task was dropped
+      # as "uses unimplemented plugin" and reported as `skipping:` even
+      # though plugins/podman_image.cr exists - which also turned the
+      # role's `when: image_pulled.changed` successor task into a skip
+      # instead of the failure Ansible stops the play at.
+      "containers.podman",
     ]
 
     # Modules whose bare-string task arg is a raw command line, not

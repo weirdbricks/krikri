@@ -1,0 +1,19 @@
+
+PLAY [minio podman image] ******************************************************
+
+TASK [Pull minio image] ********************************************************
+[ERROR]: Task failed: Module failed: Failed to pull image docker.io/minio/minio:krikri-2197-no-such-tag
+Origin: <WORK>/playbook.yml:14:7
+
+12     minio_podman_force_pull: false
+13   tasks:
+14     - name: Pull minio image
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to pull image docker.io/minio/minio:krikri-2197-no-such-tag"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

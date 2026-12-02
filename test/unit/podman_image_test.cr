@@ -54,6 +54,27 @@ describe "containers.podman.podman_image resolution" do
     task.module_name.must_equal("containers.podman.podman_image")
     Krikri::PluginManager.simple_plugin_name("containers.podman.podman_image").must_equal("podman_image")
   end
+
+  # Issue #2197: smlloyd.minio_podman writes the bare `podman_image:` and
+  # real resolves it against the installed collection and RUNS the module.
+  # Pre-fix the resolver only tried the collections listed in
+  # MODULE_SEARCH_COLLECTIONS, none matched, and the task was dropped as
+  # "uses unimplemented plugin" (a silent skip) even though the plugin
+  # existed - which also skipped the role's `when: image_pulled.changed`
+  # successor task instead of stopping the play at the failure.
+  it "resolves the bare short name to the containers.podman FQCN" do
+    task = Krikri::PlaybookParser.parse_string(
+      "- name: Bare name play\n" \
+      "  hosts: all\n" \
+      "  tasks:\n" \
+      "    - name: t\n" \
+      "      podman_image:\n" \
+      "        name: nginx\n"
+    ).plays[0].tasks[0]
+    task.module_name.must_equal("containers.podman.podman_image")
+    task.unavailable_module.must_be_nil
+    Krikri::PluginManager.simple_plugin_name(task.module_name).must_equal("podman_image")
+  end
 end
 
 # Registered-result shape parity for podman_image, live-verified against
@@ -143,5 +164,24 @@ describe "podman_image result shape" do
       Process.run("podman", ["rmi", "-f", "docker.io/library/krikri-pi-shape2:1"],
         output: Process::Redirect::Close, error: Process::Redirect::Close)
     end
+  end
+
+  # Issue #2197: a failed pull is msg-only in the pinned 1.17.0 release
+  # (fail_json(msg="Failed to pull image {image_name}")) - podman's own
+  # stderr never reaches the message and no stderr/stdout key is added
+  # (live-verified vs 2.21.6 + containers.podman 1.17.0). The tag cannot
+  # exist, so the pull fails on every machine and offline alike.
+  it "fails a pull with real's msg-only result", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    reference = "docker.io/library/krikri-pi-pull:#{Process.pid}"
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "docker.io/library/krikri-pi-pull", "tag" => Process.pid.to_s,
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Failed to pull image #{reference}")
+    result["stderr"]?.must_be_nil
+    result["stdout"]?.must_be_nil
   end
 end
