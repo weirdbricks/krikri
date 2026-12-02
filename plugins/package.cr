@@ -252,6 +252,26 @@ module Krikri
             end
           end
         end
+        # `package: {upgrade: dist}` with no `name:` - Ansible's package
+        # action plugin forwards `upgrade:` verbatim to the apt module,
+        # whose main() calls upgrade() over the whole pending set
+        # (`apt-get dist-upgrade`, or `upgrade --with-new-pkgs`) and exits
+        # changed when apt actually upgraded something. Anything here that
+        # ignored the parameter left the host unpatched while reporting ok:
+        # lfit.system-update's "Update all packages" task (round
+        # 29937512, issue #2250) is exactly that shape, and its cold run
+        # diverged (ansible=changed, krikri=ok) because a freshly
+        # provisioned host always has pending updates.
+        if (upgrade_mode = apt_upgrade_mode) && (requested_package_manager || detect_package_manager()) == "apt"
+          # apt.py's main() refreshes the cache before upgrade() runs
+          # whenever update_cache: is set, and fails the task rather than
+          # upgrading off the unrefreshed lists.
+          if update_cache && !@check_mode
+            refresh = update_cache_only
+            return refresh if refresh.failed?
+          end
+          return handle_apt_upgrade(upgrade_mode, expand_dpkg_options, @params["lock_timeout"]?.try(&.to_i) || 60)
+        end
         return update_cache ? update_cache_only : PluginResult.new(
           changed: false,
           failed: false,
@@ -811,6 +831,22 @@ module Krikri
       use = @params["use"]?
       use = nil if use == "auto"
       use || @vars["ansible_package_use"]?.try(&.as_s?)
+    end
+
+    # apt's own argspec choices for `upgrade:` (ansible-doc apt) - the
+    # package action plugin forwards the value verbatim to that module.
+    APT_UPGRADE_MODES = %w[dist full no safe yes]
+
+    # The `upgrade:` mode this task asks the apt backend to run, nil when
+    # it asks for none. `upgrade: no` is apt's argspec default spelled
+    # out, which apt.py maps to no upgrade at all (`if p['upgrade'] ==
+    # 'no': p['upgrade'] = None`). A value outside the argspec's choices
+    # is left to the existing no-op exit rather than guessed at: real
+    # rejects it at argspec time, which is the argspec-validation gap
+    # this module already has for every backend-specific parameter.
+    private def apt_upgrade_mode : String?
+      return nil unless (mode = @params["upgrade"]?) && mode != "no"
+      APT_UPGRADE_MODES.includes?(mode) ? mode : nil
     end
 
     # One detection per plugin process: a single task asks several times (an
@@ -2646,7 +2682,7 @@ module Krikri
               msg: "unable to install additional packages when upgrading all installed packages"
             )
           end
-          return handle_apt_wildcard_latest(dpkg_opts, lock_timeout)
+          return handle_apt_upgrade("yes", dpkg_opts, lock_timeout)
         end
         if @check_mode
           # --simulate before the operation: apt's boolean options eat a
@@ -2772,21 +2808,29 @@ module Krikri
       end
     end
 
-    # apt.py's upgrade(module, 'yes', ...) - what `name: "*"` +
-    # `state: latest` resolves to (see the gate in handle_apt). Command
-    # shape is apt.py's own format string:
+    # apt.py's upgrade(module, mode, ...) for every `upgrade:` mode -
+    # a bare `upgrade:` (no `name:`) resolves here through the same
+    # handler `name: "*"` + `state: latest` has always used, because
+    # apt.py routes that wildcard to upgrade(module, 'yes', ...) itself.
+    # Command shape is apt.py's own format string:
     # `apt-get -y <dpkg_options> <force> <fail_on_autoremove>
     # <allow_unauthenticated> <allow_downgrade> [<--simulate>]
-    # upgrade --with-new-pkgs [<--auto-remove>] [< -t '<release>'>]`,
-    # inside DEBIAN_FRONTEND=noninteractive like this module's other
-    # apt-get calls. Result shape is apt.py's upgrade() exit:
+    # <upgrade_command> [<--auto-remove>] [< -t '<release>'>]`, inside
+    # DEBIAN_FRONTEND=noninteractive like this module's other apt-get
+    # calls. Result shape is apt.py's upgrade() exit:
     # exit_json(changed, msg=out, stdout=out, stderr=err, diff={}) or
     # its APT_GET_ZERO exit without diff, and fail_json(msg="'<cmd>'
     # failed: <err>", stdout=out, rc=rc) on a non-zero rc (mirrors
     # apt.cr's own handle_wildcard_latest - live-verified there).
-    private def handle_apt_wildcard_latest(dpkg_opts : String, lock_timeout : Int32) : PluginResult
+    private def handle_apt_upgrade(mode : String, dpkg_opts : String, lock_timeout : Int32) : PluginResult
+      # `upgrade: full` and `upgrade: dist` both spell apt-get's
+      # dist-upgrade (apt.py's full branch additionally installs what the
+      # resolution can still not upgrade, which only aptitude's
+      # spelling expresses); safe/yes are the plain upgrade that may pull
+      # in new dependencies, apt.py's `upgrade --with-new-pkgs`.
+      upgrade_command = mode.in?("dist", "full") ? "dist-upgrade" : "upgrade --with-new-pkgs"
       autoremove = true?(@params["autoremove"]?) ? "--auto-remove" : ""
-      upgrade_command = "upgrade --with-new-pkgs #{autoremove}"
+      upgrade_command += " #{autoremove}" unless autoremove.empty?
       flags = [
         dpkg_opts,
         true?(@params["force"]?) ? "--force-yes" : "",
