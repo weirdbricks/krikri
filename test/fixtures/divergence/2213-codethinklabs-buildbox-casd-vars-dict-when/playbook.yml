@@ -1,0 +1,42 @@
+---
+# codethinklabs.buildbox_casd (round 29936777): the role's own
+# "Validate configuration" task, verbatim, over the role's defaults for the
+# values it reads. Every cert default is empty and casd_proxy_certdir is
+# set, so the clause's first operand is always false and `vars[item]` is
+# never evaluated - ansible still prints the internal-`vars`-dict
+# deprecation, because jinja2 resolves the expression frame's names up
+# front.
+- hosts: local
+  gather_facts: false
+  vars:
+    casd_proxy_certdir: "/srv/buildbox_casd/certs"
+    casd_proxy_cas_server_cert: ""
+    casd_proxy_cas_client_cert: ""
+    casd_proxy_cas_client_key: ""
+    casd_proxy_ac_server_cert: ""
+    casd_proxy_ac_client_cert: ""
+    casd_proxy_ac_client_key: ""
+    casd_proxy_asset_server_cert: ""
+    casd_proxy_asset_client_cert: ""
+    casd_proxy_asset_client_key: ""
+    casd_proxy_execution_server_cert: ""
+    casd_proxy_execution_client_cert: ""
+    casd_proxy_execution_client_key: ""
+  tasks:
+    - name: Validate configuration
+      ansible.builtin.fail:
+        msg: key/certificate content is provided but certificate directory is not defined
+      when: not casd_proxy_certdir and vars[item]
+      with_items:
+        - casd_proxy_cas_server_cert
+        - casd_proxy_cas_client_cert
+        - casd_proxy_cas_client_key
+        - casd_proxy_ac_server_cert
+        - casd_proxy_ac_client_cert
+        - casd_proxy_ac_client_key
+        - casd_proxy_asset_server_cert
+        - casd_proxy_asset_client_cert
+        - casd_proxy_asset_client_key
+        - casd_proxy_execution_server_cert
+        - casd_proxy_execution_client_cert
+        - casd_proxy_execution_client_key

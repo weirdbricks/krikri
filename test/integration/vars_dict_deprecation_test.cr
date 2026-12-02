@@ -255,6 +255,35 @@ describe "internal vars dictionary deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(VARS_DICT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "warns for a dict read the clause's first operand short-circuits" do
+    # jinja2 opens an expression's frame by resolving every name it loads
+    # BEFORE any operator runs, and ansible tags the dict itself, so the
+    # read - and its block - happens even when the arm naming `vars` is
+    # the one a false first operand short-circuits (live-verified against
+    # 2.21.6, issue #2213: codethinklabs.buildbox_casd's `when: not
+    # casd_proxy_certdir and vars[item]`, whose certdir default is always
+    # set). Origin is the when: value token, like every other clause read.
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          certdir: /srv/certs
+        tasks:
+          - name: short-circuited dict read
+            debug:
+              msg: "c"
+            when: not certdir and vars[item]
+            loop: [casd_proxy_cas_server_cert]
+      PLAYBOOK
+
+    stdout.must_include("TASK [short-circuited dict read]")
+    stderr.must_include("[DEPRECATION WARNING]: #{VARS_DICT_DEPRECATION_TEXT}\n")
+    stderr.must_include(":10:13\n")
+    stderr.must_include("when: not certdir and vars[item]")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(VARS_DICT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "warns at the block when: token for a skipped block's is-defined test" do
     # A skipped block's when: is still a real evaluation in ansible -
     # every child's "skipping" line carries its deprecation, at the

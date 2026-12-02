@@ -3943,11 +3943,21 @@ module Krikri
         emit_fact_deprecation(fact_read_origin(name))
         return
       end
+      # The magic name whose resolution materializes the whole scope: its
+      # read is the `vars`-dict deprecation, not a fact read, and it holds
+      # even when the arm naming it is the one an `and`/`or` short-circuits
+      # - jinja2's frame opens with one `resolve('vars')` and ansible tags
+      # the dict itself, so the tagged read happens before any operator runs
+      # (live-verified against 2.21.6: codethinklabs.buildbox_casd's
+      # `when: not casd_proxy_certdir and vars[item]` warns although the
+      # first operand is always false, issue #2213).
+      if name == "vars"
+        emit_vars_dict_deprecation(vars_dict_read_origin)
+        return
+      end
       return unless resolver
-      # The magic name whose resolution materializes the whole scope (and
-      # whose deprecation is the `vars`-dict one, not a fact read), plus
-      # the scope dictionaries a name read never templates.
-      return if name == "vars" || name == "hostvars" || name == "play_hosts" || name == "omit"
+      # The scope dictionaries a name read never templates.
+      return if name == "hostvars" || name == "play_hosts" || name == "omit"
       raw = vars[name]?
       return unless raw && raw.raw.is_a?(String)
       resolver.resolve(name)

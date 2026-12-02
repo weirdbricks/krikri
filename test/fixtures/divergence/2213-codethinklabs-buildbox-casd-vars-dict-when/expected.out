@@ -1,0 +1,32 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Validate configuration] **************************************************
+skipping: [localhost] => (item=casd_proxy_cas_server_cert) 
+skipping: [localhost] => (item=casd_proxy_cas_client_cert) 
+skipping: [localhost] => (item=casd_proxy_cas_client_key) 
+skipping: [localhost] => (item=casd_proxy_ac_server_cert) 
+skipping: [localhost] => (item=casd_proxy_ac_client_cert) 
+skipping: [localhost] => (item=casd_proxy_ac_client_key) 
+skipping: [localhost] => (item=casd_proxy_asset_server_cert) 
+skipping: [localhost] => (item=casd_proxy_asset_client_cert) 
+skipping: [localhost] => (item=casd_proxy_asset_client_key) 
+skipping: [localhost] => (item=casd_proxy_execution_server_cert) 
+skipping: [localhost] => (item=casd_proxy_execution_client_cert) 
+skipping: [localhost] => (item=casd_proxy_execution_client_key) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:29:13
+
+27       ansible.builtin.fail:
+28         msg: key/certificate content is provided but certificate directory is not defined
+29       when: not casd_proxy_certdir and vars[item]
+               ^ column 13
+
+Use the `vars` and `varnames` lookups instead.
+
