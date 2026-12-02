@@ -1,0 +1,18 @@
+# drwahl.grafana_containerized's "Pull latest Grafana container image"
+# task (issue #2192), copied verbatim from the role's tasks/main.yml. The
+# play is pointed at localhost and carries the two values the task reads
+# from the role's defaults/main.yml, since only the first task runs: the
+# argument-spec walk crashes before the module body, so nothing pulls an
+# image or touches a daemon.
+- name: grafana containerized image pull
+  hosts: localhost
+  gather_facts: false
+  vars:
+    docker_grafana_container_image: 'grafana/grafana'
+    docker_grafana_container_image_tag: 'latest'
+  tasks:
+    - name: Pull latest Grafana container image
+      docker_image:
+        name: "{{ docker_grafana_container_image | default('grafana/grafana') }}"
+        tag: "{{ docker_grafana_container_image_tag | default('latest') }}"
+        pull: yes
