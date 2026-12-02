@@ -1,0 +1,19 @@
+---
+# The task krikri-role-tester extracted from lfit.python-install (issue
+# #2249); only the play is adapted to run it against localhost. The role runs
+# the block under `become: true`, which a localhost capture cannot do, and the
+# git probe fails before any privileged work.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Install Python 3.x versions via pyenv
+      environment:
+        PYENV_ROOT: /opt/pyenv
+        PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'
+      block:
+        - name: 'Install pyenv v2.4.13'
+          ansible.builtin.git:
+            repo: https://github.com/pyenv/pyenv.git
+            dest: /opt/pyenv
+            version: v2.4.13

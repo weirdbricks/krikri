@@ -224,6 +224,16 @@ module Krikri
     # (templates still raw inside) or the raw templated string form,
     # substituted and merged in order at execution.
     property inherited_environment : Array(Hash(String, String) | String) = [] of Hash(String, String) | String
+    # Source position of each #inherited_environment entry, layer for layer:
+    # the env-var NAME mapped to the file and line its value token sits on.
+    # Ansible templates the keyword's leaves as tagged YAML scalars, so a
+    # top-level fact read inside one prints the INJECT_FACTS_AS_VARS block
+    # Origin'd at THAT token - for a layer inherited from an enclosing block
+    # that is the block's own `environment:` line, not the child task's
+    # (lfit.python-install's block-level PATH, issue #2249). A layer with no
+    # recorded origins (a string-form `environment:`, or a host without a
+    # source map) leaves its reads silent rather than misattributing them.
+    property inherited_environment_origins : Array(Hash(String, {String, Int32})) = [] of Hash(String, {String, Int32})
     # `no_log: true` - suppress this task's result detail. A SECURITY
     # control: it is how a playbook keeps a password, token or key out
     # of the log. Previously unparsed and unused, so every such task
@@ -1532,6 +1542,10 @@ module Krikri
     # become/check_mode/timeout use; each task snapshots the list at
     # parse time (Task#inherited_environment).
     property environment_layers : Array(Hash(String, String) | String) = [] of Hash(String, String) | String
+    # Source position of each #environment_layers entry, layer for layer -
+    # see Task#inherited_environment_origins, which each task snapshots from
+    # this list alongside the layers themselves.
+    property environment_layer_origins : Array(Hash(String, {String, Int32})) = [] of Hash(String, {String, Int32})
     # `vars_prompt:` - name/prompt/private/default per entry, asked
     # before the play runs.
     property vars_prompt : Array(Hash(String, String)) = [] of Hash(String, String)
@@ -3173,6 +3187,7 @@ module Krikri
       # task's or block's own environment: wins per variable.
       if play_env = parse_environment_value(yaml["environment"]?)
         play.environment_layers = [play_env]
+        play.environment_layer_origins = [environment_entry_origins(yaml["environment"]?, source_file, source_map, index.to_s)]
       end
 
       # vars_prompt: each entry is a mapping with at least a name; the
@@ -5461,6 +5476,7 @@ module Krikri
       # environment: (the ambient layer list) applies to this task too;
       # the executor overlays the task's own env on top of it.
       task.inherited_environment = play.environment_layers
+      task.inherited_environment_origins = play.environment_layer_origins
 
       # Parse tags
       # Parse loop / with_* (checked in this priority order; first match wins,
@@ -7998,8 +8014,11 @@ module Krikri
       # instead of clobbering it; a templated string layer stays raw
       # and resolves at execution.
       saved_environment_layers = play.environment_layers
+      saved_environment_origins = play.environment_layer_origins
       if block_env = parse_environment_value(task_hash["environment"]?)
         play.environment_layers = saved_environment_layers + [block_env]
+        play.environment_layer_origins = saved_environment_origins +
+                                         [environment_entry_origins(task_hash["environment"]?, source_file, source_map, task_source_prefix(source_prefix, source_index))]
       end
 
       # ensure-restore, not fall-through-restore: if a child parse raises
@@ -8039,6 +8058,7 @@ module Krikri
         play.task_timeout_expr = saved_task_timeout_expr
         play.throttle_value = saved_throttle
         play.environment_layers = saved_environment_layers
+        play.environment_layer_origins = saved_environment_origins
       end
 
       # Real inherits a block's own scalar `when:` into every task under
@@ -10664,6 +10684,28 @@ module Krikri
       return value unless source_file && source_map
       return value unless pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/throttle")
       value.with_origin({File.expand_path(source_file), pos[0], pos[1]})
+    end
+
+    # The value token of every entry in an `environment:` mapping, keyed by
+    # env-var name - see Task#inherited_environment_origins. *prefix* is the
+    # source-map path of the statement that WROTE the keyword (a play's own
+    # index at play scope, a block's prefix+index in a task list), matching
+    # how every other sourced keyword locates its token.
+    #
+    # Best-effort like every other source-map lookup: a host without a map,
+    # or a string-form `environment: "{{ proxy_env }}"` (whose entries have
+    # no tokens of their own), yields no origins, and reads inside those
+    # entries stay silent instead of being pinned to the wrong line.
+    private def self.environment_entry_origins(yaml : YAML::Any?, source_file : String?, source_map : YamlSourceMap?, prefix : String) : Hash(String, {String, Int32})
+      origins = Hash(String, {String, Int32}).new
+      return origins unless source_file && source_map
+      return origins unless entries = yaml.try(&.as_h?)
+      entries.each_key do |key|
+        name = safe_yaml_to_string(key)
+        next unless pos = source_map.at?("#{prefix}/environment/#{name}")
+        origins[name] = {File.expand_path(source_file), pos[0]}
+      end
+      origins
     end
 
     # Ansible flattens nested tag lists (`tags: [[a, b], c]` -> a, b, c),

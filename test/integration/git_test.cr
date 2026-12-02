@@ -1019,6 +1019,23 @@ describe "git plugin param coverage" do
     result["msg"].as_s.must_include("Failed to find required executable")
   end
 
+  it "quotes the task environment's PATH when git is not on it" do
+    # get_bin_path reads the MODULE process's PATH, which the task's
+    # `environment:` keyword has already replaced (issue #1992), so a
+    # directory the keyword prepends belongs in the failure message - the
+    # plugin process's own ENV does not carry it (issue #2249,
+    # lfit.python-install's `PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'`,
+    # which real ansible reports with the /opt/pyenv/bin prefix).
+    repo = tmp_path("git-fixture-task-env-path")
+    build_fixture_repo(repo)
+
+    result = PluginSpecHelper.run("git", {"repo" => repo}, {} of String => String, "localhost",
+      env: {"PATH" => "/opt/pyenv/bin:/nonexistent-git-path"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include(%(in paths: /opt/pyenv/bin:/nonexistent-git-path))
+  end
+
   it "requires dest before probing a missing executable:" do
     # ...but the dest check itself runs BEFORE git_version()'s probe, so
     # with no dest at all the dest message is the one reported.

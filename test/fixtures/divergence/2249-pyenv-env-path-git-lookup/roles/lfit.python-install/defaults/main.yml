@@ -1,0 +1,11 @@
+---
+pyenv_version: v2.4.13
+python38_version: 3.8.20
+python39_version: 3.9.20
+python310_version: 3.10.15
+python311_version: 3.11.10
+python312_version: 3.12.6
+
+python_versions:
+  - '{{ python39_version }}'
+  - '{{ python38_version }}'

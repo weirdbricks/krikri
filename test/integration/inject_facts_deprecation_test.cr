@@ -2635,6 +2635,60 @@ describe "INJECT_FACTS_AS_VARS deprecation from an environment: value" do
     (stderr.index!("Origin: #{playbook}:10:15") < stderr.index!("Origin: #{playbook}:11:16")).must_equal(true)
     stderr.includes?("While processing").must_equal(false)
   end
+
+  # Issue #2249, lfit.python-install: the same keyword written on the
+  # enclosing BLOCK reaches the child task as an inherited layer, and real
+  # still origins the read at the block's own entry - the leaf it templated -
+  # not at the child task that consumed the dict. The inherited layer was
+  # rendered with no templated-param site, so this block vanished while the
+  # task- and block-level `when:` reads still warned.
+  it "origins a block-level entry at the block's own value token" do
+    stderr, playbook = run_check_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: pyenv block
+            environment:
+              PYENV_ROOT: /opt/pyenv
+              PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'
+            block:
+              - name: install pyenv
+                ansible.builtin.command:
+                  cmd: cargo build --release
+                  creates: /tmp/krikri-absent-artifact.so
+      PLAYBOOK
+
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:8:15\n")
+    stderr.must_include("8         PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'\n")
+    stderr.must_include("                ^ column 15")
+    stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
+  end
+
+  # ...and the layer a PLAY writes warns the same way, at the play's own
+  # token: real merges play > block > task environments before templating
+  # them, so a play-level entry keeps its own position (live-verified
+  # against 2.21.6, which reports playbook.yml:5:11 for the play below).
+  it "origins a play-level entry at the play's own value token" do
+    stderr, playbook = run_check_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        environment:
+          PATH: '/playlevel/bin:{{ ansible_env.PATH }}'
+        tasks:
+          - name: build sudo_pair
+            ansible.builtin.command:
+              cmd: cargo build --release
+              creates: /tmp/krikri-absent-artifact.so
+      PLAYBOOK
+
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("Origin: #{playbook}:5:11\n")
+    stderr.must_include("5     PATH: '/playlevel/bin:{{ ansible_env.PATH }}'\n")
+    stderr.must_include("            ^ column 11")
+  end
 end
 
 # This engine pre-renders a task-level `vars:` value to decide whether the
