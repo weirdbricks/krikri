@@ -393,6 +393,48 @@ describe "apt_key plugin" do
     result["msg"].as_s.wont_include("Failed to fetch key")
   end
 
+  it "reports a failed url: key-material parse as ansible's 'inline data' plus gpg's own stderr (issue #2214)" do
+    # darkwizard242.adoptopenjdk's key URL (adoptopenjdk.jfrog.io) now
+    # redirects to an HTML page, so the fetched bytes are not a PGP key
+    # and the no-id: derivation fails. ansible's get_key_id_from_data
+    # hands gpg the bytes on STDIN as filename '-', so its failure reads
+    # "Unable to extract key from 'inline data'" and carries the parse's
+    # stdout/stderr - never a path, and never only a msg. krikri named
+    # its staging tempfile there (a random value where ansible has a
+    # constant) and dropped gpg's stderr, which is the whole diagnostic.
+    state = apt_key_spec_state_file
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "#{APT_KEY_TEST_BASE}/key.asc"}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Unable to extract key from 'inline data'")
+      result["stdout"].as_s.must_equal("")
+      result["stdout_lines"].as_a.must_be_empty
+      result["stderr"].as_s.must_include("gpg: no valid OpenPGP data found.")
+      result["stderr_lines"].as_a.last.as_s.must_equal("gpg: processing message failed: Unknown system error")
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "names the file: path, quoted, when a key-material parse fails on file: (issue #2214)" do
+    # The other half of ansible's get_key_id_from_file: with file:
+    # material gpg reads that path itself, and the failure names it -
+    # still inside the format string's own single quotes.
+    key_path = PluginSpecHelper.tmp_path("invalid-key.asc")
+    File.write(key_path, FAKE_KEY_BODY)
+
+    state = apt_key_spec_state_file
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"state" => "present", "file" => key_path}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to extract key from '#{key_path}'")
+      result["stderr"].as_s.must_include("gpg: no valid OpenPGP data found.")
+    end
+    File.delete(state) rescue nil
+  end
+
   it "trims whitespace around a url: the way urllib's Request() does (YAML folded url:, issue #1864)" do
     # iancleary.nodejs writes the key url as a YAML folded block
     # (`url: >`), so the module receives it with a trailing newline.

@@ -2130,9 +2130,18 @@ describe "get_url plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    io = IO::Memory.new
-    Compress::Gzip::Writer.open(io, &.print("gzip-body-here"))
-    File.read(dest).must_equal(io.to_s)
+    # Re-gzipping here to build an expected byte string is only stable
+    # within one second: Crystal's Gzip writer stamps the CURRENT unix
+    # time into the header's MTIME field, and the server gzipped its own
+    # copy when it answered, so a second boundary between the download
+    # and this assert shifts the bytes by one (a run that straddled one
+    # failed here on an otherwise identical payload). Compare what the
+    # stored bytes mean instead - still verbatim on the wire (the gzip
+    # magic survived, nothing inflated it) and the same body once
+    # decompressed.
+    stored = File.read(dest)
+    stored.to_slice[0, 2].hexstring.must_equal("1f8b")
+    Compress::Gzip::Reader.open(IO::Memory.new(stored), &.gets_to_end).must_equal("gzip-body-here")
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end
