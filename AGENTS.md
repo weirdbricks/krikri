@@ -267,6 +267,12 @@ registration (and its past sync drift, e.g. the `apt_key` omission) is gone.
 behavior (not doc-only commits). One bump per logical fix or tightly-related group of fixes found in
 the same investigation - not one per file touched.
 
+`1.0.0` is gated on measured parity, not on a feature list: bump to it only once
+`krikri-role-tester`'s `just accuracy` (its `queries/accuracy.sql` over the stats db) shows
+full-fleet accuracy - `(CLEAN + MATCHED_FAILURE) / scored` on the `discovery` series, so agent
+reruns and fixed panels stay out - at or above 97%. The per-run and per-day tables there are what the
+decision reads, never a single round, and a lone day below the bar is not a release blocker.
+
 ## The real-host benchmark-round workflow
 
 This is the primary way bugs get found - unit tests alone (6000+) have never been enough; every real
