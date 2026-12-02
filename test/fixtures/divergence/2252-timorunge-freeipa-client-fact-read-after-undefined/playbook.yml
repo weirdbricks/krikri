@@ -1,0 +1,12 @@
+---
+# timorunge.freeipa_client (ubuntu, round round29937494): the role's own
+# defaults/main.yml and freeipa-client-install.yml, with the role's other
+# tasks dropped - they install the FreeIPA client packages with apt and look
+# up the distro's vars file, which a case host has neither the packages nor
+# the config for. The task still fails where the round's did: its command
+# args name the same unconfigured `freeipa_client_domain`, so no command
+# ever runs.
+- hosts: local
+  gather_facts: true
+  roles:
+    - timorunge.freeipa_client

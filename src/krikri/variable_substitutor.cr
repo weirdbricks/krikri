@@ -2447,6 +2447,14 @@ module Krikri
       stack.last[raw] = message
     end
 
+    # How many leaves the innermost deferred-leaf scope on this fiber holds.
+    # A walk over a container compares it before and after an item to learn
+    # whether that item is one real ansible's render never gets past (see
+    # JinjaRenderer.rerender_nested_templates' Array branch).
+    def self.deferred_leaf_count : Int32
+      @@deferred_leaf_scopes[Fiber.current]?.try(&.last.size) || 0
+    end
+
     # The message of the first deferred leaf whose raw template text is
     # still present in *rendered*, or nil when the span never consumed
     # one. See #enter_deferred_leaf_scope. An occurrence that is still

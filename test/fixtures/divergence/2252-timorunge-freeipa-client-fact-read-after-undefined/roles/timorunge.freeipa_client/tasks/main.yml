@@ -1,0 +1,2 @@
+---
+- include_tasks: freeipa-client-install.yml
