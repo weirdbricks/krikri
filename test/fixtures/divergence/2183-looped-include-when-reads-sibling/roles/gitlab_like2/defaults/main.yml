@@ -1,0 +1,10 @@
+---
+# The role's own defaults/main.yml entry for the runner list: its `name`
+# leaf is a deprecated top-level fact's own value, its `token` key is absent
+# (commented out upstream), so the include's `when:` below reads only
+# siblings of the tagged leaf.
+gitlab_runner_registration_token: ""
+
+gitlab_runner_runners:
+  - name: "{{ ansible_hostname }}"
+    state: present

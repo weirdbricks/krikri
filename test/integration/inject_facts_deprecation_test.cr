@@ -2980,3 +2980,95 @@ describe "INJECT_FACTS_AS_VARS deprecation from a looped include's vars: value" 
     err.must_include("Origin: #{tasks}:5:18\n")
   end
 end
+
+# Issue #2183, riemers.ansible-gitlab-runner: the role's looped
+# include_tasks: whose `when:` reads only a SIBLING of the item's tagged
+# `name` leaf. Real keeps a loop item's members unrendered until an access
+# reaches them, so `runner.token is defined` never runs the tagged leaf's
+# template and prints no block at the when: token; the item skips, so
+# nothing consumes the include's `vars:` value either. krikri charged every
+# read of the loop variable with the tag and printed a block at the when:
+# clause (byte-compared against ansible-core 2.21.6).
+describe "INJECT_FACTS_AS_VARS deprecation from a tagged loop item's sibling" do
+  it "stays silent at a when: that reads only a sibling of the tagged leaf" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-sibling-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "regsib")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+
+    defaults = File.join(role, "defaults", "main.yml")
+    File.write(defaults, <<-YAML)
+      ---
+      registration_token: ''
+
+      runners:
+        - name: "{{ ansible_hostname }}"
+          state: present
+      YAML
+
+    tasks = File.join(role, "tasks", "main.yml")
+    File.write(tasks, <<-YAML)
+      ---
+      - name: Register runner
+        ansible.builtin.include_tasks: inner.yml
+        vars:
+          runner_name: "{{ runner.name | default(ansible_facts['hostname'] + '-' + runner_index | string) }}"
+        when: runner.token is defined or registration_token | string | length > 0
+        loop: "{{ runners }}"
+        loop_control:
+          index_var: runner_index
+          loop_var: runner
+      YAML
+
+    File.write(File.join(role, "tasks", "inner.yml"), <<-YAML)
+      ---
+      - name: Show runner
+        ansible.builtin.debug:
+          msg: "{{ runner_name }}"
+      YAML
+
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - regsib
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    stdout.to_s.must_include("skipping: [localhost]")
+    # The item leaf's own declaration and the skipped item's loop_var
+    # label - never the when: clause, whose read renders no member.
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    err.must_include("Origin: #{defaults}:5:11\n")
+    err.includes?("runner.token is defined").must_equal(false)
+  end
+
+  it "prints no block at a task param that reads only a sibling" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - name: "{{ ansible_user_id }}"
+              shell: /bin/bash
+        tasks:
+          - name: read the sibling
+            debug:
+              msg: "{{ item.shell }}"
+            loop: "{{ users }}"
+      PLAYBOOK
+
+    # The item's own leaf declaration plus real's "While processing 'item'"
+    # label form - never the msg: token.
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    stderr.must_include("While processing 'item'")
+    stderr.includes?("msg: \"{{ item.shell }}\"").must_equal(false)
+  end
+end

@@ -1621,7 +1621,13 @@ module Krikri
     # with gather_facts: false raised "'ansible_os_family' is undefined" where
     # real raises "No filter named 'version_compare'.").
     return nil if ConditionalEvaluator.compile_time_name_error?(expr, vars)
-    VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
+    # The probe's reads are speculative (real templates the expression
+    # once), so they narrow to the members *expr* actually reaches -
+    # otherwise a loop item's tagged member would warn again here for a
+    # clause that reads only its siblings (issue #2183).
+    VariableSubstitutor::ExpressionReadPaths.with_scope(expr, vars) do
+      VariableSubstitutor::JinjaRenderer.evaluate_structured(expr, vars, strict: true)
+    end
     nil
   rescue e : KrikriJinja::TemplateError
     return nil unless e.kind == KrikriJinja::ErrorKind::Undefined
@@ -3518,26 +3524,34 @@ module Krikri
     end
 
     # Fiber-scoped probes behind #with_fact_read_probe: the loop executor
-    # needs to know whether an ITEM's own value ended up being a deprecated
-    # fact's VALUE (ansible tags the value, not the name), because every
-    # later read of such an item trips the deprecation again in that read's
-    # own templating operation (see #emit_loop_item_fact_deprecation).
+    # needs to know which of an ITEM's own values ended up being a
+    # deprecated fact's VALUE (ansible tags the value, not the name),
+    # because a later read of such a value trips the deprecation again in
+    # that read's own templating operation (see
+    # #emit_loop_item_fact_deprecation). The paths are kept per member:
+    # real keeps a container's members unrendered until an access reaches
+    # them, so only a read of the tagged member itself warns.
     class FactReadProbe
-      property? tethered : Bool = false
+      getter tagged_paths = [] of Array(String)
+
+      def record(path : Array(String)) : Nil
+        tagged_paths << path unless tagged_paths.includes?(path)
+      end
     end
 
     @@fact_read_probes = {} of Fiber => Array(FactReadProbe)
 
-    # Runs *block* with a fact-read probe open, returning its value and
-    # whether it resolved a bare reference to a top-level fact's value.
-    def self.with_fact_read_probe(& : -> T) : {T, Bool} forall T
+    # Runs *block* with a fact-read probe open, returning its value and the
+    # paths of the values it resolved from a bare reference to a top-level
+    # fact (empty for a value ansible never tags).
+    def self.with_fact_read_probe(& : -> T) : {T, Array(Array(String))} forall T
       fiber = Fiber.current
       probe = FactReadProbe.new
       probes = (@@fact_read_probes[fiber] ||= Array(FactReadProbe).new)
       probes.push(probe)
       begin
         result = yield
-        {result, probe.tethered?}
+        {result, probe.tagged_paths}
       ensure
         probes.pop
         @@fact_read_probes.delete(fiber) if probes.empty?
@@ -3548,19 +3562,20 @@ module Krikri
     # fact's own value. *expression* is the WHOLE template text if the
     # render covered one bare `{{ name }}` span, nil for anything else
     # (mixed literal text, a filter chain, a dotted access) - those build a
-    # fresh value ansible never tags.
-    def self.note_bare_fact_reference(expression : String?, vars : Hash(String, JSON::Any)) : Nil
+    # fresh value ansible never tags. *path* is where that value sits inside
+    # the probed item (the item itself for no key/index path).
+    def self.note_bare_fact_reference(expression : String?, vars : Hash(String, JSON::Any), path : Array(String) = [] of String) : Nil
       return unless expression
       return unless expression.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       return unless top_level_fact_name?(expression, vars)
-      @@fact_read_probes[Fiber.current]?.try(&.last?).try(&.tethered = true)
+      @@fact_read_probes[Fiber.current]?.try(&.last?).try(&.record(path))
     end
 
     # #note_bare_fact_reference for a whole template STRING: only a single
     # `{{ <bare name> }}` span hands back the fact's own value, while mixed
     # text or a filter chain builds a fresh untagged one.
-    def self.note_bare_fact_template(template : String, vars : Hash(String, JSON::Any)) : Nil
-      @@fact_read_probes[Fiber.current]?.try(&.last?).try(&.tethered = true) if bare_fact_template?(template, vars)
+    def self.note_bare_fact_template(template : String, vars : Hash(String, JSON::Any), path : Array(String) = [] of String) : Nil
+      @@fact_read_probes[Fiber.current]?.try(&.last?).try(&.record(path)) if bare_fact_template?(template, vars)
     end
 
     def self.bare_fact_template?(template : String, vars : Hash(String, JSON::Any)) : Bool
@@ -3594,17 +3609,17 @@ module Krikri
     end
 
     # One loop iteration's own state for the deferred fact reads below:
-    # *loop_var* is the name the item is bound under, *pending* whether the
-    # item's value IS a deprecated fact's own value (see
+    # *loop_var* is the name the item is bound under, *tagged_paths* where
+    # inside the item a deprecated fact's own value sits (see
     # #emit_loop_item_fact_deprecation).
     class LoopItemFactState
       getter loop_var : String
-      property? pending : Bool
+      property tagged_paths : Array(Array(String))
       # The iteration this state belongs to (-1 until the loop executor
       # binds one), used to keep each item's deprecation entries its own.
       property index : Int32
 
-      def initialize(@loop_var : String, @pending : Bool = false, @index : Int32 = -1)
+      def initialize(@loop_var : String, @tagged_paths : Array(Array(String)) = [] of Array(String), @index : Int32 = -1)
       end
     end
 
@@ -3623,8 +3638,8 @@ module Krikri
       @@loop_item_fact_states.delete(fiber) if stack.empty?
     end
 
-    def self.loop_item_fact_pending=(pending : Bool) : Nil
-      @@loop_item_fact_states[Fiber.current]?.try(&.last?).try(&.pending = pending)
+    def self.loop_item_fact_tagged_paths=(tagged_paths : Array(Array(String))) : Nil
+      @@loop_item_fact_states[Fiber.current]?.try(&.last?).try(&.tagged_paths = tagged_paths)
     end
 
     def self.loop_item_fact_index=(index : Int32) : Nil
@@ -3632,21 +3647,34 @@ module Krikri
     end
 
     # Emits the INJECT_FACTS_AS_VARS deprecation for a READ of the loop
-    # variable itself when the item bound to it IS a deprecated fact's own
-    # value: ansible tags the VALUE (not just the name), so every read of
-    # an item that a bare `{{ ansible_<fact> }}` reference produced trips
-    # the deprecation again, inside THAT templating operation - the block
-    # carries the operation's own Origin (a task param's value token, a
-    # when: clause's), not the loop source's (live-verified against 2.21.6
-    # on an item of `"{{ ansible_user_id }}"` read from debug's msg:, a
-    # when: and a loop_control.label). Returns true when it emitted.
+    # variable itself when the item bound to it holds a deprecated fact's
+    # own value: ansible tags the VALUE (not just the name), so a read that
+    # reaches such a value trips the deprecation again, inside THAT
+    # templating operation - the block carries the operation's own Origin (a
+    # task param's value token, a when: clause's), not the loop source's
+    # (live-verified against 2.21.6 on an item of `"{{ ansible_user_id }}"`
+    # read from debug's msg:, a when: and a loop_control.label). A read that
+    # only touches the container renders no member, so it prints nothing
+    # (live-verified against 2.21.6: `when: item.token is defined` on an
+    # item whose `name` leaf is a fact's value, issue #2183). Returns true
+    # when it emitted.
     def self.emit_loop_item_fact_deprecation(name : String) : Bool
       state = @@loop_item_fact_states[Fiber.current]?.try(&.last?)
-      return false unless state && state.pending? && state.loop_var == name
+      return false unless state && state.loop_var == name
+      return false unless reads_tagged_item_path?(state, name)
       origin = current_deprecation_origin(name) || loop_item_read_value_origin
       return false unless origin
       emit_fact_deprecation(origin)
       true
+    end
+
+    # Whether the templating operation in progress reads one of the item's
+    # tagged values (see ExpressionReadPaths.reads_any?).
+    private def self.reads_tagged_item_path?(state : LoopItemFactState, name : String) : Bool
+      tagged = state.tagged_paths
+      return false if tagged.empty?
+      return true if tagged.any?(&.empty?)
+      VariableSubstitutor::ExpressionReadPaths.reads_any?(name, tagged)
     end
 
     # The declaration of the VALUE whose own template is being re-rendered
