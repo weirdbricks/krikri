@@ -14,6 +14,11 @@ require "./krikri_jinja_lookups"
 require "./jinja_datetime"
 
 module KrikriJinja
+  # ansible-core's AnsibleEnvironment is built WITH its None->'' finalize, so
+  # every `{{ }}` node it compiles renders through it - a macro body's own
+  # nodes included.
+  ANSIBLE_OUTPUT_FINALIZE = ->(value : AnyValue) { Krikri::KrikriJinjaFilters.ansible_finalize(value) }
+
   class MacroCallable
     # ansible-core 2.19's AnsibleEnvironment.concat returns None for a body
     # that emitted no nodes, so a macro whose output is entirely trimmed away
@@ -27,6 +32,20 @@ module KrikriJinja
       else
         result
       end
+    end
+  end
+
+  class Evaluator
+    # A macro body is rendered by an evaluator the engine builds WITHOUT its
+    # host engine (MacroCallable#call, which passes neither engine nor the
+    # caller's finalize), so a None coming back from a macro call reached
+    # `{{ }}` unfinalized there and printed as Python's repr: the "None" line
+    # jonaspammer.apache2 wrote into its vhosts.conf, where real ansible wrote
+    # an empty line and `apache2ctl -t` passed (#2205). Real ansible carries
+    # the finalize on the environment itself, so every output node has it.
+    def initialize(@ctx, engine : Engine? = nil, buf : ::IO? = nil)
+      previous_def
+      @engine.finalize = ANSIBLE_OUTPUT_FINALIZE if @engine.finalize.nil?
     end
   end
 end

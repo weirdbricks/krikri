@@ -295,4 +295,22 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     end
     render(%q({{ 'a\nb' | indent(width=2, first=True) }})).must_equal("  a\n  b")
   end
+
+  it "renders a None-returning macro call inside another macro as nothing" do
+    # Real ansible's AnsibleEnvironment carries its None->'' finalize, so the
+    # None an empty-bodied macro returns renders as nothing - even from the
+    # output node of a macro that CALLED it, which the engine evaluates with
+    # an engine of its own. krikri used to print Python's repr there: the
+    # "None" line jonaspammer.apache2 wrote into its apache vhosts file
+    # (#2205). ansible-core 2.21.6 renders "[]" for this template.
+    render(<<-JINJA).must_equal("[]")
+      {%- macro inner(var) -%}
+      {% if var is defined %}D{% endif %}
+      {%- endmacro -%}
+      {%- macro outer(v) -%}
+      [{{ inner(zzz) }}]
+      {%- endmacro -%}
+      {{ outer(value) }}
+      JINJA
+  end
 end
