@@ -1,0 +1,7 @@
+---
+# krikri-role-tester ran the whole role; only its template task diverged, so
+# the apt/git/file tasks above it (which install dehydrated) are dropped.
+- hosts: testhost
+  gather_facts: false
+  roles:
+    - clutterbox.dehydrated

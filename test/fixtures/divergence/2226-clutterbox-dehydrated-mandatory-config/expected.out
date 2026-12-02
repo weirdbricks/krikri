@@ -1,0 +1,23 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [clutterbox.dehydrated : Generate dehydrated config] **********************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'dehydrated_contactemail' not defined.
+
+Task failed.
+Origin: <WORK>/roles/clutterbox.dehydrated/tasks/main.yml:2:3
+
+1 ---
+2 - name: Generate dehydrated config
+    ^ column 3
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'dehydrated_contactemail' not defined.
+Origin: <WORK>/roles/clutterbox.dehydrated/templates/config.j2
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'dehydrated_contactemail' not defined."}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

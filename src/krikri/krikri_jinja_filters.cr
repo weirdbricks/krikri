@@ -309,6 +309,32 @@ module Krikri
       end
     end
 
+    # ansible-core's mandatory() uses its msg argument verbatim when it is
+    # truthy, and otherwise quotes the UNDEFINED variable's name - for a
+    # missing attribute that is the attribute, not the root object
+    # (`d.nope` reports "'nope'", live-verified vs 2.21.6).
+    private def self.mandatory_message(undefined : KrikriJinja::Undefined,
+                                       msg : KrikriJinja::AnyValue?) : String
+      if (given = msg.try(&.raw)) &&
+         !(given.nil? || given == false || (given.is_a?(String) && given.empty?))
+        return given.to_s
+      end
+      "Mandatory variable '#{mandatory_undefined_name(undefined)}' not defined."
+    end
+
+    # The name to quote: the undefined's own, or - for a deferred leaf the
+    # template scope loaded with a full message as its hint - the name that
+    # hint names.
+    private def self.mandatory_undefined_name(undefined : KrikriJinja::Undefined) : String
+      if (name = undefined.name)
+        return name
+      end
+      if (hint = undefined.hint) && (match = hint.match(/\A'([^']*)' is undefined\z/))
+        return match[1]
+      end
+      "value"
+    end
+
     # LooseVersion component parse for the `version` test -
     # ansible-core's version comparison walks distutils LooseVersion's
     # component list: digit runs become ints, [a-z]+ runs stay strings,
@@ -1093,18 +1119,30 @@ module Krikri
         end
       end
 
-      # A pass-through that only ever fails on a genuinely UNDEFINED value:
-      # that case never reaches this body (the strict-undefined probe in
-      # variable_substitutor.cr fails it upstream with Ansible's own
-      # filter-plugin wrapper, and a strict engine undefined raises inside
-      # the JSON-filter conversion before this filter runs), so anything
-      # arriving here as JSON null is a DEFINED null - Ansible treats null
-      # as defined and renders it as an empty string (issue #132; the old
-      # raw.nil? raise failed exactly that case, and its TemplateError even
-      # bounced the Crinja delegation into the hand-rolled FilterEngine,
-      # which has no mandatory at all, surfacing as "No filter named
-      # 'mandatory'").
-      KrikriJinja.register_default_json_filter("mandatory") do |value, _args, _kwargs|
+      # A pass-through that only ever fails on a genuinely UNDEFINED value,
+      # and native rather than JSON-level because a JSON filter can never see
+      # that value: the conversion finalizes the undefined ("'x' is
+      # undefined") before the body runs. Real hands the AnsibleUndefined to
+      # the filter, whose AnsibleFilterError gets the engine's plugin wrapper
+      # - a .j2 `{{ x | mandatory }}` (clutterbox.dehydrated's config.j2,
+      # issue #2226) fails with "The filter plugin
+      # 'ansible.builtin.mandatory' failed: Mandatory variable 'x' not
+      # defined." as both the task error and its cause, never the bare
+      # undefined.
+      #
+      # A DEFINED null still passes through and renders as an empty string
+      # (issue #132): only an undefined value fails. Acceptance is limited to
+      # a STRICT undefined - the lenient engine renders (variable
+      # re-templating) rely on an unresolvable value staying unresolvable,
+      # and their callers word the failure themselves.
+      KrikriJinja.register_default_filter("mandatory") do |value, args, kwargs, _ctx|
+        if (undefined = value.raw.as?(KrikriJinja::Undefined)) && undefined.strict?
+          detail = mandatory_message(undefined, args[0]? || kwargs["msg"]?)
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin 'ansible.builtin.mandatory' failed: #{detail}",
+            0, kind: KrikriJinja::ErrorKind::Undefined
+          )
+        end
         value
       end
 
