@@ -80,8 +80,6 @@ module Krikri
       password = @params["password"]?
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      desired_flags = @params["role_attr_flags"]?.try { |spec| PluginHelpers::PostgresqlRoleFlags.parse(spec) }
-
       # Real's main() runs ensure_required_libs() before connecting, so a
       # target without psycopg2 fails the task with Ansible's
       # missing_required_lib wording instead of krikri's own connect error
@@ -112,13 +110,7 @@ module Krikri
       )
 
       PluginHelpers::PostgresqlConnection.open(uri, @params) do |dbcon|
-        existing_flags = current_flags(dbcon, name)
-
-        if state == "absent"
-          ensure_absent(dbcon, name, !!existing_flags, check_mode)
-        else
-          ensure_present(dbcon, name, existing_flags, password, desired_flags, check_mode)
-        end
+        run_against(dbcon, name, state, password, check_mode)
       end
     rescue ex : DB::ConnectionRefused
       PluginHelpers::DbErrors.pg_connection_failed(ex, @params)
@@ -136,6 +128,30 @@ module Krikri
     # no-flag CREATE USER carries Ansible's trailing space). Live-verified
     # against ansible-core 2.19.11 + community.postgresql 4.2.0.
     SUCCESS_KEY_ORDER = %w[user user_removed changed queries failed]
+
+    # community.postgresql's main() parses role_attr_flags only after
+    # ensure_required_libs, connect_to_db and get_server_version, so an
+    # unreachable server fails the task with its connection error and
+    # never names the flag - krikri used to validate before connecting and
+    # reported the bad flag instead (issue #2187, the same bug class as
+    # #2169's postgresql_privs). Parsing here, in real's own place, also
+    # gives an invalid flag real's fail_json shape rather than the engine's
+    # crash wording.
+    private def run_against(
+      db : DB::Database, name : String, state : String, password : String?, check_mode : Bool,
+    ) : PluginResult
+      desired_flags = @params["role_attr_flags"]?.try { |spec| PluginHelpers::PostgresqlRoleFlags.parse(spec) }
+
+      existing_flags = current_flags(db, name)
+
+      if state == "absent"
+        ensure_absent(db, name, !!existing_flags, check_mode)
+      else
+        ensure_present(db, name, existing_flags, password, desired_flags, check_mode)
+      end
+    rescue ex : PluginHelpers::PostgresqlRoleFlags::InvalidFlagsError
+      PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+    end
 
     private def user_result(
       name : String, changed : Bool, queries : Array(String), user_removed : Bool? = nil,

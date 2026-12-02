@@ -6,20 +6,42 @@ module Krikri
     module PostgresqlRoleFlags
       FLAGS = %w[LOGIN CREATEDB CREATEROLE SUPERUSER INHERIT REPLICATION BYPASSRLS]
 
+      # community.postgresql's own InvalidFlagsError wording, raised from
+      # parse_role_attrs over the set's difference from its valid-flag
+      # whitelist. Only reachable once a server connection is open: the
+      # module parses role_attr_flags after connect_to_db and
+      # get_server_version (issue #2187).
+      class InvalidFlagsError < Exception
+        getter flags : Array(String)
+
+        def initialize(@flags : Array(String))
+          super("Invalid role_attr_flags specified: #{@flags.join(" ")}")
+        end
+      end
+
       # Parses "LOGIN,CREATEDB,NOSUPERUSER" (Ansible's own
       # role_attr_flags: format) into {"LOGIN" => true, "CREATEDB" => true,
       # "SUPERUSER" => false}.
       def self.parse(spec : String) : Hash(String, Bool)
         flags = Hash(String, Bool).new
+        invalid = [] of String
 
         spec.split(',').map(&.strip).reject(&.empty?).each do |token|
           upcased = token.upcase
           negated = upcased.starts_with?("NO")
           flag = negated ? upcased[2..] : upcased
 
-          raise "unknown role attribute flag: #{token.inspect}" unless FLAGS.includes?(flag)
+          unless FLAGS.includes?(flag)
+            invalid << upcased
+            next
+          end
           flags[flag] = !negated
         end
+
+        # Real diffs the spellings it was given against a whitelist that
+        # holds both "LOGIN" and "NOLOGIN", so it echoes the NO-prefixed
+        # form back rather than the stripped one.
+        raise InvalidFlagsError.new(invalid) unless invalid.empty?
 
         flags
       end
