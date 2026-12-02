@@ -6878,6 +6878,14 @@ module Krikri
     # prints the INJECT_FACTS_AS_VARS block, Origin'd at the when: value token
     # (live-verified: `ansible_os_family is defined` in a playbook's only task).
     private def maybe_fact_alias_defined_deprecation(task : Task, raw : String, vars_context : Hash(String, JSON::Any)) : Nil
+      # A block:'s when: is only PRE-evaluated here, to decide whether the
+      # block runs at all; real evaluates the chain on the CHILDREN, so the
+      # block of a skipped one belongs after the first child's banner (the
+      # skip path emits it, see emit_skipped_block_when_deprecation).
+      # Emitting from the pre-evaluation printed it ahead of that banner,
+      # before the task the warning belongs to (oatakan.rhn's
+      # `include rhn subscription tasks` block, issue #2236).
+      return if task.block?
       return unless ConditionalEvaluator.whole_condition_is_defined_test?(raw)
       # Any injected spelling counts, not just the `ansible_`-prefixed one:
       # opendevshop.users' `when: getent_passwd is defined` reads the bare
@@ -6890,10 +6898,29 @@ module Krikri
       # at the same when: value token.
       reads_vars_dict = VarSubstitutor.vars_dict_named_in_text?(raw)
       return unless reads_fact || reads_vars_dict
-      origin = conditional_deprecation_text(task, "when", raw, header: "", footer: "").chomp
+      origin = inherited_clause_origin(task, raw) ||
+               conditional_deprecation_text(task, "when", raw, header: "", footer: "").chomp
       return if origin.empty?
       ResultDisplay.emit_top_level_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
+    end
+
+    # The recorded position of a `when:` clause *task* INHERITED rather than
+    # wrote itself - from an import_tasks: line or an enclosing block: - or
+    # nil for a clause of its own. Real labels such a read at the site that
+    # WROTE the clause, while the task's own file holds no such text: the
+    # locator then falls back to whichever `when:` the task happens to have
+    # (oatakan.rhn's imported children warned at their own when: token
+    # instead of the import line's clause, issue #2236), and a child with
+    # none printed nothing at all. Same chain evaluate_when pushes as the
+    # rendering site (see its exact_pos), so the two agree on one Origin.
+    private def inherited_clause_origin(task : Task, clause : String) : String?
+      pos = task.imported_when_origins.try { |origins| origins[clause]? } ||
+            role_when_origin_for(task, clause) ||
+            task.block_inherited_when.try { |inherited| inherited.origins.try { |origins| origins[clause]? } } ||
+            task.inherited_when_origin
+      return nil unless pos
+      ErrorBlock.origin_context(pos[0], pos[1], pos[2])
     end
 
     # The condition a skipped block evaluates can be a CHAIN - a block inside

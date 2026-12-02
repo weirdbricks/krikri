@@ -1,0 +1,51 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [oatakan.rhn : rhn] *******************************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : rhn (2.9)] *************************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : include offline repos] *************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : include ntp tasks] *****************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : clean rhn] *************************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : clean rhn (2.9)] *******************************************
+skipping: [localhost]
+
+TASK [oatakan.rhn : include offline repo removal] ******************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=7    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/oatakan.rhn/tasks/main.yml:7:7
+
+5   when:
+6     - role_action == 'register'
+7     - ansible_distribution is defined
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/oatakan.rhn/tasks/main.yml:8:7
+
+6     - role_action == 'register'
+7     - ansible_distribution is defined
+8     - ansible_distribution == 'RedHat'
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

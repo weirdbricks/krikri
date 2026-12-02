@@ -1,0 +1,17 @@
+---
+
+- name: install ntp
+  ansible.builtin.yum:
+    name: ntp
+    state: present
+
+- name: start ntpd service
+  ansible.builtin.service:
+    name: ntpd
+    enabled: true
+    state: started
+
+- name: enable ntp
+  ansible.builtin.command: timedatectl set-ntp true
+  changed_when: false
+  check_mode: false

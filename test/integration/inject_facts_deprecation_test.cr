@@ -1176,6 +1176,112 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.includes?("when: serverless|bool").must_equal(false)
   end
 
+  # Issue #2236 (oatakan.rhn): the role's tasks/main.yml gates
+  # `import_tasks:` on a when: LIST whose clauses each read a fact. Real
+  # evaluates them as the imported task's first conditionals - one
+  # templating operation each, so each read prints its own block, Origin'd
+  # at the import line's ITEM. krikri answers a whole `is defined` test
+  # leniently, and the scan that fills that gap searched only the imported
+  # task's own file, where the clause exists nowhere: the label fell back
+  # to whichever `when:` that task happens to have (register.yml:22's
+  # `ansible_distribution_major_version` clause printed a block of its
+  # own, at its own token, for the import's clause) and the import's first
+  # clause printed nothing at all.
+  it "labels an inherited import clause at the import line's item, not the child's own when:" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-list-#{Random::Secure.hex(4)}")
+    tasks_dir = File.join(dir, "roles", "rhn_like", "tasks")
+    FileUtils.mkdir_p(tasks_dir)
+    File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
+      ---
+      - name: imported
+        ansible.builtin.import_tasks: child.yml
+        when:
+          - ansible_distribution is defined
+          - ansible_distribution_major_version | int < 0
+      YAML
+    File.write(File.join(tasks_dir, "child.yml"), <<-YAML)
+      ---
+      - name: one
+        ansible.builtin.debug:
+          msg: hi
+        when: ansible_hostname is defined
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - rhn_like
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    stdout.to_s.must_include("TASK [rhn_like : one]")
+    stderr = stderr.to_s
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(2)
+    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:5:7\n")
+    stderr.must_include("5     - ansible_distribution is defined\n")
+    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:6:7\n")
+    stderr.must_include("6     - ansible_distribution_major_version | int < 0\n")
+    # The child's own clause is past the False import clause, so real never
+    # templates it - and the import's clauses live in the import's file.
+    stderr.wont_include("child.yml:")
+    stderr.wont_include("when: ansible_hostname is defined")
+  end
+
+  # Issue #2236 (oatakan.rhn) once more: a skipped block:'s inherited
+  # clauses are still the child's own conditionals in real, printed after
+  # that child's banner. krikri also PRE-evaluates the block's chain to
+  # decide whether the block runs at all, and the is-defined scan fired
+  # there too - ahead of the banner, at the block's own when: token.
+  it "prints a skipped imported block's read after the child's banner, not at the block's when:" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-import-block-skip-#{Random::Secure.hex(4)}")
+    tasks_dir = File.join(dir, "roles", "blk_like", "tasks")
+    FileUtils.mkdir_p(tasks_dir)
+    File.write(File.join(tasks_dir, "main.yml"), <<-YAML)
+      ---
+      - name: imported
+        ansible.builtin.import_tasks: setup.yml
+        when:
+          - ansible_distribution is defined
+          - not_a_flag | bool
+      YAML
+    File.write(File.join(tasks_dir, "setup.yml"), <<-YAML)
+      ---
+      - name: blk
+        block:
+          - name: inner
+            ansible.builtin.debug:
+              msg: hi
+        when: keep_going | bool
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          keep_going: true
+          not_a_flag: false
+        roles:
+          - blk_like
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    stdout.to_s.must_include("TASK [blk_like : inner]")
+    stderr = stderr.to_s
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("Origin: #{File.join(tasks_dir, "main.yml")}:5:7\n")
+    stderr.wont_include("setup.yml:")
+    stderr.wont_include("when: keep_going | bool")
+  end
+
   # The same shape with a failing child: the block clause's read is still
   # the one real records (the child's own clause reads no fact), so the
   # block prints once here too, Origin'd at the block's own when: token.
