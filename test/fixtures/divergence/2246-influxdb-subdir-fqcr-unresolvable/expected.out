@@ -1,0 +1,12 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mrlesmithjr.influxdb : Configure InfluxDB database(s)] *******************
+[ERROR]: couldn't resolve module/action 'community.general.database.influxdb.influxdb_database'. This often indicates a misspelling, missing collection, or incorrect module path.
+Origin: <WORK>/roles/mrlesmithjr.influxdb/tasks/config_db.yml:21:3
+
+19     port: "{{ influxdb_http['bind_port'] }}"
+20
+21 - name: config_db | Creating InfluxDB(s)
+     ^ column 3
+

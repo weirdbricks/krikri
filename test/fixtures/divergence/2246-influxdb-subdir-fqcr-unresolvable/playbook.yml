@@ -1,0 +1,11 @@
+---
+# Issue #2246: the role's real tasks/main.yml names
+# `ansible.builtin.include_tasks: config_db.yml` for its databases step, and
+# that file's `config_db | Creating InfluxDB(s)` task spells
+# community.general.database.influxdb.influxdb_database. Real's loader cannot
+# resolve the subdir FQCR, so it refuses the whole playbook at LOAD time when
+# the include's file is parsed - rc=4, no `included:` line, no PLAY RECAP.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - mrlesmithjr.influxdb
