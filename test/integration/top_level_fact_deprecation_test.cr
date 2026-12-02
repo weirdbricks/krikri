@@ -1544,6 +1544,41 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.must_include(":6:12\n")
   end
 
+  it "stays silent for a container read by a type test alone" do
+    # Issue #2203, aalaesar.install_nextcloud: the role's defaults hold
+    # `nextcloud_trusted_domain: ['{{ ansible_fqdn }}', ...]` and its first
+    # task only TYPE-tests that name (`when: nextcloud_trusted_domain is
+    # string`). Real hands the test the container itself, so the member's
+    # own template never runs there and no block prints - the block belongs
+    # to the later read that consumes the member, which the second task
+    # below covers (live-verified against 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          domains:
+            - '{{ ansible_fqdn }}'
+          instance_name: '{{ domains | first }}'
+        tasks:
+          - name: type test
+            debug:
+              msg: skipped
+            when: domains is string
+          - name: consume the member
+            debug:
+              msg: "{{ instance_name }}"
+      PLAYBOOK
+
+    stdout.must_include("TASK [type test]")
+    stdout.must_include("skipping: [localhost]")
+    stdout.must_include("TASK [consume the member]")
+    # One block, at the member's own declaration - never at the type test's
+    # `when:` clause, which reaches no member at all.
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include(":6:9\n")
+  end
+
   it "keeps a set_fact list a filter rebuilds from a fact untagged" do
     # Issue #2117, bodsch.snapd: real tags the list object the fact cache
     # injects, whose mount dicts are untagged, so a filter that collects a
