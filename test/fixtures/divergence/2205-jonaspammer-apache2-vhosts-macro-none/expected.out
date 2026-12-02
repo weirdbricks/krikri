@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Generate configured Apache VirtualHost file and ensure correct owner/group/mode.] ***
+changed: [localhost]
+
+TASK [show the generated virtualhost file] *************************************
+ok: [localhost] => {
+    "msg": [
+        "",
+        "",
+        "# Ansible managed",
+        "DirectoryIndex index.php index.html",
+        "<VirtualHost *:80>",
+        "  ServerName local.dev",
+        "  DocumentRoot \"/var/www/html\"",
+        "",
+        "  <Directory \"/var/www/html\">",
+        "    AllowOverride All",
+        "    Options -Indexes +FollowSymLinks",
+        "    Require all granted",
+        "  </Directory>",
+        "",
+        "  ",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "</VirtualHost>"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/jonaspammer.apache2/vars/main.yml:133:25
+
+131   _apache__ports_configuration_file[ansible_os_family])|default(
+132   _apache__ports_configuration_file['default']) }}"
+133 apache__vhosts_version: "{{
+                            ^ column 25
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
