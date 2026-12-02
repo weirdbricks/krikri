@@ -1,23 +1,17 @@
 ---
-# Regression for issue #2026: containers.podman 1.20.2 (the release the
-# podman-diff harness pins) accepts `platform`, so upstream's args[module]
-# rule reports nothing for either task below - `arch` + `platform` only trips
-# the spec's own mutually-exclusive group, which the rule sanitizes away.
-- name: args[module] podman_image platform cases
+# Regression for issue #2186: the pinned containers.podman release is 1.17.0,
+# whose podman_image spec has no `platform` option and no arch/platform
+# exclusion (1.20.2 added both). A typo'd option is the release-independent
+# case: both engines flag it, so the parity run stays quiet about the
+# collection-version difference the platform verdict follows.
+- name: args[module] podman_image typo case
   hosts: localhost
   gather_facts: false
   tasks:
-    - name: arch plus platform (mutually exclusive, sanitized upstream)
+    - name: typo'd parameter next to a valid one
       containers.podman.podman_image:
         name: krikri/img
         arch: amd64
-        platform: linux/amd64
-      register: p7
-      ignore_errors: true
-
-    - name: platform alone is a documented option
-      containers.podman.podman_image:
-        name: krikri/img
-        platform: linux/amd64
-      register: p8
+        platfrom: linux/arm64
+      register: p_typo
       ignore_errors: true

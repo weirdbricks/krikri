@@ -342,21 +342,17 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).msg.must_equal("parameters are mutually exclusive: insertbefore|insertafter")
   end
 
-  # Regression: issue #2026 - the baked podman_image spec came from an older
-  # containers.podman than the 1.20.2 release the podman-diff harness pins,
-  # so `platform` was rejected as unsupported instead of the release's own
-  # arch|platform mutual exclusion firing (addressed before the unsupported
-  # parameter pass, so real ansible never prints it).
-  it "accepts podman_image's platform and enforces its arch/platform exclusion" do
-    valid = Krikri::ArgspecValidator.validate(
-      "containers.podman.podman_image", "containers.podman.podman_image",
-      {"name" => "krikri/img", "platform" => "linux/amd64"}, vars)
-    valid.must_be_nil
-
+  # Regression: issue #2186 - the table's podman_image entry is the pinned
+  # containers.podman 1.17.0 capture, which has no `platform` option and no
+  # arch/platform exclusion (both arrived in 1.20.2). Real 1.17.0 therefore
+  # rejects `platform` as unsupported, and only after any earlier failure such
+  # as an invalid `state` choice, since unsupported parameters render last.
+  it "rejects podman_image's platform as unsupported at the pinned release" do
     failure = Krikri::ArgspecValidator.validate(
       "containers.podman.podman_image", "containers.podman.podman_image",
       {"name" => "krikri/img", "arch" => "amd64", "platform" => "linux/amd64"}, vars)
-    failure.as(Failure).msg.must_equal("parameters are mutually exclusive: arch|platform")
+    expect(failure.as(Failure).msg.starts_with?(
+      "Unsupported parameters for (containers.podman.podman_image) module: platform. ")).must_equal(true)
   end
 
   it "enforces required_one_of with Ansible's wording" do

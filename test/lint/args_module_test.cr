@@ -315,13 +315,11 @@ module Krikri::Lint
       v.must_be_empty
     end
 
-    # Regression: issue #2026 - the table's podman_image entry was captured
-    # from an older containers.podman than the 1.20.2 release the engine's
-    # own podman_image port and the podman-diff harness target, so `platform`
-    # was validated as unsupported while upstream's args rule stays silent
-    # (1.20.2 accepts the option; arch+platform then trips its sanitized
-    # mutually-exclusive check).
-    it "accepts podman_image's platform option" do
+    # Regression: issue #2186 - the podman_image entry is the pinned
+    # containers.podman 1.17.0 capture, which has no `platform` option (that
+    # arrived in 1.20.2 along with an arch/platform exclusion). A task using
+    # it is flagged unsupported, exactly as real 1.17.0 rejects it.
+    it "flags podman_image's platform option as unsupported at the pinned release" do
       v = lint_yaml(rule, <<-YAML)
         ---
         - name: Pull one platform
@@ -329,10 +327,11 @@ module Krikri::Lint
             name: krikri/img
             platform: linux/amd64
         YAML
-      v.must_be_empty
+      v.size.must_equal(1)
+      v.first.message.must_include("Unsupported parameters for (basic.py) module: platform. ")
     end
 
-    it "stays silent on podman_image's arch plus platform, like upstream" do
+    it "flags podman_image's arch plus platform on the platform option only" do
       v = lint_yaml(rule, <<-YAML)
         ---
         - name: arch and platform together
@@ -341,7 +340,8 @@ module Krikri::Lint
             arch: amd64
             platform: linux/amd64
         YAML
-      v.must_be_empty
+      v.size.must_equal(1)
+      v.first.message.must_include("Unsupported parameters for (basic.py) module: platform. ")
     end
 
     it "still flags a typo'd podman_image parameter" do
@@ -350,14 +350,14 @@ module Krikri::Lint
         - name: Typo'd podman param
           containers.podman.podman_image:
             name: krikri/img
-            platform: linux/amd64
+            arch: amd64
             platfrom: linux/arm64
         YAML
       v.size.must_equal(1)
       v.first.message.must_include(
         "Unsupported parameters for (basic.py) module: platfrom. " \
         "Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, " \
-        "force, name, password, path, platform, pull, pull_extra_args, push, push_args, " \
+        "force, name, password, path, pull, pull_extra_args, push, push_args, " \
         "quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, " \
         "username, validate_certs (")
     end
