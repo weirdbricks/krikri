@@ -1,0 +1,9 @@
+---
+# galaxyproject.slurm (ubuntu, round round29936380): the role's own
+# defaults/main.yml and slurm.conf template with only the render task kept -
+# the role's other tasks install slurm packages and start services, which a
+# case host has neither the packages nor the init units for.
+- hosts: local
+  gather_facts: true
+  roles:
+    - galaxyproject.slurm

@@ -809,19 +809,22 @@ module Krikri
 
     # The first fact read at or below *base* - the subtree *access* reaches
     # from *name*'s whole value, whose *prefix* is the path real reports the
-    # read's declaration at (see #re_rendered_var_fact_origin).
+    # read's declaration at (see #re_rendered_var_fact_origin). Each sibling
+    # starts from the ancestors' chain only: a leaf's own hops are not a
+    # cycle for the next one, which would otherwise lose that value and
+    # attribute the block to a later leaf that shares it (issue #2193).
     private def container_fact_origin(base : JSON::Any, name : String, host_name : String?,
                                       prefix : Array(String), seen : Set(String)) : String?
       case raw = base.raw
       when Array
         raw.each_with_index do |item, index|
-          origin = container_fact_origin(item, name, host_name, prefix + [index.to_s], seen)
+          origin = container_fact_origin(item, name, host_name, prefix + [index.to_s], seen.dup)
           return origin if origin
         end
         nil
       when Hash
         raw.each do |key, item|
-          origin = container_fact_origin(item, name, host_name, prefix + [key], seen)
+          origin = container_fact_origin(item, name, host_name, prefix + [key], seen.dup)
           return origin if origin
         end
         nil
@@ -832,12 +835,129 @@ module Krikri
       end
     end
 
+    # The distinct Origins the values behind *refs* read a fact at, resolved
+    # from the ancestors' chain with each ref on its own branch.
+    private def unique_fact_origins(refs : Array(String), ancestors : Set(String)) : Array(String)
+      refs.compact_map { |ref| re_rendered_var_fact_origin(ref, ancestors.dup) }.uniq!
+    end
+
     # The Origin block of the value a leaf's own template text forwards to -
     # a chain hop real renders lazily at the moment the leaf is read, so the
     # warning names the innermost value that reads the fact.
+    #
+    # Several candidates usually disagree exactly when the text reads
+    # different facts down each ARM of a conditional expression, and then
+    # the operation's first access is the one its TEST makes: jinja2
+    # evaluates `A if C else D` by reading C first and only then the arm it
+    # picks (live-verified against 2.21.6: a role value
+    # `"{{ run_dir ~ '/x.pid' if debian else omit }}"` inside a dict whose
+    # earlier leaves already named `debian`'s fact Origin'd the block at
+    # `debian`'s own declaration, never at `run_dir`'s - galaxyproject
+    # .slurm's defaults/main.yml, issue #2193). A plain appearance-order
+    # scan reads `run_dir` first, and a leaf whose test is fact-free stays
+    # nil - never guess at which arm renders.
     private def forwarded_fact_origin(text : String, seen : Set(String)) : String?
-      origins = referenced_var_names(text).compact_map { |ref| re_rendered_var_fact_origin(ref, seen) }.uniq!
+      ancestors = seen.dup
+      if unconditional = unconditionally_read_var_names(text)
+        origins = unique_fact_origins(unconditional, ancestors)
+        return origins[0] if origins.size == 1
+      end
+      origins = unique_fact_origins(referenced_var_names(text), ancestors)
       origins.size == 1 ? origins[0] : nil
+    end
+
+    # The variables *text* reads OUTSIDE every conditional arm - the reads
+    # a render always makes, in appearance order. nil when the text holds a
+    # statement shape this walk does not account for, so the caller keeps
+    # the appearance-order answer instead of a partial one.
+    private def unconditionally_read_var_names(text : String) : Array(String)?
+      return nil unless text.includes?("if")
+      template = KrikriJinja::Parser.parse(text, KrikriJinja::LexerOptions.new(trim_blocks: true))
+      reads = [] of String
+      return nil unless collect_unconditional_reads(template.body, false, reads)
+      reads
+    rescue
+      nil
+    end
+
+    # A read inside a conditional arm may never happen, so it is not
+    # collected; a test or an unbraced statement expression always renders.
+    private def collect_unconditional_reads(body : Array(KrikriJinja::Nodes::Node), conditional : Bool,
+                                            reads : Array(String)) : Bool
+      body.each do |node|
+        case node
+        when KrikriJinja::Nodes::TextNode
+          next
+        when KrikriJinja::Nodes::OutputNode
+          return false unless collect_unconditional_expr_reads(node.expr, conditional, reads)
+        when KrikriJinja::Nodes::IfNode
+          node.branches.each do |(test, branch)|
+            return false unless collect_unconditional_expr_reads(test, conditional, reads)
+            return false unless collect_unconditional_reads(branch, true, reads)
+          end
+          if orelse = node.orelse
+            return false unless collect_unconditional_reads(orelse, true, reads)
+          end
+        when KrikriJinja::Nodes::SetNode
+          return false unless collect_unconditional_expr_reads(node.expr, conditional, reads)
+          if set_body = node.body
+            return false unless collect_unconditional_reads(set_body, true, reads)
+          end
+        else
+          return false
+        end
+      end
+      true
+    end
+
+    private def collect_unconditional_expr_reads(expr : KrikriJinja::Nodes::ExprNode, conditional : Bool,
+                                                 reads : Array(String)) : Bool
+      case expr
+      when KrikriJinja::Nodes::ConstNode
+        true
+      when KrikriJinja::Nodes::NameNode
+        reads << expr.name unless conditional
+        true
+      when KrikriJinja::Nodes::ListExprNode, KrikriJinja::Nodes::TupleExprNode
+        expr.items.all? { |item| collect_unconditional_expr_reads(item, conditional, reads) }
+      when KrikriJinja::Nodes::DictExprNode
+        expr.keys.all? { |key| collect_unconditional_expr_reads(key, conditional, reads) } &&
+          expr.values.all? { |value| collect_unconditional_expr_reads(value, conditional, reads) }
+      when KrikriJinja::Nodes::BinOpNode
+        collect_unconditional_expr_reads(expr.left, conditional, reads) &&
+          collect_unconditional_expr_reads(expr.right, conditional, reads)
+      when KrikriJinja::Nodes::UnaryOpNode
+        collect_unconditional_expr_reads(expr.operand, conditional, reads)
+      when KrikriJinja::Nodes::CompareNode
+        collect_unconditional_expr_reads(expr.left, conditional, reads) &&
+          expr.comparators.all? { |comparator| collect_unconditional_expr_reads(comparator, conditional, reads) }
+      when KrikriJinja::Nodes::FilterNode, KrikriJinja::Nodes::TestNode
+        collect_unconditional_expr_reads(expr.target, conditional, reads) &&
+          expr.args.all? { |arg| collect_unconditional_expr_reads(arg, conditional, reads) } &&
+          expr.kwargs.all? { |kwarg| collect_unconditional_expr_reads(kwarg[1], conditional, reads) }
+      when KrikriJinja::Nodes::GetattrNode
+        collect_unconditional_expr_reads(expr.obj, conditional, reads)
+      when KrikriJinja::Nodes::GetitemNode
+        collect_unconditional_expr_reads(expr.obj, conditional, reads) &&
+          collect_unconditional_expr_reads(expr.key, conditional, reads)
+      when KrikriJinja::Nodes::SliceNode
+        collect_unconditional_expr_reads(expr.obj, conditional, reads) &&
+          [expr.start, expr.stop, expr.step].all? do |part|
+            part.nil? || collect_unconditional_expr_reads(part, conditional, reads)
+          end
+      when KrikriJinja::Nodes::CallExprNode
+        collect_unconditional_expr_reads(expr.func, conditional, reads) &&
+          expr.args.all? { |arg| collect_unconditional_expr_reads(arg, conditional, reads) } &&
+          expr.kwargs.all? { |kwarg| collect_unconditional_expr_reads(kwarg[1], conditional, reads) }
+      when KrikriJinja::Nodes::CondExprNode
+        collect_unconditional_expr_reads(expr.test, conditional, reads) &&
+          collect_unconditional_expr_reads(expr.truthy, true, reads) &&
+          ((falsy = expr.falsy).nil? || collect_unconditional_expr_reads(falsy, true, reads))
+      when KrikriJinja::Nodes::ConcatNode
+        expr.parts.all? { |part| collect_unconditional_expr_reads(part, conditional, reads) }
+      else
+        false
+      end
     end
 
     # Whether *text* names a gathered fact's top-level injected spelling.
