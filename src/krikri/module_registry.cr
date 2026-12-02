@@ -827,6 +827,16 @@ module Krikri
       # redirect_deprecation_lookup for why the bare qualification cannot
       # go through MODULE_SEARCH_COLLECTIONS.
       "amazon.aws.ec2_vpc_peer" => {warning_text: "ec2_vpc_peer has been renamed to ec2_vpc_peering. Please update your tasks.", collection: "amazon.aws", version: "13.0.0"},
+      # community.digitalocean's meta/runtime.yml deprecates digital_ocean
+      # with no redirect at all (removal_version 2.0.0), so real's console
+      # line is the loader's own record_deprecation text for the resolved
+      # FQCN. The collection is in neither MODULE_SEARCH_COLLECTIONS nor
+      # AVAILABLE_PLUGINS - digital_ocean is not a krikri-supported module,
+      # only its load-time warning is observable (jasonheecs.digitalocean's
+      # "Register SSH key" task, issue #2253). The bare `digital_ocean:`
+      # spelling reaches this entry through ansible_builtin_runtime.yml's
+      # own redirect - see redirect_deprecation_lookup.
+      "community.digitalocean.digital_ocean" => {warning_text: "see plugin documentation for details", collection: "community.digitalocean", version: "2.0.0"},
       # ansible-core's own builtin-runtime deprecations for apt_repository
       # and apt_key (ansible_builtin_runtime.yml, removal_version "2.25",
       # warning_text "Use deb822_repository instead." - the console tail
@@ -888,6 +898,19 @@ module Krikri
           return {qualified, entry}
         end
       end
+      # A bare name whose redirect CHAIN lands on a table entry warns with
+      # the chain's end, exactly like real's loader (bare `digital_ocean:`
+      # hops through ansible_builtin_runtime.yml onto
+      # community.digitalocean.digital_ocean, whose own routing deprecates
+      # it). The collection need not be in MODULE_SEARCH_COLLECTIONS for
+      # this: community.digitalocean ships no krikri-supported module, so
+      # only that load-time warning is observable (issue #2253).
+      chain_end = CollectionIndex.module_redirect_chain(name)
+      if chain_end != name
+        if entry = REDIRECT_DEPRECATIONS[chain_end]?
+          return {chain_end, entry}
+        end
+      end
       # amazon.aws is deliberately not in MODULE_SEARCH_COLLECTIONS (its
       # bare names resolve through AVAILABLE_PLUGINS' own short-name
       # entries instead - see that constant's comment), so a bare AWS
@@ -923,12 +946,19 @@ module Krikri
     # the deprecations.
     def self.redirect_deprecation_text(name : String) : String?
       fqcn, entry = redirect_deprecation_lookup(name) || return nil
+      # Display joins the loader's msg onto its removal tail through
+      # join_sentences, which terminates an unpunctuated msg with a period
+      # before the tail: community.digitalocean's warning_text is the bare
+      # "see plugin documentation for details" (no period), and real still
+      # prints "...for details. This feature will be removed...". The
+      # result entry below keeps the loader's own unpunctuated msg, so this
+      # normalization stays here.
+      message = "#{fqcn} has been deprecated. #{entry[:warning_text]}"
+      message += "." unless message.ends_with?('.') || message.ends_with?('!') || message.ends_with?('?')
       if entry[:collection] == "ansible.builtin"
-        "#{fqcn} has been deprecated. #{entry[:warning_text]} " \
-        "This feature will be removed from ansible-core version #{entry[:version]}."
+        "#{message} This feature will be removed from ansible-core version #{entry[:version]}."
       else
-        "#{fqcn} has been deprecated. #{entry[:warning_text]} " \
-        "This feature will be removed from collection '#{entry[:collection]}' version #{entry[:version]}."
+        "#{message} This feature will be removed from collection '#{entry[:collection]}' version #{entry[:version]}."
       end
     end
 
