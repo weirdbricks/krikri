@@ -2500,8 +2500,21 @@ module Krikri
       # whole task skipped while Ansible ran it. Resolve dotted/indexed
       # expressions through VariableLookup, the same way `defined?` above
       # already does.
+      #
+      # A filter chain, call or parenthesized sub-expression is an
+      # EXPRESSION, and Ansible applies the test to its VALUE
+      # (`service_start | default({}) is not changed` reads "changed" off
+      # whatever the chain produced). Treated as a name, the literal text
+      # never matched any variable, so result_field answered false:
+      # samdoran.caddy's "reload caddy" handler - gated on exactly that
+      # expression, with the service task registered as changed in check
+      # mode - ran where ansible skips it, diverging the per-task result
+      # and the recap counters (#2209). Resolve it structurally first,
+      # the same way #matches_type_test? already does for the type tests.
       result =
-        if var_name.includes?(".") || var_name.includes?("[")
+        if expression_operand?(var_name)
+          structured_operand_value(vars, var_name)
+        elsif var_name.includes?(".") || var_name.includes?("[")
           VariableSubstitutor::VariableLookup.new(vars).resolve(var_name)
         else
           vars[var_name]?
@@ -2521,6 +2534,26 @@ module Krikri
       else
         result[test_name]?.try(&.as_bool?) || false
       end
+    end
+
+    # Whether a test's operand is something other than a variable
+    # reference - a filter chain (`java_version | int`), a function call
+    # (`lookup('vars', item)`) or a parenthesized sub-expression - and so
+    # has to be EVALUATED before the test can see a value.
+    private def self.expression_operand?(expr : String) : Bool
+      expr.includes?("|") || expr.matches?(REGEX_BARE_CALL) ||
+        (expr.starts_with?('(') && expr.ends_with?(')'))
+    end
+
+    # The value of *expr* as a structured JSON::Any (never a rendered
+    # string), so that a filter chain whose result is a mapping reaches
+    # the test as the mapping itself. nil for an undefined operand or an
+    # expression the engine cannot render, which every caller treats as
+    # "no value".
+    private def self.structured_operand_value(vars : Hash(String, JSON::Any), expr : String) : JSON::Any?
+      VariableSubstitutor::JinjaRenderer.new(vars, true).evaluate_value!(expr)
+    rescue
+      nil
     end
 
     # Whether *var_name* (a bare OR dotted/indexed variable reference,
@@ -3328,8 +3361,7 @@ module Krikri
       # must see that STRING - the bare lookup below found no variable
       # named "(\"...\" or false)" and answered false, skipping a task
       # ansible-core 2.19.11 runs (live-verified).
-      if var_name.includes?("|") || var_name.match(REGEX_BARE_CALL) ||
-         (var_name.starts_with?('(') && var_name.ends_with?(')'))
+      if expression_operand?(var_name)
         # var_name may also be a bare function-CALL expression, not a
         # filter chain - `lookup('vars', item) is not string`
         # (inmotionhosting.apache's own required-variable-type assert)

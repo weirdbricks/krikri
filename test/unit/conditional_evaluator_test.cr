@@ -837,6 +837,30 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate("reg.results[index] is changed", v).must_equal(true)
       Krikri::ConditionalEvaluator.evaluate("reg.results[index] is not changed", v).must_equal(false)
     end
+
+    it "reads the field off a FILTER-CHAIN operand (is not changed after default)" do
+      # samdoran.caddy's "reload caddy" handler is gated on
+      # `service_start | default({}) is not changed` (issue #2209), with
+      # `service_start` registered from a task that reported changed under
+      # --check. The old result_field treated the whole chain as a variable
+      # NAME, found nothing, answered false, and the handler ran where real
+      # ansible skips it - diverging the per-task result and the recap
+      # counters. Ansible applies the test to the chain's VALUE, so a
+      # changed result is still "changed" through default(), which only
+      # substitutes for an undefined head.
+      v = Hash(String, JSON::Any).new
+      v["service_start"] = JSON.parse(%({"failed": false, "changed": true}))
+      Krikri::ConditionalEvaluator.evaluate("service_start | default({}) is changed", v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("service_start | default({}) is not changed", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("(service_start | default({})) is not changed", v).must_equal(false)
+
+      v["service_start"] = JSON.parse(%({"failed": false, "changed": false}))
+      Krikri::ConditionalEvaluator.evaluate("service_start | default({}) is not changed", v).must_equal(true)
+
+      # default({})'s whole purpose: the registering task never ran, so the
+      # test sees an empty mapping - not changed, Ansible runs the handler.
+      Krikri::ConditionalEvaluator.evaluate("never_ran | default({}) is not changed", EMPTY_VARS).must_equal(true)
+    end
   end
 
   describe "truthiness" do
