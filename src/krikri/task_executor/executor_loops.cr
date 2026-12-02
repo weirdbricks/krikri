@@ -2916,7 +2916,9 @@ module Krikri
                                   else              JSON::Any.new(skip_condition)
                                   end
         hash["skip_reason"] = JSON::Any.new("Conditional result was False")
-        hash[loop_var] = item
+        # A null item is dropped by real's result export, leaving
+        # ansible_loop_var without the loop-var key.
+        hash[loop_var] = item unless item.raw.nil?
       end
       JSON::Any.new(hash.keys.sort!.map { |key| {key, hash[key]} }.to_h)
     end
@@ -3577,10 +3579,15 @@ module Krikri
     # modprobe_location" (`loop_control: { loop_var: path }` +
     # `modprobe_locations.results | ... | map(attribute='path')`).
     private def append_loop_item_bindings(task : Task, entry : Hash(String, JSON::Any), item : JSON::Any, idx : Int32) : Nil
-      if loop_var = task.loop_var
-        entry[loop_var] = item
-      else
-        entry["item"] = item
+      # Real's result export drops a binding whose value is None, so a null
+      # item contributes no loop-var key at all - only ansible_loop_var
+      # survives (see ResultDisplay.merge_loop_item_bindings).
+      unless item.raw.nil?
+        if loop_var = task.loop_var
+          entry[loop_var] = item
+        else
+          entry["item"] = item
+        end
       end
       entry["ansible_loop_var"] = JSON::Any.new(task.loop_var || "item")
       if index_var = task.index_var

@@ -1,0 +1,25 @@
+---
+# Lusitaniae.prometheus-exporter-installer (rocky, round round29937509).
+# The role's defaults declare `prometheus_exporter_install_plugins:` with
+# nothing but comment lines under it, so the value is null and the loop
+# below iterates once with a null item. The failing task is the role's
+# second "Download exporter releases." copied verbatim; gather_facts and
+# the first (is defined) copy are dropped only because the divergence is
+# the per-item line's own result dump.
+- hosts: local
+  gather_facts: false
+  vars:
+    prometheus_exporter_install_plugins:
+    # Examples
+    # - name: Apache Exporter
+    #   github_user: Lusitaniae
+    #   github_name: apache_exporter
+    #   github_version: 0.4.0
+  tasks:
+    - name: Download exporter releases.
+      get_url:
+        url: "https://github.com/{{ item.github_user }}/{{ item.github_name }}/releases/download/v{{ item.github_version }}/{{ item.github_name }}-{{ item.github_version }}.{{ ansible_system|lower }}-{{ item.prometheus_exporter_arch }}.tar.gz"
+        dest: "/tmp/{{ item.github_name }}.tar.gz"
+        mode: 0644
+      with_items: "{{ prometheus_exporter_install_plugins }}"
+      when: item.github_release is not defined

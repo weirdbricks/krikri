@@ -1,0 +1,39 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Download exporter releases.] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'dest': object of type 'NoneType' has no attribute 'github_name'
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17     #   github_version: 0.4.0
+18   tasks:
+19     - name: Download exporter releases.
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.get_url' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18   tasks:
+19     - name: Download exporter releases.
+20       get_url:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'dest': object of type 'NoneType' has no attribute 'github_name'
+Origin: <WORK>/playbook.yml:22:15
+
+20       get_url:
+21         url: "https://github.com/{{ item.github_user }}/{{ item.github_name }}/releases/download/v{{ item.github_v...
+22         dest: "/tmp/{{ item.github_name }}.tar.gz"
+                 ^ column 15
+
+failed: [localhost] (item=None) => {"ansible_loop_var": "item", "changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'dest': object of type 'NoneType' has no attribute 'github_name'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

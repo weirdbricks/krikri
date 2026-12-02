@@ -620,7 +620,7 @@ module Krikri
         if Krikri::Oneline.enabled?
           entry = result.as_h.dup
           entry.reject! { |key, _| key.starts_with?("_ansible_") }
-          entry[loop_var || "item"] = item
+          entry[loop_var || "item"] = item unless item.raw.nil?
           entry["ansible_loop_var"] = JSON::Any.new(loop_var || "item")
           if index_var
             entry[index_var] = JSON::Any.new(idx.to_i64)

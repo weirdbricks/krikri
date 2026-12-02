@@ -1203,7 +1203,7 @@ module Krikri
               "failed"           => JSON::Any.new(true),
               "msg"              => result["msg"]? || JSON::Any.new(""),
             } of String => JSON::Any
-            item_result[var_name] = item
+            item_result[var_name] = item unless item.raw.nil?
             item_results << JSON::Any.new(item_result)
             next
           end
