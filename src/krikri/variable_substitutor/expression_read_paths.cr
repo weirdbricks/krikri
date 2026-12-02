@@ -29,12 +29,12 @@ module Krikri
       end
 
       # Runs *block* with *expr* recorded as the expression being evaluated.
-      # Only a dotted/subscripted expression can reach part of a container
-      # (everything else reads the value as a whole, or not at all), so the
+      # Only a dotted/subscripted expression can reach part of a container,
+      # and an object-only TEST (`x is string`) reaches none of it, so the
       # parse is skipped - and paid lazily on the first container member
       # render - for the vast majority of spans.
       def self.with_scope(expr : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
-        return yield unless expr.includes?('[') || expr.includes?('.')
+        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ")
         fiber = Fiber.current
         (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(expr, vars))
         begin
@@ -128,9 +128,46 @@ module Krikri
       private def collect(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
                           paths : Hash(String, Array(Array(String))?)) : Bool
         return collect_chain(node, outer, paths) if chain_node?(node)
+        return collect_object_only_test(node, paths) if object_only_test?(node, outer)
         children = whole_value_children(node)
         return false unless children
         collect_all(children, paths)
+      end
+
+      # Tests ansible-core hands the value it is given as an OBJECT - a type
+      # or presence check on the object itself - so a container read through
+      # one is never rendered member by member. jinja2's own implementations
+      # (jinja2/tests.py) are isinstance/bool checks and ansible's
+      # defined/undefined/truthy/falsy are too, so no member's own template
+      # can run for them: real prints no INJECT_FACTS_AS_VARS block for
+      # `when: domains is string` on a list of `"{{ ansible_fqdn }}"` while
+      # `domains[0] is string` renders that member and does (live-verified
+      # against 2.21.6, issue #2203).
+      OBJECT_ONLY_TESTS = %w[
+        defined undefined none boolean true false integer float string
+        mapping number sequence iterable sameas escaped callable truthy falsy
+      ]
+
+      # Whether *node* applies an object-only test to a bare NAME this side
+      # of the expression does not subscript. A chain target keeps its own
+      # path (see #collect_chain: `domains[0] is string` reaches member 0),
+      # and an outer subscript makes the subject the subscript's value, not
+      # the container the name holds.
+      private def object_only_test?(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?) : Bool
+        return false unless outer.try(&.empty?)
+        test = node.as?(KrikriJinja::Nodes::TestNode) || return false
+        OBJECT_ONLY_TESTS.includes?(test.name) && test.target.is_a?(KrikriJinja::Nodes::NameNode)
+      end
+
+      # Records *node*'s target as read as an OBJECT: no member of the
+      # container it holds is reached. An empty access list says exactly
+      # that (#reached? finds no access to match); a name the expression
+      # also subscripts elsewhere keeps that stronger reading.
+      private def collect_object_only_test(node : KrikriJinja::Nodes::ExprNode,
+                                           paths : Hash(String, Array(Array(String))?)) : Bool
+        name = node.as(KrikriJinja::Nodes::TestNode).target.as(KrikriJinja::Nodes::NameNode).name
+        paths[name] = [] of Array(String) unless paths.has_key?(name)
+        true
       end
 
       private def chain_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
