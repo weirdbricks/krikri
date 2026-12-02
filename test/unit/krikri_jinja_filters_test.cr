@@ -274,4 +274,25 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       render("{{ [{'k': 1}] | items2dict(key_name='k', value_name='v') }}")
     end
   end
+
+  it "rejects keywords do_indent does not take, like Jinja 3" do
+    # Rheinwerk.update_consul_config (issue #2207) templates
+    # `indent(width=2, indentfirst=False)`: Jinja 3 renamed do_indent's
+    # `indentfirst` keyword to `first` and kept no alias, so real
+    # ansible's Python refuses the call outright and the task fails with
+    # that TypeError. Accepting the old name let the task render instead.
+    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'indentfirst'") do
+      render(%q({{ 'a\nb' | indent(width=2, indentfirst=False) }}))
+    end
+    # A keyword that never existed takes the same rejection, and it wins
+    # over the operand TypeError because the call is refused before the
+    # filter body runs (verified against real 2.21.6).
+    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'widthh'") do
+      render(%q({{ 'a\nb' | indent(widthh=2) }}))
+    end
+    assert_raises_message(KrikriJinja::TemplateError, "do_indent() got an unexpected keyword argument 'firstt'") do
+      render("{{ none | indent(firstt=True) }}")
+    end
+    render(%q({{ 'a\nb' | indent(width=2, first=True) }})).must_equal("  a\n  b")
+  end
 end

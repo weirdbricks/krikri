@@ -632,6 +632,31 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  it "wraps a rejected do_indent keyword as the filter plugin's failure" do
+    # Rheinwerk.update_consul_config (issue #2207): services.json.j2 calls
+    # `indent(width=2, indentfirst=False)`, a keyword Jinja 3 dropped, so
+    # real ansible's CPython refuses the call and the task dies with the
+    # filter-plugin wrapper around that TypeError. The wrapper is what the
+    # template action plugin reports as a crash failure over the .j2 file.
+    dir = PluginSpecHelper.tmp_path("template_lookup_indent_indentfirst_spec")
+    Dir.mkdir_p(dir)
+    path = File.join(dir, "services.json.j2")
+    File.write(path, %Q({\n  "services":\n  {{ services|to_nice_json(indent=2)|indent(width=2,indentfirst=False)}}\n}\n))
+
+    v = Hash(String, JSON::Any).new
+    v["services"] = JSON.parse(%([{"name": "redis"}]))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    expected = "The filter plugin 'ansible.builtin.indent' failed: do_indent() got an unexpected keyword argument 'indentfirst'"
+
+    assert_raises_message(Krikri::PythonLookupRunner::LookupError, expected) do
+      renderer.render(%({{ lookup('template', '#{path}') }}))
+    end
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    assert_raises_message(Krikri::FilterPluginError, expected) do
+      evaluator.evaluate("lookup('template', '#{path}')")
+    end
+  end
+
   it "renders lookup('pipe', command) running a local shell command" do
     v = Hash(String, JSON::Any).new
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)

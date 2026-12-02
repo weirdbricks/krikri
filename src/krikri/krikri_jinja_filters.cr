@@ -1625,6 +1625,17 @@ module Krikri
       # identical to the engine's own filter; only the failure's type name
       # changes (issue #115).
       KrikriJinja.register_default_filter("indent") do |v, args, kwargs, _c|
+        # Jinja 3 (the release ansible-core 2.21 ships) renamed do_indent's
+        # `indentfirst` keyword to `first` without keeping the old name, so
+        # `indent(width=2, indentfirst=False)` never reaches do_indent's
+        # body: CPython rejects the call itself and real fails the task
+        # with that TypeError (round 29936591,
+        # Rheinwerk.update_consul_config's services.json.j2). The keyword
+        # check has to come before the operand check for the same reason -
+        # the call is refused before any of its body runs.
+        if unknown = kwargs.keys.find { |key| !{"width", "first", "blank"}.includes?(key) }
+          raise KrikriJinja::TemplateError.new("do_indent() got an unexpected keyword argument '#{unknown}'", 0)
+        end
         unless v.raw.is_a?(String) || v.raw.is_a?(KrikriJinja::Markup)
           raise KrikriJinja::TemplateError.new(
             "unsupported operand type(s) for +=: '#{py_raw_type_name(v.raw)}' and 'str'", 0)
@@ -1636,7 +1647,7 @@ module Krikri
           next KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))
         end
         amount ||= 4i64
-        first = (kwargs["first"]? || kwargs["indentfirst"]? || KrikriJinja::AnyValue.new(false)).raw == true || args[1]?.try(&.raw) == true
+        first = (kwargs["first"]? || KrikriJinja::AnyValue.new(false)).raw == true || args[1]?.try(&.raw) == true
         blank = (kwargs["blank"]? || args[2]? || KrikriJinja::AnyValue.new(false)).raw == true
         if amount <= 0
           KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))

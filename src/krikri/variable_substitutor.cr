@@ -465,18 +465,24 @@ module Krikri
   end
 
   # The ansible-core wording for a FILTER plugin's own runtime TypeError,
-  # nil for every other engine message. `indent` is the one shape
-  # live-verified so far: upstream Jinja's do_indent runs `s += newline`
-  # before its splitlines pass, so a non-string input (a null role default
-  # included) raises Python's "unsupported operand type(s) for +=:
-  # 'NoneType' and 'str'" and ansible wraps it as a filter-plugin failure.
-  # The engine raises the bare TypeError text and a lookup that already
-  # wrapped it passes the full wording back up, so the wrapper is only
-  # added once.
+  # nil for every other engine message. Two shapes are live-verified:
+  # upstream Jinja's do_indent runs `s += newline` before its splitlines
+  # pass, so a non-string input (a null role default included) raises
+  # Python's "unsupported operand type(s) for +=: 'NoneType' and 'str'",
+  # and a keyword do_indent does not take ("indent(width=2,
+  # indentfirst=False)" - Jinja 3 dropped the old `indentfirst` name) is
+  # rejected by CPython before the body runs. Ansible wraps both as a
+  # filter-plugin failure. The engine raises the bare TypeError text and a
+  # lookup that already wrapped it passes the full wording back up, so the
+  # wrapper is only added once.
+  INDENT_FILTER_FAILURE_PREFIX = "The filter plugin 'ansible.builtin.indent' failed: "
+
   def self.filter_plugin_type_error_message(raw : String) : String?
-    return raw if raw.starts_with?("The filter plugin 'ansible.builtin.indent' failed: ")
-    return nil unless raw.includes?("unsupported operand type(s) for +=:")
-    "The filter plugin 'ansible.builtin.indent' failed: #{raw}"
+    return raw if raw.starts_with?(INDENT_FILTER_FAILURE_PREFIX)
+    indent_type_error = raw.includes?("unsupported operand type(s) for +=:") ||
+                        raw.includes?("do_indent() got an unexpected keyword argument")
+    return nil unless indent_type_error
+    "#{INDENT_FILTER_FAILURE_PREFIX}#{raw}"
   end
 
   def self.undefined_filter_chain_source(expr : String, vars : Hash(String, JSON::Any)) : String?

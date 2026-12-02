@@ -1,0 +1,49 @@
+---
+# Issue #2207: Rheinwerk.update_consul_config's "Create Consul Services
+# Configuration" task, copied verbatim from the role's tasks/main.yml, with
+# the role's own defaults/main.yml as the play vars. The play stops at that
+# task, so nothing here needs a real host or root.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    CONSUL_CONFIG_DIR: "/etc/consul.d"
+    _consul:
+      user: "root"
+      group: "root"
+      config_dir: "{{ CONSUL_CONFIG_DIR }}"
+      daemon_args:
+        - "-config-dir={{ CONSUL_CONFIG_DIR }}"
+        - "-bind=0.0.0.0"
+        - "-client=127.0.0.1"
+        - "-node={{ ansible_fqdn }}"
+      service_name: "consul"
+      flags:
+        - "-syslog"
+      datacenter: "dc1"
+      domain: "consul"
+      data_dir: "/var/lib/consul"
+      metadata:
+        key1: "value"
+        key2: "value"
+      use_dnsmasq_forwarding: true
+      allow_dnsmasq_restart: true
+      services:
+        - name: "redis"
+          tags:
+            - "primary"
+            - "sampletag2"
+          port: 8080
+          enableTagOverride: false
+          checks:
+            - script: "/usr/local/bin/check_redis.py"
+              interval: "10s"
+        - name: "mysql"
+          id: "mysql-4711"
+          tags:
+            - "master"
+          port: 3306
+  tasks:
+    - name: Create Consul Services Configuration
+      template: src="etc/consul.d/services.json.j2" dest="{{ _consul.config_dir }}/services.json" owner="root" group="{{ _consul.group|default("consul") }}" mode="0640"
+      when: _consul.services is defined
