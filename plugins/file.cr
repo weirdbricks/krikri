@@ -113,18 +113,33 @@ module Krikri
       %w[follow force recurse unsafe_writes]
     end
 
-    # A chown/chmod syscall that failed for a reason no argument validation
+    # A chown/chgrp syscall that failed for a reason no argument validation
     # catches (EPERM on an unprivileged user, EACCES, ...). Ansible's file
-    # module fails with the bare "chown failed" / "chmod failed" msg and
-    # hands the OSError to fail_json(exception=...) - the errno text rides
-    # a display-only key, so krikri carries the original File::Error along
-    # for dispatch_state_rescued to compose that shape (issue #603).
+    # module fails with the bare "chown failed" msg and hands the OSError
+    # to fail_json(exception=...) - the errno text rides a display-only
+    # key, so krikri carries the original File::Error along for
+    # dispatch_state_rescued to compose that shape (issue #603).
     class AttributeSyscallError < Exception
       getter label : String
       getter original : File::Error
 
       def initialize(@label : String, @original : File::Error)
         super(original.message || "file syscall failed")
+      end
+    end
+
+    # An OSError from os.chmod that basic.py's set_mode_if_different does
+    # NOT swallow (everything but a SYMLINK's EACCES/EPERM/EROFS and any
+    # path's ENOENT/ELOOP): it re-raises, so the module dies with an
+    # UNCAUGHT exception and the controller reports the generic
+    # "Task failed: Module failed: <errno text>" brief - no module result
+    # at all, hence no path/stat block, unlike the chown failure above
+    # (issue #2237).
+    class AttributeSyscallCrash < Exception
+      getter detail : String
+
+      def initialize(@detail : String)
+        super(@detail)
       end
     end
 
@@ -442,8 +457,10 @@ module Krikri
     # deliberate raise inside this plugin's call chain is already a
     # user-facing failure message, so surface it verbatim - the
     # AttributeSyscallError branch is the one exception, because Ansible
-    # splits a failed chown/chmod syscall into a bare msg plus an
-    # OSError `exception` key rather than one combined string.
+    # splits a failed chown syscall into a bare msg plus an OSError
+    # `exception` key rather than one combined string; a re-raised chmod
+    # OSError (AttributeSyscallCrash) is the other, since the module never
+    # returns a result for it at all.
     private def dispatch_state_rescued(state : String, path : String) : PluginResult
       dispatch_state(state, path)
     rescue InvalidModeError
@@ -453,7 +470,7 @@ module Krikri
         msg: "mode must be in octal or symbolic form"
       )
     rescue ex : AttributeSyscallError
-      # Ansible follows the dest before chown/chmod, so the failure's path
+      # Ansible follows the dest before chown, so the failure's path
       # (and the stat block add_path_info merges onto it) names the
       # TARGET - the bare msg plus the errno text in the display-only
       # `exception` key is exactly the shape real emits (issue #603).
@@ -466,6 +483,8 @@ module Krikri
       )
       result.extra["exception"] = JSON::Any.new(oserror_repr(target, ex.original))
       result
+    rescue ex : AttributeSyscallCrash
+      attribute_crash_result(ex.detail)
     rescue ex : SelinuxContextError
       ex.result
     rescue ex
@@ -632,13 +651,18 @@ module Krikri
         end
         true
       rescue ex : AttributeSyscallError
-        # A failed chown/chmod on a just-created ancestor keeps the same
+        # A failed chown on a just-created ancestor keeps the same
         # split shape as every other syscall failure: bare "<label> failed"
         # msg plus the OSError under `exception` (issue #603). The lookup
         # failures below stay on the combined-string form because Ansible
         # raises those as plain strings in basic.py.
         create_failure_msg = "#{ex.label} failed"
         create_failure_exception = oserror_repr(failing_component, ex.original)
+        false
+      rescue ex : AttributeSyscallCrash
+        # A re-raised chmod OSError is an uncaught module exception, so
+        # real never reports the component path or its stat block.
+        create_failure_result = attribute_crash_result(ex.detail)
         false
       rescue ex : SelinuxContextError
         # A failed chcon on a just-created ancestor keeps the FULL
@@ -1809,19 +1833,32 @@ module Krikri
       # reported the pre-chown root/uid 0).
       if owner = requested_attr("owner")
         uid = resolve_uid(owner)
-        begin
-          File.chown(path, uid: uid, gid: -1, follow_symlinks: follow)
-        rescue ex : File::Error
-          raise AttributeSyscallError.new("chown", ex)
+        # basic.py's set_owner_if_different only reaches os.lchown when
+        # the file's current uid differs from the resolved one, and
+        # set_group_if_different mirrors that for the gid. Beyond the
+        # pointless syscalls, an unconditional chown FAILS on a
+        # read-only filesystem even when the ownership already matches -
+        # exactly how thomaslorentsen.ssh-client's "set permissions for
+        # authorised keys" diverged: real skipped the chown on the
+        # already root-owned file and died in the mode step instead
+        # (issue #2237, cold and warm).
+        if current_uid(path, follow) != uid
+          begin
+            File.chown(path, uid: uid, gid: -1, follow_symlinks: follow)
+          rescue ex : File::Error
+            raise AttributeSyscallError.new("chown", ex)
+          end
         end
       end
 
       if group = requested_attr("group")
         gid = resolve_gid(group)
-        begin
-          File.chown(path, uid: -1, gid: gid, follow_symlinks: follow)
-        rescue ex : File::Error
-          raise AttributeSyscallError.new("chown", ex)
+        if current_gid(path, follow) != gid
+          begin
+            File.chown(path, uid: -1, gid: gid, follow_symlinks: follow)
+          rescue ex : File::Error
+            raise AttributeSyscallError.new("chown", ex)
+          end
         end
       end
 
@@ -1841,10 +1878,10 @@ module Krikri
       # downstream comparisons via the unfixed lstat read path then
       # always reported changed on warm rerun. With follow_symlinks
       # passed through here, the chown now reaches the target.
-      # A chown/chmod SYSCALL failure (e.g. not running as root/owner) is
+      # A chown SYSCALL failure (e.g. not running as root/owner) is
       # re-raised as AttributeSyscallError: Ansible's file module fails
-      # the task with the bare "chown failed" / "chmod failed" msg plus
-      # the OSError in the display-only `exception` key (basic.py's
+      # the task with the bare "chown failed" msg plus the OSError in
+      # the display-only `exception` key (basic.py's
       # set_owner_if_different/set_group_if_different), with the result's
       # path/stat fields naming the RESOLVED TARGET when the dest is a
       # symlink and follow: is true - Ansible follows the dest before the
@@ -1853,12 +1890,21 @@ module Krikri
       # Ansible-equivalent task failures too and must also propagate
       # past this method; the swallowing rescues belong only to
       # walk_apply_attributes and the recursive changed-check.
+      # set_mode_if_different compares the current bits BEFORE calling
+      # chmod, so an already-correct mode never reaches the syscall; and
+      # a chmod OSError is mostly RE-RAISED by basic.py, which kills the
+      # module with an uncaught exception rather than a "chmod failed"
+      # fail_json - the split is in #chmod_error_ignored? (issue #2237).
 
       if mode = @params["mode"]?
-        begin
-          apply_mode(path, mode)
-        rescue ex : File::Error
-          raise AttributeSyscallError.new("chmod", ex)
+        if mode_apply_needed?(path, mode, follow)
+          begin
+            apply_mode(path, mode)
+          rescue ex : File::Error
+            unless chmod_error_ignored?(path, follow, ex)
+              raise AttributeSyscallCrash.new(oserror_repr(path, ex))
+            end
+          end
         end
       end
 
@@ -1955,6 +2001,19 @@ module Krikri
       current, desired = pending
       return unless err = set_selinux_context(path, desired)
       raise SelinuxContextError.new(selinux_context_failure(path, err, current, desired, secontext_input_was))
+    end
+
+    # The result the controller synthesizes for an uncaught module
+    # exception: the "Task failed: Module failed: " brief IS the message
+    # (see ResultDisplay#task_error_chain) and there is no module result to
+    # merge a path/stat block into, unlike every fail_json path - the wire
+    # dump is just changed plus msg (issue #2237).
+    private def attribute_crash_result(detail : String) : PluginResult
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Task failed: Module failed: #{detail}"
+      )
     end
 
     # Python's str(OSError) shape for a failed file syscall on *path*:
@@ -2063,6 +2122,45 @@ module Krikri
         # "chgrp failed: failed to look up group <name>").
         raise "chgrp failed: failed to look up group #{group}"
       end
+    end
+
+    # The compare halves of basic.py's set_owner_if_different /
+    # set_group_if_different / set_mode_if_different, all of which read the
+    # current state before touching it. They stat the RESOLVED target when
+    # follow: is true (load_file_common_arguments realpaths the dest first,
+    # so the setters' own os.lstat then sees the target) and the entry
+    # itself otherwise.
+    private def current_uid(path : String, follow : Bool) : Int32?
+      (follow ? stat_follow(path) : lstat(path)).try { |stat| stat.st_uid.to_i }
+    end
+
+    private def current_gid(path : String, follow : Bool) : Int32?
+      (follow ? stat_follow(path) : lstat(path)).try { |stat| stat.st_gid.to_i }
+    end
+
+    # A symbolic mode compares unequal to the int bits in basic.py's
+    # set_mode_if_different, so real always chmods one; only a numeric
+    # mode can already match and skip the syscall.
+    private def mode_apply_needed?(path : String, mode : String, follow : Bool) : Bool
+      numeric = parse_numeric_mode(mode)
+      return true unless numeric
+      current = follow ? stat_follow(path) : lstat(path)
+      return true unless current
+      (current.st_mode.to_i & 0o7777) != numeric
+    end
+
+    # basic.py's set_mode_if_different swallows the chmod OSErrors it
+    # cannot act on: EACCES/EPERM/EROFS while the path is a SYMLINK (the
+    # bits there belong to the target) and ENOENT/ELOOP for a broken link.
+    # Anything else is re-raised and kills the module. The symlink half
+    # needs follow: false - with follow: true, load_file_common_arguments
+    # already realpathed the dest, so the setter's own os.path.islink()
+    # sees the target and never takes that branch.
+    private def chmod_error_ignored?(path : String, follow : Bool, ex : File::Error) : Bool
+      errno = ex.os_error
+      return false unless errno
+      return true if errno.in?(Errno::ENOENT, Errno::ELOOP)
+      !follow && File.symlink?(path) && errno.in?(Errno::EACCES, Errno::EPERM, Errno::EROFS)
     end
 
     private def apply_mode(path : String, mode : String) : Nil

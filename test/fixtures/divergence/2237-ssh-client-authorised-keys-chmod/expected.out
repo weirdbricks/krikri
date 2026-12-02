@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [set permissions for authorised keys] *************************************
+[ERROR]: Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: set permissions for authorised keys
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 1] Operation not permitted: b'/proc/version'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
