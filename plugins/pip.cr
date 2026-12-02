@@ -1414,8 +1414,10 @@ module Krikri
       # what pip show already finds - the same result this pre-check
       # gives without invoking pip at all (grycap.clues, rounds
       # 700036/820004).
+      has_vcs = spec.try { |raw| split_requirements(raw).any? { |package| vcs_distribution_name(package) } } || false
+
       unless upgrade || requirements
-        if spec && split_requirements(spec).any? { |package| vcs_distribution_name(package) }
+        if spec && has_vcs
           return PluginResult.new(changed: false, failed: false, msg: "Package already installed") if all_packages_satisfied?(pip_bin, spec)
         end
       end
@@ -1450,20 +1452,39 @@ module Krikri
       quoted_target = quoted_install_target(target, requirements, editable)
       argv = install_argv(pip_bin, upgrade, force_reinstall, extra, requirements, target, editable)
       cmd = with_umask(with_chdir("#{break_system_packages_env}#{quoted_command(pip_bin)} install #{upgrade ? "-U " : ""}#{force_reinstall ? "--force-reinstall " : ""}#{extra_tokens(extra)} #{quoted_target}".strip))
+      install_with_changed_detection(pip_bin, cmd, argv, requirements, has_vcs)
+    end
+
+    # Runs the install and derives its result, keeping pip.py's two
+    # changed-detection paths apart: a requirements/VCS install snapshots
+    # the installed set before AND after (`if requirements or has_vcs:
+    # _get_packages(...)`) and compares the two, everything else reads
+    # pip's own output. The snapshot goes through the same probe check
+    # mode uses, so a target whose pip cannot even report its packages
+    # fails HERE, with the probe's own argv (`pip freeze`, the fallback) -
+    # grzegorznowak.query_exporter (round 29936378) has a venv pip that
+    # cannot import distutils, and real ansible reported
+    # cmd [<venv>/bin/pip3, freeze] while this engine reported the install
+    # command it never got to run.
+    private def install_with_changed_detection(pip_bin : String, cmd : String, argv : Array(String), requirements : String?, has_vcs : Bool) : PluginResult
+      before = requirements || has_vcs ? installed_set(pip_bin) : nil
+      return before if before.is_a?(PluginResult)
+
       result = remote_exec(cmd)
 
       unless result[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true, msg: pip_failure_msg(result[:stdout], result[:stderr]), include_empty_msg: true, cmd: argv)
       end
 
-      # Ansible's own changed-detection for BOTH present and
-      # latest (pip.py: `changed = 'Successfully installed' in
-      # out_pip`, the only path when there's no requirements file or
-      # VCS name - out_freeze_before stays None): pip prints
-      # "Requirement already up-to-date"/"Requirement already
-      # satisfied" - never "Successfully installed" - when the
-      # invocation genuinely changed nothing.
-      changed = result[:stdout].includes?("Successfully installed")
+      # Ansible's changed-detection for BOTH present and latest when no
+      # snapshot was taken (pip.py: `changed = 'Successfully installed' in
+      # out_pip`, the only path when there's no requirements file or VCS
+      # name - out_freeze_before stays None): pip prints "Requirement
+      # already up-to-date"/"Requirement already satisfied" - never
+      # "Successfully installed" - when the invocation genuinely changed
+      # nothing.
+      changed = before ? installed_set_change(pip_bin, before) : result[:stdout].includes?("Successfully installed")
+      return changed if changed.is_a?(PluginResult)
 
       # Ansible 2.19.11 registered pip orders (live-verified against a venv
       # pip): changed, cmd, name, version, state, requirements,
@@ -1474,6 +1495,31 @@ module Krikri
       # relative order; the missing echo keys are a known set gap.
       PluginResult.new(changed: changed, failed: false, msg: "Package installed", stdout: result[:stdout],
         key_order: ["changed", "stdout"])
+    end
+
+    # pip.py's out_freeze_before vs out_freeze_after comparison. Its own
+    # _get_packages call fails the task the same way the before-snapshot
+    # does when both of ITS probes fail, so the failure rides out of here
+    # as the same PluginResult.
+    private def installed_set_change(pip_bin : String, before : String) : Bool | PluginResult
+      after = installed_set(pip_bin)
+      return after if after.is_a?(PluginResult)
+      before != after
+    end
+
+    # One half of pip.py's freeze-comparison: the installed set as
+    # _get_packages reports it, or - when neither `list --format=freeze`
+    # nor the `freeze` fallback works - the PluginResult pip.py's _fail
+    # raises, carrying the fallback probe's own argv and its combined
+    # output.
+    private def installed_set(pip_bin : String) : String | PluginResult
+      list_cmd, probe_out, probe_err = list_packages(pip_bin)
+      unless list_cmd
+        return PluginResult.new(changed: false, failed: true,
+          msg: pip_failure_msg(probe_out, probe_err), include_empty_msg: true,
+          cmd: pip_bin.split(' ').reject(&.empty?) + ["freeze"])
+      end
+      probe_out
     end
 
     # The install command's package words: a requirements file passes
