@@ -992,13 +992,23 @@ module Krikri
       return unless delegate_to && delegate_to_templated?(delegate_to)
       # A name that cannot be templated yet (a looped delegate_to:
       # referencing the not-yet-bound loop variable) keeps the origin
-      # fallbacks; the per-item re-resolution applies the real one.
+      # fallbacks; the per-item re-resolution applies the real one. The
+      # lenient render answers that "not yet" as the unresolved sentinel
+      # "undefined", which must NOT be filled in as if it named a host:
+      # ansible never calculates a delegate for a name it cannot template,
+      # while filling it here stamped `ansible_ssh_host: undefined` into the
+      # task's own context (the origin rarely defines the legacy spelling),
+      # and ConnectionSettings.resolve prefers that spelling - so a looped
+      # handler delegating to "{{ item }}" dialled the literal host
+      # "undefined" (alvistack.podman's "podman | systemctl restart
+      # podman.service", issue #2241). A regular looped task escapes it only
+      # because its own per-item re-resolution overwrites the value.
       delegate_name = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(delegate_to)
       rescue
         nil
       end
-      return unless delegate_name && !delegate_name.empty?
+      return unless delegate_name && !delegate_name.empty? && delegate_name != "undefined"
       apply_delegated_task_vars(task, host, delegate_name, vars_context)
     end
 
