@@ -8833,10 +8833,12 @@ module Krikri
         # previous one with the innermost value winning per variable,
         # and a layer that cannot be turned into a dict is skipped (see
         # substitute_environment_raw), not fatal for the whole chain.
-        task.inherited_environment.each do |layer|
+        task.inherited_environment.each_with_index do |layer, index|
           if layer.is_a?(Hash(String, String))
+            origins = task.inherited_environment_origins[index]?
             layer.each do |key, value|
-              merged[substitutor.substitute(key, strict: true)] = substitutor.substitute(value, strict: true)
+              resolved_key, resolved_value = substitute_environment_entry(key, value, substitutor, origins.try(&.[key]?))
+              merged[resolved_key] = resolved_value
             end
           elsif resolved = substitute_environment_raw(layer, substitutor, task)
             merged.merge!(resolved)
@@ -8845,7 +8847,8 @@ module Krikri
 
         if env = task.environment
           env.each do |key, value|
-            resolved_key, resolved_value = substitute_environment_entry(key, value, substitutor, task)
+            resolved_key, resolved_value = substitute_environment_entry(
+              key, value, substitutor, {task.source_file, task.source_line})
             merged[resolved_key] = resolved_value
           end
         elsif raw = task.environment_raw
@@ -8861,18 +8864,29 @@ module Krikri
       end
     end
 
-    # One entry of the task's own environment: dict, rendered with the entry
-    # registered as the fiber's templated param. ansible-core templates the
-    # keyword's leaves as tagged YAML scalars, so a top-level fact read
-    # inside one prints the INJECT_FACTS_AS_VARS block Origin'd at THAT
-    # entry's value token - robertdebock.sudo_pair's
+    # One entry of an environment: dict, rendered with the entry registered
+    # as the fiber's templated param. ansible-core templates the keyword's
+    # leaves as tagged YAML scalars, so a top-level fact read inside one
+    # prints the INJECT_FACTS_AS_VARS block Origin'd at THAT entry's value
+    # token - robertdebock.sudo_pair's
     # `PATH: "{{ ansible_env.PATH }}:/usr/local/bin"` reports
     # tasks/main.yml:30:11 in check mode (issue #1526) - and each entry is
     # its own templating operation, so two fact-reading entries print one
     # block each (live-verified vs 2.21.6). Without the registration the
     # read has no placeable Origin here and the block vanished.
-    private def substitute_environment_entry(key : String, value : String, substitutor : VarSubstitutor, task : Task) : {String, String}
-      VarSubstitutor.set_current_task_param(task.source_file, task.source_line, key, value)
+    #
+    # *site* is the entry's own (file, line): a task's own keyword points at
+    # the task, while a layer inherited from the play or an enclosing block
+    # points at the layer's own statement, where real templated it
+    # (lfit.python-install's block-level
+    # `PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'`, issue #2249). A layer
+    # entry whose position the parser could not record passes nil and
+    # renders unregistered, so its reads stay silent rather than being
+    # pinned to the wrong token.
+    private def substitute_environment_entry(key : String, value : String, substitutor : VarSubstitutor, site : {String?, Int32}?) : {String, String}
+      return {substitutor.substitute(key, strict: true), substitutor.substitute(value, strict: true)} unless site
+
+      VarSubstitutor.set_current_task_param(site[0], site[1], key, value)
       begin
         {substitutor.substitute(key, strict: true), substitutor.substitute(value, strict: true)}
       ensure

@@ -245,8 +245,15 @@ module Krikri
 
     # PATH entries get_bin_path searches, in its own order: PATH first,
     # then the sbin dirs (only those that exist).
+    #
+    # The PATH is the MODULE process's, which a task's `environment:`
+    # replaces before the module starts (issue #1992, the same reading
+    # BasePlugin#missing_executable_search_paths does): the plugin process's
+    # own ENV is the pre-environment one, so a task that prepends a directory
+    # - lfit.python-install's `PATH: '/opt/pyenv/bin:{{ ansible_env.PATH }}'`
+    # - must report that directory too (issue #2249).
     private def search_paths : Array(String)
-      paths = (ENV["PATH"]? || "").split(':').reject(&.empty?)
+      paths = (task_environment.try(&.["PATH"]?) || ENV["PATH"]? || "").split(':').reject(&.empty?)
       ["/sbin", "/usr/sbin", "/usr/local/sbin"].each do |dir|
         paths << dir if Dir.exists?(dir) && !paths.includes?(dir)
       end
