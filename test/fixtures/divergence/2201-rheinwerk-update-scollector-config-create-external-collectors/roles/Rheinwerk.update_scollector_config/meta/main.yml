@@ -1,0 +1,19 @@
+---
+galaxy_info:
+  author: rheinwerk
+  role_name: update_scollector_config
+  description: Configures scollector
+  company: Rheinwerk
+  license: license (GPLv3)
+  min_ansible_version: 2.9.0
+  #  we don't want to provide credentials for testing, skip molecule tests
+  min_ansible_container_version: "X"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - focal
+        - jammy
+  galaxy_tags:
+    - bosun
+    - scollector
+dependencies: []

@@ -1,0 +1,24 @@
+---
+# The task krikri-role-tester extracted from Rheinwerk.update_scollector_config; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory). The role's own
+# defaults/ supply the _scollector dict the task reads: the play runs the one divergent task, not the
+# role's earlier ones (those create /usr/share/external_collectors, which needs root).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - roles/Rheinwerk.update_scollector_config/defaults/main.yml
+  tasks:
+    - name: Create external collectors
+      ansible.builtin.template:
+        src: "/etc/ansible/templates/external_collectors/{{ item.template }}"
+        dest: "{{ _scollector.external_collectors.dir }}/{{ item.interval }}/{{ item.filename }}"
+        owner: root
+        group: root
+        mode: "0750"
+      vars:
+        item: "{{ _scollector.external_collectors.collectors[_update_scollector_config_index] }}"
+      loop: "{{ range(_scollector.external_collectors.collectors | length) | list }}"
+      loop_control:
+        loop_var: _update_scollector_config_index
+        label: "{{ item.filename }}"

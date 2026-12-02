@@ -2798,6 +2798,16 @@ module Krikri
     # keyword post-validation sees exactly these bindings.
     private def loop_item_bound_context(task : Task, item : JSON::Any, idx : Int32, loop_items : Array(JSON::Any), base : Hash(String, JSON::Any), host : Host) : Hash(String, JSON::Any)
       item_context = base.dup
+      # A custom loop_var REPLACES the automatic "item" binding - real
+      # binds the loop value only under the loop_var's own name - so under
+      # one, a task's own `vars: item:` (re-applied below) is what its
+      # loop_control.label must see. Rheinwerk.update_scollector_config
+      # loops the COLLECTOR INDEX under _update_scollector_config_index
+      # with `vars: item: "{{ collectors[_update_scollector_config_index]
+      # }}"`, its label reading `item.filename`: keeping the raw loop value
+      # under "item" left `.filename` read off an Integer, so the label
+      # failed and the item line printed `(item=None)` where real shows the
+      # rendered label (issue #2201, round29936569).
       item_context["item"] = item
       if loop_var = task.loop_var
         item_context[loop_var] = item
@@ -2813,9 +2823,12 @@ module Krikri
       end
       # Re-apply the task's own `vars:` with this item bound, same as both
       # execution paths do (see aisbergg.beats' loop_control.label, which
-      # rendered "undefined" for a task var referencing item).
+      # rendered "undefined" for a task var referencing item). Only the
+      # DEFAULT loop_var shadows a task var named `item` - under a custom
+      # loop_var real never binds `item`, so the task's own definition must
+      # land here (issue #2201 above).
       task.vars.each do |key, raw_value|
-        next if key == "item" || key == task.loop_var || key == task.index_var
+        next if (key == "item" && task.loop_var.nil?) || key == task.loop_var || key == task.index_var
         next if set_fact_outranks_task_var?(host.name, key)
         item_context[key] = raw_value
       end
