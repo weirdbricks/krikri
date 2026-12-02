@@ -2470,7 +2470,16 @@ module Krikri
             messages << "Package#{packages.size > 1 ? "s" : ""} #{packages.join(", ")} already at latest version"
           end
         else
-          upgrade_result = with_policy_rc_d { apt_install_with_implicit_cache_retry(latest_cmd, lock_timeout, ->remote_exec(String)) }
+          # state: latest flows through the same apt.py install() as
+          # state: present, so its command must carry the module-wide
+          # APT_ENV_VARS too (see the AptLocale helper): without
+          # DEBIAN_FRONTEND=noninteractive a new package's maintainer
+          # script runs debconf against the Teletype frontend, and
+          # roundcube-core's dbconfig-common questions abort the install
+          # with "dpkg returned an error code (1)" where Ansible's own
+          # install succeeds (issue #2234, drwahl.roundcube round
+          # 29937152; the check-mode branch above already had it).
+          upgrade_result = with_policy_rc_d { apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String)) }
 
           # apt-get exits 100 when a package can't be located at all
           # ("E: Unable to locate package sensu" - e.g. a repo that carries
