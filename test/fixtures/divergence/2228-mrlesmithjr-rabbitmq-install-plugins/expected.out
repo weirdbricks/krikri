@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [mrlesmithjr.rabbitmq : Manage RabbitMQ plugins] **************************
+included: <WORK>/roles/mrlesmithjr.rabbitmq/tasks/rabbitmq_plugins.yml for localhost
+
+TASK [mrlesmithjr.rabbitmq : rabbitmq_plugins | installing plugin(s)] **********
+[ERROR]: Task failed: Module failed: Failed to find required executable "rabbitmq-plugins" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/roles/mrlesmithjr.rabbitmq/tasks/rabbitmq_plugins.yml:2:3
+
+1 ---
+2 - name: rabbitmq_plugins | installing plugin(s)
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"rabbitmq-plugins\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
