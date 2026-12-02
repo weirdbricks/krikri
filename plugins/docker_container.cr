@@ -599,7 +599,7 @@ module Krikri
         return PluginResult.new(changed: true, failed: false, msg: "Recreated container #{name}#{network_suffix(connected, disconnected)}")
       end
 
-      if start && existing.state != "running"
+      if start && !container_running?(api, existing.id)
         return start_existing(api, name, existing, requested_networks, check_mode)
       end
 
@@ -627,7 +627,7 @@ module Krikri
         return PluginResult.new(changed: true, failed: false, msg: "Recreated container #{name} (stopped)#{network_suffix(connected, disconnected)}")
       end
 
-      if existing.state == "running"
+      if container_running?(api, existing.id)
         return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be stopped") if check_mode
 
         api.containers.stop(existing.id)
@@ -1159,6 +1159,24 @@ module Krikri
 
     private def find_container(api : KrikriDocker::API, name : String) : KrikriDocker::Types::ContainerSummary?
       api.containers.list(all: true).find(&.names.map(&.lchop('/')).includes?(name))
+    end
+
+    # Ansible decides "already running" from the inspect payload's
+    # State.Running (module_utils/_module_container/docker_api.py's
+    # is_container_running), not from the container-list State string the
+    # rest of this plugin reads. Docker keeps Running true while a
+    # crash-looping container waits out its restart policy's backoff, so the
+    # list calls that container "restarting" and a start/stop decision made
+    # on that spelling reports changed where real reports ok (check mode over
+    # collivier.xtesting's crash-looping Jenkins).
+    private def container_running?(api : KrikriDocker::API, container_id : String) : Bool
+      state = api.containers.inspect_json(container_id)["State"]?
+      return false unless state
+      running = state["Running"]?.try(&.as_bool?) || false
+      # Real's own Ghost carve-out: a container whose state file the daemon
+      # lost reads Running true but is not usable.
+      ghost = state["Ghost"]?.try(&.as_bool?) || false
+      running && !ghost
     end
 
     private def parsed_networks : Array(RequestedNetwork)
