@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  author: rheinwerk
+  role_name: update_sshd_config
+  description: Configures SSHD to include RevokedKeys and/or AuthorizedPrincipalsFile.
+  company: Rheinwerk
+  license: license (GPLv3)
+  min_ansible_version: "2.18"
+  platforms:
+    - name: Debian
+      versions:
+        - bookworm
+        - trixie
+  galaxy_tags:
+    - sshd
+dependencies: []

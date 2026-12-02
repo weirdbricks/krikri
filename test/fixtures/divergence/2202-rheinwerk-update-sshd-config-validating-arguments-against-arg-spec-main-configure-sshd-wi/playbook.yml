@@ -1,0 +1,8 @@
+---
+# The round's site.yml for Rheinwerk.update_sshd_config; only the target is adapted to
+# localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - Rheinwerk.update_sshd_config

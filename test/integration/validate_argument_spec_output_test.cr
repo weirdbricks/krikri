@@ -414,4 +414,28 @@ describe "validate_argument_spec output parity" do
     # the sibling definition failing alike never takes its place.
     output.wont_include("defaults/main.yml:3:")
   end
+
+  it "origins a failing NESTED spec value at that leaf's own declaration (issue #2202)" do
+    # Rheinwerk.update_sshd_config's defaults name the consumer's undefined
+    # `CD_ENV` one level down, inside the `_sshd_krl` dict. Real's action
+    # hands the collected spec values to the templar as ONE dict, and the
+    # templar recurses, so the nested leaf fails the VALIDATION task and the
+    # cause is Origin'd at that leaf's declaration (live-verified vs 2.21.6
+    # on the round's role). Templating only the top-level value let the dict
+    # through, passed validation, and surfaced the same error two tasks
+    # later at the role's own block.
+    status, output = run_playbook("play.yml", {
+      "roles/r1/meta/argument_specs.yml" => "argument_specs:\n  main:\n    short_description: Nested undefined\n    options:\n      krl:\n        type: dict\n",
+      "roles/r1/defaults/main.yml"       => "---\nkrl:\n  s3_key: \"cd.{{ CD_ENV.iaas.account }}/revoked_keys.krl\"\n  filename: /etc/ssh/revoked_keys.krl\n",
+      "roles/r1/tasks/main.yml"          => "---\n- ansible.builtin.debug:\n    msg: hi\n",
+      "play.yml"                         => "- hosts: all\n  gather_facts: false\n  roles:\n    - r1\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include("[ERROR]: Task failed: 'CD_ENV' is undefined")
+    output.must_include("<<< caused by >>>\n\n'CD_ENV' is undefined\nOrigin: ")
+    output.must_include("roles/r1/defaults/main.yml:3:11")
+    output.must_include("^ column 11")
+    output.wont_include("msg: hi")
+  end
 end
