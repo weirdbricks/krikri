@@ -280,6 +280,28 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
       sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
       sub.substitute("{{ d.files[0].path.split('/')[-1] }}", strict: true).must_equal("a-b-c.ova")
     end
+
+    # Issue #2221 (live-verified vs 2.21.6): danielrolls.nix reads a
+    # `--check`-skipped shell task's `stdout_lines[0]` inside a
+    # parenthesized filter chain. Real ansible's lazy list wrapper owns
+    # that list however deeply the chain is nested, so the failure names
+    # the wrapper's class path - not Jinja2's plain "list object has no
+    # element 0", which the engine also prefixes with "line N: ".
+    it "words a parenthesized filter chain's empty-list index 0 with the lazy list class (issue #2221)" do
+      vars = {"nix_version_output" => JSON.parse(%({"stdout_lines": []}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /\Aansible\._internal\._templating\._lazy_containers\._AnsibleLazyTemplateList object has no element 0\z/) do
+        sub.substitute(%({{ (nix_version_output.stdout_lines[0] | split(' '))[2] }}), strict: true)
+      end
+    end
+
+    it "words a parenthesized chain's own trailing index 0 the same way (issue #2221)" do
+      vars = {"nix_version_output" => JSON.parse(%({"stdout_lines": []}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /\Aansible\._internal\._templating\._lazy_containers\._AnsibleLazyTemplateList object has no element 0\z/) do
+        sub.substitute("{{ (nix_version_output.stdout_lines[0])[0] }}", strict: true)
+      end
+    end
   end
 
   # Issue #101 (live-verified against ansible-core 2.19): indexing past
