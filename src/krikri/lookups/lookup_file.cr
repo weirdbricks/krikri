@@ -56,7 +56,7 @@ module Krikri
         # failure) and the error names None plainly, not '-quoted.
         if parts[1]? == LOOKUP_NONE_TERM
           ResultDisplay.emit_display_warning("Invalid request to find a file that matches a \"null\" value")
-          raise "The lookup plugin 'file' failed: Unable to access the file None: File not found. Use -vvvvv to see paths searched."
+          raise LookupPluginError.new("The lookup plugin 'file' failed: Unable to access the file None: File not found. Use -vvvvv to see paths searched.")
         end
         path = parts[1]?.try { |part| evaluate(part.strip) }
         return "undefined" unless path
@@ -81,7 +81,7 @@ module Krikri
           # `rescue ex` in the executor turns this into "Finalization
           # of task args ... failed", matching Ansible's message
           # shape).
-          raise "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
+          raise LookupPluginError.new("The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched.")
         end
       end
 

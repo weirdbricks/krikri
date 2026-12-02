@@ -282,6 +282,38 @@ module Krikri
   class PipeLookupError < Exception
   end
 
+  # Raised by a lookup plugin that RAN and failed for a reason real
+  # ansible never tolerates: `file`/`url` on a path or URL that cannot be
+  # read, `url` on an HTTP error response, `random_string` on positional
+  # terms. Real fails the enclosing task with the plugin's own message -
+  # it never demotes such a value to the undefined sentinel the way a
+  # missing VARIABLE reference is demoted - but these sites used to raise
+  # a bare `Exception`, which every lenient boundary (JinjaRenderer#render's
+  # give-back-the-text fallback, Rerender's rescue arms) treated like any
+  # other soft failure: the value became "undefined" text and the task
+  # failed on something else entirely, or the exception escaped a
+  # conditional's strict probe and killed the whole run with a Crystal
+  # stack dump. Found via aalaesar.deploy_ssl_certificate (issue #2240),
+  # whose assert: reads a vars/main.yml chain starting at
+  # `lookup('file', deployssl_pem_cert_src)` - real reports "Task failed:
+  # The lookup plugin 'file' failed: ..." while this engine either
+  # reported "'cert_pubkey_fingerprint' is undefined" or crashed.
+  class LookupPluginError < Exception
+    # The engine re-wraps a lookup failure as a runtime TemplateError
+    # ("line 0: The lookup plugin 'file' failed: ..."), so the lenient
+    # boundaries that must NOT swallow one recognize it by wording. A
+    # MISSING lookup PLUGIN ("The lookup plugin 'x' was not found.") has
+    # its own earlier failure path (PythonLookupRunner::LookupError, with
+    # the template action plugin's "Failed to render template:" wrapper
+    # pinned by test/integration/template_test.cr), so it is excluded here.
+    def self.executed_detail(message : String?) : String?
+      text = message.try(&.sub(/\Aline \d+: /, ""))
+      return nil unless text
+      return nil unless text.starts_with?("The lookup plugin '") && !text.includes?("' was not found.")
+      text
+    end
+  end
+
   # Conservative "pure variable reference" shape - letters/digits/
   # underscore, `.field` and `[0]`/`['key']` access only. No spaces,
   # pipes, parens, quotes outside of a bracket index, or keywords - those
@@ -2072,12 +2104,32 @@ module Krikri
         value
       rescue e : UndefinedVariableError
         raise e
+      rescue e : Krikri::LookupPluginError
+        raise e unless VariableSubstitutor::JinjaVarResolver.materializing_vars?
+        # A lookup plugin that RAN and failed while this whole-span value
+        # rendered is real ansible's own task failure, never the "does not
+        # apply" nil below: real templates the value lazily AT ITS USE SITE,
+        # so a `when:`/`assert:`/module-arg read of it fails with the
+        # plugin's message. Both callers of this method are exactly that
+        # read - prepare_var's unresolvable probe and render_leaf_value -
+        # and demoting the failure to nil turned it into a downstream
+        # "'<var>' is undefined" (issue #2240's role compares two such role
+        # vars in an assert). Only the whole `vars` dict materialization,
+        # which resolves names nothing reads, keeps the old leniency.
+        nil
       rescue e
         # A TemplateRecursionError (or the engine's wrapped form of one)
         # must surface, not degrade to the nil "path does not apply"
         # return - that nil sent every caller down its re-render fallback,
         # re-attempting the same cycle forever (the round-5460170 hang).
         Rerender.re_raise_recursion(e)
+        # The engine re-wraps the lookup failure as a runtime TemplateError
+        # ("line 0: The lookup plugin 'file' failed: ..."), so it needs the
+        # same wording match as the arm above.
+        if !VariableSubstitutor::JinjaVarResolver.materializing_vars? &&
+           (detail = Krikri::LookupPluginError.executed_detail(e.message))
+          raise Krikri::LookupPluginError.new(detail)
+        end
         # A mandatory failure is a task failure in ansible-core, not a
         # "path does not apply" verdict. The engine re-wraps a resolver's
         # filter-plugin failure as a runtime TemplateError carrying the same

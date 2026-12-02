@@ -128,17 +128,25 @@ module Krikri
           failing_idx = idx
           break
         end
-      rescue ex : ConditionalEvaluator::TemplateDelimiterError
-        # Same shape as the filter-name failure below: ansible-core
-        # 2.19.11 prefixes assert:'s own syntax failure "Task failed: ",
-        # registers changed=false+failed=true+msg, and the [ERROR]
-        # chain's second Origin points at the failing that: item
-        # (_ansible_that_index).
-        return that_index_error("Task failed: #{ex.message}", current_index)
-      rescue ex : ConditionalEvaluator::UntrustedExpressionError
-        # Real's trust failure reaches assert: as the same two-level chain,
-        # "Task failed: "-prefixed fatal msg; its help_text paragraph is
-        # added by ResultDisplay, which owns the render of that chain.
+      rescue ex : ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | Krikri::LookupPluginError | FilterPluginError | TestPluginError
+        # Every one of these reaches assert: as real's two-level chain, the
+        # fatal msg prefixed with the plain "Task failed: " and no
+        # conditional wrapper (the second Origin always points at the
+        # failing that: item, _ansible_that_index):
+        #   * the templating-delimiters rejection (ansible-core 2.19.11);
+        #   * the templar trust failure, whose help_text paragraph
+        #     ResultDisplay adds when it renders that chain;
+        #   * a LOOKUP plugin that RAN and failed while something the item
+        #     read rendered - issue #2240's role compares two vars whose
+        #     templates start at `lookup('file', ...)`, and real fails the
+        #     task with "Task failed: The lookup plugin 'file' failed:
+        #     ..." (live-verified vs 2.21.6). Before this arm the raise
+        #     escaped the plugin uncaught and killed the run with a bare
+        #     Crystal stack dump;
+        #   * a filter/test plugin's own RUNTIME failure (the version test's
+        #     "Version comparison failed: ..." among them; probe: `assert:
+        #     that: "'9.3.0' is version('x.y.z', '>=')"`). Also used to
+        #     escape uncaught, found via vbotka.freebsd_packages.
         return that_index_error("Task failed: #{ex.message}", current_index)
       rescue ex : ConditionalEvaluator::UndefinedVariableError
         # ansible-core 2.19.11 prefixes assert:'s undefined-
@@ -179,23 +187,6 @@ module Krikri
         # compile-time syntax error in ansible: the task fails cleanly
         # with that message instead of the process dying (issue #322).
         return that_index_error("Task failed: #{render_error_detail(ex)}", current_index)
-      rescue ex : FilterPluginError | TestPluginError
-        # A test/filter plugin's RUNTIME failure inside a `that:` item
-        # (the version test's "Version comparison failed: ..." among
-        # them) - same framing as the when: side's boundary
-        # (executor_run_loop's TestPluginError arm, live-verified there
-        # for the kwargs matrix): real registers
-        # "Task failed: The test plugin '...' failed: <inner>" with the
-        # plain prefix and no conditional wrapper. Probe (real
-        # 2.19.11): `assert: that: "'9.3.0' is version('x.y.z', '>=')"`
-        # -> fatal msg "Task failed: The test plugin
-        # 'ansible.builtin.version' failed: Version comparison failed:
-        # '<' not supported between instances of 'int' and 'str'".
-        # Before this rescue the raise escaped the plugin uncaught and
-        # killed the whole process with a bare Crystal stack dump, no
-        # [ERROR] chain and no recap (found via vbotka.freebsd_packages,
-        # round 5410000 - the role's collection-version sanity assert).
-        return that_index_error("Task failed: #{ex.message}", current_index)
       rescue ex : ConditionalEvaluator::ConditionalBooleanError
         # Ansible's assert: prefixes this specific failure
         # "Task failed: " rather than when:'s own "Error while

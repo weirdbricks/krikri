@@ -335,4 +335,38 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
       {{ outer(value) }}
       JINJA
   end
+
+  # community.crypto's content-only filters (issue #2240). They register
+  # under their FQCN only, like the ansible.utils family: real
+  # ansible-core 2.21.6 with community.crypto 3.1.1 installed rejects a
+  # bare `split_pem` with "No filter named 'split_pem'.".
+  it "registers community.crypto.split_pem under its FQCN only" do
+    KrikriJinja.default_known_filter?("community.crypto.split_pem").must_equal(true)
+    KrikriJinja.default_known_filter?("split_pem").must_equal(false)
+  end
+
+  it "splits concatenated PEM objects like community.crypto's split_pem" do
+    bundle = <<-PEM
+      # a comment outside any block
+      -----BEGIN CERTIFICATE-----
+      AAAA
+      -----END CERTIFICATE-----
+
+      junk between blocks
+      -----BEGIN PRIVATE KEY-----
+      BBBB
+      -----END PRIVATE KEY-----
+      trailing text
+      PEM
+    # Each block keeps its own trailing newline and everything between the
+    # blocks (comments, blank lines, stray text) is dropped -
+    # community.crypto's split_pem_list walks the lines and keeps only the
+    # BEGIN line through the END line of each object.
+    Krikri::CryptoFilterCore.split_pem(bundle).must_equal([
+      "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+      "-----BEGIN PRIVATE KEY-----\nBBBB\n-----END PRIVATE KEY-----\n",
+    ])
+    Krikri::CryptoFilterCore.split_pem("junk").must_equal([] of String)
+    render("{{ certs | community.crypto.split_pem | length }}", {"certs" => JSON::Any.new(bundle)}).must_equal("2")
+  end
 end

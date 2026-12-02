@@ -285,7 +285,7 @@ module Krikri
             body = File.read(path)
             return split_lines ? body.lines.map(&.strip).reject(&.empty?).to_json : [body].to_json
           rescue e : File::Error
-            raise "The lookup plugin 'url' failed: Unable to access the file '#{path}': #{e.message}"
+            raise LookupPluginError.new("The lookup plugin 'url' failed: Unable to access the file '#{path}': #{e.message}")
           end
         end
 
@@ -333,7 +333,7 @@ module Krikri
           # "HTTP Error <code>: <reason>" after a bare ": " - so the
           # separator between the URL and the reason has no leading space,
           # unlike the reason's own "HTTP Error 404: Not Found" colon.
-          raise "The lookup plugin 'url' failed: Received HTTP error for #{url}: HTTP Error #{response.status_code}: #{response.status.description}"
+          raise LookupPluginError.new("The lookup plugin 'url' failed: Received HTTP error for #{url}: HTTP Error #{response.status_code}: #{response.status.description}")
         end
 
         split_lines ? response.body.lines.map(&.strip).reject(&.empty?).to_json : [response.body].to_json
