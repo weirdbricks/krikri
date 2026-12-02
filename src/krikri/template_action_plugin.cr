@@ -695,30 +695,54 @@ module Krikri
       "Error rendering template: '#{py_type}' object is not iterable"
     end
 
+    # Renders through the engine once, reporting whether the render emitted
+    # any `{{ }}` output node at all. Ansible's Jinja concat yields None -
+    # never "" - for a body that emitted nothing, and that None only becomes
+    # "" after the trailing-newline top-up #render_once applies (see there).
+    private def render_tracking_output(engine : KrikriJinja::Engine, content : String,
+                                       template_vars : Hash(String, JSON::Any)) : {String, Bool}
+      emitted = false
+      previous_finalize = engine.finalize
+      engine.finalize = ->(value : KrikriJinja::AnyValue) do
+        emitted = true
+        previous_finalize ? previous_finalize.call(value) : value
+      end
+      begin
+        rendered = engine.render_string(
+          content,
+          template_vars.transform_values { |value| engine_scope_value(value) }
+        )
+      ensure
+        engine.finalize = previous_finalize
+      end
+      {rendered, emitted}
+    end
+
     # Renders through the engine once and applies Ansible's own
     # trailing-newline convention to the result.
     private def render_once(engine : KrikriJinja::Engine, content : String,
                             template_vars : Hash(String, JSON::Any)) : String
-      rendered = engine.render_string(
-        content,
-        template_vars.transform_values { |value| engine_scope_value(value) }
-      )
+      rendered, emitted_output = render_tracking_output(engine, content, template_vars)
       # Ansible drops an `omit` value out of a rendered string entirely -
       # a template whose body is `A{{ omit }}B` writes "AB" (live-verified
       # against 2.19.11), the same drop its finalize pass applies inside
       # dict/list values. Without this the sentinel string every other path
       # compares against would leak into the written file verbatim.
       rendered = rendered.gsub(Krikri::OMIT_SENTINEL, "") if rendered.includes?(Krikri::OMIT_SENTINEL)
-      # An empty render stays empty (live-verified vs 2.19.11: a template
-      # whose output is "" writes a 0-byte file and reruns `ok` against an
-      # existing empty dest) - only non-empty output gets the newline.
       # Ansible's own _post_render_mutation doesn't just append one \n:
       # it counts the trailing newlines of the template SOURCE against
       # those of the rendered result and appends the difference, so a
       # source ending in two newlines stays two after Jinja chomps one
       # and trim_blocks eats block-tag ones (live-verified: a source
       # ending "{% endfor %}\n\n" writes both newlines after the loop).
-      if !rendered.empty? && (missing = trailing_newline_count(content) - trailing_newline_count(rendered)) > 0
+      # It only does that for a STRING result, so the top-up depends on
+      # whether anything was emitted, not on whether the text is empty:
+      # `{{ empty }}\n` writes "\n" (one `{{ }}` node printed "") while
+      # `{% if false %}{{ empty }}{% endif %}\n` writes a 0-byte file
+      # (no node emitted - the None -> "" collapse happens afterwards);
+      # both live-verified vs 2.21.6, and nullmailer's adminaddr.j2 is
+      # the first shape (issue #2235).
+      if (!rendered.empty? || emitted_output) && (missing = trailing_newline_count(content) - trailing_newline_count(rendered)) > 0
         rendered += "\n" * missing
       end
       rendered
