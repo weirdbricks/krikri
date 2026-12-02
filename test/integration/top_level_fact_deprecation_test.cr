@@ -423,6 +423,58 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "attributes a conditional leaf's read to the value its test names, not an arm" do
+    # Issue #2193, galaxyproject.slurm: every leaf of its config dict is
+    # `"{{ path ~ '/x' if debian_flag else omit }}"`, and real renders a
+    # leaf by reading the TEST first, so the operation's one block names
+    # `debian_flag`'s own declaration (2:14 below) - never `run_dir`'s on
+    # the arm (live-verified against 2.21.6). An appearance-order scan
+    # names the arm, and the earlier leaf's chain made that look like the
+    # only candidate, so krikri Origin'd the block at the second leaf.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - slurm
+      PLAYBOOK
+      "roles/slurm/defaults/main.yml" => <<-YAML,
+      ---
+      debian_flag: "{{ ansible_os_family == 'Debian' }}"
+      log_dir: "{{ ansible_os_family ~ '/log' }}"
+      run_dir: >-
+        {{
+          (ansible_distribution == 'Ubuntu')
+          | ternary('/var/run/slurm-llnl', '/run')
+        }}
+      conf:
+        LogFile: "{{ log_dir ~ '/slurmctld.log' if debian_flag else omit }}"
+        PidFile: "{{ run_dir ~ '/slurmctld.pid' if debian_flag else omit }}"
+      YAML
+      "roles/slurm/tasks/main.yml" => <<-TASKS,
+      ---
+      - name: render the conf
+        ansible.builtin.template:
+          src: conf.j2
+          dest: conf.txt
+      TASKS
+      "roles/slurm/templates/conf.j2" => <<-J2,
+      {% for key in conf | sort %}
+      {{ key }}={{ conf[key] }}
+      {% endfor %}
+      J2
+    })
+
+    defaults = File.join(dir, "roles", "slurm", "defaults", "main.yml")
+    stdout.must_include("TASK [slurm : render the conf]")
+    stderr.must_include("Origin: #{defaults}:2:14\n")
+    stderr.must_include(%(2 debian_flag: "{{ ansible_os_family == 'Debian' }}"\n))
+    stderr.must_include("^ column 14")
+    stderr.wont_include("#{defaults}:4:")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "ignores a loop target that shadows a same-named injected fact" do
     # Issue #1087, Turgon37.sssd: sssd.conf.j2 iterates
     # `{% for domain in sssd__domains %}` while the gathered facts inject
