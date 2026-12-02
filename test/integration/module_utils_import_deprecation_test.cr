@@ -585,3 +585,186 @@ describe "action plugin import warnings follow the task's collections scope (iss
     scoped_err.must_include("Importing 'to_text' from 'ansible.module_utils._text' is deprecated.")
   end
 end
+
+# A role may vendor its OWN copy of an ansible-core module_utils file - the
+# usual way a role pinned itself against an older core's urls helpers - and
+# real's AnsiballZ builder searches the role's module_utils/ BEFORE
+# ansible-core's, so the vendored file REPLACES core's inside every module
+# payload a task in that role runs. Its own deprecated `_text` imports then
+# run with the payload and print/register like the module's (issue #2217,
+# lean_delivery.jenkins_slave's module_utils/urls.py and its package task).
+describe "a role's own module_utils copy shadows ansible-core's (issue #2217)" do
+  # Both `from` shapes a vendored copy can use: the single-line statement
+  # lean_delivery's file carries, and the parenthesized continuation a
+  # reformatted copy produces.
+  it "reads one source file's deprecated imports in its own statement order" do
+    Krikri::ModuleUtilsDeprecations.deprecated_source_import_symbols(
+      "from ansible.module_utils._text import to_bytes, to_native, to_text\n").must_equal(
+      ["to_bytes", "to_native", "to_text"])
+    Krikri::ModuleUtilsDeprecations.deprecated_source_import_symbols(
+      "from ansible.module_utils._text import (\n    to_text,\n    to_bytes,\n)\n").must_equal(
+      ["to_text", "to_bytes"])
+    Krikri::ModuleUtilsDeprecations.deprecated_source_import_symbols(
+      "from ansible.module_utils._text import to_native \\\n    , to_bytes\n").must_equal(
+      ["to_native", "to_bytes"])
+    Krikri::ModuleUtilsDeprecations.deprecated_source_import_symbols(
+      "from ansible.module_utils.common._collections_compat import Mapping, Sequence\n").must_equal(
+      [Krikri::ModuleUtilsDeprecations::COLLECTIONS_COMPAT_SYMBOL])
+    # An `import ...` statement binds no name, so the shim's __getattr__
+    # never runs and real warns nothing for it.
+    Krikri::ModuleUtilsDeprecations.deprecated_source_import_symbols(
+      "import ansible.module_utils._text as _text\n").must_equal([] of String)
+  end
+
+  it "prints the vendored file's imports for a task in that role and registers them" do
+    root = PluginSpecHelper.tmp_path("role-module-utils-shadow")
+    role = File.join(root, "roles", "shadowing")
+    Dir.mkdir_p(File.join(role, "module_utils"))
+    Dir.mkdir_p(File.join(role, "tasks"))
+    # The module imports `fetch_file` from the file it shadows, so the
+    # vendored copy has to define it - that is what makes real's own
+    # `from ansible.module_utils.urls import fetch_file` succeed and the
+    # file's `_text` line execute.
+    File.write(File.join(role, "module_utils", "urls.py"), <<-PY)
+      def fetch_file(module, url, data=None, headers=None, method=None):
+          pass
+
+      from ansible.module_utils._text import to_bytes, to_native, to_text
+      PY
+    # `state: bogus` fails the package module's own argument validation
+    # after its payload imported urls (real's import runs before the spec
+    # check) and before anything touches the host, so the case is
+    # read-only - exactly the shape lean_delivery's package task showed.
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      - name: Install requirements
+        package:
+          name: zsh
+          state: bogus
+        register: status
+        ignore_errors: true
+      - name: Second run
+        package:
+          name: zsh
+          state: bogus
+        register: status2
+        ignore_errors: true
+      - name: Dump
+        debug:
+          msg: "{{ status.deprecations | length }} {{ status2.deprecations | length }}"
+      YAML
+    playbook = File.join(root, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        roles:
+          - shadowing
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: stdout, error: stderr)
+    err = stderr.to_s
+    out = stdout.to_s
+
+    status.success?.must_equal(true)
+    err.must_include("[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.")
+    {"to_bytes", "to_native", "to_text"}.each do |symbol|
+      text = "Importing '#{symbol}' from 'ansible.module_utils._text' is deprecated. " \
+             "This feature will be removed from ansible-core version 2.24. " \
+             "Use ansible.module_utils.common.text.converters instead."
+      err.must_include(text)
+      # Display answers each imported name once per run.
+      err.scan(text).size.must_equal(1)
+    end
+    # The result carries one entry per import event on EVERY task, like the
+    # payload's own imports (real registers them on the second run too).
+    out.must_include("3 3")
+    out.must_include("value of state must be one of")
+  end
+
+  # The round's own task is an until:/retries: one, and that path finishes
+  # its result outside finish_single_task - the lines have to ride it too
+  # (real prints them with the first attempt's RETRYING line).
+  it "carries the vendored file's imports on an until:/retries: task" do
+    root = PluginSpecHelper.tmp_path("role-module-utils-shadow-retries")
+    role = File.join(root, "roles", "shadowing")
+    Dir.mkdir_p(File.join(role, "module_utils"))
+    Dir.mkdir_p(File.join(role, "tasks"))
+    File.write(File.join(role, "module_utils", "urls.py"), <<-PY)
+      def fetch_file(module, url, data=None, headers=None, method=None):
+          pass
+
+      from ansible.module_utils._text import to_bytes, to_native, to_text
+      PY
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      - name: Install requirements
+        package:
+          name: zsh
+          state: bogus
+        register: status
+        retries: 1
+        delay: 0
+        until: status is success
+        ignore_errors: true
+      YAML
+    playbook = File.join(root, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        roles:
+          - shadowing
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: stdout, error: stderr)
+    err = stderr.to_s
+
+    status.success?.must_equal(true)
+    {"to_bytes", "to_native", "to_text"}.each do |symbol|
+      text = "Importing '#{symbol}' from 'ansible.module_utils._text' is deprecated. " \
+             "This feature will be removed from ansible-core version 2.24. " \
+             "Use ansible.module_utils.common.text.converters instead."
+      err.scan(text).size.must_equal(1)
+    end
+    stdout.to_s.must_include("(0 retries left)")
+  end
+
+  # A vendored copy that predates something the module imports from it
+  # (2.21's `mask_url`, say) makes real's own `from ansible.module_utils.urls
+  # import ...` raise ImportError, which kills the module process before any
+  # deprecation can ride its result - real prints the crash and no `_text`
+  # lines (live-verified vs 2.21.6: this role's get_url/apt_key/uri tasks
+  # against its pre-2.21 urls.py).
+  it "stays silent when the vendored file cannot provide what the module imports" do
+    root = PluginSpecHelper.tmp_path("role-module-utils-shadow-stale")
+    role = File.join(root, "roles", "shadowing")
+    Dir.mkdir_p(File.join(role, "module_utils"))
+    Dir.mkdir_p(File.join(role, "tasks"))
+    File.write(File.join(role, "module_utils", "urls.py"),
+      "from ansible.module_utils._text import to_bytes, to_native, to_text\n")
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      - name: Install requirements
+        package:
+          name: zsh
+          state: bogus
+        ignore_errors: true
+      YAML
+    playbook = File.join(root, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        roles:
+          - shadowing
+      YAML
+
+    stderr = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook],
+      output: IO::Memory.new, error: stderr)
+    status.success?.must_equal(true)
+    stderr.to_s.wont_include("[DEPRECATION WARNING]")
+  end
+end

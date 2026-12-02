@@ -5827,6 +5827,10 @@ module Krikri
         result = JSON.parse(hash.to_json)
       end
       result = attach_module_redirect_deprecations(task, result)
+      # Every module run's result passes here, including a loop's items and
+      # an until:/retries: attempt - see
+      # attach_role_module_utils_shadow_deprecations (issue #2217).
+      result = attach_role_module_utils_shadow_deprecations(task, result)
       changed_when = task.changed_when
       failed_when = task.failed_when
       return result unless changed_when || failed_when

@@ -135,6 +135,56 @@ module Krikri
       "synchronize" => ["to_text"],
     }
 
+    # The ansible-core module_utils files the payload of each catalogued
+    # builtin module imports, with the NAMES it imports (verified against
+    # the pinned 2.21.6 modules/), for the role- and playbook-shipped
+    # copies that SHADOW them (see role_shadow_import_deprecation_symbols).
+    # Real's AnsiballZ builder searches a role's own module_utils/ BEFORE
+    # ansible-core's, so a role that vendors `module_utils/urls.py` - the
+    # usual way a role pinned itself against an older core's urls helpers -
+    # replaces core's copy for every module a task in that role runs, and
+    # the vendored file's own imports execute with the payload whatever
+    # module pulled it in (live-verified against 2.21.6 plus
+    # lean_delivery.jenkins_slave 2.1.0: its package task's result carries
+    # the vendored urls.py's three `_text` deprecations). The imported
+    # names matter because a vendored copy older than the module's own
+    # expectation makes that `from ... import` raise ImportError, which
+    # kills the module process before its result can carry anything - real
+    # prints the crash and no `_text` lines (live-verified the same way:
+    # the same role's get_url/apt_key/uri tasks crash on its pre-2.21
+    # copy, which has no mask_url). `package` is the one entry with no
+    # module file of its own: its action plugin dispatches to the platform
+    # module (apt on Debian, dnf on Rocky), and both import fetch_file, so
+    # a package task warns exactly like one (issue #2217).
+    PAYLOAD_CORE_MODULE_UTILS_IMPORTS = {
+      "apt"               => {"urls" => ["fetch_file"]},
+      "apt_key"           => {"urls" => ["fetch_url", "mask_url"]},
+      "apt_repository"    => {"urls" => ["fetch_url"]},
+      "deb822_repository" => {"urls" => ["generic_urlparse", "open_url", "get_user_agent", "urlparse"]},
+      "dnf"               => {"urls" => ["fetch_file"]},
+      "get_url"           => {"urls" => ["fetch_url", "url_argument_spec", "mask_url"]},
+      "package"           => {"urls" => ["fetch_file"]},
+      "rpm_key"           => {"urls" => ["fetch_url", "mask_url"]},
+      "unarchive"         => {"urls" => ["fetch_file"]},
+      "uri"               => {"urls" => ["fetch_url", "get_response_filename", "mask_url", "parse_content_type",
+                           "prepare_multipart", "url_argument_spec", "url_redirect_argument_spec"]},
+    }
+
+    # A `from ansible.module_utils...` statement inside a role- or
+    # playbook-shipped source. Both shims deprecate through their module
+    # __getattr__ when a `from` import binds a name, so an `import ...`
+    # statement (whose attribute access never happens) warns nothing and
+    # is deliberately not matched.
+    TEXT_IMPORT_FROM   = /\A\s*from\s+ansible\.module_utils\._text\s+import\s+(.+)\z/
+    COMPAT_IMPORT_FROM = /\A\s*from\s+ansible\.module_utils\.common\._collections_compat\s+import\s+/
+
+    # The `_text` shim names whose console line carries the converters
+    # help text - exactly the three text_import_deprecation_text covers.
+    # The shim's other attributes (binary_type/text_type/PY3/codecs)
+    # deprecate with no help text at all, and no vendored copy in the wild
+    # imports them, so they stay unmodeled rather than mis-worded.
+    HELPED_TEXT_IMPORT_NAMES = Set{"to_bytes", "to_native", "to_text"}
+
     # `_collections_compat` deprecates the MODULE rather than one imported
     # name (ansible/module_utils/common/_collections_compat.py's own
     # module-level deprecate() call), so its line has no "Importing ..." stem.
@@ -341,14 +391,21 @@ module Krikri
     # `_collections_compat` event registers its msg alone, live-verified the
     # same way).
     def self.text_import_deprecation_result_entries(name : String?, collection_version : String? = nil) : Array(JSON::Any)
-      text_import_deprecation_symbols(name, collection_version).map do |symbol|
-        msg = if symbol == COLLECTIONS_COMPAT_SYMBOL
-                COLLECTIONS_COMPAT_DEPRECATION_MSG
-              else
-                "Importing '#{symbol}' from 'ansible.module_utils._text' is deprecated."
-              end
-        deprecation_result_entry(msg)
-      end
+      text_import_deprecation_symbols(name, collection_version).map { |symbol| symbol_result_entry(symbol) }
+    end
+
+    # One registered `deprecations` entry for a single deprecated import
+    # event: `_collections_compat` registers its module-level msg, every
+    # `_text` symbol the "Importing ..." msg the shim's deprecate() call
+    # passes (the removal tail and help text stay console-only - the
+    # console line is Display's own formatting of the same entry).
+    private def self.symbol_result_entry(symbol : String) : JSON::Any
+      msg = if symbol == COLLECTIONS_COMPAT_SYMBOL
+              COLLECTIONS_COMPAT_DEPRECATION_MSG
+            else
+              "Importing '#{symbol}' from 'ansible.module_utils._text' is deprecated."
+            end
+      deprecation_result_entry(msg)
     end
 
     # The console texts real prints when it loads one controller-side action
@@ -379,6 +436,118 @@ module Krikri
       # The one catalogued action plugin imports _collections_compat beside
       # _text (synchronize.py:26), in that order.
       texts + [COLLECTIONS_COMPAT_DEPRECATION_TEXT]
+    end
+
+    # The deprecated-import texts real prints for one task's module when
+    # the task's role (or its playbook tree) SHIPS its own copy of an
+    # ansible-core module_utils file that the module's payload imports -
+    # the role-local copy shadows core's and its own imports run with the
+    # payload (see PAYLOAD_CORE_MODULE_UTILS_IMPORTS). `files` is the
+    # module_utils tree as PythonModuleRunner#collect_module_utils_files
+    # reports it (relative path under module_utils/ => absolute path).
+    # Nothing for every other module: one that imports no shadowable
+    # module_utils warns whatever the role ships.
+    def self.role_shadow_import_deprecation_texts(name : String?, files : Hash(String, String)) : Array(String)
+      role_shadow_import_deprecation_symbols(name, files).map do |symbol|
+        symbol == COLLECTIONS_COMPAT_SYMBOL ? COLLECTIONS_COMPAT_DEPRECATION_TEXT : text_import_deprecation_text(symbol)
+      end
+    end
+
+    # The `deprecations` entries those imports leave on the task's result,
+    # one per import event (duplicates included, like every other payload
+    # import - the console collapses them by text, `register` does not).
+    def self.role_shadow_import_deprecation_result_entries(name : String?, files : Hash(String, String)) : Array(JSON::Any)
+      role_shadow_import_deprecation_symbols(name, files).map { |symbol| symbol_result_entry(symbol) }
+    end
+
+    # Whether `name`'s real payload imports a module_utils file a role or
+    # the playbook tree could shadow - the cheap gate that keeps the
+    # module_utils tree scan off every other task.
+    def self.payload_shadows_role_module_utils?(name : String?) : Bool
+      return false unless name
+      !role_shadow_module_utils(name).empty?
+    end
+
+    # The module_utils files `name`'s payload imports and the names it
+    # takes from each, empty for a name the table does not catalog. Only
+    # ansible-core's own namespace shadows: a collection module's
+    # module_utils live under
+    # `ansible_collections.<ns>.<coll>.plugins.module_utils` and no role
+    # tree can replace them.
+    private def self.role_shadow_module_utils(name : String) : Hash(String, Array(String))
+      parts = name.split('.')
+      builtin = parts.size == 1 ||
+                (parts.size >= 3 && parts[0] == "ansible" && parts[1].in?("builtin", "legacy"))
+      return Hash(String, Array(String)).new unless builtin
+      PAYLOAD_CORE_MODULE_UTILS_IMPORTS[parts.last]? || Hash(String, Array(String)).new
+    end
+
+    # The deprecated module_utils imports those shadowing copies make, in
+    # file order and each file's own statement order. A copy that no
+    # longer defines every name the module imports from it contributes
+    # nothing: real's own `from ... import` raises ImportError there,
+    # which kills the module process before any deprecation can ride a
+    # result (see PAYLOAD_CORE_MODULE_UTILS_IMPORTS).
+    private def self.role_shadow_import_deprecation_symbols(name : String?, files : Hash(String, String)) : Array(String)
+      return [] of String unless name
+      symbols = [] of String
+      role_shadow_module_utils(name).each do |util, imported|
+        path = files["#{util}.py"]? || next
+        source = begin
+          File.read(path)
+        rescue
+          next
+        end
+        next unless defines_all?(source, imported)
+        symbols.concat(deprecated_source_import_symbols(source))
+      end
+      symbols
+    end
+
+    # Whether a vendored module_utils copy still PROVIDES the names the
+    # module imports from it (a module-level def/class or assignment;
+    # nothing a real vendored copy provides any other way).
+    private def self.defines_all?(source : String, names : Array(String)) : Bool
+      names.all? do |name|
+        escaped = Regex.escape(name)
+        source.matches?(Regex.new("(?m)^[ \\t]*(?:def|class)\\s+#{escaped}\\b|^[ \\t]*#{escaped}\\s*="))
+      end
+    end
+
+    # The deprecated module_utils imports one source file makes, in its own
+    # statement order - what real's shim __getattr__ deprecates when the
+    # file is imported. Handles both single-line and multi-line (bare
+    # parens or trailing backslash) `from` imports.
+    def self.deprecated_source_import_symbols(source : String) : Array(String)
+      symbols = [] of String
+      lines = source.lines
+      index = 0
+      while index < lines.size
+        line = lines[index]
+        index += 1
+        if COMPAT_IMPORT_FROM.matches?(line)
+          symbols << COLLECTIONS_COMPAT_SYMBOL
+          next
+        end
+        match = TEXT_IMPORT_FROM.match(line) || next
+        names = match[1]
+        while continuing_import?(names) && index < lines.size
+          names += " " + lines[index]
+          index += 1
+        end
+        # A trailing comment is not part of the names list.
+        names = names.split('#', 2).first
+        names.gsub(/[()\\]/, "").split(',').each do |item|
+          name = item.strip.split(/\s+as\s+/).first.strip
+          symbols << name if HELPED_TEXT_IMPORT_NAMES.includes?(name)
+        end
+      end
+      symbols
+    end
+
+    private def self.continuing_import?(names : String) : Bool
+      trimmed = names.strip
+      trimmed.ends_with?('\\') || (trimmed.starts_with?('(') && !trimmed.includes?(')'))
     end
 
     # Whether the resolved release can still carry the deprecated imports
