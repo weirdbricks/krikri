@@ -32,13 +32,14 @@ module Krikri
     include PluginHelpers::AnsibleArgValidation
 
     # Ansible's argument_spec (containers.podman podman_image.py), name =>
-    # aliases - as shipped in the latest GALAXY release the podman-diff
-    # harness installs: pull_policy/retry/retry_delay exist on MAIN only
-    # (live-verified - Ansible rejects both with Unsupported parameters).
+    # aliases - as shipped in containers.podman 1.17.0, the release krikri's
+    # baked snapshot pins and every round installs. Later releases added
+    # pull_policy/retry/retry_delay and a platform option with an arch/platform
+    # exclusion; modelling those made a task carrying them fail on the
+    # exclusion before the pinned release's own first failure (issue #2186).
     SPEC = {
       "name"              => %w[],
       "arch"              => %w[],
-      "platform"          => %w[],
       "tag"               => %w[],
       "pull"              => %w[],
       "pull_extra_args"   => %w[],
@@ -199,7 +200,7 @@ module Krikri
     end
 
     private def validate_mutually_exclusive : PluginResult?
-      groups = [%w[auth_file username], %w[auth_file password], %w[arch platform]]
+      groups = [%w[auth_file username], %w[auth_file password]]
       violating = groups.select do |group|
         group.count { |param| present_with_alias?(param) } > 1
       end

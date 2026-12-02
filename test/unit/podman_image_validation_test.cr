@@ -12,13 +12,19 @@ require "../minitest_helper"
 #   quadlet)
 # - pull/push/force/validate_certs bool conversion
 # - username/password required-together, auth_file/username and
-#   arch/platform mutual exclusions
+#   auth_file/password mutual exclusions
 # - build (it has suboptions) fails a non-dict with the BARE
 #   check_type_dict wording, not the wrapped "argument ... is of type" one
 # - the spec is the GALAXY-release one: pull_policy/retry/retry_delay are
 #   main-only, Ansible rejects them with Unsupported parameters (live-
 #   verified); unsupported params render spec keys sorted then ONE
 #   trailing parenthetical holding every alias sorted
+#
+# The release pinned here is containers.podman 1.17.0, the snapshot krikri's
+# baked tables captured and the version every round installs. 1.20.2 added
+# `platform` and an arch/platform mutual exclusion; modelling them made a
+# task carrying both fail on the exclusion where the pinned release reports
+# its own first failure (issue #2186).
 describe "podman_image plugin argument validation" do
   it "fails without name" do
     result = PluginSpecHelper.run("podman_image", {} of String => String)
@@ -40,7 +46,7 @@ describe "podman_image plugin argument validation" do
     result["failed"].as_bool.must_equal(true)
     expect(str_starts_with?(result["msg"].as_s, "Unsupported parameters for (containers.podman.podman_image) module: pull_policy. " \
                                                 "Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, " \
-                                                "force, name, password, path, platform, pull, pull_extra_args, push, push_args, " \
+                                                "force, name, password, path, pull, pull_extra_args, push, push_args, " \
                                                 "quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, " \
                                                 "username, validate_certs (")).must_equal(true)
   end
@@ -71,7 +77,7 @@ describe "podman_image plugin argument validation" do
     result["msg"].as_s.must_equal("parameters are mutually exclusive: auth_file|username")
   end
 
-  it "fails arch + platform (mutually exclusive)" do
+  it "fails platform as unsupported (the pinned 1.17.0 spec has no such param)" do
     result = PluginSpecHelper.run("podman_image", {
       "name"     => "krikri/img",
       "arch"     => "amd64",
@@ -79,7 +85,8 @@ describe "podman_image plugin argument validation" do
     })
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("parameters are mutually exclusive: arch|platform")
+    expect(str_starts_with?(result["msg"].as_s,
+      "Unsupported parameters for (containers.podman.podman_image) module: platform. ")).must_equal(true)
   end
 
   it "fails a plain-string build with the bare check_type_dict wording" do
@@ -101,7 +108,7 @@ describe "podman_image plugin argument validation" do
 
     result["failed"].as_bool.must_equal(true)
     expect(str_ends_with?(result["msg"].as_s, "Supported parameters include: arch, auth_file, build, ca_cert_dir, executable, " \
-                                              "force, name, password, path, platform, pull, pull_extra_args, push, push_args, " \
+                                              "force, name, password, path, pull, pull_extra_args, push, push_args, " \
                                               "quadlet_dir, quadlet_file_mode, quadlet_filename, quadlet_options, state, tag, " \
                                               "username, validate_certs (authfile, build_args, buildargs, tls_verify, tlsverify).")).must_equal(true)
   end

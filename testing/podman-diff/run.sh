@@ -101,10 +101,13 @@ fi
 # container (a collection module, not shipped with ansible-core).
 # Validation-only + executable-probe cases - no podman binary or SDK
 # exists in either container, and the module shells out to the CLI.
+# The pin has to be the release krikri's plugin ports - 1.17.0, the same one
+# its baked capture and every round install - otherwise the argument-spec
+# verdicts compare two different modules (issue #2186).
 # Gated on the requested case list like the docker cases above.
 if printf '%s\n' "${cases[@]}" | grep -q '^podman'; then
   log "installing containers.podman collection for podman cases"
-  podman exec "$NAME_A" bash -c "ansible-galaxy collection install containers.podman:==1.20.2 >/dev/null 2>&1" \
+  podman exec "$NAME_A" bash -c "ansible-galaxy collection install containers.podman:==1.17.0 >/dev/null 2>&1" \
     || { log "FATAL: containers.podman install failed"; exit 1; }
 fi
 

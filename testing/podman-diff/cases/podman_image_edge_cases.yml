@@ -67,7 +67,7 @@
     - ansible.builtin.debug:
         msg: "P6 failed={{ p6.failed | default('none') }} changed={{ p6.changed | default('none') }} msg={{ p6.msg | default('none') }}"
 
-    - name: "P7 arch + platform (mutually exclusive)"
+    - name: "P7 platform is unsupported on the pinned release (1.17.0 has no such option)"
       containers.podman.podman_image:
         name: krikri/img
         arch: amd64
