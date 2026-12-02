@@ -291,8 +291,10 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
     # present (found via ajgarlag.logstash's check phase, round 29908288:
     # ansible resolved its cache under the discovered interpreter while
     # this probe only looked at the two literals and answered absent,
-    # failing the task with the check-mode python3-apt refusal).
-    it "probes the module's own interpreter before the two system literals" do
+    # failing the task with the check-mode python3-apt refusal). The two
+    # literals are real's respawn ladder, probed one candidate at a time so
+    # each one's own traceback can be reported (issue #2200).
+    it "probes the module's own interpreter, then real's respawn ladder" do
       stub = StubExec.new([{exit_code: 1, stdout: "", stderr: ""}])
       probed = [] of String
       recorder = ->(c : String) {
@@ -301,10 +303,10 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       }
       vars = {"discovered_interpreter_python" => JSON::Any.new("/usr/bin/python3.10")}
       HostClass.new.apt_python_apt_present?(recorder, vars).must_equal(false)
-      probed.size.must_equal(1)
-      probed.first.starts_with?("/usr/bin/python3.10 -c 'import apt' 2>&1").must_equal(true)
-      probed.first.must_include("|| /usr/bin/python3 -c 'import apt'")
-      probed.first.must_include("|| /usr/bin/python -c 'import apt'")
+      probed.size.must_equal(3)
+      probed[0].must_equal("/usr/bin/python3.10 -c 'import apt' 2>&1")
+      probed[1].must_equal("test -x /usr/bin/python3 && /usr/bin/python3 -c 'import apt, ansible.module_utils.basic'")
+      probed[2].must_equal("test -x /usr/bin/python && /usr/bin/python -c 'import apt, ansible.module_utils.basic'")
     end
 
     it "prefers a pinned ansible_python_interpreter over the discovery fallback" do
@@ -395,6 +397,10 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       commands = [] of String
       responses = [
         {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
+        # /usr/bin/python3 and /usr/bin/python: real's respawn ladder, which
+        # finds neither able to import the bindings.
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 1, stdout: "", stderr: ""},
         {exit_code: 0, stdout: "Hit:1 http://archive.ubuntu.com jammy InRelease\n", stderr: ""},
         {exit_code: 0, stdout: "Setting up python3-apt ...\n", stderr: ""},
       ]
@@ -403,15 +409,17 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
         responses.shift
       })
       result.must_be_nil
-      commands.size.must_equal(3)
-      commands[1].must_equal("apt-get update")
-      commands[2].must_include("python3-apt")
+      commands.size.must_equal(5)
+      commands[3].must_equal("apt-get update")
+      commands[4].must_include("python3-apt")
     end
 
     it "skips the prefetch when the task explicitly passed update_cache: false" do
       commands = [] of String
       responses = [
         {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 1, stdout: "", stderr: ""},
         {exit_code: 0, stdout: "Setting up python3-apt ...\n", stderr: ""},
       ]
       result = HostClass.new.apt_auto_install_python_apt(true, ->(c : String) {
@@ -419,13 +427,15 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
         responses.shift
       })
       result.must_be_nil
-      commands.size.must_equal(2)
-      commands[1].must_include("python3-apt")
+      commands.size.must_equal(4)
+      commands[3].must_include("python3-apt")
     end
 
     it "returns the failed prefetch result (check_rc=True hard failure)" do
       stub = StubExec.new([
         {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 1, stdout: "", stderr: ""},
         {exit_code: 100, stdout: "", stderr: "E: Some index files failed to download.\n"},
       ])
       result = HostClass.new.apt_auto_install_python_apt(false, ->(c : String) { stub.call(c) })
@@ -440,6 +450,8 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
     it "returns the failed install result" do
       stub = StubExec.new([
         {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 1, stdout: "", stderr: ""},
         {exit_code: 0, stdout: "", stderr: ""},
         {exit_code: 100, stdout: "", stderr: "E: Unable to locate package python3-apt\n"},
       ])
@@ -474,7 +486,7 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       commands = [] of String
       msg = HostClass.new.apt_check_mode_python_apt_refusal(true, ->(c : String) {
         commands << c
-        {exit_code: 1, stdout: "", stderr: "No module named 'apt'"}
+        {exit_code: 1, stdout: "", stderr: ""}
       })
       msg.must_equal(Krikri::AptLockRetry::CHECK_MODE_NO_PYTHON_APT_MSG)
       msg.not_nil!.must_include("python3-apt must be installed to use check mode")
@@ -492,8 +504,11 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
         {exit_code: 1, stdout: "", stderr: ""}
       })
       msg.must_equal(Krikri::AptLockRetry::CHECK_MODE_NO_PYTHON_APT_MSG)
-      probes.size.must_equal(1)
+      # the module's own interpreter, then real's two-candidate respawn
+      # ladder - nothing else
+      probes.size.must_equal(3)
       probes.first.must_include("import apt")
+      probes.none?(&.includes?("apt-get")).must_equal(true)
     end
   end
 
@@ -554,5 +569,114 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       HostClass.new.apt_update_cache_before_operation(false, 3600, 5, 12, false, ->(c : String) { stub.call(c) }).must_be_nil
       stub.exec_count.must_equal(2)
     end
+  end
+end
+
+# AptProbeStub answers the probe sequence in order, recording every command;
+# once the queue is drained it answers like real's ladder does for a
+# candidate path that does not exist at all (`test -x` fails, no output).
+class AptProbeStub
+  getter commands = [] of String
+  @queue : Array(NamedTuple(exit_code: Int32, stdout: String, stderr: String))
+
+  def initialize(@queue)
+  end
+
+  def call(cmd : String) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    @commands << cmd
+    @queue.shift? || {exit_code: 1, stdout: "", stderr: ""}
+  end
+end
+
+# Byte-for-byte what a target whose python cannot import the bindings prints:
+# the probe's argv is visible from python 3.13 on (the offending source line),
+# which is why krikri runs real's probe script verbatim.
+private APT_PROBE_TRACEBACK = "Traceback (most recent call last):\n" \
+                              "  File \"<string>\", line 1, in <module>\n" \
+                              "    import apt, ansible.module_utils.basic\n" \
+                              "ModuleNotFoundError: No module named 'apt'\n"
+
+private APT_PROBE_MODULE_FAILED = {exit_code: 1, stdout: "", stderr: APT_PROBE_TRACEBACK}
+
+private APT_PROBE_VARS = {"ansible_python_interpreter" => JSON::Any.new("/usr/bin/module-python")}
+
+# Issue #2200 (pacifica.ansible_pacifica, split off #2196's verification):
+# apt.py's !HAVE_PYTHON_APT branch runs
+# respawn.probe_interpreters_for_module(['/usr/bin/python3',
+# '/usr/bin/python'], 'apt'), which does not capture its subprocess's stderr
+# - so every failing candidate leaves a python traceback on the MODULE's own
+# stderr. async_wrapper copies a module's stderr into the job file
+# (`if stderr: result['stderr'] = stderr`) while a sync run discards it, so
+# real's async apt result carries the traceback and krikri's was "" (the
+# round's only remaining difference, and the same async-wrapper channel
+# issue #2122 opened for dnf's probe).
+describe "apt python3-apt respawn-probe stderr (issue #2200)" do
+  it "writes every failing candidate's traceback to the module's stderr" do
+    stub = AptProbeStub.new([APT_PROBE_MODULE_FAILED, APT_PROBE_MODULE_FAILED])
+    captured = IO::Memory.new
+
+    result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+
+    result[:present].must_equal(false)
+    # /usr/bin/python3 fails and prints; /usr/bin/python is not there at all
+    # and prints nothing.
+    captured.to_s.must_equal(APT_PROBE_TRACEBACK)
+    stub.commands[1].must_equal(
+      "test -x /usr/bin/python3 && /usr/bin/python3 -c 'import apt, ansible.module_utils.basic'")
+    stub.commands[2].must_equal(
+      "test -x /usr/bin/python && /usr/bin/python -c 'import apt, ansible.module_utils.basic'")
+  end
+
+  it "stops printing at the first candidate that can see the bindings" do
+    stub = AptProbeStub.new([APT_PROBE_MODULE_FAILED, {exit_code: 0, stdout: "", stderr: ""}])
+    captured = IO::Memory.new
+
+    result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+
+    result[:present].must_equal(true)
+    captured.to_s.must_equal("")
+    stub.commands.size.must_equal(2)
+  end
+
+  # real's probe imports ansible.module_utils.basic from its own ansiballz
+  # payload through PYTHONPATH; krikri has no payload, so a candidate that
+  # gets past `apt` and only misses that name did import the bindings.
+  it "reads a failure on the payload module alone as bindings present, printing nothing" do
+    stub = AptProbeStub.new([
+      APT_PROBE_MODULE_FAILED,
+      {exit_code: 1, stdout: "", stderr: "ModuleNotFoundError: No module named 'ansible'\n"},
+    ])
+    captured = IO::Memory.new
+
+    result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+
+    result[:present].must_equal(true)
+    captured.to_s.must_equal("")
+  end
+
+  # Real runs the ladder once per module invocation; krikri's plugins ask the
+  # probe more than once per task (apt.cr's module-start read plus its
+  # cache-present? re-read, package.cr's check-mode refusal plus its
+  # auto-install).
+  it "prints it once even when the same task asks again" do
+    stub = AptProbeStub.new([APT_PROBE_MODULE_FAILED, APT_PROBE_MODULE_FAILED])
+    captured = IO::Memory.new
+    plugin = HostClass.new
+
+    plugin.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+    plugin.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+
+    captured.to_s.must_equal(APT_PROBE_TRACEBACK)
+  end
+
+  it "never reaches the ladder when the module's own interpreter has the bindings" do
+    stub = AptProbeStub.new([{exit_code: 0, stdout: "", stderr: ""}])
+    captured = IO::Memory.new
+
+    result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) }, APT_PROBE_VARS, stderr: captured)
+
+    result[:present].must_equal(true)
+    captured.to_s.must_equal("")
+    stub.commands.size.must_equal(1)
   end
 end
