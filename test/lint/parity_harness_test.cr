@@ -68,6 +68,71 @@ describe "lint parity harness" do
     output.to_s.wont_include("missing: name")
     output.to_s.wont_include("missing: warning")
   end
+
+  # krikri-lint judges a task against data/argspecs.json, captured from the
+  # distro collection trees, while ansible-lint resolves whatever copy of the
+  # collection its own search path finds first - and a pip-installed
+  # ansible-core adds its site-packages ansible_collections tree to that path,
+  # so a newer release there shadowed the captured one (containers.podman
+  # 1.21.2 over 1.17.0, issue #2188: upstream accepted an option krikri-lint
+  # reports as unsupported because only krikri judged the older spec). The
+  # harness has to give ansible-lint the captured trees first, keep a caller's
+  # own search path behind them, and leave krikri-lint's environment alone.
+  it "puts the captured collection trees first on ansible-lint's search path" do
+    python = Process.find_executable("python3") || Process.find_executable("python")
+    skip "no python on this host (the harness is a Python script)" unless python
+
+    dir = PluginSpecHelper.tmp_path("parity-collections")
+    FileUtils.mkdir_p(dir)
+    target = File.join(dir, "pb.yml")
+    File.write(target, "---\n- name: Play\n  hosts: all\n  tasks: []\n")
+
+    captured = [File.join(dir, "dist-packages"), File.join(dir, "user-collections")]
+    captured.each { |root| FileUtils.mkdir_p(root) }
+    caller_path = File.join(dir, "caller-collections")
+
+    krikri = write_search_path_stub(File.join(dir, "krikri-lint"), target,
+      "no-same-owner", "krikri")
+    ansible = write_search_path_stub(File.join(dir, "ansible-lint"), target,
+      "no-same-owner", "ansible")
+
+    output = IO::Memory.new
+    status = Process.run(
+      python,
+      [File.join(PluginSpecHelper::PROJECT_ROOT, "testing", "lint", "parity.py"),
+       "--krikri", krikri, "--ansible-lint", ansible, target],
+      output: output,
+      error: output,
+      env: {
+        "KRIKRI_CAPTURE_COLLECTION_ROOTS" => captured.join(':'),
+        "ANSIBLE_COLLECTIONS_PATH"        => caller_path,
+      }
+    )
+    status.success?.must_equal(true)
+    File.read(File.join(dir, "krikri-search-path")).must_equal(caller_path)
+    File.read(File.join(dir, "ansible-search-path")).must_equal(
+      (captured + [caller_path]).join(':')
+    )
+  end
+end
+
+# A stub linter reporting one triple, and leaving behind the collection search
+# path the harness handed it in <dir>/<label>-search-path, since the harness
+# only ever prints triples - never a linter's own environment.
+private def write_search_path_stub(path : String, target : String, rule : String,
+                                   label : String) : String
+  File.write(path, String.build do |script|
+    script << "#!/bin/sh\n"
+    script << "for arg in \"$@\"; do\n"
+    script << "  if [ \"$arg\" = \"--list-rules\" ]; then echo #{rule.inspect}; exit 0; fi\n"
+    script << "  if [ \"$arg\" = \"-L\" ]; then echo #{"- #{rule} search path rule".inspect}; exit 0; fi\n"
+    script << "done\n"
+    script << "printf '%s' \"$ANSIBLE_COLLECTIONS_PATH\" > \"$(dirname \"$0\")/#{label}-search-path\"\n"
+    script << "echo \"#{target}:7: #{rule}: search path recorded\"\n"
+    script << "exit 0\n"
+  end)
+  File.chmod(path, 0o755)
+  path
 end
 
 # A stub linter that advertises one opt-in rule for --list-rules and reports it

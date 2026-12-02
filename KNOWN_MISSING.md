@@ -716,6 +716,16 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   engines against community.docker 5.2.1 (this host) and 4.7.0 (kpg's Debian template), so
   the fix belongs in the harness: pin or force the collection versions it installs instead
   of keeping the distro copy.
+- krikri-lint inherits the same limit from the same table, but there the comparison itself is
+  fixable: ansible-lint resolves the release the controller's own collection search path offers
+  first, and a pip-installed ansible-core puts its site-packages `ansible_collections` tree ahead
+  of the distro one, so a second, newer copy of a collection there makes every version-sensitive
+  `args[module]` verdict differ from the capture (issue #2188: containers.podman 1.21.2 shadowed
+  the captured 1.17.0, so upstream accepted a `platform` option krikri-lint reports as
+  unsupported). No baked table can follow a controller's install, so `testing/lint/parity.py`
+  runs ansible-lint with the capture trees first on its search path
+  (`capture_collection_roots`); the parity report is about the captured releases, not about
+  whatever else that machine happens to have installed.
 
 ### The benchmark's two microVM goldens install different Python interpreters, so a module's missing-library gate can diverge
 
