@@ -1484,6 +1484,15 @@ because anyone intends to fix them.
   after a successful probe is unported (listing the enabled plugins and enabling/disabling them), so
   on a host WITH rabbitmq-server krikri answers a plain ok where real reports the real work - revisit
   if a round lands on one.
+- `community.general.osx_defaults` (issue #2238) - probe-only port, the same shape: the AnsibleModule
+  argument validation (including its `required_if` for `value:` under `state: present`) and
+  `OSXDefaults.__init__`'s `get_bin_path("defaults", opt_dirs=path)` probe, plus the `plutil` probe that
+  follows it for `type: dict`. A host without the macOS `defaults` binary now fails the task with the
+  module's own `Unable to locate defaults executable.` and drops the host, instead of the graceful skip
+  that let a macOS-only role's remaining ~60 tasks run under engine-limit exit 4. Everything after a
+  successful probe is unported (the `defaults`/`plutil` reads and writes behind every state, array_add
+  and dict_mode), so on a macOS host krikri answers a plain ok where real reports the real work -
+  revisit if a round ever targets macOS.
 - `community.general.pacman`, `community.general.pkgng`, `community.general.zypper_repository` -
   not implemented. Pointless on the Ubuntu/RHEL-family targets this engine supports.
 - `meta:` - every action in Ansible's `meta` choices list is supported (`clear_facts`, `flush_handlers`,

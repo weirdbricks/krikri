@@ -5144,6 +5144,22 @@ module Krikri
         end
         task_collections ||= play.collections + CollectionIndex.role_meta_collections(role_path)
         resolved_module_name = resolve_module_name(module_name, task_collections)
+        # A BARE name a role's or the playbook's own `library/` serves is
+        # ansible's legacy FILE plugin, resolved before any collection
+        # lookup - so it shadows the collection module the same bare name
+        # redirects to (live-captured, issue #1140). Without this a role
+        # that ships library/osx_defaults got this engine's own
+        # community.general.osx_defaults instead of running its own file,
+        # which also renamed the finalization error's task FQCN
+        # (role_library_module_finalization_name_test.cr). External plugins
+        # (issue #1755) are deliberately exempt: their names are krikri's
+        # own registration, not an ansible collection a library file could
+        # shadow, and case 1758 runs a library/echoargs.py beside the
+        # external echoargs it pins.
+        if resolved_module_name && AVAILABLE_PLUGINS.includes?(resolved_module_name) &&
+           bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          resolved_module_name = nil
+        end
         unavailable_module_name = resolved_module_name ? nil : module_name
         # A tombstoned-removed module name (ec2_remote_facts and
         # friends) hard-stops the whole run at parse time with

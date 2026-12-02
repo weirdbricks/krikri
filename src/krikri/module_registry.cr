@@ -276,6 +276,16 @@ module Krikri
       # while krikri skipped the task ("uses unimplemented plugin") and
       # exited rc=4. plugins/homebrew_cask.cr ports that module.
       "ansible.builtin.homebrew_cask",
+      # osx_defaults (issue #2238, ayltai.macos_setup): ansible-core's own
+      # runtime redirect sends the bare `osx_defaults:` every macOS role
+      # writes to community.general.osx_defaults, and real RUNS it - on a
+      # Linux host the module's constructor fails the task with "Unable to
+      # locate defaults executable." and drops the host (rc=2), while krikri
+      # skipped it as an unimplemented plugin and carried the rest of the
+      # role to an engine-limit exit 4. plugins/osx_defaults.cr ports the
+      # argspec and that probe. The bare spelling resolves through the
+      # community.general prefix strip, so only the FQCN is listed.
+      "community.general.osx_defaults",
       "community.general.npm",
       # redis (issue #2229, claranet.redis): the role's "ensure redis conf
       # is set without password" loop was dropped as an unimplemented
