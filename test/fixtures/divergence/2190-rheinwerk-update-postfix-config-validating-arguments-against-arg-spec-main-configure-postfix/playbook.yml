@@ -1,0 +1,8 @@
+---
+# The task krikri-role-tester extracted from Rheinwerk.update_postfix_config; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Validating arguments against arg spec 'main' - Configure Postfix as a local relay to a smarthost, with aliases, SASL and a subject-tagging transport

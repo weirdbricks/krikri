@@ -390,4 +390,28 @@ describe "validate_argument_spec output parity" do
     output.must_include("^ column 15")
     output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(1)
   end
+
+  it "origins a failing spec value at that option's own declaration (issue #2190)" do
+    # Rheinwerk.update_postfix_config: every default naming the undefined
+    # `SITE` fails with the same "'SITE' is undefined", so a scan for the
+    # unique failing definition is ambiguous and prints none - while real
+    # ansible tags the value it templates and points at THAT option's
+    # declaration (live-verified vs 2.21.6 on the round's role).
+    status, output = run_playbook("play.yml", {
+      "roles/r1/meta/argument_specs.yml" => "argument_specs:\n  main:\n    short_description: Names an undefined site\n    options:\n      _postfix_domain:\n        type: str\n      _postfix_default_aliases:\n        type: str\n",
+      "roles/r1/defaults/main.yml"       => "---\n_postfix_domain: \"{{ SITE.email.domain }}\"\n_postfix_default_aliases: \"{{ SITE.email.aliases }}\"\n",
+      "roles/r1/tasks/main.yml"          => "---\n- ansible.builtin.debug:\n    msg: hi\n",
+      "play.yml"                         => "- hosts: all\n  gather_facts: false\n  roles:\n    - r1\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include("[ERROR]: Task failed: 'SITE' is undefined")
+    output.must_include("<<< caused by >>>\n\n'SITE' is undefined\nOrigin: ")
+    output.must_include("roles/r1/defaults/main.yml:2:18")
+    output.must_include("2 _postfix_domain: \"{{ SITE.email.domain }}\"")
+    output.must_include("^ column 18")
+    # The FIRST failing spec option is the one real templates first, so
+    # the sibling definition failing alike never takes its place.
+    output.wont_include("defaults/main.yml:3:")
+  end
 end
