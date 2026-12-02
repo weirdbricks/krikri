@@ -2724,3 +2724,69 @@ describe "INJECT_FACTS_AS_VARS deprecation from a block around a dynamic include
     stderr.must_include("Origin: #{playbook}:14:14\n")
   end
 end
+
+# Issue #2251, mrlesmithjr.etc-hosts: real reports the `Deprecated` tags one
+# template render trips in first-access order, and a jinja2 frame resolves
+# every name it loads at frame entry, in first-occurrence order. The role's
+# hosts.j2 loads a fact alias (line 4) and `play_hosts` (line 41) in the one
+# root frame, so INJECT_FACTS_AS_VARS printed before the play_hosts block,
+# while krikri probed play_hosts first. The order is not fixed in either
+# direction: with only `play_hosts` in the root frame and the fact read in a
+# loop body that resolves later, play_hosts prints first (both orders
+# live-verified against 2.21.6).
+describe "INJECT_FACTS_AS_VARS and play_hosts block order" do
+  it "follows the template's own read order" do
+    play_hosts_text = "The `play_hosts` magic variable is deprecated."
+
+    stdout, stderr, _dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: fact root load first
+            ansible.builtin.template:
+              src: fact_first.j2
+              dest: "{{ playbook_dir }}/fact_first.out"
+      PLAYBOOK
+      "templates/fact_first.j2" => <<-J2,
+      {% if ansible_domain == '' %}x{% endif %}
+      {% for host in play_hosts %}{{ host }} {% endfor %}
+      J2
+    })
+
+    stdout.wont_include("FAILED")
+    stderr.must_include(FACT_DEPRECATION_TEXT)
+    stderr.must_include(play_hosts_text)
+    fact_at = stderr.index(FACT_DEPRECATION_TEXT)
+    hosts_at = stderr.index(play_hosts_text)
+    fact_at.wont_be_nil
+    hosts_at.wont_be_nil
+    assert fact_at.not_nil! < hosts_at.not_nil!, stderr
+
+    stdout, stderr, _dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: play_hosts root load first
+            ansible.builtin.template:
+              src: hosts_first.j2
+              dest: "{{ playbook_dir }}/hosts_first.out"
+      PLAYBOOK
+      "templates/hosts_first.j2" => <<-J2,
+      {% for host in play_hosts %}{{ ansible_domain }}{% endfor %}
+      J2
+    })
+
+    stdout.wont_include("FAILED")
+    stderr.must_include(FACT_DEPRECATION_TEXT)
+    stderr.must_include(play_hosts_text)
+    fact_at = stderr.index(FACT_DEPRECATION_TEXT)
+    hosts_at = stderr.index(play_hosts_text)
+    fact_at.wont_be_nil
+    hosts_at.wont_be_nil
+    assert hosts_at.not_nil! < fact_at.not_nil!, stderr
+  end
+end
