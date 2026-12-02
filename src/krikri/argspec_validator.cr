@@ -94,10 +94,20 @@ module Krikri
       # debug's fatal dump carries ONLY msg (Ansible's callback shape for
       # its own action result) - its failure result omits "changed".
       getter? omit_changed : Bool
+      # An uncaught exception inside the module's own AnsibleModule init,
+      # rather than a fail_json rejection: the module API bakes its
+      # "Task failed: Module failed: <detail>" wrapper into msg, and the
+      # crash result never passes through fail_json's remove_values or
+      # carries the bootstrap's param deprecations.
+      getter? module_crash : Bool
 
-      def initialize(@msg, @action_level = false, @omit_changed = false)
+      def initialize(@msg, @action_level = false, @omit_changed = false, @module_crash = false)
       end
     end
+
+    # The module API's wrapper around an uncaught module exception (see
+    # Failure#module_crash?).
+    MODULE_CRASH_PREFIX = "Task failed: Module failed: "
 
     # Params the sweep environment's collections mark removed_in_version:
     # passing one deprecates at module bootstrap (the general
@@ -326,7 +336,7 @@ module Krikri
       # ResultDisplay.consume_pending_module_deprecations.
       removed = removed_deprecation_texts(module_name, params)
       if failure = outcome.failure
-        if !failure.action_level? && !removed.empty?
+        if !failure.action_level? && !failure.module_crash? && !removed.empty?
           removed.each { |text| Krikri::ResultDisplay.emit_core_deprecation(text) }
         end
         return failure
@@ -907,8 +917,11 @@ module Krikri
       defaults = default_values(options)
       failure_msg = run_spec_checks(spec_owner, entry, options, provided, defaults, unsupported, non_string_natives, non_string_lists)
       if failure_msg
-        return Failure.new(mask_no_log_values(failure_msg, options, provided, non_string_natives, action_level),
-          action_level, omit_changed: result_keys_msg_only?(entry))
+        # A crash msg already carries the module API's wrapper and is never
+        # handed to fail_json's remove_values, so it takes no censoring.
+        crash = failure_msg.starts_with?(MODULE_CRASH_PREFIX)
+        msg = crash ? failure_msg : mask_no_log_values(failure_msg, options, provided, non_string_natives, action_level)
+        return Failure.new(msg, action_level, omit_changed: result_keys_msg_only?(entry), module_crash: crash)
       end
 
       if unsupported.empty?
@@ -1160,6 +1173,9 @@ module Krikri
       # walk never descends into). Specs regenerated with nested
       # "options"/"elements" keys make this check data-driven.
       order = option_order(spec_owner)
+      if msg = check_sub_spec_iterability(options, provided, non_string_natives, non_string_lists, order)
+        return msg
+      end
       if msg = check_no_log_walk(options, provided, order)
         return msg
       end
@@ -1613,6 +1629,108 @@ module Krikri
       when Float64      then "float"
       when Bool         then "bool"
       else                   "str"
+      end
+    end
+
+    # Ansible's _validate_sub_spec descends a dict-shaped option's own
+    # `options:` and, before it ever looks at the value's shape, asks
+    # whether a sub-option name is IN that value (set_fallbacks'
+    # `param not in parameters`). A native scalar - bool, int, float - is
+    # not iterable, so that membership test raises TypeError straight out
+    # of ArgumentSpecValidator.validate: there is no handler around it, so
+    # every collected spec error is discarded and the crash text becomes
+    # the whole module failure (live-verified vs 2.21.6:
+    # drwahl.grafana_containerized's `docker_image: {pull: yes}` fails
+    # "argument of type 'bool' is not iterable", never the no_log walk's
+    # "dictionary requested" text, issue #2192). The params wire demotes
+    # the native back to its plain text, so the native type comes from the
+    # parser's own marker captures.
+    private def check_sub_spec_iterability(options : Hash(String, JSON::Any), provided : Hash(String, String),
+                                           non_string_natives : Hash(String, JSON::Any),
+                                           non_string_lists : Hash(String, JSON::Any),
+                                           order : Array(String)?) : String?
+      ordered_option_pairs(options, order).each do |name, spec|
+        next unless sub_spec_shaped?(spec)
+        sub_options = spec["options"]?.try(&.as_h?) || next
+        # An empty sub-spec leaves the walk nothing to test membership
+        # against, so the value's shape is a collected
+        # SubParameterTypeError rather than a crash.
+        next if sub_options.empty?
+        raw = provided[name]?
+        next unless raw
+        next if raw == Krikri::NONE_SENTINEL
+        value = sub_spec_walk_value(raw, non_string_natives[name]?, non_string_lists[name]?)
+        if msg = sub_spec_walk_crash(value, spec, sub_options)
+          return msg
+        end
+      end
+      nil
+    end
+
+    # The decoded value _validate_sub_spec's walk iterates: the parser's
+    # captured native scalar or list when the wire carried one, else the
+    # dict form Ansible's type pass would have converted the text into,
+    # else the text itself (a plain str stays iterable).
+    private def sub_spec_walk_value(raw : String, native : JSON::Any?, native_list : JSON::Any?) : JSON::Any
+      return native if native
+      return native_list if native_list
+      (JSON.parse(raw) rescue nil) || parsed_dict_value(raw) || JSON::Any.new(raw)
+    end
+
+    # One value the walk iterates (a list element-wise, anything else as a
+    # one-element list): a dict descends into the sub-spec's own
+    # dict-shaped options; a native scalar crashes the membership test, but
+    # ONLY on a type=dict option - the types pass leaves a dict option's
+    # value untouched when its conversion failed, while a
+    # type=list/elements=dict option's non-dict members never reach the
+    # walk at all (check_type_list drops them from the converted list). A
+    # str stays iterable throughout: its own collected error surfaces as
+    # before.
+    private def sub_spec_walk_crash(value : JSON::Any, spec : JSON::Any,
+                                    sub_options : Hash(String, JSON::Any)) : String?
+      dict_shaped = spec["type"]?.try(&.as_s?) == "dict"
+      (value.as_a? || [value]).each do |element|
+        if element_hash = element.as_h?
+          if msg = nested_walk_crash(element_hash, sub_options)
+            return msg
+          end
+        elsif dict_shaped && (kind = non_iterable_kind(element))
+          return "#{MODULE_CRASH_PREFIX}argument of type '#{kind}' is not iterable"
+        end
+      end
+      nil
+    end
+
+    # The recursion Ansible's _validate_sub_spec makes into a dict
+    # element's own sub-spec. The parent's types pass already converted a
+    # nested string into the dict/list it spells, so the text is decoded
+    # here too before the walk descends.
+    private def nested_walk_crash(element_hash : Hash(String, JSON::Any),
+                                  sub_options : Hash(String, JSON::Any)) : String?
+      sub_options.each do |name, spec|
+        next unless sub_spec_shaped?(spec)
+        nested = spec["options"]?.try(&.as_h?)
+        next unless nested && !nested.empty?
+        nested_value = element_hash[name]? || next
+        if text = nested_value.as_s?
+          nested_value = sub_spec_walk_value(text, nil, nil)
+        end
+        next if nested_value.raw.nil?
+        if msg = sub_spec_walk_crash(nested_value, spec, nested)
+          return msg
+        end
+      end
+      nil
+    end
+
+    # Python's class name for the native scalars `x in value` cannot
+    # iterate. A str IS iterable (substring membership), and a None never
+    # reaches the walk - Ansible skips a None sub-parameter.
+    private def non_iterable_kind(value : JSON::Any) : String?
+      case value.raw
+      when Bool         then "bool"
+      when Int64, Int32 then "int"
+      when Float64      then "float"
       end
     end
 

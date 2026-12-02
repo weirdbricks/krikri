@@ -1,0 +1,17 @@
+
+PLAY [grafana containerized image pull] ****************************************
+
+TASK [Pull latest Grafana container image] *************************************
+[ERROR]: Task failed: Module failed: argument of type 'bool' is not iterable
+Origin: <WORK>/playbook.yml:14:7
+
+12     docker_grafana_container_image_tag: 'latest'
+13   tasks:
+14     - name: Pull latest Grafana container image
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: argument of type 'bool' is not iterable"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

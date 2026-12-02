@@ -781,6 +781,46 @@ describe Krikri::ArgspecValidator do
     failure.as(Failure).msg.must_equal("dictionary requested, could not parse JSON or key=value")
   end
 
+  # Ansible's _validate_sub_spec tests membership on a dict-typed option's
+  # value (`set_fallbacks`' `param not in parameters`) before it ever looks
+  # at the value's shape, and a native scalar is not iterable: the
+  # TypeError escapes ArgumentSpecValidator.validate with no handler, so
+  # every collected spec error is discarded and the crash text becomes the
+  # whole module failure. Live-verified vs 2.21.6 + community.docker 5.2.1:
+  # drwahl.grafana_containerized's `docker_image: {pull: yes}` reports the
+  # crash, never the no_log walk's "dictionary requested" text (issue
+  # #2192). The params wire demotes a native literal back to its plain
+  # text, so the type comes from the parser's own marker.
+  it "crashes on a native bool given to a dict-typed option's sub-spec (docker_image pull:)" do
+    failure = Krikri::ArgspecValidator.validate(
+      "docker_image", "community.docker.docker_image",
+      {"name" => "grafana/grafana", "pull" => Krikri::NON_STRING_PARAM_PREFIX + "true"}, vars)
+    failure.wont_be_nil
+    failure.as(Failure).msg.must_equal("Task failed: Module failed: argument of type 'bool' is not iterable")
+    failure.as(Failure).action_level?.must_equal(false)
+    failure.as(Failure).module_crash?.must_equal(true)
+  end
+
+  # A dict-typed option's own conversion failure leaves its value alone, so
+  # a list of natives still reaches the walk element by element and the
+  # first non-dict element crashes (live-verified vs 2.21.6).
+  it "crashes on a native element of a list given to a dict-typed option" do
+    failure = Krikri::ArgspecValidator.validate(
+      "docker_image", "community.docker.docker_image",
+      {"name" => "grafana/grafana", "pull" => Krikri::NON_STRING_MEMBER_PREFIX + "1"}, vars)
+    failure.as(Failure).msg.must_equal("Task failed: Module failed: argument of type 'int' is not iterable")
+  end
+
+  # The walk recurses into a dict element's own dict-shaped sub-options, so
+  # the crash can sit one level down (live-verified vs 2.21.6:
+  # `docker_image: {build: {container_limits: true}}`).
+  it "crashes on a nested dict option's native scalar (build container_limits)" do
+    failure = Krikri::ArgspecValidator.validate(
+      "docker_image", "community.docker.docker_image",
+      {"name" => "grafana/grafana", "build" => %({"container_limits":true,"path":"/tmp"})}, vars)
+    failure.as(Failure).msg.must_equal("Task failed: Module failed: argument of type 'bool' is not iterable")
+  end
+
   # AnsibleModule.fail_json runs remove_values over the module result with
   # every PROVIDED no_log=True option's value, so a spec rejection never
   # echoes a secret. Because the swap is a plain substring replace it also
