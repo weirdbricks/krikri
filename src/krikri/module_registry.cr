@@ -315,6 +315,15 @@ module Krikri
       # KNOWN_MISSING.md); the bare spelling resolves through
       # MODULE_SEARCH_COLLECTIONS.
       "community.general.zypper",
+      # community.rabbitmq.rabbitmq_plugin (issue #2228, mrlesmithjr.rabbitmq
+      # on rocky): real RUNS the collection module, whose RabbitMqPlugins
+      # constructor probes get_bin_path("rabbitmq-plugins", required=True) -
+      # on a host without a RabbitMQ install that is a task failure that
+      # stops the host, where the unavailable-module skip let the play
+      # continue and ended in exit 4 with every later task diverging too.
+      # The port is the argument-validation + probe surface (see
+      # plugins/rabbitmq_plugin.cr and KNOWN_MISSING.md).
+      "community.rabbitmq.rabbitmq_plugin",
       # composer (issue #1797, marsante.ansible_role_medshakeehr on
       # ubuntu): composer.py declares check_mode support (it appends
       # --dry-run when the composer command advertises one), so real RUNS
