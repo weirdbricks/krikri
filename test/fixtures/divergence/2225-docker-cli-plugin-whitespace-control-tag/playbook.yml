@@ -1,0 +1,21 @@
+---
+# Issue #2225: andrewrothstein.docker_cli_plugin's "Downloading ..." task,
+# copied verbatim from the role (round round29937001), with the role's
+# vars/main.yml and defaults/main.yml alongside it. The role ships no
+# `docker_cli_plugin_checksums` default, so the task's args fail to
+# finalize before the module runs - nothing is downloaded and no host
+# state changes.
+#
+# What diverged is the task NAME's template-error warnings. The name
+# references `docker_cli_plugin_url`, whose value is itself a template
+# over `docker_cli_plugin_exe`, a folded value carrying whitespace-control
+# tags (`{%- if ... -%}`). Real ansible numbers the errors innermost
+# context first (arch_map 1, name 2, mirror 3, ver 4, name 5, ver 6) and
+# renders the whitespace-control tags away; krikri stopped at the tag,
+# collapsed the whole exe value to one marker and lost arch_map's pair.
+- name: target
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - andrewrothstein.docker_cli_plugin

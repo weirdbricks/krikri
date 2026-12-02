@@ -1274,6 +1274,62 @@ describe "block-tag variable values in the name marker render (issue #419)" do
   end
 end
 
+# Issue #2225 (andrewrothstein.docker_cli_plugin): Jinja's whitespace-control
+# markers are not part of a tag - `{%- if x -%}` trims the template whitespace
+# outside that side of it, and `{{- y }}` is a bare reference like any other.
+# Left in the value, the `-` hid the tag's keyword from the segmented
+# renderer, which then collapsed the whole value to a single marker: the rest
+# of its output and every error nested in it vanished, and the surviving
+# errors renumbered (real printed 6 template errors numbered arch_map 1, name
+# 2, mirror 3, ver 4, name 5, ver 6; krikri printed 5 starting at mirror).
+describe "whitespace-control tags in a nested template value (issue #2225)" do
+  it "renders past the tag and numbers the nested context's error first" do
+    src_dir = File.tempname("name-warn-ws-control")
+    Dir.mkdir_p(File.join(src_dir, "roles", "bt3", "tasks"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "bt3", "vars"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "bt3", "defaults"))
+    File.write(File.join(src_dir, "roles", "bt3", "vars", "main.yml"), <<-YAML)
+      ---
+      plat: '{{ os }}-{{ amap["x"] }}'
+      exe: >-
+        {{ nm }}-
+        {%- if vd %}v{{ vr }}.{%- endif -%}
+        {{- plat }}
+      YAML
+    File.write(File.join(src_dir, "roles", "bt3", "defaults", "main.yml"), <<-YAML)
+      ---
+      os: linux
+      vd: false
+      YAML
+    File.write(File.join(src_dir, "roles", "bt3", "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: B {{ exe }}
+        ansible.builtin.debug:
+          msg: hi
+      YAML
+    File.write(File.join(src_dir, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        roles:
+          - bt3
+      YAML
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: src_dir)
+    text = output.to_s
+    vars_main = File.expand_path(File.join(src_dir, "roles", "bt3", "vars", "main.yml"))
+
+    # The untaken branch is gone, the whitespace-control tags leave no
+    # trace of their own newlines/spaces, and the nested value's own error
+    # numbers before the enclosing value's.
+    text.must_include("TASK [bt3 : B << error 2 - 'nm' is undefined >>-linux-<< error 1 - 'amap' is undefined >>]")
+    text.must_include("error 1 - 'amap' is undefined\nOrigin: #{vars_main}:2:7")
+    text.must_include("error 2 - 'nm' is undefined\nOrigin: #{vars_main}:3:6")
+    FileUtils.rm_rf(src_dir)
+  end
+end
+
 # Issue #2220 (RedHatOfficial.rhel7_cis): YAML folds a task `name:` written
 # across more than one physical line into a single space-joined value, and
 # real ansible Origins such a name's template-error warning at the name
