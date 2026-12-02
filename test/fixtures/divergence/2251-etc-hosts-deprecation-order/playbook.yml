@@ -1,0 +1,30 @@
+---
+# mrlesmithjr.etc-hosts (ubuntu, round round29937478, krikri 0.9.3404).
+# The role's "main | updating /etc/hosts (localhost)" task, copied with its
+# template verbatim; only the dest (into the scratch tree) and become (a
+# localhost render needs no escalation) are adapted. The role's
+# defaults/main.yml values move into play vars because a play-level task has
+# no role to inherit them from.
+#
+# What diverged is the ORDER of the two deprecation blocks one render of
+# templates/etc/hosts.j2 prints: real reports INJECT_FACTS_AS_VARS first
+# (the file's root frame loads `ansible_domain` on line 4) and the
+# `play_hosts` block second (its read on line 41), while krikri printed
+# play_hosts first.
+- hosts: local
+  gather_facts: true
+  vars:
+    etc_hosts_add_all_hosts: true
+    etc_hosts_enable_ipv6: true
+    etc_hosts_pri_dns_name: vagrant.local
+    etc_hosts_static_ip: false
+    etc_hosts_use_ansible_ssh_host: true
+    etc_hosts_use_default_ip_address: false
+  tasks:
+    - name: main | updating /etc/hosts (localhost)
+      ansible.builtin.template:
+        src: etc/hosts.j2
+        dest: "{{ playbook_dir }}/hosts.out"
+        owner: root
+        group: root
+        mode: "0644"

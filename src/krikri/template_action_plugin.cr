@@ -1036,7 +1036,7 @@ module Krikri
     # before a loop frame ran trips nothing (issue #1167:
     # bramford.apt-sources' sources.list.j2 raised on an undefined
     # `{% for %}` iterable and real printed NO INJECT_FACTS_AS_VARS block
-    # for the loop body's fact reads). The gate these probes walk follows
+    # for the loop body's fact reads). The gate this probe walks follows
     # frame entry on the render's own engine - loop iterables are
     # evaluated and branch tests answered - so a successful render covers
     # exactly the frames whose code ran. A render that died before a
@@ -1045,12 +1045,28 @@ module Krikri
     # or loop filter it does not evaluate is covered by `failed`, which
     # keeps every nested frame silent (see #probe_walk). Still open: a
     # loop that ran and THEN failed deeper inside its body.
+    #
+    # ONE walk serves every kind, because ansible-core keeps the first
+    # access of each `Deprecated` tag per templating operation and reports
+    # the tripped tags in first-access order: mrlesmithjr.etc-hosts'
+    # hosts.j2 loads `ansible_domain` (line 4) and `play_hosts` (line 41)
+    # in one root frame, so real printed the INJECT_FACTS_AS_VARS block
+    # before the play_hosts one (issue #2251), while a file whose only
+    # root-frame load is `play_hosts` and whose fact reads sit in a loop
+    # body prints play_hosts first (live-verified against 2.21.6). This
+    # walk's visit order IS that access order: a frame's own reads are
+    # visited before the nested frames it enters.
     private def emit_template_deprecation_probes(template : KrikriJinja::Nodes::TemplateNode?,
                                                  template_vars : Hash(String, JSON::Any)?,
                                                  template_path : String, failed : Bool) : Nil
       return unless template && template_vars
 
       file_origin = ErrorBlock.origin_context(File.expand_path(template_path), 0, nil, show_content: false)
+
+      order = [] of Symbol
+      fact_origin : String? = nil
+      vars_origin : String? = nil
+      play_hosts_found = false
 
       # The play_hosts read deprecation: this render hands the engine its
       # whole variable scope up front with no per-read resolver hook, so
@@ -1059,15 +1075,12 @@ module Krikri
       # (`x.play_hosts`) or a string/comment occurrence is not.
       # ansible-core 2.19.11's Origin here is the template file alone, no
       # line/column.
-      if probe_walk(->(name : String) { name == "play_hosts" }, template, failed)
-        Krikri::ResultDisplay.emit_play_hosts_deprecation(file_origin)
-      end
-      # The top-level fact alias read deprecation shares the walk and that
-      # same file-only Origin (live-verified against 2.21.6: `{{
-      # ansible_os_family }}` in a .j2 renders the
-      # INJECT_FACTS_AS_VARS block with `Origin: <file>` and no excerpt -
-      # keyed per file, so two hosts rendering the same template warn
-      # once).
+      #
+      # The top-level fact alias read deprecation shares that same
+      # file-only Origin (live-verified against 2.21.6: `{{ ansible_os_family
+      # }}` in a .j2 renders the INJECT_FACTS_AS_VARS block with `Origin:
+      # <file>` and no excerpt - keyed per file, so two hosts rendering the
+      # same template warn once).
       #
       # A read reached only through another variable's own value belongs
       # to the SAME templating operation and therefore the same single
@@ -1075,8 +1088,8 @@ module Krikri
       # reads the variable, so that access warns at the value's DEFINING
       # site - a role default's defaults/main.yml line - and not at this
       # file (issue #961, live-verified against 2.21.6), but only if it
-      # is the operation's FIRST fact access. Two separate probes printed
-      # two blocks where real prints one: Anthony25.postfix's
+      # is the operation's FIRST fact access. Two separate blocks were
+      # printed where real prints one: Anthony25.postfix's
       # `postfix_mailname | default(ansible_fqdn)` both reaches the fact
       # through the default's value and names `ansible_fqdn` directly
       # (issue #1603). Only names the file actually reads are tested, so
@@ -1089,19 +1102,42 @@ module Krikri
       # fact (issue #1819, ben-le.awx_nginx: real Origin'd the block at
       # defaults/main.yml:5:7 for the second read, while this engine kept
       # the first read's fruitless subtree).
-      var_value_origin : String? = nil
-      first_fact_read = ->(read : String) do
-        if origin = re_rendered_var_fact_origin(read, access: @current_read_path)
-          var_value_origin = origin
-          true
-        elsif VarSubstitutor.top_level_fact_name?(read, template_vars)
-          var_value_origin = file_origin
-          true
-        else
-          false
+      #
+      # The internal `vars`-dict deprecation is the same split (issue
+      # #1028, ome.debug_dumpallvars' dumpall.j2 `{{ vars | ... }}`): a
+      # direct `vars` name in the AST is the read itself, and a read of a
+      # variable whose own value reads the dict is attributed to that
+      # value's DEFINING site.
+      #
+      # The matcher never accepts a read, so the walk runs to the end and
+      # files each kind's first occurrence in *order* as it meets it.
+      record = ->(read : String) do
+        if !play_hosts_found && read == "play_hosts"
+          play_hosts_found = true
+          order << :play_hosts
         end
+        if fact_origin.nil?
+          if origin = re_rendered_var_fact_origin(read, access: @current_read_path)
+            fact_origin = origin
+            order << :fact
+          elsif VarSubstitutor.top_level_fact_name?(read, template_vars)
+            fact_origin = file_origin
+            order << :fact
+          end
+        end
+        if vars_origin.nil?
+          if read == "vars"
+            vars_origin = file_origin
+            order << :vars
+          elsif (origin = re_rendered_var_vars_origin(read))
+            vars_origin = origin
+            order << :vars
+          end
+        end
+        false
       end
-      found_fact_read = probe_walk(first_fact_read, template, failed, track_read_paths: true)
+      probe_walk(record, template, failed, track_read_paths: true)
+
       # An included template runs INSIDE this file's templating operation,
       # and real reports its reads at this file's Origin too - the outer
       # template alone names no fact, so Anthony25.postfix's main.cf
@@ -1109,34 +1145,33 @@ module Krikri
       # block at all (issue #1603, live-verified against 2.21.6: a .j2
       # including `{{ ansible_fqdn }}` warns once, Origin the INCLUDING
       # file). Only a completed render's loads count: a crash may have
-      # removed an include that recorded its source but never ran.
-      unless found_fact_read || failed
-        found_fact_read = probe_loaded_templates_for_fact(first_fact_read, template_vars, template_path)
-      end
-      VarSubstitutor.emit_fact_deprecation(var_value_origin) if found_fact_read
-      # The internal `vars`-dict deprecation (issue #1028,
-      # ome.debug_dumpallvars' dumpall.j2 `{{ vars | ... }}`): a direct
-      # `vars` name in the AST is the read itself, and a read of a
-      # variable whose own value reads the dict is attributed to that
-      # value's DEFINING site - the same split as the fact probe above,
-      # with one combined walk so the FIRST access in template order is
-      # the one that prints (ansible-core keeps the first access of the
-      # deprecate tag per templating operation: two values naming the
-      # dict read by one template print one block, at the first).
-      vars_dict_origin : String? = nil
-      first_vars_dict_read = ->(read : String) do
-        if read == "vars"
-          vars_dict_origin = file_origin
-          true
-        elsif (origin = re_rendered_var_vars_origin(read))
-          vars_dict_origin = origin
-          true
-        else
-          false
+      # removed an include that recorded its source but never ran. The
+      # include executes after this file's own root-frame prologue, so its
+      # block follows whatever this file read itself.
+      if fact_origin.nil? && !failed
+        first_fact_read = ->(read : String) do
+          if origin = re_rendered_var_fact_origin(read, access: @current_read_path)
+            fact_origin = origin
+            true
+          elsif VarSubstitutor.top_level_fact_name?(read, template_vars)
+            fact_origin = file_origin
+            true
+          else
+            false
+          end
         end
+        order << :fact if probe_loaded_templates_for_fact(first_fact_read, template_vars, template_path)
       end
-      if probe_walk(first_vars_dict_read, template, failed)
-        VarSubstitutor.emit_vars_dict_deprecation(vars_dict_origin)
+
+      order.each do |kind|
+        case kind
+        when :play_hosts
+          Krikri::ResultDisplay.emit_play_hosts_deprecation(file_origin)
+        when :fact
+          VarSubstitutor.emit_fact_deprecation(fact_origin)
+        when :vars
+          VarSubstitutor.emit_vars_dict_deprecation(vars_origin)
+        end
       end
     end
 
