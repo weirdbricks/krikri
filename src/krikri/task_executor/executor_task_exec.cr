@@ -420,7 +420,13 @@ module Krikri
                        end
             effective[option_name] = Krikri.parse_json_or_python_literal(rendered)
           rescue ex : UndefinedVariableError
-            return validate_args_templating_failure(task, host, ex.message || "", options)
+            # Ansible tags this value with its own YAML definition, so the
+            # cause's Origin is THIS option's declaration site even when
+            # several other variables fail with the same message (Rheinwerk
+            # .update_postfix_config: every default naming the undefined
+            # `SITE` fails alike, and the ambiguous scan finds none).
+            value_origin = provided.try(&.has_key?(option_name)) ? nil : re_rendered_value_origin_block(task, host, option_name)
+            return validate_args_templating_failure(task, host, ex.message || "", options, value_origin)
           end
         end
       end
@@ -690,8 +696,8 @@ module Krikri
     # "Validation of arguments failed:" body and no argument_errors key
     # (deekayen.cert_checker's `cert_checker_email` default,
     # round 5460361, live-verified vs 2.19.11).
-    private def validate_args_templating_failure(task : Task, host : Host, message : String, options : Hash(String, JSON::Any)) : Nil
-      emit_validate_args_error_block(task, message, options)
+    private def validate_args_templating_failure(task : Task, host : Host, message : String, options : Hash(String, JSON::Any), value_origin : String? = nil) : Nil
+      emit_validate_args_error_block(task, message, options, value_origin)
       result = JSON::Any.new({
         "changed" => JSON::Any.new(false),
         "failed"  => JSON::Any.new(true),
@@ -846,10 +852,15 @@ module Krikri
     # task's python-repr'd args run through textwrap.shorten's 120-char
     # event truncation) and the bare template error with the DEFINING
     # var layer's own Origin as the cause (live-captured 2.19.11).
+    # VALUE_ORIGIN is the block for the spec option whose value was being
+    # templated, when the caller knows it: real tags that value with the
+    # position it was defined at, so its own declaration is the answer even
+    # when several variables fail with the same message. Without it the
+    # cause falls back to the unique failing-definition scan.
     # Deduped by full text like every other block (Display._deduplicate).
     @@validate_args_error_blocks_seen = Set(String).new
 
-    private def emit_validate_args_error_block(task : Task, message : String, options : Hash(String, JSON::Any)) : Nil
+    private def emit_validate_args_error_block(task : Task, message : String, options : Hash(String, JSON::Any), value_origin : String? = nil) : Nil
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "\nTask failed.\n"
@@ -857,7 +868,9 @@ module Krikri
         io << "\n" << shorten_event_text(validate_args_action_repr(task, options)) << "\n"
         io << "\n<<< caused by >>>\n\n"
         io << message << "\n"
-        if origin = value_failure_var_origin(task, message)
+        if value_origin
+          io << value_origin << "\n"
+        elsif origin = value_failure_var_origin(task, message)
           io << origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
         end
         io << "\n"

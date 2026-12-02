@@ -1,0 +1,4 @@
+{{ ansible_managed | comment }}
+{# set: every reference to _update_postfix_config_sasl runs the KMS decrypt again #}
+{% set _credentials = _update_postfix_config_sasl %}
+[{{ _postfix_relay.host }}]:{{ _postfix_relay.port }} {{ _credentials.username }}:{{ _credentials.password }}
