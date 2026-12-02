@@ -463,53 +463,62 @@ module Krikri
       end
 
       # Set operations over JSON arrays - Ansible's own filters
-      # (`list(set(a) OP set(b))`). For plain integer lists CPython's set
-      # order is deterministic, so it is reproduced exactly (see PySet);
-      # any other element type falls back to set semantics preserving
-      # first-seen order and deduplicating within each source list
-      # (Ansible's own `_unique_dedupe` approach, not naive
-      # concatenation). Equality is by canonical JSON form so nested
-      # dicts/arrays compare structurally.
+      # (`list(set(a) OP set(b))`). CPython's set order is reproduced exactly
+      # (see PySet) for lists of plain integers, and for lists of strings when
+      # PYTHONHASHSEED=0 pins CPython's hash secret (PyHash); any other
+      # element type falls back to set semantics preserving first-seen order
+      # and deduplicating within each source list (Ansible's own
+      # `_unique_dedupe` approach, not naive concatenation). Equality is by
+      # canonical JSON form so nested dicts/arrays compare structurally.
       def self.union(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
-        # Real: list(set(a) | set(b)). For plain integer lists CPython's set
-        # order is deterministic, so reproduce it exactly (see PySet); any
-        # other element type keeps first-seen order (string sets are
-        # hash-randomized per real process and cannot be matched).
-        if (ia = plain_int_list(a)) && (ib = plain_int_list(b))
-          return Krikri::PySet.union(ia, ib).map { |num| JSON::Any.new(num) }
+        # Real: list(set(a) | set(b)).
+        if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
+          return Krikri::PySet.union(ka, kb).map { |key| JSON::Any.new(key) }
         end
         (a + b).uniq(&.to_json)
       end
 
-      private def self.plain_int_list(list : Array(JSON::Any)) : Array(Int64)?
-        ints = Array(Int64).new(list.size)
+      # The PySet members `list` maps to, or nil when its order is not
+      # reproducible: an element that is neither an int nor a string (a set
+      # member of any other kind keeps first-seen order), or a string while
+      # CPython's string hash secret is not pinned - then even two ansible runs
+      # disagree on the order, so there is nothing to match.
+      private def self.py_set_keys(list : Array(JSON::Any)) : Array(Krikri::PySetKey)?
+        string_order_fixed = Krikri::PyHash.fixed_seed?
+        keys = Array(Krikri::PySetKey).new(list.size)
         list.each do |item|
-          raw = item.raw
-          return nil unless raw.is_a?(Int64)
-          ints << raw
+          case raw = item.raw
+          when Int64
+            keys << raw
+          when String
+            return nil unless string_order_fixed
+            keys << raw
+          else
+            return nil
+          end
         end
-        ints
+        keys
       end
 
       def self.intersect(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
-        if (ia = plain_int_list(a)) && (ib = plain_int_list(b))
-          return Krikri::PySet.intersect(ia, ib).map { |num| JSON::Any.new(num) }
+        if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
+          return Krikri::PySet.intersect(ka, kb).map { |key| JSON::Any.new(key) }
         end
         bset = b.to_set
         a.uniq.select { |item| bset.includes?(item) }
       end
 
       def self.difference(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
-        if (ia = plain_int_list(a)) && (ib = plain_int_list(b))
-          return Krikri::PySet.difference(ia, ib).map { |num| JSON::Any.new(num) }
+        if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
+          return Krikri::PySet.difference(ka, kb).map { |key| JSON::Any.new(key) }
         end
         bset = b.to_set
         a.uniq.reject { |item| bset.includes?(item) }
       end
 
       def self.symmetric_difference(a : Array(JSON::Any), b : Array(JSON::Any)) : Array(JSON::Any)
-        if (ia = plain_int_list(a)) && (ib = plain_int_list(b))
-          return Krikri::PySet.symmetric_difference(ia, ib).map { |num| JSON::Any.new(num) }
+        if (ka = py_set_keys(a)) && (kb = py_set_keys(b))
+          return Krikri::PySet.symmetric_difference(ka, kb).map { |key| JSON::Any.new(key) }
         end
         left = a.uniq(&.to_json)
         right = b.uniq(&.to_json)
