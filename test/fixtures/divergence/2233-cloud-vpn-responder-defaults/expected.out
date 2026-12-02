@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible-network.cloud_vpn : Install required pip packages] ***************
+skipping: [localhost]
+
+TASK [ansible-network.cloud_vpn : Include loop tunnels tasks] ******************
+skipping: [localhost]
+
+TASK [ansible-network.cloud_vpn : Include create VPN tasks] ********************
+included: <WORK>/roles/ansible-network.cloud_vpn/tasks/create_vpn.yaml for localhost
+
+TASK [ansible-network.cloud_vpn : Include provision responder tasks if needed] ***
+skipping: [localhost]
+
+TASK [ansible-network.cloud_vpn : Include provision initiator tasks if needed] ***
+skipping: [localhost]
+
+TASK [ansible-network.cloud_vpn : Load responder provider defaults] ************
+included: <WORK>/roles/ansible-network.cloud_vpn/tasks/load_responder_defaults.yaml for localhost
+
+TASK [Load responder provider defaults] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.include_role' failed: Error while resolving value for 'defaults_from': 'cloud_vpn_responder_provider' is undefined
+
+Task failed.
+Origin: <WORK>/roles/ansible-network.cloud_vpn/tasks/load_responder_defaults.yaml:3:3
+
+1 ---
+2
+3 - name: Load responder provider defaults
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.include_role' failed.
+Origin: <WORK>/roles/ansible-network.cloud_vpn/tasks/load_responder_defaults.yaml:4:3
+
+2
+3 - name: Load responder provider defaults
+4   include_role:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'defaults_from': 'cloud_vpn_responder_provider' is undefined
+Origin: <WORK>/roles/ansible-network.cloud_vpn/tasks/load_responder_defaults.yaml:6:20
+
+4   include_role:
+5     name: "{{ cloud_vpn_responder_provider_role }}"
+6     defaults_from: "cloud_vpn/providers/{{ cloud_vpn_responder_provider }}/responder"
+                     ^ column 20
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.include_role' failed: Error while resolving value for 'defaults_from': 'cloud_vpn_responder_provider' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=4    rescued=0    ignored=0   
+

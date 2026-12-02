@@ -3836,6 +3836,52 @@ module Krikri
       halt_if_failed(task, host, true)
     end
 
+    # ansible-core finalizes a DYNAMIC include_role:'s args BEFORE it
+    # resolves the role, walking them in SORTED key order
+    # (TaskArgsChainTemplar#keys is `sorted(set(...))` in
+    # _internal/_templating/_chain_templar.py). So a statement whose
+    # `name:` and `defaults_from:` both template from undefined vars
+    # reports `defaults_from` first - not the `name:` this engine used to
+    # render and immediately hand to the role loader, which turned the
+    # same task into "The role 'undefined' was not found in: ..."
+    # (live-verified vs 2.21.6 on ansible-network.cloud_vpn's
+    # load_responder_defaults.yaml, issue #2233).
+    #
+    # Only a DYNAMIC include finalizes args at run time: a static
+    # import_role: is expanded at parse time (post_validate_attribute's
+    # statically_loaded exemption), so its args never reach this path.
+    private def include_role_args_finalization_failure(task : Task, substitutor : VarSubstitutor) : UndefinedVariableError?
+      return nil unless (args = task.include_role_args)
+      args.keys.sort!.each do |key|
+        # Only a templated STRING arg can fail here. A non-string value (a
+        # bool keyword, a null) fails in its own attribute conversion
+        # instead, exactly like real.
+        next unless (value = args[key].as_s?)
+        next unless value.includes?("{{") || value.includes?("{%")
+        begin
+          substitutor.substitute(value, strict: true)
+        rescue e : UndefinedVariableError
+          # An arg whose own variable value fails is already wrapped with
+          # that value's param context; keep it.
+          return e if e.message.try(&.starts_with?("Error while resolving value for"))
+          detail = e.is_a?(PlusMinusOperandError) ? e.template_text : e.message.to_s
+          return resolving_value_error(key, detail, e)
+        rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
+          # A filter that ran and failed keeps its own message (only an
+          # unresolvable filter NAME gets the syntax-error wording).
+          return resolving_value_error(key, e.message.to_s, e)
+        rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
+          return resolving_value_error(key, "Syntax error in template: #{e.message}", e)
+        rescue e
+          # ChainTemplar wraps ANY exception raised while templating an arg
+          # as "Error while resolving value for 'key'", so a lookup or
+          # plugin runtime failure takes this same chain.
+          return resolving_value_error(key, e.message.to_s, e)
+        end
+      end
+      nil
+    end
+
     # Runs an include_role: task - the dynamic counterpart to a roles:
     # list entry. Task-level keywords (when:/tags:/loop:) apply to the
     # include_role statement itself, same as include_tasks.
@@ -4104,6 +4150,30 @@ module Krikri
         end
       end
 
+      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+
+      # Args finalization precedes every other include_role: step below
+      # (role resolution, `public:`-style attribute conversion): real
+      # post-validates the task's args before any of them runs, so an
+      # undefined arg fails the include here, whatever else is also
+      # wrong with it (live-verified vs 2.21.6, issue #2233).
+      unless task.is_static_import?
+        if failure = include_role_args_finalization_failure(task, substitutor)
+          result = finalization_failure_json(failure, task)
+          if text = finalization_error_block_text(task, failure, host, vars_context)
+            TaskExecutor.stash_finalization_error_block(result, text)
+          end
+          if item_label
+            finish_single_task(task, host, result, vars_context: vars_context,
+              item_label: item_label, loop_item: vars_context[task.loop_var || "item"]?,
+              loop_var_name: task.loop_var, defer_stats: true)
+            return :failed
+          end
+          finish_single_task(task, host, result, vars_context: vars_context)
+          return :failed
+        end
+      end
+
       # Real converts this include_role:'s own boolean keywords (public,
       # allow_duplicates, rolespec_validate, rescuable) BEFORE it resolves the role,
       # so an unconvertible value fails the task with the conversion
@@ -4125,7 +4195,6 @@ module Krikri
         return :ok
       end
 
-      substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       role_name = substitutor.substitute(task.include_role_name.as(String))
 
       # A templated tasks_from: renders against the import's runtime vars
