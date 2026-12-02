@@ -277,6 +277,12 @@ module Krikri
       # exited rc=4. plugins/homebrew_cask.cr ports that module.
       "ansible.builtin.homebrew_cask",
       "community.general.npm",
+      # redis (issue #2229, claranet.redis): the role's "ensure redis conf
+      # is set without password" loop was dropped as an unimplemented
+      # plugin - krikri skipped all thirteen keys and exited 4 where real
+      # Ansible answered `ok` for each one under --check. See
+      # plugins/redis.cr.
+      "community.general.redis",
       "community.general.alternatives",
       # ansible.builtin.alternatives (round 601430, T2L.php): same
       # legacy-core-FQCN redirect story as ansible.builtin.mount above -
