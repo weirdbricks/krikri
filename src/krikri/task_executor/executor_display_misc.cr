@@ -282,6 +282,7 @@ module Krikri
     private MAX_NAME_MARKER_DEPTH = 8
 
     private def marker_render_chunks(text : String, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, ctx : NameTemplateContext, state : NameTemplateErrorState, depth : Int32, error_origin : VarOrigin?) : String
+      text = strip_jinja_whitespace_control(text)
       pieces = [] of String
       pos = 0
       aborted = false
@@ -681,6 +682,54 @@ module Krikri
       value
     end
 
+    # Jinja's whitespace-control markers: a `-` or `+` sitting right inside a
+    # tag's delimiters (`{{- x }}`, `{% if x -%}`) is not part of the tag -
+    # `-` trims the template whitespace just outside that side of it, `+`
+    # suppresses the trimming `trim_blocks`/`lstrip_blocks` would otherwise
+    # apply. This renderer walks a value chunk-wise, splicing literal text and
+    # rendered spans back together, so both must be resolved BEFORE that walk:
+    # left in, a `{%-` kept the tag's keyword from being seen (the whole value
+    # then collapsed to a single marker, dropping its remaining chunks and
+    # every error nested in them - andrewrothstein.docker_cli_plugin, issue
+    # #2225), a bare `{{- x }}` took the complex-expression path instead of
+    # the bare-reference one, and the literal whitespace real ansible trims
+    # survived into the banner (`<< error 2 ... >>-  linux-` where real prints
+    # `<< error 2 ... >>-linux-`).
+    private def strip_jinja_whitespace_control(text : String) : String
+      return text unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      String.build do |io|
+        pos = 0
+        pending_lstrip = false
+        while pos < text.size
+          marks = [text.index("{{", pos), text.index("{%", pos), text.index("{#", pos)].compact
+          break if marks.empty?
+          at = marks.min
+          delim = text[at, 2]
+          close_delim = delim == "{{" ? "}}" : (delim == "{%" ? "%}" : "#}")
+          close = text.index(close_delim, at + 2)
+          break unless close
+          literal = text[pos...at]
+          literal = literal.lstrip if pending_lstrip
+          literal = literal.rstrip if whitespace_control_char?(text[at + 2]?)
+          io << literal
+          content = text[(at + 2)...close]
+          content = content[1..] if whitespace_control_char?(content[0]?)
+          content = content[0..-2] if whitespace_control_char?(content[-1]?)
+          io << delim << content << close_delim
+          pending_lstrip = text[close - 1]? == '-'
+          pos = close + 2
+        end
+        if pos < text.size
+          tail = text[pos..]
+          io << (pending_lstrip ? tail.lstrip : tail)
+        end
+      end
+    end
+
+    private def whitespace_control_char?(char : Char?) : Bool
+      char == '-' || char == '+'
+    end
+
     # A `{%`/`{#`-bearing variable value, rendered with the same marker
     # behavior ansible's name templating applies to it (andrewrothstein.openjdk,
     # issue #419): literals and `{{ }}` spans render chunk-wise exactly like
@@ -696,6 +745,7 @@ module Krikri
     # return nil so the caller keeps the collapsed single marker rather than
     # guessing at branch structure it cannot see.
     private def block_marker_render_value(text : String, substitutor : VarSubstitutor, vars_context : Hash(String, JSON::Any), task : Task, host : Host, ctx : NameTemplateContext, state : NameTemplateErrorState, depth : Int32) : String?
+      text = strip_jinja_whitespace_control(text)
       pieces = [] of String
       # Branch frames `{emitting, ever_taken, seen_else}`: a frame's
       # content renders only while every enclosing frame still emits, and
@@ -727,6 +777,10 @@ module Krikri
           pos = stop + 2
         else # "{%"
           stop = text.index("%}", at) || return nil
+          # Any whitespace-control marker was already resolved into the text
+          # above, so the keyword starts the tag content (issue #2225: a
+          # `{%- if x %}` value used to fall through this scan and collapse
+          # to a single marker).
           tag = text[(at + 2)...stop].strip
           keyword = tag[/\A[A-Za-z_]+/]?.to_s
           case keyword

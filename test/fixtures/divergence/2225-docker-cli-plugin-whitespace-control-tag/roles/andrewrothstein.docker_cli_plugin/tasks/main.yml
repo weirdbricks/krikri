@@ -1,0 +1,9 @@
+---
+- name: Downloading {{ docker_cli_plugin_url }} to {{ docker_cli_plugin_binary_install_exe }}
+  become: '{{ docker_cli_plugin_escalate | bool }}'
+  become_user: root
+  ansible.builtin.get_url:
+    url: '{{ docker_cli_plugin_url }}'
+    dest: '{{ docker_cli_plugin_binary_install_exe }}'
+    checksum: '{{ docker_cli_plugin_checksum }}'
+    mode: '755'
