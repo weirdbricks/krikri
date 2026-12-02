@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Rheinwerk.update_sshd_config : Validating arguments against arg spec 'main' - Configure sshd with a key revocation list and authorized principals files] ***
+[ERROR]: Task failed: 'CD_ENV' is undefined
+
+Task failed.
+Origin: <unknown>
+
+{'action': 'ansible.builtin.validate_argument_spec', 'args': {'argument_spec': {'_sshd_krl': {'type': 'dict', [...]
+
+<<< caused by >>>
+
+'CD_ENV' is undefined
+Origin: <WORK>/roles/Rheinwerk.update_sshd_config/defaults/main.yml:7:11
+
+5 # The default reads the CD_ENV contract of the consumer; set `_sshd_krl: {}` to skip the KRL setup.
+6 _sshd_krl:
+7   s3_key: "cd.{{ CD_ENV.iaas.account }}.static/{{ CD_ENV.iaas.env }}/ssh_key_revocation_lists/revoked_keys.krl"
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'CD_ENV' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -211,6 +211,57 @@ module Krikri
       end
     end
 
+    # Carries the LEAF path (spec option name excluded) of the provided
+    # argument whose own template failed, so the reported Origin can name the
+    # exact nested default holding the undefined name.
+    class SpecArgValueTemplateError < Exception
+      getter leaf : Array(String)
+
+      def initialize(message : String, @leaf : Array(String))
+        super(message)
+      end
+    end
+
+    # True when templating the value could change anything - any leaf string
+    # with template markers, at whatever depth.
+    private def spec_arg_value_templated?(value : JSON::Any) : Bool
+      case raw = value.raw
+      when String then raw.includes?("{{") || raw.includes?("{%")
+      when Hash   then raw.each_value.any? { |item| spec_arg_value_templated?(item) }
+      when Array  then raw.any? { |item| spec_arg_value_templated?(item) }
+      else             false
+      end
+    end
+
+    # Real's ActionModule.get_args_from_task_vars hands the collected spec
+    # options to the templar as ONE dict, so the templar RECURSES into nested
+    # containers and renders every string leaf, not just the option's
+    # top-level value (validate_argument_spec.py: `self._templar.template(
+    # args)`). Templating only the top level let an option that is a dict
+    # ship its nested templates through validation untouched, so a role
+    # default naming an undefined variable one level down passed validation
+    # here and only failed two tasks later (Rheinwerk.update_sshd_config's
+    # `_sshd_krl.s3_key: "cd.{{ CD_ENV.iaas.account }}..."`, issue #2202).
+    private def render_spec_arg_value(substitutor : VarSubstitutor, value : JSON::Any, leaf : Array(String) = [] of String) : JSON::Any
+      case raw = value.raw
+      when String
+        return value unless raw.includes?("{{") || raw.includes?("{%")
+        begin
+          Krikri.parse_json_or_python_literal(substitutor.substitute(raw, strict: true))
+        rescue ex : UndefinedVariableError
+          raise SpecArgValueTemplateError.new(ex.message || "", leaf)
+        end
+      when Hash
+        rendered = Hash(String, JSON::Any).new
+        raw.each { |key, item| rendered[key] = render_spec_arg_value(substitutor, item, leaf + [key]) }
+        JSON::Any.new(rendered)
+      when Array
+        JSON::Any.new(raw.map_with_index { |item, index| render_spec_arg_value(substitutor, item, leaf + [index.to_s]) })
+      else
+        value
+      end
+    end
+
     private def execute_validate_argument_spec(task : Task, host : Host) : Nil
       vars_context = build_vars_context(task, host)
 
@@ -405,27 +456,25 @@ module Krikri
       VarSubstitutor.with_arguments_dict_templating do
         options.each do |option_name, _spec|
           value = effective[option_name]? || next
-          raw = value.raw
-          next unless raw.is_a?(String) && (raw.includes?("{{") || raw.includes?("{%"))
+          next unless spec_arg_value_templated?(value)
           begin
             # A provided_arguments value is the task's own YAML rather than
             # the variable of that name, so it carries no variable
             # declaration to attribute a read to.
-            rendered = if provided.try(&.has_key?(option_name))
-                         substitutor.substitute(raw, strict: true)
-                       else
-                         VarSubstitutor.with_value_declaration_origin(host.name, option_name, value) do
-                           substitutor.substitute(raw, strict: true)
-                         end
-                       end
-            effective[option_name] = Krikri.parse_json_or_python_literal(rendered)
-          rescue ex : UndefinedVariableError
+            effective[option_name] = if provided.try(&.has_key?(option_name))
+                                       render_spec_arg_value(substitutor, value)
+                                     else
+                                       VarSubstitutor.with_value_declaration_origin(host.name, option_name, value) do
+                                         render_spec_arg_value(substitutor, value)
+                                       end
+                                     end
+          rescue ex : SpecArgValueTemplateError
             # Ansible tags this value with its own YAML definition, so the
             # cause's Origin is THIS option's declaration site even when
             # several other variables fail with the same message (Rheinwerk
             # .update_postfix_config: every default naming the undefined
             # `SITE` fails alike, and the ambiguous scan finds none).
-            value_origin = provided.try(&.has_key?(option_name)) ? nil : re_rendered_value_origin_block(task, host, option_name)
+            value_origin = provided.try(&.has_key?(option_name)) ? nil : re_rendered_value_origin_block(task, host, option_name, ex.leaf)
             return validate_args_templating_failure(task, host, ex.message || "", options, value_origin)
           end
         end
