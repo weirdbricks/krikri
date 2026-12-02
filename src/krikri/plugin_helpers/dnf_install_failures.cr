@@ -323,11 +323,78 @@ module Krikri
       # The CLI prints the same text, but buried under libdnf/rpm's
       # "Importing GPG key ..."/"warning: Signature not supported" log
       # lines, which are not part of the exception.
-      private def gpg_validation_failure_msg(output : String) : String?
+      #
+      # Issue #2244 (mrlesmithjr.influxdb, Rocky 9): a repo package whose
+      # key sits in the rpmdb without verifying it makes dnf's key lookup
+      # raise "The GPG keys listed for the "<repo>" repository are already
+      # installed but they are not correct for this package.", which
+      # ansible's dnf module forwards for its own first package of that
+      # repo. The CLI reports the same text against ITS first package
+      # (its download order puts a weak dependency ahead of the package
+      # that pulled it in), so the failing nevra has to come from the
+      # requested spec instead: dnf's module walks
+      # base.transaction.install_set, where libsolv lists the user's own
+      # packages ahead of their dependencies.
+      private def gpg_validation_failure_msg(output : String, requested : Array(String)) : String?
+        failures = gpg_failure_blocks(output)
+        if chosen = pick_gpg_failure(failures, requested)
+          # The repo-level "already installed but they are not correct"
+          # text belongs to a package of the repo whose key state raised
+          # it, so only a block configured with the same key URLs may
+          # lend it to the chosen package.
+          repo_level = failures.find do |failure|
+            failure.key_error.starts_with?(GPG_KEY_NOT_CORRECT) && failure.key_urls == chosen.key_urls
+          end
+          return gpg_failure_msg(chosen.nevra, repo_level.key_error, repo_level.key_urls) if repo_level
+
+          return gpg_failure_msg(chosen.nevra, chosen.key_error, chosen.key_urls)
+        end
         key_err = key_error_text(output) || return nil
         nevra = output.match(/Failing package is:\s*(\S+)/).try(&.[1]) || commandline_nevra(output)
         return nil unless nevra
         "Failed to validate GPG signature for #{nevra}: #{key_err}"
+      end
+
+      # One package's GPG failure as the CLI prints it: the libdnf key
+      # error, then the failing nevra and the repo's configured key URLs
+      # that dnf appends to it (_prov_key_data). Ansible forwards that
+      # whole string, so the three pieces stay apart.
+      private record GpgFailure, key_error : String, nevra : String, key_urls : String
+
+      GPG_KEY_NOT_CORRECT = "The GPG keys listed for the "
+
+      GPG_NOT_CORRECT_TAIL = "Check that the correct key URLs are configured for this repository."
+
+      private def gpg_failure_blocks(output : String) : Array(GpgFailure)
+        failures = [] of GpgFailure
+        lines = output.lines
+        lines.each_with_index do |line, i|
+          m = line.match(/(.*)\. Failing package is: (\S+)\z/)
+          urls = m.try { lines[i + 1]?.try(&.match(/\A GPG Keys are configured as: (.*)\z/)).try(&.[1]) }
+          next unless m && urls
+          key_error = m[1]
+          # "not correct" is the one key error dnf prints over two lines,
+          # its first half on the line above the decoration.
+          if key_error == GPG_NOT_CORRECT_TAIL && i > 0 && lines[i - 1].starts_with?(GPG_KEY_NOT_CORRECT)
+            key_error = "#{lines[i - 1]}\n#{key_error}"
+          end
+          failures << GpgFailure.new(key_error: key_error, nevra: m[2], key_urls: urls)
+        end
+        failures
+      end
+
+      private def pick_gpg_failure(failures : Array(GpgFailure), requested : Array(String)) : GpgFailure?
+        requested.each do |spec|
+          failures.each do |failure|
+            return failure if failure.nevra.starts_with?(spec)
+          end
+        end
+        failures.first?
+      end
+
+      private def gpg_failure_msg(nevra : String, key_error : String, key_urls : String) : String
+        "Failed to validate GPG signature for #{nevra}: #{key_error}" \
+        ". Failing package is: #{nevra}\n GPG Keys are configured as: #{key_urls}"
       end
 
       # The <libdnf error> half of that msg, in the shapes ansible's dnf

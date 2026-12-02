@@ -120,3 +120,74 @@ describe "package: dnf GPG key-import failure - ansible's decorated msg (issue 2
     end
   end
 end
+
+# Issue #2244 (mrlesmithjr.influxdb, Rocky 9): the repo's key downloads and
+# imports, yet the packages it signed still fail the check, so every
+# package from that repo is reported. dnf's CLI walks its own download
+# order - the weak dependency influxdata-archive-keyring ahead of influxdb
+# - while ansible's dnf module walks base.transaction.install_set, where
+# the requested package comes first; the two runs' msgs below were captured
+# from real ansible-core 2.21.6 against this repo on Rocky 9.
+INFLUX_GPG_KEY_URL  = "https://repos.influxdata.com/influxdata-archive_compat.key"
+INFLUX_FRESH_STDERR = "Importing GPG key 0x7DF8B07E:\n" \
+                      " Userid     : \"InfluxData Package Signing Key <support@influxdata.com>\"\n" \
+                      "Key imported successfully\n" \
+                      "Import of key(s) didn't help, wrong key(s)?\n" \
+                      "Public key for influxdata-archive-keyring-2026.01.09-1.noarch.rpm is not installed. Failing package is: influxdata-archive-keyring-2026.01.09-1.noarch\n" \
+                      " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}\n" \
+                      "Public key for influxdb-1.13.2.x86_64.rpm is not installed. Failing package is: influxdb-1.13.2-1.x86_64\n" \
+                      " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}\n" \
+                      "Error: GPG check FAILED\n"
+INFLUX_FRESH_GPG_MSG = "Failed to validate GPG signature for influxdb-1.13.2-1.x86_64: " \
+                       "Public key for influxdb-1.13.2.x86_64.rpm is not installed" \
+                       ". Failing package is: influxdb-1.13.2-1.x86_64\n" \
+                       " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}"
+
+# The retried run (the playbook's `until:` re-runs the task) finds the key
+# already in the rpmdb, so the key lookup raises the repo-level "not
+# correct" error instead of re-importing - ansible reports that same text,
+# still against the requested package.
+INFLUX_KEY_INSTALLED_STDERR = "GPG key at #{INFLUX_GPG_KEY_URL} (0x7DF8B07E) is already installed\n" \
+                              "The GPG keys listed for the \"InfluxDB\" repository are already installed but they are not correct for this package.\n" \
+                              "Check that the correct key URLs are configured for this repository.. Failing package is: influxdata-archive-keyring-2026.01.09-1.noarch\n" \
+                              " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}\n" \
+                              "Public key for influxdb-1.13.2.x86_64.rpm is not installed. Failing package is: influxdb-1.13.2-1.x86_64\n" \
+                              " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}\n" \
+                              "Error: GPG check FAILED\n"
+INFLUX_KEY_INSTALLED_GPG_MSG = "Failed to validate GPG signature for influxdb-1.13.2-1.x86_64: " \
+                               "The GPG keys listed for the \"InfluxDB\" repository are already installed but they are not correct for this package.\n" \
+                               "Check that the correct key URLs are configured for this repository." \
+                               ". Failing package is: influxdb-1.13.2-1.x86_64\n" \
+                               " GPG Keys are configured as: #{INFLUX_GPG_KEY_URL}"
+
+describe "package: dnf GPG error naming the requested package (issue 2244)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "reports the requested package when the CLI's own first failure is a weak dependency" do
+    with_gpg_failing_dnf_shim("", INFLUX_FRESH_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "influxdb", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(INFLUX_FRESH_GPG_MSG)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+    end
+  end
+
+  it "reports the repo-level not-correct error for the requested package on a retried run" do
+    with_gpg_failing_dnf_shim("", INFLUX_KEY_INSTALLED_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "influxdb", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal(INFLUX_KEY_INSTALLED_GPG_MSG)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result["rc"].as_i.must_equal(1)
+      result["results"].as_a.must_equal([] of JSON::Any)
+    end
+  end
+end
