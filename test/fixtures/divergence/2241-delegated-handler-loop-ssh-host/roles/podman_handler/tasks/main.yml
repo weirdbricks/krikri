@@ -1,0 +1,12 @@
+---
+# The role notifies this handler from its yum/apt install task; the case takes
+# the notification from a controller-side task instead so it needs no target
+# host of its own - the HANDLER's own delegate_to: is what it pins.
+- name: install packages
+  ansible.builtin.command: /bin/true
+  delegate_to: localhost
+  changed_when: true
+  notify: podman | systemctl restart podman.service
+
+- name: flush handlers
+  ansible.builtin.meta: flush_handlers

@@ -1,0 +1,13 @@
+---
+# alvistack.podman's handlers/main.yml:16 verbatim, except that the module is
+# debug: instead of service: (restarting podman.service would mutate the run
+# machine). What diverged is the DELEGATE's variable resolution, which is
+# module-independent.
+- name: podman | systemctl restart podman.service
+  ansible.builtin.debug:
+    msg: "delegate ssh host={{ ansible_ssh_host }}"
+  loop: "{{ ansible_play_hosts }}"
+  delegate_to: "{{ item }}"
+  run_once: true
+  changed_when: false
+  failed_when: false
