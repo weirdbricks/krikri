@@ -1101,6 +1101,19 @@ module Krikri
       Shell.single_quote(str)
     end
 
+    # Ansible's own `validate:` substitution is a bare
+    # `validate % tempfile` in every module that has the parameter
+    # (lineinfile.py, copy.py, template.py, blockinfile.py, replace.py,
+    # assemble.py), so the staged path is spliced in RAW and any quoting
+    # is the playbook command's own. Shell-quoting it here made those
+    # quotes part of the filename - `validate: 'visudo -cf "%s"'`
+    # reached visudo as `"'/etc/sudoers.tmp'"`, which it reported as
+    # missing, failing a task real Ansible changed (issue #2215,
+    # devoinc.sudo).
+    protected def ansible_validate_command(validate_cmd : String, path : String) : String
+      validate_cmd.gsub("%s", path)
+    end
+
     # SECURITY: a staging temp file that will hold copy/template/
     # lineinfile-style content must never hold those bytes readable by
     # anyone the final mode keeps out. Creating the temp with a default

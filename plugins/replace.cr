@@ -1004,7 +1004,7 @@ module Krikri
     # Runs the validate: command (with %s substituted by the staged
     # temp path) - identical to lineinfile.cr/copy.cr's own helpers.
     private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, output: String)
-      cmd = validate_cmd.gsub("%s", shell_single_quote(path))
+      cmd = ansible_validate_command(validate_cmd, path)
       output = IO::Memory.new
 
       result = Process.run(

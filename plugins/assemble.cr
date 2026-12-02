@@ -270,7 +270,7 @@ module Krikri
         # validation, it never becomes dest, so it never inherits a dest
         # mode. A read-only mode can only be applied after the write.
         write_staging_temp(temp_file, content, staging_temp_mode(dest, 0o644, preserve_dest_mode: false))
-        cmd = validate_cmd.gsub("%s", shell_single_quote(temp_file))
+        cmd = ansible_validate_command(validate_cmd, temp_file)
         output = IO::Memory.new
         result = Process.run("/bin/sh", ["-c", cmd], output: output, error: output)
         unless result.exit_code == 0

@@ -846,6 +846,28 @@ describe "lineinfile plugin - parameter coverage (firstmatch/search_string/valid
       File.delete(path) if path && File.exists?(path)
     end
 
+    # Live-verified against ansible-core 2.21.6 (issue #2215,
+    # devoinc.sudo): Ansible substitutes the staged path RAW, so a
+    # validator that quotes %s itself (`visudo -cf "%s"`) gets a plain
+    # path. Single-quoting it here handed the validator a file name with
+    # literal quotes in it, which it reported as missing.
+    it "substitutes the staged path unquoted so a validated command can quote it itself" do
+      path = param_path("lineinfile-validate-quoted-percent-s.txt")
+      File.write(path, "before\n")
+
+      result = PluginSpecHelper.run("lineinfile", {
+        "path"     => path,
+        "line"     => "after",
+        "validate" => "grep -q '^after$' \"%s\"",
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("before\nafter\n")
+    ensure
+      File.delete(path) if path && File.exists?(path)
+    end
+
     # Live-verified against ansible-core 2.19.4: a failing validator
     # fails the task with "failed to validate: rc:<n> error:<stderr>"
     # and the destination is left untouched.
