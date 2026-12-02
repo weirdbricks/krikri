@@ -42,6 +42,34 @@ describe "loop_control: label" do
     # The raw dict must NOT be what is shown.
     output.wont_include(%(item={"n":"one"}))
   end
+
+  # A custom loop_var REPLACES the automatic "item" binding, so a task's own
+  # `vars: item:` is what its label reads - Rheinwerk.update_scollector_config
+  # loops the collector INDEX under loop_var and derives `item` from it, its
+  # label printing item.filename (issue #2201, live-verified vs 2.21.6: real
+  # shows `(item=sample_metric.sh)` where krikri showed `(item=None)`).
+  it "renders a label reading item from the task's own vars under a custom loop_var" do
+    code, output = run_play(<<-YAML)
+      - hosts: all
+        gather_facts: false
+        vars:
+          things: [{n: one}, {n: two}]
+        tasks:
+          - name: labelled
+            ansible.builtin.debug: {msg: "x"}
+            vars:
+              item: "{{ things[i] }}"
+            loop: "{{ range(things | length) | list }}"
+            loop_control:
+              loop_var: i
+              label: "L2-{{ item.n }}"
+      YAML
+
+    code.must_equal(0)
+    output.must_include("item=L2-one")
+    output.must_include("item=L2-two")
+    output.wont_include("item=None")
+  end
 end
 
 describe "loop_control: extended" do

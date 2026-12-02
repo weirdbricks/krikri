@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Create external collectors] **********************************************
+[ERROR]: Task failed: Could not find or access '/etc/ansible/templates/external_collectors/sample_metric.sh.j2' on the Ansible Controller.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10     - roles/Rheinwerk.update_scollector_config/defaults/main.yml
+11   tasks:
+12     - name: Create external collectors
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '/etc/ansible/templates/external_collectors/sample_metric.sh.j2' on the Ansible Controller.
+
+failed: [localhost] (item=sample_metric.sh) => {"_update_scollector_config_index": 0, "ansible_loop_var": "_update_scollector_config_index", "changed": false, "msg": "Could not find or access '/etc/ansible/templates/external_collectors/sample_metric.sh.j2' on the Ansible Controller."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
