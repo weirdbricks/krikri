@@ -5593,7 +5593,7 @@ module Krikri
         # with the var commented out of the role's own defaults
         # failed here with "'proxy_settings_http_proxy' is undefined"
         # where Ansible takes the false branch and skips).
-        next if scan_inner_ref_skippable?(cond_no_strings, ident, mat.end)
+        next if scan_inner_ref_skippable?(cond_no_strings, ident, mat.begin(0), mat.end)
         raise UndefinedVariableError.new("'#{root}' is undefined")
       end
     end
@@ -5666,6 +5666,131 @@ module Krikri
       rest = cond_no_strings[match_end..].lstrip
       return false unless rest.starts_with?('|')
       /\A(?:default|d)\s*\(/.matches?(rest[1..].lstrip)
+    end
+
+    # An identifier that is an ARGUMENT of `x | default(...)`/`x | d(...)`
+    # is only evaluated when that filter's own SOURCE `x` is undefined -
+    # Jinja2 (and so ansible-core) passes the argument lazily, it never
+    # touches it for a source that resolves. Live-verified against
+    # ansible-core 2.21.6:
+    #   {{ defined | default(missing) }}          -> renders, arg untouched
+    #   {{ missing | default(missing2) }}         -> "'missing2' is undefined"
+    # buluma.sudo's own vars/main.yml hit the first shape inside a
+    # `{% set %}` tag (`{% set _dist = ansible_facts['distribution'] |
+    # default(sudo_distribution) %}`, where sudo_distribution only exists
+    # once the role's facts fallback ran) and this scan raised
+    # "'sudo_distribution' is undefined" for a var play ansible ran green,
+    # failing the role's whole package task (issue #2191).
+    private def block_tag_ref_is_unused_default_argument(cond_no_strings : String, match_start : Int32) : Bool
+      source = default_argument_source(cond_no_strings, match_start)
+      return false unless source
+      return false unless source.matches?(STRIPPED_CHAIN_SHAPE)
+      return false unless @vars.has_key?(block_tag_ref_root(source))
+      # The argument IS evaluated for a source that misses its own
+      # subscript (`{{ d['nokey'] | default(other) }}` reports the
+      # argument's failure), so only a fully resolving source makes the
+      # argument unobservable. A source key this stripped text no longer
+      # spells out (`d['key']` arrives as `d[]`) can't be checked here
+      # and keeps today's lenient answer.
+      Krikri.dict_attribute_miss_name(source, @vars).nil?
+    end
+
+    # PLAIN_CHAIN_SHAPE for text that had its string literals stripped:
+    # a bracket key arrives as `[]` (`ansible_facts['distribution']` ->
+    # `ansible_facts[]`), so the empty step has to be part of the shape.
+    STRIPPED_CHAIN_SHAPE = /\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*|\[[^\[\]]*\])*\z/
+
+    # The SOURCE operand of the `default()`/`d()` filter call *match_start*
+    # sits in as an argument, or nil when it is not one (a top-level
+    # expression, another function's argument, a filter's own name, ...).
+    private def default_argument_source(expr : String, match_start : Int32) : String?
+      open = enclosing_open_paren(expr, match_start)
+      return nil unless open
+      name_start = filter_name_start_before(expr, open)
+      return nil unless name_start
+      return nil unless UNDEFINED_TOLERANT_DEFAULT_NAMES.includes?(expr[name_start...open].strip)
+      pipe = filter_pipe_before(expr, name_start)
+      return nil unless pipe
+      chain_operand_before(expr, pipe)
+    end
+
+    # The filter names whose argument is evaluated lazily: ANSIBLE's own
+    # `default` (and its `d` alias) - the tolerant set also holds
+    # `type_debug`, which takes no argument at all.
+    UNDEFINED_TOLERANT_DEFAULT_NAMES = Set{"default", "d", "ansible.builtin.default", "ansible.builtin.d"}
+
+    # Index of the `(` that encloses *pos*, walking left over balanced
+    # call/subscript groups; nil when *pos* sits at the expression's own
+    # top level.
+    private def enclosing_open_paren(expr : String, pos : Int32) : Int32?
+      depth = 0
+      i = pos - 1
+      while i >= 0
+        case expr[i]
+        when ')'
+          depth += 1
+        when '('
+          return i if depth == 0
+          depth -= 1
+        end
+        i -= 1
+      end
+      nil
+    end
+
+    # Start index of the (possibly dotted) callable name that ends just
+    # before *open*; nil when there is none.
+    private def filter_name_start_before(expr : String, open : Int32) : Int32?
+      i = open - 1
+      while i >= 0 && expr[i].whitespace?
+        i -= 1
+      end
+      stop = i + 1
+      while i >= 0 && (expr[i].alphanumeric? || expr[i] == '_' || expr[i] == '.')
+        i -= 1
+      end
+      return nil if i + 1 >= stop
+      i + 1
+    end
+
+    # Index of the lone `|` (never `||`) that pipes INTO the filter name
+    # starting at *name_start*; nil when the call is not a filter.
+    private def filter_pipe_before(expr : String, name_start : Int32) : Int32?
+      i = name_start - 1
+      while i >= 0 && expr[i].whitespace?
+        i -= 1
+      end
+      return nil unless i >= 0 && expr[i] == '|'
+      return nil if i > 0 && expr[i - 1] == '|'
+      i
+    end
+
+    # The operand text feeding the pipe at *pipe*, taken back to the
+    # nearest top-level `|`, `,` or `(`; nil for an operand that is itself
+    # a filter chain (its definedness is only knowable by evaluating it,
+    # and this scan stays a pure lexical probe).
+    private def chain_operand_before(expr : String, pipe : Int32) : String?
+      depth = 0
+      start = 0
+      i = pipe - 1
+      while i >= 0
+        case expr[i]
+        when ')', ']'
+          depth += 1
+        when '(', '['
+          break if depth == 0
+          depth -= 1
+        when '|', ','
+          if depth == 0
+            start = i + 1
+            break
+          end
+        end
+        i -= 1
+      end
+      operand = expr[start...pipe].strip
+      return nil if operand.empty? || operand.includes?('|')
+      operand
     end
 
     # An identifier immediately followed by `(` is being CALLED, not
@@ -5789,7 +5914,7 @@ module Krikri
       regions = quoted_string_regions(expr)
       expr.scan(STRICT_REF_IDENT_REGEX) do |mat|
         next if in_quoted_region?(regions, mat.begin(0))
-        next if scan_inner_ref_skippable?(expr, mat[0], mat.end)
+        next if scan_inner_ref_skippable?(expr, mat[0], mat.begin(0), mat.end)
         scan_inner_ref_failure(mat[0])
       end
     end
@@ -5892,7 +6017,7 @@ module Krikri
         regions = quoted_string_regions(inner)
         inner.scan(STRICT_REF_IDENT_REGEX) do |mat|
           next if in_quoted_region?(regions, mat.begin(0))
-          next if scan_inner_ref_skippable?(inner, mat[0], mat.end)
+          next if scan_inner_ref_skippable?(inner, mat[0], mat.begin(0), mat.end)
           root = block_tag_ref_root(mat[0])
           next if seen.includes?(root) || !raw_task_vars.has_key?(root)
           seen << root
@@ -5916,7 +6041,7 @@ module Krikri
     # The full tolerance-guard chain for one scanned reference: true when
     # the token is a keyword, a filter/function/kwarg name, or guarded by
     # `| default(...)` / `is defined`-family tests.
-    private def scan_inner_ref_skippable?(expr : String, ident : String, match_end : Int32) : Bool
+    private def scan_inner_ref_skippable?(expr : String, ident : String, match_start : Int32, match_end : Int32) : Bool
       root = block_tag_ref_root(ident)
       return true if SCAN_STRICT_BLOCK_TAG_KEYWORDS.includes?(ident) || SCAN_STRICT_BLOCK_TAG_KEYWORDS.includes?(root)
       return true if SCAN_STRICT_BLOCK_TAG_BUILTIN_FILTERS.includes?(ident)
@@ -5924,7 +6049,8 @@ module Krikri
       return true if block_tag_ref_is_kwarg_name(expr, match_end)
       return true if block_tag_ref_is_defaulted(expr, match_end)
       return true if block_tag_ref_is_defined_test(expr, match_end)
-      return true if block_tag_ref_is_filter_call(expr, ident, match_end - ident.size)
+      return true if block_tag_ref_is_filter_call(expr, ident, match_start)
+      return true if block_tag_ref_is_unused_default_argument(expr, match_start)
       false
     end
 
