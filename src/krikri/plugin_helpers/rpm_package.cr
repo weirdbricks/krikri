@@ -1399,7 +1399,7 @@ module Krikri
         # with results [] and rc 1 - 2.21's backend re-reports an
         # empty-failures failure through fail_json(msg=, results=,
         # rc=), giving its alphabetical key order (issue #980).
-        if gpg_msg = gpg_validation_failure_msg(result[:stdout] + "\n" + result[:stderr])
+        if gpg_msg = gpg_validation_failure_msg(result[:stdout] + "\n" + result[:stderr], all_names)
           return PluginResult.new(changed: false, failed: true, msg: gpg_msg, results: [] of String, rc: 1, key_order: PluginHelpers::DnfInstallFailures::DNF_METADATA_FAILURE_ORDER)
         end
         # A bare depsolve error records no per-spec failure at all, so

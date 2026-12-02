@@ -918,7 +918,7 @@ module Krikri
       # "Operation aborted." (rc 1).
       return {pending: false, failure: nil} if probe[:exit_code] == 0
       output = probe[:stdout] + "\n" + probe[:stderr]
-      unless gpg_validation_failure_msg(output) || depsolve_failure_msg(output) ||
+      unless gpg_validation_failure_msg(output, names) || depsolve_failure_msg(output) ||
              repo_metadata_failure_msg(output) || group_not_available_msg(output) ||
              parse_dnf_install_failures(probe[:stdout], probe[:stderr])
         return {pending: true, failure: nil}
@@ -948,7 +948,7 @@ module Krikri
       # rc=), and the resulting key order is alphabetical (issue #980,
       # adipriyantobpn.repo-epel). The EL9 CLI never names the failing
       # nevra outright, only via the transaction table's @commandline row.
-      if gpg_msg = gpg_validation_failure_msg(install_result[:stdout] + "\n" + install_result[:stderr])
+      if gpg_msg = gpg_validation_failure_msg(install_result[:stdout] + "\n" + install_result[:stderr], names)
         return PluginResult.new(
           changed: false,
           failed: true,
