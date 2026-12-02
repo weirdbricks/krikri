@@ -82,4 +82,27 @@ describe "failed_when suppressed-exception shape" do
     output.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
     output.must_include(%("msg": "kasm_package is required"))
   end
+
+  # A raw: task never produces a module result, so its already-failed result
+  # keeps the Action segment real gives it - the same wording a fail:/assert:
+  # reports, not the "Module failed." a failing command: task gets
+  # (live-verified vs 2.21.6, issue #2248).
+  it "keeps the Action segment on an already-failed raw task" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: failing raw under a true failed_when
+            ansible.builtin.raw: /bin/false
+            failed_when: true
+            ignore_errors: true
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
+    output.wont_include("Module failed")
+    output.must_include(%("msg": "non-zero return code"))
+    output.must_include(%("failed_when_suppressed_exception": "(traceback unavailable)"))
+  end
 end
