@@ -3313,18 +3313,50 @@ describe Krikri::PlaybookParser do
         task.action_name.must_equal("community.general.locale_gen.locale_gen")
       end
 
-      it "leaves a dotted leaf the captured collection cannot resolve on the unavailable path" do
-        # The captured community.general ships no `bogus_subdir` plugin
-        # file for the subdir package to import - so this engine does not
-        # invent a module for it. The name simply stays unresolved
-        # (unavailable_module), which is the executor's business; the
-        # parser no longer refuses the whole playbook over a module name.
-        task = single_task(<<-YAML)
-          - name: bogus subdir segment
-            community.general.bogus_subdir.locale_gen:
-              name: en_US.UTF-8
-          YAML
-        task.unavailable_module.must_equal("community.general.bogus_subdir.locale_gen")
+      # A subdir package path the captured release does not carry is a
+      # definitive miss, not an undecidable name: real's loader imports
+      # `ansible_collections.community.general.plugins.modules.bogus_subdir`
+      # as a package, finds nothing there and refuses the whole playbook at
+      # load (rc=4, no PLAY output - live-verified vs 2.21.6 on this exact
+      # name, issue #2246).
+      it "refuses a dotted leaf whose subdir package the captured collection does not carry" do
+        error = assert_raises(Krikri::UnresolvedModuleError) do
+          Krikri::PlaybookParser.parse_string(<<-YAML
+            - hosts: all
+              tasks:
+                - name: bogus subdir segment
+                  community.general.bogus_subdir.locale_gen:
+                    name: en_US.UTF-8
+            YAML
+          )
+        end
+        error.message.to_s.must_equal(
+          "couldn't resolve module/action 'community.general.bogus_subdir.locale_gen'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.")
+      end
+
+      # Issue #2246: mrlesmithjr.influxdb's config_db.yml names
+      # `community.general.database.influxdb.influxdb_database`. The
+      # captured community.general (12.5.0) ships the module flat
+      # (plugins/modules/influxdb_database.py) with no database/ subdir to
+      # import, so real refused the whole playbook at load time - no
+      # `included:` line for the file, no PLAY RECAP, none of its tasks run.
+      it "refuses the influxdb subdir FQCN the captured community.general cannot resolve (issue #2246)" do
+        error = assert_raises(Krikri::UnresolvedModuleError) do
+          Krikri::PlaybookParser.parse_string(<<-YAML
+            - hosts: all
+              tasks:
+                - name: config_db | Creating InfluxDB(s)
+                  community.general.database.influxdb.influxdb_database:
+                    hostname: "{{ item['host'] }}"
+                    database_name: "{{ item['name'] }}"
+                  loop: "{{ influxdb_databases }}"
+            YAML
+          )
+        end
+        error.message.to_s.must_equal(
+          "couldn't resolve module/action 'community.general.database.influxdb.influxdb_database'. " \
+          "This often indicates a misspelling, missing collection, or incorrect module path.")
       end
     end
 

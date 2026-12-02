@@ -5291,6 +5291,32 @@ module Krikri
               end
             end
           end
+          # An FQCR whose dotted resource carries plugin-type SUBDIR segments
+          # (`ns.coll.subdir.resource`, four or more parts) is resolved by
+          # real's loader importing `ansible_collections.ns.coll.plugins.
+          # <kind>.<subdirs>` as a package and looking the resource up beside
+          # it - so a captured release whose tree has no such package path is
+          # a definitive miss of exactly the same kind as a missing module
+          # file, and real refuses the whole playbook at load time (rc=4, no
+          # PLAY output, the couldn't-resolve line plus the task's Origin).
+          # Live-verified vs 2.21.6: `community.general.locale_gen.locale_gen`
+          # resolves (the subdir segment names the locale_gen module file
+          # itself, issue #1253) while mrlesmithjr.influxdb's
+          # `community.general.database.influxdb.influxdb_database` - whose
+          # flat modules/ tree has no database/ subdir - refuses, even though
+          # community.general.influxdb_database itself exists (issue #2246).
+          # It used to ride the graceful unavailable-module flow below, which
+          # ran the include's tasks where real ran none.
+          if resolution[:resolves] == false && !action_mapping
+            fqcr_parts = module_name.split('.')
+            if fqcr_parts.size >= 4 &&
+               !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], playbook_dir)
+              message = "couldn't resolve module/action '#{module_name}'. " \
+                        "This often indicates a misspelling, missing collection, or incorrect module path."
+              raise UnresolvedModuleError.new(message,
+                origin_error_render(message, source_file, source_map, task_source_prefix(source_prefix, index)))
+            end
+          end
           if !module_name.includes?('.') && resolution[:resolves] == false &&
              (redirect_target = CollectionIndex.builtin_module_redirect(module_name))
             target_parts = redirect_target.split('.')
