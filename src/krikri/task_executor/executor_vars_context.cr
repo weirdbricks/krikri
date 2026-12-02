@@ -7297,6 +7297,14 @@ module Krikri
          (pos = loop_item_value_position(task, key, loop_index))
         return with_origin_clause(msg, "'#{pos[0]}:#{pos[1]}:#{pos[2]}'")
       end
+      # A value a runtime YAML parse produced keeps the position of its own
+      # node INSIDE the parsed document, and the parse has no path to name
+      # (from_yaml parses a string, never a file), so real prints
+      # `'<unknown>:<line>:<col>'` for a conditional testing it (issue
+      # #2195, live-verified vs 2.21.6).
+      if (h = host) && (parsed = parsed_document_origin(task, h, raw))
+        return with_origin_clause(msg, "'#{parsed}'")
+      end
       unless raw.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
         # ansible's `default` filter is a pass-through for a defined
         # variable, so the conditional's tested value keeps that
@@ -7496,6 +7504,96 @@ module Krikri
       return msg unless (type_match = msg.match(/was derived from value of type '([a-zA-Z]+)'/))
       clause = "was derived from value of type '#{type_match[1]}'"
       msg.sub(clause, "#{clause} at #{location}")
+    end
+
+    # The origin real reports for a conditional whose tested value came out
+    # of a YAML document parsed AT RUNTIME, or nil when this operand is not
+    # such a value.
+    #
+    # ansible-core tags every node a YAML parse builds with its position
+    # inside the parsed text, and `from_yaml` parses a string rather than a
+    # file, so that tag has no path to name - an Origin that prints as
+    # `<unknown>:<line>:<column>`. A conditional testing the node then
+    # reports where the node sits in the document (live-verified vs 2.21.6:
+    # the `auth_token` value at line 4 column 15 of a teleport config is
+    # labelled `at '<unknown>:4:15'`, a mapping at `<unknown>:4:3`, a flow
+    # sequence at its own `[`).
+    #
+    # The tag survives only while the tested value IS that node: a filter
+    # that builds a new value drops it, so the caller keeps the when-token
+    # labelling for those (see #parsed_document_preserving_filter?).
+    private def parsed_document_origin(task : Task, host : Host, raw : String) : String?
+      return nil unless (operand = document_path_operand(raw))
+      parts, filters = operand
+      leaf = path_leaf_value(build_vars_context(task, host)[parts[0]]?, parts[1..])
+      return nil unless leaf
+      return nil unless filters.all? { |filter| parsed_document_preserving_filter?(filter, leaf.as_s?) }
+      return nil unless (document = parsed_document_text(task, host, parts[0]))
+      return nil unless (pos = YamlSourceMap.scan(document).at?(parts[1..].join("/")))
+      "<unknown>:#{pos[0]}:#{pos[1]}"
+    end
+
+    # A conditional operand's base variable, its `.key`/`['key']` access
+    # chain and the filters applied to it (`old_conf.teleport.auth_token |
+    # string` -> {["old_conf", "teleport", "auth_token"], ["string"]}; a
+    # bare `old_conf` -> {["old_conf"], []}), nil for any other shape: a
+    # compound expression, an access whose key is itself an expression, or
+    # nothing this decoration can follow.
+    private def document_path_operand(raw : String) : {Array(String), Array(String)}?
+      chain = VariableSubstitutor::FilterEngine.split_chain(raw.strip)
+      return nil if chain.empty?
+      return nil unless (m = chain[0].match(/\A([A-Za-z_][A-Za-z0-9_]*)((?:(?:\[\s*(?:'[^']+'|"[^"]+")\s*\])|\.[A-Za-z_][A-Za-z0-9_]*)*)\z/))
+      {path_access_parts(m[1], m[2]), chain[1..]}
+    end
+
+    # The value *keys* reach below the container *node*, nil when the path
+    # does not resolve in this scope (an undefined name, a missed key).
+    private def path_leaf_value(node : JSON::Any?, keys : Array(String)) : JSON::Any?
+      keys.each do |key|
+        node = node.try(&.as_h?).try(&.[key]?)
+        return nil unless node
+      end
+      node
+    end
+
+    # Whether *filter* hands its argument through unchanged, keeping the
+    # parse tag on it. `default`/`d` (`default(...)` passes a defined value
+    # through) and `mandatory` are pass-throughs whatever the value;
+    # `string` re-renders a str as itself but builds a NEW str from
+    # anything else, so it preserves the tag only over a string
+    # (live-verified vs 2.21.6: `...auth_token | string` over a str keeps
+    # `<unknown>:4:15`, `old_conf.teleport | string` over a dict and
+    # `...auth_token | trim` print the when token).
+    private def parsed_document_preserving_filter?(filter : String, leaf_string : String?) : Bool
+      return true if filter == "mandatory" || filter.matches?(/\A(?:default|d)\s*\(.*\)\z/m)
+      !leaf_string.nil? && filter == "string"
+    end
+
+    # The YAML text whose parse produced *name*'s value, or nil when the
+    # value did not come from one. Only a `{{ ... | from_yaml }}` set_fact:
+    # write records the text it parsed (a YAML file loaded by
+    # include_vars: keeps its own file origin instead, and a literal
+    # container never went through a parser at all).
+    #
+    # The text is recovered by re-READING the filter chain's input half -
+    # `old_conf_raw['content'] | b64decode` in the role that raised this -
+    # in the same scope a re-render would use. Only a plain variable path
+    # feeding argument-free filters is re-read: a call in the chain can run
+    # a command or reach outside the variables (`pipe`, `lookup`), and
+    # recovering the text must never repeat such a side effect.
+    private def parsed_document_text(task : Task, host : Host, name : String) : String?
+      return nil unless (write = VarSubstitutor.set_fact_value_text(host.name, name))
+      stripped = write.strip
+      return nil unless stripped.size > 4 && stripped.starts_with?("{{") && stripped.ends_with?("}}")
+      inner = stripped[2...-2].strip
+      return nil if inner.includes?("{{")
+      chain = VariableSubstitutor::FilterEngine.split_chain(inner)
+      return nil if chain.size < 2
+      return nil unless chain[-1].matches?(/\A(?:ansible\.builtin\.)?from_yaml(?:_all)?\z/)
+      return nil unless chain[0].matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:(?:\[\s*(?:'[^']+'|"[^"]+")\s*\])|\.[A-Za-z_][A-Za-z0-9_]*)*\z/)
+      return nil unless chain[1...-1].all? { |segment| segment.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?\z/) }
+      value = VariableSubstitutor::JinjaRenderer.new(build_vars_context(task, host), decode: true).evaluate_value!(chain[0...-1].join(" | ")) rescue return
+      value.try(&.as_s?)
     end
 
     # The number of top-level (quote/bracket aware) arguments in a
