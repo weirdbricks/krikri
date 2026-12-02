@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [danielrolls.nix : Get nix version] ***************************************
+skipping: [localhost]
+
+TASK [danielrolls.nix : Set nix version name] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'nix_version_on_system': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0
+
+Task failed.
+Origin: <WORK>/roles/danielrolls.nix/tasks/main.yml:12:3
+
+10   changed_when: false
+11   register: nix_version_output
+12 - name: Set nix version name
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/danielrolls.nix/tasks/main.yml:13:3
+
+11   register: nix_version_output
+12 - name: Set nix version name
+13   set_fact:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'nix_version_on_system': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0
+Origin: <WORK>/roles/danielrolls.nix/tasks/main.yml:14:28
+
+12 - name: Set nix version name
+13   set_fact:
+14     nix_version_on_system: "{{ (nix_version_output.stdout_lines[0] | split(' '))[2] }}"
+                              ^ column 28
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'nix_version_on_system': ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

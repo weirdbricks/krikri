@@ -1321,6 +1321,16 @@ module Krikri
        (msg = plain_chain_empty_list_index0_message(stripped, vars))
       return msg
     end
+    # Issue #2221 (live-verified vs ansible-core 2.21.6): ansible's lazy
+    # list wrapper is transparent to NESTING - `danielrolls.nix`'s
+    # `(nix_version_output.stdout_lines[0] | split(' '))[2]` fails on the
+    # inner index 0 of a `--check`-skipped shell result with the same
+    # wrapper wording a bare chain gets, not Jinja2's plain "list object
+    # has no element 0" (which the engine also prefixes "line N: ",
+    # something ansible never prints).
+    if msg = parenthesized_chain_index0_message(stripped, vars)
+      return msg
+    end
     if msg = mid_chain_index_failure_message(stripped, vars)
       return msg
     end
@@ -1475,8 +1485,11 @@ module Krikri
   # pin down (undefined root, a step it doesn't parse, a missing dict
   # key - lenient by the same convention the dict walker keeps - and a
   # chain that ENDS at the out-of-range index, which the trailing walk
-  # owns).
-  private def self.plain_chain_empty_list_index0_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+  # owns - unless the caller passes *terminal_miss*, which the
+  # parenthesized-group probe below does because nothing else answers
+  # the chain INSIDE a `(...)` group).
+  private def self.plain_chain_empty_list_index0_message(expr : String, vars : Hash(String, JSON::Any),
+                                                         terminal_miss : Bool = false) : String?
     base_end = expr.index(/\.|\[/) || expr.size
     current = VariableSubstitutor::VariableLookup.new(vars).resolve(expr[0...base_end])
     return nil unless current
@@ -1491,7 +1504,7 @@ module Krikri
         raw = current.raw
         return nil unless raw.is_a?(Array)
         in_range = idx.negative? ? idx >= -raw.size : idx < raw.size
-        if !in_range && idx == 0 && i < last
+        if !in_range && idx == 0 && (terminal_miss || i < last)
           return "#{LAZY_TEMPLATE_LIST_TYPE} object has no element 0"
         end
         return nil unless in_range
@@ -1503,6 +1516,56 @@ module Krikri
       end
     end
     nil
+  end
+
+  # The group-content half of the empty-list index-0 machinery (issue
+  # #2221): a chain that sits INSIDE a `(...)` group escapes the plain
+  # shape gate in bracket_index_failure_message (the expression starts
+  # with `(`), and its terminal index escapes every later walk (they only
+  # see TOP-LEVEL brackets). ansible's lazy list wrapper does not care
+  # about either - the miss is the wrapper's own element error however
+  # deeply the chain is nested - so each group's filter-chain HEAD is
+  # walked with terminal_miss on.
+  private def self.parenthesized_chain_index0_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    parenthesized_group_contents(expr).each do |content|
+      head = VariableSubstitutor::FilterEngine.split_chain(content).first?.try(&.strip)
+      next unless head && head.matches?(PLAIN_CHAIN_WITH_CALLS_SHAPE)
+      if msg = plain_chain_empty_list_index0_message(head, vars, terminal_miss: true)
+        return msg
+      end
+    end
+    nil
+  end
+
+  # The text of every `(...)` group in *expr*, innermost ones included:
+  # `split(' ')`'s own argument parens are a group too, and the walk above
+  # declines them at its shape gate (a quoted literal is no chain root).
+  private def self.parenthesized_group_contents(expr : String) : Array(String)
+    contents = [] of String
+    opens = [] of Int32
+    quote : Char? = nil
+    i = 0
+    while i < expr.size
+      char = expr[i]
+      if q = quote
+        if char == '\\' && i + 1 < expr.size
+          i += 2
+          next
+        end
+        quote = nil if char == q
+      else
+        case char
+        when '\'', '"'
+          quote = char
+        when '('
+          opens << i
+        when ')'
+          contents << expr[opens.pop + 1...i] unless opens.empty?
+        end
+      end
+      i += 1
+    end
+    contents
   end
 
   # The `[` that opens the bracket group closing at *expr*'s very last
