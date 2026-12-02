@@ -86,7 +86,7 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [] | mandatory }}").must_equal("[]")
     # A defined null is NOT undefined: Ansible's mandatory passes a null
     # through (rendering empty) and fails only on a genuinely undefined
-    # variable, which this engine fails upstream of the filter (issue #132).
+    # variable (issue #132).
     render("{{ x | mandatory }}", {"x" => JSON::Any.new(nil)}).must_equal("")
     render("{{ 'x' | type_debug }}").must_equal("str")
     render("{{ [3, 1, 2] | sort | intersect([2, 1]) | join(',') }}").must_equal("1,2")
@@ -95,6 +95,28 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [1, 2] | product(['a', 'b']) | map('join') | join(' ') }}").must_equal("1a 1b 2a 2b")
     render("{{ ['a/b', 'c'] | path_join }}").must_equal("a/b/c")
     render("{{ 'a,b' | split(',') | join('|') }}").must_equal("a|b")
+  end
+
+  it "mandatory fails a strict undefined with ansible's filter-plugin text" do
+    # A .j2 template renders under the strict-undefined environment, and real
+    # hands the AnsibleUndefined to the filter itself, whose AnsibleFilterError
+    # the engine wraps - the task error and its cause both read "The filter
+    # plugin 'ansible.builtin.mandatory' failed: ..." (live-verified vs 2.21.6
+    # on clutterbox.dehydrated's config.j2, issue #2226). mandatory's own text
+    # quotes the undefined variable's name, or its msg verbatim when given.
+    engine = KrikriJinja.derive_engine(nil, KrikriJinja::LexerOptions.new,
+      KrikriJinja.ansible_strict_undefined)
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%(CONTACT_EMAIL="{{ dehydrated_contactemail | mandatory }}"))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: " \
+                              "Mandatory variable 'dehydrated_contactemail' not defined.")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      engine.render_string(%({{ missing | mandatory("custom message here") }}))
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: custom message here")
   end
 
   it "set filters treat a dict operand as its keys" do
