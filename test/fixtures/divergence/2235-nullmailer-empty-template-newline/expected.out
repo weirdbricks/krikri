@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Prepare config dir] ******************************************************
+changed: [localhost]
+
+TASK [Empty mailname files, as the nullmailer package install leaves them] *****
+changed: [localhost] => (item=adminaddr)
+changed: [localhost] => (item=defaultdomain)
+
+TASK [Configure nullmailer] ****************************************************
+changed: [localhost] => (item={'name': 'adminaddr'})
+changed: [localhost] => (item={'name': 'defaultdomain'})
+changed: [localhost] => (item={'name': 'defaulthost'})
+changed: [localhost] => (item={'name': 'remotes', 'mode': '640'})
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

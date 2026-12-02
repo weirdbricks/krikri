@@ -73,4 +73,37 @@ describe Krikri::TemplateActionPlugin do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #2235: ansible keeps the trailing newline a template SOURCE ends
+  # with even when the render's whole output is "", because the top-up runs
+  # before the empty result reaches the file. The 0-byte file krikri wrote
+  # instead is what made lifeofguenter.nullmailer's warm rerun disagree: its
+  # adminaddr.j2 (`{{ nullmailer_adminaddr }}`, default '') renders empty,
+  # and anything that rewrites that file between runs (there, the nullmailer
+  # package install) reads as a change on real and as a no-op here.
+  it "keeps the source's trailing newline when an emitted node renders empty" do
+    dir = PluginSpecHelper.tmp_path("empty-render-newline")
+    Dir.mkdir_p(dir)
+
+    written = {} of String => String
+    {"empty_node" => "{{ empty }}\n", "silent_block" => "{% if flag %}{{ empty }}{% endif %}\n"}.each do |name, body|
+      path = File.join(dir, "#{name}.j2")
+      File.write(path, body)
+      plugin = Krikri::TemplateActionPlugin.new(
+        {"src" => path, "dest" => File.join(dir, name)} of String => String,
+        {"empty" => JSON::Any.new(""), "flag" => JSON::Any.new(false)} of String => JSON::Any,
+        Krikri::Host.new("testhost")
+      )
+      result = plugin.execute
+      result.success?.must_equal(true)
+      written[name] = result.modified_params.not_nil!["content"]
+    end
+
+    # One `{{ }}` node printed "" -> a str result -> ansible tops it up.
+    written["empty_node"].must_equal("\n")
+    # No node emitted at all -> None -> no top-up: a genuine 0-byte file.
+    written["silent_block"].must_equal("")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end
