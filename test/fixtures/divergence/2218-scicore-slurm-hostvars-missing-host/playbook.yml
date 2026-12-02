@@ -1,0 +1,29 @@
+---
+# scicore.slurm (round 29936766): the role's own "Add slurm master to
+# /etc/hosts" task, verbatim, inside the role's own block and under its own
+# `when:`. `slurm_master_host` defaults to a host the inventory does not
+# carry, so `hostvars[slurm_master_host]` is ansible's hostvars undefined;
+# only `dest` is adapted so a working render could never touch the real
+# /etc/hosts.
+- hosts: local
+  gather_facts: true
+  vars:
+    slurm_update_etc_hosts_file: true
+    slurm_master_host: slurm-master.cluster.com
+  tasks:
+    - name: Add all the slurm hosts to /etc/hosts
+      block:
+
+        - name: Add slurm master to /etc/hosts
+          ansible.builtin.blockinfile:
+            dest: "{{ playbook_dir }}/hosts.txt"
+            create: true
+            marker_begin: "BEGIN slurm master host"
+            marker_end: "END slurm master host"
+            block: |
+              {{ hostvars[slurm_master_host]['ansible_default_ipv4']['address'] }}  {{ slurm_master_host }}
+
+      when:
+        - slurm_update_etc_hosts_file | bool
+        - not ansible_virtualization_type == "docker"       # we cannot modify /etc/hosts in container
+        - not ansible_virtualization_type == "containerd"   # we cannot modify /etc/hosts in container

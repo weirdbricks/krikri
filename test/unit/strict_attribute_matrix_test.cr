@@ -140,6 +140,40 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
     error.message.must_equal("object of type 'dict' has no attribute 'missing'")
   end
 
+  # Issue #2218 (scicore.slurm, live-verified vs 2.21.6): a host the
+  # inventory does not carry is not a dict miss at all - HostVars.raw_get
+  # hands back `_undef("hostvars['<name>']")`, whose own text is what the
+  # failure reports, whatever the chain reads past that subscript and
+  # whether the host key is literal or a variable.
+  it "words a missing hostvars host as hostvars['<name>']" do
+    vars = matrix_vars_hash
+    vars["hostvars"] = JSON.parse(%({"myhost": {"ansible_os_family": "Debian"}}))
+    vars["inventory_hostname"] = JSON::Any.new("myhost")
+    vars["target_host"] = JSON::Any.new("slurm-master.cluster.com")
+
+    [
+      "{{ hostvars['slurm-master.cluster.com'] }}",
+      "{{ hostvars['slurm-master.cluster.com']['ansible_default_ipv4']['address'] }}",
+      "{{ hostvars[target_host]['ansible_default_ipv4']['address'] }}",
+      "{{ hostvars[target_host].ansible_os_family }}",
+    ].each do |template|
+      error = assert_raises(Krikri::UndefinedVariableError) do
+        Krikri::VarSubstitutor.new(vars: vars).substitute(template, strict: true)
+      end
+      error.message.must_equal(
+        "hostvars['slurm-master.cluster.com']",
+        "expected #{template} to blame the missing hostvars host")
+    end
+
+    # An entry that DOES exist keeps the HostVarsVars wording, so the
+    # missing-host rule cannot swallow a real per-host attribute miss.
+    error = assert_raises(Krikri::UndefinedVariableError) do
+      Krikri::VarSubstitutor.new(vars: vars).substitute(
+        "{{ hostvars[inventory_hostname]['nope'] }}", strict: true)
+    end
+    error.message.must_equal("object of type 'HostVarsVars' has no attribute 'nope'")
+  end
+
   # The same HostVarsVars wording must surface from a `when:` condition,
   # not just a {{ }} substitution: v0112358.redis_cluster round 29884671
   # gated a set_fact loop on `hostvars[master_item].redis_role == "master"`

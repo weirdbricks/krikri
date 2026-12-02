@@ -2426,6 +2426,35 @@ describe "INJECT_FACTS_AS_VARS deprecation from a parent block's become_user" do
     stderr.must_include("Origin: #{File.join(dir, "play.yml")}:10:14\n")
   end
 
+  it "stays silent for a hostvars fact read on a host the inventory lacks" do
+    # Issue #2218 (scicore.slurm, live-verified vs 2.21.6): hostvars hands
+    # back an undefined Marker for a host the inventory does not carry, so
+    # no variable dict is ever fetched and no tagged fact is read - the
+    # missing host prints nothing where the same read on a host that DOES
+    # exist still warns.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          target_host: nope.cluster.com
+        tasks:
+          - name: missing host entry
+            debug:
+              msg: "family {{ hostvars[target_host]['ansible_os_family'] }}"
+            ignore_errors: true
+          - name: real host entry
+            debug:
+              msg: "family {{ hostvars[inventory_hostname]['ansible_os_family'] }}"
+      PLAYBOOK
+    })
+
+    stdout.must_include("Error while resolving value for 'msg': hostvars['nope.cluster.com']")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:13:14\n")
+  end
+
   it "reports a hostvars-mediated fact read in a lookup('template') render" do
     # Issue #1596, jedimt.haproxy: its haproxy.j2 reads
     # `hostvars[inventory_hostname]['ansible_default_ipv4']` and then
