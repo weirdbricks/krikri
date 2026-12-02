@@ -511,13 +511,17 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
 - Python interpreter-discovery warnings (`Host ... is using the discovered Python interpreter ...`):
   krikri has no interpreter to discover.
 - Random per real run: temp file/dir names, string-set order (`union`/`intersect`/... on lists of
-  strings), and the order of several invalid options in one error message. Integer set order *is*
-  reproduced.
+  strings) when no `PYTHONHASHSEED` is pinned, and the order of several invalid options in one
+  error message. Integer set order *is* reproduced, and so is string set order under
+  `PYTHONHASHSEED=0` - the zeroed hash secret rounds run under (src/krikri/py_set.cr); any other
+  seed randomizes CPython's secret per process, which no output can match.
 - Loops over `difference` / `symmetric_difference` of lists of strings (e.g.
   `loop: "{{ a | difference(b) }}"`, seen in l3d.sshd tasks/keys.yml): ansible-core builds these
   with `list(set(a) - set(b))`, so the item order comes from Python set iteration under
-  per-process string-hash randomization and differs between real runs; krikri emits a fixed order,
-  which cannot match every run. Integer lists are reproduced (src/krikri/py_set.cr). Issue #355.
+  per-process string-hash randomization and differs between real runs unless `PYTHONHASHSEED`
+  pins it; krikri reproduces CPython's order under `PYTHONHASHSEED=0` and otherwise emits its own
+  fixed order, which cannot match a random one. Integer lists are always reproduced
+  (src/krikri/py_set.cr). Issue #355.
 - `community.general.filesystem`'s `value of fstype must be one of: ...` is built by real from a
   Python set of strings, so **Python string-hash randomization** reorders it per process -
   unmatchable by design; the generator masks it (`FSTYPE-SET-ORDER` in masks.cr).

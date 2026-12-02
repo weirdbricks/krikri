@@ -4,7 +4,8 @@ require "../../src/krikri/variable_substitutor"
 
 # Expected orders come from CPython 3.13: list(set(a) | set(b)), list(set(a) & set(b)),
 # list(set(a) - set(b)) - the exact lists Ansible's union/intersect/difference filters
-# return for integer inputs (string sets are hash-randomized per process and not covered).
+# return for integer inputs, and for string inputs under PYTHONHASHSEED=0 (any other
+# seed randomizes CPython's string hash, so no order is reproducible).
 private def check(a : Array(Int64), b : Array(Int64), union : Array(Int64), inter : Array(Int64), diff : Array(Int64))
   Krikri::PySet.union(a, b).must_equal(union)
   Krikri::PySet.intersect(a, b).must_equal(inter)
@@ -44,8 +45,8 @@ describe Krikri::PySet do
   end
 
   it "hashes negative ints like CPython (-1 -> -2, sign kept)" do
-    Krikri::PySet.py_hash(-1_i64).must_equal((-2_i64).to_u64!)
-    Krikri::PySet.py_hash(5_i64).must_equal(5_u64)
+    Krikri::PyHash.py_hash(-1_i64).must_equal((-2_i64).to_u64!)
+    Krikri::PyHash.py_hash(5_i64).must_equal(5_u64)
   end
 
   # CPython builds `set(a) ^ set(b)` as a copy of set(b) with every member of
@@ -95,6 +96,78 @@ describe "query()/lookup() list results in mixed text" do
       r.substitute("{{ lookup('file', '#{path}') }} f", output: true).must_equal("[1,2] f")
     ensure
       File.delete(path)
+    end
+  end
+end
+
+private def with_python_hash_seed(seed : String?, &)
+  previous = ENV["PYTHONHASHSEED"]?
+  if seed
+    ENV["PYTHONHASHSEED"] = seed
+  else
+    ENV.delete("PYTHONHASHSEED")
+  end
+  yield
+ensure
+  if previous
+    ENV["PYTHONHASHSEED"] = previous
+  else
+    ENV.delete("PYTHONHASHSEED")
+  end
+end
+
+describe "set filters over strings" do
+  # PYTHONHASHSEED is process-wide and every set filter krikri evaluates reads
+  # it, so this window must not overlap any other test's - a serial! window
+  # only excludes other serial! tests.
+  exclusive!
+
+  private def core
+    Krikri::VariableSubstitutor::FilterCore
+  end
+
+  private def docker_cleanup_items
+    JSON.parse(%(["container", "image", "network", "volume"])).as_a
+  end
+
+  private def docker_cleanup_scoped_prune_commands
+    # The role's vars/main.yml keys, in the role's own order.
+    JSON.parse(%({"container": "a", "image": "b", "network": "c", "volume": "d"}))
+  end
+
+  it "reproduces CPython's set order for strings under PYTHONHASHSEED=0" do
+    with_python_hash_seed("0") do
+      Krikri::PyHash.fixed_seed?.must_equal(true)
+      # A set of these names iterates in this slot order; the intersect below
+      # lands on another one because it re-inserts the hits into a fresh table
+      # in the other operand's iteration order.
+      Krikri::PySet.from(["container", "image", "network", "volume"]).to_a
+        .must_equal(["volume", "image", "network", "container"])
+      # andrewrothstein.docker-cleanup's cron task (issue #2232) templates
+      # `docker_cleanup_items | intersect(docker_cleanup_scoped_prune_commands.keys())`
+      # into its `name:`, and Ansible prints CPython's set order there, not the
+      # declared one: ['container', 'volume', 'network', 'image'].
+      core.intersect(docker_cleanup_items, core.to_set_items(docker_cleanup_scoped_prune_commands))
+        .map(&.as_s).must_equal(["container", "volume", "network", "image"])
+    end
+  end
+
+  it "keeps first-seen order when CPython's hash secret is random" do
+    with_python_hash_seed(nil) do
+      Krikri::PyHash.fixed_seed?.must_equal(false)
+      # No fixed seed means two ansible runs disagree with each other too, so
+      # krikri's own order is the only stable one it can print.
+      core.intersect(docker_cleanup_items, core.to_set_items(docker_cleanup_scoped_prune_commands))
+        .map(&.as_s).must_equal(["container", "image", "network", "volume"])
+    end
+    with_python_hash_seed("1") { Krikri::PyHash.fixed_seed?.must_equal(false) }
+    with_python_hash_seed("random") { Krikri::PyHash.fixed_seed?.must_equal(false) }
+  end
+
+  it "keeps first-seen order for a non-scalar set member" do
+    with_python_hash_seed("0") do
+      lists = JSON.parse(%([[1], [2]])).as_a
+      core.union(lists, lists).map(&.to_json).must_equal(["[1]", "[2]"])
     end
   end
 end
