@@ -1,0 +1,57 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [geerlingguy.repo-dotdeb : Install DotDeb repo.] **************************
+skipping: [localhost] => (item=dotdeb source) 
+skipping: [localhost] => (item=dotdeb source) 
+skipping: [localhost]
+
+TASK [geerlingguy.repo-dotdeb : Import DotDeb GPG key.] ************************
+skipping: [localhost]
+
+TASK [geerlingguy.repo-dotdeb : Update apt cache if repo or key added.] ********
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/roles/geerlingguy.repo-dotdeb/tasks/main.yml:19:7
+
+17 - block:
+18     - name: Install DotDeb repo.
+19       apt_repository:
+         ^ column 7
+
+[DEPRECATION WARNING]: apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/roles/geerlingguy.repo-dotdeb/tasks/main.yml:27:7
+
+25
+26     - name: Import DotDeb GPG key.
+27       apt_key:
+         ^ column 7
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/geerlingguy.repo-dotdeb/defaults/main.yml:3:5
+
+1 ---
+2 dotdeb_sources:
+3   - "deb http://packages.dotdeb.org {{ ansible_distribution_release }} all"
+      ^ column 5
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/geerlingguy.repo-dotdeb/tasks/main.yml:34:9
+
+32       apt: update_cache=yes
+33       when: dotdeb_apt_repo_result.changed or dotdeb_apt_key_result.changed
+34   when: ansible_os_family == 'RedHat'
+           ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

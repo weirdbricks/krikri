@@ -187,6 +187,73 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     (stderr.index!(":12:13") < stderr.index!(":17:13")).must_equal(true)
   end
 
+  it "prints a skipped loop child's loop-source read before the inherited block when:" do
+    # Issue #2243, geerlingguy.repo-dotdeb: the role's `Install DotDeb repo.`
+    # task is `with_items: "{{ dotdeb_sources }}"` inside a block that does not
+    # run on the host, and dotdeb_sources' `{{ ansible_distribution_release }}`
+    # is a top-level fact read too. Real templates a task's loop source BEFORE
+    # its conditional - task_executor.py's run() calls _get_loop_items first and
+    # the conditional is only reached inside _run_loop/_execute - so the
+    # defaults-value read prints its block AHEAD of the block when:'s own, and
+    # the engine printed them the other way round (live-verified vs 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          dotdeb_sources:
+            - "deb http://example.invalid {{ ansible_distribution_release }} all"
+        tasks:
+          - block:
+              - name: skipped looped child
+                debug:
+                  msg: "{{ item }}"
+                loop: "{{ dotdeb_sources }}"
+            when: ansible_os_family == 'RedHat'
+      PLAYBOOK
+
+    stdout.must_include("TASK [skipped looped child]")
+    stdout.must_include("skipping: [localhost] => (item=deb http://example.invalid ")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+    stderr.must_include("- \"deb http://example.invalid {{ ansible_distribution_release }} all\"")
+    stderr.must_include("when: ansible_os_family == 'RedHat'")
+    loop_source_at = stderr.index!("{{ ansible_distribution_release }}").not_nil!
+    inherited_when_at = stderr.index!("when: ansible_os_family == 'RedHat'").not_nil!
+    (loop_source_at < inherited_when_at).must_equal(true)
+  end
+
+  it "prints no inherited block when: block for a loop that resolved to zero items" do
+    # With items == [] real's run() returns the "No items in the list" skip
+    # straight from _get_loop_items and the conditional is never evaluated, so
+    # the skipped block's clause read prints nothing at all - the SECOND block
+    # below, whose non-looped child is skipped the ordinary way, is what proves
+    # the difference (live-verified vs 2.21.6, issue #2243).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - block:
+              - name: empty loop child
+                debug:
+                  msg: "{{ item }}"
+                loop: []
+            when: ansible_os_family == 'RedHat'
+          - block:
+              - name: non-looped child
+                debug:
+                  msg: hi
+            when: ansible_distribution == 'RedHat'
+      PLAYBOOK
+
+    lines = stdout.lines
+    idx = lines.index! { |line| line.starts_with?("TASK [empty loop child]") }
+    lines[idx + 1].must_equal("skipping: [localhost]")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+    stderr.wont_include("when: ansible_os_family == 'RedHat'")
+    stderr.must_include("when: ansible_distribution == 'RedHat'")
+  end
+
   it "stays silent for spellings real does not inject" do
     # clean_facts drops `ansible_*_interpreter`, so that alias never warns
     # even though this engine's own fact store holds it for a local

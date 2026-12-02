@@ -1907,9 +1907,11 @@ module Krikri
         # it raises - the top-level fact alias read - prints after the
         # first child's banner, exactly here. Deduplicated per Origin, so
         # only the first child's call emits it.
-        if (block = block_task) && (condition = inherited_when)
-          emit_skipped_block_when_deprecation(block, condition, host)
-        end
+        inherited_when_deprecation = -> {
+          if (block = block_task) && (condition = inherited_when)
+            emit_skipped_block_when_deprecation(block, condition, host)
+          end
+        }
         # A looped task inside a when:-false block does NOT print the
         # single bare line a non-looped task gets: the inherited
         # condition is evaluated per loop item, so real prints ONE
@@ -1918,14 +1920,25 @@ module Krikri
         # A looped meta: is the exception - real ignores its loop on the
         # skip path entirely and prints the single meta skip line (or
         # nothing at all for the actions that reject a when: outright).
+        looped_child = task_has_loop?(nested_task) && nested_task.module_name != "_meta"
+        # Real templates a task's loop source BEFORE the task's own
+        # conditional (task_executor.py's run(): _get_loop_items, then
+        # _run_loop/_execute), so a top-level fact read reached from a loop
+        # value prints its block ahead of the inherited block when:'s - the
+        # order geerlingguy.repo-dotdeb's `with_items: "{{ dotdeb_sources }}"`
+        # under `when: ansible_distribution_version | int < 9` shows. An
+        # EMPTY loop never evaluates the conditional at all, so it
+        # prints none of it (issue #2243, live-verified vs 2.21.6). A
+        # looped child emits it from inside its own loop resolution.
+        inherited_when_deprecation.call unless looped_child
         aggregate_registered = false
-        if task_has_loop?(nested_task) && nested_task.module_name != "_meta"
+        if looped_child
           # A label that fails to template under the False block when:
           # converts this skip into a task FAILURE (see
           # print_skipped_looped_task) - the task is then fully booked
           # there (failed stat, no skip, no register skip result), so
           # this method's skipped bookkeeping below must not run for it.
-          outcome = print_skipped_looped_task(nested_task, host, inherited_when)
+          outcome = print_skipped_looped_task(nested_task, host, inherited_when, inherited_when_deprecation)
           next if outcome.failed?
           # A loop source that RESOLVED to a list (even an empty one)
           # registers real's loop aggregate there; only an undefined or
@@ -2007,7 +2020,17 @@ module Krikri
     # here), :registered when the loop source resolved to a list and the
     # aggregate was written here, :flat_skip when it stayed the plain
     # conditional skip the caller registers.
-    private def print_skipped_looped_task(task : Task, host : Host, inherited_when : String?) : SkippedLoopedOutcome
+    #
+    # *on_conditional* prints whatever the inherited block when: itself
+    # owes at the point real evaluates it - after the loop source
+    # rendered, before the first per-item line - so a fact read inside the
+    # loop values keeps its real position ABOVE the condition's own block
+    # (issue #2243). It is deliberately not called for the two collapses
+    # real reaches without ever evaluating the conditional: a source that
+    # resolved to ZERO items (run() returns the "No items in the list"
+    # skip straight from _get_loop_items) and a loop keyword whose
+    # templating RAISED (the type error, also from _get_loop_items).
+    private def print_skipped_looped_task(task : Task, host : Host, inherited_when : String?, on_conditional : (-> Nil)? = nil) : SkippedLoopedOutcome
       connection_host = host.name
       begin
         vars_context = build_vars_context(task, host, loop_lenient_vars: true)
@@ -2016,6 +2039,7 @@ module Krikri
         # context rescue, scoped to display: the child's own vars: render
         # failed, but the inherited when: is False anyway, so the task is
         # skipped - one line, like a non-looped child.
+        on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
@@ -2054,6 +2078,10 @@ module Krikri
       end
 
       if loop_items.nil?
+        # An undefined source leaves real's items None, so run() falls
+        # through to _execute() and the conditional IS evaluated - then the
+        # deferred loop error is dropped because the when: verdict is False.
+        on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
@@ -2070,6 +2098,7 @@ module Krikri
         nil
       end
       if rendered_items.nil?
+        on_conditional.try &.call
         puts Krikri::Oneline.skip_line(connection_host, skipped_line_suffix_for(task, host, inherited_when)).colorize(:cyan)
         return SkippedLoopedOutcome::FlatSkip
       end
@@ -2088,6 +2117,9 @@ module Krikri
         end
       end
 
+      # Real evaluates the inherited condition now - per item, before that
+      # item's label - so its own block prints after the loop source's.
+      on_conditional.try &.call
       # Only a loop_control.label needs the (expensive) per-item context;
       # without one the label is just the item's own Python repr.
       label_base_context = task.loop_label ? build_vars_context(task, host) : nil
