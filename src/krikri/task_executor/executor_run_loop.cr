@@ -5747,6 +5747,35 @@ module Krikri
       decorate_conditional_value_origin(task, message, host, operand: raw, clause_key: key, clause_raw: raw)
     end
 
+    # Tasks real answers with an ACTION result rather than one parsed out of
+    # a module's JSON: raw: and script: hand their payload straight to the
+    # connection (no module side at all), and the controller-only action
+    # plugins (debug/assert/fail/set_fact/pause/add_host/synchronize) build
+    # their dict in the action. UnifiedTaskResult's is_module flag - the
+    # thing that picks the "Module failed." segment - is only ever set for
+    # `from_module_result_dict`, so these keep "Action failed." even over an
+    # already-failed result (live-verified vs 2.21.6: `raw: /bin/false` and
+    # `script: /bin/false` both read "Task failed: Action failed: A
+    # 'changed_when' expression failed: ...", where a `/bin/false` command
+    # task reads "Module failed: ..." - jasonheecs.digitalocean's own "Install
+    # Python 2.x" raw task, issue #2248).
+    NO_MODULE_RESULT_MODULES = Set{
+      "raw", "ansible.builtin.raw", "ansible.legacy.raw",
+      "script", "ansible.builtin.script", "ansible.legacy.script",
+    }
+
+    # The middle segment a raising clause's chain carries: "Module" only for
+    # an already-failed result a MODULE produced, "Action" everywhere else -
+    # including an already-failed raw:/script:/action-plugin result, whose
+    # result dict real never normalized with the module error class.
+    private def conditional_failure_segment(task : Task, module_failed : Bool) : String
+      return "Action" unless module_failed
+      name = task.action_name || task.module_name
+      return "Action" if NO_MODULE_RESULT_MODULES.includes?(name)
+      return "Action" if ActionPluginManager.skips_module_dispatch?(name)
+      "Module"
+    end
+
     # ansible-core 2.21 labels a RAISING changed_when:/failed_when: with the
     # clause that raised, and renders its own three-part [ERROR] block
     # (live-captured vs 2.21.6):
@@ -5759,14 +5788,16 @@ module Krikri
     #   A 'changed_when' expression failed: <detail>
     #   Origin: <clause value token>
     #
-    # A module that had ALREADY failed keeps its own registered msg and
-    # shows "Module failed" in the block instead, and real moves that
-    # result's traceback placeholder into `<clause>_when_suppressed_exception`
-    # (live-verified: a /bin/false task with a raising failed_when
-    # registers the module's own msg plus
+    # A MODULE result that had ALREADY failed keeps its own registered msg
+    # and shows "Module failed" in the block instead (an already-failed
+    # ACTION result keeps "Action failed" - see
+    # #conditional_failure_segment), and real moves that result's traceback
+    # placeholder into `<clause>_when_suppressed_exception` (live-verified:
+    # a /bin/false command task with a raising failed_when registers the
+    # module's own msg plus
     # failed_when_suppressed_exception: "(traceback unavailable)").
     private def record_conditional_clause_failure(hash : Hash(String, JSON::Any), task : Task, clause_key : String, raw : String?, host : Host, module_failed : Bool, detail : String, defer_block : Bool = false) : Nil
-      segment = module_failed ? "Module" : "Action"
+      segment = conditional_failure_segment(task, module_failed)
       if module_failed
         hash["#{clause_key}_suppressed_exception"] = hash.delete("exception") || JSON::Any.new("(traceback unavailable)")
       else
@@ -5940,9 +5971,12 @@ module Krikri
         # 2.19.11 routes it through AnsibleActionCapturedError, so the
         # msgless result gets "Task failed: Action failed: Unknown error."
         # (live-verified with file state=absent + a changed_when on
-        # result.diff). A result already failed by the module was
-        # normalized with the module's own class ("Module failed.") before
-        # changed_when: ever ran, and must keep that shape.
+        # result.diff). A result already failed by a MODULE was normalized
+        # with the module's own class ("Module failed.") before
+        # changed_when: ever ran, and must keep that shape - an
+        # already-failed raw:/script:/action-plugin result has no such
+        # normalization, so its chain stays "Action failed."
+        # (#conditional_failure_segment).
         module_failed = hash["failed"]?.try(&.as_bool?) == true
         begin
           if changed_when
@@ -6015,7 +6049,17 @@ module Krikri
             # none and keeps the "Module failed." middle segment the
             # module-failure chain uses.
             if failed_when_result && module_failed
-              hash["_ansible_error_detail"] = JSON::Any.new("A 'failed_when' expression evaluated to 'True'.")
+              detail = "A 'failed_when' expression evaluated to 'True'."
+              # That marker's display route takes _ansible_error_detail as the
+              # WHOLE collapsed text after "Task failed: ", so an
+              # already-failed action-level result needs the segment spelled
+              # into it: real wraps the replacement event with the result's own
+              # captured error class, giving "Task failed: Action failed: A
+              # 'failed_when' expression evaluated to 'True'." for a failing
+              # raw:/script: task exactly as for fail:/assert: (live-verified
+              # vs 2.21.6).
+              detail = "Action failed: #{detail}" if hash["_ansible_action_level"]?.try(&.as_bool?) == true
+              hash["_ansible_error_detail"] = JSON::Any.new(detail)
             end
             # A module that did NOT fail has no module-side exception for the
             # verdict to replace: real's replacement is raised action-level

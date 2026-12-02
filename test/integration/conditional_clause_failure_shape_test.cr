@@ -12,9 +12,11 @@ require "../minitest_helper"
 #   A 'changed_when' expression failed: <detail>
 #   Origin: <clause value token>
 #
-# A module that had already failed keeps its own msg and shows
-# "Module failed" in the block, and real moves that result's traceback
-# placeholder into `<clause>_when_suppressed_exception`. The non-boolean
+# A MODULE result that had already failed keeps its own msg and shows
+# "Module failed" in the block - an already-failed raw:/script:/action-plugin
+# result keeps "Action failed" (it was never normalized with the module error
+# class) - and real moves that result's traceback placeholder into
+# `<clause>_when_suppressed_exception`. The non-boolean
 # class shortens the middle link and adds the detail as a third record
 # (with the ALLOW_BROKEN_CONDITIONALS hint). An until: non-boolean result
 # carries the clause's own "at '<file>:line:col>'" lineage.
@@ -90,6 +92,26 @@ describe "clause-labelled changed_when:/failed_when: failures" do
     output.must_include(%("failed_when_suppressed_exception": "(traceback unavailable)"))
     output.must_include(%("msg": "The command exited with a non-zero return code."))
     output.wont_include(%("msg": "#{clause}"))
+  end
+
+  it "keeps Action failed over an already-failed raw task and still moves the traceback marker" do
+    _status, output, _playbook = run_clause_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      tasks:
+        - name: probe
+          ansible.builtin.raw: /bin/false
+          failed_when: broken_var.missingattr
+          ignore_errors: true
+    YAML
+
+    clause = "Task failed: Action failed: A 'failed_when' expression failed: Error while evaluating conditional: 'broken_var' is undefined"
+    output.must_include("[ERROR]: #{clause}")
+    output.must_include("\nTask failed: Action failed.\nOrigin: ")
+    output.wont_include("Module failed")
+    output.must_include(%("failed_when_suppressed_exception": "(traceback unavailable)"))
+    output.must_include(%("msg": "non-zero return code"))
   end
 
   it "renders the non-boolean class with a shortened middle link, a third record and the hint" do
