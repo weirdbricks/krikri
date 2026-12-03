@@ -124,7 +124,7 @@ jobs:
         # WARNING] - which is what real ansible does on the same controller,
         # so the spec's captured host had both installed.
         run: |
-          pip3 install --break-system-packages --require-hashes -r .github/requirements/ansible-core.txt
+          pip3 install --break-system-packages --ignore-installed --require-hashes -r .github/requirements/ansible-core.txt
           ansible-galaxy collection install community.general:12.5.0 community.docker:5.2.1 community.proxmox:1.3.0 community.mysql:5.0.2 community.zabbix:4.1.0 amazon.aws:10.1.1 community.aws:10.0.0
 
       - name: Cache shards

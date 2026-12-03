@@ -48,7 +48,7 @@ jobs:
       - name: Install pinned upstream ansible-lint
         # The parity target is Debian's 25.6.1+really25.2.1, i.e. 25.2.1
         # code; PyPI's 25.2.1 is the same rule logic.
-        run: pip3 install --break-system-packages --require-hashes -r .github/requirements/ansible-lint.txt
+        run: pip3 install --break-system-packages --ignore-installed --require-hashes -r .github/requirements/ansible-lint.txt
 
       - name: Build
         run: ./build.sh
