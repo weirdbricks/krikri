@@ -1,0 +1,31 @@
+---
+# jtyr.yumrepo's own first two tasks, verbatim, run against localhost with
+# the role's own `yumrepo_repos: {}` default: the zero-item with_dict below
+# registers the "No items in the list" aggregate this issue's `when:` reads.
+- name: jtyr.yumrepo conditional repro
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    yumrepo_repos: {}
+  tasks:
+    - name: Configure additional repos in /etc/yum.repos.d/
+      template:
+        src: yum_repo.j2
+        dest: /etc/yum.repos.d/{{ item.key }}.repo
+      register: repo_file
+      with_dict: "{{ yumrepo_repos }}"
+      when: yumrepo_repos.keys() | length > 0
+      notify:
+        - Delete unmanaged repos
+
+    - name: Clean yum cache
+      shell: yum clean all
+      changed_when: False
+      when: repo_file and repo_file.changed
+
+  handlers:
+    - name: Delete unmanaged repos
+      file:
+        path: /etc/yum.repos.d/.unmanaged
+        state: absent

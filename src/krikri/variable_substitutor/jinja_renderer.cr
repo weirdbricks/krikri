@@ -517,8 +517,11 @@ module Krikri
           result = JinjaRenderer.elide_omitted(KrikriJinja.to_json_any(value))
           # A structured result that IS a result carrying the deprecated
           # `skipped_reason` leaf is the whole-value read real warns for -
-          # see ResultDisplay.emit_skipped_reason_deprecation.
-          if Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
+          # see ResultDisplay.emit_skipped_reason_deprecation. A nested
+          # OPERAND of a condition is no templating operation of its own,
+          # so it stays silent - see ResultDisplay.suppress_container_read_deprecation.
+          if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
+             Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
             Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
           end
           result
@@ -867,8 +870,11 @@ module Krikri
         result = KrikriJinja.to_json_any(value)
         # A structured result that IS a result carrying the deprecated
         # `skipped_reason` leaf is the whole-value read real warns for -
-        # see ResultDisplay.emit_skipped_reason_deprecation.
-        if Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
+        # see ResultDisplay.emit_skipped_reason_deprecation. A nested
+        # OPERAND of a condition is no templating operation of its own,
+        # so it stays silent - see ResultDisplay.suppress_container_read_deprecation.
+        if !Krikri::ResultDisplay.container_read_deprecation_suppressed? &&
+           Krikri::ResultDisplay.deprecated_skipped_reason_read?(result)
           Krikri::ResultDisplay.emit_skipped_reason_deprecation(VarSubstitutor.current_deprecation_origin("skipped_reason"))
         end
         result

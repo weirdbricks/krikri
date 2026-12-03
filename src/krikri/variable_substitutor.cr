@@ -2382,6 +2382,10 @@ module Krikri
       @@conditional_eval_depth[fiber] = (@@conditional_eval_depth[fiber]? || 1) - 1
     end
 
+    def self.conditional_eval_depth : Int32
+      @@conditional_eval_depth[Fiber.current]? || 0
+    end
+
     def self.conditional_eval_active? : Bool
       (@@conditional_eval_depth[Fiber.current]? || 0) > 0
     end
