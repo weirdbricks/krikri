@@ -1,0 +1,36 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [nl2go.zookeeper : Convert ZooKeeper members to dict] *********************
+ok: [localhost] => (item=192.168.1.23)
+
+TASK [nl2go.zookeeper : Set ZooKeeper member index] ****************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/nl2go.zookeeper/defaults/main.yml:24:20
+
+22 zookeeper_purge_interval: 1
+23 zookeeper_fsync_warning_threshold_ms: 1000
+24 zookeeper_members: "{{ groups['all'] | map('extract', hostvars, 'ansible_default_ipv4') | map(attribute='address')...
+                      ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/nl2go.zookeeper/defaults/main.yml:25:22
+
+23 zookeeper_fsync_warning_threshold_ms: 1000
+24 zookeeper_members: "{{ groups['all'] | map('extract', hostvars, 'ansible_default_ipv4') | map(attribute='address')...
+25 zookeeper_member_id: "{{ ansible_default_ipv4.address }}"
+                        ^ column 22
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

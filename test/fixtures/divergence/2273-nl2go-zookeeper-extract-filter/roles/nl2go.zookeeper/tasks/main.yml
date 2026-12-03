@@ -1,0 +1,20 @@
+---
+# The first two tasks of the role's tasks/config.yml, verbatim: the loop
+# source reads `zookeeper_members` (whose default reaches a gathered fact
+# through map('extract', hostvars, 'ansible_default_ipv4')) and the next
+# task reads `zookeeper_member_id` (a plain top-level fact read). Real
+# prints the first block while the loop source renders and the second at
+# the following task; krikri printed the extract-filter read only later,
+# swapping the two blocks (issue #2273).
+- name: Convert ZooKeeper members to dict
+  set_fact:
+    zookeeper_member_dict: "{{ zookeeper_member_dict | default([]) + [{'key': index + 1, 'value': item}] }}"
+  with_items:
+    - "{{ zookeeper_members }}"
+  loop_control:
+    index_var: index
+  run_once: yes
+
+- name: Set ZooKeeper member index
+  set_fact:
+    zookeeper_member_index: "{{ zookeeper_member_dict | selectattr('value', 'equalto', zookeeper_member_id) | map(attribute='key') | first }}"
