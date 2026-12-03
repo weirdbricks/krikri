@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Dependabot has no Crystal/shards ecosystem; shard.yml deps are
+  # updated manually.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
