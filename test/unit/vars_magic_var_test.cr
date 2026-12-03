@@ -23,12 +23,14 @@ describe "vars magic variable" do
     }
   end
 
-  # `vars` as the executor now builds it: a snapshot of the context that
-  # deliberately excludes itself.
+  # `vars` as the executor now builds it: the context plus a copy of itself
+  # that stops one level down, matching ansible-core 2.21.6.
   private def context_with_vars
     snapshot = Hash(String, JSON::Any).new
     vars.each { |k, v| snapshot[k] = v }
-    vars.merge({"vars" => JSON::Any.new(snapshot)})
+    outer = snapshot.dup
+    outer["vars"] = JSON::Any.new(snapshot)
+    vars.merge({"vars" => JSON::Any.new(outer)})
   end
 
   it "answers membership for a variable that exists" do
@@ -47,10 +49,17 @@ describe "vars magic variable" do
     Krikri::ConditionalEvaluator.evaluate("prefix ~ '_absent' not in vars", context_with_vars).must_equal(true)
   end
 
-  it "does not let the snapshot contain itself" do
-    # Verified against ansible-core 2.19.4, where `'vars' in vars`
-    # is False. A self-containing snapshot would also nest one copy per
-    # task, since the context is layered on cached base contexts.
-    context_with_vars["vars"].as_h.has_key?("vars").must_equal(false)
+  it "contains itself exactly one level deep" do
+    # ansible-core 2.21.6: both `'vars' in vars` and `vars['vars'] is
+    # defined` are true, while `vars['vars']['vars']` is undefined - the
+    # nested copy is the scope without the key itself. (The test this
+    # replaced recorded 2.19.4 answering False; 2.21.6 is the version this
+    # repo pins.) buluma.debug's `debug: var=vars` (#2284) printed that
+    # second copy.
+    Krikri::ConditionalEvaluator.evaluate("'vars' in vars", context_with_vars).must_equal(true)
+    outer = context_with_vars["vars"].as_h
+    outer.has_key?("vars").must_equal(true)
+    outer["vars"].as_h.has_key?("vars").must_equal(false)
+    outer["vars"].as_h.size.must_equal(outer.size - 1)
   end
 end

@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [show_vars : ansible_collection_name] *************************************
+ok: [localhost] => {
+    "ansible_collection_name": null
+}
+
+TASK [show_vars : ansible_config_file] *****************************************
+ok: [localhost] => {
+    "ansible_config_file": null
+}
+
+TASK [show_vars : ansible_dependent_role_names] ********************************
+ok: [localhost] => {
+    "ansible_dependent_role_names": []
+}
+
+TASK [Show vars] ***************************************************************
+ok: [localhost] => {
+    "msg": "in_vars=True nested=True deeper=False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: Show vars
+22       ansible.builtin.debug:
+23         msg: "in_vars={{ 'vars' in vars }} nested={{ vars['vars'] is defined }} deeper={{ vars['vars']['vars'] is ...
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+

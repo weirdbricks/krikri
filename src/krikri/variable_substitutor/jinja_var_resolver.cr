@@ -169,7 +169,14 @@ module Krikri
 
       # Ansible's `vars` magic variable: the whole current scope as a
       # dict, for dynamically computed names (`vars['prefix_' + suffix]`).
-      # It never contains itself, matching `'vars' in vars` being False.
+      # It contains itself one level deep, matching ansible-core 2.21.6:
+      # `'vars' in vars` and `vars['vars'] is defined` are both true while
+      # `vars['vars']['vars']` is undefined, and the nested copy is one key
+      # shorter than the outer dict (30 vs 31 in a single-role play) since
+      # the copy is taken before this key goes in. buluma.debug's
+      # `debug: var=vars` (#2284) diverged on exactly this: the nested copy
+      # is a second rendering of the whole scope, which ansible printed and
+      # krikri did not.
       private def build_vars_dict : KrikriJinja::AnyValue
         dict = {} of String => KrikriJinja::AnyValue
         JinjaVarResolver.note_materializing_vars(1)
@@ -195,6 +202,9 @@ module Krikri
                     end
             dict[key] = value if value && !value.raw.is_a?(KrikriJinja::Undefined)
           end
+          # A dup taken before this insert: pointing the nested `vars` at
+          # `dict` itself would make the structure cyclic.
+          dict["vars"] = KrikriJinja::AnyValue.new(dict.dup)
         ensure
           JinjaVarResolver.note_materializing_vars(-1)
         end

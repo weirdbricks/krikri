@@ -28,11 +28,16 @@ describe Krikri::VariableSubstitutor::JinjaVarResolver do
     resolver_for({} of String => JSON::Any).resolve("missing").must_be_nil
   end
 
-  it "exposes the scope as vars without nesting vars itself" do
+  it "exposes the scope as vars with exactly one nested copy of itself" do
     vars = resolver_for({"a" => JSON::Any.new(1_i64), "vars" => JSON::Any.new("x")}).resolve("vars")
     vars.wont_be_nil
     hash = vars.not_nil!.raw.as(Hash(String, KrikriJinja::AnyValue))
-    hash.keys.must_equal(["a"])
+    # ansible-core 2.21.6: `'vars' in vars` and `vars['vars'] is defined`
+    # are both true, while `vars['vars']['vars']` is undefined - so the
+    # nested copy is the scope without the key itself (buluma.debug's
+    # `debug: var=vars`, #2284).
+    hash.keys.must_equal(["a", "vars"])
+    hash["vars"].raw.as(Hash(String, KrikriJinja::AnyValue)).keys.must_equal(["a"])
   end
 
   it "renders user vars through the vars magic var's flatten chain" do
