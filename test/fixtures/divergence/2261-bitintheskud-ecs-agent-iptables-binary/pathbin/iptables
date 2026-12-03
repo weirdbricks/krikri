@@ -1,0 +1,19 @@
+#!/bin/sh
+# The stand-in iptables this case puts first on the module's PATH. Its
+# refusal is worded differently from a real iptables on purpose: the case
+# pins WHICH binary the module's get_bin_path resolved. Real ansible reads
+# the module process's PATH (the environment: keyword has already replaced
+# it), while krikri used to search the controller process's own PATH, find a
+# host iptables and run that instead (issue #2261).
+#
+# --version answers plausibly because ansible probes it before any rule
+# operation; everything else refuses the way a real iptables does without
+# CAP_NET_ADMIN.
+case "$*" in
+  --version)
+    echo "iptables v1.8.11 (nf_tables)"
+    exit 0
+    ;;
+esac
+echo "iptables: krikri-2261 case shim cannot reach this host's netfilter tables" >&2
+exit 4
