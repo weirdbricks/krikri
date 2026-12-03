@@ -1,0 +1,21 @@
+---
+# buluma.debug's last task (roles/buluma.debug/tasks/main.yml) is
+# `debug: var: vars`, so its transcript is the entire variable scope: every
+# value in it is the recording host's own facts and environment and cannot
+# be pinned in a corpus transcript. This case keeps the role and asserts the
+# `vars` KEY SET - the membership answers below are the same on any host,
+# and are what diverged (issue #2290).
+#
+# The play's `connection: local` keyword and the inventory's ansible_host/
+# ansible_port stand in for the round's plain SSH target: a connection the
+# play resolves itself is PlayContext state, so real's `vars` snapshot (built
+# before PlayContext.update_vars runs) has no ansible_connection in it, and
+# none of the legacy ansible_ssh_* aliases either - while `{{
+# ansible_connection }}`/`{{ ansible_ssh_host }}` still answer, and the
+# inventory's own ansible_host/ansible_port stay real variables.
+- hosts: localhost
+  connection: local
+  remote_user: root
+  gather_facts: false
+  roles:
+    - show_connection_vars

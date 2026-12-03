@@ -129,6 +129,30 @@ describe "package_facts plugin" do
     entry["source"].as_s.must_equal("rpm")
   end
 
+  it "maps rpm's \"(none)\" placeholder to \"None\" in every field, arch included (issue #2290)" do
+    # Ansible's package_facts Rpm._none() applies to name, version, release,
+    # epoch AND arch, keeping the str(None) output the old python3-rpm
+    # bindings produced. gpg-pubkey is such a package: rpm prints "(none)"
+    # for its arch, real ansible reports "None", and this plugin only mapped
+    # the epoch, so buluma.debug's `debug: var: vars` transcript carried
+    # `"arch": "(none)"` where real had `"arch": "None"`.
+    dir = PluginSpecHelper.tmp_path("rpm-none-arch")
+    Dir.mkdir_p(dir)
+    rpm = File.join(dir, "rpm")
+    File.write(rpm, "#!/bin/sh\nprintf 'gpg-pubkey\\t(none)\\t350d275d\\t6279464b\\t(none)\\n'\n")
+    File.chmod(rpm, 0o755)
+
+    result = PluginSpecHelper.run("package_facts", {"manager" => "rpm"},
+      env: {"PATH" => "#{dir}:#{ENV["PATH"]? || "/usr/bin:/bin"}"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    entry = result["ansible_facts"]["packages"]["gpg-pubkey"].as_a.first.as_h
+    entry["arch"].as_s.must_equal("None")
+    entry["epoch"].as_s.must_equal("None")
+    entry["version"].as_s.must_equal("350d275d")
+    entry["release"].as_s.must_equal("6279464b")
+  end
+
   it "accepts manager: apt (Ansible's own distinct, python-apt-backed value), not just auto/dpkg" do
     # Found via a live 100-role confirm round: nvidia.enroot's own
     # `package_facts: manager: apt` (verified live against ansible-core

@@ -403,6 +403,22 @@ describe Krikri::FactsGatherer do
         real_total.must_equal(legacy_memtotal)
       end
     end
+
+    it "takes ansible_memfree_mb from MemFree, like memory_mb.real.free" do
+      # ansible's ORIGINAL_MEMORY_FACTS reads MemFree for the flat fact and
+      # MEMORY_FACTS reads it for real.free, so the two are the same number
+      # in every ansible run. MemAvailable (krikri's old source) is larger by
+      # the page cache, and buluma.debug's `debug: var: vars` printed the two
+      # values side by side: krikri's own memory_mb.real.free matched real
+      # ansible while its memfree_mb did not (issue #2290).
+      facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+
+      memfree = facts["ansible_memfree_mb"]?.try(&.as_i64?)
+      memfree.wont_be_nil
+      real_free = facts["ansible_memory_mb"].as_h["real"].as_h["free"].as_i64?
+      real_free.wont_be_nil
+      memfree.must_equal(real_free)
+    end
   end
 
   describe "ansible_devices" do
@@ -676,9 +692,18 @@ describe Krikri::FactsGatherer do
       facts["ansible_system_capabilities"]?.wont_be_nil
     end
 
-    it "reports ansible_distribution_minor_version even for dotless VERSION_ID" do
+    it "reports ansible_distribution_minor_version only from the Debian /etc/debian_version branch" do
+      # real sets this key ONLY in parse_distribution_file_Debian's
+      # Debian/Raspbian branch (from /etc/debian_version) and for Amazon -
+      # every other distro, Rocky included, has no such fact at all (issue
+      # #2290). So: absent here unless this host's own debian_version says
+      # otherwise, and then exactly its minor.
       facts = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h
-      facts["ansible_distribution_minor_version"]?.wont_be_nil
+      if minor = facts["ansible_distribution_minor_version"]?
+        match = File.read("/etc/debian_version").match(/(\d+)\.(\d+)/)
+        match.wont_be_nil
+        minor.as_s.must_equal(match.not_nil![2])
+      end
     end
 
     it "does NOT report virtualization facts under min" do
@@ -693,7 +718,14 @@ describe Krikri::FactsGatherer do
       facts["ansible_virtualization_role"]?.wont_be_nil
       facts["ansible_virtualization_tech_guest"]?.wont_be_nil
       facts["ansible_virtualization_tech_host"]?.wont_be_nil
-      facts["ansible_virtualization_tech_host"].as_a.must_be_empty
+      # host_tech reports kvm whenever /proc/modules lists the kvm or virtio
+      # module (real's own check), not an always-empty list (issue #2290).
+      modules = File.exists?("/proc/modules") ? File.read("/proc/modules") : ""
+      kvm_loaded = modules.each_line.any? do |line|
+        name = line.split(" ", 2).first?
+        name == "kvm" || name == "virtio"
+      end
+      facts["ansible_virtualization_tech_host"].as_a.map(&.as_s).includes?("kvm").must_equal(kvm_loaded)
     end
 
     it "reports processor_nproc and uptime under the default gather" do
@@ -713,9 +745,15 @@ describe Krikri::FactsGatherer do
         ansible_lvm ansible_device_links].each do |key|
         facts[key]?.wont_be_nil
       end
-      # The lvs/vgs dicts are always present (empty on hosts without LVM).
-      facts["ansible_lvm"].as_h["lvs"].as_h?.wont_be_nil
-      facts["ansible_lvm"].as_h["vgs"].as_h?.wont_be_nil
+      # real reports the literal string "N/A" unless vgs is on PATH and the
+      # module runs as root; only then the lvs/vgs/pvs dicts (issue #2290).
+      lvm = facts["ansible_lvm"]
+      if lvm.as_h?
+        lvm.as_h["lvs"].as_h?.wont_be_nil
+        lvm.as_h["vgs"].as_h?.wont_be_nil
+      else
+        lvm.as_s.must_equal("N/A")
+      end
     end
 
     # The families gather concurrently (each into a private scratch set);

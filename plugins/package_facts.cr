@@ -403,6 +403,16 @@ module Krikri
       ""
     end
 
+    # rpm prints "(none)" for a field a package does not carry, and Ansible's
+    # package_facts runs every rpm field through its Rpm._none() helper, which
+    # turns that placeholder into the string "None" (what the retired
+    # python3-rpm bindings' str(None) used to produce). gpg-pubkey carries no
+    # arch, so real reports `"arch": "None"` there while this plugin printed
+    # rpm's raw "(none)" (buluma.debug's `debug: var: vars`, issue #2290).
+    private def rpm_field(value : String) : String
+      value == "(none)" ? "None" : value
+    end
+
     # Ansible's rpm manager reports version and release separately plus arch
     # and epoch; an absent epoch is the string "None" (rpm prints "(none)"),
     # not null or "0".
@@ -416,11 +426,11 @@ module Krikri
         name, epoch, version, release, arch = parts
         next if name.empty?
         entry = JSON::Any.new({
-          "name"    => JSON::Any.new(name),
-          "version" => JSON::Any.new(version),
-          "release" => JSON::Any.new(release),
-          "epoch"   => JSON::Any.new(epoch == "(none)" ? "None" : epoch),
-          "arch"    => JSON::Any.new(arch),
+          "name"    => JSON::Any.new(rpm_field(name)),
+          "version" => JSON::Any.new(rpm_field(version)),
+          "release" => JSON::Any.new(rpm_field(release)),
+          "epoch"   => JSON::Any.new(rpm_field(epoch)),
+          "arch"    => JSON::Any.new(rpm_field(arch)),
           "source"  => JSON::Any.new("rpm"),
         })
         list = result[name]?.try(&.as_a?) || [] of JSON::Any

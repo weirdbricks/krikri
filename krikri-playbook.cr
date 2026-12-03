@@ -1382,6 +1382,9 @@ if conn = connection_override
   inventory.hosts.each_value do |host|
     next if host.vars["ansible_connection"]?
     host.vars["ansible_connection"] = JSON::Any.new(conn)
+    # A default, not the host's own variable: real adds it only to the task
+    # vars, after the `vars` snapshot exists (issue #2290).
+    host.connection_from_cli = true
   end
 end
 # -b/--become and --become-user are deliberately NOT applied as

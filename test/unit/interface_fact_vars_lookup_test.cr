@@ -35,7 +35,7 @@ describe "Krikri::FactsGatherer (interface_fact_vars_lookup_test.cr)" do
     end
   end
 
-  it "carries the default route's address on that interface's ipv4 dict, gateway included" do
+  it "carries the default route's address on that interface's ipv4 dict, gateway only on default_ipv4" do
     facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
 
     default_ipv4 = facts["ansible_default_ipv4"]?.try(&.as_h?)
@@ -51,7 +51,11 @@ describe "Krikri::FactsGatherer (interface_fact_vars_lookup_test.cr)" do
       ipv4["address"].as_s.must_equal(default_ipv4_h["address"].as_s)
       ipv4["netmask"].as_s.split(".").size.must_equal(4)
       ipv4["network"].as_s.wont_be_empty
-      ipv4["gateway"]?.try(&.as_s).must_equal(default_ipv4_h["gateway"]?.try(&.as_s))
+      # No gateway on the per-interface dict: real's parse_ip_output builds
+      # it from address/broadcast/netmask/network/prefix only, and only
+      # ansible_default_ipv4 carries the route's gateway (live-verified vs
+      # ansible-core 2.21.6, issue #2290).
+      ipv4.has_key?("gateway").must_equal(false)
     end
   end
 

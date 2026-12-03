@@ -229,7 +229,7 @@ module Krikri
       # - first success sets variety/path/parsed and stops; if NOTHING
       #   parses the file_* facts stay unset (Ansible's own
       #   behavior - the keys are simply never written).
-      def self.distribution_file_facts(distro_id : String) : Hash(String, String)?
+      def self.distribution_file_facts(distro_id : String) : Hash(String, String | Bool)?
         OSDIST_LIST.each do |name, path|
           content = File.exists?(path) ? File.read(path).strip("\"' \n\t") : ""
           # allowempty: VMwareESX and Arch's /etc/arch-release may be empty
@@ -260,6 +260,16 @@ module Krikri
               # so "parsed" is exactly "refine_debian matched".
               if overrides = refine_debian(content)
                 parsed = true
+                # Only the Debian/Raspbian branch reports a minor version in
+                # real, and it greps /etc/debian_version for it. Every other
+                # distro (Rocky included) has no such key, so synthesizing one
+                # from VERSION_ID printed an extra line in buluma.debug's
+                # `debug: var: vars` transcript (issue #2290).
+                if overrides["ansible_distribution"]? == "Debian" &&
+                   (debian_version = read_debian_version) &&
+                   (m = debian_version.match(/(\d+)\.(\d+)/))
+                  overrides["ansible_distribution_minor_version"] = m[2]
+                end
               end
             when "Amazon"
               if content.includes?("Amazon")
@@ -323,12 +333,14 @@ module Krikri
           end
 
           if parsed
-            facts = {
-              "ansible_distribution_file_variety" => name,
-              "ansible_distribution_file_path"    => path,
-              "ansible_distribution_file_parsed"  => "True",
-            }
-            facts.merge!(overrides) if overrides
+            # distribution_file_parsed is a BOOL in ansible - the parse
+            # function's own return value - so a `debug`-style dump shows
+            # `true`, not the string "True" (buluma.debug, issue #2290).
+            facts = Hash(String, String | Bool).new
+            facts["ansible_distribution_file_variety"] = name
+            facts["ansible_distribution_file_path"] = path
+            facts["ansible_distribution_file_parsed"] = true
+            overrides.try &.each { |key, value| facts[key] = value }
             return facts
           end
         end
@@ -346,12 +358,21 @@ module Krikri
       # with_first_found candidate) look like the deprecated fact itself,
       # and the block was Origined at the candidate instead of the value's
       # own declaration (arillso.logrotate, issue #2020).
-      def self.namespaced_file_facts(file_facts : Hash(String, String)) : Hash(String, String)
-        namespaced = Hash(String, String).new
+      def self.namespaced_file_facts(file_facts : Hash(String, String | Bool)) : Hash(String, String | Bool)
+        namespaced = Hash(String, String | Bool).new
         file_facts.each do |key, value|
           namespaced[key.starts_with?("ansible_") ? key : "ansible_#{key}"] = value
         end
         namespaced
+      end
+
+      # /etc/debian_version's first line, or nil when the file is not there -
+      # real's parse_distribution_file_Debian reads it with get_file_lines
+      # and only sets distribution_minor_version when it matches \d+\.\d+.
+      private def self.read_debian_version : String?
+        File.exists?("/etc/debian_version") ? File.read("/etc/debian_version") : nil
+      rescue
+        nil
       end
     end
   end
