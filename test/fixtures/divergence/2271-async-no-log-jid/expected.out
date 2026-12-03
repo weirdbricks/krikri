@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Initialize oCIS configuration] *******************************************
+ASYNC OK on localhost: jid=None
+changed: [localhost]
+
+TASK [A no_log async job that fails] *******************************************
+ASYNC FAILED on localhost: jid=None
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:17:7
+
+15       no_log: true
+16
+17     - name: A no_log async job that fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

@@ -1016,6 +1016,7 @@ module Krikri
         return execute_remote_async(task, exec_host, config_json, vars, substitutor, substituted_become_user)
       end
 
+      no_log = resolve_task_no_log(task, vars)
       jid = AsyncJobs.generate_jid
       AsyncJobs.write_status(jid, JSON.parse({
         "started"        => 1,
@@ -1074,7 +1075,7 @@ module Krikri
         sleep poll.seconds
         if status = AsyncJobs.read_status(jid)
           if AsyncJobs.finished?(status)
-            print_async_outcome(exec_host.name, jid, async_job_failed?(status))
+            print_async_outcome(exec_host.name, jid, async_job_failed?(status), no_log)
             return async_status_wrapped_result(jid, status)
           end
         end
@@ -1094,7 +1095,7 @@ module Krikri
       # synthesis has no ErrorSummary behind it, so the registered result
       # nests the last poll under async_result, carries no exception key and
       # the callback prints no [ERROR] block.
-      print_async_outcome(exec_host.name, jid, true)
+      print_async_outcome(exec_host.name, jid, true, no_log)
       JSON.parse({
         "failed"       => true,
         "changed"      => false,
@@ -1135,9 +1136,16 @@ module Krikri
     # look silently unfinished next to real ansible output; omitting only
     # the FAILED half (the OK half already existed) left a failed async
     # task's output short one line.
-    private def print_async_outcome(host_name : String, jid : String, failed : Bool) : Nil
+    #
+    # A no_log task prints `jid=None` (live-verified vs 2.21.6, both halves):
+    # the callback reads the jid out of the callback-shaped result, and
+    # ansible's as_result_dict() keeps only its PRESERVE set for a censored
+    # result - which carries no ansible_job_id - so result.get leaves None.
+    # The ASYNC POLL lines keep the real jid, because they ride the synthetic
+    # async_status task, whose own no_log is False.
+    private def print_async_outcome(host_name : String, jid : String, failed : Bool, no_log : Bool) : Nil
       outcome = failed ? "ASYNC FAILED" : "ASYNC OK"
-      puts "#{outcome} on #{host_name}: jid=#{jid}"
+      puts "#{outcome} on #{host_name}: jid=#{no_log ? "None" : jid}"
     end
 
     # The async_status module marks a job failed off the module result's own
@@ -1213,6 +1221,7 @@ module Krikri
         end
       end
 
+      no_log = resolve_task_no_log(task, vars)
       # Same transport-failure conversion execute_remote_plugin applies:
       # a host that dropped off the network before its async: task gets
       # an UNREACHABLE result, not a process-killing upload exception.
@@ -1406,7 +1415,7 @@ module Krikri
             # the deadline, then the same async-timeout failure
             # ansible-core reports.
             if AsyncJobs.finished?(status)
-              print_async_outcome(exec_host.name, jid, async_job_failed?(status))
+              print_async_outcome(exec_host.name, jid, async_job_failed?(status), no_log)
               # The job file holds the module's raw result only - Ansible's
               # async_status ACTION plugin wraps it in its base dict, which
               # is what a registered poll>0 result (and the fatal: dump of a
@@ -1441,7 +1450,7 @@ module Krikri
       # and the async_status wrapper carries that record plus
       # started/finished/stdout/stderr (live-verified vs ansible-core 2.21.6
       # over ssh with `async: 5, poll: 3`).
-      print_async_outcome(exec_host.name, jid, true)
+      print_async_outcome(exec_host.name, jid, true, no_log)
       # The wrapper's own record has neither changed nor failed: both are
       # plain bool fields on ansible's exported result, so the callback dump
       # and the register still show changed/failed (live-verified).
