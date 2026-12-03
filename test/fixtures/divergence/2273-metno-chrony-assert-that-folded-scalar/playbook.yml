@@ -1,0 +1,14 @@
+---
+# metno.chrony (5.0.0, ubuntu, round round29938203): the role's own
+# tasks/main.yml preflight assert, whose `that:` is ONE folded plain scalar
+# spanning three lines. Real pins the INJECT_FACTS_AS_VARS block at that
+# scalar's first line (main.yml:9:7); krikri pointed it at the FOLLOWING
+# task's `- name:` line. The first arm spells a condition that holds on any
+# Linux host instead of the role's ubuntu-version check, so the recorded
+# transcript does not depend on the replay machine's distribution; the
+# trigger (a folded, item-less `that:` reading gathered facts) and every
+# other line are the role's.
+- hosts: local
+  gather_facts: true
+  roles:
+    - metno.chrony
