@@ -28,7 +28,12 @@ private def build_fixture_repo(path : String) : Hash(String, String)
   `rm -rf #{path}`
   Dir.mkdir_p(path)
   run!("cd #{path} && git init -q -b main")
-  run!("cd #{path} && git config user.email test@example.com && git config user.name Test")
+  # A host whose global config sets commit.gpgsign would sign these fixture
+  # commits, so `git verify-commit` succeeds on them and verify_commit: has
+  # nothing to reject. Pin both signing knobs to the fixture itself so every
+  # commit here is unsigned no matter how the developer's git is configured.
+  run!("cd #{path} && git config user.email test@example.com && git config user.name Test " \
+       "&& git config commit.gpgsign false && git config tag.gpgsign false")
   run!("cd #{path} && echo one > file.txt && git add file.txt && git commit -q -m 'commit 1'")
   run!("cd #{path} && git tag v1")
   # An ANNOTATED tag (-a/-m) is a real, distinct git object from the
@@ -62,7 +67,8 @@ private def build_submodule_fixture(main_path : String, sub_path : String) : Nil
   `rm -rf #{sub_path}`
   Dir.mkdir_p(sub_path)
   run!("cd #{sub_path} && git init -q -b master")
-  run!("cd #{sub_path} && git config user.email test@example.com && git config user.name Test")
+  run!("cd #{sub_path} && git config user.email test@example.com && git config user.name Test " \
+       "&& git config commit.gpgsign false && git config tag.gpgsign false")
   run!("cd #{sub_path} && echo one > sub.txt && git add sub.txt && git commit -q -m 'sub commit 1'")
   run!("cd #{main_path} && git -c protocol.file.allow=always submodule add file://#{sub_path} sub")
   run!("cd #{main_path} && git commit -q -m 'add submodule'")
@@ -562,6 +568,14 @@ describe "git plugin param coverage" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("Failed to verify GPG signature")
+  end
+
+  it "builds fixture commits without a signature" do
+    repo = tmp_path("git-fixture-nosig")
+    build_fixture_repo(repo)
+
+    head = `git -C #{repo} cat-file commit HEAD`
+    head.includes?("gpgsig").must_equal(false)
   end
 
   it "uses executable: instead of the plain git binary" do

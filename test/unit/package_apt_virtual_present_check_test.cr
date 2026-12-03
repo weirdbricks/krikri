@@ -120,8 +120,12 @@ describe "package:/apt state=present on a virtual name whose lone provider is in
 
       result["changed"].as_bool.must_equal(true)
       # Real's "let apt-get sort it out" path passes the name bare - a
-      # purely virtual name has no candidate version of its own to pin.
-      File.read(log).must_include("install samba-common samba-client")
+      # purely virtual name has no candidate version of its own to pin -
+      # and only the names that still need installing, which here is just
+      # the virtual one: apt.py's install() leaves the already-installed
+      # samba-common off its apt-get list (issue #2216).
+      File.read(log).must_include("install samba-client")
+      File.read(log).wont_include("samba-common")
       File.read(log).wont_include("samba-client=")
     end
   end
@@ -137,7 +141,11 @@ describe "package:/apt state=present on a virtual name whose lone provider is in
       })
 
       result["changed"].as_bool.must_equal(true)
-      File.read(log).must_include("install samba-common samba-client")
+      # Several providers means apt.py cannot tell whether the name is
+      # satisfied, so the virtual name itself is appended; the installed
+      # samba-common still stays off the list (issue #2216).
+      File.read(log).must_include("install samba-client")
+      File.read(log).wont_include("samba-common")
     end
   end
 

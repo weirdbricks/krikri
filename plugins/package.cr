@@ -2403,7 +2403,20 @@ module Krikri
       if state.in?("present", "latest")
         installed_status = with_virtual_provider_installs(installed_status, apt_names.map { |pkg| split_name_version(pkg)[0] })
       end
-      # A `NAME=VER` pin is part of the installed question: apt.py's
+      # apt.py's install() appends a spec to the apt-get list only while the
+      # package still needs it - `version_installable and ((not installed
+      # and not only_upgrade) or upgrade or not installed_version)` - so a
+      # MIXED request reaches apt-get as just its unsatisfied half. Passing
+      # the whole list installs the already-installed names too, and
+      # `apt-get install` UPGRADES an installed package named on its command
+      # line to the candidate version: hifis.gitlab's dependency task
+      # (apt-transport-https, curl, gnupg, openssh-server, openssl, tzdata,
+      # with gnupg missing) left openssl and libssl3t64 upgraded on krikri's
+      # host where ansible's still had them pending, so the role's own
+      # "N not upgraded" tally at its next apt call read 11 against
+      # ansible's 13 (issue #2216).
+      #
+      # A `NAME=VER` pin is part of that installed question: apt.py's
       # package_status() fnmatches the installed version against the pin,
       # so `libssl-dev=1.0.2k-1~bpo8+1` on a host with a different
       # libssl-dev installed is NOT already-satisfied - it proceeds to
@@ -2411,11 +2424,15 @@ module Krikri
       # "no available installation candidate for NAME=VER" (issue #1128,
       # live-verified against ansible-playbook 2.19). Base-name-only here
       # reported the pinned spec ok and skipped that failure entirely.
-      is_installed = apt_names.all? do |pkg|
+      needs_install = apt_names.reject do |pkg|
         base_name, pinned_version = split_name_version(pkg)
         installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
         installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv)))
       end
+      is_installed = needs_install.empty?
+      # Only the present branch narrows to the missing names: state=latest
+      # is apt.py's upgrade=True, which appends every spec.
+      present_pkg = needs_install.map { |pkg| shell_single_quote(pkg) }.join(" ")
       shell_pkg = pkg_tokens
       # Matches apt.cr's own lock_timeout retry (default 60s, same
       # param name as Ansible's apt module) - this OS-agnostic
@@ -2467,7 +2484,7 @@ module Krikri
             # reads "1" as simulate=true, installs nothing and exits 0.
             # Real ansible fails that task in its own cache resolution
             # (issue #1238, `name: 1` chaos case).
-            sim = remote_exec("apt-get --simulate install #{shell_pkg} 2>&1")
+            sim = remote_exec("apt-get --simulate install #{present_pkg} 2>&1")
             if sim[:exit_code] == 0
               return simulate_result(sim[:stdout], sim[:stderr])
             end
@@ -2507,7 +2524,7 @@ module Krikri
             )
           end
 
-          install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} apt-get install -y #{dpkg_opts} #{shell_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
+          install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} apt-get install -y #{dpkg_opts} #{present_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
           if install_result[:exit_code] == 0
             # A requested name can be a virtual package already
             # satisfied by something else installed (`php-dom`/
