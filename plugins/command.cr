@@ -229,7 +229,7 @@ module Krikri
       # own inherited cwd (the SSH session's home) instead of
       # openvpn_key_dir, never finding the file and always concluding
       # "must run" - where ansible-playbook reported changed=0.
-      chdir = @params["chdir"]?.try { |itm| expand_tilde(itm) }
+      chdir = chdir_param.try { |itm| expand_tilde(itm) }
 
       # real command.py os.chdir()s BEFORE its creates:/removes: checks, so a
       # bad chdir fails the task even when creates:/removes: would skip it

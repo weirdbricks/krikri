@@ -496,6 +496,22 @@ module Krikri
       "Unable to change directory before execution: #{errno}: b'#{path}'"
     end
 
+    # The task's chdir: as Ansible sees it. Ansible gates EVERY chdir: use on
+    # Python truthiness (`if chdir:` in command.py, expect.py and script.py's
+    # action), so a chdir: whose template renders to the EMPTY string - a role
+    # default left blank, like redhat_sap.sap_s4hana_deployment's sapcar path -
+    # is treated as absent: no os.chdir, and the command runs in the module's
+    # own cwd. Every Crystal string is truthy, so "" has to be folded to nil
+    # here; left alone, this engine changes into the empty path and fails the
+    # task with "Unable to change directory before execution: [Errno 2] ...
+    # b''" where ansible ran the command and reported that command's own
+    # result (issue #2265). A whitespace-only chdir: is still truthy to
+    # Python, so it must keep reaching the chdir attempt and fail there -
+    # String#presence's blank? (which also drops "   ") is therefore too wide.
+    protected def chdir_param : String?
+      @params["chdir"]?.try { |itm| itm.empty? ? nil : itm }
+    end
+
     # One wire param value as the plugin process should see it, recording
     # the native forms the plugins that mirror Ansible's type checking ask
     # about (see #non_string_param and #non_string_param_members).

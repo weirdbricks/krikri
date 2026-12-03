@@ -122,7 +122,7 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "no command given", rc: 256)
       end
 
-      chdir = @params["chdir"]?.try { |itm| expand_tilde(itm) }
+      chdir = chdir_param.try { |itm| expand_tilde(itm) }
       echo = @params["echo"]?.try { |v| ["true", "yes", "1"].includes?(v.downcase) } || false
 
       # Real expect.py does `chdir = os.path.abspath(chdir); os.chdir(chdir)`

@@ -110,7 +110,7 @@ module Krikri
 
       remote_exec("chmod +x #{shell_quote(script_path)}")
 
-      chdir = @params["chdir"]?.try { |itm| expand_tilde(itm) }
+      chdir = chdir_param.try { |itm| expand_tilde(itm) }
       executable = @params["executable"]?
 
       invocation = executable ? "#{executable} #{shell_quote(script_path)}" : shell_quote(script_path)
