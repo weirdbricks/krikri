@@ -108,6 +108,8 @@ describe "user plugin generate_ssh_key" do
   # regresses the relative path fails the home-existence check instead of
   # writing a literal '~' directory into a real home - so a regression
   # fails this spec without touching anything outside the temp dir.
+  # create_home: false keeps ansible's missing-homedirs tail from building
+  # that absent home before the key work starts.
   it "expands a ~/-prefixed ssh_key_file against $HOME like ansible's path-type args" do
     line = `getent passwd`.split("\n").find do |entry|
       home = entry.split(":")[5]?
@@ -123,6 +125,7 @@ describe "user plugin generate_ssh_key" do
     begin
       result = PluginSpecHelper.run("user", {
         "name"             => account_name,
+        "createhome"       => "false",
         "generate_ssh_key" => "true",
         "ssh_key_type"     => "ed25519",
         "ssh_key_file"     => "~/id_ed25519",
@@ -178,7 +181,9 @@ describe "user plugin generate_ssh_key" do
   # create_home: false, generate_ssh_key: true}`, live-verified against
   # 2.19.11). Exercised through an account whose passwd home simply
   # does not exist (nobody, on Debian/Ubuntu), so no account is created,
-  # modified or removed here.
+  # modified or removed here. create_home: false is the case it was found
+  # in, and what keeps ansible's missing-homedirs tail from building that
+  # absent home before ssh_key_gen ever runs.
   it "fails with the account name and rc when the account's home directory does not exist" do
     line = `getent passwd`.split("\n").find do |entry|
       home = entry.split(":")[5]?
@@ -189,6 +194,7 @@ describe "user plugin generate_ssh_key" do
 
     result = PluginSpecHelper.run("user", {
       "name"             => account_name,
+      "createhome"       => "false",
       "generate_ssh_key" => "true",
       "ssh_key_type"     => "ed25519",
     })

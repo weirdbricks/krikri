@@ -7,6 +7,14 @@ require "../minitest_helper"
 
 private NONEXISTENT_USER = "krikri-playbook-test-nonexistent-user"
 
+# The home conventions ansible's own PLACEHOLDER_HOME_DIRS exempts from
+# its missing-homedirs tail.
+private PLACEHOLDER_HOMES = ["/nonexistent", "/dev/null", "/var/empty"]
+
+private def passwd_accounts : Array(Array(String))
+  `getent passwd`.lines.map(&.strip).map { |line| line.split(":", 7) }.select { |fields| fields.size == 7 }
+end
+
 describe "user plugin" do
   it "reports no change for an existing user whose attributes already match (read-only getent check)" do
     shell = `getent passwd root`.split(":")[6].strip
@@ -15,6 +23,35 @@ describe "user plugin" do
 
     result["changed"].as_bool.must_equal(false)
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+  end
+
+  # Ansible's main() tail, "handle missing homedirs", applies to an
+  # EXISTING account whenever `home:` is absent from the task and the
+  # passwd entry's own home does not exist - it reports changed (and, off
+  # check mode, builds the directory). Real user.py runs that check in
+  # check mode too, so this is the host-state-free half of the
+  # RedHatOfficial.rhel9_cis_server_l1 divergence (a `password_lock` loop
+  # whose systemd-journal-remote row is changed under ansible-playbook and
+  # was ok here).
+  it "reports a change in check mode for an existing account whose home directory is missing" do
+    account = passwd_accounts.find do |fields|
+      !fields[5].empty? && !PLACEHOLDER_HOMES.includes?(fields[5]) && !Dir.exists?(fields[5])
+    end
+    skip "no account with a missing home directory on this host" unless account
+
+    result = PluginSpecHelper.run("user", {"name" => account[0], "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+  end
+
+  it "reports no change in check mode for an account whose placeholder home is absent" do
+    account = passwd_accounts.find { |fields| PLACEHOLDER_HOMES.includes?(fields[5]) }
+    skip "no account with a placeholder home directory on this host" unless account
+
+    result = PluginSpecHelper.run("user", {"name" => account[0], "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(false)
   end
 
   # Ansible.builtin.user's argument_spec declares `name` with alias

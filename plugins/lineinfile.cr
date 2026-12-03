@@ -42,7 +42,34 @@ module Krikri
       %w[backrefs backup create firstmatch unsafe_writes]
     end
 
+    # Real lineinfile.py warns about an empty `regexp:`/`search_string:`
+    # right after reading its params, before the destination checks and
+    # the state branches - so even a task that goes on to fail carries it.
+    # The pair AnsibleModule's own argument_spec rejects (regexp with
+    # search_string, backrefs with search_string) never reaches that
+    # warning, because __init__ fails first.
+    EMPTY_REGEXP_WARNING =
+      "The regular expression is an empty string, which will match every line in the file. " \
+      "This may have unintended consequences, such as replacing the last line in the file rather than appending. " \
+      "If this is desired, use '^' to match every line in the file and avoid this warning."
+
+    EMPTY_SEARCH_STRING_WARNING =
+      "The search string is an empty string, which will match every line in the file. " \
+      "This may have unintended consequences, such as replacing the last line in the file rather than appending."
+
     def execute : PluginResult
+      result = run_lineinfile
+
+      regexp = @params["regexp"]? || @params["regex"]?
+      search_string = @params["search_string"]?
+      if (regexp && search_string) || (true?(@params["backrefs"]?) && search_string)
+        return result
+      end
+
+      attach_empty_pattern_warning(result, regexp, search_string)
+    end
+
+    private def run_lineinfile : PluginResult
       path = @params["path"]? || @params["dest"]? || @params["name"]?
       return missing_param("path") unless path
       path = expand_tilde(path)
@@ -164,6 +191,24 @@ module Krikri
 
     private def missing_param(name : String) : PluginResult
       PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: #{name}")
+    end
+
+    # `module.warn(...)` - Ansible collects it into the result's own
+    # `warnings` list, which the display prints as a `[WARNING]:` line
+    # before the task's result.
+    private def attach_empty_pattern_warning(result : PluginResult, regexp : String?, search_string : String?) : PluginResult
+      text = if regexp == ""
+               EMPTY_REGEXP_WARNING
+             elsif search_string == ""
+               EMPTY_SEARCH_STRING_WARNING
+             end
+      return result unless text
+
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map { |entry| entry.as_s? || entry.to_s }
+      texts << text unless texts.includes?(text)
+      result.extra["warnings"] = JSON::Any.new(texts.map { |entry| JSON::Any.new(entry) })
+      result
     end
 
     # Returns {being_created, error}. A missing destination with `create:`

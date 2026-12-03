@@ -343,13 +343,32 @@ module Krikri
       # user already existed.
       facts = check_mode ? current : lookup(name)
 
+      # Ansible's main() "handle missing homedirs" step: an account left
+      # without a home directory (a system account whose home was never
+      # created, or a relocated `home:` that useradd/usermod did not
+      # produce) gets one built here (mkdir -p, skeleton copy, chown to
+      # its uid:gid) and the task reports changed even when nothing else
+      # needed doing. Its own -m cannot be relied on for the relocation:
+      # GNU usermod's -m needs the OLD home to exist, so an account whose
+      # real prior home is elsewhere would move the wrong directory's
+      # contents (caddy_ansible.caddy_ansible's www-data -> /home/caddy).
+      # It runs before ssh_key_gen, whose own key path needs the home.
+      home_created = false
+      if facts && (home = missing_home_directory(facts))
+        unless check_mode
+          home_result = create_home_directory(home, name, facts.gid)
+          return home_result if home_result.failed?
+        end
+        home_created = true
+      end
+
       # Ansible's main() runs ssh_key_gen after create/modify alike
       # (its own common tail, not inside either branch).
       ssh_key = apply_ssh_key(name, facts, check_mode)
       return ssh_key if ssh_key && ssh_key.failed?
 
       result = PluginResult.new(
-        changed: combine_changed?(base, ageing, ssh_key),
+        changed: combine_changed?(base, ageing, ssh_key, home_created),
         failed: false,
         key_order: current ? USER_MODIFY_ORDER : USER_CREATE_ORDER
       )
@@ -394,8 +413,8 @@ module Krikri
       result
     end
 
-    private def combine_changed?(base : PluginResult, ageing : PluginResult?, ssh_key : PluginResult?) : Bool
-      base.changed? || (ageing.try(&.changed?) || false) || (ssh_key.try(&.changed?) || false)
+    private def combine_changed?(base : PluginResult, ageing : PluginResult?, ssh_key : PluginResult?, home_created : Bool) : Bool
+      base.changed? || (ageing.try(&.changed?) || false) || (ssh_key.try(&.changed?) || false) || home_created
     end
 
     # Real user.py: `if out: result['stdout'] = out` / `if err: result['stderr']
@@ -831,23 +850,7 @@ module Krikri
       local_group_cmds = local ? local_group_commands(name) : [] of String
       local_expiry_days = local ? pending_local_expiry(name) : nil
 
-      # `usermod -d <newhome>` (already in flags above when home: changes)
-      # only rewrites the passwd entry - real GNU usermod's own `-m`
-      # (move the OLD home's contents to the new location) requires the
-      # OLD home to actually exist, so it does nothing for an account
-      # whose real prior home is elsewhere (caddy_ansible.caddy_ansible's
-      # own default caddy_user: www-data, modified with `home: /home/
-      # caddy` - www-data's actual home is /var/www, which exists, so
-      # `-m` would move the WRONG directory's contents rather than
-      # create a fresh one at the new path). Ansible's own
-      # modify_user_usermod() does this as an independent, explicit step
-      # (create the target dir + chown it) rather than relying on
-      # usermod -m at all - found via that role's own subsequent
-      # `get_url: dest: "{{ caddy_home }}/releases.txt"` failing "No such
-      # file or directory" because /home/caddy was never created.
-      new_home = home_needing_creation(current)
-
-      if flags.empty? && !new_home && local_group_cmds.empty? && local_expiry_days.nil?
+      if flags.empty? && local_group_cmds.empty? && local_expiry_days.nil?
         return PluginResult.new(changed: false, failed: false)
       end
 
@@ -873,12 +876,6 @@ module Krikri
       local_group_cmds.each do |cmd|
         lgroupmod = remote_exec(cmd)
         return command_failure("update local group membership", lgroupmod) unless lgroupmod[:exit_code] == 0
-      end
-
-      if new_home
-        gid = resolve_gid(@params["group"]?) || current.gid
-        home_result = create_home_directory(new_home, name, gid)
-        return home_result if home_result.failed?
       end
 
       modified || PluginResult.new(changed: true, failed: false)
@@ -1036,35 +1033,40 @@ module Krikri
       PluginHelpers::UserState.local_expiry_days(expires)
     end
 
-    # The new home: dir modify() needs to create, or nil when create_home:
-    # is off, home: isn't changing, or the target already exists. 2.21
-    # skips home creation for the placeholder conventions system accounts
-    # use (/nonexistent, /dev/null, /var/empty) - its
-    # PLACEHOLDER_HOME_DIRS gate covers both the usermod -m append and
-    # the main() tail's own create_homedir (krikri's creation runs
-    # through this one site, matching the latter's semantics).
+    # The home: dir that still has to be created, or nil when create_home:
+    # is off, the target already exists, or it is one of the placeholder
+    # conventions system accounts use (/nonexistent, /dev/null,
+    # /var/empty). This is Ansible's own main() tail, "handle missing
+    # homedirs": it runs after the create/modify branch for an EXISTING
+    # account, takes `home:` when the task gives one and the passwd
+    # entry's own field otherwise, and reports changed even when usermod
+    # itself had nothing to do. A role's `user:` task on a system account
+    # whose home was never created therefore counts as a change under
+    # ansible-playbook - RedHatOfficial.rhel9_cis_server_l1's
+    # `password_lock` loop reported systemd-journal-remote changed (its
+    # /var/log/journal/remote does not exist) where krikri said ok.
     PLACEHOLDER_HOME_DIRS = ["/nonexistent", "/dev/null", "/var/empty"]
 
-    private def home_needing_creation(current : PluginHelpers::UserState::User) : String?
+    private def missing_home_directory(current : PluginHelpers::UserState::User) : String?
       return nil unless wants_create_home?
-      new_home = @params["home"]?
-      return nil unless new_home && new_home != current.home
-      return nil if PLACEHOLDER_HOME_DIRS.includes?(new_home)
-      return nil if remote_dir_exists?(new_home)
+      home = @params["home"]?.presence || current.home
+      return nil if PLACEHOLDER_HOME_DIRS.includes?(home)
+      return nil if remote_path_exists?(home)
 
-      new_home
+      home
     end
 
     private def remote_dir_exists?(path : String) : Bool
       remote_exec("test -d #{shell_single_quote(path)}")[:exit_code] == 0
     end
 
-    # Mirrors what ansible-core's user module does for a MODIFY-path
-    # home directory creation (a plain mkdir + skeleton copy + chown, not
-    # useradd's own -m machinery, which only applies at account-creation
-    # time) - close enough for the common case (a role writing its own
-    # files into a freshly-relocated home right after this task), not a
-    # byte-for-byte match of every corner of CreateHomeDir/chown_homedir.
+    # Mirrors what ansible-core's user module does for the home directory
+    # its missing-homedirs tail builds (a plain mkdir + skeleton copy +
+    # chown, not useradd's own -m machinery, which only applies at
+    # account-creation time) - close enough for the common case (a role
+    # writing its own files into a freshly-relocated home right after this
+    # task), not a byte-for-byte match of every corner of CreateHomeDir/
+    # chown_homedir.
     private def create_home_directory(home : String, name : String, gid : String) : PluginResult
       q_home = shell_single_quote(home)
       q_name = shell_single_quote(name)
