@@ -255,6 +255,8 @@ jobs:
     permissions:
       contents: write
       actions: write # dispatching brew-test.yml below
+      id-token: write # build provenance attestation
+      attestations: write # build provenance attestation
     steps:
       # Checked out first, before "Download artifacts" populates dist/ -
       # actions/checkout runs `git clean -ffdx` on the workspace by
@@ -270,6 +272,11 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
