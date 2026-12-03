@@ -1338,6 +1338,17 @@ module Krikri
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
         substituted_env = substitute_task_environment(handler, substitutor)
       rescue ex
+        # Real renders an undefined arg exactly as it does for a regular
+        # task: the three-stanza [ERROR] chain under the RUNNING HANDLER
+        # banner, ahead of the fatal line (live-verified vs ansible-core
+        # 2.21.6, issue #2298). The handler path returned the result with
+        # no chain at all, so only the fatal line showed. Printed inline
+        # rather than stashed - a handler's result displays immediately
+        # after this call, with no batch group to defer past - and
+        # emit_finalization_error_block dedups a looped handler's repeats.
+        if ex.is_a?(UndefinedVariableError)
+          emit_finalization_error_block(handler, ex, host)
+        end
         result = finalization_failure_json(ex, handler)
         # Not routed through apply_changed_failed_when - failed_when:/
         # changed_when: only reinterpret a MODULE result, and arg

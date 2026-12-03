@@ -55,6 +55,42 @@ describe "handler when: failure error chain (handler_when_error_chain_test.cr)" 
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  it "prints the arg-finalization chain before a failing handler's fatal line" do
+    playbook = File.tempname("handler-arg-finalization-chain", ".yml")
+    File.write(playbook, <<-YAML
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - command: "true"
+            changed_when: true
+            notify: Restart php-fpm
+        handlers:
+          - name: Restart php-fpm
+            service:
+              name: php{{ php_version }}-fpm
+              state: restarted
+      YAML
+    )
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+    status.success?.must_equal(false)
+    text.must_include("RUNNING HANDLER [Restart php-fpm]")
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.service' " \
+                      "failed: Error while resolving value for 'name': 'php_version' is undefined")
+    text.must_include("Task failed.\nOrigin: ")
+    text.scan("<<< caused by >>>").size.must_equal(2)
+    text.must_include("Finalization of task args for 'ansible.builtin.service' failed.")
+    banner_at = text.index!("RUNNING HANDLER [Restart php-fpm]")
+    first_cause_at = text.index!("<<< caused by >>>")
+    fatal_at = text.index!("fatal: [localhost]")
+    (banner_at < first_cause_at).must_equal(true)
+    (first_cause_at < fatal_at).must_equal(true)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "prints a looped handler's chain once, before its per-item failed lines" do
     playbook = File.tempname("handler-loop-when-chain", ".yml")
     File.write(playbook, <<-YAML

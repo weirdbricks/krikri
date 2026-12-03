@@ -1,0 +1,20 @@
+---
+- name: Start Redis
+  service:
+    name: redis-server
+    state: started
+
+- name: Restart Redis
+  service:
+    name: redis-server
+    state: restarted
+
+- name: Reload Redis
+  service:
+    name: redis-server
+    state: reloaded
+
+- name: Restart php-fpm
+  service:
+    name: php{{ php_version }}-fpm
+    state: restarted
