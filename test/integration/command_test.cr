@@ -192,6 +192,22 @@ describe "command plugin" do
     result["_ansible_error_detail"].as_s.must_include(missing)
   end
 
+  it "runs the command in the inherited cwd when chdir: is an empty string, matching Ansible's falsy check" do
+    # redhat_sap.sap_s4hana_deployment's role defaults leave its sapcar path
+    # blank, so its "Use SAPCAR to extract SWPM SAR file" task's
+    # `chdir: "{{ sap_s4hana_deployment_sapcar_path }}"` renders to "". Real
+    # command.py gates its os.chdir on Python truthiness (`if chdir:`), so an
+    # empty string is no chdir at all: the command runs in the module's own
+    # cwd and fails only for its own reasons (issue #2265 - ansible's exec of
+    # the resulting "/" reported EACCES). This engine took "" as a real chdir
+    # and failed the task with "Unable to change directory before execution."
+    result = PluginSpecHelper.run("command", {"cmd" => "echo empty-chdir-ok", "chdir" => ""})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["rc"].as_i64.must_equal(0)
+    result["stdout"].as_s.must_equal("empty-chdir-ok")
+  end
+
   it "expands a leading ~ in creates: before checking existence, matching Ansible's expanduser" do
     # Real bug found benchmarking geerlingguy.composer: its own
     # composer_home_path default is the literal string '~/.composer',

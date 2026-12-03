@@ -1,0 +1,17 @@
+
+PLAY [redhat_sap.sap_s4hana_deployment] ****************************************
+
+TASK [redhat_sap.sap_s4hana_deployment : Use SAPCAR to extract SWPM SAR file] ***
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 13] Permission denied: b'/'
+Origin: <WORK>/roles/redhat_sap.sap_s4hana_deployment/tasks/main.yml:3:3
+
+1 ---
+2
+3 - name: Use SAPCAR to extract SWPM SAR file
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": "/ -xvf / -manifest SIGNATURE.SMF", "msg": "Error executing command.", "rc": 13, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

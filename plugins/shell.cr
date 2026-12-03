@@ -205,7 +205,7 @@ module Krikri
       # checks below resolve a RELATIVE path against it, matching
       # Ansible's command/shell action plugin. Same kyl191.openvpn-shaped
       # divergence as command.cr's copy of this fix - see that one.
-      chdir = @params["chdir"]?
+      chdir = chdir_param
 
       # real command.py os.chdir()s BEFORE its creates:/removes: checks, so a
       # bad chdir fails the task even when creates:/removes: would skip it

@@ -1,0 +1,11 @@
+---
+# redhat_sap.sap_s4hana_deployment, exactly as the round ran it: the play
+# handed the whole role over, and roles/ carries that role's own tasks/main.yml
+# and defaults/main.yml verbatim. The round's play was `become: true` on its
+# host; the corpus never escalates (the task fails before privilege matters,
+# and the divergent chdir/cmd values are resolved first). See NOTES.md.
+- name: redhat_sap.sap_s4hana_deployment
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - redhat_sap.sap_s4hana_deployment
