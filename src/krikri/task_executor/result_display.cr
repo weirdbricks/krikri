@@ -374,6 +374,12 @@ module Krikri
         frames.last.parts << PendingDeprecation.new(dedupe, key, lines, entry)
         return
       end
+      # A task `vars:` value rendering eagerly at vars-context build: real
+      # templates it only at the render that consumes it, so the block
+      # replays there (see #begin_eager_var_deprecation_capture).
+      if capture_eager_var_deprecation(-> { emit_or_defer_deprecation(dedupe, key, lines, entry) })
+        return
+      end
       # DEPRECATION_WARNINGS is checked where the block would PRINT, never
       # where it is captured: the capture above still carries *entry*, so a
       # task's `register:` keeps the deprecation real also keeps.
@@ -747,6 +753,90 @@ module Krikri
     # reading both a top-level fact and the `vars` dict replays one block
     # each, in the order they were read.
     @@deferred_fact_deprecations = {} of Fiber => Array(Array(Proc(Nil)))
+
+    # ansible-core templates a task-level `vars:` value LAZILY, at whichever
+    # render CONSUMES the value, so every deprecation that value's own
+    # template raises belongs to that consuming render's position, in the
+    # order the eager pre-render here (TaskExecutor#render_task_vars) raised
+    # it - a fact read (issue #1022), the `vars`-dict read (issue #1028),
+    # and the import-time block a `filter_plugins/*.py` scan prints when the
+    # pre-render happens to be the run's first filter-bearing compile
+    # (issue #2262: bodsch.mariadb's task-name render pre-rendered its
+    # `params` value, printing the role's `_collections_compat` block ahead
+    # of the name's own fact block). The eager pass records each block here
+    # against the value's name; #flush_pending_eager_var_deprecations
+    # replays them when the name next resolves.
+    @@pending_eager_var_deprecations = {} of String => Array(Proc(Nil))
+    @@eager_var_deprecation_captures = {} of Fiber => Array(Array(Proc(Nil)))
+
+    def self.begin_eager_var_deprecation_capture(name : String, & : -> T) : T forall T
+      buffer = [] of Proc(Nil)
+      stack = (@@eager_var_deprecation_captures[Fiber.current] ||= Array(Array(Proc(Nil))).new)
+      stack.push(buffer)
+      begin
+        yield
+      ensure
+        stack.pop
+        @@eager_var_deprecation_captures.delete(Fiber.current) if stack.empty?
+        # A render that read nothing must not discard readings an EARLIER
+        # render of the same name recorded and no render has consumed yet:
+        # a dynamic include hands its rendered `vars:` values to the tasks
+        # it loads, whose own render of such a value re-reads nothing (the
+        # text is already resolved) - dropping the include's readings there
+        # lost the block real prints when one of those tasks consumes the
+        # value (issue #2177, live-verified against 2.21.6).
+        # A later eager render of the same name appends to what an earlier
+        # one already recorded instead of replacing it: the second pass
+        # only re-reads what it actually renders again, while a block the
+        # first pass earned and the second cannot repeat - a
+        # filter_plugins import's deprecation, printed once per run - would
+        # otherwise be dropped. Replays dedupe per Origin/text, so a read
+        # both passes made still prints once.
+        if existing = @@pending_eager_var_deprecations[name]?
+          existing.concat(buffer) unless buffer.empty?
+        else
+          @@pending_eager_var_deprecations[name] = buffer
+        end
+      end
+    end
+
+    # Records *block* against the innermost open eager `vars:` render, so it
+    # replays at that value's consuming render instead of printing now -
+    # false when no eager render is open, where the caller prints as usual.
+    def self.capture_eager_var_deprecation(block : -> Nil) : Bool
+      return false unless stack = @@eager_var_deprecation_captures[Fiber.current]?
+      return false if stack.empty?
+      stack.last << -> { block.call }
+      true
+    end
+
+    # Replays the blocks captured while *name*'s value rendered eagerly (see
+    # #begin_eager_var_deprecation_capture), now that a render is consuming
+    # the value. The pending list is consumed with them: a second use of the
+    # same value reads nothing again, and real templates the value once per
+    # consuming operation with the deprecate tag keeping the first access
+    # only.
+    #
+    # While another value's eager render is still open (a capture on this
+    # fiber), the blocks belong to THAT value's eventual consumer rather
+    # than to this operation: real templates a value the rendering value
+    # consumes inside the same operation, so `params` =
+    # lookup('first_found', params_) read from a task's `when:` prints
+    # `params_`'s block when the when: consumes `params` - lotusnoir
+    # .apps_snoopy's include_vars showed none at all while `params_`'s
+    # readings stayed pending forever (issue #1731).
+    def self.flush_pending_eager_var_deprecations(name : String) : Nil
+      base = name.strip.split(/[.\[]/, 2)[0]
+      return if base.empty?
+      readings = @@pending_eager_var_deprecations.delete(base) || return
+      if stack = @@eager_var_deprecation_captures[Fiber.current]?
+        unless stack.empty?
+          stack.last.concat(readings)
+          return
+        end
+      end
+      readings.each(&.call)
+    end
 
     def self.emit_top_level_fact_deprecation(origin : String?) : Nil
       return unless origin

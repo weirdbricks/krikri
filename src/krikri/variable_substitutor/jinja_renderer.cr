@@ -493,17 +493,20 @@ module Krikri
         VarSubstitutor.enter_expression_eval
         VarSubstitutor.push_expression_op_scope if scoped
         begin
-          JinjaRenderer.force_whole_structure_leaves!(expr, @vars)
-          # jinja2 reads every name the expression loads as the frame opens,
-          # before this engine's lazy resolution would - see
-          # VarSubstitutor.emit_expression_fact_deprecations.
-          VarSubstitutor.emit_expression_fact_deprecations(node, @vars, jinja_resolver)
           # Same deferred filter_plugins trigger as #render! (a structured
           # expression's own AST decides, so `{{ 1 + 1 }}` stays silent
           # where `{{ x | first }}` triggers, exactly like real ansible);
           # every structured-eval path (whole-span native typing, msg
           # leaves, conditional structured probes) funnels through here.
+          # Real compiles the expression before its frame opens, so a
+          # filter_plugins import's deprecation prints ahead of the fact
+          # reads the expression then makes (issue #2262).
           Krikri::PythonFilterRunner.scan_for_filter_use(node, @vars["playbook_dir"]?.try(&.as_s?))
+          JinjaRenderer.force_whole_structure_leaves!(expr, @vars)
+          # jinja2 reads every name the expression loads as the frame opens,
+          # before this engine's lazy resolution would - see
+          # VarSubstitutor.emit_expression_fact_deprecations.
+          VarSubstitutor.emit_expression_fact_deprecations(node, @vars, jinja_resolver)
           value = VarSubstitutor.with_prepared_value_scope do
             # The operation's value provenance, for a filter that deprecates
             # its INPUT (see VarSubstitutor#opaque_value_origin).

@@ -3862,11 +3862,8 @@ module Krikri
       # vars-context build): the reading belongs to whichever render
       # CONSUMES the value, so it is recorded against the value's name
       # instead of displayed - see #capture_var_deprecations.
-      if captures = @@var_deprecation_captures[Fiber.current]?
-        unless captures.empty?
-          captures.last << -> { emit_fact_deprecation(origin) }
-          return
-        end
+      if ResultDisplay.capture_eager_var_deprecation(-> { emit_fact_deprecation(origin) })
+        return
       end
       # A deferred scope displays nothing unless its dynamic include ends up
       # skipped, so the operation record must not be spent on it: the tasks
@@ -4133,56 +4130,27 @@ module Krikri
     # next resolves - under the consuming operation's identity. Each
     # reading is stored as its own replay closure so the fact and
     # `vars`-dict reads one value makes each re-emit as their own block
-    # kind (issue #1028).
-    @@pending_var_deprecations = {} of String => Array(Proc(Nil))
-    @@var_deprecation_captures = {} of Fiber => Array(Array(Proc(Nil)))
-
+    # kind (issue #1028). The buffer itself lives in ResultDisplay
+    # (#begin_eager_var_deprecation_capture) so the deprecation funnel can
+    # record the blocks that ride no read site - a filter_plugins import's
+    # block in particular - in the same raise order.
     def self.capture_var_deprecations(name : String, & : -> T) : T forall T
-      buffer = [] of Proc(Nil)
-      stack = (@@var_deprecation_captures[Fiber.current] ||= Array(Array(Proc(Nil))).new)
-      stack.push(buffer)
-      begin
-        yield
-      ensure
-        stack.pop
-        @@var_deprecation_captures.delete(Fiber.current) if stack.empty?
-        # A render that read nothing must not discard readings an EARLIER
-        # render of the same name recorded and no render has consumed yet:
-        # a dynamic include hands its rendered `vars:` values to the tasks
-        # it loads, whose own render of such a value re-reads nothing (the
-        # text is already resolved) - dropping the include's readings there
-        # lost the block real prints when one of those tasks consumes the
-        # value (issue #2177, live-verified against 2.21.6).
-        @@pending_var_deprecations[name] = buffer unless buffer.empty? && @@pending_var_deprecations.has_key?(name)
+      # The same laziness covers the import-time blocks a
+      # `filter_plugins/*.py` scan raises: real imports those files at the
+      # first filter-bearing template COMPILE, so an eager render that is
+      # the run's first one must not print them ahead of an earlier
+      # render's blocks (issue #2262).
+      Krikri::PythonFilterRunner.within_eager_var_render do
+        ResultDisplay.begin_eager_var_deprecation_capture(name) { yield }
       end
     end
 
     # Replays the readings captured while *name*'s value rendered eagerly
     # (see #capture_var_deprecations), now that a render is consuming the
-    # value. The pending list is consumed with them: a second use of the
-    # same value reads no facts again, and real templates the value once
-    # per consuming operation with the deprecate tag keeping the first
-    # access only.
-    #
-    # While another value's eager render is still open (a capture on this
-    # fiber), the readings belong to THAT value's eventual consumer rather
-    # than to this operation: real templates a value the rendering value
-    # consumes inside the same operation, so `params` =
-    # lookup('first_found', params_) read from a task's `when:` prints
-    # `params_`'s block when the when: consumes `params` - lotusnoir
-    # .apps_snoopy's include_vars showed none at all while `params_`'s
-    # readings stayed pending forever (issue #1731).
+    # value - ResultDisplay#flush_pending_eager_var_deprecations owns the
+    # buffer and the nested-capture rule.
     def self.flush_pending_var_deprecations(name : String) : Nil
-      base = name.strip.split(/[.\[]/, 2)[0]
-      return if base.empty?
-      readings = @@pending_var_deprecations.delete(base) || return
-      if captures = @@var_deprecation_captures[Fiber.current]?
-        unless captures.empty?
-          captures.last.concat(readings)
-          return
-        end
-      end
-      readings.each(&.call)
+      ResultDisplay.flush_pending_eager_var_deprecations(name)
     end
 
     # Emits the internal-`vars`-dict deprecation for a placeable Origin
@@ -4204,11 +4172,8 @@ module Krikri
       # declaration, printed at the consuming render (live-verified vs
       # 2.21.6) - so it is recorded instead of displayed, like the fact
       # read above (issue #1022's replay machinery).
-      if captures = @@var_deprecation_captures[Fiber.current]?
-        unless captures.empty?
-          captures.last << -> { emit_vars_dict_deprecation(origin) }
-          return
-        end
+      if ResultDisplay.capture_eager_var_deprecation(-> { emit_vars_dict_deprecation(origin) })
+        return
       end
       if ResultDisplay.deferring_fact_deprecations?
         ResultDisplay.emit_vars_dict_deprecation(origin)
