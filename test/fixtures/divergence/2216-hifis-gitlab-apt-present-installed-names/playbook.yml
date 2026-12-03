@@ -1,0 +1,41 @@
+---
+# hifis.gitlab's "Install GitLab Dependencies" task from tasks/install.yml:8,
+# verbatim apart from `use: apt` and `become`: the role's `package:` derives
+# its backend from ansible_pkg_mgr (the round's host was Ubuntu), which no
+# local run reproduces, and the corpus never runs as root.
+#
+# This is the task behind the round's divergent block: it handed apt-get the
+# WHOLE requested list, so the already-installed openssl was upgraded to its
+# candidate version on krikri's host where ansible's still had it pending -
+# and the role's next apt call ("Install or upgrade GitLab.") then printed
+# `11 not upgraded` against ansible's `13` (issue #2216). What both engines
+# hand apt-get is the divergence; `--check` makes it observable without
+# installing anything.
+- name: hifis.gitlab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # vars/Ubuntu.yml's gitlab_dependencies, narrowed to one name every Debian
+    # host has and one it never does: the divergence only shows on a MIXED
+    # list, and which of the role's six dependencies (apt-transport-https,
+    # curl, gnupg, openssh-server, openssl, tzdata) are already installed
+    # varies per host. `bash` stands in for the round's installed half,
+    # `hello` for the gnupg its Ubuntu host was missing.
+    gitlab_dependencies:
+      - bash
+      - hello
+  tasks:
+    - name: Install GitLab Dependencies
+      ansible.builtin.package:
+        name: "{{ gitlab_dependencies }}"
+        state: present
+        use: apt
+      register: gitlab_dependencies_result
+
+    # The module's own stdout is apt-get's (bin/apt-get, on PATH via env.txt),
+    # and a successful check-mode task prints only "changed:" - so without
+    # this the transcript would hide which names reached the CLI.
+    - name: Show what apt-get was asked to install
+      ansible.builtin.debug:
+        var: gitlab_dependencies_result.stdout
