@@ -5,6 +5,7 @@ require "yaml"
 require "./collection_index"
 require "./bigint_json"
 require "./version"
+require "./plugin_helpers/python_lib_gate"
 
 # Runner for role-private custom modules - a role's own `library/*.py`,
 # outside the plugin set this engine ships as native binaries.
@@ -664,6 +665,39 @@ module Krikri
 
         main()
         PYTHON
+    end
+
+    # The interpreter real launches a module source with, as the ONE text
+    # its shell command carries: module_common's _extract_interpreter
+    # splits `#!/usr/bin/env python3` into the interpreter `/usr/bin/env`
+    # plus the argument `python3`, and _get_shebang then only REPLACES the
+    # interpreter when its basename is `python` (ansible_python_interpreter
+    # or the discovery fact) - any other name keeps its own path unless an
+    # `ansible_<name>_interpreter` var overrides it. The arguments always
+    # stay as written, so a line like `#!/usr/bin/python -tt` keeps them
+    # too.
+    #
+    # nil when the line is the bare `#!/usr/bin/python` the discovery path
+    # already resolves (nothing new to say) or when the source carries no
+    # interpreter line at all (a new-style module then defaults to
+    # /usr/bin/python).
+    #
+    # Only the first line is read, so a caller already holding the source
+    # needs no second read.
+    def shebang_launch_text(source : String, vars : Hash(String, JSON::Any)?) : String?
+      first = source.lines.first?
+      return nil unless first && first.starts_with?("#!")
+      words = first[2..].split(/\s+/).reject(&.empty?)
+      return nil if words.empty?
+      interpreter = words.shift
+      name = File.basename(interpreter)
+      if name == "python"
+        return nil if words.empty?
+        return ([Krikri.interpreter_from_vars(vars) || "/usr/bin/python"] + words).join(" ")
+      end
+      override = vars.try(&.["ansible_#{name}_interpreter"]?).try(&.as_s?)
+      resolved = override.try { |value| value.strip.presence } || interpreter
+      ([resolved] + words).join(" ")
     end
 
     # Ansible refuses to ship a module payload whose first line is

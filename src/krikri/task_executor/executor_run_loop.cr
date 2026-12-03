@@ -3688,14 +3688,22 @@ module Krikri
       # _get_shebang's falsy value re-enters discovery, so the task runs.
       explicit = configured
       explicit = nil if explicit.try { |value| value.empty? || value == Krikri::NONE_SENTINEL || value.starts_with?("auto") }
-      interpreter = explicit || vars_context["discovered_interpreter_python"]?.try(&.as_s?)
+      # A module source this engine runs as python (a role-private or
+      # playbook-adjacent library/ file) is launched by real through its
+      # OWN interpreter line, which beats both the discovery fact and
+      # ansible_python_interpreter unless that line names a `python`
+      # interpreter - module_common's _get_shebang (see
+      # PythonModuleRunner.shebang_launch_text for the resolution).
+      shebang_launch = module_shebang_launch(task, vars_context)
+      interpreter = shebang_launch || explicit || vars_context["discovered_interpreter_python"]?.try(&.as_s?)
       return nil unless interpreter && !interpreter.empty?
 
       if PluginManager.remote_execution?(task.module_name, exec_host, vars_context, context_first: exec_host == host)
         # The discovered fact came from a probe that ran ON the target,
-        # so only a configured path can name an interpreter that is not
-        # there.
-        return nil unless explicit
+        # so only an interpreter named off the target - a configured
+        # path, or the module source's own interpreter line - can be
+        # missing there.
+        return nil unless explicit || shebang_launch
         missing, dash_shell = remote_interpreter_probe(exec_host, vars_context, interpreter)
         return nil unless missing
         module_stderr, module_stdout = interpreter_missing_capture(interpreter, exec_host.connection_host, dash_shell)
@@ -3740,6 +3748,40 @@ module Krikri
       end
       {"Shared connection to #{remote_addr} closed.\r\n",
        dash_shell ? "/bin/sh: 1: #{interpreter}: not found\r\n" : "/bin/sh: line 1: #{interpreter}: No such file or directory\r\n"}
+    end
+
+    # The interpreter line of the module SOURCE this task would run
+    # through py_module, resolved the way real launches it, or nil when
+    # the task runs no such source or the line says nothing real's
+    # discovery path would not (see
+    # PythonModuleRunner.shebang_launch_text).
+    #
+    # Real's shell command puts that text and the payload path through
+    # one shell word list (ShellBase.build_module_command's shlex.join),
+    # so a line carrying ARGUMENTS - `#!/usr/bin/env python3`, the shape
+    # bodsch.syslog_ng's own library/syslog_cmd.py has - ships as the
+    # single quoted word `'/usr/bin/env python3' <payload>`: the target's
+    # sh can exec neither that path nor that command and answers
+    # "not found" even where python3 resolves, which real's action layer
+    # turns into the module-interpreter-not-found failure (issue #2263,
+    # live-verified vs 2.21.6).
+    private def module_shebang_launch(task : Task, vars_context : Hash(String, JSON::Any)) : String?
+      unavailable = task.unavailable_module || return nil
+      # A role's action_plugins/<name>.py wins real's lookup over the
+      # library/ placeholder beside it and runs on the CONTROLLER, so no
+      # interpreter line is launched for that pair.
+      return nil if action_plugin_source_for(task)
+      path = PythonModuleRunner.find_source(
+        PythonModuleRunner.short_name(unavailable),
+        task.role_path,
+        @playbook_dir
+      ) || return nil
+      source = begin
+        File.read(path)
+      rescue
+        return nil
+      end
+      PythonModuleRunner.shebang_launch_text(source, vars_context)
     end
 
     private def execute_task_once(
