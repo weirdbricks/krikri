@@ -1311,11 +1311,11 @@ module Krikri
 
         if register_name = task.register
           unless register_name.empty?
-            @registered_vars[host.name][register_name] = JSON::Any.new({
+            store_registered_var(host, register_name, JSON::Any.new({
               "changed" => JSON::Any.new(false),
               "failed"  => JSON::Any.new(failed),
               "results" => JSON::Any.new(item_results),
-            } of String => JSON::Any)
+            } of String => JSON::Any))
             @hv_generation += 1
           end
         end
@@ -1585,11 +1585,11 @@ module Krikri
       # assignment).
       if register_name = task.register
         unless register_name.empty?
-          @registered_vars[host.name][register_name] = JSON::Any.new({
+          store_registered_var(host, register_name, JSON::Any.new({
             "changed"       => JSON::Any.new(false),
             "failed"        => JSON::Any.new(false),
             "ansible_facts" => include_vars_wrapped_facts(name_key, loaded),
-          } of String => JSON::Any)
+          } of String => JSON::Any))
           @hv_generation += 1
         end
       end
@@ -1736,11 +1736,11 @@ module Krikri
 
       if register_name = task.register
         unless register_name.empty?
-          @registered_vars[host.name][register_name] = JSON::Any.new({
+          store_registered_var(host, register_name, JSON::Any.new({
             "changed"       => JSON::Any.new(false),
             "failed"        => JSON::Any.new(false),
             "ansible_facts" => include_vars_wrapped_facts(name_key, combined),
-          } of String => JSON::Any)
+          } of String => JSON::Any))
           @hv_generation += 1
         end
       end
@@ -2057,7 +2057,7 @@ module Krikri
           registered["ansible_facts"] = include_vars_wrapped_facts(name_key, Hash(String, JSON::Any).new)
           registered["changed"] = JSON::Any.new(false)
           registered["failed_when_result"] = JSON::Any.new(false)
-          @registered_vars[host.name][register_name] = JSON::Any.new(registered)
+          store_registered_var(host, register_name, JSON::Any.new(registered))
         end
       end
       # A failed_when:-suppressed delegated include_vars: still prints

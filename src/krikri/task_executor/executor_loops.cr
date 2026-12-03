@@ -3462,7 +3462,7 @@ module Krikri
           # shape table). The aggregate here bypasses register_result, so
           # the same normalization runs at this write.
           ResultShape.normalize_registered!(aggregate)
-          @registered_vars[host.name][register_name] = JSON::Any.new(aggregate)
+          store_registered_var(host, register_name, JSON::Any.new(aggregate))
           @hv_generation += 1
         end
       end

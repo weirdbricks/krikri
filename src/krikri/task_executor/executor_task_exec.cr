@@ -2247,7 +2247,7 @@ module Krikri
         aggregate["results"] = JSON::Any.new(entries)
       end
       ResultShape.normalize_registered!(aggregate)
-      @registered_vars[host.name][register_name] = JSON::Any.new(aggregate)
+      store_registered_var(host, register_name, JSON::Any.new(aggregate))
       @hv_generation += 1
     end
 
@@ -5012,7 +5012,7 @@ module Krikri
       # module-order restore, whose tail this partition now wraps.
       ResultShape.normalize_registered!(result_hash)
       registered = with_command_lines_augmented(JSON::Any.new(result_hash), omit_command_lines: omit_command_lines)
-      @registered_vars[host.name][register_name] = registered
+      store_registered_var(host, register_name, registered)
       # Write-time unsafe marking - the per-task context build marks these
       # stores too, but a host that never executes again would otherwise
       # never get its write marked, and a cross-host hostvars read of this

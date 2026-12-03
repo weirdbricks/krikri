@@ -76,9 +76,15 @@ module Krikri
     # Process-wide compiled regex cache for dynamic `is match(...)` / `is search(...)` patterns.
     @@compiled_regex_cache = Hash(String, Regex).new
 
-    def self.cached_regex(pattern : String, anchored : Bool) : Regex
-      key = anchored ? "^(?:#{pattern})" : pattern
-      @@compiled_regex_cache[key] ||= Regex.new(key)
+    def self.cached_regex(pattern : String, anchored : Bool, options : Regex::Options = Regex::Options::None) : Regex
+      # Python's re.match only ever anchors the START of the subject, even
+      # under re.M - an outer `^` would be reinterpreted as "any line
+      # start" by the multiline flag, so the wrap has to be `\A`.
+      source = anchored ? "\\A(?:#{pattern})" : pattern
+      # Ignorecase/multiline are part of the compiled artifact, so a
+      # flagged search must not reuse the bare pattern's regex.
+      key = options.value == 0 ? source : "#{options.value}:#{source}"
+      @@compiled_regex_cache[key] ||= Regex.new(source, options)
     end
 
     # Translate a Crystal/PCRE2 pattern-compile failure into the Python
@@ -91,7 +97,7 @@ module Krikri
     # two are relocated by scanning the pattern - escapes skipped, a `]`
     # immediately after `[` a literal member (`[]]` is a class containing
     # `]`), class contents ignored for the paren scan. The anchored `is
-    # match` cache key carries the `^(?:` wrap, so offsets taken from a
+    # match` cache key carries the `\A(?:` wrap, so offsets taken from a
     # wrap-only failure shift by 3.
     private def self.raise_regex_test_error(test_name : String, pattern : String, wrapped_error : Exception, anchored : Bool) : NoReturn
       error = begin
@@ -1555,6 +1561,19 @@ module Krikri
         var_expr = test_match[1].strip
         negate = !test_match[2]?.nil?
         anchored = test_match[3] == "match"
+        # Ansible's test signature is
+        # `search(value, pattern='', ignorecase=False, multiline=False)`:
+        # the pattern binds positionally OR as the named `pattern` kwarg,
+        # and each flag binds either positionally (`search(p, True)`) or by
+        # name. Reading the whole argument list as one expression - what
+        # this did through round 29938266 - turned
+        # `"nftables.socket", multiline=True` (RedHatOfficial.
+        # rhel9_cis_server_l1's own `socket_file_exists.stdout_lines is
+        # search("nftables.socket", multiline=True)`) into an EMPTY
+        # pattern, and an empty regex matches every string: that role's
+        # nftables.socket task ran where Ansible skips it, and failed with
+        # "Could not find the requested service nftables.socket" (exit 2).
+        positional, kwargs = split_test_call_args(test_match[4].strip)
         # The pattern argument is itself a Jinja2 expression - most often
         # a quoted literal, but just as validly a bare variable reference
         # (`is not search(adguardhome_version)`, a real
@@ -1569,11 +1588,19 @@ module Krikri
         # `evaluate_value` already resolves both cases correctly (quoted
         # literal -> its text, bare word -> variable lookup), so route
         # through it exactly like `var_expr` just below.
-        pattern = case pv = evaluate_value(test_match[4].strip, vars)
+        pattern_expr = positional[0]? || kwargs["pattern"]? || ""
+        pattern = case pv = evaluate_value(pattern_expr, vars)
                   when String then pv
                   when Nil    then ""
                   else             pv.to_s
                   end
+
+        # Python's re.M moves ^/$ to line boundaries but keeps `.` from
+        # crossing newlines, which Crystal spells MULTILINE_ONLY (its
+        # MULTILINE is PCRE's MULTILINE|DOTALL combination).
+        options = Regex::Options::None
+        options |= Regex::Options::IGNORE_CASE if test_flag?(positional[1]? || kwargs["ignorecase"]?, vars)
+        options |= Regex::Options::MULTILINE_ONLY if test_flag?(positional[2]? || kwargs["multiline"]?, vars)
 
         # Ansible's regex test stringifies a non-string with Python str(),
         # so a null role default (`service_name:` in defaults/main.yml) is
@@ -1600,7 +1627,7 @@ module Krikri
         # failed: ..." - not a silent non-match; PCRE2's own wording and
         # offsets differ from Python's, so translate them.
         matched = begin
-          !!(str_value =~ cached_regex(pattern, anchored))
+          !!(str_value =~ cached_regex(pattern, anchored, options))
         rescue e : Regex::Error | ArgumentError
           raise_regex_test_error(anchored ? "match" : "search", pattern, e, anchored)
         end
@@ -2124,6 +2151,38 @@ module Krikri
       end
 
       nil
+    end
+
+    # Jinja2 call-argument parsing for the regex tests: positionals in
+    # signature order, plus the trailing kwargs
+    # (`search(pattern, multiline=True)` binds one of each).
+    private def self.split_test_call_args(args : String) : {Array(String), Hash(String, String)}
+      positional = [] of String
+      kwargs = {} of String => String
+      split_by_operator(args, ",").each do |arg|
+        stripped = arg.strip
+        if kw = stripped.match(/\A([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/)
+          kwargs[kw[1]] = stripped[kw[0].size..].strip
+        else
+          positional << stripped
+        end
+      end
+      {positional, kwargs}
+    end
+
+    # The ignorecase/multiline arguments are read as plain `if flag:` inside
+    # Ansible's test body, so Python truthiness applies to whatever they
+    # resolved to - `multiline=True` is a literal bool, not a variable
+    # lookup, and a stored "False" STRING is still truthy there.
+    private def self.test_flag?(expr : String?, vars : Hash(String, JSON::Any)) : Bool
+      return false unless expr
+      case expr.strip
+      when "True", "true"   then return true
+      when "False", "false" then return false
+      when "None", "none"   then return false
+      end
+      value = resolve_test_operand(expr, vars)
+      value.nil? ? false : python_truthy?(value)
     end
 
     private def self.split_by_operator(condition : String, operator : String) : Array(String)

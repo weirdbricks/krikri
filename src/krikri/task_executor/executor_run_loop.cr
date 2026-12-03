@@ -1622,7 +1622,7 @@ module Krikri
       return if register_name.nil? || register_name.empty?
 
       if value = @registered_vars[@hosts.first.name][register_name]?
-        @registered_vars[host.name][register_name] = value
+        store_registered_var(host, register_name, value)
         @hv_generation += 1
       end
     end

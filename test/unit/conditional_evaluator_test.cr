@@ -1302,6 +1302,40 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate(%(lst is not search("'")), v).must_equal(false)
     end
 
+    it "binds the regex tests' pattern kwarg and ignorecase/multiline flags" do
+      # RedHatOfficial.rhel9_cis_server_l1's own
+      # `socket_file_exists.stdout_lines is search("nftables.socket",
+      # multiline=True)`: the whole argument list used to be read as ONE
+      # pattern expression, which resolves to "" - and an empty regex
+      # matches every string, so the task ran (and failed with "Could not
+      # find the requested service nftables.socket") where Ansible skips it.
+      v = Hash(String, JSON::Any).new
+      v["lines"] = JSON.parse("[]")
+      v["blob"] = JSON::Any.new("first\nNFtables.SOCKET\nlast")
+      v["multi"] = JSON::Any.new(true)
+
+      Krikri::ConditionalEvaluator.evaluate(%(lines is search("nftables.socket", multiline=True)), v).must_equal(false)
+
+      # ignorecase binds 2nd positionally or by name.
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("nftables.socket", True)), v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("nftables.socket", ignorecase=True)), v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("nftables.socket")), v).must_equal(false)
+
+      # multiline moves ^/$ to line boundaries only - Python's re.M still
+      # keeps `.` from crossing a newline.
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("^NFtables\\.SOCKET$", multiline=True)), v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("first.last", multiline=True)), v).must_equal(false)
+      # A flag may come from a variable, and `pattern` works as a kwarg
+      # without a positional.
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search("^NFtables\\.SOCKET$", multiline=multi)), v).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate(%(blob is search(pattern="^NFtables\\.SOCKET$", multiline=True)), v).must_equal(true)
+
+      # Python's re.match anchors at the START of the subject even under
+      # re.M, so a match on a mid-string line is not a match.
+      Krikri::ConditionalEvaluator.evaluate(%(blob is match("NFtables", True, True)), v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate(%(blob is match("first", True, True)), v).must_equal(true)
+    end
+
     it "raises Ansible's test-plugin failure wording for a pattern that fails to compile" do
       # `is search("[")` - an unescaped loop item as the pattern - is a
       # task-failing re.error in Ansible, worded in Python's re module's
