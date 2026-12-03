@@ -17,12 +17,14 @@ on:
   workflow_dispatch: {} # allow a manual run too
 
 permissions:
-  contents: write
-  actions: write # the workflow_dispatch of release.yml below
+  contents: read
 
 jobs:
   tag-if-new:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # the workflow_dispatch of release.yml below
     steps:
       - uses: actions/checkout@v4
         with:

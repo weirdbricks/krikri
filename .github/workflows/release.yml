@@ -24,8 +24,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: write
-  actions: write # dispatching brew-test.yml below
+  contents: read
 
 jobs:
   build:
@@ -253,6 +252,9 @@ jobs:
     name: Publish release
     needs: [build, build-macos]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # dispatching brew-test.yml below
     steps:
       # Checked out first, before "Download artifacts" populates dist/ -
       # actions/checkout runs `git clean -ffdx` on the workspace by
