@@ -1,0 +1,17 @@
+
+PLAY [manala.deploy] ***********************************************************
+
+TASK [manala.deploy : setup > Create structure] ********************************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: ''
+Origin: <WORK>/roles/manala.deploy/tasks/setup.yml:3:3
+
+1 ---
+2
+3 - name: setup > Create structure
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 2] No such file or directory: ''"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

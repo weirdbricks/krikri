@@ -140,8 +140,15 @@ module Krikri
     # its errors: required, then type conversion, then choices, then
     # required_if, then unsupported parameters last.
     private def argument_failure : PluginResult?
-      path = @params["path"]?.presence || @params["dest"]?.presence
-      return missing_required_error(["path"]) if path.nil?
+      # Real's required check is key PRESENCE, not truthiness: a `path:`
+      # that rendered to null still counts as supplied, and the path-typed
+      # coercion then turns it into '' (check_type_str's None -> ''
+      # equivalency, kept for pre-2.19 behaviour), so the module reaches
+      # os.makedirs('') and crashes there. manala.deploy's defaults leave
+      # `manala_deploy_dir: ~`, which diverged here as a spurious
+      # "missing required arguments: path" (issue #2286, round
+      # round29938549).
+      return missing_required_error(["path"]) unless @params.has_key?("path") || @params.has_key?("dest")
 
       if value = invalid_int_param("keep_releases")
         return int_type_error("keep_releases", value)
@@ -378,7 +385,7 @@ module Krikri
           begin
             Dir.mkdir_p(path)
           rescue ex : File::Error
-            return {false, PluginResult.new(changed: false, failed: true, msg: "#{path}: #{ex.message}")}
+            return {false, mkdir_failure(path, ex)}
           end
         end
       end
@@ -387,6 +394,29 @@ module Krikri
       attrs_changed, failure = apply_file_attrs(path, check_mode)
       return {created, failure} if failure
       {created || attrs_changed, nil}
+    end
+
+    # os.makedirs' OSError is uncaught inside real's module, so ansible-core
+    # reports it as the module-crash chain "Task failed: Module failed: <os
+    # error>" rather than a fail_json msg - the shape a blank `path:` gets
+    # once it has been coerced to '' (issue #2286).
+    private def mkdir_failure(path : String, error : File::Error) : PluginResult
+      detail = os_error_text(path, error)
+      PluginResult.new(changed: false, failed: true, msg: "Task failed: Module failed: #{detail}")
+    end
+
+    # Python's OSError.__str__ carries the errno's own wording and the path
+    # repr, which is what the crash chain above shows.
+    private def os_error_text(path : String, error : File::Error) : String
+      errno = error.os_error.try(&.value)
+      case errno
+      when  1 then "[Errno 1] Operation not permitted: '#{path}'"
+      when  2 then "[Errno 2] No such file or directory: '#{path}'"
+      when 13 then "[Errno 13] Permission denied: '#{path}'"
+      when 17 then "[Errno 17] File exists: '#{path}'"
+      when 20 then "[Errno 20] Not a directory: '#{path}'"
+      else         errno ? "[Errno #{errno}] #{error.message}" : (error.message || "")
+      end
     end
 
     private def delete_path(path : String, check_mode : Bool) : {Bool, PluginResult?}
