@@ -269,11 +269,18 @@ module Krikri
       lines
     end
 
+    # Real modprobe.py runs the SAME command in check mode, with modprobe's
+    # dry-run flag (`-n`) added - check mode is not a "report a change and
+    # skip the work" shortcut there. load_module()'s command is
+    # `[modprobe_bin] (+ "-n") + [name] + shlex.split(params)` and its
+    # non-zero rc fails the task exactly as it does for real, so a host
+    # where modprobe refuses the load (`Module <name> not found in
+    # directory ...`, a bad params token, no permission) fails in check mode
+    # too; krikri used to return `changed` without running anything.
     private def ensure_loaded(modprobe_path : String, name : String, loaded : Bool, check_mode : Bool) : PluginResult
       return modprobe_result(false, name, "present") if loaded
-      return modprobe_result(true, name, "present") if check_mode
 
-      result = remote_exec(PluginHelpers::ModprobeCommand.load_command(modprobe_path, name, @params["params"]?))
+      result = remote_exec(PluginHelpers::ModprobeCommand.load_command(modprobe_path, name, @params["params"]?, check_mode))
       unless result[:exit_code] == 0
         return modprobe_failure(result[:exit_code], result[:stdout].to_s, result[:stderr].to_s, name, "present")
       end
@@ -281,11 +288,16 @@ module Krikri
       modprobe_result(true, name, "present")
     end
 
+    # Same for unload_module(): `[modprobe_bin, "-r", name] (+ "-n")`, its
+    # non-zero rc failing the task. This is the path issue #2277 came in on:
+    # module_loaded() counts a module listed in modules.builtin as loaded,
+    # and `modprobe -r -n` on one of those exits 1 with `modprobe: FATAL:
+    # Module <name> is builtin.`, which real ansible reports as a fatal task
+    # in check mode while krikri answered `changed`.
     private def ensure_unloaded(modprobe_path : String, name : String, loaded : Bool, check_mode : Bool) : PluginResult
       return modprobe_result(false, name, "absent") unless loaded
-      return modprobe_result(true, name, "absent") if check_mode
 
-      result = remote_exec("#{modprobe_path} -r #{Process.quote(name)}")
+      result = remote_exec(PluginHelpers::ModprobeCommand.unload_command(modprobe_path, name, check_mode))
       unless result[:exit_code] == 0
         return modprobe_failure(result[:exit_code], result[:stdout].to_s, result[:stderr].to_s, name, "absent")
       end

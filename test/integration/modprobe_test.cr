@@ -2,7 +2,51 @@ require "../minitest_helper"
 
 private MODPROBE_BUILTIN = "/lib/modules/#{File.read("/proc/sys/kernel/osrelease").chomp}/modules.builtin"
 
+private def fake_modprobe_dir : String
+  PluginSpecHelper.tmp_path("modprobe-fake-bin")
+end
+
+# The module process's own PATH, so the plugin's get_bin_path equivalent
+# resolves this shim the way real modprobe.py resolves whatever its PATH
+# holds. Logging "$@" is what pins the argv the module built (in
+# particular where check mode's -n landed), since a successful modprobe
+# result carries no stdout; FAKE_MODPROBE_FAIL makes the shim refuse the
+# way a real modprobe refuses, so the failure shape can be asserted
+# without depending on the host's kernel.
+private def modprobe_env(extra : Hash(String, String) = {} of String => String) : String
+  env = {"PATH" => "#{fake_modprobe_dir}:#{ENV["PATH"]?}"}.merge(extra)
+  env.to_json
+end
+
+# The argv the shim was last called with, for modprobe_env(FAKE_MODPROBE_LOG).
+private def modprobe_argv_log : String
+  PluginSpecHelper.tmp_path("modprobe-fake-argv")
+end
+
+private def logged_modprobe_argv : String
+  File.read(modprobe_argv_log).lines.map(&.strip).reject(&.empty?).first
+end
+
+private def loaded_module_name : String?
+  File.read("/proc/modules").each_line.map { |line| line.split.first? }.to_a.compact.first?
+end
+
 describe "modprobe plugin" do
+  before_each do
+    Dir.mkdir_p(fake_modprobe_dir)
+    shim = File.join(fake_modprobe_dir, "modprobe")
+    File.write(shim, <<-'SCRIPT')
+    #!/bin/sh
+    if [ -n "$FAKE_MODPROBE_LOG" ]; then
+      printf '%s\n' "$*" >> "$FAKE_MODPROBE_LOG"
+    fi
+    if [ -n "$FAKE_MODPROBE_FAIL" ]; then
+      printf '%s\n' "$FAKE_MODPROBE_FAIL" >&2
+      exit 1
+    fi
+    SCRIPT
+    File.chmod(shim, 0o755)
+  end
   # AnsibleModule validates the argument spec before anything else
   # (before get_bin_path, before any state check) - verified live against
   # ansible-playbook with the modprobe binary hidden: the state
@@ -22,17 +66,114 @@ describe "modprobe plugin" do
   end
 
   it "finds an already-loaded module via /proc/modules, dash-normalized (check-mode would-unload)" do
-    loaded = File.read("/proc/modules").each_line.map { |line| line.split.first? }.to_a.compact.first?
+    loaded = loaded_module_name
     skip "no loaded modules visible in /proc/modules" unless loaded
 
-    result = PluginSpecHelper.run("modprobe", {"name" => loaded, "state" => "absent", "_ansible_check_mode" => "true"})
+    result = PluginSpecHelper.run(
+      "modprobe",
+      {"name" => loaded, "state" => "absent", "_ansible_check_mode" => "true", "_environment" => modprobe_env}
+    )
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(true)
 
     dashed = loaded.gsub('_', '-')
-    result2 = PluginSpecHelper.run("modprobe", {"name" => dashed, "state" => "absent", "_ansible_check_mode" => "true"})
+    result2 = PluginSpecHelper.run(
+      "modprobe",
+      {"name" => dashed, "state" => "absent", "_ansible_check_mode" => "true", "_environment" => modprobe_env}
+    )
     falsey?(result2["failed"]?.try(&.as_bool)).must_equal(true)
     result2["changed"].as_bool.must_equal(true)
+  end
+
+  # Issue #2277: check mode is not "report a change and skip the work".
+  # modprobe.py's unload_module() builds `[modprobe_bin, "-r", name]` and
+  # only APPENDS "-n" for check mode, so the dry run still runs - and its
+  # failure still fails the task. module_loaded() counts a module from
+  # modules.builtin as loaded, and a real `modprobe -r -n` on one of those
+  # exits 1 with "modprobe: FATAL: Module <name> is builtin.", which is
+  # exactly what the estenrye.cis_ubuntu_2004 role's squashfs task hit
+  # (ansible fatal, krikri changed). The shim's log pins the argv.
+  it "runs the unload dry run in check mode, with -n after the module name" do
+    loaded = loaded_module_name
+    skip "no loaded modules visible in /proc/modules" unless loaded
+
+    result = PluginSpecHelper.run(
+      "modprobe",
+      {
+        "name"                => loaded,
+        "state"               => "absent",
+        "_ansible_check_mode" => "true",
+        "_environment"        => modprobe_env({"FAKE_MODPROBE_LOG" => modprobe_argv_log}),
+      }
+    )
+
+    logged_modprobe_argv.must_equal("-r #{loaded} -n")
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+  end
+
+  it "fails check mode with the dry run's own error instead of reporting changed" do
+    loaded = loaded_module_name
+    skip "no loaded modules visible in /proc/modules" unless loaded
+
+    refused = "modprobe: FATAL: Module #{loaded} is builtin."
+    result = PluginSpecHelper.run(
+      "modprobe",
+      {
+        "name"                => loaded,
+        "state"               => "absent",
+        "_ansible_check_mode" => "true",
+        "_environment"        => modprobe_env({"FAKE_MODPROBE_FAIL" => refused}),
+      }
+    )
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("#{refused}\n")
+    result["rc"].as_i.must_equal(1)
+    result["stderr_lines"].as_a.map(&.as_s).must_equal([refused])
+    result["name"].as_s.must_equal(loaded)
+    result["state"].as_s.must_equal("absent")
+  end
+
+  # load_module()'s own check-mode command is
+  # `[modprobe_bin, "-n"] + [name] + shlex.split(params)` (the flag goes
+  # BEFORE the name here), and a non-zero rc fails the task there too -
+  # `modprobe -n <missing>` fails on every host, so krikri answered
+  # `changed` for a load real ansible reports as fatal.
+  it "runs the load dry run in check mode, with -n between the binary and the name" do
+    result = PluginSpecHelper.run(
+      "modprobe",
+      {
+        "name"                => "krikri-notamodule",
+        "state"               => "present",
+        "params"              => "numdummies=2",
+        "_ansible_check_mode" => "true",
+        "_environment"        => modprobe_env({"FAKE_MODPROBE_LOG" => modprobe_argv_log}),
+      }
+    )
+
+    logged_modprobe_argv.must_equal("-n krikri-notamodule numdummies=2")
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+  end
+
+  it "fails check mode's load with the dry run's own error" do
+    refused = "modprobe: FATAL: Module krikri-notamodule not found in directory /lib/modules/test"
+    result = PluginSpecHelper.run(
+      "modprobe",
+      {
+        "name"                => "krikri-notamodule",
+        "state"               => "present",
+        "_ansible_check_mode" => "true",
+        "_environment"        => modprobe_env({"FAKE_MODPROBE_FAIL" => refused}),
+      }
+    )
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("#{refused}\n")
+    result["state"].as_s.must_equal("present")
   end
 
   # Real modprobe.py's module_loaded also scans

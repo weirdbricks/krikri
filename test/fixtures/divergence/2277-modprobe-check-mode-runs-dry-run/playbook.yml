@@ -1,0 +1,25 @@
+---
+# estenrye.cis_ubuntu_2004's task at
+# roles/estenrye.cis_ubuntu_2004/tasks/section_01.yml:135, verbatim, under
+# --check (flags.txt) - except that `state` is present, not absent: the
+# divergence is the community.general.modprobe module running its modprobe
+# dry run in check mode AT ALL, and only the load half of that can be
+# expressed from a playbook. `state: absent` first asks module_loaded()
+# whether the module is loaded (a builtin one counts, see NOTES.md), which
+# is the round host's kernel state and not something this directory can
+# supply; the unload half's argv and failure shape are pinned in-process by
+# test/integration/modprobe_test.cr.
+#
+# pathbin/ holds a stand-in modprobe: the module resolves the binary through
+# the MODULE process's PATH (which the environment: keyword replaces), and a
+# real `modprobe -n` refusal depends on the host's kernel too.
+- name: '1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual)'
+  hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+  tasks:
+    - name: '1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual) | remove squashfs kernel module'
+      community.general.modprobe:
+        name: squashfs
+        state: present
