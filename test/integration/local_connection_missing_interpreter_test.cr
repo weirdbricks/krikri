@@ -126,4 +126,52 @@ BODY
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  # A module's OWN interpreter line is what real launches it with -
+  # module_common's _get_shebang only rewrites a line whose interpreter is
+  # named `python`. For `#!/usr/bin/env python3` (bodsch.syslog_ng's own
+  # library/syslog_cmd.py) the module command then carries the whole line
+  # as ONE shlex-quoted word, `'/usr/bin/env python3' <payload>`, which no
+  # shell can exec: real fails the task with the interpreter-not-found
+  # action error even on a host where python3 resolves (live-verified vs
+  # 2.21.6). This engine launched the raw script through the python it
+  # resolved itself and succeeded, so the role's "detect config version"
+  # task diverged and the whole tail of the play with it (issue #2263).
+  it "fails a library module whose interpreter line carries arguments (issue #2263)" do
+    root = File.tempname("library-env-shebang")
+    Dir.mkdir_p(File.join(root, "library"))
+    File.write(File.join(root, "library", "probe_cmd.py"), <<-'PY')
+    #!/usr/bin/env python3
+    from ansible.module_utils.basic import AnsibleModule
+
+    module = AnsibleModule(argument_spec=dict(parameters=dict(required=True, type='list')))
+    module.exit_json(changed=False, version="4.8")
+    PY
+    inventory = File.join(root, "inv.ini")
+    File.write(inventory, "localh ansible_connection=local\n")
+    File.write(File.join(root, "pb.yml"), <<-PLAYBOOK)
+    - hosts: localh
+      gather_facts: false
+      tasks:
+        - name: detect config version
+          probe_cmd:
+            parameters:
+              - --version
+        - name: after
+          ansible.builtin.debug:
+            msg: still running
+    PLAYBOOK
+
+    status, output = run_playbook(root, inventory)
+
+    interpreter = "/usr/bin/env python3"
+    status.success?.must_equal(false, output)
+    output.must_include("[ERROR]: Task failed: Action failed: The module interpreter '#{interpreter}' was not found.", output)
+    output.must_include("The module interpreter '#{interpreter}' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output.", output)
+    output.must_include(%({"changed": false, "module_stderr": "/bin/sh: 1: #{interpreter}: not found\\n", "module_stdout": "", "msg": "The module interpreter '#{interpreter}' was not found.", "rc": 127}), output)
+    output.must_include("failed=1", output)
+    output.wont_include("TASK [after]", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end

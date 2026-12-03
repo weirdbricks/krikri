@@ -225,6 +225,45 @@ describe Krikri::PythonModuleRunner do
     result["ran_by"].as_s.must_equal("discovered")
   end
 
+  # ---- the module's own interpreter line (issue #2263) ----
+  #
+  # Real launches a module through its own `#!` line: _get_shebang only
+  # REWRITES an interpreter whose basename is `python`, so
+  # `#!/usr/bin/env python3` keeps `/usr/bin/env` plus the `python3`
+  # argument and a `#!/usr/bin/python3` module keeps that exact path -
+  # the pinned/discovered python never enters into it. Its shell command
+  # then carries that whole text as one word (shlex.join), which is why
+  # bodsch.syslog_ng's env-shebang library module never ran at all.
+
+  it "keeps a module's non-python interpreter line, arguments and all" do
+    vars = {"ansible_python_interpreter" => JSON::Any.new("/opt/pinned/python3")}
+    Krikri::PythonModuleRunner.shebang_launch_text("#!/usr/bin/env python3\nprint('x')\n", vars)
+      .must_equal("/usr/bin/env python3")
+  end
+
+  it "keeps an explicit python3 path on the interpreter line" do
+    vars = {"discovered_interpreter_python" => JSON::Any.new("/usr/bin/python3.13")}
+    Krikri::PythonModuleRunner.shebang_launch_text("#!/usr/bin/python3\n", vars)
+      .must_equal("/usr/bin/python3")
+  end
+
+  it "adds nothing for the bare python line real already resolves by discovery" do
+    Krikri::PythonModuleRunner.shebang_launch_text("#!/usr/bin/python\n", nil).must_be_nil
+    Krikri::PythonModuleRunner.shebang_launch_text("print('no shebang')\n", nil).must_be_nil
+  end
+
+  it "keeps the arguments of a python interpreter line alongside the resolved interpreter" do
+    vars = {"ansible_python_interpreter" => JSON::Any.new("/opt/pinned/python3")}
+    Krikri::PythonModuleRunner.shebang_launch_text("#!/usr/bin/python -tt\n", vars)
+      .must_equal("/opt/pinned/python3 -tt")
+  end
+
+  it "lets an ansible_<name>_interpreter var override a non-python interpreter line" do
+    vars = {"ansible_bash_interpreter" => JSON::Any.new("/opt/bash/bin/bash")}
+    Krikri::PythonModuleRunner.shebang_launch_text("#!/bin/bash -e\n", vars)
+      .must_equal("/opt/bash/bin/bash -e")
+  end
+
   # A double that closes its own stdin and answers anyway - a module may
   # ignore the args blob entirely, and ansible's `_load_params` is only
   # reached by the modules that ask for it. Writing the blob then fails

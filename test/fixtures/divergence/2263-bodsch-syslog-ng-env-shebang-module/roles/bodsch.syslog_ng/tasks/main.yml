@@ -1,0 +1,10 @@
+---
+# Trimmed from the role's tasks/configure.yml: the role's prepare/install
+# steps before this one install syslog-ng on a real host, and the play never
+# reaches the ones after it. `detect config version` is the task that
+# diverged, verbatim (issue #2263).
+- name: detect config version
+  syslog_cmd:
+    parameters:
+      - --version
+  register: _syslog_config_version
