@@ -496,6 +496,54 @@ describe "role-local filter_plugins/*.py custom filters" do
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  it "hands an omit argument to a filter as Ansible's _OmitType, so its legacy placeholder check crashes the same way (issue #2282)" do
+    # Ansible 2.19+ stopped spelling `omit` as the
+    # `__omit_place_holder__<hash>` string and hands Jinja plugins an
+    # opaque singleton instead, so accelize.linux_kernel's own deb_kernel
+    # (which still tests `variant.startswith("__omit_place_holder__")`)
+    # dies with an AttributeError under real 2.21.6. Its Crystal-side
+    # sentinel reached the plugin as a plain string instead, and the
+    # filter took a completely different path.
+    root = File.tempname("filter-plugins-omit-arg")
+    Dir.mkdir_p(File.join(root, "filter_plugins"))
+    File.write(File.join(root, "filter_plugins", "kernel.py"), <<-PYTHON)
+      def deb_kernel(packages, kernel_version, current_version, variant=None):
+          if current_version.startswith(kernel_version) and not variant:
+              return current_version
+          if variant is None or variant.startswith("__omit_place_holder__"):
+              variant = ""
+          return current_version + "-" + variant
+
+      class FilterModule(object):
+          @staticmethod
+          def filters():
+              return {"deb_kernel": deb_kernel}
+      PYTHON
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          kernel_version: ''
+          ansible_kernel: 6.8.0-147-generic
+        tasks:
+          - name: Set target kernel version
+            set_fact: _kernel="{{ 'stdout' |
+                               deb_kernel(kernel_version, ansible_kernel,
+                               kernel_variant | default(omit)) }}"
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include(
+      "The filter plugin 'deb_kernel' failed: '_OmitType' object has no attribute 'startswith'",
+      output
+    )
+    output.wont_include("__crystal_ansible_omit__", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end
 
 describe "role-local filter_plugins file that fails to import" do

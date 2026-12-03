@@ -8,7 +8,25 @@
 require "base64"
 
 module Krikri
-  # The null/None counterpart to OMIT_SENTINEL (variable_substitutor.cr).
+  # Sentinel a rendered param value is compared against to detect
+  # Ansible's `omit` magic variable (`{{ item.proto | default(omit) }}` -
+  # konstruktoid-hardening's "Allow outgoing specified ports" task uses
+  # exactly this to drop `proto:` for loop items that don't specify one).
+  # Ansible's `omit` causes the *parameter itself* to be dropped from
+  # the module call entirely, not set to some placeholder value - can't be
+  # represented as a plain rendered string, so FilterEngine's `default`
+  # resolves a bare `omit` argument to this unique marker instead, and
+  # #substitute_task_params (the one place that assembles a task's final
+  # param hash) strips any key whose fully-substituted value equals it.
+  #
+  # Lives here rather than beside the substitutor because it also rides the
+  # controller-side python plugin wire: PythonFilterRunner ships it in its
+  # wrapper request so a custom filter's `omit` argument can become the
+  # object ansible-core 2.19+ passes (`_OmitType`, issue #2282), and that
+  # runner is a leaf file the substitutor itself requires.
+  OMIT_SENTINEL = "__crystal_ansible_omit__"
+
+  # The null/None counterpart to OMIT_SENTINEL (above).
   # The param wire between the executor and a plugin binary is
   # strings-only, so a module call whose param natively resolved to
   # Python None (`enablerepo: "{{ item.enablerepo | default('') }}"` with

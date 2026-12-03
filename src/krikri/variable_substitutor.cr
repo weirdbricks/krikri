@@ -14,17 +14,11 @@ require "./variable_substitutor/hostvars_context"
 require "./timing_profile"
 
 module Krikri
-  # Sentinel a rendered param value is compared against to detect
-  # Ansible's `omit` magic variable (`{{ item.proto | default(omit) }}` -
-  # konstruktoid-hardening's "Allow outgoing specified ports" task uses
-  # exactly this to drop `proto:` for loop items that don't specify one).
-  # Ansible's `omit` causes the *parameter itself* to be dropped from
-  # the module call entirely, not set to some placeholder value - can't be
-  # represented as a plain rendered string, so FilterEngine's `default`
-  # resolves a bare `omit` argument to this unique marker instead, and
-  # #substitute_task_params (the one place that assembles a task's final
-  # param hash) strips any key whose fully-substituted value equals it.
-  OMIT_SENTINEL = "__crystal_ansible_omit__"
+  # OMIT_SENTINEL (the marker a rendered param value is compared against to
+  # detect Ansible's `omit` magic variable) moved to param_sentinels.cr, the
+  # leaf file the controller-side python filter runner can require - it has to
+  # hand `omit` to a custom python filter as ansible's `_OmitType` object
+  # (issue #2282).
 
   # Sentinel a strict `+`/`-` operand resolves to when Ansible 2.19
   # would have produced an UndefinedMarker rather than a value: a
