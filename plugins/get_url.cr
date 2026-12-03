@@ -611,14 +611,17 @@ module Krikri
       )
     end
 
-    # backup: true copies the existing dest aside (timestamp-suffixed,
-    # real backup_local's naming shape) before the final move replaces
-    # it.
+    # backup: true copies the existing dest aside before the final move
+    # replaces it, under real backup_local's own name -
+    # `<path>.<pid>.<YYYY-MM-DD@HH:MM:SS>~` - where the serial stands in
+    # for the fresh module process's pid (see PluginInvocation), so two
+    # backups of one dest taken in the same second stay distinct. The
+    # timestamp is localtime, as Python's time.strftime uses.
     private def backup_dest_if_requested(dest : String) : Nil
       return unless true?(@params["backup"]?)
       return unless File.exists?(dest)
 
-      File.copy(dest, "#{dest}.#{Time.utc.to_s("%Y-%m-%d@%H:%M:%S")}~")
+      File.copy(dest, "#{dest}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~")
     end
 
     # The final atomic move of the staged download onto dest:.
@@ -640,6 +643,7 @@ module Krikri
       # relabelled to the context the write was meant to land on (an
       # existing dest's own, a new one's policy default).
       secontext = prewrite_selinux_context(dest)
+      apply_dest_attrs(tmp_path, dest)
       begin
         File.rename(tmp_path, dest)
       rescue ex
@@ -650,6 +654,26 @@ module Krikri
         unsafe_move_fallback(tmp_path, dest)
       end
       relabel_written_file(dest, secontext)
+    end
+
+    # get_url calls atomic_move without keep_dest_attrs, so its default
+    # applies: an existing dest's owner and mode are carried onto the
+    # staged download before the rename (basic.py's os.chown +
+    # shutil.copystat). Without this the rename lands the staging temp's
+    # own 0666 & ~umask on the dest, so re-fetching onto a 0400 file left
+    # it 0644 where ansible leaves 0400.
+    private def apply_dest_attrs(path : String, dest : String) : Nil
+      return unless (info = File.info?(dest))
+
+      begin
+        File.chown(path, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+        File.chmod(path, info.permissions.value.to_i32)
+      rescue ex : File::Error
+        # atomic_move swallows EPERM here (a non-root rewrite of a dest
+        # it does not own) and moves the content in anyway; every other
+        # errno fails the task, as real does.
+        raise ex unless ex.os_error == Errno::EPERM
+      end
     end
 
     private def cross_device?(ex : Exception) : Bool
