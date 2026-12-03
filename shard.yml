@@ -37,7 +37,7 @@ dependencies:
     tag: v1.0.0
   krikri-aws-ssm:
     github: weirdbricks/krikri-aws-ssm
-    tag: v1.0.2
+    tag: v1.1.0
 
 development_dependencies:
   ameba:

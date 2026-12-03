@@ -24,11 +24,13 @@ module Krikri
   # points take the lock; the internal `_locked` helpers assume it and are
   # how upload runs its chmod/rename without deadlocking.
   #
-  # Transfers stream base64 in pty-safe 3000-byte lines. Upload probes the
+  # Transfers stream base64 in pty-safe 3000-byte lines, written several
+  # lines per session write so the agent's frames fill up. Upload probes the
   # target once per session for a decompressor and compresses to a
-  # controller temp file (gzip when the target has it, else raw; see
-  # #compress_for_upload for why xz is not used locally); download streams
-  # the target's `base64` output straight to disk. Every stdin bootstrap waits for a split READY marker
+  # controller temp file (zstd when both ends have it, else gzip when the
+  # target has it, else raw; see #compress_for_upload for why xz is not used
+  # locally); download picks zstd, gzip or raw the same way and streams the
+  # target's `base64` output straight to disk. Every stdin bootstrap waits for a split READY marker
   # before writing bytes, because the pty's canonical buffer is ~4KB and a
   # payload written before the shell reaches `head` would be dropped.
   module SsmTransport
@@ -47,6 +49,24 @@ module Krikri
     # payload's total size can be computed from the file size alone.
     RAW_CHUNK_BYTES    = 2250
     DECODE_BATCH_BYTES = 4096
+    # Lines per session write: 21 * 3000 chars (47250 raw bytes) is ~63 KB,
+    # a whole number of lines, so the newline-wrapped stream is byte-for-byte
+    # what a line-per-write loop produced and wrapped_base64_size stays exact.
+    LINES_PER_WRITE = 21
+    BATCH_RAW_BYTES = RAW_CHUNK_BYTES * LINES_PER_WRITE
+
+    # The SSM service limits MESSAGES per second (~1000-1500 frames/s
+    # measured live against agent 3.3.5828.0), not bytes, so the shard's
+    # default 1 KiB frames cap throughput. 16 KiB frames with a 256 KiB
+    # window, deadline-driven retransmission and a 10 ms RTO floor measured
+    # ~2.2x on a home uplink and ~30x in-region. Older agents may not accept
+    # them: KRIKRI_SSM_LEGACY_FRAMES=1 keeps the shard defaults.
+    SSM_CHUNK_SIZE                 =      16_384
+    SSM_SEND_WINDOW_BYTES          = 262_144_i64
+    SSM_MIN_RETRANSMISSION_TIMEOUT = 10.milliseconds
+    LEGACY_FRAMES_ENV              = "KRIKRI_SSM_LEGACY_FRAMES"
+
+    ZSTD_UPLOAD_LEVEL = "-3"
 
     class Error < Exception
     end
@@ -60,10 +80,10 @@ module Krikri
       end
     end
 
-    record TransferCapabilities, decoder : String, gzip : Bool
+    record TransferCapabilities, decoder : String, gzip : Bool, zstd : Bool = false
     record UploadSource, path : String, decoder : String, cleanup : Proc(Nil)
 
-    PROBE_COMMAND = %q{if command -v xz >/dev/null 2>&1; then d=xz; elif command -v gzip >/dev/null 2>&1; then d=gzip; else d=raw; fi; if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; printf '%s %s\n' "$d" "$g"}
+    PROBE_COMMAND = %q{if command -v xz >/dev/null 2>&1; then d=xz; elif command -v gzip >/dev/null 2>&1; then d=gzip; else d=raw; fi; if command -v gzip >/dev/null 2>&1; then g=gzip; else g=no; fi; if command -v zstd >/dev/null 2>&1; then z=zstd; else z=no; fi; printf '%s %s %s\n' "$d" "$g" "$z"}
 
     @@capability_mutex = Mutex.new
     @@capabilities = Hash(UInt64, TransferCapabilities).new
@@ -140,8 +160,9 @@ module Krikri
     end
 
     # Mirrors SSHManager.download's contract: returns Nil, raises on
-    # failure. *gzip* asks the target to gzip the stream before base64;
-    # the controller then decompresses it locally.
+    # failure. *gzip* true insists on a gzip stream (an error when the target
+    # has no gzip); false lets the transport pick zstd, gzip or raw from what
+    # both ends have (see #download_mode). The controller decompresses locally.
     def download(conn : ConnectionSettings, remote_path : String, local_path : String,
                  timeout : Int32 = DEFAULT_TIMEOUT, gzip : Bool = false) : Nil
       settings = settings_for(conn)
@@ -281,11 +302,13 @@ module Krikri
         SsmRegistry.begin_operation(session)
         begin
           raise Error.new(prep_failure[:stderr]) unless prepare_locked(session, settings)
-          capabilities = gzip ? capabilities_locked(conn, session, settings, timeout) : nil
-          if gzip && !capabilities.try(&.gzip)
+          capabilities = capabilities_locked(conn, session, settings, timeout)
+          if gzip && !capabilities.gzip
             raise Error.new("#{SsmUnreachableMsg::PREFIX}target has no gzip for a compressed download")
           end
-          download_locked(session, remote_path, local_path, timeout, gzip)
+          local_zstd = Process.find_executable("zstd")
+          mode = download_mode(gzip, capabilities, local_zstd)
+          download_locked(session, remote_path, local_path, timeout, mode, local_zstd)
           SsmRegistry.end_operation(session, true)
         rescue ex
           SsmRegistry.end_operation(session, false)
@@ -302,9 +325,9 @@ module Krikri
 
     private def self.download_locked(session : SsmRegistry::SessionHandle,
                                      remote_path : String, local_path : String,
-                                     timeout : Int32, gzip : Bool) : Nil
+                                     timeout : Int32, mode : String, local_zstd : String?) : Nil
       markers = new_markers
-      source = gzip ? "gzip -c < #{Shell.quote_arg(remote_path)} | base64" : "base64 < #{Shell.quote_arg(remote_path)}"
+      source = download_source_command(remote_path, mode)
       line = String.build do |io|
         io << "printf '\\n%s\\n' " << Shell.quote_arg(markers.start)
         io << "; " << source
@@ -313,16 +336,20 @@ module Krikri
       session.write(line + "\n")
 
       final_tmp = local_temp_path(local_path)
-      raw_tmp = local_temp_path(local_path, ".gz")
+      raw_tmp = local_temp_path(local_path, mode == "zstd" ? ".zst" : ".gz")
       begin
-        if gzip
+        if mode != "raw"
           File.open(raw_tmp, "wb") do |sink|
             result = receive_base64_stream(session, markers, timeout, sink)
             raise Error.new(download_failure_text(result, remote_path, local_path)) unless result[:exit_code] == 0
           end
-          File.open(raw_tmp, "rb") do |input|
-            Compress::Gzip::Reader.open(input) do |reader|
-              File.open(final_tmp, "wb") { |output| IO.copy(reader, output) }
+          if mode == "zstd"
+            decompress_zstd_locally(local_zstd, raw_tmp, final_tmp, remote_path)
+          else
+            File.open(raw_tmp, "rb") do |input|
+              Compress::Gzip::Reader.open(input) do |reader|
+                File.open(final_tmp, "wb") { |output| IO.copy(reader, output) }
+              end
             end
           end
         else
@@ -336,6 +363,41 @@ module Krikri
         File.delete(raw_tmp) if File.exists?(raw_tmp)
         File.delete(final_tmp) if File.exists?(final_tmp)
       end
+    end
+
+    # The target-side command that writes *remote_path* to stdout as base64.
+    # The wrapper reports `$?`, and a pipeline's status is its last command's,
+    # so `zstd < missing | base64` would exit 0 with an empty stream. An
+    # unreadable path therefore takes the plain `base64 <` branch, which fails
+    # with the shell's own error and a non-zero status. Public as a spec seam.
+    def self.download_source_command(remote_path : String, mode : String) : String
+      quoted = Shell.quote_arg(remote_path)
+      raw = "base64 < #{quoted}"
+      compressor = case mode
+                   when "zstd" then "zstd #{ZSTD_UPLOAD_LEVEL} -q -c"
+                   when "gzip" then "gzip -c"
+                   else             return raw
+                   end
+      "if [ -r #{quoted} ] && [ ! -d #{quoted} ]; then #{compressor} < #{quoted} | base64; else #{raw}; fi"
+    end
+
+    # Which stream a download asks the target for: "gzip" when the caller
+    # insisted, else "zstd" when both ends have it, else "gzip" when the
+    # target has it, else "raw". Public as a spec seam.
+    def self.download_mode(explicit_gzip : Bool, capabilities : TransferCapabilities,
+                           local_zstd : String?) : String
+      return "gzip" if explicit_gzip
+      return "zstd" if capabilities.zstd && local_zstd
+      capabilities.gzip ? "gzip" : "raw"
+    end
+
+    private def self.decompress_zstd_locally(local_zstd : String?, input_path : String,
+                                             output_path : String, remote_path : String) : Nil
+      raise Error.new("local zstd is unavailable to decode #{remote_path}") unless local_zstd
+      status = File.open(output_path, "wb") do |output|
+        Process.run(local_zstd, ["-dcq", input_path], output: output, error: Process::Redirect::Close)
+      end
+      raise Error.new("Failed to decompress the zstd download of #{remote_path}") unless status.success?
     end
 
     private def self.download_failure_text(result : Result, remote_path : String,
@@ -548,6 +610,7 @@ module Krikri
       decoder = case source.decoder
                 when "xz"   then "xz -dc"
                 when "gzip" then "gzip -dc"
+                when "zstd" then "zstd -dcq"
                 else             "cat"
                 end
       chmod = mode && mode != 0o644 ? "chmod #{mode.to_s(8)} #{q_tmp} && " : ""
@@ -609,13 +672,15 @@ module Krikri
       capabilities
     end
 
-    private def self.parse_capabilities(result : Result) : TransferCapabilities
+    # Public as a spec seam.
+    def self.parse_capabilities(result : Result) : TransferCapabilities
       return TransferCapabilities.new("raw", false) unless result[:exit_code] == 0
       parts = result[:stdout].strip.split(/\s+/)
       decoder = parts[0]? || "raw"
       decoder = "raw" unless {"xz", "gzip", "raw"}.includes?(decoder)
       gzip = parts[1]? == "gzip"
-      TransferCapabilities.new(decoder, gzip)
+      zstd = parts[2]? == "zstd"
+      TransferCapabilities.new(decoder, gzip, zstd)
     end
 
     private def self.wait_for_marker(session : SsmRegistry::SessionHandle, marker : String,
@@ -822,15 +887,22 @@ module Krikri
     # Stream a base64 string in pty-safe 3000-byte lines. A single large
     # write can lose bytes to the pty's canonical buffer/read-ahead, so
     # scripts use the same line-at-a-time path as transfers.
-    private def self.write_payload(session : SsmRegistry::SessionHandle, payload : String,
-                                   timeout : Int32) : Nil
+    # LINES_PER_WRITE lines go out per session write; the bytes are the same.
+    def self.write_payload(session : SsmRegistry::SessionHandle, payload : String,
+                           timeout : Int32) : Nil
       done = Channel(Exception?).new(1)
       spawn do
         offset = 0
+        batch_bytes = BASE64_LINE_BYTES * LINES_PER_WRITE
         while offset < payload.bytesize
-          length = Math.min(BASE64_LINE_BYTES, payload.bytesize - offset)
-          session.write(payload[offset, length] + "\n")
-          offset += length
+          batch_end = Math.min(offset + batch_bytes, payload.bytesize)
+          session.write(String.build do |io|
+            while offset < batch_end
+              length = Math.min(BASE64_LINE_BYTES, batch_end - offset)
+              io << payload.byte_slice(offset, length) << '\n'
+              offset += length
+            end
+          end)
         end
         done.send(nil)
       rescue ex
@@ -848,14 +920,24 @@ module Krikri
     # Read the compressed source in exact 2250-byte chunks (base64 3000
     # bytes each), so `head -c N` sees exactly the bytes
     # wrapped_base64_size computed.
-    private def self.write_stream_payload(session : SsmRegistry::SessionHandle,
-                                          path : String, timeout : Int32) : Nil
+    # Up to LINES_PER_WRITE lines are batched per session write (one frame
+    # stream of full frames instead of a 3000-byte write per line).
+    # Public as a spec seam.
+    def self.write_stream_payload(session : SsmRegistry::SessionHandle,
+                                  path : String, timeout : Int32) : Nil
       done = Channel(Exception?).new(1)
       spawn do
         File.open(path, "rb") do |input|
-          buffer = Bytes.new(RAW_CHUNK_BYTES)
+          buffer = Bytes.new(BATCH_RAW_BYTES)
           while (count = input.read_greedy(buffer)) > 0
-            session.write(Base64.strict_encode(buffer[0, count]) + "\n")
+            session.write(String.build do |io|
+              offset = 0
+              while offset < count
+                length = Math.min(RAW_CHUNK_BYTES, count - offset)
+                io << Base64.strict_encode(buffer[offset, length]) << '\n'
+                offset += length
+              end
+            end)
           end
         end
         done.send(nil)
@@ -889,20 +971,31 @@ module Krikri
 
     # --- compression -------------------------------------------------------
 
-    # gzip, never a local xz. The pinned xz shard (naqvis/xz.cr) truncates
+    # Never a local xz. The pinned xz shard (naqvis/xz.cr) truncates
     # multi-megabyte streams: its Writer#close can stop before the stream
     # footer is emitted, so the target's `xz -dc` exits 1 after writing the
     # full payload and the upload fails. That is exactly the 42 MB fat
-    # plugin binary krikri uploads per host. gzip's stdlib writer is
-    # verified end-to-end and, at this size, also faster on the controller
-    # (~1.5 s and 13 MB vs ~30 s and 7 MB), so the size win does not pay
-    # for the transfer it saves. The target-side `xz` probe stays because
-    # an xz-only image still needs the raw fallback, and the capability is
-    # recorded per session.
+    # plugin binary krikri uploads per host. The target-side `xz` probe stays
+    # because an xz-only image still needs the raw fallback, and the
+    # capability is recorded per session.
     #
-    # Public as a spec seam.
+    # Preference: zstd -3 (local `zstd` binary) when the target has zstd too,
+    # measured ~1.4-2x faster than gzip -6 end to end; else gzip at
+    # BEST_SPEED (level 1 beats level 6 on the wire once the message-rate
+    # limit, not bandwidth, is the bottleneck) when the target has gzip;
+    # else raw. A failing local zstd falls back to gzip.
+    #
+    # Public as a spec seam; *local_zstd* is the controller's zstd path.
     def self.compress_for_upload(local_path : String,
-                                 capabilities : TransferCapabilities) : UploadSource
+                                 capabilities : TransferCapabilities,
+                                 local_zstd : String? = Process.find_executable("zstd")) : UploadSource
+      if capabilities.zstd && local_zstd
+        begin
+          return compress_with_zstd(local_path, local_zstd)
+        rescue
+          # local zstd failed - fall through to gzip
+        end
+      end
       if capabilities.gzip
         begin
           return compress_with(local_path, "gzip", ".gz")
@@ -913,12 +1006,32 @@ module Krikri
       UploadSource.new(local_path, "raw", -> { nil })
     end
 
+    private def self.compress_with_zstd(local_path : String, local_zstd : String) : UploadSource
+      path = File.tempname("krikri-ssm-upload", ".zst")
+      begin
+        status = File.open(path, "wb") do |output|
+          Process.run(local_zstd, [ZSTD_UPLOAD_LEVEL, "-q", "-c", local_path],
+            output: output, error: Process::Redirect::Close)
+        end
+        raise Error.new("local zstd failed") unless status.success?
+      rescue ex
+        File.delete(path) if File.exists?(path)
+        raise ex
+      end
+      UploadSource.new(path, "zstd", -> { File.delete(path) if File.exists?(path); nil })
+    end
+
     private def self.compress_with(local_path : String, kind : String, suffix : String) : UploadSource
       path = File.tempname("krikri-ssm-upload", suffix)
-      File.open(local_path, "rb") do |input|
-        File.open(path, "wb") do |output|
-          Compress::Gzip::Writer.open(output) { |writer| IO.copy(input, writer) }
+      begin
+        File.open(local_path, "rb") do |input|
+          File.open(path, "wb") do |output|
+            Compress::Gzip::Writer.open(output, level: Compress::Gzip::BEST_SPEED) { |writer| IO.copy(input, writer) }
+          end
         end
+      rescue ex
+        File.delete(path) if File.exists?(path)
+        raise ex
       end
       UploadSource.new(path, kind, -> { File.delete(path) if File.exists?(path); nil })
     end
@@ -1003,10 +1116,16 @@ module Krikri
       raise "Local file not found: #{local_path}" unless File.exists?(local_path)
     end
 
+    # True when KRIKRI_SSM_LEGACY_FRAMES=1 asks for the shard's default
+    # (1 KiB frame) tuning, for agents that reject the larger frames.
+    def legacy_frames? : Bool
+      ENV[LEGACY_FRAMES_ENV]? == "1"
+    end
+
     # Builds the KrikriAwsSsm::Settings for one resolved SsmSettings.
     def shard_settings(settings : SsmSettings) : KrikriAwsSsm::Settings
       credentials = settings.static_credentials
-      KrikriAwsSsm::Settings.new(
+      result = KrikriAwsSsm::Settings.new(
         target: settings.target,
         region: settings.region,
         profile: settings.profile,
@@ -1018,6 +1137,13 @@ module Krikri
         retries: settings.retries,
         credentials: credentials.try { |creds| KrikriAwsSsm::Credentials.new(creds[:access_key], creds[:secret_key], creds[:session_token]) }
       )
+      unless legacy_frames?
+        result.chunk_size = SSM_CHUNK_SIZE
+        result.send_window_bytes = SSM_SEND_WINDOW_BYTES
+        result.retransmit_on_deadline = true
+        result.min_retransmission_timeout = SSM_MIN_RETRANSMISSION_TIMEOUT
+      end
+      result
     end
 
     # The shard-backed default session factory, installed here so
