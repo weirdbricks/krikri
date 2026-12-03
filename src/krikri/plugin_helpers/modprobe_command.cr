@@ -1,8 +1,8 @@
 module Krikri
   module PluginHelpers
-    # ModprobeCommand - pure logic for building the `modprobe` load
-    # command line. No I/O here - the plugin itself runs the resulting
-    # command.
+    # ModprobeCommand - pure logic for building the `modprobe` load and
+    # unload command lines. No I/O here - the plugin itself runs the
+    # resulting command.
     module ModprobeCommand
       # `params:` (real community.general modprobe.py's own extra
       # modprobe arguments, e.g. "numdummies=2") is appended verbatim
@@ -13,12 +13,36 @@ module Krikri
       # the binary once via get_bin_path and invokes THAT path
       # (self.modprobe_bin), so the resolved path is passed in rather
       # than a bare "modprobe" hoping for $PATH lookup.
-      def self.load_command(bin_path : String, name : String, params : String?) : String
+      #
+      # *check_mode* is modprobe's own dry-run flag (`-n`), and real
+      # modprobe.py STILL RUNS the command with it in check mode: its
+      # load_module() builds `command = [self.modprobe_bin]`, appends
+      # "-n" when `self.check_mode`, and only then extends with the
+      # module name and params - so -n sits between the binary and the
+      # name, not at the end.
+      def self.load_command(bin_path : String, name : String, params : String?, check_mode : Bool = false) : String
         # One quoted shell word per token: real modprobe.py shlex-splits
         # `params:` into separate argv elements, so each token gets its
         # own quoting (Process.quote leaves safe tokens verbatim).
         params_tokens = params && !params.empty? ? params.split(' ').reject(&.empty?).map { |token| Process.quote(token) }.join(" ") : ""
-        params_tokens.empty? ? "#{bin_path} #{Process.quote(name)}" : "#{bin_path} #{Process.quote(name)} #{params_tokens}"
+        command = [bin_path, check_mode ? "-n" : nil, Process.quote(name)]
+        command << params_tokens unless params_tokens.empty?
+        command.compact.join(' ')
+      end
+
+      # Real modprobe.py's unload_module(): `command = [self.modprobe_bin,
+      # "-r", self.name]`, then `command.append("-n")` in check mode - the
+      # dry-run flag trails the module name here, the opposite of the load
+      # command's position. Only reached when module_loaded() reported the
+      # module present, which includes the builtin modules module_loaded()
+      # recognizes through /lib/modules/<release>/modules.builtin: `modprobe
+      # -r -n` on one of those fails ("Module <name> is builtin.") and real
+      # ansible fails the task with it even in check mode, so skipping the
+      # dry run in check mode turns a fatal task into a `changed` one.
+      def self.unload_command(bin_path : String, name : String, check_mode : Bool = false) : String
+        command = [bin_path, "-r", Process.quote(name)]
+        command << "-n" if check_mode
+        command.join(' ')
       end
 
       # Parses the ModprobePlugin binary-resolution probe's output

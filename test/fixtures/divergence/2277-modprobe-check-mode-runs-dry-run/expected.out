@@ -1,0 +1,18 @@
+
+PLAY [1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual)] ***
+
+TASK [1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual) | remove squashfs kernel module] ***
+[ERROR]: Task failed: Module failed: modprobe: krikri-2277 case shim refuses every invocation
+
+Origin: <WORK>/playbook.yml:22:7
+
+20     PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+21   tasks:
+22     - name: '1.1.1.6 | Ensure mounting of squashfs filesystems is disabled (Manual) | remove squashfs kernel module'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "modprobe: krikri-2277 case shim refuses every invocation\n", "name": "squashfs", "params": "", "rc": 1, "state": "present", "stderr": "modprobe: krikri-2277 case shim refuses every invocation\n", "stderr_lines": ["modprobe: krikri-2277 case shim refuses every invocation"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
