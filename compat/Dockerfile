@@ -6,7 +6,7 @@
 # specifically to avoid a glibc version mismatch between the build host and
 # the container - krikri-playbook is compiled fresh, inside this image,
 # against this image's own glibc.
-FROM docker.io/crystallang/crystal:1.22.3
+FROM docker.io/crystallang/crystal:1.22.3@sha256:5d696e475d50ab5746bdce629ed8124fa8ab82fee7d2e11192c9972b5603063a
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
@@ -57,8 +57,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # without this the venv's own isolated site-packages can't find it and
 # every postgresql_* task fails with "Failed to import the required
 # Python library (psycopg2)" regardless of the module's own correctness.
+COPY .github/requirements/ansible-core.txt /tmp/ansible-core-requirements.txt
 RUN python3 -m venv --system-site-packages /opt/ansible-venv \
-    && /opt/ansible-venv/bin/pip install --no-cache-dir ansible-core
+    && /opt/ansible-venv/bin/pip install --no-cache-dir --require-hashes -r /tmp/ansible-core-requirements.txt
 ENV PATH="/opt/ansible-venv/bin:${PATH}"
 
 # authorized_key isn't part of ansible-core - it lives in the separate
