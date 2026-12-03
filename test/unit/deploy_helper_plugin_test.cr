@@ -155,6 +155,49 @@ describe "deploy_helper plugin" do
     result["msg"].as_s.must_equal("value of state must be one of: present, absent, clean, finalize, query, got: bogus")
   end
 
+  # manala.deploy's defaults leave `manala_deploy_dir: ~`, so the task's
+  # `path:` renders to Python None. Real's required check is key PRESENCE
+  # (the key is there, the value is not) and its path-typed coercion then
+  # turns that None into '' - so the module runs and crashes at
+  # os.makedirs('') instead of being rejected as an argument error
+  # (issue #2286, round round29938549).
+  it "runs, and crashes in os.makedirs, when path is empty or null" do
+    ["", Krikri::NONE_SENTINEL].each do |raw_path|
+      result = PluginSpecHelper.run("deploy_helper", {
+        "path"  => raw_path,
+        "state" => "present",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: [Errno 2] No such file or directory: ''")
+    end
+
+    # dest: is path:'s alias, so a null spelling of it counts as supplied too.
+    aliased = PluginSpecHelper.run("deploy_helper", {
+      "dest"  => Krikri::NONE_SENTINEL,
+      "state" => "present",
+    })
+    aliased["msg"].as_s.must_equal("Task failed: Module failed: [Errno 2] No such file or directory: ''")
+
+    # Check mode reaches no os.makedirs at all, so the same blank path is a
+    # change rather than a failure.
+    check = PluginSpecHelper.run("deploy_helper", {
+      "path"                => "",
+      "state"               => "present",
+      "_ansible_check_mode" => "true",
+    })
+    check["changed"].as_bool.must_equal(true)
+    check.as_h.has_key?("failed").must_equal(false)
+  end
+
+  it "rejects a task that carries no path key at all" do
+    result = PluginSpecHelper.run("deploy_helper", {"state" => "present"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("missing required arguments: path")
+  end
+
   # Real's AnsibleModule names itself after the task's action string, not
   # after the plugin its loader resolved (issue #2159): the generated
   # playbook's `community.general.deploy_helper:` task with a typo'd
