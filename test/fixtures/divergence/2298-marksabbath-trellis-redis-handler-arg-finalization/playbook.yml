@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - marksabbath.trellis_redis
+  tasks:
+    - name: Notify the php-fpm restart
+      command: "true"
+      changed_when: true
+      notify: Restart php-fpm
