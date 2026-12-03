@@ -652,6 +652,37 @@ module Krikri
       @@deprecated_skipped_reasons.add(reason)
     end
 
+    # A `when:`/`changed_when:`/`assert:` expression is ONE templating
+    # operation in real, so only ITS OWN result is finalized - which is
+    # what reveals a tagged leaf - never an operand evaluated on the way
+    # there (live-verified against 2.21.6: `when: r` and `when: r or
+    # false` warn because the aggregate IS the expression's result, while
+    # `when: r and r.changed` and `when: not r` warn not at all). krikri
+    # evaluates such an operand through a structured evaluation of its
+    # own, which cannot tell "this container is the operation's result"
+    # from "this container merely fed an operator", so the conditional
+    # layer brackets the nested operand evaluations with this.
+    @@suppressed_container_read_deprecations = {} of Fiber => Int32
+
+    def self.suppress_container_read_deprecation(& : -> T) : T forall T
+      fiber = Fiber.current
+      depth = @@suppressed_container_read_deprecations[fiber]? || 0
+      @@suppressed_container_read_deprecations[fiber] = depth + 1
+      begin
+        yield
+      ensure
+        if depth == 0
+          @@suppressed_container_read_deprecations.delete(fiber)
+        else
+          @@suppressed_container_read_deprecations[fiber] = depth
+        end
+      end
+    end
+
+    def self.container_read_deprecation_suppressed? : Bool
+      (@@suppressed_container_read_deprecations[Fiber.current]? || 0) > 0
+    end
+
     # Whether *value* is a result whose `skipped_reason` carries a
     # deprecated reason - the whole-value read real warns for.
     def self.deprecated_skipped_reason_result?(value : JSON::Any) : Bool

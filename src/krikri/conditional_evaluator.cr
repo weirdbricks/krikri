@@ -734,7 +734,17 @@ module Krikri
       # whole-container serializers.
       VarSubstitutor.enter_conditional_eval
       begin
-        evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
+        # Only the condition's own result may report a deprecated
+        # `skipped_reason` read: a nested #evaluate is an OPERAND of this
+        # expression, which real never templates (and so never finalizes)
+        # on its own - see ResultDisplay.suppress_container_read_deprecation.
+        if VarSubstitutor.conditional_eval_depth > 1
+          Krikri::ResultDisplay.suppress_container_read_deprecation do
+            evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
+          end
+        else
+          evaluate_bracketed(condition, vars, strict, raise_undefined, python_truthiness)
+        end
       ensure
         VarSubstitutor.exit_conditional_eval
       end

@@ -123,4 +123,47 @@ describe "deprecated skipped_reason read" do
     out.must_include("\\\"deprecations\\\": [{\\\"msg\\\": \\\"The 'skipped_reason' value is deprecated.\\\"")
     out.must_include("\\\"version\\\": \\\"2.24\\\"")
   end
+
+  # jtyr.yumrepo's own `when: repo_file and repo_file.changed` over a
+  # zero-item with_dict aggregate (issue #2264). A condition is ONE
+  # templating operation in real, so only its own RESULT reveals the
+  # tagged leaf: `when: r` warns (the aggregate IS the result) while an
+  # operand feeding `and` does not - live-verified vs 2.21.6, cold and warm.
+  it "does not warn for a container operand that is not the condition's result" do
+    playbook, _stdout, err = repro_run(<<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: empty loop
+            debug:
+              msg: "{{ item }}"
+            with_dict: {}
+            register: repo_file
+
+          - name: clean yum cache
+            debug:
+              msg: clean
+            when: repo_file and repo_file.changed
+
+          - name: another empty loop
+            debug:
+              msg: "{{ item }}"
+            with_dict: {}
+            register: whole
+
+          - name: whole value is the result
+            debug:
+              msg: bare
+            when: whole
+            ignore_errors: true
+      YAML
+
+    # The bare condition still reports the read, at its own Origin...
+    err.must_include("Origin: #{repro_origin(playbook, "when: whole", "whole")}")
+    err.scan(REPRO_DEPR).size.must_equal(1)
+    # ...while the `and` operand's Origin reports nothing.
+    err.wont_include("Origin: #{repro_origin(playbook, "when: repo_file and", "repo_file")}")
+  end
 end
