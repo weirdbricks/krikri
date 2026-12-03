@@ -10,6 +10,11 @@ require "../needle_lookup"
 
 module Krikri
   class TaskExecutor
+    # ansible_config_file is one answer for the whole run (it depends only
+    # on $ANSIBLE_CONFIG and the four well-known paths), so it is resolved
+    # once instead of stat-ing the candidates on every task.
+    @ansible_config_file_magic_var : JSON::Any?
+
     # The VarOrigin of the layer that actually supplies *name*'s value
     # for this task/host - replaying build_vars_context's exact merge
     # sequence (including the registered-var skip that lifts registered
@@ -432,7 +437,24 @@ module Krikri
       end
       if collection_name = task.ansible_collection_name
         vars_context["ansible_collection_name"] = JSON::Any.new(collection_name)
+      elsif task.role_name
+        # real defines the var (as null) for EVERY task inside a role that
+        # does not come from a collection, and leaves it undefined outside
+        # a role (live-verified vs ansible-core 2.21.6: `debug: var=` it
+        # inside a plain role prints null, at play level it reports
+        # "'ansible_collection_name' is undefined"). buluma.debug's
+        # `debug: var=vars` (#2284) showed the null entry.
+        vars_context["ansible_collection_name"] = JSON::Any.new(nil)
       end
+      # ansible_dependent_role_names - an empty list for every task real
+      # runs; it stays empty even through a plain include_role chain
+      # (live-verified vs 2.21.6), so nothing here carries the ancestor
+      # names that ansible_parent_role_names keeps.
+      vars_context["ansible_dependent_role_names"] = JSON::Any.new([] of JSON::Any)
+      # ansible_config_file - real defines it on every task, null when no
+      # ansible.cfg was found (live-verified vs 2.21.6 at both play and
+      # role scope). Same key buluma.debug's `debug: var=vars` printed.
+      vars_context["ansible_config_file"] = ansible_config_file_magic_var
       if role_path = task.role_path
         vars_context["role_path"] = JSON::Any.new(role_path)
       end
@@ -786,25 +808,63 @@ module Krikri
       # that task with "'vars' is undefined" while ansible-playbook
       # completed all 33 tasks, blocking the whole collection).
       #
-      # Built LAST so it sees every other magic var, and deliberately
-      # excludes itself - `vars["vars"]` would be an infinite structure,
-      # and Ansible does not expose one either.
+      # Built LAST so it sees every other magic var. Ansible exposes the
+      # dict inside itself exactly one level deep: on ansible-core 2.21.6
+      # both `'vars' in vars` and `vars['vars'] is defined` are true while
+      # `vars['vars']['vars']` is undefined, and the nested snapshot holds
+      # one key fewer than the outer dict (30 vs 31 in a single-role play).
+      # That nested copy is a second rendering of the whole scope, which is
+      # why buluma.debug's `debug: var=vars` diverged in #2284 as "bytes
+      # differ (922629 B ansible, 414238 B krikri)": krikri printed roughly
+      # half the transcript. (The note this replaced recorded ansible-core
+      # 2.19.4 answering `'vars' not in vars`; 2.21.6, the version this repo
+      # pins, nests it one level.)
       #
       # Cheap despite appearances: JSON::Any wraps a reference, so this
       # is a hash of N pointer copies, not a deep copy of the context.
-      # Skipping "vars" is not belt-and-braces: vars_context is layered
-      # on cached base contexts (see base_context_a/b), so an earlier
-      # task's `vars` key is genuinely present here and would nest one
-      # snapshot inside the next, growing per task. Verified against
-      # ansible-core 2.19.4, which reports `'vars' not in vars`.
-      self_view = Hash(String, JSON::Any).new(initial_capacity: vars_context.size)
+      # The nested snapshot is its own dup rather than self_view itself:
+      # pointing it at self_view would make the structure cyclic and the
+      # renderer would never terminate, and vars_context is layered on
+      # cached base contexts (see base_context_a/b), so an earlier task's
+      # `vars` key is genuinely present here and reusing it would nest one
+      # snapshot per task.
+      self_view = Hash(String, JSON::Any).new(initial_capacity: vars_context.size + 1)
       vars_context.each do |key, value|
         next if key == "vars"
         self_view[key] = value
       end
+      self_view["vars"] = JSON::Any.new(self_view.dup)
       vars_context["vars"] = JSON::Any.new(self_view)
 
       vars_context
+    end
+
+    # The ansible.cfg real would resolve for this run, as the
+    # ansible_config_file magic var reports it, or null when there is none.
+    # real's search order (lib/ansible/config/manager.py's
+    # find_ini_config_file): $ANSIBLE_CONFIG, ./ansible.cfg,
+    # ~/.ansible.cfg, /etc/ansible/ansible.cfg. krikri parses no INI, so
+    # this only pins the PATH real would print; a config that exists but
+    # whose settings krikri ignores is still what real reports here.
+    private def ansible_config_file_magic_var : JSON::Any
+      if cached = @ansible_config_file_magic_var
+        return cached
+      end
+      resolved = if configured = ENV["ANSIBLE_CONFIG"]?.presence
+                   JSON::Any.new(File.expand_path(configured))
+                 else
+                   candidates = [File.join(Dir.current, "ansible.cfg")]
+                   if home = ENV["HOME"]?.presence
+                     candidates << File.join(home, ".ansible.cfg")
+                   end
+                   candidates << "/etc/ansible/ansible.cfg"
+                   if found = candidates.find { |candidate| File.exists?(candidate) }
+                     JSON::Any.new(File.expand_path(found))
+                   else
+                     JSON::Any.new(nil)
+                   end
+                 end
+      @ansible_config_file_magic_var = resolved
     end
 
     # The value the ansible_connection magic var defaults to for THIS
