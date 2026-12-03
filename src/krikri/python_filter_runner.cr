@@ -1,5 +1,6 @@
 require "json"
 require "./bigint_json"
+require "./param_sentinels"
 require "./spawn_error"
 require "./controller_python"
 require "./module_utils_deprecations"
@@ -927,6 +928,10 @@ module Krikri
           "args"   => args,
           "kwargs" => kwargs,
           "vars"   => vars,
+          # Which string in value/args/kwargs stands for Ansible's `omit`
+          # magic variable - the wrapper swaps it for the `_OmitType`
+          # singleton real passes to a plugin (issue #2282).
+          "omit" => Krikri::OMIT_SENTINEL,
         })
       rescue ex : SpawnError
         # The wrapper never RAN - not "produced no result" - so carry the
@@ -1339,6 +1344,43 @@ module Krikri
           return value
 
 
+      class _OmitType(object):
+          # ansible-core 2.19+ hands `omit` to a Jinja plugin as this
+          # singleton (ansible/_internal/_templating/_utils.py): an opaque,
+          # truthy object with NO attributes whose repr is "<<Omit>>".
+          # Filters written against the pre-2.19 `__omit_place_holder__<hash>`
+          # STRING sentinel therefore crash on it - accelize.linux_kernel's
+          # deb_kernel does `variant.startswith("__omit_place_holder__")` and
+          # dies with "'_OmitType' object has no attribute 'startswith'"
+          # (issue #2282, live-verified vs 2.21.6). The class name matters:
+          # it is the type name in that AttributeError, so a replica is all
+          # that is needed and this stays off ansible's private module path.
+          __slots__ = ()
+
+          def __repr__(self):
+              return "<<Omit>>"
+
+
+      _Omit = _OmitType()
+
+
+      def _decode_omit(value, sentinel):
+          # The Crystal side marks `omit` with its own sentinel string (the
+          # JSON wire has no other way to spell it); real Ansible hands the
+          # filter the Omit object instead, so swap it here, containers
+          # included (`{{ x | f([omit]) }}`).
+          if not sentinel:
+              return value
+          if isinstance(value, str):
+              return _Omit if value == sentinel else value
+          if isinstance(value, list):
+              return [_decode_omit(item, sentinel) for item in value]
+          if isinstance(value, dict):
+              return dict((key, _decode_omit(item, sentinel))
+                          for key, item in value.items())
+          return value
+
+
       def _plugin_filters(path):
           module = _load_plugin(path)
           plugin_dir = os.path.dirname(os.path.abspath(path))
@@ -1397,9 +1439,11 @@ module Krikri
               call_args = [_StubContext(payload.get("vars") or {})]
           else:
               call_args = []
-          call_args.append(_tag_var(payload.get("value")))
-          call_args.extend(payload.get("args") or [])
-          result = func(*call_args, **(payload.get("kwargs") or {}))
+          sentinel = payload.get("omit")
+          call_args.append(_tag_var(_decode_omit(payload.get("value"), sentinel)))
+          call_args.extend(_decode_omit(payload.get("args") or [], sentinel))
+          kwargs = _decode_omit(payload.get("kwargs") or {}, sentinel)
+          result = func(*call_args, **kwargs)
           _respond({"ok": True, "result": result}, {"default": _serialize})
 
 
