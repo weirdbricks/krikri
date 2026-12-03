@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ensure postgresql install tmp dir is created] ****************************
+ok: [localhost]
+
+TASK [Build the wrapper-dir tarball the role downloads] ************************
+ok: [localhost]
+
+TASK [Get postgresql source code] **********************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

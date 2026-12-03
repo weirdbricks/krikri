@@ -1,0 +1,41 @@
+---
+# jobscore.postgresql's tasks/install.yml "Get postgresql source code" task
+# (install.yml:61) - the task that diverged - kept verbatim apart from the
+# local-run adaptations: the play targets localhost, the release URL is
+# replaced by an identical wrapper-dir tarball built in place (so the case
+# needs no network), and the role's postgresql_tmp_dir (default /tmp/
+# postgresql-{{ version }}) lives under playbook_dir. The strip spelling
+# that triggered the divergence, `--strip=1`, stays as the role writes it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    postgresql_tmp_dir: "{{ playbook_dir }}/work"
+  tasks:
+    - name: Ensure postgresql install tmp dir is created
+      ansible.builtin.file:
+        path: "{{ postgresql_tmp_dir }}"
+        state: directory
+        mode: "0755"
+      changed_when: false
+
+    - name: Build the wrapper-dir tarball the role downloads
+      ansible.builtin.shell: |
+        set -e
+        rm -rf '{{ playbook_dir }}/stage'
+        mkdir -p '{{ playbook_dir }}/stage/postgresql-18.3/src'
+        echo configure > '{{ playbook_dir }}/stage/postgresql-18.3/configure'
+        echo psql > '{{ playbook_dir }}/stage/postgresql-18.3/src/psql'
+        tar czf '{{ playbook_dir }}/postgresql-18.3.tar.gz' -C '{{ playbook_dir }}/stage' postgresql-18.3
+      changed_when: false
+
+    - name: Get postgresql source code
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/postgresql-18.3.tar.gz"
+        dest: "{{ postgresql_tmp_dir }}"
+        remote_src: true
+        creates: "{{ postgresql_tmp_dir }}/configure"
+        mode: "0755"
+        extra_opts:
+          - "--strip=1"
+      changed_when: false
