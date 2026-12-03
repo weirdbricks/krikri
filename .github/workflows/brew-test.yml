@@ -31,7 +31,7 @@ jobs:
       # tag commit's refs, so on a tag push that fetch has no branch to
       # resolve and fails - "git ... fetch --unshallow exited with 1" -
       # turning Brew Formula Test red on releases (v0.9.2484, v0.9.2485).
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
@@ -40,7 +40,7 @@ jobs:
       # live, "brew: command not found".
       - name: Install Homebrew (Linux only)
         if: runner.os == 'Linux'
-        uses: Homebrew/actions/setup-homebrew@main
+        uses: Homebrew/actions/setup-homebrew@10669e71e42bc61dc512fc78f7e9ef0b089d5e09 # main
 
       # Modern Homebrew rejects a bare untapped formula file outright
       # ("Homebrew requires formulae to be in a tap", confirmed live) -

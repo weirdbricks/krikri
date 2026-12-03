@@ -14,7 +14,7 @@ jobs:
       image: crystallang/crystal:1.22.3
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install system libs
         # Crystal's stdlib links against several system libs (bz2, lzma,
@@ -128,7 +128,7 @@ jobs:
           ansible-galaxy collection install community.general:12.5.0 community.docker:5.2.1 community.proxmox:1.3.0 community.mysql:5.0.2 community.zabbix:4.1.0 amazon.aws:10.1.1 community.aws:10.0.0
 
       - name: Cache shards
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: lib
           key: ${{ runner.os }}-shards-${{ hashFiles('shard.lock') }}
@@ -206,7 +206,7 @@ jobs:
         # after a dependency change does. Crystal's cache is
         # content-addressed and revalidates against source changes, so a
         # stale hit is safe.
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: /root/.cache/krikri-minitest
           key: minitest-${{ runner.os }}-${{ hashFiles('shard.lock') }}
