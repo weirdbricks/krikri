@@ -836,6 +836,37 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
+  it "keeps an existing dest's own mode across the same-filesystem rename, and names the backup like backup_local" do
+    # The kpg get_url fixture (issue #2254) stages under a `tmp_dest:` on
+    # dest's own filesystem, so the final move is a plain rename of the
+    # staging temp onto dest. Real's atomic_move carries an existing
+    # dest's mode and owner onto that temp first (keep_dest_attrs,
+    # get_url.py passes no override); without it the rename landed the
+    # temp's own 0666 & ~umask and a 0640 dest came back 0664 where
+    # ansible leaves it 0640.
+    dest = File.tempname("get-url-spec")
+    File.write(dest, "stale content")
+    File.chmod(dest, 0o640)
+
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "backup" => "yes",
+      "force" => "yes", "tmp_dest" => File.dirname(dest),
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(dest).must_equal(FILE_CONTENT)
+    File.info(dest).permissions.value.must_equal(0o640)
+
+    # backup_local's `<path>.<pid>.<YYYY-MM-DD@HH:MM:SS>~`: the pid is
+    # the per-invocation serial standing in for the fresh module process.
+    backups = Dir.glob("#{dest}.*~")
+    backups.size.must_equal(1)
+    backups.first.must_match(/\A#{Regex.escape(dest)}\.\d+\.\d{4}-\d\d-\d\d@\d\d:\d\d:\d\d~\z/)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+    Dir.glob("#{dest}.*~").each { |backup| File.delete(backup) } if dest
+  end
+
   it "is idempotent when force is given but the existing content already matches (no checksum needed)" do
     # Real bug found benchmarking geerlingguy.jenkins: its own "Add
     # Jenkins apt repository key." task uses force: true (Ansible's own get_url semantics: force: true means "always
