@@ -586,12 +586,52 @@ module Krikri
           reads << expr.attr
         end
         depth.zero? || depth >= 3 ? 0 : depth + 1
+      when KrikriJinja::Nodes::FilterNode
+        # `map('extract', hostvars, <key>)` reads the fact through the
+        # FILTER, so the name is a plain argument rather than a subscript
+        # and the depth walk never sees it - real warns all the same, and
+        # at the operation that renders the value (issue #2273:
+        # nl2go.zookeeper's `groups['all'] | map('extract', hostvars,
+        # 'ansible_default_ipv4')` default, whose block real prints when
+        # the loop source that reads the default renders).
+        if name = hostvars_extract_fact_name(expr, vars)
+          reads << name
+        end
+        collect_hostvars_fact_reads_nested(expr, vars, reads)
+        0
       when KrikriJinja::Nodes::ConstNode
         0
       else
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         0
       end
+    end
+
+    # The top-level fact a `map('extract', hostvars, <key>)` or
+    # `x | extract(hostvars, <key>)` invocation reads out of each host's
+    # entry, nil for any other filter invocation. `<key>` is the filter's
+    # first morekeys entry, or the first element of a list spelling, so a
+    # deeper path (`['ansible_default_ipv4', 'address']`) still names only
+    # the tagged fact at the top. Reading the host entry itself
+    # (`map('extract', hostvars)`) touches no key and warns about nothing.
+    private def self.hostvars_extract_fact_name(expr : KrikriJinja::Nodes::FilterNode,
+                                                vars : Hash(String, JSON::Any)) : String?
+      container, key = case expr.name
+                       when "map"
+                         # map's first argument NAMES the filter it applies,
+                         # and the rest are that filter's own arguments.
+                         selector = expr.args[0]?
+                         return nil unless selector.is_a?(KrikriJinja::Nodes::ConstNode) && selector.value == "extract"
+                         {expr.args[1]?, expr.args[2]?}
+                       when "extract"
+                         {expr.args[0]?, expr.args[1]?}
+                       else
+                         return nil
+                       end
+      return nil unless container.is_a?(KrikriJinja::Nodes::NameNode) && container.name == "hostvars"
+      key = key.items.first? if key.is_a?(KrikriJinja::Nodes::ListExprNode) || key.is_a?(KrikriJinja::Nodes::TupleExprNode)
+      name = key.as?(KrikriJinja::Nodes::ConstNode).try(&.value)
+      name.is_a?(String) && hostvars_fact_name?(name, vars) ? name : nil
     end
 
     # Whether the hostvars entry the first-key node *entry_expr* walks

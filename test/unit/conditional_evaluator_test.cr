@@ -32,6 +32,21 @@ end
 
 private EMPTY_VARS = Hash(String, JSON::Any).new
 
+# One inventory host carrying a gathered `default_ipv4` fact, for the
+# `hostvars`-mediated read paths (nl2go.zookeeper's extract-filter shape,
+# issue #2273).
+private def extract_vars : Hash(String, JSON::Any)
+  v = Hash(String, JSON::Any).new
+  v["ansible_facts"] = JSON.parse(%({"default_ipv4": {"address": "10.0.0.5"}}))
+  v["hostvars"] = JSON.parse(<<-JSON
+    {"h1": {"ansible_facts": {"default_ipv4": {"address": "10.0.0.5"}},
+            "ansible_default_ipv4": {"address": "10.0.0.5"},
+            "inventory_hostname": "h1"}}
+    JSON
+  )
+  v
+end
+
 # ansibleguy.linux_bootstrap's own defaults shape (issue #422): a role
 # default that computes a dict from another default, carrying a nested
 # leaf whose name the caller is expected to pass on the command line.
@@ -2658,6 +2673,47 @@ describe Krikri::ConditionalEvaluator do
       Krikri::ConditionalEvaluator.evaluate(
         "ansible_facts['distribution_version'] is version('12', '<')", v
       ).must_equal(false)
+    end
+  end
+
+  # nl2go.zookeeper's `zookeeper_members` default reads a gathered fact
+  # through the extract FILTER (`groups['all'] | map('extract', hostvars,
+  # 'ansible_default_ipv4')`), not through a `hostvars[...]` subscript, so
+  # the fact name is a filter argument the subscript walk never reached -
+  # while real ansible reads the tagged value there and warns (issue
+  # #2273, live-verified against 2.21.6: the block is Origin'd at the
+  # default's own line, when the value first renders).
+  describe "hostvars reads through the extract filter (issue #2273)" do
+    it "names the fact map('extract', hostvars, <key>) reads" do
+      Krikri::ConditionalEvaluator.hostvars_fact_reads(
+        %(groups['all'] | map('extract', hostvars, 'ansible_default_ipv4') | map(attribute='address') | list),
+        extract_vars
+      ).must_equal(["ansible_default_ipv4"])
+    end
+
+    it "names only the first, tagged key of a list-spelled path" do
+      Krikri::ConditionalEvaluator.hostvars_fact_reads(
+        %(groups['all'] | map('extract', hostvars, ['ansible_default_ipv4', 'address']) | list),
+        extract_vars
+      ).must_equal(["ansible_default_ipv4"])
+    end
+
+    it "names the fact a direct `x | extract(hostvars, <key>)` reads" do
+      Krikri::ConditionalEvaluator.hostvars_fact_reads(
+        %(inventory_hostname | extract(hostvars, 'ansible_default_ipv4')),
+        extract_vars
+      ).must_equal(["ansible_default_ipv4"])
+    end
+
+    it "stays silent for a key that injects no tagged fact, and for the bare host entry" do
+      Krikri::ConditionalEvaluator.hostvars_fact_reads(
+        %(groups['all'] | map('extract', hostvars, 'inventory_hostname') | list),
+        extract_vars
+      ).must_be_empty
+      Krikri::ConditionalEvaluator.hostvars_fact_reads(
+        %(groups['all'] | map('extract', hostvars) | list),
+        extract_vars
+      ).must_be_empty
     end
   end
 end
