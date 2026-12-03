@@ -284,7 +284,7 @@ module Krikri
       fstab_changed, backup_file = set_fstab_entry(path, fstab, check_mode)
       if state == "mounted"
         path_existed = remote_file_exists?(path)
-        mount_changed, error = ensure_mounted(path, check_mode)
+        mount_changed, error = ensure_mounted(path, fstab_changed, check_mode)
         # Real mount's failures are all bare fail_json(msg=...) - no
         # name/fstab/backup_file echo, and NO changed either: fail_json's
         # default is changed=False, so a mount that fails AFTER the fstab
@@ -583,8 +583,22 @@ module Krikri
     # own stderr when it fails - verified against its actual source
     # (`module.fail_json(msg="Error mounting %s: %s" % (name, out +
     # err))`), not assumed.
-    private def ensure_mounted(path : String, check_mode : Bool) : {Bool, String?}
-      return {false, nil} if currently_mounted?(path)
+    private def ensure_mounted(path : String, fstab_changed : Bool, check_mode : Bool) : {Bool, String?}
+      if currently_mounted?(path)
+        # Ansible's state: mounted branch remounts a mount point whose fstab
+        # line just changed (`if changed: remount()`, mount.py), so the
+        # freshly written options reach the running mount: a role's very next
+        # task reading the live options (this role's `findmnt /dev/shm`)
+        # otherwise sees the old set (issue #2280). `changed` still tracks
+        # the fstab edit, which already happened in run_present.
+        return {false, nil} unless fstab_changed
+        return {true, nil} if check_mode
+
+        if failure = remount_after_fstab_change(path)
+          return {false, "Error mounting #{path}: #{failure}"}
+        end
+        return {true, nil}
+      end
       return {true, nil} if check_mode
 
       if local_connection?
@@ -599,6 +613,34 @@ module Krikri
       return {false, "Error mounting #{path}: #{result[:stdout]}#{result[:stderr]}"} if result[:exit_code] != 0
 
       {true, nil}
+    end
+
+    # mount.py's `remount()` as `state: mounted` reaches it: no options on
+    # the command line (only `state: remounted` passes those - a bare
+    # `mount -o remount` re-reads the fstab entry just written), plus a
+    # `-T fstab` when the task named another fstab. A failed remount falls
+    # back to a plain umount + bare `mount <path>` pair, and only a failure
+    # of that too fails the task, with the fallback's own output as the
+    # message main() wraps in "Error mounting <path>: <msg>". nil on
+    # success.
+    private def remount_after_fstab_change(path : String) : String?
+      cmd = String.build do |builder|
+        builder << "mount -o remount"
+        fstab = @params["fstab"]?
+        builder << " -T " << shell_single_quote(fstab) if fstab && fstab != DEFAULT_FSTAB
+        builder << " " << shell_single_quote(path)
+      end
+
+      remount = remote_exec(cmd)
+      return nil if remount[:exit_code] == 0
+
+      unmount = remote_exec("umount #{shell_single_quote(path)}")
+      return unmount[:stdout] + unmount[:stderr] if unmount[:exit_code] != 0
+
+      mount = remote_exec("mount #{shell_single_quote(path)}")
+      return nil if mount[:exit_code] == 0
+
+      mount[:stdout] + mount[:stderr]
     end
 
     private def ensure_unmounted(path : String, check_mode : Bool) : {Bool, String?}

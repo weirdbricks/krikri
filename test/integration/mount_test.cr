@@ -278,6 +278,47 @@ describe "mount plugin" do
     result["changed"].as_bool.must_equal(false)
   end
 
+  it "remounts an already-mounted path whose fstab entry just changed (state: mounted)" do
+    # Real mount.py's state: mounted branch
+    # (`if ismount(name): if changed: remount()`) remounts a mount point
+    # whenever its fstab line was rewritten, so the new options reach the
+    # running mount instead of only the on-disk entry. Without it the task
+    # reported changed: true while leaving the mount as it was, and
+    # RedHatOfficial.rhel9_cis_server_l1's next task (`findmnt /dev/shm`)
+    # printed the old option set (issue #2280).
+    #
+    # "/" is used because it is mounted on any host and this sandbox has no
+    # privilege to remount or unmount it, so both halves of mount.py's
+    # `remount()` (the remount itself, then the umount + mount fallback)
+    # fail here exactly as they do under real ansible-playbook - the task
+    # fails with the fallback's own message, which is how the divergence is
+    # observable without changing the machine's mount table.
+    fstab = fresh_fstab("mounted-remount.fstab")
+
+    result = PluginSpecHelper.run("mount", {
+      "path" => "/", "src" => "/dev/crystal_ansible_spec_fake_device", "fstype" => "xfs",
+      "opts" => "rw,noexec", "state" => "mounted", "fstab" => fstab,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Error mounting /")
+    result["changed"].as_bool.must_equal(false)
+  end
+
+  it "leaves an already-mounted path alone when its fstab entry is unchanged (state: mounted)" do
+    # The other half of the same branch: `changed` (from the fstab edit)
+    # gates the remount, so an idempotent rerun neither remounts nor fails.
+    fstab = fresh_fstab("mounted-idempotent.fstab", "/dev/vda4 / xfs rw,noexec 0 0\n")
+
+    result = PluginSpecHelper.run("mount", {
+      "path" => "/", "src" => "/dev/vda4", "fstype" => "xfs",
+      "opts" => "rw,noexec", "state" => "mounted", "fstab" => fstab,
+    })
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(false)
+  end
+
   it "fails the task when the real umount command fails, instead of silently reporting changed: true (state: unmounted)" do
     # Same fix, the ensure_unmounted side: only reachable when
     # currently_mounted? is true, so this exercises it against a path
