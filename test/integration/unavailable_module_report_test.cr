@@ -191,4 +191,47 @@ describe "unavailable module report" do
     File.delete(playbook) if playbook && File.exists?(playbook)
     FileUtils.rm_rf(fixture_root) if fixture_root && Dir.exists?(fixture_root)
   end
+
+  # oasis_roles.molecule_openstack_ci's `os_client_config:` task (issue #2268):
+  # ansible-core's builtin runtime redirects that legacy bare name to
+  # openstack.cloud.config, the one openstack.cloud module built on a plain
+  # AnsibleModule instead of OpenStackModule's supports_check_mode=True. Real
+  # therefore skips the task under --check without running it, while krikri's
+  # unported-module skip printed the same "skipping:" line and then an exit-4
+  # report for work real never did. Both spellings reach that same module in
+  # real's loader, so both must stay quiet under --check and still report
+  # outside it.
+  it "does not report the openstack.cloud config module real skips under --check" do
+    playbook = File.tempname("unavailable-module-openstack-config", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Look for the configured cloud to be returned
+            os_client_config:
+              clouds:
+                - default
+            failed_when: (openstack.clouds | length) != 1
+          - name: Look for it through the FQCN spelling
+            openstack.cloud.config:
+              clouds:
+                - default
+      YAML
+    check_output = IO::Memory.new
+    check_status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: check_output, error: check_output)
+    real_output = IO::Memory.new
+    real_status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: real_output, error: real_output)
+
+    check_status.exit_code.must_equal(0)
+    check_output.to_s.wont_include("uses unimplemented plugin")
+    check_output.to_s.must_include("skipped=2")
+    real_status.exit_code.must_equal(4)
+    real_output.to_s.must_include(
+      "Task 'Look for the configured cloud to be returned' uses unimplemented plugin: os_client_config")
+    real_output.to_s.must_include(
+      "Task 'Look for it through the FQCN spelling' uses unimplemented plugin: openstack.cloud.config")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end

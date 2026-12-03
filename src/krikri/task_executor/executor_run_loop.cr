@@ -5524,6 +5524,24 @@ module Krikri
       "community.general.consul",
     }
 
+    # The same no-check-mode behaviour, keyed on the name real's loader ENDS
+    # its redirect chain at instead of on the name the task wrote.
+    # openstack.cloud builds every module on OpenStackModule, which passes
+    # supports_check_mode=True, except `config` - a plain AnsibleModule, so
+    # real answers a --check run of it with the "remote module (...) does not
+    # support check mode" skip and does no work. Ansible-core's own builtin
+    # runtime sends the legacy bare `os_client_config` spelling there, which is
+    # what oasis_roles.molecule_openstack_ci's create.yml writes: krikri's
+    # unported-module skip printed the same "skipping:" line but then added an
+    # exit-4 "uses unimplemented plugin: os_client_config" report for work real
+    # never did (issue #2268, a --check round where the role's own later
+    # set_fact failed on both engines and real exited with the failed host's
+    # 2). Keying on the chain end covers the FQCN spelling too, since
+    # module_redirect_chain leaves an already-final name unchanged.
+    UNAVAILABLE_MODULE_TARGETS_WITHOUT_CHECK_MODE = Set{
+      "openstack.cloud.config",
+    }
+
     # Whole families whose unported modules real never runs under --check.
     # google.cloud generates every module from GcpModule, which passes no
     # supports_check_mode, and only the read-only `_info` readers opt in with
@@ -5537,6 +5555,7 @@ module Krikri
     # krikri reported all three modules and exited 4).
     private def unavailable_module_without_check_mode?(name : String) : Bool
       return true if UNAVAILABLE_MODULES_WITHOUT_CHECK_MODE.includes?(name)
+      return true if UNAVAILABLE_MODULE_TARGETS_WITHOUT_CHECK_MODE.includes?(CollectionIndex.module_redirect_chain(name))
       short = name.starts_with?("google.cloud.") ? name.lchop("google.cloud.") : name
       return false unless short.starts_with?("gcp_")
       # `_info` readers run a real --check query against GCP (the deprecated
