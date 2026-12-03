@@ -109,6 +109,10 @@ module Krikri
     @rc_kill_links = 0
     @systemd_load_state = ""
     @systemd_active_state = ""
+    # The unit's TriggeredBy= property (space-separated unit names,
+    # "[not set]" or empty when nothing triggers it), captured by the
+    # same single `systemctl show` read - see #socket_triggered?.
+    @systemd_triggered_by = ""
     @probe_service_mgr = ""
     # The full `systemctl show <name>` property dict - Ansible's
     # service ACTION plugin dispatches to the systemd module on a
@@ -477,6 +481,7 @@ module Krikri
         case key
         when "LoadState"   then @systemd_load_state = value.strip
         when "ActiveState" then @systemd_active_state = value.strip
+        when "TriggeredBy" then @systemd_triggered_by = value.strip
         end
       end
 
@@ -898,12 +903,33 @@ module Krikri
         # `start` for it. Read the raw ActiveState instead (captured by
         # #use_systemd's single status read) so a crash-looping unit
         # doesn't get restarted (and reported changed) on every run.
-        {"active", "activating"}.includes?(@systemd_active_state)
+        return true if {"active", "activating"}.includes?(@systemd_active_state)
+        socket_triggered?
       when Manager::OpenRC
         result = remote_exec("#{@svc_cmd} #{shell_single_quote(name)} status")
         result[:stdout].to_s.includes?("started")
       else
         sysv_running?(name)
+      end
+    end
+
+    # Whether some enabled, listening socket starts this unit on demand.
+    #
+    # A socket-activated unit is INACTIVE between connections: Ubuntu
+    # 24.04's ssh.service is `TriggeredBy=ssh.socket`, so its ActiveState
+    # reads "inactive" whenever no session is open. Ansible's module asks
+    # while its own ssh session is keeping the unit active, so it reads
+    # "started" and reports ok; this plugin's probe runs from a connection
+    # that has already handed off, so reading ActiveState alone re-started
+    # the unit - and reported changed - on every warm run (issue #2285,
+    # lean_delivery.jenkins_slave's "Start and enable openssh server").
+    # The socket is what serves connections, so a service whose triggering
+    # socket is listening is already doing its job.
+    private def socket_triggered? : Bool
+      @systemd_triggered_by.split(' ').any? do |unit|
+        next false unless unit.ends_with?(".socket")
+        socket_path = @svc_cmd || "systemctl"
+        remote_exec("#{socket_path} is-active #{shell_single_quote(unit)}")[:stdout].to_s.strip == "active"
       end
     end
 
