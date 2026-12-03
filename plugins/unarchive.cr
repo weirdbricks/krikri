@@ -1372,19 +1372,40 @@ module Krikri
     # single command line's own length limit.
     MEMBER_CHUNK_SIZE = 200
 
-    # The `--strip-components=N` extra_opt, if any (either the
-    # `--strip-components=N` joined form or `--strip-components`/`N` as
+    # GNU tar's own long option, and the name every accepted spelling
+    # of it prefixes.
+    STRIP_COMPONENTS_OPTION = "--strip-components"
+
+    # Whether an extra_opts element names tar's strip option. Besides
+    # the documented `--strip-components`, tar accepts the synonymous
+    # `--strip` (`--strip=1`, jobscore.postgresql's own unpack) and any
+    # unambiguous ABBREVIATION of the long name (`--strip-c=1`,
+    # `--stri=1`) - each in the `=`-joined or the separate-value form.
+    # Real tar applies the strip while LISTING too (unarchive.py's
+    # files_in_archive passes `--show-transformed-names` the task's own
+    # extra_opts), so Ansible's exploded-attribute pass sees the
+    # flattened paths, where this engine - recognizing only
+    # `--strip-components` - kept the wrapper dir and failed the whole
+    # task with "Unexpected error when accessing exploded file."
+    # (issue #2297).
+    private def strip_option?(opt : String) : Bool
+      name = opt.split("=", 2)[0]
+      return false unless name.starts_with?("--strip")
+      STRIP_COMPONENTS_OPTION.starts_with?(name)
+    end
+
+    # The strip count requested through extra_opts, if any (the
+    # `--strip=N`-style joined form or the option and its value as
     # separate elements - tar accepts both). Zips never see extra_opts
     # (they aren't forwarded to `unzip`), so the count only ever applies
     # to the tar handler's own on-disk layout.
     private def strip_components_count : Int32
       opts = parse_list_param(@params["extra_opts"]?)
       opts.each_with_index do |opt, index|
-        if match = opt.match(/\A--strip-components=(\d+)\z/)
-          return match[1].to_i
-        elsif opt == "--strip-components" && (next_opt = opts[index + 1]?)
-          return next_opt.to_i? || 0
-        end
+        next unless strip_option?(opt)
+        joined_value = opt.split("=", 2)[1]?
+        return joined_value.to_i if joined_value
+        return opts[index + 1]?.try(&.to_i?) || 0
       end
       0
     end
@@ -1421,7 +1442,7 @@ module Krikri
         if value_next
           value_next = false
         elsif opt.starts_with?("-")
-          value_next = opt == "--strip-components"
+          value_next = strip_option?(opt) && !opt.includes?("=")
         else
           member_names << opt
         end

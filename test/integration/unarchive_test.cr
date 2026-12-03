@@ -482,6 +482,46 @@ describe "unarchive plugin" do
     File.read(File.join(dest, "index.php")).must_equal("<?php")
   end
 
+  it "honors extra_opts: ['--strip=1'], tar's synonym for --strip-components" do
+    # Real bug found benchmarking jobscore.postgresql (round 29938983,
+    # issue #2297): its unpack passes `--strip=1`, which GNU tar accepts
+    # as --strip-components=1 - and real's files_in_archive lists the
+    # archive with the task's own extra_opts plus
+    # --show-transformed-names, so Ansible's exploded-attribute pass
+    # sees the flattened paths. Only the --strip-components spelling was
+    # recognized here, so the member walk kept the still-listed wrapper
+    # dir and the whole task died with "Unexpected error when accessing
+    # exploded file." the moment owner:/group:/mode: was also given.
+    dest = fresh_dest("tar-strip-synonym")
+    opts = {"src" => File.join(TMP_DIR, "wrapped.tar.gz"), "dest" => dest, "mode" => "0700"}
+    result = PluginSpecHelper.run("unarchive", opts.merge({"extra_opts" => "--strip=1"}))
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?(File.join(dest, "myproject-1.0")).must_equal(false)
+    File.read(File.join(dest, "index.php")).must_equal("<?php")
+    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+
+    result = PluginSpecHelper.run("unarchive", opts.merge({"extra_opts" => "--strip=1"}))
+    result["changed"].as_bool.must_equal(false)
+  end
+
+  it "honors the separate-value spelling of tar's strip option" do
+    # Same issue #2297 fix from the other side: `--strip`/`1` as two
+    # extra_opts elements must both strip the member walk AND keep the
+    # value out of the positional MEMBER-NAME filter (a literal "1"
+    # member matches nothing, silently voiding the whole attribute pass -
+    # the 0x0I.elasticsearch shape). GNU tar also accepts any
+    # unambiguous abbreviation of the long name, so `--strip-c` counts.
+    dest = fresh_dest("tar-strip-synonym-split")
+    opts = {"src" => File.join(TMP_DIR, "wrapped.tar.gz"), "dest" => dest, "mode" => "0700"}
+    result = PluginSpecHelper.run("unarchive", opts.merge({"extra_opts" => "--strip-c,1"}))
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?(File.join(dest, "myproject-1.0")).must_equal(false)
+    File.read(File.join(dest, "index.php")).must_equal("<?php")
+    (File.info(File.join(dest, "index.php")).permissions.value & 0o777).must_equal(0o700)
+  end
+
   it "applies mode: only to a member extra_opts: [name] actually extracted, never to un-extracted siblings" do
     # Real bug found benchmarking darkwizard242.hugo and .awsnuke (round
     # 811222/811266): extra_opts: [hugo] is a plain MEMBER NAME (not a
