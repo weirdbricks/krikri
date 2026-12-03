@@ -45,8 +45,6 @@ module Krikri
       validate_bool_params!
       check_mode = true?(@params["_ansible_check_mode"]?)
       ip_version = @params["ip_version"]? || "ipv4"
-      binaries = (ip_version == "both" ? ["iptables", "ip6tables"] : [ip_version == "ipv6" ? "ip6tables" : "iptables"])
-        .map { |bin| resolve_bin(bin) }
 
       flush = true?(@params["flush"]?)
       policy = @params["policy"]?
@@ -75,6 +73,21 @@ module Krikri
         # and mount.cr's os.makedirs('') already produce).
         return PluginResult.new(changed: false, failed: true,
           msg: "Task failed: Module failed: #{rule_flags}", _ansible_error_detail: rule_flags)
+      end
+
+      # Ansible's main() resolves the binary with
+      # `module.get_bin_path(..., True)` right after building the args dict
+      # (whose `rule` runs construct_rule) and before the per-path log-jump
+      # and iptables-version checks. required=True means a host without
+      # iptables fails HERE, with get_bin_path's own message and only
+      # changed/msg in the result - the module never frames a command at
+      # all. Issue #2261: krikri used to carry on with the bare executable
+      # name and reported the shell's spawn failure instead, so a role's
+      # very first iptables task diverged on a host with no iptables.
+      binaries = binary_names(ip_version).map do |bin|
+        found = find_required_binary(bin)
+        return PluginResult.new(changed: false, failed: true, msg: missing_executable_message(bin)) unless found
+        found
       end
 
       # Ansible's log-jump enforcement: logging options force
@@ -280,22 +293,16 @@ module Krikri
       result[:exit_code] == 0
     end
 
-    # Ansible's module.get_bin_path('iptables', True): the module
-    # process's PATH first, then the sbin dirs a non-login shell's PATH
-    # routinely lacks; first executable match wins. The resolved path
-    # is what both the executed command string and a failure's `cmd`
-    # carry (the probe evidence's cmd starts with /usr/sbin/iptables,
-    # not a bare name). Falls back to the bare name when nothing
-    # matches, so the pre-existing behavior on a host without the
-    # binary is unchanged.
-    private def resolve_bin(name : String) : String
-      paths = (ENV["PATH"]? || "").split(':') + ["/sbin", "/usr/sbin", "/usr/local/sbin"]
-      paths.each do |dir|
-        next if dir.empty?
-        candidate = File.join(dir, name)
-        return candidate if File.exists?(candidate) && !File.directory?(candidate) && File::Info.executable?(candidate)
+    # Ansible's `[get_bin_path('iptables'|'ip6tables', True) for ip_version
+    # in ip_version]`: the names are resolved in this order, and the first
+    # miss fails the task, so the order decides which name a failure on a
+    # binary-less host reports.
+    private def binary_names(ip_version : String) : Array(String)
+      case ip_version
+      when "both" then %w[iptables ip6tables]
+      when "ipv6" then %w[ip6tables]
+      else             %w[iptables]
       end
-      name
     end
   end
 end
