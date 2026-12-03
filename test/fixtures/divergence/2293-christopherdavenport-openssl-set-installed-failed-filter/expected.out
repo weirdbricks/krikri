@@ -1,0 +1,51 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Check OpenSSL Install State] *********************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:14:7
+
+12     openssl_version: "1.1.0f"
+13   tasks:
+14     - name: Check OpenSSL Install State
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": "/opt/openssl/bin/openssl version\n", "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 127, "start": "<TIME>", "stderr": "/bin/sh: 1: /opt/openssl/bin/openssl: not found", "stderr_lines": ["/bin/sh: 1: /opt/openssl/bin/openssl: not found"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Set Installed] ***********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '__openssl_installed': Error rendering template: No filter named 'failed' found.
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:7
+
+19         {{ openssl_install_location }}/bin/openssl version
+20
+21     - name: Set Installed
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20
+21     - name: Set Installed
+22       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '__openssl_installed': Error rendering template: No filter named 'failed' found.
+Origin: <WORK>/playbook.yml:23:30
+
+21     - name: Set Installed
+22       set_fact:
+23         __openssl_installed: "{% if __openssl_version|failed%}false{% elif __openssl_version.stdout.find(openssl_v...
+                                ^ column 30
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '__openssl_installed': Error rendering template: No filter named 'failed' found."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+

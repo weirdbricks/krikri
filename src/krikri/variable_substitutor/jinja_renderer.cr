@@ -128,6 +128,16 @@ module Krikri
       def render_capturing_chunks!(text : String) : String
         @render_chunks = [] of KrikriJinja::AnyValue
         render!(text)
+      rescue e : KrikriJinja::TemplateError
+        # A set_fact-style caller renders through here rather than #render,
+        # and an unknown filter/test NAME must still get the same one-chance
+        # role-local plugin retry and real's own wording - without it the
+        # engine's bare `line 1: unknown filter "failed"` for a
+        # `{% if x|failed %}` fact escaped the whole finalization chain
+        # (issue #2293).
+        retried = retry_unknown_feature!(text, e)
+        raise e unless retried
+        retried
       end
 
       # The chunk values #render_capturing_chunks! recorded (empty for a render
@@ -297,36 +307,8 @@ module Krikri
         # Ansible fails immediately with "No test named 'list'.").
         # Every other failure keeps the lenient give-back-the-text
         # behavior (a lenient-undefined `{% if %}` is deliberate here).
-        if test_name = self.class.unknown_feature_name(e, "test")
-          # One last chance before the hard failure: a role-local (or
-          # playbook-adjacent) `test_plugins/*.py` may define it -
-          # Ansible loads those on the controller at template-compile
-          # time (Aisbergg.networkmanager's `value is list`, round
-          # 2300110). Registered on the shared engine, then rendered
-          # once more; still unknown means registration did not take.
-          if KrikriJinjaFilters.ensure_shared_python_test(test_name, @vars)
-            begin
-              return render!(text)
-            rescue ex : KrikriJinja::TemplateError
-              raise ex unless self.class.unknown_feature_name(ex, "test")
-            end
-          end
-          raise UnknownTestError.new("No test named '#{test_name}'.")
-        end
-        if filter_name = KrikriJinjaFilters.unknown_filter_name(e)
-          # One last chance before the hard failure: a role-local (or
-          # playbook-adjacent) `filter_plugins/*.py` may define it -
-          # Ansible loads those on the controller at template-compile
-          # time. Registered on the shared engine, then rendered once
-          # more; still unknown means registration did not take.
-          if KrikriJinjaFilters.ensure_shared_python_filter(filter_name, @vars)
-            begin
-              return render!(text)
-            rescue ex : KrikriJinja::TemplateError
-              raise ex unless KrikriJinjaFilters.unknown_filter_name(ex)
-            end
-          end
-          raise FilterEngine::UnknownFilterError.new("No filter named '#{filter_name}'.")
+        if retried = retry_unknown_feature!(text, e)
+          return retried
         end
         raise_filter_plugin_type_error(e)
         text
@@ -354,6 +336,56 @@ module Krikri
         Rerender.re_raise_recursion(e)
         # Return original text on failure
         text
+      end
+
+      # An unknown FILTER or TEST name gets one last chance to be a
+      # role-local (or playbook-adjacent) `filter_plugins/*.py` /
+      # `test_plugins/*.py` plugin - Ansible loads those on the controller
+      # at template-compile time - registered on the shared engine and
+      # rendered once more; still unknown means registration did not take.
+      # Returns the retried render, or nil when the failure is about
+      # something else, leaving the lenient/wording policy to the caller.
+      private def retry_unknown_feature!(text : String, error : KrikriJinja::TemplateError) : String?
+        if test_name = self.class.unknown_feature_name(error, "test")
+          if KrikriJinjaFilters.ensure_shared_python_test(test_name, @vars)
+            begin
+              return render!(text)
+            rescue ex : KrikriJinja::TemplateError
+              raise ex unless self.class.unknown_feature_name(ex, "test")
+            end
+          end
+          raise UnknownTestError.new("No test named '#{test_name}'.")
+        end
+        return nil unless filter_name = KrikriJinjaFilters.unknown_filter_name(error)
+        if KrikriJinjaFilters.ensure_shared_python_filter(filter_name, @vars)
+          begin
+            return render!(text)
+          rescue ex : KrikriJinja::TemplateError
+            raise ex unless KrikriJinjaFilters.unknown_filter_name(ex)
+          end
+        end
+        raise_unknown_filter(text, filter_name)
+      end
+
+      # Real's unknown-filter failure, worded by the Jinja compiler FRAME the
+      # call sits in (live-verified vs 2.21.6, issue #2293): a filter inside
+      # an if condition or a conditional expression lives in a SOFT frame,
+      # which Jinja only resolves when that frame runs, so real reports it as
+      # a RENDER failure ("Error rendering template: No filter named
+      # 'failed' found."); every other construct resolves the name while
+      # compiling and fails "Syntax error in template: No filter named
+      # 'failed'." (the frame rule itself lives in
+      # PythonFilterRunner.collect_compile_time_filter_calls).
+      private def raise_unknown_filter(text : String, name : String) : Nil
+        unless compile_time_filter_name?(text, name)
+          raise TemplateRenderError.new("Error rendering template: No filter named '#{name}' found.")
+        end
+        raise FilterEngine::UnknownFilterError.new("No filter named '#{name}'.")
+      end
+
+      private def compile_time_filter_name?(text : String, name : String) : Bool
+        Krikri::PythonFilterRunner.collect_compile_time_filter_calls(cached_template(text))
+          .any? { |(call_name, _line)| call_name == name }
       end
 
       # A filter plugin's OWN runtime TypeError is a hard task failure in

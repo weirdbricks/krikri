@@ -1911,6 +1911,15 @@ module Krikri
       include TemplatedOriginSpan
     end
 
+    # A template whose RENDER failed, with real ansible's own wording already
+    # in the message: "Error rendering template: No filter named 'failed'
+    # found." is what real reports for a filter name in an if condition or a
+    # conditional expression, which Jinja only resolves when that frame runs
+    # (issue #2293). A TemplateSyntaxError subclass, so every existing rescue
+    # that carries a template's own failure text through unchanged takes it.
+    class TemplateRenderError < TemplateSyntaxError
+    end
+
     # The ONE shared dotted-path walker for plain hash navigation
     # (`result.rc`, `ansible_facts.os_family`) - resolves *parts* (the
     # split of a dotted expression) against *base* by successive Hash

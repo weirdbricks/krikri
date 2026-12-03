@@ -2142,3 +2142,43 @@ describe "JinjaRenderer.rerender_nested_templates chain-undefined leaf marking (
     rendered.wont_include("undefined")
   end
 end
+
+describe "unknown filter wording by Jinja compiler frame (issue #2293)" do
+  serial! # mutates process-global state (ENV / engine settings)
+
+  # Real ansible-core 2.21.6 words an unresolvable filter name by the frame
+  # it sits in: an if condition or a conditional expression is a SOFT frame,
+  # which Jinja only resolves when that frame runs, so the render itself
+  # fails with "Error rendering template: No filter named 'x' found."; every
+  # other construct resolves the name while compiling the template and fails
+  # with "Syntax error in template: No filter named 'x'." (live-verified vs
+  # 2.21.6, ChristopherDavenport.openssl's `{% if __openssl_version|failed
+  # %}false{% else %}true{% endif %}` set_fact value).
+  it "words a soft-frame filter name as a render failure on both render paths" do
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    template = "{% if 1|no_such_filter %}yes{% else %}no{% endif %}"
+
+    assert_raises_message(Krikri::VariableSubstitutor::TemplateRenderError,
+      "Error rendering template: No filter named 'no_such_filter' found.") do
+      renderer.render(template)
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::TemplateRenderError,
+      "Error rendering template: No filter named 'no_such_filter' found.") do
+      renderer.render_capturing_chunks!(template)
+    end
+  end
+
+  it "keeps the compile-time wording for a name outside a soft frame" do
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new({} of String => JSON::Any)
+    template = "{% for i in [1] %}{{ i|no_such_filter }}{% endfor %}"
+
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'no_such_filter'.") do
+      renderer.render(template)
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'no_such_filter'.") do
+      renderer.render_capturing_chunks!(template)
+    end
+  end
+end
