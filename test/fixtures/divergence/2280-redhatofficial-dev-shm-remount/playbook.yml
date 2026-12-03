@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    # The role's failing task, with `path:` moved to / (see NOTES.md).
+    - name: 'Add noexec Option to /dev/shm: Ensure /dev/shm is mounted with noexec option'
+      ansible.posix.mount:
+        path: /
+        src: /dev/crystal_ansible_spec_fake_device
+        opts: rw,noexec
+        state: mounted
+        fstype: xfs
+        fstab: '{{ playbook_dir }}/fstab'
