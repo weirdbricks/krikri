@@ -1,0 +1,23 @@
+---
+# buluma.owncloud's "Initialize oCIS configuration" is a `command:` with
+# `async: 120, poll: 5, no_log: true`; the command is swapped for a sleep so
+# the case runs in-process, and the second task pins the failed half of the
+# same callback line.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Initialize oCIS configuration
+      ansible.builtin.command:
+        cmd: "sleep 1"
+      async: 120
+      poll: 3
+      no_log: true
+
+    - name: A no_log async job that fails
+      ansible.builtin.command:
+        cmd: "sh -c 'exit 3'"
+      async: 120
+      poll: 3
+      no_log: true
+      ignore_errors: true
