@@ -5461,24 +5461,27 @@ module Krikri
     # or nil to keep the plain rendered text. ansible-core 2.19+ types a
     # block-tag value by its RUNTIME output chunks, not by the rendered
     # text's shape (issue #1686, live-verified vs 2.21.5): exactly one
-    # non-stringified `{{ }}` output chunk keeps that chunk's NATIVE type -
-    # a `{% set l = ['a','b'] %}{{ l }}` set_fact IS the list, `{% if true
-    # %}{{ 5 }}{% endif %}` the int 5, `{# c #}{{ 5 }}` the int 5 (a comment
-    # is no chunk), a single-iteration `{% for %}` the item's own type -
-    # while every multi-chunk render ("56" from two spans) and every literal
-    # -text or string chunk stays a plain str, however numeric- or
+    # non-stringified `{{ }}` output chunk, with no literal text node sharing
+    # the render, keeps that chunk's NATIVE type - a `{% set l = ['a','b']
+    # %}{{ l }}` set_fact IS the list, `{% if true %}{{ 5 }}{% endif %}` the
+    # int 5, `{# c #}{{ 5 }}` the int 5 (a comment is no chunk), a
+    # single-iteration `{% for %}` the item's own type - while every
+    # multi-chunk render ("56" from two spans) and every render with a
+    # literal text or string chunk stays a plain str, however numeric- or
     # list-looking the text reads ("5" from `{% if true %}5{% endif %}` is
-    # the str "5" on real). The wire form is the same NATIVE_TYPED_PREFIX +
-    # JSON the whole-span path rides (the set_fact plugin's prefix decode
-    # keeps the type instead of re-coercing by shape). An empty render (zero
-    # chunks - issue #1006's None flow, handled by the caller's
-    # NONE_SENTINEL rule) and the lenient give-back-the-original-text
+    # the str "5" on real; so is `{{ [] }} + {% if x %}[]{% endif %}`, one
+    # literal-text node joining the output nodes into the str "[] +  [] " -
+    # issue #2300's sorrowless.tls task). The wire form is the same
+    # NATIVE_TYPED_PREFIX + JSON the whole-span path rides (the set_fact
+    # plugin's prefix decode keeps the type instead of re-coercing by shape).
+    # An empty render (zero chunks - issue #1006's None flow, handled by the
+    # caller's NONE_SENTINEL rule) and the lenient give-back-the-original-text
     # fallback (no chunk verdict exists for a render that never ran) stay
     # unmarked.
     private def native_typed_block_tag_value(text : String, rendered_block : String, renderer) : String?
       return nil if rendered_block == text
       chunks = renderer.captured_chunks
-      if chunks.size == 1 && (typed = native_block_chunk_value(chunks.first))
+      if chunks.size == 1 && renderer.sole_output_chunk? && (typed = native_block_chunk_value(chunks.first))
         return Krikri::NATIVE_TYPED_PREFIX + typed.to_json
       end
       return nil if chunks.empty? && rendered_block.empty?

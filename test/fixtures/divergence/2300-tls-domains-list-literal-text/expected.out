@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [TLS | Set list of domains] ***********************************************
+ok: [localhost]
+
+TASK [TLS | show list of domains to install] ***********************************
+ok: [localhost] => {
+    "msg": "Here is the list of domains to install onto target host: [] +  [] \n"
+}
+
+TASK [TLS | Delete old subdirectories] *****************************************
+ok: [localhost] => (item=[] +  [] 
+)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

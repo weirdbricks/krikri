@@ -36,6 +36,12 @@ module Krikri
       # When set, every `{{ }}` output node's pre-finalize value of the next
       # render is recorded here (see #render_capturing_chunks!).
       @render_chunks : Array(KrikriJinja::AnyValue)?
+      # The text each recorded chunk rendered to, and the render's own node
+      # output before render_measured!'s trailing-newline repair - together
+      # they tell literal text nodes apart from a render that is nothing but
+      # that one output node (see #sole_output_chunk?).
+      @render_chunk_texts : Array(String)?
+      @render_node_output : String?
 
       def initialize(@vars : Hash(String, JSON::Any), @decode : Bool = false)
       end
@@ -124,9 +130,13 @@ module Krikri
       # (`{% set %}` targets, `for` targets) only exist inside the render, so
       # the chunk values must be captured during it - the old span-only-render
       # heuristic (retemplated_loop_source_value) cannot see them at all.
-      # Literal TextNode output carries no chunk (it is already a plain str).
+      # Literal TextNode output carries no chunk (it is already a plain str),
+      # which is also why an otherwise single-chunk render may still be a
+      # plain str - see #sole_output_chunk?.
       def render_capturing_chunks!(text : String) : String
         @render_chunks = [] of KrikriJinja::AnyValue
+        @render_chunk_texts = [] of String
+        @render_node_output = nil
         render!(text)
       rescue e : KrikriJinja::TemplateError
         # A set_fact-style caller renders through here rather than #render,
@@ -144,6 +154,21 @@ module Krikri
       # that emitted no `{{ }}` output node - text-only or block-only templates).
       def captured_chunks : Array(KrikriJinja::AnyValue)
         @render_chunks || Array(KrikriJinja::AnyValue).new
+      end
+
+      # True when the render captured by #render_capturing_chunks! emitted
+      # nothing but one `{{ }}` output node - no literal text node beside it.
+      # ansible's native_concat keeps an output node's type only for a
+      # genuinely one-node render; a single literal text node ("[] x",
+      # "[] + {% if %}[]{% endif %}") makes it join the nodes into a plain
+      # str instead (live-verified vs 2.21.6, issue #2300). The recorded
+      # output is the one the template's own nodes produced, so the
+      # trailing newlines render_measured! re-adds never read as text.
+      def sole_output_chunk? : Bool
+        texts = @render_chunk_texts
+        output = @render_node_output
+        return false unless texts && output
+        texts.size == 1 && output == texts[0]
       end
 
       private def render_measured!(text : String) : String
@@ -187,9 +212,16 @@ module Krikri
           # its ansible shape (None renders "", tuples render as lists).
           engine = engine.with_undefined(KrikriJinja::Undefined.new(nil, chainable: true))
           original = engine.finalize
+          texts = @render_chunk_texts
+          texts.clear if texts
           engine.finalize = ->(value : KrikriJinja::AnyValue) {
             chunks << value
-            original ? original.call(value) : value
+            finalized = original ? original.call(value) : value
+            # The exact text this output node contributes, so a chunk-typing
+            # caller can tell a one-node render from one sharing its output
+            # with literal text (see #sole_output_chunk?).
+            texts << KrikriJinja.stringify(finalized) if texts
+            finalized
           }
         end
         rendered = engine.render_parsed(
@@ -197,6 +229,7 @@ module Krikri
           resolver: jinja_resolver, undefined: KrikriJinja::Undefined.new(nil, chainable: true),
           host_context: jinja_host_context
         )
+        @render_node_output = rendered if @render_chunk_texts
         # trim_blocks eats the newline after a block tag that ENDS its
         # line, so a folded `>` scalar whose source ends in a bare
         # `{% endif %}\n` renders one newline short of what Ansible

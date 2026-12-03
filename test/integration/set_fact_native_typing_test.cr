@@ -352,4 +352,36 @@ describe "set_fact keeps a Jinja string expression a string (2.19 native typing)
     output.must_include("loop-test a")
     output.must_include("loop-test b")
   end
+
+  it "keeps a block-tag render with literal text beside its chunk a string (issue #2300)" do
+    # ansible's native_concat keeps an output node's type only for a
+    # genuinely one-node render: a single literal text node beside it joins
+    # everything into a plain str, whatever the chunk's type (live-verified
+    # vs 2.21.6, the matrix below). sorrowless.tls builds its
+    # `list_delete_subdirectories` fact from a folded `>` scalar mixing one
+    # list chunk with literal " + " text; krikri kept the list, so the
+    # role's `with_items:` file loop skipped instead of running once with
+    # the string as its item.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          tls:
+            acme_domains: []
+        tasks:
+          - set_fact:
+              lit: "{{ [] }} + {% if tls.acme_domains %}x{% else %}[]{% endif %}"
+              prefix: "{% if true %}x{% endif %}{{ [] }}"
+              suffix: "{{ [] }} {% if false %}x{% endif %}"
+              alone: "{% if true %}{{ [] }}{% endif %}"
+              nl: >
+                {% if true %}{{ [1] }}{% endif %}
+          - debug:
+              msg: "LIT={{ lit | type_debug }} PRE={{ prefix | type_debug }} SUF={{ suffix | type_debug }} ALONE={{ alone | type_debug }} NL={{ nl | type_debug }} V=[{{ lit }}] LEN={{ lit | length }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("LIT=str PRE=str SUF=str ALONE=list NL=list V=[[] + []] LEN=7")
+  end
 end

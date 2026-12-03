@@ -1,0 +1,33 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    tls:
+      acme_domains: []
+      keylength: "ec-256"
+  tasks:
+    - name: TLS | Set list of domains
+      set_fact:
+        list_domains: >
+          {{ list_domains | default([]) }} +
+          {% if tls.acme_domains %}
+          {{ ['/root/.acme.sh.' + tls.acme_domains[0] |join] }}
+          {% else %}
+          []
+          {% endif %}
+        list_delete_subdirectories: >
+          {{ list_delete_subdirectories | default([]) }} +
+          {% if tls.keylength in ['2048','3072','4096'] and tls.acme_domains %}
+          {{ ['/root/.acme.sh.' + tls.acme_domains[0] | join + '/' + tls.acme_domains[0] | join + '_ecc' ] }}{% elif tls.acme_domains %}
+          {{ ['/root/.acme.sh.' + tls.acme_domains[0] | join + '/' + tls.acme_domains[0] | join] }}{% else %}
+          []
+          {% endif %}
+
+    - name: TLS | show list of domains to install
+      debug:
+        msg: "Here is the list of domains to install onto target host: {{ list_domains }}"
+
+    - name: TLS | Delete old subdirectories
+      file:
+        path: "{{ item }}"
+        state: absent
+      with_items: "{{ list_delete_subdirectories }}"
