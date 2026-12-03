@@ -2884,6 +2884,65 @@ module Krikri
       no_strings.matches?(/(?<![A-Za-z0-9_.])vars(?![A-Za-z0-9_])/)
     end
 
+    # Re-emits the INJECT_FACTS_AS_VARS block for the fact-naming leaves of a
+    # container the expression in progress subscripts, now that the prepared
+    # value is served from a resolver's cache. Real templates a container
+    # member LAZILY, at the access that reaches it, so every templating
+    # operation reading such a leaf warns for its own leaf - two params of
+    # one task reading two leaves of the same defaults dict print a block
+    # each, the later one reading a value the first already prepared
+    # (issue #2283, live-verified against 2.21.6). krikri renders a
+    # container whole the first time its name resolves, so without this the
+    # cached read warns for nothing at all.
+    #
+    # Only a NARROWED access is replayed: a whole-value read (or an
+    # expression this cannot place) renders every leaf in the operation that
+    # prepared or re-rendered the container, which already emits them, and
+    # replaying them again here would warn for members real never reached.
+    def self.emit_cached_leaf_fact_deprecations(host_name : String?, name : String, raw : JSON::Any,
+                                                vars : Hash(String, JSON::Any)) : Nil
+      accesses = VariableSubstitutor::ExpressionReadPaths.read_paths(name) || return
+      return if accesses.empty?
+      found = [] of Array(String)
+      collect_reached_fact_leaf_paths(raw, [] of String, accesses, vars, found)
+      found.each do |path|
+        if origin = published_var_origin(host_name, name, path)
+          emit_fact_deprecation(origin)
+        end
+      end
+    end
+
+    private def self.collect_reached_fact_leaf_paths(value : JSON::Any?, path : Array(String),
+                                                     accesses : Array(Array(String)),
+                                                     vars : Hash(String, JSON::Any),
+                                                     found : Array(Array(String))) : Nil
+      case raw = value.try(&.raw)
+      when Array
+        raw.each_with_index do |item, index|
+          collect_reached_fact_leaf_paths(item, path + [index.to_s], accesses, vars, found)
+        end
+      when Hash
+        raw.each do |key, item|
+          collect_reached_fact_leaf_paths(item, path + [key], accesses, vars, found)
+        end
+      when String
+        return unless accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+        return unless text_reads_top_level_fact?(raw, vars)
+        found << path
+      end
+    end
+
+    # Whether a stored leaf's own template text READS one of the gathered
+    # facts' deprecated spellings. Quoted spans are prose or a filter's
+    # literal argument, never a read (the same rule #vars_dict_named_in_text?
+    # applies).
+    private def self.text_reads_top_level_fact?(text : String, vars : Hash(String, JSON::Any)) : Bool
+      return false unless text.includes?("{{") || text.includes?("{%")
+      text.gsub(/'[^']*'|"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).any? do |match|
+        top_level_fact_name?(match[0], vars)
+      end
+    end
+
     private def self.collect_leaf_components(value : JSON::Any?, text : String, path : Array(String), found : Array(Array(String))) : Nil
       case raw = value.try(&.raw)
       when Array

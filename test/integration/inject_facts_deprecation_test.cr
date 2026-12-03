@@ -3280,3 +3280,59 @@ describe "INJECT_FACTS_AS_VARS deprecation from a tagged loop item's sibling" do
     stderr.includes?("msg: \"{{ item.shell }}\"").must_equal(false)
   end
 end
+
+# Issue #2283, adfinis-sygroup.icinga2_agent: one role-defaults dict whose two
+# leaves each read a fact, templated into two params of the SAME task. Real
+# renders a container member lazily, at the access that reaches it, so the two
+# params are two templating operations and each warns for its own leaf; krikri
+# rendered the container whole while the first param resolved, and the second
+# param's read of the prepared value warned for nothing (byte-compared against
+# ansible-core 2.21.6, which prints the later leaf's block first as it renders
+# the args).
+describe "INJECT_FACTS_AS_VARS deprecation from a cached container's second leaf" do
+  it "warns at each param's own leaf of one defaults dict" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-cached-leaf-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "aptrepo")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+
+    defaults = File.join(role, "defaults", "main.yml")
+    File.write(defaults, <<-YAML)
+      ---
+      apt_repo:
+        name: icinga2
+        uris: http://packages.example.com/{{ ansible_distribution | lower }}
+        suites: icinga-{{ ansible_distribution_release }}
+      YAML
+
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: Configure the apt repository
+        ansible.builtin.deb822_repository:
+          name: "{{ apt_repo.name }}"
+          types: "deb"
+          uris: "{{ apt_repo.uris }}"
+          suites: "{{ apt_repo.suites }}"
+          state: absent
+      YAML
+
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - aptrepo
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    stdout.to_s.must_include("ok: [localhost]")
+    err.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    err.must_include("Origin: #{defaults}:5:11\n")
+    err.must_include("Origin: #{defaults}:4:9\n")
+  end
+end

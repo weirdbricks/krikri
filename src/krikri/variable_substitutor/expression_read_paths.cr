@@ -65,6 +65,22 @@ module Krikri
         scope.reached?(name, path)
       end
 
+      # The key/index paths the expression being evaluated subscripts *name*
+      # through, or nil when it does not narrow that name at all (a
+      # whole-value read, an unparseable expression, or an expression that
+      # never names it). An EMPTY list means the expression reads the name as
+      # an object, so no member of it is reached.
+      def self.read_paths(name : String) : Array(Array(String))?
+        return nil unless stack = @@scopes[Fiber.current]?
+        scope = nil
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          scope = candidate
+          break
+        end
+        scope.try(&.accesses(name))
+      end
+
       # Whether the expression being evaluated reads any of *tagged* - the
       # key/index paths of a loop item's own leaves whose value IS a
       # deprecated fact's value. Real keeps a loop item's members unrendered
@@ -98,6 +114,12 @@ module Krikri
 
       def mentions?(name : String) : Bool
         paths.try(&.has_key?(name)) || false
+      end
+
+      # See ExpressionReadPaths.read_paths: nil unless this expression
+      # narrows *name* to the paths it subscripts it through.
+      def accesses(name : String) : Array(Array(String))?
+        paths.try(&.[name]?)
       end
 
       def reached?(name : String, path : Array(String)) : Bool
