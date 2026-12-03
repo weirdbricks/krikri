@@ -2833,4 +2833,54 @@ describe "INJECT_FACTS_AS_VARS and play_hosts block order" do
     hosts_at.wont_be_nil
     assert hosts_at.not_nil! < fact_at.not_nil!, stderr
   end
+
+  it "prints a role filter_plugins import block at the first real filter compile, not at a task vars pre-render (issue #2262)" do
+    _stdout, stderr, _dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - filter_import
+      PLAYBOOK
+      "roles/filter_import/filter_plugins/role.py" => <<-PYTHON,
+      from ansible.module_utils.common._collections_compat import Mapping
+
+
+      class FilterModule(object):
+          def filters(self):
+              return {}
+      PYTHON
+      "roles/filter_import/tasks/main.yml" => <<-YAML,
+      - name: include for {{ ansible_system }}
+        ansible.builtin.include_vars: "{{ lookup('first_found', params) }}"
+        vars:
+          params:
+            paths:
+              - "vars"
+            files:
+              - "{{ ansible_distribution | lower }}.yml"
+              - default.yml
+            skip: true
+      YAML
+      "roles/filter_import/vars/default.yml" => "---\nplaceholder: true\n",
+    })
+
+    # Real renders only the name at the banner, so its fact block comes
+    # first; the `params` value is templated at the render that consumes it,
+    # and that compile - the run's first filter-bearing one - imports the
+    # role's plugin file, printing its `_collections_compat` block before the
+    # `files` leaf's own fact block.
+    compat = "The `ansible.module_utils.common._collections_compat` module is deprecated."
+    stderr.must_include(FACT_DEPRECATION_TEXT)
+    stderr.must_include(compat)
+    name_at = stderr.index(FACT_DEPRECATION_TEXT)
+    compat_at = stderr.index(compat)
+    files_at = name_at.try { |offset| stderr.index(FACT_DEPRECATION_TEXT, offset + 1) }
+    name_at.wont_be_nil
+    compat_at.wont_be_nil
+    files_at.wont_be_nil
+    assert name_at.not_nil! < compat_at.not_nil!, stderr
+    assert compat_at.not_nil! < files_at.not_nil!, stderr
+  end
 end

@@ -1,0 +1,16 @@
+---
+# bodsch.mariadb (2.6.0, ubuntu, round round29938167): the role's
+# tasks/prepare.yml include_vars task, whose name and `first_found` files
+# list are the two fact reads pinned in the issue's PLAY RECAP trailer. The
+# name spells `ansible_system` instead of the role's
+# `{{ ansible_distribution }} ({{ ansible_os_family }})
+# {{ ansible_distribution_major_version }}` so the recorded banner does not
+# depend on which distribution the replay runs on; the trigger (a task name
+# reading a gathered fact) is unchanged. The role's own filter_plugins/
+# mariadb.py is verbatim, and vars/default.yml stands in for the
+# distro-named vars file the role ships (first_found needs something to
+# find in this trimmed role).
+- hosts: local
+  gather_facts: true
+  roles:
+    - bodsch.mariadb

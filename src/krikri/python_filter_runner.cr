@@ -154,6 +154,77 @@ module Krikri
       end
     end
 
+    # Real imports a `filter_plugins/*.py` directory when its Templar first
+    # COMPILES a filter-bearing template, so the import's deprecation
+    # blocks belong at that compile - not wherever this engine happens to
+    # import the same files. A task-level `vars:` value renders EAGERLY at
+    # vars-context build (TaskExecutor#render_task_vars) where real
+    # templates it lazily at the render that consumes it, so an eager
+    # render can become the run's first filter-bearing compile and print
+    # the import's blocks ahead of the blocks an EARLIER render raised in
+    # real: issue #2262, bodsch.mariadb's task-name render pre-rendered its
+    # `params` value, printing the role's `_collections_compat` block before
+    # the name's own fact-read block. While an eager render is open, hold
+    # the import's texts here; the next real filter-bearing compile (the
+    # consuming render, or any later template) prints them where real
+    # does. An import no real compile ever follows prints nothing, exactly
+    # like real, which would never have imported the files at all.
+    @@eager_var_render_depths = {} of Fiber => Int32
+    @@deferred_import_deprecations = [] of String
+    @@deferred_import_deprecations_mutex = Mutex.new
+
+    def self.within_eager_var_render(& : -> T) : T forall T
+      fiber = Fiber.current
+      @@eager_var_render_depths[fiber] = (@@eager_var_render_depths[fiber]? || 0) + 1
+      begin
+        yield
+      ensure
+        remaining = (@@eager_var_render_depths[fiber]? || 1) - 1
+        if remaining > 0
+          @@eager_var_render_depths[fiber] = remaining
+        else
+          @@eager_var_render_depths.delete(fiber)
+        end
+      end
+    end
+
+    private def self.eager_var_render? : Bool
+      (@@eager_var_render_depths[Fiber.current]? || 0) > 0
+    end
+
+    # The one emission point for the deprecated-import blocks a
+    # filter_plugins scan produces, in the order real's load pass prints
+    # them.
+    private def self.emit_import_deprecation(text : String) : Nil
+      # A block an eager `vars:` render raised is also remembered for a
+      # later real compile: the value may never be consumed, and real then
+      # prints the block at whichever filter-bearing template it does
+      # compile next (or never, if none follows - matching real, which
+      # would not have imported the files at all).
+      if eager_var_render?
+        @@deferred_import_deprecations_mutex.synchronize { @@deferred_import_deprecations << text }
+      end
+      # The funnel records it against the eager render's capture (see
+      # ResultDisplay#capture_eager_var_deprecation), so a consuming render
+      # replays it in the eager pass's own raise order; outside an eager
+      # render it prints here.
+      ResultDisplay.emit_core_deprecation(text)
+    end
+
+    # The next real filter-bearing compile prints whatever an eager render
+    # raised first, so a block the eager pass earned keeps real's position
+    # relative to that compile's own blocks.
+    private def self.flush_deferred_import_deprecations : Nil
+      return if eager_var_render?
+      texts = [] of String
+      @@deferred_import_deprecations_mutex.synchronize do
+        return if @@deferred_import_deprecations.empty?
+        texts = @@deferred_import_deprecations
+        @@deferred_import_deprecations = [] of String
+      end
+      texts.each { |text| ResultDisplay.emit_core_deprecation(text) }
+    end
+
     # Every filter call in the AST as (name, line) pairs, in source order.
     # The shared walk behind the filter_plugins scan gate AND the template
     # action's compile-time filter-name validation: Ansible/Jinja2 compile
@@ -188,6 +259,7 @@ module Krikri
     def self.scan_for_filter_use(template : KrikriJinja::Nodes::TemplateNode, playbook_dir : String?) : Nil
       filter_calls = collect_filter_calls(template)
       return if filter_calls.empty?
+      flush_deferred_import_deprecations
       emit_collection_filter_import_deprecations(filter_calls)
       scan_unloadable_plugins(playbook_dir)
     end
@@ -195,6 +267,7 @@ module Krikri
     def self.scan_for_filter_use(expr : KrikriJinja::Nodes::ExprNode, playbook_dir : String?) : Nil
       filter_calls = collect_filter_calls(expr)
       return if filter_calls.empty?
+      flush_deferred_import_deprecations
       emit_collection_filter_import_deprecations(filter_calls)
       scan_unloadable_plugins(playbook_dir)
     end
@@ -207,7 +280,7 @@ module Krikri
     # ModuleUtilsDeprecations::FILTER_DIR_IMPORT_DEPRECATIONS, issue #2063).
     private def self.emit_collection_filter_import_deprecations(filter_calls : Array({String, Int32})) : Nil
       ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_calls.map(&.[0])).each do |text|
-        ResultDisplay.emit_core_deprecation(text)
+        emit_import_deprecation(text)
       end
     end
 
@@ -832,7 +905,7 @@ module Krikri
         end
         set.each { |set_name| names << set_name }
       end
-      deprecations.each { |line| ResultDisplay.emit_core_deprecation(line) }
+      deprecations.each { |line| emit_import_deprecation(line) }
       emit_worker_stream_noise(worker_noise)
       names
     end
@@ -1046,7 +1119,7 @@ module Krikri
       # ControllerPython#stderr_deprecations) are on stderr only, so print
       # them here - real shows them at the load, before the result.
       ControllerPython.stderr_deprecations(captured).each do |text|
-        ResultDisplay.emit_core_deprecation(text)
+        emit_import_deprecation(text)
       end
       WrapperAnswer.new(parsed, captured)
     end
