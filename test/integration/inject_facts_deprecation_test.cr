@@ -3336,3 +3336,66 @@ describe "INJECT_FACTS_AS_VARS deprecation from a cached container's second leaf
     err.must_include("Origin: #{defaults}:4:9\n")
   end
 end
+
+# ansible-core echoes the loop item back into every per-item result under the
+# loop variable's name, and a deprecated fact's VALUE keeps its deprecate tag
+# through that echo. A later templating operation reading the registered
+# aggregate therefore trips the block again, Origin'd at the value being
+# templated (the reading site), not at the item's declaration - so
+# diodonfrost.p10k's `loop: "{{ p10k_users_register.results }}"` over a
+# `["{{ ansible_user_id }}"]` default printed a block krikri never emitted
+# (issue #2296, live-verified against 2.21.6).
+describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
+  # The seed loop's own blocks: the default's fact read, the item read at the
+  # debug param, and the one ansible prints while labelling the item.
+  SEED_BLOCKS = 3
+
+  it "warns at the loop of a task iterating the aggregate the item was echoed into" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - "{{ ansible_user_id }}"
+        tasks:
+          - name: Seed
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            register: seed
+            loop: "{{ users }}"
+
+          - name: Read the aggregate
+            ansible.builtin.debug:
+              msg: done
+            loop: "{{ seed.results }}"
+      PLAYBOOK
+
+    err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS + 1)
+    # The block carries the reading value's own excerpt, the loop keyword.
+    err.must_include(%(loop: "{{ seed.results }}"))
+  end
+
+  it "stays silent for a filter that consumes the aggregate without walking it" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - "{{ ansible_user_id }}"
+        tasks:
+          - name: Seed
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            register: seed
+            loop: "{{ users }}"
+
+          - name: Consume the aggregate
+            ansible.builtin.debug:
+              msg: "{{ seed.results | length }}"
+      PLAYBOOK
+
+    err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS)
+  end
+end

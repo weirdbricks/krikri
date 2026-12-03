@@ -24,6 +24,7 @@ module Krikri
 
       @parsed = false
       @paths : Hash(String, Array(Array(String))?)?
+      @root_chain : Bool? = nil
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
       end
@@ -116,6 +117,55 @@ module Krikri
         paths.try(&.has_key?(name)) || false
       end
 
+      # Whether the operation being evaluated hands back the container at one
+      # of *tagged*'s paths as (part of) its RESULT. ansible finalizes a
+      # top-level template's result member by member, and every member it
+      # walks is a managed access, so a chain read prints the block the value
+      # was tagged with - while a filter CONSUMES the container without
+      # walking it (`{{ r.results | length }}` prints nothing, live-verified
+      # against 2.21.6, issue #2296). Only a plain chain's result IS the read
+      # subtree; every other root builds a fresh value from it.
+      def self.finalizes_any?(name : String, tagged : Array(Array(String))) : Bool
+        return true unless stack = @@scopes[Fiber.current]?
+        scope = nil
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          scope = candidate
+          break
+        end
+        return true unless scope
+        scope.finalizes_any?(name, tagged)
+      end
+
+      def finalizes_any?(name : String, tagged : Array(Array(String))) : Bool
+        map = paths || return true
+        return true unless map.has_key?(name)
+        accesses = map[name]
+        return true unless accesses
+        return false unless root_chain?
+        accesses.any? { |access| tagged.any? { |path| ExpressionReadPaths.access_covers?(access, path) } }
+      end
+
+      # Whether reading the value at *access* walks the tagged value at
+      # *path*: the access either hands back an ancestor of it, whose members
+      # the finalization then renders, or lands inside the tagged value
+      # itself.
+      def self.access_covers?(access : Array(String), path : Array(String)) : Bool
+        if access.size <= path.size
+          path[0, access.size] == access
+        else
+          access[0, path.size] == path
+        end
+      end
+
+      # Whether the expression's own root is a plain name/attribute/subscript
+      # chain, so its result is exactly the value it read (see
+      # #finalizes_any?).
+      private def root_chain? : Bool
+        paths
+        @root_chain || false
+      end
+
       # See ExpressionReadPaths.read_paths: nil unless this expression
       # narrows *name* to the paths it subscripts it through.
       def accesses(name : String) : Array(Array(String))?
@@ -138,7 +188,9 @@ module Krikri
         @parsed = true
         @paths = begin
           collected = {} of String => Array(Array(String))?
-          collect(KrikriJinja.parse_expression(@expr), [] of String, collected) ? collected : nil
+          root = KrikriJinja.parse_expression(@expr)
+          @root_chain = chain_node?(root)
+          collect(root, [] of String, collected) ? collected : nil
         rescue
           nil
         end

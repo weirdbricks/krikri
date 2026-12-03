@@ -2499,6 +2499,17 @@ module Krikri
         # (issue #1221).
         VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(parts[0]))
       end
+      # A REGISTERED result keeps the deprecation tag ansible put on the loop
+      # item it echoes back into every per-item result, and a loop source
+      # reading that aggregate renders the value, so real warns at the
+      # keyword's value token (issue #2296, diodonfrost.p10k's
+      # `loop: "{{ p10k_users_register.results }}"`). `with_*` sources are
+      # left out: real renders those through the lookup invocation, whose
+      # warning carries the `While processing 'invoke_lookup()'` shape.
+      if current && (site = VarSubstitutor.current_loop_source_site) &&
+         (site.key == "loop" || site.key == "with_list")
+        VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..])
+      end
       parts[1..].each do |part|
         break unless current
         current = current.as_h?.try(&.[part]?)

@@ -3910,6 +3910,58 @@ module Krikri
       VariableSubstitutor::ExpressionReadPaths.reads_any?(name, tagged)
     end
 
+    # Where inside a REGISTERED loop aggregate a deprecated fact's own value
+    # sits. ansible echoes the loop item back into every per-item result
+    # under the loop variable's name, and the deprecate tag rides that
+    # object, so a later templating operation that renders the container
+    # (or subscripts the tagged member) trips the block again - Origin'd at
+    # the reading value, not at the item's declaration (live-verified
+    # against 2.21.6, issue #2296: diodonfrost.p10k's
+    # `loop: "{{ p10k_users_register.results }}"`, whose results carry the
+    # `ansible_user_id`-tagged item from a `- "{{ ansible_user_id }}"`
+    # default). Keyed per host, cleared by every register: write so a name
+    # reused for an untagged result cannot keep warning.
+    @@registered_result_tagged_paths = {} of String => Hash(String, Array(Array(String)))
+
+    def self.record_loop_result_tagged_paths(host_name : String, register_name : String,
+                                             item_key : String,
+                                             tagged_item_paths : Array(Array(Array(String)))) : Nil
+      paths = [] of Array(String)
+      tagged_item_paths.each_with_index do |item_tagged, index|
+        prefix = ["results", index.to_s, item_key]
+        item_tagged.each { |item_path| paths << (prefix + item_path) }
+      end
+      return if paths.empty?
+      (@@registered_result_tagged_paths[host_name] ||= Hash(String, Array(Array(String))).new)[register_name] = paths
+    end
+
+    def self.clear_registered_result_tagged_paths(host_name : String, register_name : String) : Nil
+      @@registered_result_tagged_paths[host_name]?.try(&.delete(register_name))
+    end
+
+    def self.registered_result_tagged_paths(host_name : String?, register_name : String) : Array(Array(String))
+      return [] of Array(String) unless host_name
+      @@registered_result_tagged_paths[host_name]?.try(&.[register_name]?) || [] of Array(String)
+    end
+
+    # Emits the INJECT_FACTS_AS_VARS block for a read that reaches a
+    # registered aggregate's tagged value. *access* is the key/index path
+    # the reader knows it subscripts (the bare-variable loop-source fast
+    # path); nil means the expression being evaluated decides (see
+    # ExpressionReadPaths.finalizes_any?).
+    def self.emit_registered_result_read_deprecation(name : String, vars : Hash(String, JSON::Any),
+                                                     access : Array(String)? = nil) : Nil
+      tagged = registered_result_tagged_paths(host_from_vars(vars), name)
+      return if tagged.empty?
+      reached = if access
+                  tagged.any? { |path| VariableSubstitutor::ExpressionReadPaths.access_covers?(access, path) }
+                else
+                  VariableSubstitutor::ExpressionReadPaths.finalizes_any?(name, tagged)
+                end
+      return unless reached
+      emit_fact_deprecation(current_deprecation_origin(name))
+    end
+
     # The declaration of the VALUE whose own template is being re-rendered
     # right now, for a loop-item read that rides no render site (a task
     # `vars:` value renders eagerly at the context build, its own
