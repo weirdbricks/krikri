@@ -929,6 +929,18 @@ module Krikri
       @@deferred_fact_deprecations[Fiber.current]?.try { |buffers| !buffers.empty? } || false
     end
 
+    # Adds a caller-built replay closure to the innermost open deferral
+    # scope, so a reading that must also remember a templating-operation
+    # record decides at REPLAY time whether the console gets its block (see
+    # VarSubstitutor.emit_fact_deprecation). Returns false when no scope is
+    # open, leaving the caller to emit directly.
+    def self.hold_deferred_fact_deprecation(replay : Proc(Nil)) : Bool
+      buffers = @@deferred_fact_deprecations[Fiber.current]?
+      return false unless buffers && !buffers.empty?
+      buffers.last << replay
+      true
+    end
+
     def self.finish_deferred_fact_deprecations(flush : Bool) : Nil
       fiber = Fiber.current
       return unless buffers = @@deferred_fact_deprecations[fiber]?

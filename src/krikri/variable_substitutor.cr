@@ -3884,8 +3884,18 @@ module Krikri
       # that include loads re-evaluate the very same clause as an operation
       # of their own, and a record real never made silenced them (issue
       # #990 - jetune.docker's block-level `when: ansible_os_family == ...`
-      # printed nothing while its include ran).
+      # printed nothing while its include ran). The record is therefore
+      # claimed by the REPLAY itself: a dropped scope never spends it, while
+      # one operation's several reads still collapse to the single block
+      # real prints whichever way it displays (issue #2274:
+      # sbaerlocher.qemu-guest-agent's deferred per-item `when:` probe
+      # re-read every leaf of the loop source's container, and each leaf
+      # replayed its own block where real replayed only the operation's
+      # first).
       if ResultDisplay.deferring_fact_deprecations?
+        if op = current_fact_deprecation_op
+          return if hold_deferred_fact_deprecation(origin, op)
+        end
         ResultDisplay.emit_top_level_fact_deprecation(origin)
         return
       end
@@ -3893,6 +3903,18 @@ module Krikri
         return unless ResultDisplay.claim_dedupe(@@tripped_fact_deprecation_ops, op)
       end
       ResultDisplay.emit_top_level_fact_deprecation(origin)
+    end
+
+    # The replay half of the deferral branch above: the block prints at the
+    # scope's verdict, but only the operation's FIRST read gets it.
+    private def self.hold_deferred_fact_deprecation(origin : String, op : String) : Bool
+      replay = -> {
+        if ResultDisplay.claim_dedupe(@@tripped_fact_deprecation_ops, op)
+          ResultDisplay.emit_top_level_fact_deprecation(origin)
+        end
+        nil
+      }
+      ResultDisplay.hold_deferred_fact_deprecation(replay)
     end
 
     # The top-level fact reads a conditional expression makes eagerly:
@@ -4190,6 +4212,9 @@ module Krikri
         return
       end
       if ResultDisplay.deferring_fact_deprecations?
+        if op = current_fact_deprecation_op
+          return if hold_deferred_vars_dict_deprecation(origin, op)
+        end
         ResultDisplay.emit_vars_dict_deprecation(origin)
         return
       end
@@ -4197,6 +4222,18 @@ module Krikri
         return unless ResultDisplay.claim_dedupe(@@tripped_vars_dict_deprecation_ops, op)
       end
       ResultDisplay.emit_vars_dict_deprecation(origin)
+    end
+
+    # The replay half of the deferral branch above, on this deprecation's
+    # own operation record (see hold_deferred_fact_deprecation).
+    private def self.hold_deferred_vars_dict_deprecation(origin : String, op : String) : Bool
+      replay = -> {
+        if ResultDisplay.claim_dedupe(@@tripped_vars_dict_deprecation_ops, op)
+          ResultDisplay.emit_vars_dict_deprecation(origin)
+        end
+        nil
+      }
+      ResultDisplay.hold_deferred_fact_deprecation(replay)
     end
 
     # Runs *block* with the deprecations a variable VALUE's own render
