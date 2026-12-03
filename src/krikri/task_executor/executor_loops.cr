@@ -3463,6 +3463,12 @@ module Krikri
           # the same normalization runs at this write.
           ResultShape.normalize_registered!(aggregate)
           store_registered_var(host, register_name, JSON::Any.new(aggregate))
+          # Each per-item result echoes the loop item back under the loop
+          # variable's name, and ansible's deprecate tag rides that object -
+          # so a later read of the aggregate trips the block again (see
+          # VarSubstitutor#record_loop_result_tagged_paths).
+          VarSubstitutor.record_loop_result_tagged_paths(host.name, register_name,
+            task.loop_var || "item", tagged_item_paths || [] of Array(Array(String)))
           @hv_generation += 1
         end
       end
