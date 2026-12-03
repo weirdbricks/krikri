@@ -2021,6 +2021,21 @@ module Krikri
         @@retemplating_depth -= 1
       end
 
+      # Whether *raw* is templated as exactly one `{{ expr }}` span with
+      # nothing else in the string - not even whitespace, which Ansible's
+      # Environment.concat counts as a TemplateData node of its own: only a
+      # template whose whole AST is one output node hands back the
+      # expression's own value (everything else goes through the join path
+      # and comes out a str). `"{{ v }} "` therefore renders "1.156.0 ", not
+      # 1.156.0 - buluma.victoriametrics' `victoriametrics_version2:
+      # "{{ ... | regex_search(...) }} "` printed "1.156.0" where ansible
+      # printed "1.156.0 " in round29938279 (issue #2272).
+      def self.whole_span_exact?(raw : String) : Bool
+        inner = raw.strip
+        raw == inner && (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1 &&
+          raw.starts_with?("{{") && raw.ends_with?("}}")
+      end
+
       # ansible-core 2.19 native typing for a WHOLE-single-span
       # `{{ expr }}` value (the template's whole AST is one output node
       # wrapping one expression): the expression's own result TYPE is the
@@ -2047,9 +2062,8 @@ module Krikri
       # double), and a strict-undefined failure still fires from the
       # fallback's own strict substitute.
       def self.whole_span_structured(vars : Hash(String, JSON::Any), raw : String) : JSON::Any?
+        return nil unless whole_span_exact?(raw)
         inner = raw.strip
-        return nil unless (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1 &&
-                          inner.starts_with?("{{") && inner.ends_with?("}}")
         memo = VarSubstitutor.span_memo
         # The `{{ d.update(e) }}{{ d }}` mutate-then-reread idiom (see
         # JinjaRenderer#update_then_reread_merge) persists its merge back
@@ -2279,9 +2293,9 @@ module Krikri
         # inner): a value re-rendered inside a strict templating operation
         # is rendered strictly in real ansible-core too.
         if VarSubstitutor.strict_span_active?
-          return Krikri::VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true, output: !VarSubstitutor.single_top_level_span?(inner))
+          return Krikri::VarSubstitutor.new(vars: render_vars).substitute(raw, strict: true, output: !VarSubstitutor.single_top_level_span?(raw))
         end
-        if (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1 && inner.starts_with?("{{") && inner.ends_with?("}}")
+        if Rerender.whole_span_exact?(raw)
           ExpressionEvaluator.new(render_vars).evaluate(inner[2..-3].strip)
         else
           # Mixed text (literal characters outside the `{{ }}` spans) is a

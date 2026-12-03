@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Set fact for version split] **********************************************
+ok: [localhost]
+
+TASK [Defined version] *********************************************************
+ok: [localhost] => {
+    "msg": "1.156.0 "
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -3453,9 +3453,9 @@ module Krikri
     # with there ('missing' is undefined) and what renders as text.
     private def msg_leaf_rendered(substitutor : VarSubstitutor, raw : String) : JSON::Any
       stripped = raw.strip
-      if stripped.starts_with?("{{") && stripped.ends_with?("}}") &&
+      if raw == stripped && stripped.starts_with?("{{") && stripped.ends_with?("}}") &&
          raw.split("{{").size == 2 && raw.split("}}").size == 2 &&
-         (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, stripped))
+         (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, raw))
         return structured
       end
       rendered = substitutor.substitute(raw, strict: true, output: true)
@@ -3761,7 +3761,14 @@ module Krikri
         # and treating the param as mixed text cost it the native-typed
         # container on the plugin wire (apt got the Python-repr text
         # where ansible-core passes the real list).
-        whole_single_span = VarSubstitutor.single_top_level_span?(stripped_value)
+        # Whitespace around the span is literal TEXT to Ansible - a second
+        # TemplateData node, which keeps the value a str (see
+        # Rerender.whole_span_exact?) - so the decision must read the
+        # param's value with that whitespace still on it: buluma.
+        # victoriametrics' `victoriametrics_version2: "{{ ... }} "` keeps
+        # its trailing space in ansible's debug output and lost it here
+        # (issue #2272).
+        whole_single_span = value == stripped_value && VarSubstitutor.single_top_level_span?(value)
         # set_fact whole-single-span values are evaluated STRUCTURALLY, once,
         # to keep the expression's native type (see NATIVE_TYPED_PREFIX's
         # comment below). Evaluating first and skipping the string
