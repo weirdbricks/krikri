@@ -19,6 +19,17 @@ describe "ansible_mounts stat types" do
     skip "no mounts on this host" unless mounts.is_a?(Array(Hash(String, Int64 | String)))
 
     mounts.each do |mount|
+      # Ansible's own ansible_mounts entries keep the mtab line's columns
+      # (plus udevadm's "N/A" uuid), never the truncated `opts` key this
+      # gatherer invented (issue #2280).
+      %w[mount device fstype options uuid].each do |key|
+        value = mount[key]?
+        value.must_be_instance_of(String, "#{key} should be a string, got #{value.class}")
+      end
+      mount["dump"]?.must_be_instance_of(Int64)
+      mount["passno"]?.must_be_instance_of(Int64)
+      mount.has_key?("opts").must_equal(false)
+
       # Some kernel pseudo-filesystems (cgroup2, proc, ...) reject `stat -f`;
       # those entries legitimately carry only the string fields.
       skip("conditional skip") unless mount.has_key?("size_total")
@@ -28,21 +39,37 @@ describe "ansible_mounts stat types" do
         value = mount[key]?
         value.must_be_instance_of(Int64, "#{key} should be an integer, got #{value.class} (#{value})")
       end
-      %w[mount device fstype opts].each do |key|
-        value = mount[key]?
-        value.must_be_instance_of(String, "#{key} should be a string, got #{value.class}")
-      end
+    end
+  end
+
+  # ansible's get_mount_size (facts/utils.py) subtracts the NON-ROOT available
+  # counts, so an ext4 root with reserved blocks reports a bigger `block_used`
+  # than f_bfree alone would give, and `size_total` multiplies f_frsize while
+  # `block_size` is f_bsize.
+  it "accounts for used blocks and inodes the way ansible's get_mount_size does" do
+    facts = Krikri::FactsGatherer.gather_facts(["mounts"])
+
+    mounts = facts["ansible_mounts"]?
+    skip "no mounts on this host" unless mounts.is_a?(Array(Hash(String, Int64 | String)))
+    skip "no mounts on this host" if mounts.empty?
+
+    mounts.each do |mount|
+      skip("conditional skip") unless mount.has_key?("block_total")
+      mount["block_used"].as(Int64).must_equal(
+        mount["block_total"].as(Int64) - mount["block_available"].as(Int64))
+      mount["inode_used"].as(Int64).must_equal(
+        mount["inode_total"].as(Int64) - mount["inode_available"].as(Int64))
     end
   end
 
   it "renders the mullholland.motd arithmetic template shape" do
     mounts_json = JSON.parse(%([
-      {"device": "nvme0n1p1", "mount": "/", "fstype": "ext4", "opts": "rw",
+      {"device": "nvme0n1p1", "mount": "/", "fstype": "ext4", "options": "rw",
        "size_total": 412316860416, "size_available": 300000000000,
        "block_size": 4096, "block_total": 100000000, "block_available": 73000000,
        "block_used": 27000000, "inode_total": 25000000, "inode_available": 19000000,
        "inode_used": 6000000},
-      {"device": "vda2", "mount": "/boot", "fstype": "xfs", "opts": "rw",
+      {"device": "vda2", "mount": "/boot", "fstype": "xfs", "options": "rw",
        "size_total": 1024000000, "size_available": 500000000,
        "block_size": 4096, "block_total": 250000, "block_available": 122000,
        "block_used": 128000, "inode_total": 125000, "inode_available": 120000,
