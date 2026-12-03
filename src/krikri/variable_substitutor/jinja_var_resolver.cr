@@ -162,6 +162,9 @@ module Krikri
         Krikri::ResultDisplay.emit_play_hosts_deprecation(VarSubstitutor.play_hosts_read_origin) if name == "play_hosts"
         emit_fact_deprecation(name)
         VarSubstitutor.flush_pending_var_deprecations(name)
+        if raw = @raw_vars[name]?
+          VarSubstitutor.emit_cached_leaf_fact_deprecations(@substitutor.host_name, name, raw, @raw_vars)
+        end
       end
 
       # Ansible's `vars` magic variable: the whole current scope as a
