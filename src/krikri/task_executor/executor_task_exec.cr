@@ -1873,6 +1873,14 @@ module Krikri
     # when:-false skip (live-verified vs 2.19.11).
     private def print_skipped_tasks(tasks : Array(Task), host : Host, inherited_when : String? = nil, block_task : Task? = nil) : Nil
       tasks.each do |nested_task|
+        # Real reaches every child of a when:-false block (each one's
+        # VariableManager.get_vars runs, then its conditional evaluates
+        # False), so a reserved register:/vars: name inside it still
+        # warns - derjd.icinga2downtime's `register: now` under
+        # `when: i2d_add == "yes"` warned in 2.21.6 while krikri, which
+        # prints these children without ever going through
+        # run_task_batch's own flush, stayed silent.
+        flush_pending_reserved_warning(nested_task)
         # A nested block is transparent - like Ansible, it gets no
         # "TASK [...]" banner of its own, only its members do.
         if nested_task.block?

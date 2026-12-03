@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [derjd.icinga2downtime : get current unixtimestamp] ***********************
+skipping: [localhost]
+
+TASK [derjd.icinga2downtime : get future unixtimestamp] ************************
+skipping: [localhost]
+
+TASK [derjd.icinga2downtime : Set Host Downtime] *******************************
+skipping: [localhost] => (item=Host) 
+skipping: [localhost] => (item=Service) 
+skipping: [localhost]
+
+TASK [derjd.icinga2downtime : debug] *******************************************
+skipping: [localhost] => (item=Host) 
+skipping: [localhost] => (item=Service) 
+skipping: [localhost]
+
+TASK [derjd.icinga2downtime : Remove Host Downtime] ****************************
+skipping: [localhost]
+
+TASK [derjd.icinga2downtime : debug] *******************************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=6    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'now'.
+Origin: <WORK>/roles/derjd.icinga2downtime/tasks/main.yaml:9:17
+
+7       environment:
+8         TZ: "{{ i2d_timezone }}"
+9       register: now
+                  ^ column 17
+
