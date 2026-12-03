@@ -12,6 +12,9 @@ on:
     - cron: "23 6 * * 1"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   parity:
     runs-on: ubuntu-latest

@@ -12,6 +12,9 @@ on:
       - "Formula/krikri.rb"
       - "Formula/krikri-multiarch.rb"
 
+permissions:
+  contents: read
+
 jobs:
   brew-test:
     name: brew install (${{ matrix.runner }})
