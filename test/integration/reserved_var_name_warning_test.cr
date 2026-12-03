@@ -126,6 +126,35 @@ describe "reserved variable name warning" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  # A block whose own when: is False still reaches every child in real -
+  # its VariableManager.get_vars runs per child, then the inherited
+  # conditional evaluates False - so a reserved register name inside it
+  # warns there too (issue #2295: derjd.icinga2downtime's `register: now`
+  # under `when: i2d_add == "yes"`). Those children print through
+  # print_skipped_tasks, which never reaches run_task_batch's own flush.
+  it "warns for a reserved register name inside a when:-false block" do
+    playbook = File.tempname("reserved-register-skipped-block", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - when: false
+            block:
+              - name: get date
+                command: 'date +%s'
+                register: now
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("[WARNING]: Found variable using reserved name 'now'.")
+    text.must_include("Origin: #{playbook}:8:21")
+    text.scan("Found variable using reserved name").size.must_equal(1)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "points include_role's `name` warning at the vars entry, not the module's own name key" do
     dir = File.tempname("reserved-var-role")
     Dir.mkdir_p(File.join(dir, "roles", "myrole", "tasks"))
