@@ -2158,26 +2158,16 @@ module Krikri
       nil
     end
 
-    # Real apt.py's install() rc!=0 failure shape - the one ansible's
-    # "'cmd' failed" msgs show: fail_json(msg="'%s' failed: %s" % (cmd,
-    # err), stdout=out, stderr=err, rc=rc), then main() appends the cache
-    # keys and the controller appends the *_lines pairs (round-99500x
-    # apt_fail_install_dpkgopt capture, the key order apt.cr's own
-    # identical failure carries). package: delegates to the apt module in
-    # real ansible, so its failure result must be the apt module's - this
-    # dispatch previously reported its own "Failed to install X: <stderr>"
-    # with no rc/stdout/*_lines/cache keys (issue #440, buluma.jitsi's
-    # "Install jitsi-meet" task: jitsi-meet-prosody's unmet deps failed
-    # apt-get with "E: Unable to correct problems, you have held broken
-    # packages"). The msg's command text is apt.py's EXACT install()
-    # format - seven flag slots with the empty ones KEEPING their
-    # separators (the seven-space run before "install"), and each plain
-    # name carrying its resolved candidate version - not this dispatch's
-    # own simpler run line.
-    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
-      # install() sends only the not-already-satisfied specs to apt-get
-      # (package_status's per-spec installed check), so the msg's package
-      # list excludes installed names the same way.
+    # Real install()'s apt-get command line, which ansible's "'cmd'
+    # failed" msg quotes verbatim: only the specs that still need
+    # installing (package_status's per-spec installed check, which is why
+    # an already-satisfied name stays off the list), each plain name
+    # carrying its resolved candidate version ("sl" -> "'sl=5.02-1+b1'"),
+    # and seven flag slots with the empty ones KEEPING their separators
+    # (the seven-space run before "install"). Check mode runs this same
+    # command with --simulate in apt.py's own check_arg slot, so a failed
+    # simulate quotes the command it actually ran.
+    private def apt_install_command(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32) : String
       to_install = specs.select do |pkg|
         base_name, pinned_version = split_name_version(pkg)
         installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
@@ -2204,13 +2194,29 @@ module Krikri
         true?(@params["force"]?) ? "--force-yes" : "",
         true?(@params["autoremove"]?) ? "--auto-remove" : "",
         true?(@params["fail_on_autoremove"]?) ? "--no-remove" : "",
-        "", # check-mode --simulate slot (never reached in check mode)
+        @check_mode ? "--simulate" : "",
       ]
       trailing = ""
       trailing += " --allow-unauthenticated" if true?(@params["allow_unauthenticated"]?)
       trailing += " --allow-downgrades" if true?(@params["allow_downgrade"]?)
       trailing += " --allow-change-held-packages" if true?(@params["allow_change_held_packages"]?)
-      install_cmd = "#{apt_get_bin} -y #{flags.join(" ")} install #{pkg_list}#{trailing}"
+      "#{apt_get_bin} -y #{flags.join(" ")} install #{pkg_list}#{trailing}"
+    end
+
+    # Real apt.py's install() rc!=0 failure shape - the one ansible's
+    # "'cmd' failed" msgs show: fail_json(msg="'%s' failed: %s" % (cmd,
+    # err), stdout=out, stderr=err, rc=rc), then main() appends the cache
+    # keys and the controller appends the *_lines pairs (round-99500x
+    # apt_fail_install_dpkgopt capture, the key order apt.cr's own
+    # identical failure carries). package: delegates to the apt module in
+    # real ansible, so its failure result must be the apt module's - this
+    # dispatch previously reported its own "Failed to install X: <stderr>"
+    # with no rc/stdout/*_lines/cache keys (issue #440, buluma.jitsi's
+    # "Install jitsi-meet" task: jitsi-meet-prosody's unmet deps failed
+    # apt-get with "E: Unable to correct problems, you have held broken
+    # packages").
+    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
+      install_cmd = apt_install_command(specs, installed_status, lock_timeout)
       # apt.py's install() runs its trailing mark_installed before
       # returning even the rc!=0 data, and that fail_json preempts it
       # (see apt_mark_manual_failure).
@@ -2475,32 +2481,37 @@ module Krikri
             # --simulate and registers the simulate run's own shape
             # (live-verified: changed, stdout, stderr, diff,
             # cache_updated, cache_update_time, stdout_lines,
-            # stderr_lines); a name apt cannot resolve fails the task
-            # with apt.py's own "No package matching 'X' is available"
-            # (live-verified in check mode). --simulate goes BEFORE the
-            # operation, like apt.py's own check_arg slot: apt's boolean
-            # options consume an immediately following boolean-looking
-            # token as their value, so `apt-get install --simulate 1`
-            # reads "1" as simulate=true, installs nothing and exits 0.
-            # Real ansible fails that task in its own cache resolution
-            # (issue #1238, `name: 1` chaos case).
-            sim = remote_exec("apt-get --simulate install #{present_pkg} 2>&1")
+            # stderr_lines). apt.py resolves every requested name against
+            # the apt cache BEFORE it builds that command, so the two
+            # failure kinds are distinct: a name its cache cannot satisfy
+            # fails the task at that resolution with a bare fail_json(msg)
+            # - {"changed": false, "msg": ...} carrying no rc/stderr key
+            # (issue #1040, live-verified in check mode; an unresolvable
+            # VERSION pin carries the cache keys instead, issue #1128) -
+            # while anything apt-get itself rejects is install()'s own
+            # rc-100 result. --simulate goes BEFORE the operation, like
+            # apt.py's own check_arg slot: apt's boolean options consume
+            # an immediately following boolean-looking token as their
+            # value, so `apt-get install --simulate 1` reads "1" as
+            # simulate=true, installs nothing and exits 0. Real ansible
+            # fails that task in its own cache resolution (issue #1238,
+            # `name: 1` chaos case).
+            #
+            # Issue #2289 (ryandaniels.connectivity_test, ubuntu): netcat
+            # is only a VIRTUAL name there, provided by netcat-openbsd/
+            # netcat-traditional, so apt.py's package_status answers
+            # version_installable=True and the name reaches apt-get -
+            # which never auto-selects a provider and fails "E: Package
+            # 'netcat' has no installation candidate". Nothing in that
+            # output names an unresolvable request, so this branch used to
+            # fall back to apt.py's "No package matching" wording and drop
+            # apt-get's stdout/stderr/rc; real ansible reports the raw
+            # result.
+            install_cmd = apt_install_command(apt_names, installed_status, lock_timeout)
+            sim = remote_exec("#{apt_environment_prefix} #{install_cmd}")
             if sim[:exit_code] == 0
               return simulate_result(sim[:stdout], sim[:stderr])
             end
-            # apt.py's "No package matching" failure is a bare
-            # fail_json(msg): it fires at cache resolution BEFORE any
-            # apt-get run, so there is no rc/stderr to report and the
-            # registered result carries neither key (issue #1040,
-            # live-verified in check mode - ansible prints
-            # {"changed": false, "msg": ...} alone). An unresolvable
-            # VERSION pin fails the same pre-apt-get resolution with its
-            # own "no available installation candidate for NAME=VER"
-            # carrying the cache keys (live-verified in check mode,
-            # issue #1128) - the same failure the non-check-mode branch
-            # below maps, so it must win over the name-miss mapping here
-            # too (the simulate call folds stderr into stdout via 2>&1,
-            # so the E: line lives in stdout).
             folded = sim[:stdout] + sim[:stderr]
             if bad_version = apt_unresolvable_version_name(folded, names)
               return PluginResult.new(
@@ -2515,13 +2526,16 @@ module Krikri
                 key_order: %w[cache_updated cache_update_time failed msg]
               )
             end
-            return PluginResult.new(
-              changed: false,
-              failed: true,
-              # apt.py names the first unresolvable list member, not the
-              # whole joined name it was handed.
-              msg: no_package_msg(apt_first_missing_name(folded, names) || name)
-            )
+            # apt.py names the first unresolvable list member, not the
+            # whole joined name it was handed.
+            if missing = apt_first_missing_name(folded, names)
+              return PluginResult.new(
+                changed: false,
+                failed: true,
+                msg: no_package_msg(missing)
+              )
+            end
+            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim)
           end
 
           install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} apt-get install -y #{dpkg_opts} #{present_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
@@ -2705,12 +2719,18 @@ module Krikri
           # --simulate before the operation: apt's boolean options eat a
           # following boolean-looking token, so `install --simulate 1`
           # would simulate nothing and exit 0 (issue #1238, `name: 1`).
-          sim = remote_exec("apt-get --simulate install #{shell_pkg} 2>&1")
+          sim = remote_exec("#{apt_environment_prefix} #{apt_install_command(apt_names, installed_status, lock_timeout)}")
           folded = sim[:stdout] + sim[:stderr]
           # ansible's install() resolves every name against the apt cache
           # before apt-get runs, check mode included, so a name the cache
           # cannot resolve fails the task instead of reaching a simulate
-          # run - same mapping as the present-state check branch.
+          # run - same mapping as the present-state check branch. A
+          # simulate run apt-get itself rejected is install()'s rc-100
+          # result there too, and must not be judged as a change verdict
+          # (issue #2289: a virtual name whose providers do have
+          # candidates reaches apt-get in check mode, and a run that
+          # failed here used to come back "already at latest version"/ok
+          # where real ansible fails the task).
           if sim[:exit_code] != 0
             if missing = apt_first_missing_name(folded, names)
               return PluginResult.new(
@@ -2719,6 +2739,7 @@ module Krikri
                 msg: no_package_msg(missing)
               )
             end
+            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim)
           end
           # Ansible's install() only builds an apt-get command line for a
           # spec whose candidate differs from the installed version, and its

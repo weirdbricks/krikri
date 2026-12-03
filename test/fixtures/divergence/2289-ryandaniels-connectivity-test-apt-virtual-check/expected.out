@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Install dependent packages in Debian based machines] *********************
+[ERROR]: Task failed: Module failed: '/usr/bin/apt-get -y -o "Dpkg::Options::=--force-confdef" -o "Dpkg::Options::=--force-confold" -o DPkg::Lock::Timeout=60      --simulate install 'netcat'' failed: E: Package 'netcat' has no installation candidate
+
+Origin: <WORK>/playbook.yml:22:7
+
+20     proxy_env: []
+21   tasks:
+22     - name: Install dependent packages in Debian based machines
+         ^ column 7
+
+failed: [localhost] (item=netcat) => {"ansible_loop_var": "item", "cache_update_time": 1795915346, "cache_updated": false, "changed": false, "item": "netcat", "msg": "'/usr/bin/apt-get -y -o \"Dpkg::Options::=--force-confdef\" -o \"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60      --simulate install 'netcat'' failed: E: Package 'netcat' has no installation candidate\n", "rc": 100, "stderr": "E: Package 'netcat' has no installation candidate\n", "stderr_lines": ["E: Package 'netcat' has no installation candidate"], "stdout": "NOTE: This is only a simulation!\n      apt-get needs root privileges for real execution.\n      Keep also in mind that locking is deactivated,\n      so don't depend on the relevance to the real current situation!\nReading package lists...\nBuilding dependency tree...\nReading state information...\nPackage netcat is a virtual package provided by:\n  netcat-openbsd 1.229-1\n  netcat-traditional 1.10-50\n\n", "stdout_lines": ["NOTE: This is only a simulation!", "      apt-get needs root privileges for real execution.", "      Keep also in mind that locking is deactivated,", "      so don't depend on the relevance to the real current situation!", "Reading package lists...", "Building dependency tree...", "Reading state information...", "Package netcat is a virtual package provided by:", "  netcat-openbsd 1.229-1", "  netcat-traditional 1.10-50", ""]}
+[ERROR]: Task failed: Module failed: No package matching 'iproute' is available
+Origin: <WORK>/playbook.yml:22:7
+
+20     proxy_env: []
+21   tasks:
+22     - name: Install dependent packages in Debian based machines
+         ^ column 7
+
+failed: [localhost] (item=iproute) => {"ansible_loop_var": "item", "changed": false, "item": "iproute", "msg": "No package matching 'iproute' is available"}
+changed: [localhost] => (item=gawk)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: could not parse environment value, skipping: ['{{ proxy_env }}']
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:31:13
+
+29         - iproute
+30         - gawk
+31       when: ansible_os_family == "Debian"
+               ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
