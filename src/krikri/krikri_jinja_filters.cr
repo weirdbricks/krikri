@@ -528,7 +528,10 @@ module Krikri
           # Regex::Options::MULTILINE maps to PCRE MULTILINE|DOTALL (Ruby
           # semantics), so MULTILINE_ONLY is the Python-equivalent here.
           options |= Regex::Options::MULTILINE_ONLY if (args[2]? || kwargs["multiline"]?).try { |flag| py_truthy(flag) }
-          pattern = "^(?:#{pattern})" if test_name == "match"
+          # re.match only ever anchors the START of the subject, even under
+          # re.M - an outer `^` would become "any line start" once the
+          # multiline flag is set, so this wrap has to be `\A`.
+          pattern = "\\A(?:#{pattern})" if test_name == "match"
           !!(py_str(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern, options))
         end
       end

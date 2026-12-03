@@ -774,6 +774,24 @@ module Krikri
       @hv_generation += 1
     end
 
+    # `register:` and `set_fact:` share ONE precedence tier in Ansible (its
+    # documented "set_facts / registered vars" level), so within that tier
+    # the LAST write wins: a register over a name an earlier set_fact set
+    # beats it, and a later set_fact beats the register again (verified
+    # against ansible-core 2.21.6 in both orders). Without the shadow clear
+    # here the set_fact tier always won - base_context_b_for applies it
+    # after every registered var - so RedHatOfficial.rhel9_cis_server_l1's
+    # `set_fact: authselect_current_profile: '<profile>'` shadowed its own
+    # later `register: authselect_current_profile` of the same name, and
+    # `authselect_current_profile.stdout` failed a command task's arg
+    # finalization with "object of type 'str' has no attribute 'stdout'"
+    # (round 29938266) where real ansible ran the task fine.
+    private def store_registered_var(host : Host, name : String, value : JSON::Any) : Nil
+      @registered_vars[host.name][name] = value
+      @set_facts[host.name]?.try(&.delete(name))
+      @set_fact_origins[host.name]?.try(&.delete(name))
+    end
+
     # Real (2.19, live-verified) prints, on stderr immediately before the
     # set_fact task's ok: line, the same reserved-name warning the
     # vars:-key path emits - "[WARNING]: Found variable using reserved

@@ -1,0 +1,7 @@
+- name: Verify nftables Service is Disabled - Disable Socket nftables
+  ansible.builtin.systemd:
+    name: nftables.socket
+    enabled: false
+    state: stopped
+    masked: true
+  when: socket_file_exists.stdout_lines is search("nftables.socket", multiline=True)
