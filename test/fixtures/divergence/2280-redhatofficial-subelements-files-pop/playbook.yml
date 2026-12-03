@@ -1,0 +1,46 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    # The role's registered `find` result, pinned instead of re-running the
+    # find: its stat fields carry the scratch tree's own inode/timestamp
+    # values, which no two runs agree on, and the divergence is in what
+    # subelements hands the loop, not in the find itself.
+    found_init_files:
+      results:
+        - changed: false
+          failed: false
+          msg: All paths examined
+          ansible_loop_var: item
+          item:
+            key: rocky
+            value: ['x', '1000', '1000', 'rocky Cloud User', '/home/rocky', '/bin/bash']
+          files:
+            - path: '{{ playbook_dir }}/files/.bash_logout'
+              mode: '0644'
+              isdir: false
+              isreg: true
+              islnk: false
+              uid: 1000
+              gid: 1000
+              size: 18
+              nlink: 1
+              gr_name: rocky
+              pw_name: rocky
+              wusr: true
+              rusr: true
+              xusr: false
+              wgrp: false
+              rgrp: true
+              xgrp: false
+              woth: false
+              roth: true
+              xoth: false
+          matched: 1
+          examined: 1
+          skipped_paths: {}
+  tasks:
+    - name: Ensure All User Initialization Files Have Mode 0740 Or Less Permissive - Fix Init Files Permissions
+      ansible.builtin.file:
+        path: '{{ item.1.path }}'
+        mode: u-s,g-wxs,o=
+      loop: '{{ q(''ansible.builtin.subelements'', found_init_files.results, ''files'', {''skip_missing'': True}) }}'

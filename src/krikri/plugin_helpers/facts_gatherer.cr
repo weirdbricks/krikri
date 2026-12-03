@@ -2301,28 +2301,28 @@ module Krikri
     end
 
     # Mount facts - a list of dicts, one per mounted filesystem, matching
-    # Ansible's ansible_mounts shape (mount/device/fstype/opts are the fields
-    # roles like os_hardening read). Parsed from /proc/self/mountinfo rather
-    # than forking `mount`, and bounded to real bind/devtmpfs noise that roles
-    # filter on themselves.
+    # Ansible's ansible_mounts shape. Ansible's own collector
+    # (hardware/linux.py get_mount_facts) reads /etc/mtab (falling back to
+    # /proc/mounts) and keeps every column of a line - device, mountpoint,
+    # fstype and `options`, plus the `dump`/`passno` numbers - then merges
+    # os.statvfs() stats and the device's UUID. Entries built from
+    # /proc/self/mountinfo instead carried a truncated `opts` key (per-mount
+    # flags only, superblock options missing, no dump/passno/uuid), so every
+    # role looping over ansible_mounts printed a different dict
+    # (RedHatOfficial.rhel9_cis_server_l1, issue #2280).
     def gather_mount_facts(facts)
       mounts = [] of Hash(String, Int64 | String)
+      uuids = gather_mount_uuids
 
+      mtab = File.exists?("/etc/mtab") ? "/etc/mtab" : "/proc/mounts"
       begin
-        File.read_lines("/proc/self/mountinfo").each do |line|
-          # Format: mountID parentID major:minor root mountpoint options ...
+        File.read_lines(mtab).each do |line|
+          # mtab / proc-mounts format:
+          # device mountpoint fstype options dump passno
+          fields = line.split(" ").map { |field| unescape_mount_field(field) }
+          next if fields.size < 4
 
-          fields = line.split(" ")
-          next if fields.size < 5
-
-          # fields[4] is the mountpoint; the fstype and source sit after the
-          # " - " separator (mountinfo: `... - fstype source superopts ...`).
-          sep = fields.index("-")
-          next unless sep
-
-          fstype = fields[sep + 1]?
-          source = fields[sep + 2]?
-          next if fstype.nil? || source.nil?
+          device, mountpoint, fstype, options = fields[0], fields[1], fields[2], fields[3]
 
           # Ansible's own device-path filter (hardware/linux.py
           # get_mount_facts): a mount only counts when its device looks
@@ -2332,40 +2332,22 @@ module Krikri
           # udev etc, so live-verified real setup reports an EMPTY
           # ansible_mounts there despite /proc/mounts listing 150+
           # entries - without this filter krikri reported all of them.
-          next unless real_mount_device_kept?(source, fstype)
-
-          # mountinfo options are comma-joined with escaping; keep them raw -
-          # roles only compare/map on mount/fstype, not individual options here.
-          opts = fields[5]?
+          next unless real_mount_device_kept?(device, fstype)
 
           entry = {
-            "mount"  => fields[4],
-            "device" => source,
-            "fstype" => fstype,
-            "opts"   => opts || "",
+            "mount"   => mountpoint,
+            "device"  => device,
+            "fstype"  => fstype,
+            "options" => options,
+            "dump"    => fields[4]?.try(&.to_i64?) || 0_i64,
+            "passno"  => fields[5]?.try(&.to_i64?) || 0_i64,
           } of String => Int64 | String
-          entry.merge!(gather_mount_space_stats(fields[4]))
+          entry.merge!(gather_mount_space_stats(mountpoint))
+          entry["uuid"] = uuids[device]? || udevadm_mount_uuid(device)
           mounts << entry
         end
       rescue
-        # If mountinfo is unreadable (unusual), fall back to /etc/mtab.
-        begin
-          File.read_lines("/etc/mtab").each do |line|
-            parts = line.split(/\s+/)
-            next unless parts.size >= 3
-            next unless real_mount_device_kept?(parts[0], parts[2])
-            entry = {
-              "mount"  => parts[1],
-              "device" => parts[0],
-              "fstype" => parts[2],
-              "opts"   => parts[3]? || "",
-            } of String => Int64 | String
-            entry.merge!(gather_mount_space_stats(parts[1]))
-            mounts << entry
-          end
-        rescue
-          # Nothing - leave mounts empty rather than fail the whole gather.
-        end
+        # Nothing - leave mounts empty rather than fail the whole gather.
       end
 
       # Ansible ALWAYS carries the ansible_mounts key once the
@@ -2394,39 +2376,98 @@ module Krikri
       device.starts_with?('/') || device.starts_with?('\\') || device.includes?(":/")
     end
 
+    # Ansible's `_lsblk_uuid`: one `lsblk --list --noheadings --paths
+    # --output NAME,UUID --exclude 2` run, first entry per device wins
+    # (hardware/linux.py _run_lsblk/_lsblk_uuid).
+    private def gather_mount_uuids : Hash(String, String)
+      uuids = {} of String => String
+      lsblk = Process.find_executable("lsblk")
+      return uuids unless lsblk
+      output = IO::Memory.new
+      status = Process.run(lsblk,
+        ["--list", "--noheadings", "--paths", "--output", "NAME,UUID", "--exclude", "2"],
+        output: output, error: Process::Redirect::Close) rescue nil
+      return uuids unless status.try(&.success?)
+      output.to_s.each_line do |lsblk_line|
+        stripped = lsblk_line.strip
+        next if stripped.empty?
+        fields = stripped.split(/\s+/)
+        next if fields.size < 2
+        device = fields[0..-2].join(" ")
+        next if uuids.has_key?(device)
+        uuids[device] = fields[-1]
+      end
+      uuids
+    end
+
+    # Ansible's `_udevadm_uuid`, the fallback for a device lsblk does not
+    # list (a directory behind an ecryptfs mount, for one). Its own "no
+    # idea" answer is the literal string "N/A", and so is ours.
+    private def udevadm_mount_uuid(device : String) : String
+      udevadm = Process.find_executable("udevadm")
+      return "N/A" unless udevadm
+      output = IO::Memory.new
+      status = Process.run(udevadm, ["info", "--query", "property", "--name", device],
+        output: output, error: Process::Redirect::Close) rescue nil
+      return "N/A" unless status.try(&.success?)
+      if match = output.to_s.match(/ID_FS_UUID=(.*)\n/)
+        match[1]
+      else
+        "N/A"
+      end
+    end
+
+    # mtab escapes characters that would break its one-line-per-mount
+    # format (a space in a mountpoint becomes `\040`); ansible decodes
+    # every field with OCTAL_ESCAPE_RE (`\\[0-9]{3}`) before using it.
+    private def unescape_mount_field(field : String) : String
+      field.gsub(/\\[0-9]{3}/) do |match|
+        begin
+          match[1..].to_i(8).chr.to_s
+        rescue
+          match
+        end
+      end
+    end
+
     # Ansible's own `ansible_facts['mounts']` entries always include
     # space/inode statistics (`size_total`/`size_available`/`block_size`/
     # `block_total`/`block_available`/`block_used`/`inode_total`/
     # `inode_available`/`inode_used`, from `os.statvfs()` on each mountpoint)
-    # alongside mount/device/fstype/opts - this plugin only ever populated the
-    # latter, so any role reading the former (robertdebock.diskspace's whole
-    # purpose: `item.size_available | int >= kilobytes_available | int`) saw
-    # an undefined field and either crashed or - worse - silently never
+    # alongside mount/device/fstype/options - this plugin only ever populated
+    # the latter, so any role reading the former (robertdebock.diskspace's
+    # whole purpose: `item.size_available | int >= kilobytes_available | int`)
+    # saw an undefined field and either crashed or - worse - silently never
     # actually checked anything, since the role's own `when: mount.name ==
     # item.mount` guard still matched the real mountpoint correctly; the
     # comparison inside the assert is what broke. Reads statvfs(2) directly
     # through LibC (declared at the top of this file next to uname) instead
     # of forking a `stat -f` subprocess per mount - identical numbers, just
-    # fetched via a syscall instead of a subprocess. Same fields
-    # Ansible's own `os.statvfs()` reads:
-    #   block_size (f_frsize, what `stat -f %S` reports)
-    #   block_total (f_blocks)   block_free, all users (f_bfree)
-    #   block_available, non-root (f_bavail)
-    #   inode_total (f_files)    inode_free, non-root (f_favail)
+    # fetched via a syscall instead of a subprocess. Same fields Ansible's
+    # own `get_mount_size` (facts/utils.py) reads, in the same terms:
+    #   size_total      f_frsize * f_blocks
+    #   size_available  f_frsize * f_bavail
+    #   block_size      f_bsize (NOT f_frsize; they differ on some
+    #                   filesystems, e.g. network ones)
+    #   block_total     f_blocks
+    #   block_available f_bavail
+    #   block_used      block_total - block_available (ansible subtracts the
+    #                   non-root-available count, not f_bfree, which is why
+    #                   an ext4 root with reserved blocks reports a smaller
+    #                   free figure than `df` does)
+    #   inode_total     f_files
+    #   inode_available f_favail
+    #   inode_used      inode_total - inode_available
     def gather_mount_space_stats(mountpoint : String) : Hash(String, Int64 | String)
       buf = LibC::Statvfs.new
       return {} of String => Int64 | String unless LibC.statvfs(mountpoint, pointerof(buf)) == 0
 
-      # `stat -f %S` reports the fundamental block size, f_frsize - which is
-      # also what Ansible's os.statvfs() multiplication uses - not
-      # f_bsize (the preferred I/O size, which may differ, e.g. on some
-      # network filesystems).
-      block_size = buf.f_frsize.to_i64
+      block_unit = buf.f_frsize.to_i64
+      block_size = buf.f_bsize.to_i64
       block_total = buf.f_blocks.to_i64
-      block_free = buf.f_bfree.to_i64
       block_available = buf.f_bavail.to_i64
       inode_total = buf.f_files.to_i64
-      inode_free = buf.f_favail.to_i64
+      inode_available = buf.f_favail.to_i64
 
       # Ansible's own ansible_mounts entries carry the space/inode
       # stats as INTEGERS, not strings - roles do real arithmetic on them
@@ -2434,17 +2475,17 @@ module Krikri
       # mullholland.motd's motd.j2, round 300197), which failed with
       # Crinja's "Both operators need to be numeric" while the values
       # were strings. The dict's own String fields (mount/device/fstype/
-      # opts) stay strings.
+      # options/uuid) stay strings.
       {
-        "size_total"      => block_size * block_total,
-        "size_available"  => block_size * block_available,
+        "size_total"      => block_unit * block_total,
+        "size_available"  => block_unit * block_available,
         "block_size"      => block_size,
         "block_total"     => block_total,
         "block_available" => block_available,
-        "block_used"      => block_total - block_free,
+        "block_used"      => block_total - block_available,
         "inode_total"     => inode_total,
-        "inode_available" => inode_free,
-        "inode_used"      => inode_total - inode_free,
+        "inode_available" => inode_available,
+        "inode_used"      => inode_total - inode_available,
       } of String => Int64 | String
     end
 

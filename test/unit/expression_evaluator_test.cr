@@ -1408,6 +1408,19 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     result[0].as_a[1].as_s.must_equal("a")
   end
 
+  # ansible's subelements lookup POPS the subkey out of each parent it walks,
+  # so every yielded row's parent arrives without it (issue #2280).
+  it "pops the subelements subkey out of each row's parent" do
+    v = Hash(String, JSON::Any).new
+    v["users"] = JSON.parse(%([{"name": "alice", "groups": ["a", "b"]}]))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    result = JSON.parse(evaluator.evaluate("lookup('subelements', users, 'groups')")).as_a
+    result.size.must_equal(2)
+    result.each { |row| row.as_a[0].as_h.has_key?("groups").must_equal(false) }
+    v["users"].as_a[0].as_h.has_key?("groups").must_equal(true)
+  end
+
   it "evaluates lookup('csvfile', ...) finding a row by key and returning a column" do
     path = PluginSpecHelper.tmp_path("lookup_csvfile_test.csv")
     File.write(path, "alice,30,engineer\nbob,25,designer\n")

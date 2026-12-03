@@ -35,35 +35,39 @@ describe "Krikri::FactsGatherer statvfs and file reads (facts_gatherer_statvfs_t
       read = -> {
         `stat -f --format='%S %b %f %a %c %d' #{mount}`.strip.split(" ").map(&.to_i64)
       }
-      block_size, block_total, block_free, block_available, inode_total, inode_free = read.call
+      frsize, block_total, _, block_available, inode_total, inode_free = read.call
       stats = Krikri::FactsGatherer.gather_mount_space_stats(mount)
-      _, _, block_free2, block_available2, _, inode_free2 = read.call
+      _, _, _, block_available2, _, inode_free2 = read.call
 
-      stats["block_size"].must_equal(block_size)
+      # `stat -f`'s %S is f_frsize, the multiplier ansible's get_mount_size
+      # uses for size_total/size_available. `block_size` is f_bsize instead,
+      # and block_used counts f_bavail (non-root) as taken, both pinned
+      # against os.statvfs in the python test below.
       stats["block_total"].must_equal(block_total)
       within_reference_window(block_available, block_available2, stats["block_available"].as(Int64))
-      within_reference_window(block_total - block_free, block_total - block_free2, stats["block_used"].as(Int64))
-      stats["size_total"].must_equal(block_size * block_total)
-      within_reference_window(block_size * block_available, block_size * block_available2, stats["size_available"].as(Int64), VOLATILE_BLOCK_BUDGET * block_size)
+      within_reference_window(block_total - block_available, block_total - block_available2, stats["block_used"].as(Int64))
+      stats["size_total"].must_equal(frsize * block_total)
+      within_reference_window(frsize * block_available, frsize * block_available2, stats["size_available"].as(Int64), VOLATILE_BLOCK_BUDGET * frsize)
       stats["inode_total"].must_equal(inode_total)
       within_reference_window(inode_free, inode_free2, stats["inode_available"].as(Int64), 2048)
       within_reference_window(inode_total - inode_free, inode_total - inode_free2, stats["inode_used"].as(Int64), 2048)
     end
   end
 
-  it "matches python3 os.statvfs f_frsize/f_blocks/f_bavail for block_size/size math" do
+  it "matches python3 os.statvfs f_bsize/f_frsize/f_blocks/f_bavail for block_size/size math" do
     python = Process.find_executable("python3")
     skip "python3 not available" unless python
 
-    pycode = "import os; s=os.statvfs('/'); print(s.f_frsize, s.f_blocks, s.f_bavail, s.f_files, s.f_favail)"
-    frsize, blocks, bavail, files, favail =
+    pycode = "import os; s=os.statvfs('/'); print(s.f_bsize, s.f_frsize, s.f_blocks, s.f_bavail, s.f_files, s.f_favail)"
+    bsize, frsize, blocks, bavail, files, favail =
       Krikri::FactsGatherer.capture(python, ["-c", pycode]).split(" ").map(&.to_i64)
     stats = Krikri::FactsGatherer.gather_mount_space_stats("/")
-    _, _, bavail2, _, favail2 =
+    _, _, _, bavail2, _, favail2 =
       Krikri::FactsGatherer.capture(python, ["-c", pycode]).split(" ").map(&.to_i64)
 
-    stats["block_size"].must_equal(frsize)
+    stats["block_size"].must_equal(bsize)
     stats["block_total"].must_equal(blocks)
+    stats["size_total"].must_equal(frsize * blocks)
     within_reference_window(bavail, bavail2, stats["block_available"].as(Int64))
     stats["inode_total"].must_equal(files)
     within_reference_window(favail, favail2, stats["inode_available"].as(Int64))

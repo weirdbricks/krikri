@@ -390,9 +390,27 @@ module Krikri
         skip_missing = truthy?(options.try(&.["skip_missing"]?))
         pairs = [] of AnyValue
         list(first).each do |parent|
-          children = parent.raw.as?(Hash(String, AnyValue)).try(&.[subkey]?)
+          # ansible's subelements lookup POPS the subkey out of every parent
+          # dict it walks (lookup/subelements.py: `sublist =
+          # subvalue.pop(subkey, [])`), so the parent each yielded row
+          # carries arrives WITHOUT that key - RedHatOfficial.rhel9_cis_server_l1's
+          # `q('ansible.builtin.subelements', found_init_files.results,
+          # 'files', {'skip_missing': True})` loop printed each [parent, file]
+          # item with the find result's `files` list still in it here and
+          # without it under ansible-playbook (issue #2280). The pop hits a
+          # per-row copy, because ansible's own registered variable keeps the
+          # key afterwards.
+          row_parent = parent
+          children = nil
+          if hash = parent.raw.as?(Hash(String, AnyValue))
+            if hash.has_key?(subkey)
+              copy = hash.dup
+              children = copy.delete(subkey)
+              row_parent = AnyValue.new(copy)
+            end
+          end
           next if children.nil? && skip_missing
-          (children ? list(children) : [] of AnyValue).each { |child| pairs << AnyValue.new([parent, child]) }
+          (children ? list(children) : [] of AnyValue).each { |child| pairs << AnyValue.new([row_parent, child]) }
         end
         AnyValue.new(pairs)
       when "url"

@@ -251,12 +251,23 @@ module Krikri
         skip_missing = parts[3]?.try { |part| evaluate_lookup_term(part.strip) }.try(&.as_h?).try(&.["skip_missing"]?).try(&.as_bool?) || false
         result = [] of JSON::Any
         lookup_array(source).each do |parent|
-          children = parent.as_h?.try(&.[subkey]?)
+          # ansible's subelements lookup POPS the subkey out of each parent it
+          # walks, so every yielded row's parent arrives without it (issue
+          # #2280). Copy first: the registered variable keeps the key.
+          row_parent = parent
+          children = nil
+          if hash = parent.as_h?
+            if hash.has_key?(subkey)
+              copy = hash.dup
+              children = copy.delete(subkey)
+              row_parent = JSON::Any.new(copy)
+            end
+          end
           if children.nil?
             raise "subelements: '#{subkey}' not found" unless skip_missing
             next
           end
-          lookup_array(children).each { |child| result << JSON::Any.new([parent, child]) }
+          lookup_array(children).each { |child| result << JSON::Any.new([row_parent, child]) }
         end
         # One source dict with one child yields exactly one [parent,
         # child] row - a non-string element, so ansible's _invoke_lookup

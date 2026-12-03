@@ -1448,6 +1448,28 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  # ansible's subelements lookup POPS the subkey out of each parent before
+  # yielding rows (`sublist = subvalue.pop(subkey, [])`), so every row's
+  # parent arrives without it while the registered variable keeps it:
+  # RedHatOfficial.rhel9_cis_server_l1's
+  # `q('ansible.builtin.subelements', found_init_files.results, 'files', ...)`
+  # printed the find result's `files` list inside each item here and not under
+  # ansible-playbook (issue #2280).
+  it "pops the subelements subkey out of each row's parent, leaving the variable whole" do
+    v = Hash(String, JSON::Any).new
+    v["found"] = JSON.parse(%({"results": [{"key": "rocky", "files": [{"path": "/home/rocky/.bashrc"}]}]}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+
+    rendered = renderer.evaluate_value!("query('ansible.builtin.subelements', found.results, 'files', {'skip_missing': True})")
+    rows = rendered ? rendered.as_a : [] of JSON::Any
+    rows.size.must_equal(1)
+    parent = rows[0].as_a[0]
+    parent.as_h.has_key?("files").must_equal(false)
+    parent.as_h["key"].as_s.must_equal("rocky")
+    rows[0].as_a[1].as_h["path"].as_s.must_equal("/home/rocky/.bashrc")
+    v["found"].as_h["results"].as_a[0].as_h.has_key?("files").must_equal(true)
+  end
+
   # Same missing-file contract as the hand-rolled evaluator's ini lookup
   # (issue #774): the engine-side arm must fail too, not answer nil - the
   # engine wraps the plugin's own error into a Runtime TemplateError that
