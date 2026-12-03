@@ -761,7 +761,6 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | buluma.zabbix_server | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29935685, 0.9.3339 debug, ansible-core 2.21.6). |
 | centinel.dnf_automatic | ✅ Clean (ubuntu, round29935674, 0.9.3339 debug, ansible-core 2.21.6). |
 | claranet.apt | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937287, 0.9.3398 debug, ansible-core 2.21.6). |
-| collivier.xtesting | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29937458, 0.9.3404 debug, ansible-core 2.21.6). |
 | deekayen.mde | ✅ Clean (ubuntu, round29935654, 0.9.3339 debug, ansible-core 2.21.6). |
 | devoinc.secret | ✅ Clean (rocky, round29935733, 0.9.3339 debug, ansible-core 2.21.6). |
 | dynatrace.OneAgent | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29935721, 0.9.3339 debug, ansible-core 2.21.6). |
@@ -863,7 +862,6 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | claranet.sudo | ✅ Clean (rocky, round29935931, 0.9.3344 debug, ansible-core 2.21.6). |
 | cloudalchemy.coredns | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29935932, 0.9.3344 debug, ansible-core 2.21.6). |
 | cmprescott.chrome | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29935969, 0.9.3344 debug, ansible-core 2.21.6). |
-| collivier_xtesting | ❌ TIMED_OUT_OR_CRASHED (ubuntu, round29935923, 0.9.3344 debug, ansible-core 2.21.6). |
 | coopdevs.backups_role | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29935979, 0.9.3344 debug, ansible-core 2.21.6). |
 | coopdevs.sys-admins-role | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29935965, 0.9.3344 debug, ansible-core 2.21.6). |
 | ctorgalson.macos_hostname | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29936001, 0.9.3344 debug, ansible-core 2.21.6). |
