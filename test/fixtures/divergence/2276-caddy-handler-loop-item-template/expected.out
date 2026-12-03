@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify the handler] ******************************************************
+changed: [localhost] => {
+    "msg": "changed"
+}
+
+RUNNING HANDLER [Delete Caddy downloads] ***************************************
+ok: [localhost] => (item=~/caddy)
+ok: [localhost] => (item=~/caddy.tar.gz)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

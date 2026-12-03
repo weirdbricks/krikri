@@ -80,4 +80,73 @@ describe "handler loop_control.label rendering (handler_loop_label_test.cr)" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  it "templates a plain looping handler's static loop items before binding them" do
+    playbook = File.tempname("handler-loop-item-template", ".yml")
+    File.write(playbook, <<-YAML
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          install_caddy_home: "~/caddy-install"
+        tasks:
+          - debug:
+              msg: "notify"
+            changed_when: true
+            notify: delete caddy downloads
+          - meta: flush_handlers
+        handlers:
+          - name: delete caddy downloads
+            file:
+              path: "{{ item }}"
+              state: absent
+            loop:
+              - "{{ install_caddy_home }}/caddy"
+              - "{{ install_caddy_home }}/caddy.tar.gz"
+      YAML
+    )
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+    # wittdennis.install_caddy's "Delete Caddy downloads" handler (issue
+    # #2276): real binds and displays the rendered item, never the raw
+    # `{{ install_caddy_home }}/caddy` source text.
+    text.must_include("ok: [localhost] => (item=~/caddy-install/caddy)")
+    text.must_include("ok: [localhost] => (item=~/caddy-install/caddy.tar.gz)")
+    text.includes?("{{ install_caddy_home }}").must_equal(false)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
+  it "fails a looping handler on an unrenderable loop item with the task loop-error chain" do
+    playbook = File.tempname("handler-loop-item-undefined", ".yml")
+    File.write(playbook, <<-YAML
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - debug:
+              msg: "notify"
+            changed_when: true
+            notify: test handler
+          - meta: flush_handlers
+        handlers:
+          - name: test handler
+            debug:
+              msg: "{{ item }}"
+            loop:
+              - "{{ nonexistent_var }}/x"
+            ignore_errors: true
+      YAML
+    )
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+    text.must_include("[ERROR]: Task failed: 'nonexistent_var' is undefined")
+    text.must_include("<<< caused by >>>")
+    text.must_include("fatal: [localhost]: FAILED! => {\"msg\": \"Task failed: 'nonexistent_var' is undefined\"}")
+    text.includes?("Action failed:").must_equal(false)
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
