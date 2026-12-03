@@ -1295,4 +1295,46 @@ describe "lineinfile plugin - explicit null line" do
     result["msg"].as_s.must_equal("Task failed: Module failed: unterminated character set at position 1")
     File.read(path).must_equal("127.0.0.1 localhost\n")
   end
+
+  # Real lineinfile.py warns through module.warn() as soon as it has its
+  # params, before the destination checks and the state branches, so an
+  # empty `regexp:`/`search_string:` rides the result's own warnings list
+  # (printed as a `[WARNING]:` line ahead of the task's result) and the
+  # task's outcome is unchanged. Found on
+  # RedHatOfficial.rhel9_cis_server_l1's PAM tasks, whose templated
+  # `regexp:` comes out empty when its control-flag variable is unset.
+  it "warns about an empty regexp: with ansible's own text" do
+    path = PluginSpecHelper.tmp_path("lineinfile-empty-regexp.txt")
+    File.write(path, "127.0.0.1 localhost\n")
+
+    result = PluginSpecHelper.run("lineinfile", {"path" => path, "line" => "x", "regexp" => ""})
+
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "The regular expression is an empty string, which will match every line in the file. " \
+      "This may have unintended consequences, such as replacing the last line in the file rather than appending. " \
+      "If this is desired, use '^' to match every line in the file and avoid this warning.",
+    ])
+  end
+
+  it "warns about an empty search_string: too, even when the task then fails" do
+    path = PluginSpecHelper.tmp_path("lineinfile-empty-search-string-missing.txt")
+
+    result = PluginSpecHelper.run("lineinfile", {"path" => path, "line" => "x", "search_string" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Destination #{path} does not exist !")
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "The search string is an empty string, which will match every line in the file. " \
+      "This may have unintended consequences, such as replacing the last line in the file rather than appending.",
+    ])
+  end
+
+  it "carries no warnings for a non-empty regexp:" do
+    path = PluginSpecHelper.tmp_path("lineinfile-regexp-no-warning.txt")
+    File.write(path, "127.0.0.1 localhost\n")
+
+    result = PluginSpecHelper.run("lineinfile", {"path" => path, "line" => "x", "regexp" => "^x"})
+
+    result["warnings"]?.must_be_nil
+  end
 end

@@ -34,6 +34,7 @@ private def with_user_shims(passwd : String, shadow : String, group : String, &)
   File.write(fake_passwd, passwd)
   File.write(fake_shadow, shadow)
   File.write(fake_group, group)
+  FileUtils.mkdir_p(OLD_HOME)
 
   shim = File.join(dir, "shims")
   FileUtils.mkdir_p(shim)
@@ -88,6 +89,8 @@ ensure
   FileUtils.rm_rf(dir) if dir
   # The modify path really mkdir -p's the (fake) relocated home.
   FileUtils.rm_rf(NEW_HOME) if NEW_HOME
+  FileUtils.rm_rf(OLD_HOME) if OLD_HOME
+  FileUtils.rm_rf(MISSING_HOME) if MISSING_HOME
 end
 
 private def read_calls(log : String) : Array(String)
@@ -112,8 +115,14 @@ end
 private EXISTING_USER = "shim-user"
 # Unique per run - an earlier failing attempt must never poison a later
 # one (the modify path really mkdir -p's the new home before chown).
-private NEW_HOME        = "/tmp/krikri-shim-new-home-#{Random.rand(1_000_000)}"
-private EXISTING_PASSWD = "shim-user:x:1001:1001:Shim User:/old/home:/bin/bash\n"
+private NEW_HOME = "/tmp/krikri-shim-new-home-#{Random.rand(1_000_000)}"
+# The fake account's passwd home has to EXIST, or ansible's own
+# missing-homedirs tail would have krikri create a real /old/home on
+# every one of these runs (it creates the passwd home when it is absent).
+private OLD_HOME = "/tmp/krikri-shim-old-home-#{Random.rand(1_000_000)}"
+# A passwd home that really is absent, for the missing-homedirs cases.
+private MISSING_HOME    = "/tmp/krikri-shim-missing-home-#{Random.rand(1_000_000)}"
+private EXISTING_PASSWD = "shim-user:x:1001:1001:Shim User:#{OLD_HOME}:/bin/bash\n"
 private EXISTING_SHADOW = "shim-user:!:19900:0:99999:7::19000:\n"
 private EXISTING_GROUP  = "adm:x:4:shim-user\nsudo:x:27:shim-user\ndocker:x:999:\n"
 private NO_USER         = "root:x:0:0:root:/root:/bin/bash\n"
@@ -209,6 +218,54 @@ describe "user plugin - parameter coverage" do
         cp = call_for(log, "cp")
         cp.must_include("/etc/skel.custom")
         cp.must_include(NEW_HOME)
+      end
+    end
+  end
+
+  # Ansible's main() tail, "handle missing homedirs": after the modify
+  # branch it takes the task's `home:` or else the passwd entry's own
+  # field, and when that directory does not exist it builds one and
+  # reports changed even though usermod had nothing to do. Found via
+  # RedHatOfficial.rhel9_cis_server_l1's `password_lock` loop over
+  # /etc/passwd: systemd-journal-remote (/var/log/journal/remote) came
+  # back changed under ansible-playbook and ok here.
+  describe "missing home directories" do
+    it "creates an existing account's absent passwd home and reports changed without touching usermod" do
+      passwd = "shim-user:x:1001:1001:Shim User:#{MISSING_HOME}:/bin/bash\n"
+      with_user_shims(passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name" => EXISTING_USER, "_environment" => env,
+        })
+        expect_ok(result)
+        result["changed"].as_bool.must_equal(true)
+        Dir.exists?(MISSING_HOME).must_equal(true)
+        call_for(log, "chown").must_include(MISSING_HOME)
+        read_calls(log).none?(&.starts_with?("usermod")).must_equal(true)
+      end
+    end
+
+    it "never builds a placeholder home (/nonexistent, /dev/null, /var/empty)" do
+      passwd = "shim-user:x:1001:1001:Shim User:/nonexistent:/bin/bash\n"
+      with_user_shims(passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name" => EXISTING_USER, "_environment" => env,
+        })
+        expect_ok(result)
+        result["changed"].as_bool.must_equal(false)
+        read_calls(log).none?(&.starts_with?("chown")).must_equal(true)
+      end
+    end
+
+    it "leaves an absent passwd home alone when create_home is off" do
+      passwd = "shim-user:x:1001:1001:Shim User:#{MISSING_HOME}:/bin/bash\n"
+      with_user_shims(passwd, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+        result = PluginSpecHelper.run("user", {
+          "name" => EXISTING_USER, "createhome" => "false", "_environment" => env,
+        })
+        expect_ok(result)
+        result["changed"].as_bool.must_equal(false)
+        Dir.exists?(MISSING_HOME).must_equal(false)
+        read_calls(log).none?(&.starts_with?("chown")).must_equal(true)
       end
     end
   end
