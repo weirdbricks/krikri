@@ -119,7 +119,7 @@ module Krikri
     # so the flavour has to be detected on the machine running this code.
     def dash_shell? : Bool
       return false unless File.exists?("/bin/sh")
-      File.basename(File.real_path("/bin/sh")) == "dash"
+      File.basename(File.realpath("/bin/sh")) == "dash"
     rescue
       false
     end
@@ -2164,48 +2164,84 @@ module Krikri
         "vgs" => JSON::Any.new(vgs),
       } of String => JSON::Any
 
-      # ansible_device_links - Ansible's device-links collector scans
-      # /dev/disk/by-{id,label,uuid}: each subdict maps a link name to the
-      # device it points at, and "disks" inverts that to device -> [link
-      # names]. Missing entirely before - podman-diff setup case (real
-      # W3/W5). Hosts with no /dev/disk at all still get the (empty)
-      # structure, like real.
-      ids = {} of String => JSON::Any
-      labels = {} of String => JSON::Any
-      uuids = {} of String => JSON::Any
-      disks = {} of String => JSON::Any
+      # ansible_device_links - Ansible's get_all_device_links(): every
+      # link dir maps a DEVICE to the sorted list of link names resolving
+      # to it, plus "masters" (a slave device -> the block devices that
+      # list it under their own `slaves/`). Ansible has no "disks" key,
+      # and its maps are device -> links rather than link -> device: the
+      # old shape made ansible_device_links.ids['nvme0n1'] return the
+      # device name where real returns its id list (buluma.debug's
+      # `debug: var: vars`, issue #2287). Missing entirely before -
+      # podman-diff setup case (real W3/W5). Hosts with no /dev/disk at
+      # all still get the (empty) structure, like real.
+      links = gather_device_links
+      facts["ansible_device_links"] = links
+
+      gather_device_facts(facts, links)
+    end
+
+    # Ansible's get_all_device_links(): /dev/disk/by-{id,uuid,label} each
+    # map a device to the SORTED link names that resolve to it, and
+    # "masters" maps a slave device to the block devices owning it
+    # (get_all_device_owners reads /sys/block/<owner>/slaves/).
+    def gather_device_links(
+      dev_disk_dir : String = "/dev/disk",
+      sysfs_block_dir : String = "/sys/block",
+    ) : Hash(String, JSON::Any)
       {
-        "ids"    => "by-id",
-        "labels" => "by-label",
-        "uuids"  => "by-uuid",
-      }.each do |kind, dir|
-        path = "/dev/disk/#{dir}"
-        next unless Dir.exists?(path)
-        Dir.each_child(path) do |link|
-          target = begin
-            File.realpath(File.join(path, link))
-          rescue
-            next
-          end
-          device = File.basename(target)
-          case kind
-          when "ids"    then ids[link] = JSON::Any.new(device)
-          when "labels" then labels[link] = JSON::Any.new(device)
-          when "uuids"  then uuids[link] = JSON::Any.new(device)
-          end
-          disk_list = disks[device]?.try(&.as_a?) || [] of JSON::Any
-          disk_list << JSON::Any.new(link)
-          disks[device] = JSON::Any.new(disk_list)
+        "ids"     => JSON::Any.new(device_link_map(File.join(dev_disk_dir, "by-id"))),
+        "uuids"   => JSON::Any.new(device_link_map(File.join(dev_disk_dir, "by-uuid"))),
+        "labels"  => JSON::Any.new(device_link_map(File.join(dev_disk_dir, "by-label"))),
+        "masters" => JSON::Any.new(device_masters(sysfs_block_dir)),
+      } of String => JSON::Any
+    end
+
+    # get_device_links(): a missing link dir is an empty map, not an
+    # omission.
+    private def device_link_map(dir : String) : Hash(String, JSON::Any)
+      collected = {} of String => Array(String)
+      if Dir.exists?(dir)
+        Dir.each_child(dir) do |entry|
+          target = resolve_link(File.join(dir, entry))
+          next unless target
+          name = File.basename(target)
+          names = collected[name]? || [] of String
+          names << entry
+          collected[name] = names
         end
       end
-      facts["ansible_device_links"] = {
-        "ids"    => JSON::Any.new(ids),
-        "labels" => JSON::Any.new(labels),
-        "uuids"  => JSON::Any.new(uuids),
-        "disks"  => JSON::Any.new(disks),
-      } of String => JSON::Any
+      sorted_link_map(collected)
+    end
 
-      gather_device_facts(facts)
+    # get_all_device_owners(): keyed by the slave, valued by its owners.
+    private def device_masters(sysfs_block_dir : String) : Hash(String, JSON::Any)
+      collected = {} of String => Array(String)
+      if Dir.exists?(sysfs_block_dir)
+        Dir.each_child(sysfs_block_dir) do |device|
+          slaves = File.join(sysfs_block_dir, device, "slaves")
+          next unless Dir.exists?(slaves)
+          Dir.each_child(slaves) do |slave|
+            owners = collected[slave]? || [] of String
+            owners << device
+            collected[slave] = owners
+          end
+        end
+      end
+      sorted_link_map(collected)
+    end
+
+    private def sorted_link_map(collected : Hash(String, Array(String))) : Hash(String, JSON::Any)
+      result = {} of String => JSON::Any
+      collected.each do |device, names|
+        result[device] = JSON::Any.new(names.sort.map { |link| JSON::Any.new(link) })
+      end
+      result
+    end
+
+    private def resolve_link(path : String) : String?
+      File.realpath(path)
+    rescue
+      nil
     end
 
     # Block-device facts - the `ansible_devices` dict (keyed by device name)
@@ -2220,62 +2256,28 @@ module Krikri
     # ansible_mounts above: templates need the key to exist and be iterable
     # even when the scan finds nothing (minimal containers) - making it
     # omit-when-empty would reintroduce exactly this bug.
-    def gather_device_facts(facts)
+    def gather_device_facts(
+      facts,
+      links : Hash(String, JSON::Any)? = nil,
+      sysfs_block_dir : String = "/sys/block",
+      dev_disk_dir : String = "/dev/disk",
+      probe_tools : Bool = true,
+      pcidata : String? = nil,
+      sg_inq : String? = nil,
+    )
+      link_map = links || gather_device_links(dev_disk_dir, sysfs_block_dir)
       devices = {} of String => JSON::Any
+      pcidata = lspci_database if probe_tools
+      sg_inq = find_fact_binary("sg_inq") if probe_tools
 
       begin
-        Dir.each_child("/sys/block") do |name|
+        Dir.each_child(sysfs_block_dir) do |name|
           # Ansible's DEVICE_EXCLUDE_PATTERNS skips loopback and ram
           # devices entirely.
           next if name.starts_with?("loop") || name.starts_with?("ram")
 
-          sysfs = "/sys/block/#{name}"
-          dev = {} of String => JSON::Any
-
-          # Every file below may be absent (virtual/nvme devices lack
-          # device/vendor, some lack queue/) - tolerate each miss rather
-          # than fail the whole gather.
-          if sectors = read_trimmed("#{sysfs}/size")
-            dev["sectors"] = JSON::Any.new(sectors.to_i64?)
-            dev["size"] = JSON::Any.new(human_block_size(sectors.to_i64? || 0_i64))
-          end
-          if val = read_trimmed("#{sysfs}/queue/physical_block_size")
-            dev["sectorsize"] = JSON::Any.new(val.to_i64?)
-          end
-          if val = read_trimmed("#{sysfs}/removable")
-            dev["removable"] = JSON::Any.new(val)
-          end
-          if val = read_trimmed("#{sysfs}/queue/rotational")
-            dev["rotational"] = JSON::Any.new(val)
-          end
-          if val = read_trimmed("#{sysfs}/device/vendor")
-            dev["vendor"] = JSON::Any.new(val)
-          end
-          if val = read_trimmed("#{sysfs}/device/model")
-            dev["model"] = JSON::Any.new(val)
-          end
-          dev["virtual"] = JSON::Any.new(
-            name.starts_with?("dm-") || name.starts_with?("md") || name.starts_with?("zram") ? "1" : "0")
-
-          partitions = {} of String => JSON::Any
-          Dir.each_child(sysfs) do |part_name|
-            next unless part_name.starts_with?(name)
-            pdir = "#{sysfs}/#{part_name}"
-            next unless File.directory?(pdir)
-            part = {} of String => JSON::Any
-            part["name"] = JSON::Any.new(part_name)
-            if ps = read_trimmed("#{pdir}/size")
-              part["sectors"] = JSON::Any.new(ps.to_i64?)
-              part["size"] = JSON::Any.new(human_block_size(ps.to_i64? || 0_i64))
-            end
-            if st = read_trimmed("#{pdir}/start")
-              part["start"] = JSON::Any.new(st.to_i64?)
-            end
-            partitions[part_name] = JSON::Any.new(part)
-          end
-          dev["partitions"] = JSON::Any.new(partitions)
-
-          devices[name] = JSON::Any.new(dev)
+          devices[name] = JSON::Any.new(
+            device_fact(name, link_map, sysfs_block_dir, dev_disk_dir, pcidata, sg_inq))
         end
       rescue
         # No /sys/block at all (non-Linux, exotic container) - devices
@@ -2286,12 +2288,251 @@ module Krikri
       facts["ansible_devices"] = devices
     end
 
+    # One entry of get_device_facts(), key for key: every sysfs attribute
+    # it reads is carried even when absent (as null), and the attribute
+    # TYPES are its own - sysfs numbers stay strings except where ansible
+    # falls back to a literal default, which is why "sectorsize" is
+    # "512" on a disk but 512 on its partitions.
+    private def device_fact(
+      name : String,
+      links : Hash(String, JSON::Any),
+      sysfs_block_dir : String,
+      dev_disk_dir : String,
+      pcidata : String?,
+      sg_inq : String?,
+    ) : Hash(String, JSON::Any)
+      entry = File.join(sysfs_block_dir, name)
+      sysdir = resolve_link(entry) || entry
+      queue = File.join(sysdir, "queue")
+
+      dev = {} of String => JSON::Any
+      dev["virtual"] = JSON::Any.new(virtual_device?(entry, sysdir) ? 1_i64 : 0_i64)
+      dev["links"] = JSON::Any.new(device_link_lists(name, links))
+      {"vendor", "model", "sas_address", "sas_device_handle"}.each do |key|
+        dev[key] = fact_file_value(File.join(sysdir, "device", key))
+      end
+      if serial = device_serial(name, sysdir, sg_inq)
+        dev["serial"] = JSON::Any.new(serial)
+      end
+      dev["removable"] = fact_file_value(File.join(sysdir, "removable"))
+      dev["support_discard"] = support_discard_value(queue)
+      if wwn = device_wwn(name, dev_disk_dir)
+        dev["wwn"] = JSON::Any.new(wwn)
+      end
+      dev["partitions"] = JSON::Any.new(device_partitions(name, sysdir, dev_disk_dir, links))
+      dev["rotational"] = fact_file_value(File.join(queue, "rotational"))
+      dev["scheduler_mode"] = JSON::Any.new(scheduler_mode(queue))
+
+      sectorsize = block_sectorsize(queue)
+      sectors = block_sectors(File.join(sysdir, "size"), sectorsize)
+      dev["sectorsize"] = sectorsize
+      dev["sectors"] = JSON::Any.new(sectors)
+      dev["size"] = JSON::Any.new(bytes_to_human(sectors * fact_int(sectorsize)))
+      dev["host"] = JSON::Any.new(device_host(sysdir, pcidata))
+      dev["holders"] = JSON::Any.new(device_holders(sysdir))
+      dev
+    end
+
+    # get_file_content(): the trimmed content, or the default when the
+    # file is missing or empty. Ansible's device facts read every sysfs
+    # attribute this way, so the value is a STRING even when numeric.
+    private def fact_file_value(path : String, default : JSON::Any = JSON::Any.new(nil)) : JSON::Any
+      value = read_trimmed(path)
+      return default if value.nil? || value.empty?
+      JSON::Any.new(value)
+    end
+
+    private def fact_int(value : JSON::Any) : Int64
+      case raw = value.raw
+      when Int64  then raw
+      when String then raw.to_i64? || 0_i64
+      else             0_i64
+      end
+    end
+
+    # get_device_facts(): a symlinked /sys/block entry IS the virtual one
+    # (1); a real directory there only means a physical device when it
+    # carries a `device` child.
+    private def virtual_device?(entry : String, sysdir : String) : Bool
+      return true if File.symlink?(entry)
+      Dir.children(sysdir).any? { |child| child.includes?("device") }
+    rescue
+      true
+    end
+
+    # The per-device `links` subdict is filled from the same maps
+    # ansible_device_links carries, with [] for a link type the device has
+    # no entry under.
+    private def device_link_lists(device : String, links : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+      result = {} of String => JSON::Any
+      {"ids", "labels", "masters", "uuids"}.each do |kind|
+        list = links[kind]?.try(&.as_h?).try { |map| map[device]? }
+        result[kind] = list.nil? ? JSON::Any.new([] of JSON::Any) : list
+      end
+      result
+    end
+
+    # `lspci -D` output, the table get_device_facts() names a device's
+    # controller from; nil when lspci is not installed, which leaves every
+    # `host` empty exactly like real does there.
+    private def lspci_database : String?
+      binary = find_fact_binary("lspci")
+      binary ? capture(binary, ["-D"]) : nil
+    end
+
+    # ansible's device `host`: the lspci line for the PCI address in the
+    # device's sysfs path, "" when either side is missing. The address is
+    # the LAST one in the path (a greedy `.+` in real's regex): a disk
+    # behind a PCIe bridge belongs to the bridge's endpoint, not the
+    # bridge.
+    private def device_host(sysdir : String, pcidata : String?) : String
+      return "" unless pcidata
+      matched = sysdir.match(/\A.+\/([a-f0-9]{4}:[a-f0-9]{2}:[0|1][a-f0-9]\.[0-7])\//)
+      return "" unless matched
+      pciid = matched[1]
+      pcidata.each_line do |line|
+        found = line.match(/\A#{Regex.escape(pciid)}\s(.*)\z/)
+        return found[1] if found
+      end
+      ""
+    end
+
+    # sg_inq wins when installed (and its miss is final - ansible does not
+    # fall back to sysfs then); otherwise /sys/block/<dev>/device/serial.
+    # An empty serial never becomes a key.
+    private def device_serial(name : String, sysdir : String, sg_inq : String?) : String?
+      if sg_inq
+        output = capture(sg_inq, ["/dev/#{name}"])
+        return output.match(/(?:Unit serial|Serial) number:\s+(\w+)/).try(&.[1]?)
+      end
+      serial = read_trimmed(File.join(sysdir, "device", "serial"))
+      serial unless serial.nil? || serial.empty?
+    end
+
+    # discard_max_hw_bytes == "0" means the device cannot discard at all,
+    # so the fact reads "0" rather than the granularity.
+    private def support_discard_value(queue : String) : JSON::Any
+      return JSON::Any.new("0") if read_trimmed(File.join(queue, "discard_max_hw_bytes")) == "0"
+      fact_file_value(File.join(queue, "discard_granularity"))
+    end
+
+    # Only wwn-* id links name a WWN, and only their basename comparison
+    # counts (get_device_facts' devs_wwn map).
+    private def device_wwn(name : String, dev_disk_dir : String) : String?
+      dir = File.join(dev_disk_dir, "by-id")
+      return nil unless Dir.exists?(dir)
+      Dir.each_child(dir) do |entry|
+        next unless entry.starts_with?("wwn-")
+        target = resolve_link(File.join(dir, entry))
+        next unless target && File.basename(target) == name
+        return entry[4..]
+      end
+      nil
+    rescue
+      nil
+    end
+
+    # The bracketed entry of /sys/block/<dev>/queue/scheduler is the active
+    # one ("[none] mq-deadline" -> "none"); "" when unreadable.
+    private def scheduler_mode(queue : String) : String
+      scheduler = read_trimmed(File.join(queue, "scheduler"))
+      return "" unless scheduler
+      scheduler.match(/.*?\[(.*)\]/).try(&.[1]?) || ""
+    end
+
+    # logical_block_size, else the 512-byte hardware sector size: the
+    # disk-level file is a string, the partition-level fallback an int.
+    private def block_sectorsize(queue : String) : JSON::Any
+      logical = fact_file_value(File.join(queue, "logical_block_size"))
+      return logical unless logical.raw.nil?
+      fact_file_value(File.join(queue, "hw_sector_size"), JSON::Any.new(512_i64))
+    end
+
+    # sysfs /size counts 512-byte blocks; ansible rescales by the device's
+    # real sectorsize (identical to the raw count for 512-byte sectors).
+    private def block_sectors(size_path : String, sectorsize : JSON::Any) : Int64
+      raw = fact_int(fact_file_value(size_path, JSON::Any.new(0_i64)))
+      divisor = fact_int(sectorsize)
+      divisor = 512_i64 if divisor <= 0
+      raw * 512_i64 // divisor
+    end
+
+    # get_holders(): only dm-* slaves count, named by their
+    # /sys/block/<dev>/holders/<dm-N>/dm/name when readable.
+    private def device_holders(sysdir : String) : Array(JSON::Any)
+      holders = [] of JSON::Any
+      dir = File.join(sysdir, "holders")
+      return holders unless Dir.exists?(dir)
+      Dir.each_child(dir) do |folder|
+        next unless folder.starts_with?("dm-")
+        name = read_trimmed(File.join(dir, folder, "dm", "name"))
+        holders << JSON::Any.new(name.nil? || name.empty? ? folder : name)
+      end
+      holders
+    end
+
+    # get_device_facts()' partition loop: children of the device's sysfs
+    # dir named <disk>[p]<N>, each carrying the same links/holders shape as
+    # its parent plus start/sectorsize/sectors/size/uuid.
+    private def device_partitions(
+      diskname : String,
+      sysdir : String,
+      dev_disk_dir : String,
+      links : Hash(String, JSON::Any),
+    ) : Hash(String, JSON::Any)
+      partitions = {} of String => JSON::Any
+      begin
+        Dir.each_child(sysdir) do |folder|
+          matched = folder.match(/(#{Regex.escape(diskname)}[p]?\d+)/)
+          next unless matched
+          partname = matched[1]
+          partitions[partname] = JSON::Any.new(
+            device_partition(partname, File.join(sysdir, partname), dev_disk_dir, links))
+        end
+      rescue
+      end
+      partitions
+    end
+
+    private def device_partition(
+      partname : String,
+      part_sysdir : String,
+      dev_disk_dir : String,
+      links : Hash(String, JSON::Any),
+    ) : Hash(String, JSON::Any)
+      part = {} of String => JSON::Any
+      part["links"] = JSON::Any.new(device_link_lists(partname, links))
+      part["start"] = fact_file_value(File.join(part_sysdir, "start"), JSON::Any.new(0_i64))
+      sectorsize = block_sectorsize(File.join(part_sysdir, "queue"))
+      sectors = block_sectors(File.join(part_sysdir, "size"), sectorsize)
+      part["sectorsize"] = sectorsize
+      part["sectors"] = JSON::Any.new(sectors)
+      part["size"] = JSON::Any.new(bytes_to_human(sectors * fact_int(sectorsize)))
+      part["uuid"] = partition_uuid(partname, dev_disk_dir)
+      part["holders"] = JSON::Any.new(device_holders(part_sysdir))
+      part
+    end
+
+    # get_partition_uuid(): the by-uuid link resolving to the partition's
+    # device node, null when it has none.
+    private def partition_uuid(partname : String, dev_disk_dir : String) : JSON::Any
+      dir = File.join(dev_disk_dir, "by-uuid")
+      return JSON::Any.new(nil) unless Dir.exists?(dir)
+      node = File.join(File.dirname(dev_disk_dir), partname)
+      Dir.each_child(dir) do |uuid|
+        return JSON::Any.new(uuid) if resolve_link(File.join(dir, uuid)) == node
+      end
+      JSON::Any.new(nil)
+    rescue
+      JSON::Any.new(nil)
+    end
+
     # Ansible renders device/partition sizes as human strings
-    # ("111.79 GB") via its human_size() helper - 1024-based units, two
-    # decimals, starting from bytes (sysfs size is in 512-byte sectors).
-    private def human_block_size(sectors : Int64) : String
+    # ("111.79 GB") through bytes_to_human() - 1024-based units, two
+    # decimals, starting from bytes.
+    private def bytes_to_human(bytes : Int64) : String
       units = ["B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"]
-      size = (sectors * 512).to_f
+      size = bytes.to_f
       unit = 0
       while size >= 1024 && unit < units.size - 1
         size /= 1024

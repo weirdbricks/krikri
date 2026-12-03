@@ -1,0 +1,26 @@
+---
+# buluma.debug's last task (roles/buluma.debug/tasks/main.yml) is
+# `debug: var: vars`, so its transcript carries the entire fact dict:
+# device models, serials and sizes only exist on the recording host and
+# cannot be pinned in a corpus transcript. This case keeps the fact gather
+# and asserts the parts of that dict that were structurally wrong and are
+# the same on every Linux host (issue #2287):
+#
+# - ansible_device_links has no "disks" key (real's is ids/uuids/labels/
+#   masters) and each per-device `links` subdict has exactly those four.
+# - a partition carries links/holders/sectors/sectorsize/size/start/uuid -
+#   no "name" key, which krikri invented.
+#
+# The per-device top-level key set is pinned by
+# test/unit/facts_gatherer_test.cr's fake-sysfs case instead: "serial" and
+# "wwn" are present only when the hardware reports them.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Show vars
+      ansible.builtin.debug:
+        msg: >-
+          links={{ ansible_device_links.keys() | sort }}
+          device_links={{ ansible_devices.values() | map(attribute='links') | map('dict2items') | flatten | map(attribute='key') | unique | sort if ansible_devices else [] }}
+          partition_keys={{ ansible_devices.values() | map(attribute='partitions') | map('dict2items') | flatten | map(attribute='value') | map('dict2items') | flatten | map(attribute='key') | unique | sort }}

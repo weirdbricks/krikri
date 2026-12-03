@@ -470,6 +470,115 @@ describe Krikri::FactsGatherer do
     end
   end
 
+  describe "ansible_devices shape (issue #2287)" do
+    # A fake sysfs/dev tree pins ansible's per-device key set without
+    # depending on whatever disks the recording host happens to have. The
+    # block entry is a real symlink, like /sys/block/<disk> on a live host.
+    private def fake_block_tree : {String, String}
+      root = PluginSpecHelper.tmp_path("device-facts-#{Random::Secure.hex(4)}")
+      sys_block = File.join(root, "sys", "block")
+      sysdir = File.join(root, "sys", "devices", "pci0000:00", "0000:00:02.0",
+        "0000:01:00.0", "nvme", "nvme0", "nvme0n1")
+      dev_disk = File.join(root, "dev", "disk")
+
+      FileUtils.mkdir_p(sysdir)
+      {"queue", "device", "holders/dm-0/dm", "nvme0n1p1"}.each do |sub|
+        FileUtils.mkdir_p(File.join(sysdir, sub))
+      end
+      File.write(File.join(sysdir, "size"), "1000215216\n")
+      File.write(File.join(sysdir, "removable"), "0\n")
+      File.write(File.join(sysdir, "queue", "rotational"), "0\n")
+      File.write(File.join(sysdir, "queue", "scheduler"), "[none] mq-deadline\n")
+      File.write(File.join(sysdir, "queue", "logical_block_size"), "512\n")
+      File.write(File.join(sysdir, "queue", "discard_max_hw_bytes"), "2199023255040\n")
+      File.write(File.join(sysdir, "queue", "discard_granularity"), "512\n")
+      File.write(File.join(sysdir, "device", "model"), "SAMSUNG MZVL4512HBLU-00BH1\n")
+      File.write(File.join(sysdir, "device", "serial"), "S6B5NL2X338093\n")
+      File.write(File.join(sysdir, "holders", "dm-0", "dm", "name"), "data\n")
+      File.write(File.join(sysdir, "nvme0n1p1", "size"), "585728\n")
+      File.write(File.join(sysdir, "nvme0n1p1", "start"), "4096\n")
+
+      FileUtils.mkdir_p(sys_block)
+      FileUtils.mkdir_p(File.join(root, "dev"))
+      File.write(File.join(root, "dev", "nvme0n1"), "")
+      File.write(File.join(root, "dev", "nvme0n1p1"), "")
+      File.symlink("../devices/pci0000:00/0000:00:02.0/0000:01:00.0/nvme/nvme0/nvme0n1",
+        File.join(sys_block, "nvme0n1"))
+      {"by-id", "by-uuid", "by-label"}.each do |sub|
+        FileUtils.mkdir_p(File.join(dev_disk, sub))
+      end
+      File.symlink("../../nvme0n1", File.join(dev_disk, "by-id",
+        "nvme-SAMSUNG_MZVL4512HBLU-00BH1_S6B5NL2X338093"))
+      File.symlink("../../nvme0n1p1", File.join(dev_disk, "by-uuid", "9F76-2EEB"))
+      {sys_block, dev_disk}
+    end
+
+    it "carries ansible's per-device and per-partition keys, with ansible's types" do
+      sys_block, dev_disk = fake_block_tree
+      facts = Krikri::FactsGatherer::FactSet.new
+      Krikri::FactsGatherer.gather_device_facts(
+        facts,
+        sysfs_block_dir: sys_block,
+        dev_disk_dir: dev_disk,
+        probe_tools: false,
+        pcidata: "0000:01:00.0 Non-Volatile memory controller: Samsung Electronics Co Ltd",
+      )
+
+      stored = facts["ansible_devices"].as(Hash(String, JSON::Any))
+      device = JSON.parse(stored.to_json)["nvme0n1"].as_h
+      device.keys.sort!.must_equal(%w[
+        holders host links model partitions removable rotational sas_address
+        sas_device_handle scheduler_mode sectors sectorsize serial size
+        support_discard vendor virtual
+      ])
+      device["virtual"].must_equal(1)
+      device["host"].as_s.must_equal("Non-Volatile memory controller: Samsung Electronics Co Ltd")
+      device["model"].as_s.must_equal("SAMSUNG MZVL4512HBLU-00BH1")
+      device["serial"].as_s.must_equal("S6B5NL2X338093")
+      # Present-but-absent attributes: real prints null, never a missing key.
+      device["vendor"].raw.must_be_nil
+      device["sas_address"].raw.must_be_nil
+      device["sas_device_handle"].raw.must_be_nil
+      device["holders"].as_a.map(&.as_s).must_equal(["data"])
+      device["scheduler_mode"].as_s.must_equal("none")
+      device["support_discard"].as_s.must_equal("512")
+      device["sectorsize"].as_s.must_equal("512")
+      device["sectors"].must_equal(1000215216)
+      device["size"].as_s.must_equal("476.94 GB")
+      device["links"].as_h.keys.sort!.must_equal(%w[ids labels masters uuids])
+
+      partition = device["partitions"]["nvme0n1p1"].as_h
+      # No "name" key: real identifies a partition by its dict key only.
+      partition.keys.sort!.must_equal(%w[holders links sectors sectorsize size start uuid])
+      partition["start"].as_s.must_equal("4096")
+      # The partition-level sector size falls back to ansible's int 512.
+      partition["sectorsize"].must_equal(512)
+      partition["sectors"].must_equal(585728)
+      partition["size"].as_s.must_equal("286.00 MB")
+      partition["uuid"].as_s.must_equal("9F76-2EEB")
+      partition["holders"].as_a.must_be_empty
+    end
+
+    it "maps device links device -> sorted link names and has no disks key" do
+      sys_block, dev_disk = fake_block_tree
+      File.symlink("../../nvme0n1", File.join(dev_disk, "by-id",
+        "ata-SAMSUNG_MZVL4512HBLU-00BH1"))
+      FileUtils.mkdir_p(File.join(sys_block, "dm-0", "slaves"))
+      File.write(File.join(sys_block, "dm-0", "size"), "204800\n")
+      File.write(File.join(sys_block, "dm-0", "slaves", "nvme0n1p1"), "")
+
+      links = Krikri::FactsGatherer.gather_device_links(dev_disk, sys_block)
+      links.keys.sort!.must_equal(%w[ids labels masters uuids])
+      links["ids"].as_h["nvme0n1"].as_a.map(&.as_s).must_equal([
+        "ata-SAMSUNG_MZVL4512HBLU-00BH1",
+        "nvme-SAMSUNG_MZVL4512HBLU-00BH1_S6B5NL2X338093",
+      ])
+      links["uuids"].as_h.keys.must_equal(["nvme0n1p1"])
+      links["labels"].as_h.must_be_empty
+      links["masters"].as_h["nvme0n1p1"].as_a.map(&.as_s).must_equal(["dm-0"])
+    end
+  end
+
   describe "user_facts passwd reading (issue #1544)" do
     private def entry_with(name : String?, gecos : String?, dir : String?, shell : String?)
       entry = uninitialized LibC::Passwd
