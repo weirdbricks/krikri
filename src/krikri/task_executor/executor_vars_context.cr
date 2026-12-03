@@ -7524,18 +7524,6 @@ module Krikri
         if (tok = when_token_position(task, clause_key, clause_raw || raw))
           return with_origin_clause(msg, "'#{tok[0]}:#{tok[1]}:#{tok[2]}'")
         end
-        # A `block:`'s when: is evaluated on its CHILDREN, so the clause
-        # real's lineage clause points at sits ABOVE the child in the file,
-        # where the forward scan from the child's own name line never
-        # reaches it. The block's recorded per-clause positions are keyed by
-        # the exact clause the child evaluates, so a hit labels the very
-        # token real names (issue #2198, webarchitect609.jet_brains_toolbox:
-        # the block's `when: toolbox_install_for_user | length` reported
-        # 6:9 by real, no lineage clause at all by us).
-        if clause_key == "when" &&
-           (inherited_pos = task.block_inherited_when.try(&.origins).try(&.[raw]?))
-          return with_origin_clause(msg, "'#{inherited_pos[0]}:#{inherited_pos[1]}:#{inherited_pos[2]}'")
-        end
         return msg
       end
       if h = host
@@ -8001,6 +7989,10 @@ module Krikri
     # clause's own value token too (jgkim.atom's
     # `failed_when: return_value.rc` -> tasks/main.yml:6:16).
     private def when_token_position(task : Task, key : String = "when", raw : String? = nil) : {String, Int32, Int32}?
+      clause = raw || task.when_condition.to_s
+      if inherited = block_inherited_clause_origin(task, key, clause)
+        return inherited
+      end
       path = task.source_file || @playbook_file
       return nil unless path && File.file?(path)
       lines = File.read_lines(path)
@@ -8010,8 +8002,24 @@ module Krikri
                    return nil unless task.source_line > 0 && task.source_line <= lines.size
                    task.source_line - 1
                  end
-      locate_conditional_origin(lines, name_idx, key, raw || task.when_condition.to_s)
+      locate_conditional_origin(lines, name_idx, key, clause)
         .try { |(idx, col)| {File.expand_path(path), idx + 1, col} }
+    end
+
+    # Where the enclosing `block:`'s own clause `clause` sits, or nil when
+    # this task inherited no such clause. Real evaluates a block's when: on
+    # each of its children BEFORE the child's own clauses, so a failure
+    # there belongs to the BLOCK's value token - which sits above the child
+    # in the file, out of reach of a forward scan from the child's own name
+    # line, so the child's own `when:` line was reported in its place
+    # (issue #2275, usegalaxy_eu.htcondor's block `when: <registered
+    # stdout>` in front of a child carrying its own conditional; the
+    # compound-clause shape of issue #2198 needs the same position). The
+    # block records each handed-down clause's own 1-based line and column,
+    # already expanded to an absolute path.
+    private def block_inherited_clause_origin(task : Task, key : String, clause : String) : {String, Int32, Int32}?
+      return nil unless key == "when"
+      task.block_inherited_when.try(&.origins).try(&.[clause]?)
     end
 
     # The failing loop item's `<key>:` value token position in the task's
@@ -8266,6 +8274,14 @@ module Krikri
         # idx + 1.
         {raw: raw, path: imported_clause_origin[0], lines: File.read_lines(imported_clause_origin[0]),
          idx: imported_clause_origin[1] - 1, col: imported_clause_origin[2]}
+      elsif (inherited_clause = block_inherited_clause_origin(task, clause_key, raw)) &&
+            File.file?(inherited_clause[0])
+        # An enclosing block:'s clause must win over the own-file scan: the
+        # child's own when: line is the only one that scan can reach, and
+        # real pins the failure at the block's token (see
+        # block_inherited_clause_origin).
+        {raw: raw, path: inherited_clause[0], lines: File.read_lines(inherited_clause[0]),
+         idx: inherited_clause[1] - 1, col: inherited_clause[2]}
       else
         key_line = locate_conditional_origin(task_pos[:lines], task_pos[:idx], clause_key, raw)
         # A statically-imported task's failing `when:` lives on the

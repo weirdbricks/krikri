@@ -260,4 +260,34 @@ describe "strict conditional origin for compound expressions" do
     status.exit_code.must_equal(2)
     output.must_include("Conditional result (False) was derived from value of type 'str' at '#{playbook}:17:13'. Conditionals must have a boolean result.")
   end
+
+  # Issue #2275: a block:'s when: belongs to the BLOCK's clause, which real
+  # evaluates on each child before the child's own when:. The clause sits
+  # above the child in the file, so the child's own when: line must not stand
+  # in for it (live-verified vs 2.21.6: usegalaxy_eu.htcondor's block
+  # `when: condor_installed_version.stdout` reported at latest.yml:27:9, not
+  # at the child task's own conditional on line 25).
+  it "labels a block's failing when: at the block's token, not the child's" do
+    status, output, playbook = run_playbook(<<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      tasks:
+        - name: Probe a runtime value
+          command: "true"
+          register: probed
+        - name: Block with a runtime str when
+          block:
+            - name: Inner task
+              debug:
+                msg: hello
+              when: probed.rc == 0
+          when: probed.stdout
+    YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("Conditional result (False) was derived from value of type 'str' at '#{playbook}:14:13'. Conditionals must have a boolean result.")
+    output.must_include("A 'when' expression failed.\nOrigin: #{playbook}:14:13")
+    output.wont_include("#{playbook}:13:17")
+  end
 end

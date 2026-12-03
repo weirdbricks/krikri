@@ -1,0 +1,56 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Check for existing HTCondor installation] ********************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:8:7
+
+6     condor_minimal_version: 10.2.0
+7   tasks:
+8     - name: Check for existing HTCondor installation
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": true, "cmd": "set -o pipefail #\n/usr/bin/condor_version | head -n 1 | cut -d ' ' -f2\n", "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 127, "start": "<TIME>", "stderr": "/bin/sh: 2: /usr/bin/condor_version: not found", "stderr_lines": ["/bin/sh: 2: /usr/bin/condor_version: not found"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Set old version] *********************************************************
+ok: [localhost]
+
+TASK [Check if version is older than minimal] **********************************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<WORK>/playbook.yml:26:13'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/playbook.yml:21:11
+
+19     - name: Set old_version variable
+20       block:
+21         - name: Check if version is older than minimal
+             ^ column 11
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/playbook.yml:26:13
+
+24           when: (condor_installed_version.stdout is version(condor_minimal_version, '<'))
+25
+26       when: condor_installed_version.stdout
+               ^ column 13
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'str' at '<WORK>/playbook.yml:26:13'. Conditionals must have a boolean result.
+Origin: <WORK>/playbook.yml:26:13
+
+24           when: (condor_installed_version.stdout is version(condor_minimal_version, '<'))
+25
+26       when: condor_installed_version.stdout
+               ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<WORK>/playbook.yml:26:13'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+
