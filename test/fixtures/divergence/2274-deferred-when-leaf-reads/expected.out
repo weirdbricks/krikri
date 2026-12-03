@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [arillso.repositories : include subtasks repository] **********************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/roles/arillso.repositories/defaults/main.yml:5:5'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/roles/arillso.repositories/tasks/main.yml:4:3
+
+2 # arillso.repositories' tasks/distribution/Ubuntu.yml, copied verbatim - the
+3 # failing task the divergence showed.
+4 - name: include subtasks repository
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/roles/arillso.repositories/tasks/main.yml:9:9
+
+7     loop_var: loop_repository
+8   loop: "{{ repositories['ubuntu'] }}"
+9   when: repositories['ubuntu'] | default(false)
+          ^ column 9
+
+<<< caused by >>>
+
+Conditional result (True) was derived from value of type 'list' at '<WORK>/roles/arillso.repositories/defaults/main.yml:5:5'. Conditionals must have a boolean result.
+Origin: <WORK>/roles/arillso.repositories/tasks/main.yml:9:9
+
+7     loop_var: loop_repository
+8   loop: "{{ repositories['ubuntu'] }}"
+9   when: repositories['ubuntu'] | default(false)
+          ^ column 9
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+failed: [localhost] (item={'name': 'ubuntu universe', 'repo': 'deb http://archive.ubuntu.com/ubuntu gigi universe', 'state': 'present'}) => {"ansible_loop_var": "loop_repository", "changed": false, "loop_repository": {"name": "ubuntu universe", "repo": "deb http://archive.ubuntu.com/ubuntu gigi universe", "state": "present"}, "msg": "Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/roles/arillso.repositories/defaults/main.yml:5:5'. Conditionals must have a boolean result."}
+failed: [localhost] (item={'name': 'ubuntu universe', 'repo': 'deb http://archive.ubuntu.com/ubuntu gigi-security universe', 'state': 'present'}) => {"ansible_loop_var": "loop_repository", "changed": false, "loop_repository": {"name": "ubuntu universe", "repo": "deb http://archive.ubuntu.com/ubuntu gigi-security universe", "state": "present"}, "msg": "Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/roles/arillso.repositories/defaults/main.yml:5:5'. Conditionals must have a boolean result."}
+failed: [localhost] (item={'name': 'ubuntu universe', 'repo': 'deb http://archive.ubuntu.com/ubuntu gigi-updates universe', 'state': 'present'}) => {"ansible_loop_var": "loop_repository", "changed": false, "loop_repository": {"name": "ubuntu universe", "repo": "deb http://archive.ubuntu.com/ubuntu gigi-updates universe", "state": "present"}, "msg": "Task failed: A 'when' expression failed: Conditional result (True) was derived from value of type 'list' at '<WORK>/roles/arillso.repositories/defaults/main.yml:5:5'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/arillso.repositories/defaults/main.yml:6:13
+
+4   ubuntu:
+5     - name: 'ubuntu universe'
+6       repo: 'deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release | lower }} universe'
+              ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

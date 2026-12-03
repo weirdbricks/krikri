@@ -885,6 +885,54 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
   end
 
+  # One templating operation's several reads collapse to ONE block however
+  # late that block displays: this include's `when:` is evaluated per loop
+  # item with the include's warnings held back, and its truthiness probe
+  # renders every leaf of the loop source's container. Real replayed only
+  # the operation's FIRST such read, so a held-back read must keep the
+  # operation's record instead of replaying one block per leaf (issue
+  # #2274, sbaerlocher.qemu-guest-agent's arillso.repositories loop;
+  # live-verified vs 2.21.6: one block, at the first leaf).
+  it "replays one block for a deferred operation's several leaf reads" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-deferred-op-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "inner.yml"), <<-YAML)
+      ---
+      - name: inner task
+        debug:
+          msg: hi
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          repos:
+            - repo: '{{ ansible_distribution_release }} one'
+            - repo: '{{ ansible_distribution_release }} two'
+            - repo: '{{ ansible_distribution_release }} three'
+        tasks:
+          - name: include inner
+            include_tasks: inner.yml
+            loop: "{{ repos }}"
+            when: repos | default(false)
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    stdout.to_s.must_include("Conditionals must have a boolean result")
+    stdout.to_s.includes?("TASK [inner task]").must_equal(false)
+    stderr = stderr.to_s
+    stderr.scan(/DEPRECATION WARNING\]: INJECT_FACTS_AS_VARS/).size.must_equal(1)
+    stderr.must_include("/play.yml:6:15\n")
+    stderr.must_include("^ column 15")
+    stderr.includes?("/play.yml:7:15").must_equal(false)
+    stderr.includes?("/play.yml:8:15").must_equal(false)
+  end
+
   # The RUNNING half of the same inheritance: real evaluates the block's
   # when: as its own clause on every child (afpacket.devops_tools's
   # `when: ansible_os_family == "RedHat"` wrapping per-tool blocks, issue
