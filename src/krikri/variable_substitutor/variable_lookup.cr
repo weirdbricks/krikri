@@ -527,8 +527,9 @@ module Krikri
         # slicing off just the first/last 2 characters on a multi-span
         # string leaves the inner "-{{"/"}}-" text in place, producing a
         # malformed expression ExpressionEvaluator can't parse.
-        whole_span = inner.starts_with?("{{") && inner.ends_with?("}}") &&
-                     (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1
+        # Surrounding whitespace is literal text too (see
+        # Rerender.whole_span_exact?), so it takes the renderer path.
+        whole_span = Rerender.whole_span_exact?(raw)
 
         # Block tags/comments, or a `{{ }}` span that does NOT span the
         # ENTIRE raw value (`"{{ nginx_conf_path }}/nginx.conf"` - a
