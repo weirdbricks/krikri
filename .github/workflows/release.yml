@@ -274,14 +274,26 @@ jobs:
           merge-multiple: true
 
       - name: Attest build provenance
+        id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*.tar.gz
 
+      # Also ship the signed in-toto provenance bundle as a release asset,
+      # so it can be verified offline (and OpenSSF Scorecard's
+      # Signed-Releases check, which only sees release assets, finds it).
+      # Kept out of dist/ so the later dist/*.tar.gz loops don't see it.
+      - name: Stage provenance bundle
+        run: |
+          mkdir -p provenance
+          cp "${{ steps.attest.outputs.bundle-path }}" provenance/krikri.intoto.jsonl
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: dist/*.tar.gz
+          files: |
+            dist/*.tar.gz
+            provenance/krikri.intoto.jsonl
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
