@@ -2689,14 +2689,28 @@ module Krikri
           item_line = lines[item_idx]
           stripped = item_line.strip
           next if stripped.empty? || stripped.starts_with?('#')
+          indent = item_line.size - item_line.lstrip.size
           # A folded multi-line item's continuation lines sit deeper than
           # the `that:` key without starting with "- " - they belong to
           # the item just passed, so skipping them (not ending the scan)
-          # is what lets later items still get their positions.
+          # is what lets later items still get their positions. Indented
+          # no deeper than the key, they end the `that:` value instead:
+          # crossing that boundary walked into the NEXT task's `- name:`
+          # line, which is how a folded scalar's Origin came out as the
+          # following task (issue #2273, metno.chrony's preflight assert).
           unless stripped.starts_with?("- ")
-            break unless item_line.size - item_line.lstrip.size > key_indent
+            break if indent <= key_indent
+            # No "- " item at all: the whole `that:` value is ONE folded
+            # plain scalar, so its first line IS item 0's own position -
+            # real pins the caret on that line's first character
+            # (live-verified vs 2.21.6).
+            return {item_idx + 1, indent + 1} if index == 0 && count == 0
             next
           end
+          # Same-indent list form (`that:` with its items undented to the
+          # key's own column) is still this task's value; anything shallower
+          # is the next task or block.
+          break if indent < key_indent
           if count == index
             dash = item_line.index!("- ")
             item_rest = item_line[(dash + 2)..]

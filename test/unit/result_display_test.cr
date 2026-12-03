@@ -227,4 +227,56 @@ describe Krikri::ResultDisplay do
       out.must_equal("")
     end
   end
+
+  describe ".assert_that_position" do
+    # A `that:` written as ONE folded plain scalar has no "- " items at
+    # all: the whole block is condition 0, and real pins its Origin on the
+    # scalar's first line at its first character (metno.chrony's preflight
+    # assert, issue #2273, live-verified against 2.21.6). The scan used to
+    # walk past the scalar's continuation lines into the NEXT task's
+    # `- name:` line, which is what krikri then reported.
+    it "places an itemless folded scalar on its own first line" do
+      lines = [
+        "- name: Check if we are running supported os",
+        "  assert:",
+        "    that:",
+        "      ( ansible_os_family|length > 0 and",
+        "        ansible_distribution|length > 0 )",
+        "",
+        "- name: the next task",
+        "  debug:",
+        "    msg: hi",
+      ]
+      Krikri::ResultDisplay.assert_that_position(lines, 0, 0).must_equal({4, 7})
+      Krikri::ResultDisplay.assert_that_position(lines, 0, 1).must_be_nil
+    end
+
+    # The list form still indexes its items, including the undented shape
+    # (`that:` with its "- " entries at the key's own column) that a lower
+    # indent would otherwise read as the next task.
+    it "indexes undented and indented that: list items" do
+      indented = [
+        "- name: preflight",
+        "  assert:",
+        "    that:",
+        "      - ansible_os_family == 'Debian'",
+        "      - ansible_distribution == 'Ubuntu'",
+      ]
+      Krikri::ResultDisplay.assert_that_position(indented, 0, 1).must_equal({5, 9})
+
+      undented = [
+        "- name: preflight",
+        "  assert:",
+        "    that:",
+        "    - ansible_os_family == 'Debian'",
+        "    - ansible_distribution == 'Ubuntu'",
+        "- name: the next task",
+        "  debug:",
+        "    msg: hi",
+      ]
+      Krikri::ResultDisplay.assert_that_position(undented, 0, 0).must_equal({4, 7})
+      Krikri::ResultDisplay.assert_that_position(undented, 0, 1).must_equal({5, 7})
+      Krikri::ResultDisplay.assert_that_position(undented, 0, 2).must_be_nil
+    end
+  end
 end
