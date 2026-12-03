@@ -53,6 +53,11 @@ APT_STUB_THEN_LOCATE_MISS_STDERR = "E: Package 'krikri-stub-pkg-647' has no inst
 # carrying its resolved candidate pin.
 APT_FAIL_INSTALL_CMD_TAIL = " -y -o \"Dpkg::Options::=--force-confdef\" -o \"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60       install "
 
+# The same command line with apt.py's check_arg slot filled: --simulate
+# sits BEFORE the operation, in the seventh slot, so the empty slots keep
+# six separators.
+APT_FAIL_SIMULATE_CMD_TAIL = " -y -o \"Dpkg::Options::=--force-confdef\" -o \"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60      --simulate install "
+
 private def with_failing_apt_get_shim(stderr : String, stdout : String = "", dpkg_version : String? = nil, apt_cache_candidate : String? = nil, apt_cache_script : String? = nil, &)
   shim_dir = PluginSpecHelper.tmp_path("fake-apt-get-fail")
   Dir.mkdir_p(shim_dir)
@@ -382,6 +387,67 @@ describe "package:/apt provider-bearing virtual names keep apt-get's own failure
       result["changed"].as_bool.must_equal(false)
       result["msg"].as_s.must_equal("No package matching 'krikri-virtual-pkg-790' is available")
       result.as_h.has_key?("stderr").must_equal(false)
+    end
+  end
+
+  # Issue #2289 (ryandaniels.connectivity_test, ubuntu, round
+  # round29938538): the same provider-bearing virtual name UNDER --check.
+  # apt.py runs its cache resolution before any apt-get command in check
+  # mode too, resolves the name through its providers and lets apt-get
+  # --simulate report the failure - so the check-mode result is the raw
+  # rc-100 shape with the command that ran, not a "No package matching"
+  # guess. The check-mode branch used to claim the mapping for any
+  # simulate failure no requested name matched, dropping apt-get's
+  # stdout/stderr/rc.
+  it "keeps the raw check-mode --simulate failure for a provider-bearing virtual name (present)" do
+    with_failing_apt_get_shim(APT_VIRTUAL_790_STDERR, "", apt_cache_script: apt_790_cache_script("2.0-1", "2.0-1")) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "krikri-virtual-pkg-790", "state" => "present", "use" => "apt", "_ansible_check_mode" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["rc"].as_i.must_equal(100)
+      # apt.py's check_arg slot carries --simulate, and the empty
+      # fixed/only_upgrade/force/autoremove/no-remove slots keep their
+      # separators - six spaces after the lock timeout.
+      result["msg"].as_s.must_match(/\A'[^']*apt-get#{Regex.escape(APT_FAIL_SIMULATE_CMD_TAIL)}'krikri-virtual-pkg-790'' failed: #{Regex.escape(APT_VIRTUAL_790_STDERR)}\z/)
+      result["stderr"].as_s.must_equal(APT_VIRTUAL_790_STDERR)
+      result["stderr_lines"].as_a.must_equal([APT_VIRTUAL_790_STDERR.chomp])
+      result["cache_updated"].as_bool.must_equal(false)
+      result.as_h.has_key?("cache_update_time").must_equal(true)
+    end
+  end
+
+  it "keeps the raw check-mode --simulate failure for a provider-bearing virtual name (latest)" do
+    # state: latest routes through the same install() in real apt.py, and
+    # its check-mode run must fail the task rather than fall through to
+    # the changed/already-at-latest verdict.
+    with_failing_apt_get_shim(APT_VIRTUAL_790_STDERR, "", apt_cache_script: apt_790_cache_script("2.0-1", "2.0-1")) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "krikri-virtual-pkg-790", "state" => "latest", "use" => "apt", "_ansible_check_mode" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["rc"].as_i.must_equal(100)
+      result["msg"].as_s.must_match(/\A'[^']*apt-get#{Regex.escape(APT_FAIL_SIMULATE_CMD_TAIL)}'krikri-virtual-pkg-790'' failed: #{Regex.escape(APT_VIRTUAL_790_STDERR)}\z/)
+    end
+  end
+
+  it "reports install()'s failure shape in check mode for an apt-get failure apt.py's resolution cannot explain" do
+    # A repo-level failure (a name that DOES resolve, apt-get breaking for
+    # its own reasons) is install()'s rc-100 result in check mode as well;
+    # claiming "No package matching" for it invented a resolution failure
+    # real ansible never reported (issue #2289).
+    with_failing_apt_get_shim(APT_BROKEN_REPO_STDERR, "Reading package lists...\nBuilding dependency tree...", apt_cache_candidate: "1.2.3-1") do
+      result = PluginSpecHelper.run("package",
+        {"name" => "krikri-no-such-pkg-194", "state" => "present", "use" => "apt", "_ansible_check_mode" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["rc"].as_i.must_equal(100)
+      result["msg"].as_s.must_match(/\A'[^']*apt-get#{Regex.escape(APT_FAIL_SIMULATE_CMD_TAIL)}'krikri-no-such-pkg-194=1\.2\.3-1'' failed: #{Regex.escape(APT_BROKEN_REPO_STDERR)}\z/)
+      result["stdout"].as_s.must_equal("Reading package lists...\nBuilding dependency tree...\n")
+      result["stderr"].as_s.must_equal(APT_BROKEN_REPO_STDERR)
     end
   end
 end
