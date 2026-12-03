@@ -1,0 +1,18 @@
+---
+# The failing task oasis_roles.molecule_openstack_ci runs at
+# roles/oasis_roles.molecule_openstack_ci/tasks/create.yml:1, copied
+# verbatim; only the play is adapted to run it against localhost (the round
+# reached its testhost over ssh and ran the role as root, which this task
+# needs none of) and the role's own default for the cloud name is defined
+# here so the case needs no galaxy install.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    molecule_openstack_ci_cloud: default
+  tasks:
+    - name: Look for the configured cloud to be returned
+      os_client_config:
+        clouds:
+          - "{{ molecule_openstack_ci_cloud }}"
+      failed_when: (openstack.clouds | length) != 1
