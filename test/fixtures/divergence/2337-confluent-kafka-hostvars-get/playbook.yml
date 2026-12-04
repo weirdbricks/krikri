@@ -1,0 +1,42 @@
+---
+# macunha1.confluent_kafka (rocky, round round29940347): the role's
+# tasks/services/systemd.yaml task "System Users | Render environment file
+# from template" (issue #2337's extra output) and its tasks/kafka.yaml
+# "Kafka | Wait until ZooKeeper ports are open" (the missing output), both
+# copied verbatim and only adapted to run against localhost.
+#
+# The include task is the role's own tasks/zookeeper.yaml spelling (a
+# with_first_found include whose loop item is threaded into the included
+# tasks' vars) - that threading is what makes the included task's
+# `when: item.group is defined` read the include's item, so real skips the
+# whole task out of run() without ever reaching _run_loop's loop_control
+# check.
+- hosts: local
+  connection: local
+  gather_facts: true
+  vars:
+    zookeeper_group:
+      - localhost
+    zookeeper_port: 2199
+    kafka_envfile_path: /nonexistent/kafka-env.sh
+    zookeeper_envfile_path: /nonexistent/zookeeper-env.sh
+  tasks:
+    - name: Kafka | Include tasks for services
+      ansible.builtin.include_tasks: "{{ item }}"
+      with_first_found:
+        - files:
+            - systemd.yml
+          paths: ./services
+      vars:
+        services: "{{ {'zookeeper': {'file_name': 'zookeeper'}} }}"
+
+    - name: Kafka | Wait until ZooKeeper ports are open
+      ansible.builtin.wait_for:
+        host: >-
+          {{ hostvars.get(zookeeper_host).ansible_all_ipv4_addresses | first }}
+        port: "{{ zookeeper_port }}"
+        state: started
+        timeout: 1
+      loop: "{{ zookeeper_group }}"
+      loop_control:
+        loop_var: zookeeper_host

@@ -599,12 +599,34 @@ module Krikri
         end
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         0
+      when KrikriJinja::Nodes::CallExprNode
+        # `hostvars.get(<host>)`: ansible's HostVars is a Mapping, so a
+        # `.get()` funnels through `__getitem__` and hands back the very
+        # same tagged per-host entry `hostvars[<host>]` does, and a first
+        # key read out of the call's RESULT deprecates exactly like the
+        # subscript spelling (live-verified vs 2.21.6:
+        # macunha1.confluent_kafka's
+        # `hostvars.get(zookeeper_host).ansible_all_ipv4_addresses`
+        # prints the block Origin'd at the task's `host:` value, issue
+        # #2337). Depth 2 is the fetched host entry, so the enclosing
+        # key node names the fact.
+        collect_hostvars_fact_reads_nested(expr, vars, reads)
+        hostvars_get_call?(expr) ? 2 : 0
       when KrikriJinja::Nodes::ConstNode
         0
       else
         collect_hostvars_fact_reads_nested(expr, vars, reads)
         0
       end
+    end
+
+    # Whether *expr* is a `hostvars.get(<host>[, <default>])` invocation -
+    # the Mapping accessor spelling of a hostvars entry fetch.
+    private def self.hostvars_get_call?(expr : KrikriJinja::Nodes::CallExprNode) : Bool
+      func = expr.func.as?(KrikriJinja::Nodes::GetattrNode)
+      return false unless func && func.attr == "get"
+      receiver = func.obj.as?(KrikriJinja::Nodes::NameNode)
+      !receiver.nil? && receiver.name == "hostvars"
     end
 
     # The top-level fact a `map('extract', hostvars, <key>)` or
@@ -649,6 +671,12 @@ module Krikri
                hostvars_entry_name(entry_expr.key, vars)
              elsif entry_expr.is_a?(KrikriJinja::Nodes::GetattrNode)
                entry_expr.attr
+             elsif entry_expr.is_a?(KrikriJinja::Nodes::CallExprNode) && hostvars_get_call?(entry_expr)
+               # `hostvars.get(<host>)`: a host the inventory lacks hands
+               # back the undefined marker (Mapping.get only swallows a
+               # KeyError, which HostVars never raises), so no entry and
+               # no tagged fact - same rule as the subscript spelling.
+               entry_expr.args.first?.try { |arg| hostvars_entry_name(arg, vars) }
              end
       return true unless host
       # get_host() creates the implicit hosts on demand, so they answer
