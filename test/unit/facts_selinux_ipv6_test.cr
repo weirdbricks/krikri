@@ -64,14 +64,16 @@ describe "Krikri::FactsGatherer (facts_selinux_ipv6_test.cr)" do
     it "reports 'Missing selinux Python library' only when the library is genuinely absent, and keeps selinux_python_present consistent with it" do
       facts = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
       status = facts["ansible_selinux"].as_h["status"].as_s
-      python_present = facts["ansible_selinux_python_present"].as_s
+      # A real bool: ansible's collector stores the selinux import test's
+      # result, so a dump prints true/false (issue #2290).
+      python_present = facts["ansible_selinux_python_present"].as_bool
 
       if status == "Missing selinux Python library"
         libselinux_present_locally?.must_equal(false)
-        python_present.must_equal("False")
+        python_present.must_equal(false)
       else
         libselinux_present_locally?.must_equal(true)
-        python_present.must_equal("True")
+        python_present.must_equal(true)
       end
     end
   end

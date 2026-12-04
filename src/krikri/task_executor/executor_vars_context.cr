@@ -15,6 +15,33 @@ module Krikri
     # once instead of stat-ing the candidates on every task.
     @ansible_config_file_magic_var : JSON::Any?
 
+    # The play's own static role names (see #play_role_names) and the role
+    # uuids real hands out (see #role_uuid_for), both memoized for the play.
+    @play_role_names : Array(String)?
+    @role_uuids : Hash(String, String)?
+    @role_uuid_random : String?
+    @node_mac : String?
+
+    # The connection variables ansible's PlayContext.update_vars() copies
+    # into a task's vars from the RESOLVED connection - a play/task
+    # keyword, the -c default, the fallback user - and which krikri
+    # synthesizes too, plus ansible_search_path (which TaskExecutor.py
+    # writes into task_vars for the same reason). They are absent from
+    # ansible's `vars` snapshot: VariableManager.get_vars() finishes that
+    # dict before either runs, so only a real variable layer's own
+    # definition of the exact spelling appears in it (buluma.debug's
+    # `debug: var: vars`, issue #2290). The connection names are ansible's
+    # MAGIC_VARIABLE_MAPPING spellings for
+    # connection|remote_addr|port|remote_user|private_key_file.
+    SNAPSHOT_HIDDEN_TASK_VARS = %w[
+      ansible_connection
+      ansible_host ansible_ssh_host
+      ansible_port ansible_ssh_port
+      ansible_user ansible_ssh_user
+      ansible_private_key_file ansible_ssh_private_key_file
+      ansible_search_path
+    ]
+
     # The VarOrigin of the layer that actually supplies *name*'s value
     # for this task/host - replaying build_vars_context's exact merge
     # sequence (including the registered-var skip that lifts registered
@@ -433,7 +460,30 @@ module Krikri
         vars_context["role_name"] = JSON::Any.new(role_name)
       end
       if parent_names = task.role_parent_names
-        vars_context["ansible_parent_role_names"] = JSON::Any.new(parent_names.map { |nval| JSON::Any.new(nval) })
+        # real defines this only for a role reached through include_role:
+        # role_include.py's setdefault+insert seeds it. A role listed under
+        # the play's own `roles:` has no such variable at all, so an empty
+        # list there is one more extra line in a `debug: var: vars`
+        # transcript (buluma.debug, issue #2290).
+        unless parent_names.empty? && task.role_invocation_id.nil?
+          vars_context["ansible_parent_role_names"] = JSON::Any.new(parent_names.map { |nval| JSON::Any.new(nval) })
+        end
+      end
+      # ansible_play_role_names / role_names / ansible_role_names - the
+      # play's own `roles:` (and import_role:) names. Real builds them from
+      # the play's Role objects in _get_magic_variables, so a transcript of a
+      # play that lists one role carries all three keys (issue #2290).
+      play_roles = play_role_names
+      vars_context["ansible_play_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      vars_context["role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      vars_context["ansible_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      if (role_name = task.role_name)
+        vars_context["role_uuid"] = JSON::Any.new(role_uuid_for(role_name))
+      end
+      # ansible_playbook_python - real's sys.executable, i.e. the interpreter
+      # its own ansible-playbook runs under (issue #2290).
+      if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
+        vars_context["ansible_playbook_python"] = JSON::Any.new(playbook_python)
       end
       if collection_name = task.ansible_collection_name
         vars_context["ansible_collection_name"] = JSON::Any.new(collection_name)
@@ -833,6 +883,27 @@ module Krikri
         next if key == "vars"
         self_view[key] = value
       end
+      # The connection magic vars a keyword or a connection DEFAULT filled
+      # (see SNAPSHOT_HIDDEN_TASK_VARS) stay in the task's own scope
+      # - they are what `{{ ansible_connection }}` must keep answering -
+      # but real's snapshot predates them, so they are left out of this
+      # copy unless a variable layer defined that spelling itself.
+      SNAPSHOT_HIDDEN_TASK_VARS.each do |key|
+        next unless self_view.has_key?(key)
+        self_view.delete(key) unless var_layer_defines?(task, host, key)
+      end
+      # real's hostvars magic lists ONLY inventory hosts: its implicit
+      # localhost is resolved lazily, so `hostvars['localhost']` answers
+      # while a dump of the dict shows no such entry. krikri's synthesized
+      # entry is what those lookups need (issue #1005), so the snapshot -
+      # the dump - carries the inventory-only view instead (issue #2290).
+      if (hostvars_value = self_view["hostvars"]?) && (hostvars_map = hostvars_value.as_h?)
+        unless @inventory.try(&.hosts.has_key?("localhost"))
+          inventory_view = hostvars_map.dup
+          inventory_view.delete("localhost")
+          self_view["hostvars"] = JSON::Any.new(inventory_view)
+        end
+      end
       self_view["vars"] = JSON::Any.new(self_view.dup)
       vars_context["vars"] = JSON::Any.new(self_view)
 
@@ -1012,7 +1083,23 @@ module Krikri
     # ansible_connection: it is that task's own explicit choice.
     private def origin_defines_connection_var?(task : Task, host : Host, key : String) : Bool
       return true if key == "ansible_connection" && task.connection
-      return true if @play_vars.has_key?(key) || host.vars.has_key?(key)
+      var_layer_defines?(task, host, key)
+    end
+
+    # Whether a real VARIABLE layer defines *key* on *host* - the same
+    # layers ansible's VariableManager.get_vars() merges, and nothing
+    # else. A play/task keyword (connection:/remote_user:) and the
+    # connection defaults are PlayContext state, not variables, which is
+    # why they do not count here: real's `vars` snapshot is finished
+    # before PlayContext.update_vars() copies them into the task vars
+    # (issue #2290).
+    private def var_layer_defines?(task : Task, host : Host, key : String) : Bool
+      return true if @play_vars.has_key?(key)
+      # -c's value lives in host.vars but is a connection DEFAULT, not a
+      # variable (see Host#connection_from_cli).
+      unless key == "ansible_connection" && host.connection_from_cli?
+        return true if host.vars.has_key?(key)
+      end
       return true if @registered_vars[host.name].has_key?(key) || @facts[host.name].has_key?(key)
       return true if @set_facts[host.name]?.try(&.has_key?(key))
       return true if @included_vars[host.name]?.try(&.has_key?(key))
@@ -1021,6 +1108,63 @@ module Krikri
       return true if task.vars.has_key?(key) || @extra_vars.has_key?(key)
       return false if @vars_files.empty?
       load_vars_files(host).has_key?(key)
+    end
+
+    # The play's own `roles:`/import_role: role names, in play order - what
+    # real reports as ansible_play_role_names/role_names. A task a dynamic
+    # include_role pulled in is NOT one of them (role_invocation_id is set
+    # only for those).
+    private def play_role_names : Array(String)
+      @play_role_names ||= begin
+        names = [] of String
+        collect_play_role_names(@tasks, names)
+        collect_play_role_names(@handlers, names)
+        names
+      end
+    end
+
+    private def collect_play_role_names(tasks : Array(Task), names : Array(String)) : Nil
+      tasks.each do |task|
+        if (role_name = task.role_name) && task.role_invocation_id.nil? &&
+           task.role_parent_names.try(&.empty?) != false
+          names << role_name unless names.includes?(role_name)
+        end
+        task.block_tasks.try { |nested| collect_play_role_names(nested, names) }
+        task.rescue_tasks.try { |nested| collect_play_role_names(nested, names) }
+        task.always_tasks.try { |nested| collect_play_role_names(nested, names) }
+      end
+    end
+
+    # Real's role_uuid magic var, formatted exactly like get_unique_id():
+    # the node MAC, one random per-process hex pair and a per-role counter.
+    # Only the tail can ever match (the random part differs between two real
+    # runs too), but the key has to exist in a `vars` dump (issue #2290).
+    private def role_uuid_for(role_name : String) : String
+      uuids = (@role_uuids ||= {} of String => String)
+      if cached = uuids[role_name]?
+        return cached
+      end
+      random = (@role_uuid_random ||= Random::Secure.hex(4))
+      mac = node_mac_hex
+      value = "#{mac[0, 8]}-#{mac[8, 4]}-#{random[0, 4]}-#{random[4, 4]}-#{uuids.size.to_s(16).rjust(12, '0')}"
+      uuids[role_name] = value
+      value
+    end
+
+    # Python's uuid.getnode(): the first unicast interface MAC as 12 hex
+    # characters.
+    private def node_mac_hex : String
+      @node_mac ||= begin
+        macs = begin
+          Dir.children("/sys/class/net").sort.compact_map do |iface|
+            File.read("/sys/class/net/#{iface}/address").strip
+          end
+        rescue
+          [] of String
+        end
+        first = macs.find { |mac| mac != "00:00:00:00:00:00" } || "000000000000"
+        first.delete(':')
+      end
     end
 
     # ansible_delegated_vars plus PlayContext.update_vars' connection
@@ -1627,7 +1771,14 @@ module Krikri
       all_hosts = @inventory.try(&.hosts.values) || @hosts
       all_hosts.each do |other_host|
         entry = Hash(String, JSON::Any).new
-        other_host.vars.each { |key, value| entry[key] = value }
+        other_host.vars.each do |key, value|
+          # -c's default is not one of the host's own variables - real's
+          # hostvars view is get_vars() for that host, which predates
+          # PlayContext.update_vars() (issue #2290). See
+          # Host#connection_from_cli.
+          next if key == "ansible_connection" && other_host.connection_from_cli?
+          entry[key] = value
+        end
         @facts[other_host.name]?.try do |facts|
           facts.each do |key, value|
             # Same clean_facts -> strip_internal_keys rule as
@@ -1717,6 +1868,10 @@ module Krikri
         implicit["group_names"] = JSON::Any.new(Array(JSON::Any).new)
         implicit["ansible_host"] = JSON::Any.new("localhost")
         implicit["ansible_connection"] = JSON::Any.new("local")
+        implicit["ansible_config_file"] = ansible_config_file_magic_var
+        if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
+          implicit["ansible_playbook_python"] = JSON::Any.new(playbook_python)
+        end
         # Real sets it as a host var on the implicit host, so it shows up
         # in hostvars too (inventory/data.py `_create_implicit_localhost`
         # does `set_variable("ansible_python_interpreter",
@@ -1744,16 +1899,27 @@ module Krikri
       result
     end
 
-    # Adds the play magic variables to an add_host-created host's hostvars
-    # entry, mirroring what build_vars_context lays on every CURRENT host
-    # (the same sources, so the two can never disagree): the per-host
-    # ones from the entry host itself (inventory_hostname_short,
-    # group_names), the play-scoped ones from this executor's state and
-    # RunOptions. ansible_playbook_python and ansible_config_file are NOT
-    # synthesized (this engine defines neither anywhere - fabricating a
-    # python path would be worse than the absence), and ansible_facts
-    # only ever appears when facts were actually gathered for the host,
-    # both matching the entry conventions above.
+    # Adds the magic variables to a hostvars entry, mirroring what
+    # build_vars_context lays on the CURRENT host (the same sources, so the
+    # two can never disagree): the per-host ones from the entry host itself
+    # (inventory_hostname_short, group_names) plus the play-INDEPENDENT ones
+    # from this executor's state and RunOptions. ansible_facts only ever
+    # appears when facts were actually gathered for the host, matching the
+    # entry conventions above. ansible_config_file/ansible_playbook_python
+    # ride along because real's hostvars entry is that host's own get_vars(),
+    # whose magic vars carry them (buluma.debug's transcript had them in the
+    # target's entry, issue #2290).
+    #
+    # The PLAY-scoped half of the magic set (ansible_play_name,
+    # ansible_play_hosts_all/ansible_play_hosts/ansible_play_batch,
+    # play_hosts, ansible_role_names, ansible_play_role_names,
+    # ansible_dependent_role_names, role_names) is deliberately absent:
+    # ansible-core 2.21.6's HostVars.raw_get() calls
+    # get_vars(host=host, include_hostvars=False) with no play, so
+    # _get_magic_variables never enters its `if play:` blocks -
+    # buluma.debug's `debug: var: vars` printed real's hostvars entries
+    # without any of them while krikri's carried five (issue #2290). They
+    # are still in the running host's own scope (build_vars_context).
     private def enrich_add_host_entry(entry : Hash(String, JSON::Any), host : Host) : Nil
       entry["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
       if inv = @inventory
@@ -1766,20 +1932,18 @@ module Krikri
       entry["ansible_facts"] = JSON::Any.new(@facts[host.name]? ? facts_dict_for(host.name) : Hash(String, JSON::Any).new)
       apply_path_magic_vars(entry)
       entry["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
+      entry["ansible_config_file"] = ansible_config_file_magic_var
+      if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
+        entry["ansible_playbook_python"] = JSON::Any.new(playbook_python)
+      end
       entry["ansible_check_mode"] = JSON::Any.new(@check_mode)
       entry["ansible_diff_mode"] = JSON::Any.new(@diff_mode)
       entry["ansible_verbosity"] = JSON::Any.new(@verbosity.to_i64)
-      entry["ansible_play_name"] = JSON::Any.new(Krikri::RunOptions.play_name)
       entry["ansible_inventory_sources"] = JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) })
       run_tags = Krikri::RunOptions.run_tags
       entry["ansible_run_tags"] = JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) })
       entry["ansible_skip_tags"] = JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) })
       entry["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
-      play_host_names = @hosts.map { |hval| JSON::Any.new(hval.name) }
-      entry["ansible_play_hosts_all"] = JSON::Any.new(play_host_names)
-      entry["ansible_play_hosts"] = JSON::Any.new(play_host_names)
-      entry["ansible_play_batch"] = JSON::Any.new(play_host_names)
-      entry["play_hosts"] = JSON::Any.new(play_host_names)
     end
 
     # A task-level vars: value can itself be a template referencing other

@@ -25,6 +25,13 @@ module Krikri
     # hostvars builder enriches such hosts' entries with the play magic
     # variables Ansible exposes on every hostvars entry.
     property? from_add_host : Bool = false
+    # Ansible's PlayContext.update_vars() copies the RESOLVED connection
+    # into a task's vars only AFTER VariableManager.get_vars() built the
+    # `vars` snapshot, so a connection that came from the -c default is
+    # not a variable there. -c has to write the value into vars (the
+    # connection layer reads it from there), so this flag keeps the
+    # distinction for the snapshot (issue #2290).
+    property? connection_from_cli : Bool = false
     # The vault failure reason ("Decryption failed ...") of a
     # group_vars/host_vars file that applies to this host and no supplied
     # secret could open. ansible reads those vars lazily, when a play

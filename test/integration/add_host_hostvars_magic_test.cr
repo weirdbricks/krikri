@@ -1,17 +1,20 @@
 require "../minitest_helper"
 
 # Pins the hostvars entry of an add_host-created host against
-# ansible-core 2.19.11 (live-verified via
+# ansible-core 2.21.6 (live-verified via
 # `{{ hostvars['dyn1'] | dictsort | to_json }}`): the entry carries the
-# play magic variables real defines on every hostvars entry -
+# play-INDEPENDENT magic variables real defines there -
 # inventory_hostname/_short, group_names (THE NEW HOST's groups, not the
 # reading host's), groups, playbook_dir, inventory_dir/inventory_file,
 # ansible_version, ansible_check_mode/diff_mode, ansible_forks,
-# ansible_play_name, ansible_inventory_sources, ansible_run_tags/
-# ansible_skip_tags, ansible_verbosity, ansible_play_hosts_all/
-# ansible_play_hosts/play_hosts - alongside the host's own vars.
-# ansible_playbook_python and ansible_config_file are not synthesized
-# (this engine defines neither anywhere).
+# ansible_inventory_sources, ansible_run_tags/ansible_skip_tags,
+# ansible_verbosity, ansible_playbook_python, ansible_config_file -
+# alongside the host's own vars. The PLAY-scoped half (ansible_play_name,
+# ansible_play_hosts_all/ansible_play_hosts/ansible_play_batch, play_hosts)
+# is NOT in the entry: 2.21.6's HostVars.raw_get() calls
+# get_vars(host=host, include_hostvars=False) with no play, so
+# _get_magic_variables skips its `if play:` blocks (issue #2290; until then
+# this pinned 2.19.11's behaviour of carrying them).
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -59,7 +62,7 @@ describe "add_host hostvars magic variables" do
     entry["ansible_host"].as_s.must_equal("1.2.3.4")
   end
 
-  it "carries the play-scoped magic vars" do
+  it "carries the play-independent magic vars" do
     entry = run_two_play_and_dump.as_h
 
     groups = entry["groups"].as_h
@@ -78,25 +81,28 @@ describe "add_host hostvars magic variables" do
     entry["ansible_diff_mode"].as_bool.must_equal(false)
     entry["ansible_verbosity"].as_i.must_equal(0)
     entry["ansible_forks"].as_i.must_equal(5)
-    entry.has_key?("ansible_play_name").must_equal(true)
     # Real carries the ansible_facts dict form even when nothing was
-    # gathered (empty dict) - live-verified vs 2.19.11.
+    # gathered (empty dict) - live-verified vs 2.21.6.
     entry["ansible_facts"].as_h.size.must_equal(0)
     entry["ansible_run_tags"].as_a.map(&.as_s).must_equal(["all"])
     entry["ansible_skip_tags"].as_a.size.must_equal(0)
     entry.has_key?("ansible_inventory_sources").must_equal(true)
-
-    # The READING play's host list (real: play-scoped), not the inventory.
-    entry["ansible_play_hosts_all"].as_a.map(&.as_s).must_equal(["control1"])
-    entry["ansible_play_hosts"].as_a.map(&.as_s).must_equal(["control1"])
-    entry["play_hosts"].as_a.map(&.as_s).must_equal(["control1"])
+    # 2.21.6 sets these two unconditionally, hostvars view included.
+    entry.has_key?("ansible_playbook_python").must_equal(true)
+    entry.has_key?("ansible_config_file").must_equal(true)
   end
 
-  it "does not fabricate ansible_playbook_python or ansible_config_file" do
+  it "leaves the play-scoped magic vars out of the hostvars entry" do
     entry = run_two_play_and_dump.as_h
 
-    entry.has_key?("ansible_playbook_python").must_equal(false)
-    entry.has_key?("ansible_config_file").must_equal(false)
+    # 2.21.6's HostVars.raw_get() builds the entry from
+    # get_vars(host=host, include_hostvars=False), where play is None and
+    # _get_magic_variables never reaches the play-scoped block - so a
+    # hostvars read of any of these is undefined, exactly as in real.
+    {"ansible_play_name", "ansible_play_hosts_all", "ansible_play_hosts",
+     "ansible_play_batch", "play_hosts"}.each do |key|
+      entry.has_key?(key).must_equal(false)
+    end
   end
 end
 

@@ -183,10 +183,17 @@ module Krikri
       # krikri did not.
       private def build_vars_dict : KrikriJinja::AnyValue
         dict = {} of String => KrikriJinja::AnyValue
+        # The executor's own snapshot (TaskExecutor#build_vars_context) is
+        # the authoritative key set when the scope carries one: that is
+        # real's VariableManager.get_vars() dict, which leaves out the
+        # connection magic vars PlayContext.update_vars() only adds to
+        # the task vars afterwards (issue #2290).
+        snapshot_keys = @raw_vars["vars"]?.try(&.as_h?).try { |snapshot| snapshot.keys.to_set }
         JinjaVarResolver.note_materializing_vars(1)
         begin
           @raw_vars.each_key do |key|
             next if key == "vars"
+            next if snapshot_keys && !snapshot_keys.includes?(key)
             # The materialization's own per-key fetch is NOT a read of the
             # fetched name: the `vars`-dict copy of `play_hosts` is
             # re-tagged with the vars deprecate tag in ansible-core 2.21

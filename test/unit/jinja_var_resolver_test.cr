@@ -40,6 +40,23 @@ describe Krikri::VariableSubstitutor::JinjaVarResolver do
     hash["vars"].raw.as(Hash(String, KrikriJinja::AnyValue)).keys.must_equal(["a"])
   end
 
+  it "materializes vars from the executor's own snapshot key set" do
+    # The executor publishes the dict real's get_vars() produced, which
+    # deliberately leaves out a connection magic var only
+    # PlayContext.update_vars() fills afterwards - the materialization must
+    # not add it back from the raw scope (buluma.debug's `debug: var=vars`,
+    # #2290).
+    snapshot = {"a" => JSON::Any.new(1_i64)} of String => JSON::Any
+    vars = resolver_for({
+      "a"                  => JSON::Any.new(1_i64),
+      "ansible_connection" => JSON::Any.new("ssh"),
+      "vars"               => JSON::Any.new(snapshot),
+    }).resolve("vars")
+    vars.wont_be_nil
+    hash = vars.not_nil!.raw.as(Hash(String, KrikriJinja::AnyValue))
+    hash.keys.must_equal(["a", "vars"])
+  end
+
   it "renders user vars through the vars magic var's flatten chain" do
     # kaos2oak.java's own loop source, round 5300002:
     # `{{ vars | flatten(levels=1) | select('match', '^default_java_')

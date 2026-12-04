@@ -40,6 +40,10 @@ lib LibC
   fun getgid : GidT
   fun geteuid : UidT
   fun getegid : GidT
+  # os.getloadavg() is what ansible's LoadAvgFactCollector reports, so this
+  # is the same double-precision source rather than /proc/loadavg's
+  # two-decimal text (issue #2290).
+  fun getloadavg(loadavg : Float64*, nelem : Int32) : Int32
 
   # statvfs(2) replaces the old per-mount `stat -f` subprocess in the
   # mount-space facts (same numbers, no fork). The layout is glibc/musl
@@ -463,6 +467,19 @@ module Krikri
         return candidate if File::Info.executable?(candidate)
       end
       nil
+    end
+
+    # Ansible's LinuxHardware._find_mapper_device_name: a /dev/dm-N physical
+    # volume is reported under the /dev/mapper name dmsetup resolves it to,
+    # everything else keeps its own path.
+    private def lvm_mapper_device_name(device : String) : String
+      return device unless device.starts_with?("/dev/dm-")
+      dmsetup = find_fact_binary("dmsetup")
+      return device unless dmsetup
+      resolved = capture(dmsetup, ["info", "-C", "--noheadings", "-o", "name", device]).strip
+      resolved.empty? ? device : "/dev/mapper/#{resolved}"
+    rescue
+      device
     end
 
     # The element union of the fact hash, aliased so the timed-family
@@ -908,19 +925,20 @@ module Krikri
       darwin_facts
     end
 
-    private def uname_values : {String, String, String}
+    private def uname_values : {String, String, String, String}
       utsname = uninitialized LibC::Utsname
-      return {"", "", ""} unless LibC.uname(pointerof(utsname)) == 0
+      return {"", "", "", ""} unless LibC.uname(pointerof(utsname)) == 0
       {
         String.new(utsname.sysname.to_unsafe).strip,
         String.new(utsname.release.to_unsafe).strip,
+        String.new(utsname.version.to_unsafe).strip,
         String.new(utsname.machine.to_unsafe).strip,
       }
     end
 
     # Gather OS facts
     def gather_os_facts(facts)
-      _, kernel_release, machine = uname_values
+      _, kernel_release, kernel_version, machine = uname_values
 
       if PLATFORM_SYSTEM == "Darwin"
         darwin_distribution_facts(capture("/usr/bin/sw_vers", ["-productVersion"]), kernel_release).each do |key, value|
@@ -973,11 +991,13 @@ module Krikri
           facts["ansible_distribution_version"] = version
           version_parts = version.split(".")
           facts["ansible_distribution_major_version"] = version_parts.first
-          # Ansible's distribution collector always reports the minor
-          # segment too, as "" when VERSION_ID carries no dot at all (Debian's
-          # "12") - never omits the key (real W2 min output carries it on
-          # every host, podman-diff setup case). Previously missing entirely.
-          facts["ansible_distribution_minor_version"] = version_parts[1]? || ""
+          # No ansible_distribution_minor_version here: real only ever sets
+          # it from the Debian /etc/debian_version grep or Amazon's
+          # os-release split (module_utils/facts/system/distribution.py), so
+          # on Rocky - and on every other distro without one of those parse
+          # branches - the key is simply absent. Splitting VERSION_ID
+          # instead printed an extra line in buluma.debug's
+          # `debug: var: vars` transcript (issue #2290).
         end
 
         # Ansible's DistributionFactCollector always sets this fact,
@@ -1038,7 +1058,7 @@ module Krikri
           # (issue #2020).
           namespaced = Krikri::PluginHelpers::DistributionFacts.namespaced_file_facts(file_facts)
           namespaced.each { |key, value| facts[key] = value }
-          if refined = namespaced["ansible_distribution"]?
+          if (refined = namespaced["ansible_distribution"]?.try(&.as?(String)))
             facts["ansible_distribution"] = refined
             new_family = Krikri::PluginHelpers::DistributionFacts.family_for(refined)
             if new_family.nil?
@@ -1168,8 +1188,10 @@ module Krikri
           lines = version_output.lines
           if first_line = lines[0]?
             if version = first_line.split(" ")[1]?
-              systemd_facts = {} of String => String
-              systemd_facts["version"] = version
+              # version is int(systemctl --version's first field) in ansible
+              # (facts/system/systemd.py), so a dump prints 252, not "252".
+              systemd_facts = {} of String => String | Int64
+              systemd_facts["version"] = version.to_i64? || version
               systemd_facts["features"] = lines[1..].join(" ").strip
               facts["ansible_systemd"] = systemd_facts
             end
@@ -1260,10 +1282,16 @@ module Krikri
         selinux_facts["status"] = "Missing selinux Python library"
       end
       facts["ansible_selinux"] = selinux_facts
-      facts["ansible_selinux_python_present"] = lib_present ? "True" : "False"
+      # A real bool in ansible (the selinux module's import test), so a
+      # `debug`-style dump prints `true`, not "True" (issue #2290).
+      facts["ansible_selinux_python_present"] = lib_present
 
       facts["ansible_kernel"] = kernel_release unless kernel_release.empty?
-      facts["ansible_kernel_version"] = kernel_release unless kernel_release.empty?
+      # platform.version() - uname -v's build string ("#1 SMP PREEMPT_DYNAMIC
+      # Debian ..."), NOT the release. Reporting the release here made
+      # `ansible_kernel_version` a duplicate of ansible_kernel where real's is
+      # the builder's string (buluma.debug, issue #2290).
+      facts["ansible_kernel_version"] = kernel_version unless kernel_version.empty?
 
       arch = machine
       facts["ansible_machine"] = arch unless arch.empty?
@@ -1499,6 +1527,24 @@ module Krikri
       Dir.children(dir)
     end
 
+    # One family's half of Ansible's get_locally_reachable_ips: the second
+    # word of every `local ...` line in `ip -<family> route show table
+    # local`, first occurrence wins.
+    def locally_reachable_addresses(family : String) : Array(JSON::Any)
+      addresses = [] of JSON::Any
+      seen = Set(String).new
+      capture("ip", [family, "route", "show", "table", "local"]).each_line do |line|
+        words = line.split
+        next unless words[0]? == "local"
+        address = words[1]?
+        next unless address
+        next if seen.includes?(address)
+        seen << address
+        addresses << JSON::Any.new(address)
+      end
+      addresses
+    end
+
     # Section-annotation wrapper: a crash inside one gatherer's parsing
     # (e.g. the round-5210000 ktechmidas.openvpn warm run's bare
     # "Index out of bounds" from somewhere in the network section after
@@ -1682,6 +1728,16 @@ module Krikri
       addresses6.reject! { |address| address == "::1" }
       facts["ansible_all_ipv6_addresses"] = addresses6
 
+      # ansible_locally_reachable_ips - Ansible's
+      # get_locally_reachable_ips(): the `local <addr>` routes out of
+      # `ip -4/-6 route show table local`, de-duplicated and in the order
+      # they print. Missing entirely before, so the whole dict was one more
+      # absent block in buluma.debug's `debug: var: vars` (issue #2290).
+      facts["ansible_locally_reachable_ips"] = {
+        "ipv4" => JSON::Any.new(locally_reachable_addresses("-4")),
+        "ipv6" => JSON::Any.new(locally_reachable_addresses("-6")),
+      } of String => JSON::Any
+
       # ansible_interfaces - a flat list of every network interface NAME
       # (not addresses) Ansible's own LinuxNetwork fact module
       # always sets. Entirely missing before this, found benchmarking
@@ -1711,18 +1767,17 @@ module Krikri
         # "object of type 'dict' has no attribute 'ansible_eth0'" because
         # no such key was ever gathered, round 214.
         interfaces.each do |iface|
-          interface_facts = gather_interface_facts(iface, interface, gateway, dev_v4_lines[iface]?, dev_v6_lines[iface]?)
+          interface_facts = gather_interface_facts(iface, dev_v4_lines[iface]?, dev_v6_lines[iface]?)
           facts["ansible_#{iface}"] = interface_facts
         end
       end
     end
 
-    # One interface's `ansible_<iface>` dict - a subset of Ansible's
-    # LinuxNetwork collector's shape (device/type/mtu/macaddress/ipv4/
-    # ipv4_secondaries/ipv6), built from sysfs plus `ip -o addr show`.
-    # ipv4 carries gateway only on the interface holding the default
-    # route, matching Ansible's output there.
-    private def gather_interface_facts(iface : String, default_interface : String, default_gateway : String, v4_lines : Array(String)? = nil, v6_lines : Array(String)? = nil) : Hash(String, JSON::Any)
+    # One interface's `ansible_<iface>` dict in Ansible's LinuxNetwork
+    # collector's shape - device/type/mtu/macaddress/ipv4(+secondaries)/
+    # ipv6 and the sysfs/ethtool attributes - built from sysfs plus
+    # `ip -o addr show`.
+    private def gather_interface_facts(iface : String, v4_lines : Array(String)? = nil, v6_lines : Array(String)? = nil) : Hash(String, JSON::Any)
       iface_facts = {} of String => JSON::Any
       iface_facts["device"] = JSON::Any.new(iface)
       iface_facts["type"] = JSON::Any.new(iface == "lo" ? "loopback" : "ether")
@@ -1754,9 +1809,9 @@ module Krikri
       end
 
       if ipv4_hash = ipv4
-        if iface == default_interface && !default_gateway.empty?
-          ipv4_hash["gateway"] = JSON::Any.new(default_gateway)
-        end
+        # No gateway here: real's per-interface ipv4 dict never carries one
+        # (only ansible_default_ipv4 does), so adding it printed an extra
+        # line in buluma.debug's transcript (issue #2290).
         iface_facts["ipv4"] = JSON::Any.new(ipv4_hash)
         iface_facts["ipv4_secondaries"] = JSON::Any.new(secondaries) unless secondaries.empty?
       end
@@ -1764,12 +1819,72 @@ module Krikri
       entries6 = parse_ipv6_addr_output(v6_lines ? v6_lines.join("\n") : capture("ip", ["-o", "-6", "addr", "show", "dev", iface]))
       iface_facts["ipv6"] = JSON::Any.new(entries6) unless entries6.empty?
 
+      # The sysfs/ethtool half of Ansible's get_interfaces_info +
+      # get_ethtool_data: active (operstate), promisc (the IFF_PROMISC bit of
+      # the sysfs flags word), speed, and ethtool's feature/timestamping
+      # lists. All deterministic per host, and all absent from a
+      # `debug: var: vars` transcript otherwise (issue #2290).
+      if operstate = read_trimmed("/sys/class/net/#{iface}/operstate")
+        iface_facts["active"] = JSON::Any.new(operstate != "down")
+      end
+      if (raw_flags = read_trimmed("/sys/class/net/#{iface}/flags")) &&
+         (flags = raw_flags.lchop("0x").to_i64?(16))
+        iface_facts["promisc"] = JSON::Any.new((flags & 0x0100_i64) > 0)
+      end
+      if speed = read_trimmed("/sys/class/net/#{iface}/speed").try(&.to_i64?)
+        iface_facts["speed"] = JSON::Any.new(speed)
+      end
+      # pciid / module - the sysfs device links real reports for a physical
+      # NIC (the PCI address, and the loaded driver module's name).
+      device_link = "/sys/class/net/#{iface}/device"
+      if File.symlink?(device_link)
+        iface_facts["pciid"] = JSON::Any.new(File.basename(File.readlink(device_link)))
+      end
+      module_link = "#{device_link}/driver/module"
+      if File.symlink?(module_link)
+        iface_facts["module"] = JSON::Any.new(File.basename(File.realpath(module_link)))
+      end
+      ethtool_interface_facts(iface).each { |key, value| iface_facts[key] = value }
+
       iface_facts
     end
 
+    # Ansible's get_ethtool_data: `ethtool -k`'s feature table (with '-' in
+    # each name turned into '_') and `ethtool -T`'s timestamping lists.
+    private def ethtool_interface_facts(iface : String) : Hash(String, JSON::Any)
+      result = {} of String => JSON::Any
+      ethtool = find_fact_binary("ethtool")
+      return result unless ethtool
+
+      features = {} of String => JSON::Any
+      capture(ethtool, ["-k", iface]).each_line do |line|
+        next if line.strip.empty? || line.strip.ends_with?(":")
+        key, value = line.split(": ", 2)
+        next unless value
+        features[key.strip.gsub('-', '_')] = JSON::Any.new(value.strip)
+      end
+      result["features"] = JSON::Any.new(features) unless features.empty?
+
+      timestamp_output = capture(ethtool, ["-T", iface])
+      unless timestamp_output.empty?
+        result["timestamping"] = JSON::Any.new(timestamp_output.scan(/SOF_TIMESTAMPING_(\w+)/).map { |match| JSON::Any.new(match[1].downcase) })
+        result["hw_timestamp_filters"] = JSON::Any.new(timestamp_output.scan(/HWTSTAMP_FILTER_(\w+)/).map { |match| JSON::Any.new(match[1].downcase) })
+        if phc = timestamp_output.match(/PTP Hardware Clock: (\d+)/)
+          result["phc_index"] = JSON::Any.new(phc[1].to_i64)
+        end
+      end
+      result
+    rescue
+      {} of String => JSON::Any
+    end
+
+    # Reads a sysfs attribute, nil when it cannot be read at all. A bare
+    # rescue covers attributes whose READ fails rather than their existence
+    # (loopback's speed answers EINVAL), which real's get_file_content treats
+    # as None - and ansible then omits the key (issue #2290).
     private def read_trimmed(path : String) : String?
       File.read(path).strip
-    rescue File::NotFoundError
+    rescue
       nil
     end
 
@@ -1904,12 +2019,15 @@ module Krikri
 
         entry = {
           "address" => JSON::Any.new(address),
-          "netmask" => JSON::Any.new(netmask_octets.join(".")),
-          "network" => JSON::Any.new(u32_to_ipv4(ipv4_octets_to_u32(octets) & ipv4_octets_to_u32(netmask_octets))),
+          # Ansible's parse_ip_output always emits broadcast (the empty
+          # string when the line has no `brd`) and prefix (the literal text
+          # after the slash), so a dump of ansible_lo carries both
+          # (buluma.debug, issue #2290).
+          "broadcast" => JSON::Any.new(fields[4]? == "brd" ? (fields[5]? || "") : ""),
+          "netmask"   => JSON::Any.new(netmask_octets.join(".")),
+          "network"   => JSON::Any.new(u32_to_ipv4(ipv4_octets_to_u32(octets) & ipv4_octets_to_u32(netmask_octets))),
+          "prefix"    => JSON::Any.new(prefix_len.to_s),
         }
-        if fields[4]? == "brd" && (bcast = fields[5]?)
-          entry["broadcast"] = JSON::Any.new(bcast)
-        end
         entries << entry
       end
       entries
@@ -1971,7 +2089,14 @@ module Krikri
           facts["ansible_memtotal_mb"] = match[1].to_i64 // 1024
         end
 
-        if match = meminfo.match(/MemAvailable:\s+(\d+)/)
+        # ansible's ORIGINAL_MEMORY_FACTS is MemTotal/SwapTotal/MemFree/
+        # SwapFree only, so ansible_memfree_mb is MemFree - the very line
+        # memory_mb.real.free reads. MemAvailable is the tempting name (it
+        # is what "free" means to a human) but ansible never reports it, and
+        # it carried the page cache: buluma.debug's `debug: var: vars` showed
+        # krikri's memfree_mb ~4x ansible's on the same host, while its own
+        # memory_mb.real.free still matched (issue #2290).
+        if match = meminfo.match(/MemFree:\s+(\d+)/)
           facts["ansible_memfree_mb"] = match[1].to_i64 // 1024
         end
 
@@ -2059,6 +2184,16 @@ module Krikri
         # ONE flat list across all logical CPUs (see parse_processor_list);
         # the count/cores/threads above keep their own parsing.
         facts["ansible_processor"] = parse_processor_list(cpuinfo)
+
+        # ansible_flags - get_cpu_facts overwrites it on every `flags:` line
+        # of /proc/cpuinfo, so the LAST logical CPU's flag list wins. Absent
+        # entirely before, so a `debug: var: vars` transcript lost the whole
+        # list (buluma.debug, issue #2290). Only x86 has the line; every
+        # other arch leaves the fact unset, exactly like real.
+        flags_lines = cpuinfo.scan(/^flags\s*:([^\n]*)/m)
+        unless flags_lines.empty?
+          facts["ansible_flags"] = flags_lines.last[1].split(/\s+/).reject(&.empty?)
+        end
       end
 
       # ansible_processor_nproc - Ansible's processor collector
@@ -2128,41 +2263,67 @@ module Krikri
       form_factor = chassis_type.to_i?.try { |type_id| CHASSIS_TYPES[type_id]? } || "NA"
       facts["ansible_form_factor"] = form_factor
 
-      # ansible_lvm - Ansible's LvmFactCollector always reports the
-      # lvs/vgs dicts (empty when the binaries are absent or find nothing
-      # - real W3 carries the key even inside a container with no LVM
-      # installed). Missing entirely before - podman-diff setup case.
-      # lvs and vgs are independent and each costs a full process
-      # start (tens of ms on a small VM), so both run at once.
-      lvs_out = Channel(String).new(1)
-      vgs_out = Channel(String).new(1)
-      lvs_bin = find_fact_binary("lvs")
+      # ansible_lvm - Ansible's LinuxHardware.get_lvm_facts: the plain
+      # string "N/A" unless the vgs binary is on PATH AND the module runs as
+      # root, and only then the lvs/vgs/pvs dicts. Reporting empty dicts
+      # where real reports "N/A" is an extra block in buluma.debug's
+      # `debug: var: vars` transcript (issue #2290).
       vgs_bin = find_fact_binary("vgs")
-      spawn { vgs_out.send(vgs_bin ? capture(vgs_bin, ["--noheadings", "--nosuffix", "--units", "b", "--separator", "|", "-o", "vg_name,vg_free,vg_size"]) : "") }
-      vgs_text = vgs_out.receive
-      # An LV only exists inside a VG, so an empty vgs listing means lvs
-      # would list nothing either: skip its process start.
-      lvs_text = ""
-      unless vgs_bin && vgs_text.strip.empty?
-        spawn { lvs_out.send(lvs_bin ? capture(lvs_bin, ["--noheadings", "--nosuffix", "--units", "b", "--separator", "|", "-o", "lv_name,vg_name,lv_size"]) : "") }
-        lvs_text = lvs_out.receive
+      if vgs_bin.nil? || LibC.geteuid != 0
+        facts["ansible_lvm"] = "N/A"
+      else
+        lvm_options = ["--noheadings", "--nosuffix", "--units", "g", "--separator", ","]
+        # lvs/vgs/pvs are independent and each costs a full process start
+        # (tens of ms on a small VM), so all three run at once.
+        vgs_out = Channel(String).new(1)
+        lvs_out = Channel(String).new(1)
+        pvs_out = Channel(String).new(1)
+        lvs_bin = find_fact_binary("lvs")
+        pvs_bin = find_fact_binary("pvs")
+        spawn { vgs_out.send(capture(vgs_bin, lvm_options)) }
+        spawn { lvs_out.send(lvs_bin ? capture(lvs_bin, lvm_options) : "") }
+        spawn { pvs_out.send(pvs_bin ? capture(pvs_bin, lvm_options) : "") }
+        vgs_text = vgs_out.receive
+        vgs = {} of String => JSON::Any
+        lvs = {} of String => JSON::Any
+        pvs = {} of String => JSON::Any
+        # Default column order, exactly what real parses: vgs is
+        # "VG #PV #LV #SN Attr VSize VFree", lvs is
+        # "LV VG Attr LSize ..." and pvs is "PV VG #Fmt #Attr PSize PFree".
+        vgs_text.each_line do |line|
+          fields = line.strip.split(",").map(&.strip)
+          next if fields.size < 7
+          vgs[fields[0]] = JSON::Any.new({
+            "size_g"  => JSON::Any.new(fields[-2]),
+            "free_g"  => JSON::Any.new(fields[-1]),
+            "num_lvs" => JSON::Any.new(fields[2]),
+            "num_pvs" => JSON::Any.new(fields[1]),
+            "lvs"     => JSON::Any.new({} of String => JSON::Any),
+          } of String => JSON::Any)
+        end
+        lvs_out.receive.each_line do |line|
+          fields = line.strip.split(",").map(&.strip)
+          next if fields.size < 4
+          lvs[fields[0]] = JSON::Any.new({"size_g" => JSON::Any.new(fields[3]), "vg" => JSON::Any.new(fields[1])} of String => JSON::Any)
+          if vg = vgs[fields[1]]?
+            vg.as_h["lvs"].as_h[fields[0]] = JSON::Any.new({"size_g" => JSON::Any.new(fields[3])} of String => JSON::Any)
+          end
+        end
+        pvs_out.receive.each_line do |line|
+          fields = line.strip.split(",").map(&.strip)
+          next if fields.size < 6
+          pvs[lvm_mapper_device_name(fields[0])] = JSON::Any.new({
+            "size_g" => JSON::Any.new(fields[4]),
+            "free_g" => JSON::Any.new(fields[5]),
+            "vg"     => JSON::Any.new(fields[1]),
+          } of String => JSON::Any)
+        end
+        facts["ansible_lvm"] = {
+          "lvs" => JSON::Any.new(lvs),
+          "vgs" => JSON::Any.new(vgs),
+          "pvs" => JSON::Any.new(pvs),
+        } of String => JSON::Any
       end
-      lvs = {} of String => JSON::Any
-      lvs_text.each_line do |line|
-        fields = line.strip.split("|").map(&.strip)
-        next if fields.size < 3
-        lvs[fields[0]] = JSON::Any.new({"size" => JSON::Any.new(fields[2]), "vg" => JSON::Any.new(fields[1])} of String => JSON::Any)
-      end
-      vgs = {} of String => JSON::Any
-      vgs_text.each_line do |line|
-        fields = line.strip.split("|").map(&.strip)
-        next if fields.size < 3
-        vgs[fields[0]] = JSON::Any.new({"free" => JSON::Any.new(fields[1]), "size" => JSON::Any.new(fields[2])} of String => JSON::Any)
-      end
-      facts["ansible_lvm"] = {
-        "lvs" => JSON::Any.new(lvs),
-        "vgs" => JSON::Any.new(vgs),
-      } of String => JSON::Any
 
       # ansible_device_links - Ansible's get_all_device_links(): every
       # link dir maps a DEVICE to the sorted list of link names resolving
@@ -2554,6 +2715,7 @@ module Krikri
     def gather_mount_facts(facts)
       mounts = [] of Hash(String, Int64 | String)
       uuids = gather_mount_uuids
+      bind_mounts = bind_mount_targets
 
       mtab = File.exists?("/etc/mtab") ? "/etc/mtab" : "/proc/mounts"
       begin
@@ -2574,6 +2736,14 @@ module Krikri
           # ansible_mounts there despite /proc/mounts listing 150+
           # entries - without this filter krikri reported all of them.
           next unless real_mount_device_kept?(device, fstype)
+
+          # A bind mount's options gain a ",bind" tail: findmnt marks the
+          # source of a bind mount with a [...] suffix, which /proc/mounts
+          # cannot show (buluma.debug's transcript printed the options
+          # without it, issue #2290).
+          if bind_mounts.includes?(mountpoint) && !options.matches?(/.*bind.*"/)
+            options = "#{options},bind"
+          end
 
           entry = {
             "mount"   => mountpoint,
@@ -2615,6 +2785,23 @@ module Krikri
     def real_mount_device_kept?(device : String, fstype : String) : Bool
       return false if fstype == "none"
       device.starts_with?('/') || device.starts_with?('\\') || device.includes?(":/")
+    end
+
+    # Ansible's _find_bind_mounts: findmnt prints a bind mount's SOURCE with
+    # the original path in brackets, so every line whose source matches
+    # `.*\]` names a bind mount (by its TARGET).
+    private def bind_mount_targets : Array(String)
+      findmnt = find_fact_binary("findmnt")
+      return [] of String unless findmnt
+      targets = [] of String
+      capture(findmnt, ["--list", "--noheadings", "--notruncate"]).each_line do |line|
+        fields = line.split
+        next if fields.size < 2
+        targets << fields[0] if fields[1].matches?(/.*\]/)
+      end
+      targets
+    rescue
+      [] of String
     end
 
     # Ansible's `_lsblk_uuid`: one `lsblk --list --noheadings --paths
@@ -3076,8 +3263,40 @@ module Krikri
       vtype = detect_virtualization
       facts["ansible_virtualization_type"] = vtype
       facts["ansible_virtualization_role"] = vtype == "None" ? "NA" : "guest"
-      facts["ansible_virtualization_tech_guest"] = vtype == "None" ? [] of String : [vtype]
-      facts["ansible_virtualization_tech_host"] = [] of String
+      # Ansible's VirtualFactCollector reports both lists as SETS: the guest
+      # side also carries the generic "container" tag whenever a container
+      # runtime was detected, and the host side reports "kvm" whenever the
+      # kvm/virtio module is loaded (a podman container on a KVM-enabled
+      # laptop is ["container", "podman"] + ["kvm"], not ["podman"] + []).
+      # Reporting only the type left both lists short in buluma.debug's
+      # transcript (issue #2290).
+      guest_tech = [] of String
+      if vtype != "None"
+        guest_tech << vtype
+        if {"docker", "lxc", "podman", "openvz", "containerd"}.includes?(vtype)
+          guest_tech << "container"
+        end
+      end
+      if (systemd_container = read_trimmed("/run/systemd/container"))
+        guest_tech << systemd_container unless guest_tech.includes?(systemd_container)
+        guest_tech << "container" unless guest_tech.includes?("container")
+      end
+      facts["ansible_virtualization_tech_guest"] = guest_tech.sort
+      facts["ansible_virtualization_tech_host"] = virtualization_host_tech.sort
+    end
+
+    # The host-side half of Ansible's VirtualFactCollector: /proc/modules'
+    # loaded hypervisor modules.
+    private def virtualization_host_tech : Array(String)
+      modules = begin
+        File.read("/proc/modules").each_line.map { |line| line.split(" ", 2).first }
+      rescue
+        [] of String
+      end
+      host_tech = [] of String
+      host_tech << "kvm" if modules.includes?("kvm") || modules.includes?("virtio")
+      host_tech << "virtualbox" if modules.includes?("vboxdrv")
+      host_tech
     end
 
     # ansible_is_chroot - Ansible's IsChrootFactCollector compares
@@ -3092,17 +3311,16 @@ module Krikri
       facts["ansible_is_chroot"] = is_chroot
     end
 
-    # ansible_loadavg - Ansible's LoadAvgFactCollector over
-    # /proc/loadavg's first three fields. Missing entirely before -
-    # podman-diff setup case (real W5, all).
+    # ansible_loadavg - Ansible's LoadAvgFactCollector, i.e. os.getloadavg:
+    # the keys are 1m/5m/15m and the values are floats, which is exactly
+    # what a `debug: var: vars` transcript pins (issue #2290).
     def gather_loadavg_facts(facts)
-      return unless File.exists?("/proc/loadavg")
-      fields = File.read("/proc/loadavg").split
-      return if fields.size < 3
+      loadavg = uninitialized StaticArray(Float64, 3)
+      return unless LibC.getloadavg(loadavg.to_unsafe, 3) == 3
       facts["ansible_loadavg"] = {
-        "1min"  => JSON::Any.new(fields[0]),
-        "5min"  => JSON::Any.new(fields[1]),
-        "15min" => JSON::Any.new(fields[2]),
+        "1m"  => JSON::Any.new(loadavg[0]),
+        "5m"  => JSON::Any.new(loadavg[1]),
+        "15m" => JSON::Any.new(loadavg[2]),
       } of String => JSON::Any
     end
 

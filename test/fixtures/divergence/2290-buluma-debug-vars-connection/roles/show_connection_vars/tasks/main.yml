@@ -1,0 +1,34 @@
+---
+# buluma.debug's `debug: var: vars` task, narrowed to the connection magic
+# vars it printed that real's `vars` dict does not carry (#2290).
+- name: Show vars
+  ansible.builtin.debug:
+    msg: >-
+      connection={{ ansible_connection }}
+      in_vars={{ 'ansible_connection' in vars }}
+      in_hostvars={{ 'ansible_connection' in hostvars[inventory_hostname] }}
+      ssh_host={{ ansible_ssh_host }}
+      ssh_host_in_vars={{ 'ansible_ssh_host' in vars }}
+      ssh_port_in_vars={{ 'ansible_ssh_port' in vars }}
+      host_in_vars={{ 'ansible_host' in vars }}
+      port_in_vars={{ 'ansible_port' in vars }}
+      user_in_vars={{ 'ansible_user' in vars }}
+      ssh_user_in_vars={{ 'ansible_ssh_user' in vars }}
+
+# The PLAY-scoped magic vars are in the running host's own scope but not in
+# the hostvars view: 2.21.6's HostVars.raw_get() builds every entry from
+# get_vars(host=host, include_hostvars=False) with no play, so
+# _get_magic_variables skips its `if play:` blocks - `vars.hostvars.<host>`
+# in buluma.debug's transcript carried none of them, and krikri's carried
+# five (#2290). No `vars` read here, so the deprecation above stays the one
+# the case already pins.
+- name: Show hostvars magic vars
+  ansible.builtin.debug:
+    msg: >-
+      play_name={{ ansible_play_name }}
+      play_name_in_hostvars={{ 'ansible_play_name' in hostvars[inventory_hostname] }}
+      play_hosts_in_hostvars={{ 'ansible_play_hosts' in hostvars[inventory_hostname] }}
+      play_hosts_all_in_hostvars={{ 'ansible_play_hosts_all' in hostvars[inventory_hostname] }}
+      play_batch_in_hostvars={{ 'ansible_play_batch' in hostvars[inventory_hostname] }}
+      deprecated_play_hosts_in_hostvars={{ 'play_hosts' in hostvars[inventory_hostname] }}
+      forks_in_hostvars={{ 'ansible_forks' in hostvars[inventory_hostname] }}

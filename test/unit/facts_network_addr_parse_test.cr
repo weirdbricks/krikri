@@ -23,7 +23,10 @@ describe "Krikri::FactsGatherer (facts_network_addr_parse_test.cr)" do
       entries[0]["address"].as_s.must_equal("10.0.0.1")
       entries[0]["netmask"].as_s.must_equal("255.255.255.0")
       entries[0]["network"].as_s.must_equal("10.0.0.0")
-      entries[0]["broadcast"]?.must_be_nil
+      # real's parse_ip_output always emits broadcast (the empty string when
+      # the line has no `brd`) and prefix (issue #2290).
+      entries[0]["broadcast"].as_s.must_equal("")
+      entries[0]["prefix"].as_s.must_equal("24")
     end
 
     it "keeps the broadcast of a brd line, including the ufw-era dynamic/secondary shapes" do
@@ -96,7 +99,7 @@ describe "Krikri::FactsGatherer (facts_network_addr_parse_test.cr)" do
       )
 
       entries.size.must_equal(1)
-      entries[0]["broadcast"]?.must_be_nil
+      entries[0]["broadcast"].as_s.must_equal("")
     end
   end
 
