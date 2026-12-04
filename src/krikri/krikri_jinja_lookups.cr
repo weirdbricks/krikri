@@ -1,6 +1,7 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
 require "./collection_index"
+require "./lookups/lookup_terms"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
 require "./onepassword_lookup"
@@ -150,48 +151,64 @@ module Krikri
     # rendered value recovers its native type (a list variable flattens
     # as a real list, not one repr string).
     private def self.prepare_lookup_terms(terms : Array(AnyValue), ctx : KrikriJinja::Context) : Array(AnyValue)
-      terms.map do |term|
-        next term unless (raw = term.raw).is_a?(String)
-        next term unless raw.includes?("{{") || raw.includes?("{%")
-        # Host-derived text (register results, !unsafe scalars, anything
-        # the taint registry tracks) is verbatim DATA, never template
-        # source - the same gate every other re-render path consults. A
-        # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout
-        # flowing into a lookup term must print verbatim, not execute.
-        next term if UnsafeValues.unsafe_text?(raw)
-        # Same ansible-core 2.19 "Jinja constant strings should not contain
-        # embedded templates" warning the hand-rolled lookup dispatch emits
-        # for its own re-render of such a term: this is the native-typed
-        # whole-span route (set_fact values, debug msg containers), where
-        # the same double-templated lookup constant renders HERE instead -
-        # leaving that route silent would warn for one idiom shape and not
-        # another. Only with a task param registered on the current fiber
-        # (no task context, no warning), and before the render, matching
-        # where _trust_jinja_constants warns.
-        VariableSubstitutor::ExpressionEvaluator.emit_jinja_const_template_warning if raw.includes?("{{")
-        # Ansible re-renders the constant under its strict-undefined
-        # environment, so an undefined variable inside the term fails the
-        # templating ("'ssh_key' is undefined" -> wrapped by the task-arg
-        # finalization with the param it failed on) instead of the term
-        # degrading to ""/the raw literal and the lookup plugin receiving
-        # an empty argument. The lenient render_nested below cannot detect
-        # this, so the same strict-undefined probe the hand-rolled lookup
-        # dispatch runs for its own re-render answers it - nil when the
-        # constant consumes no undefined value (a defined variable, a
-        # `| default(...)` guard). Skipped when the constant itself carries
-        # a lookup/query call: the probe's strict render would EXECUTE it
-        # and the real render below would execute it again.
-        if !raw.includes?("lookup(") && !raw.includes?("query(") &&
-           (message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx)))
-          raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
-        end
-        rendered = begin
-          render_nested(ctx, raw)
-        rescue
-          raw
-        end
-        KrikriJinja.from_json_any(Krikri.parse_json_or_python_literal(rendered))
+      terms.map { |term| prepare_lookup_term(term, ctx) }
+    end
+
+    # One lookup TERM: a string carrying markers is the double-templated
+    # constant above, and a container of them is the same rule applied to
+    # every leaf (LookupTerms#deep_render - ansible's templating of a term
+    # recurses into containers, see that module for the live divergence).
+    private def self.prepare_lookup_term(term : AnyValue, ctx : KrikriJinja::Context) : AnyValue
+      raw = term.raw
+      if raw.is_a?(String)
+        return term unless LookupTerms.templated_leaf?(raw)
+        prepare_lookup_term_string(raw, ctx)
+      elsif LookupTerms.templated_leaves?(term)
+        LookupTerms.deep_render(term) { |leaf| prepare_lookup_term_string(leaf, ctx) }
+      else
+        term
       end
+    end
+
+    private def self.prepare_lookup_term_string(raw : String, ctx : KrikriJinja::Context) : AnyValue
+      # Host-derived text (register results, !unsafe scalars, anything
+      # the taint registry tracks) is verbatim DATA, never template
+      # source - the same gate every other re-render path consults. A
+      # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout
+      # flowing into a lookup term must print verbatim, not execute.
+      return AnyValue.new(raw) if UnsafeValues.unsafe_text?(raw)
+      # Same ansible-core 2.19 "Jinja constant strings should not contain
+      # embedded templates" warning the hand-rolled lookup dispatch emits
+      # for its own re-render of such a term: this is the native-typed
+      # whole-span route (set_fact values, debug msg containers), where
+      # the same double-templated lookup constant renders HERE instead -
+      # leaving that route silent would warn for one idiom shape and not
+      # another. Only with a task param registered on the current fiber
+      # (no task context, no warning), and before the render, matching
+      # where _trust_jinja_constants warns.
+      VariableSubstitutor::ExpressionEvaluator.emit_jinja_const_template_warning if raw.includes?("{{")
+      # Ansible re-renders the constant under its strict-undefined
+      # environment, so an undefined variable inside the term fails the
+      # templating ("'ssh_key' is undefined" -> wrapped by the task-arg
+      # finalization with the param it failed on) instead of the term
+      # degrading to ""/the raw literal and the lookup plugin receiving
+      # an empty argument. The lenient render_nested below cannot detect
+      # this, so the same strict-undefined probe the hand-rolled lookup
+      # dispatch runs for its own re-render answers it - nil when the
+      # constant consumes no undefined value (a defined variable, a
+      # `| default(...)` guard). Skipped when the constant itself carries
+      # a lookup/query call: the probe's strict render would EXECUTE it
+      # and the real render below would execute it again.
+      if !raw.includes?("lookup(") && !raw.includes?("query(") &&
+         (message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx)))
+        raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
+      end
+      rendered = begin
+        render_nested(ctx, raw)
+      rescue
+        raw
+      end
+      KrikriJinja.from_json_any(Krikri.parse_json_or_python_literal(rendered))
     end
 
     # The strict-undefined probe's variable scope for a lookup-term

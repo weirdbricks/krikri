@@ -6,6 +6,25 @@ module Krikri
     # evaluation - extracted verbatim from expression_evaluator.cr
     # (lookup-dispatch split).
     class ExpressionEvaluator
+      # first_found's params term as real ansible hands it to the plugin:
+      # templated recursively, so a candidate carrying `{{ env_type }}`
+      # with `env_type` set nowhere fails the task's own templating before
+      # first_found runs. Without that the still-raw candidate simply
+      # missed, and the caller's `errors='ignore'`/`skip: true` turned the
+      # miss into an empty result real never produced (see
+      # LookupTerms#deep_render).
+      private def first_found_params(part : String) : JSON::Any
+        # The params variable's own leaves carry their declarations into this
+        # render too: a fact read by a candidate now happens HERE rather than
+        # inside evaluate_first_found's per-entry render, and ansible's
+        # INJECT_FACTS_AS_VARS deprecation must keep pointing at the leaf's
+        # own position in the role's vars (see
+        # #with_lookup_params_container, l3d.ntp's ntp__vars case).
+        VarSubstitutor.with_lookup_params_container(part.strip, @vars) do
+          render_lookup_term_leaves(first_found_params_value(part))
+        end
+      end
+
       # first_found's dict/list params value must reach evaluate_first_found
       # RAW (nested {{ }} intact): resolve_plus_operand's generic
       # re-templating renders nested templates LENIENTLY, which would turn
@@ -13,7 +32,7 @@ module Krikri
       # into the literal "undefined.yml" before the strict per-entry
       # rendering in evaluate_first_found ever sees it. A scalar/string
       # params (itself a template) keeps the generic path.
-      private def first_found_params(part : String) : JSON::Any
+      private def first_found_params_value(part : String) : JSON::Any
         expr = part.strip
         # A params argument written as a quoted literal carrying its own
         # `{{ }}` span (`q('first_found', 'tasks/{{ ansible_os_family
