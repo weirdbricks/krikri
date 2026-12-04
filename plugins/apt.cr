@@ -7,6 +7,7 @@ require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/apt_lock_retry"
 require "../src/krikri/plugin_helpers/apt_deb_install"
 require "../src/krikri/plugin_helpers/apt_locale"
+require "../src/krikri/plugin_helpers/apt_package_name"
 
 module Krikri
   # APT Plugin - Debian/Ubuntu package management
@@ -50,6 +51,7 @@ module Krikri
     include AptLockRetry
     include AptDebInstall
     include AptLocale
+    include AptPackageName
     include PluginHelpers::AnsibleArgValidation
 
     # See AptDebInstall#deb_suppress_cache_backfill! - the apt plugin owns
@@ -1271,17 +1273,6 @@ module Krikri
       # correctly yields "") into "no packages, cache update only" and
       # reported ok where Ansible fails the task.
       name_param.split(",").map(&.strip)
-    end
-
-    # apt.py routes a name containing any of `*?[]!` through its fnmatch
-    # expansion, which fails a no-match with the plural "No package(s)
-    # matching 'X' available" (no "is") instead of the plain-name wording.
-    private def no_package_msg(name : String) : String
-      if name.matches?(/[*?\[\]!]/)
-        "No package(s) matching '#{name}' available"
-      else
-        "No package matching '#{name}' is available"
-      end
     end
 
     # apt.py's expand_pkgspec_from_fnmatches, which every install/remove

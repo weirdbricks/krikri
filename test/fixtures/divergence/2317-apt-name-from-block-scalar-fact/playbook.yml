@@ -1,0 +1,30 @@
+---
+# Issue #2317: gwerlas.system's "APT - Install" (tasks/packages/apt/
+# install.yml:1) over the `system_packages` fact its tasks/facts.yml builds
+# with a `|` block scalar. The task is the role's, with `become` dropped (a
+# corpus case runs unprivileged) and the package list reduced to two every
+# Debian host already has, so neither engine touches system state: what
+# diverged is the fact's TYPE, not what gets installed. Real ansible sees
+# the list and reports ok; this engine kept the joined repr STRING, so apt
+# took `['bash'` as a glob name and failed the task with "No package(s)
+# matching '['bash'' available", stopping the role three quarters of the
+# way through (exit 2 against ansible's 0).
+- name: APT - Install
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set the package list the way gwerlas.system's facts.yml does
+      ansible.builtin.set_fact:
+        system_packages: |
+          {{
+            (['bash'] + ['dpkg']) | sort | unique
+          }}
+
+    - name: APT - Install
+      environment:
+        LANGUAGE: en_US
+      ansible.builtin.apt:
+        autoremove: true
+        name: "{{ system_packages }}"
+        state: present
+      register: result

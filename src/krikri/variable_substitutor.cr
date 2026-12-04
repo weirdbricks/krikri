@@ -2039,6 +2039,43 @@ module Krikri
           raw.starts_with?("{{") && raw.ends_with?("}}")
       end
 
+      # The template text Jinja actually tokenizes: its lexer drops exactly
+      # ONE trailing newline sequence before parsing
+      # (keep_trailing_newline defaults to false and ansible-core never
+      # turns it on), so a `|` block scalar - how a role writes a
+      # multi-line `{{ ... }}` - is still ONE output node to Ansible, while
+      # a LEADING newline or a trailing space after the `}}` is literal
+      # text joining a second node (live-verified matrix vs ansible-playbook
+      # 2.21.6). Every "is this value one whole span?" verdict reads its
+      # source through here: otherwise a multi-line template silently stops
+      # being native-typed - gwerlas.system's `system_packages: |` fact
+      # (issue #2317) stayed the STRING `"['acl', 'apparmor', ...]"` and its
+      # `apt: name: "{{ system_packages }}"` failed the whole run with "No
+      # package(s) matching '['acl'' available" where real installed every
+      # package in the list.
+      def self.template_source(raw : String) : String
+        if raw.ends_with?("\r\n")
+          raw[0...-2]
+        elsif raw.ends_with?('\n') || raw.ends_with?('\r')
+          raw[0...-1]
+        else
+          raw
+        end
+      end
+
+      # Whether *raw* is exactly one `{{ }}` span owning the whole value -
+      # the native-typing verdict (set_fact and any action plugin whose
+      # result keeps the arg's own type, a debug/assert msg element, a
+      # re-read variable value) once Jinja's trailing newline is gone
+      # (#template_source), quote-aware so a nested `'{{ var }}'` string
+      # literal inside the expression stays part of that one span
+      # (VarSubstitutor.single_top_level_span?). #whole_span_exact? stays
+      # the narrower non-quote-aware form the render-to-text paths use.
+      def self.whole_span_top_level?(raw : String) : Bool
+        source = template_source(raw)
+        source == source.strip && VarSubstitutor.single_top_level_span?(source)
+      end
+
       # ansible-core 2.19 native typing for a WHOLE-single-span
       # `{{ expr }}` value (the template's whole AST is one output node
       # wrapping one expression): the expression's own result TYPE is the

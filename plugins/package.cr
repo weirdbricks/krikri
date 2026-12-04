@@ -5,6 +5,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/apt_lock_retry"
 require "../src/krikri/plugin_helpers/apt_deb_install"
 require "../src/krikri/plugin_helpers/apt_locale"
+require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
@@ -66,6 +67,7 @@ module Krikri
     include AptLockRetry
     include AptDebInstall
     include AptLocale
+    include AptPackageName
 
     # Real apt.py's module-wide run_command_environ_update (see the
     # AptLocale helper): probed once per invocation like Ansible's
@@ -1901,17 +1903,6 @@ module Krikri
       ok_result.extra["stdout"] = JSON::Any.new(result[:stdout])
       ok_result.extra["stderr"] = JSON::Any.new(result[:stderr])
       ok_result
-    end
-
-    # apt.py sends a name containing any of `*?[]!` through its fnmatch
-    # expansion, which fails a no-match with the plural "No package(s)
-    # matching 'X' available" (no "is") instead of the plain-name wording.
-    private def no_package_msg(name : String) : String
-      if name.matches?(/[*?\[\]!]/)
-        "No package(s) matching '#{name}' available"
-      else
-        "No package matching '#{name}' is available"
-      end
     end
 
     # Ansible's package action plugin delegates to apt.py, which resolves
