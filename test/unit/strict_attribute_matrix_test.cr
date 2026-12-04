@@ -418,4 +418,41 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
     end
     error.message.must_equal("'ansible.module_utils._internal._datatag._AnsibleTaggedStr object' has no attribute ''")
   end
+
+  # Issue #2330 (b1-systems.suseconnect, live-verified vs ansible-core
+  # 2.21.6): the same scalar subscript miss must still fail when it is
+  # nested INSIDE a larger expression - a dict literal's key, a filter
+  # argument, a comparison operand. Nothing walked those for a miss (the
+  # chain walker only takes a whole plain chain, and the engine's scalar
+  # branch hands back a hintless undefined the strict probe never raises
+  # on), so the miss silently rendered as a dict key instead of failing
+  # arg finalization.
+  it "raises a scalar subscript miss nested inside an expression (issue #2330)" do
+    vars = matrix_vars_hash
+
+    raising = {
+      "{s['missing']: 1}"              => "object of type 'str' has no attribute 'missing'",
+      "d | combine({s['missing']: 1})" => "object of type 'str' has no attribute 'missing'",
+      "s['missing'] == 'x'"            => "object of type 'str' has no attribute 'missing'",
+      "{n['missing']: 1}"              => "object of type 'int' has no attribute 'missing'",
+    }
+    raising.each do |expr, message|
+      error = assert_raises(Krikri::UndefinedVariableError, "expected {{ #{expr} }} to fail") do
+        Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true)
+      end
+      error.message.must_equal(message)
+    end
+
+    # The tolerated idioms keep tolerating the miss: a `| default(...)`
+    # answering it, and the operators that may skip the read entirely.
+    tolerated = {
+      "s['missing'] | default('z')"   => "z",
+      "s['missing'] is defined"       => "False",
+      "false and s['missing'] == 'x'" => "False",
+    }
+    tolerated.each do |expr, value|
+      Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true).must_equal(
+        value, "expected {{ #{expr} }} to tolerate the nested miss and render #{value.inspect}")
+    end
+  end
 end

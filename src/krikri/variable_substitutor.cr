@@ -1749,6 +1749,68 @@ module Krikri
     spans
   end
 
+  # A quoted-key chain that sits INSIDE a larger expression (`{item['k']: 1}`,
+  # `combine({item['k']: 1})`, `item['k'] == 'x'`) and misses on a SCALAR
+  # base. Jinja's getitem falls back to getattr there, so the read is
+  # undefined exactly like a dict miss - but the engine's scalar branches
+  # hand back the shared, hintless undefined, which never raises even under
+  # the strict probe, and dict_attribute_miss_name only walks a whole plain
+  # chain. Result: the miss stayed silent and the undefined silently became
+  # a dict literal's key (rendered as the "\0u" key marker) instead of
+  # failing arg finalization. b1-systems.suseconnect (issue #2330,
+  # live-verified vs ansible-core 2.21.6) hits it through a check-mode
+  # skip: `with_items: "{{ _status['stdout'] | default([]) }}"` over an
+  # empty registered stdout loops once with item "", so
+  # `suseconnect_status | combine({item['identifier']: {...}})` must fail
+  # with "object of type 'str' has no attribute 'identifier'".
+  #
+  # Deliberately narrow, the way mid_chain_index_failure_message is:
+  # - the WHOLE expression (and a direct `(`-argument) is left to the
+  #   existing chain probes, which already word those misses;
+  # - an operand answered by an undefined-tolerant first filter
+  #   (`| default(...)`) is skipped, and so is any expression carrying the
+  #   operators that may skip or tolerate the read (see the keyword
+  #   carve-out below);
+  # - a match inside a quoted literal is never an operand, and the miss has
+  #   to be the FINAL step of a chain whose prefix is a bare identifier path
+  #   resolving to a scalar - anything richer (a dynamic `hostvars[x]` key,
+  #   nested brackets, calls) is declined rather than evaluated
+  #   speculatively, so today's lenient behavior is kept.
+  def self.nested_quoted_key_miss_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    return nil unless expr.includes?("['") || expr.includes?("[\"")
+    stripped = expr.strip
+    # The same keyword carve-out mid_chain_index_failure_message uses:
+    # `is`-tests and the ternary/boolean operators may make Ansible never
+    # evaluate the read at all (`false and item['x']` renders False),
+    # so those shapes keep the lenient behavior that matches them today.
+    return nil if stripped.matches?(/\b(?:if|else|is|and|or|not)\b/)
+    quoted = quoted_literal_spans(stripped)
+    stripped.scan(QUOTED_KEY_CHAIN_SHAPE).each do |match|
+      cand = match[0]
+      start = match.begin(0)
+      next if quoted.any? { |(from, to)| start >= from && start < to }
+      next if start.zero? && cand.size == stripped.size
+      next if start.positive? && stripped[start - 1] == '('
+      step = cand.rindex('[')
+      next unless step
+      prefix = cand[0...step]
+      next unless prefix.matches?(/\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\z/)
+      base = VariableSubstitutor::VariableLookup.new(vars).resolve(prefix)
+      next unless base
+      next if base.raw.as?(Hash) || base.raw.as?(Array)
+      after = stripped[(start + cand.size)..].lstrip
+      # split_chain drops the empty head a leading `|` produces, so the
+      # first filter is part 0 here.
+      if after.starts_with?('|')
+        first_filter = VariableSubstitutor::FilterEngine.split_chain(after)[0]?
+        next if first_filter && undefined_tolerant_filter?(first_filter)
+      end
+      next unless missing_key = dict_attribute_miss_name(cand, vars)
+      return dict_attribute_miss_message(missing_key, miss_type)
+    end
+    nil
+  end
+
   # The strict-undefined PROBE for missing-attribute access on NATIVE
   # dict/list/scalar values (ansible-core 2.19 StrictUndefined semantics,
   # live-verified against 2.19.11): re-evaluates *expr* ONCE on the
@@ -6942,6 +7004,15 @@ module Krikri
         # a side-effecting lookup(...)/query(...) base is never evaluated a
         # second time.
         if msg = Krikri.bracket_index_failure_message(inner, @vars)
+          raise UndefinedVariableError.new(msg)
+        end
+        # A scalar subscript miss NESTED inside the expression (a dict
+        # literal key inside a filter argument, a comparison operand) is
+        # invisible to every probe above: it is no plain chain, and the
+        # engine's scalar branches return a hintless undefined that the
+        # strict probe never raises on - so the miss silently rendered as
+        # the "\0u" key marker instead of failing the arg (issue #2330).
+        if msg = Krikri.nested_quoted_key_miss_message(inner, @vars)
           raise UndefinedVariableError.new(msg)
         end
         # Every other shape (literals, function calls, operators,
