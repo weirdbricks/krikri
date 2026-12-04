@@ -116,6 +116,24 @@ describe "divergence transcript" do
       .must_equal("started 2026-11-28T08_30_32_869Z\n")
   end
 
+  it "masks apt's package-cache mtime, which moves with the host's apt lists" do
+    # The apt module reports `cache_update_time` on every result it prints: the
+    # mtime of the run host's own apt package cache. Issue #2289's case was
+    # recorded with one value and replayed with another (3295 bytes against
+    # 3295 bytes), so a committed recording could only replay on the machine
+    # that captured it, until its lists were updated.
+    recorded = %(failed: [localhost] => {"changed": false, "cache_update_time": 1795915346, "msg": "x"}\n)
+    replayed = %(failed: [localhost] => {"changed": false, "cache_update_time": 1796362962, "msg": "x"}\n)
+    normalized = Krikri::DivergenceTranscript.normalize(recorded, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(replayed, ""))
+    normalized.must_equal(%(failed: [localhost] => {"changed": false, "cache_update_time": <APT_CACHE_TIME>, "msg": "x"}\n))
+  end
+
+  it "leaves a cache_update_time-like value alone outside that key" do
+    line = %({"cache_updated": false, "cache_update_time_ago": 1795915346}\n)
+    Krikri::DivergenceTranscript.normalize(line, "").must_equal(line)
+  end
+
   it "masks copy's content staging path, which every run draws at random" do
     # DEFAULT_LOCAL_TMP is a fresh ansible-local-<pid><rnd> per process and the
     # staged file is a tempfile.mkstemp(prefix='.') name, so two real ansible

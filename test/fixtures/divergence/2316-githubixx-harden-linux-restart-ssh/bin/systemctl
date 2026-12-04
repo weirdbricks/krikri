@@ -1,0 +1,31 @@
+#!/bin/sh
+# systemctl double for a socket-activated sshd (Ubuntu 24.04: ssh.socket is
+# `Accept=no` and `RequiredBy=ssh.service`, so it keeps listening whether or
+# not ssh.service runs, and ssh.service's own ActiveState is what the service
+# module reads). The host starts with ssh.service up, and a stop is remembered
+# in a marker file beside this script so the next probe reads what the real
+# stop left behind.
+here=$(dirname "$0")
+marker="$here/stopped"
+
+case "$1" in
+  show)
+    if [ -f "$marker" ]; then active=inactive; else active=active; fi
+    printf 'LoadState=loaded\nActiveState=%s\nUnitFileState=enabled\nTriggeredBy=ssh.socket\n' "$active"
+    ;;
+  is-active)
+    printf 'active\n'
+    ;;
+  is-enabled)
+    printf 'enabled\n'
+    ;;
+  start)
+    rm -f "$marker"
+    ;;
+  stop)
+    : > "$marker"
+    ;;
+  *)
+    ;;
+esac
+exit 0

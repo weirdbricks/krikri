@@ -117,7 +117,12 @@ describe "service plugin - use: service on a systemd host" do
       result["changed"].as_bool.must_equal(false)
       calls = read_use_service_calls(log)
       calls.includes?("show krikri-fake-svc").must_equal(true)
-      calls.includes?("is-enabled krikri-fake-svc").must_equal(true)
+      # Ansible's own enabled check is `systemctl is-enabled '<name>' -l`
+      # (long/no-truncate), and the plugin has to ask exactly that: `-l` is what
+      # makes an aliased unit's answer multi-line, which is the string Ansible
+      # compares (see SystemdEnabledState). A bare `is-enabled` would pin a
+      # query no engine makes.
+      calls.includes?("is-enabled krikri-fake-svc -l").must_equal(true)
       # The SysV chain (the `service` binary / an init script) must not
       # be what answered: every recorded call belongs to systemctl.
       calls.any? { |call| call.starts_with?("krikri-fake-svc ") }.must_equal(false)

@@ -12,10 +12,10 @@ module Krikri
   module DivergenceTranscript
     # What a case's scratch directory is rewritten to. The scratch path, the
     # order of convert_bool's boolean enumeration, the values of command/shell's
-    # three timing fields, the stamp in npm's own debug-log file name, copy's
-    # random content-staging path and the recording machine's name in a
-    # missing-library message below are the only normalized things; everything
-    # else in a transcript has to match byte for byte.
+    # three timing fields, the stamp in npm's own debug-log file name, apt's
+    # cache_update_time, copy's random content-staging path and the recording
+    # machine's name in a missing-library message below are the only normalized
+    # things; everything else in a transcript has to match byte for byte.
     WORK = "<WORK>"
 
     # command/shell report `start`/`end`/`delta`, and all three are the wall
@@ -49,6 +49,16 @@ module Krikri
     NPM_LOG_STAMP = /(\.npm\/_logs\/)\d{4}-\d\d-\d\dT\d\d_\d\d_\d\d_\d+Z(?=-debug-)/
     NPM_LOG_TIME  = "<NPM_LOG_TIME>"
 
+    # apt's module reports `cache_update_time`, the mtime of the host's own apt
+    # package cache, on every result it prints. A recording could only replay
+    # where that cache still carried the recorded mtime: package-list updates
+    # move it, so issue #2289's case diverged on this value alone (3295 bytes
+    # against 3295 bytes) long after it was recorded. Only the integer after
+    # that JSON key is replaced; the key, its quoting and the rest of the
+    # result still have to match.
+    APT_CACHE_TIME  = /"cache_update_time": \d+/
+    APT_CACHE_STAMP = %("cache_update_time": <APT_CACHE_TIME>)
+
     # copy's content staging file (issue #2050): DEFAULT_LOCAL_TMP is a fresh
     # `ansible-local-<pid><rnd>` per process and the file inside it is a
     # tempfile.mkstemp(prefix='.') name, so the whole staged path is drawn at
@@ -72,10 +82,11 @@ module Krikri
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration, blank the command timing values, mask npm's
-    # debug-log stamp and hide the recording machine's name. A transcript can
-    # name the case directory dozens of times (Origin blocks, `included:`
-    # lines, every copied role path) and each run happens in a fresh directory,
-    # so the path is the one path that cannot be pinned verbatim.
+    # debug-log stamp, mask apt's package-cache mtime and hide the recording
+    # machine's name. A transcript can name the case directory dozens of times
+    # (Origin blocks, `included:` lines, every copied role path) and each run
+    # happens in a fresh directory, so the path is the one path that cannot be
+    # pinned verbatim.
     def self.normalize(text : String, work_dir : String, hostname : String = System.hostname) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
@@ -86,6 +97,7 @@ module Krikri
       text = text.gsub(NPM_LOG_STAMP) do |_match, captures|
         "#{captures[1]}#{NPM_LOG_TIME}"
       end
+      text = text.gsub(APT_CACHE_TIME, APT_CACHE_STAMP)
       text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
       unless hostname.empty?
         text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
