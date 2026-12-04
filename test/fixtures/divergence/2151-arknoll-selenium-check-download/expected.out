@@ -16,6 +16,9 @@ changed: [localhost]
 TASK [Download Selenium] *******************************************************
 ok: [localhost]
 
+TASK [Stop the mirror] *********************************************************
+ok: [localhost]
+
 PLAY RECAP *********************************************************************
-localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=6    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 

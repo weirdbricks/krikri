@@ -151,6 +151,27 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(line, "").must_equal(line)
   end
 
+  it "masks the per-task staging directory a module was handed (issue #2314)" do
+    # unarchive's action plugin copies a controller-side src: into the shell
+    # plugin's mkdtemp dir and the module reports THAT path, so the name is new
+    # on every run; two real ansible runs disagree on it like the two engines
+    # do. The home above it is masked too: real resolves `~` from the passwd
+    # entry rather than $HOME, so a replay's scratch HOME moves only krikri's.
+    recorded = %({"cmd": ["/usr/bin/tar", "-f", "/home/u/.ansible/tmp/ansible-tmp-1796377327.1617637-2374483-162505585278327/source"]}\n)
+    replayed = %({"cmd": ["/usr/bin/tar", "-f", "/tmp/case/home/.ansible/tmp/ansible-tmp-1796390854.32979-3169169-204308426691228/source"]}\n)
+    normalized = Krikri::DivergenceTranscript.normalize(recorded, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(replayed, ""))
+    normalized.must_equal(%({"cmd": ["/usr/bin/tar", "-f", "<ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/source"]}\n))
+  end
+
+  it "masks every path inside the staging directory, but no lookalike name" do
+    line = "src: /home/u/.ansible/tmp/ansible-tmp-1796377327.1617637-2374483-162505585278327/notes.txt\n"
+    Krikri::DivergenceTranscript.normalize(line, "").must_equal(
+      "src: <ANSIBLE_HOME>/.ansible/tmp/ansible-tmp-<RND>/notes.txt\n")
+    untouched = "src: /home/u/.ansible/tmp/ansible-tmp-archive.tar.gz\n"
+    Krikri::DivergenceTranscript.normalize(untouched, "").must_equal(untouched)
+  end
+
   it "concatenates stdout then stderr and normalizes both" do
     stdout = "PLAY [/tmp/case/play.yml] ***\nok: [localhost]\n"
     stderr = "[WARNING]: /tmp/case/roles/r/defaults/main.yml:2:22\n"

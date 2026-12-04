@@ -47,3 +47,13 @@ Before the fix krikri dies in the seeding task with the round's own
 
 `expected.out` was captured with `bin/krikri-capture-case` from real
 ansible-core 2.21.6.
+
+The play's closing `Stop the mirror` task (and the pid the mirror writes) is
+there because the mirror used to outlive its own run by up to its `LIFETIME`:
+replaying the corpus twice within two minutes made the second run `wait_for`
+the first run's expiring listener and then download from a port that had just
+gone quiet - `Request failed: <urlopen error [Errno 111] Connection refused>`,
+a failure with nothing to do with either engine. A mirror that cannot bind
+because another run still holds the port now waits for it for its own lifetime
+instead of giving up after five seconds, and the pid is written before that
+wait so the play always has something to kill.

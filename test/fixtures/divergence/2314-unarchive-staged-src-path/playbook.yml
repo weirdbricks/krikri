@@ -1,0 +1,40 @@
+# cloudalchemy.systemd_exporter tasks/install.yml's "Unpack
+# systemd_exporter binary" verbatim, except for what cannot run in the
+# corpus:
+# - `delegate_to: localhost` / `become: false` are dropped (the replay is
+#   already a local run, and the divergence survives without them - real
+#   stages its copy either way).
+# - the role's `creates:` guard is dropped: it only guards the unpack, and
+#   the case is about what the failing task reports.
+# - the role's get_url download is replaced by a seed task that
+#   base64-decodes the archive checked in beside this playbook.
+# - `dest:` is a symlink to the unpack directory. Real's fail_json ends
+#   with add_path_info(dest), which lstat()s the dest PARAM: for a plain
+#   directory that is the scratch filesystem's own directory size, which
+#   differs between the capture scratch (/tmp, a tmpfs) and the suite's
+#   (test/tmp), so no recording could replay. Against a symlink it is the
+#   link's fixed mode/size/state, identical wherever the case runs.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create the unpack directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/unpacked"
+        state: directory
+
+    - name: Point the unpack destination at it
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dest"
+        src: unpacked
+        state: link
+
+    - name: Seed the systemd_exporter archive
+      ansible.builtin.shell:
+        cmd: base64 -d {{ playbook_dir }}/archive.b64 > {{ playbook_dir }}/systemd_exporter-0.4.0.linux-amd64.tar.gz
+      changed_when: false
+
+    - name: Unpack systemd_exporter binary
+      ansible.builtin.unarchive:
+        src: "{{ playbook_dir }}/systemd_exporter-0.4.0.linux-amd64.tar.gz"
+        dest: "{{ playbook_dir }}/dest"
+      check_mode: false
