@@ -2143,10 +2143,19 @@ module Krikri
       # 1.156.0 - buluma.victoriametrics' `victoriametrics_version2:
       # "{{ ... | regex_search(...) }} "` printed "1.156.0" where ansible
       # printed "1.156.0 " in round29938279 (issue #2272).
+      #
+      # The verdict is taken on #template_source, the same trailing-newline
+      # adjustment every other whole-span check makes: Jinja's lexer drops
+      # one trailing newline before parsing, so a `|` block scalar holding a
+      # single `{{ }}` is still one output node (#2317). Reading the raw text
+      # instead made the native typing below miss that shape entirely -
+      # gwerlas.system's `system_manage_storages: |` reached its bare
+      # `when:` as the STRING "False\n" where ansible keeps the bool, failing
+      # the task on the strict conditional check (issue #2324).
       def self.whole_span_exact?(raw : String) : Bool
-        inner = raw.strip
-        raw == inner && (raw.split("{{").size - 1) == 1 && (raw.split("}}").size - 1) == 1 &&
-          raw.starts_with?("{{") && raw.ends_with?("}}")
+        source = template_source(raw)
+        source == source.strip && (source.split("{{").size - 1) == 1 && (source.split("}}").size - 1) == 1 &&
+          source.starts_with?("{{") && source.ends_with?("}}")
       end
 
       # The template text Jinja actually tokenizes: its lexer drops exactly
