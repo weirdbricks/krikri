@@ -210,7 +210,17 @@ module Krikri
     end
 
     def execute_inner : PluginResult
-      resolve_param_aliases!
+      # AnsibleModule's _handle_aliases runs before the module body reads
+      # any parameter, so apt.py sees `update-cache=yes` exactly as
+      # `update_cache=yes`, `default-release` as `default_release`, and so
+      # on. Nothing here did that copy: every read below only ever looked
+      # for the canonical key, so a playbook using an alias spelling
+      # silently ran a no-op. AlbanAndrieu.ansible_jenkins_slave's
+      # "jenkins-slave | Update the apt cache (in case of issue)" is
+      # `action: apt update-cache=yes` (round 29913583): real ansible
+      # reported changed, this engine ok, because the refresh request never
+      # reached the cache-update branch.
+      resolve_param_aliases!(APT_SPEC)
 
       # Real apt.py's first statement - before AnsibleModule is built, so
       # before every argument check below - is its module-level `import apt`.
@@ -1194,24 +1204,6 @@ module Krikri
         # Unreachable in practice: state was already validated against
         # real apt.py's choice list at module-setup above.
         choices_error("state", APT_STATES, state)
-      end
-    end
-
-    # AnsibleModule's own _handle_aliases copies an alias spelling onto its
-    # canonical spec key before the module body reads any parameter, so
-    # apt.py sees `update-cache=yes` exactly as `update_cache=yes`,
-    # `default-release` as `default_release`, and so on. Nothing in this
-    # plugin did that copy: every read below only ever looked for the
-    # canonical key, so a playbook using an alias spelling silently ran a
-    # no-op. AlbanAndrieu.ansible_jenkins_slave's "jenkins-slave | Update
-    # the apt cache (in case of issue)" is `action: apt update-cache=yes`
-    # (round 29913583): real ansible reported changed, this engine ok,
-    # because the refresh request never reached the cache-update branch.
-    private def resolve_param_aliases! : Nil
-      APT_SPEC.each do |canonical, aliases|
-        aliases.each do |alias_name|
-          @params[canonical] = @params[alias_name] if @params.has_key?(alias_name)
-        end
       end
     end
 

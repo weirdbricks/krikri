@@ -77,17 +77,15 @@ module Krikri
     # any->any tuple, so each run's rules overwrote each other's action
     # (allow, then limit, then allow...) and never converged.
     PARAM_ALIASES = {
-      "policy"   => "default",
-      "if"       => "interface",
-      "if_in"    => "interface_in",
-      "if_out"   => "interface_out",
-      "from"     => "from_ip",
-      "src"      => "from_ip",
-      "dest"     => "to_ip",
-      "to"       => "to_ip",
-      "port"     => "to_port",
-      "protocol" => "proto",
-      "app"      => "name",
+      "default"       => ["policy"],
+      "interface"     => ["if"],
+      "interface_in"  => ["if_in"],
+      "interface_out" => ["if_out"],
+      "from_ip"       => ["from", "src"],
+      "to_ip"         => ["dest", "to"],
+      "to_port"       => ["port"],
+      "proto"         => ["protocol"],
+      "name"          => ["app"],
     }
 
     # Raised by #ufw_exec when a ufw command exits non-zero, carrying
@@ -119,11 +117,7 @@ module Krikri
 
     def initialize(config : JSON::Any)
       super(config)
-      PARAM_ALIASES.each do |alias_name, canonical|
-        if (value = @params[alias_name]?) && !@params.has_key?(canonical)
-          @params[canonical] = value
-        end
-      end
+      resolve_param_aliases!(PARAM_ALIASES)
     end
 
     def execute : PluginResult
