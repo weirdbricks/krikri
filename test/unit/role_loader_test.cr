@@ -257,6 +257,48 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).must_include("t")
   end
 
+  it "resolves a nested role include's `..` source from the top of the tasks tree, the path real prints" do
+    # Issue #2334 (ansible-lockdown.rhel9_stig): the role's own
+    # tasks/main.yml -> tasks/Cat2/main.yml -> tasks/Cat2/RHEL-09-411xxx.yml
+    # chain ends in an include_tasks: whose `file: ../parse_etc_passwd.yml`
+    # climbs out of Cat2/. Real prints the collapsed
+    # `included: <role>/tasks/parse_etc_passwd.yml` because its raw
+    # candidate is anchored at the top of the role's tasks/ tree, and only
+    # a candidate that does not exist falls through to an unfrackpath'd
+    # (abspath) one; joining the ascent onto the including file's own
+    # directory printed `<role>/tasks/Cat2/../parse_etc_passwd.yml`
+    # instead.
+    build_role("stig_tasks") do |role|
+      role.tasks(<<-YAML)
+        - name: PRELIM | Run Cat 2 tasks
+          ansible.builtin.import_tasks: Cat2/main.yml
+        YAML
+      write(File.join(role.role_dir, "tasks", "Cat2", "main.yml"), <<-YAML)
+        - name: Run Cat 2 STIG 411xxx User - Account tasks
+          ansible.builtin.import_tasks: RHEL-09-411xxx.yml
+        YAML
+      write(File.join(role.role_dir, "tasks", "Cat2", "RHEL-09-411xxx.yml"), <<-YAML)
+        - name: Re-parse passwd file
+          ansible.builtin.include_tasks:
+            file: ../parse_etc_passwd.yml
+        YAML
+      write(File.join(role.role_dir, "tasks", "parse_etc_passwd.yml"), <<-YAML)
+        - name: PRELIM | Parse /etc/passwd
+          ansible.builtin.debug:
+            msg: parsed
+        YAML
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- stig_tasks"), fresh_play, roles_root)
+    reparse = tasks.find(&.name.==("Re-parse passwd file")) || raise "nested include task was not parsed"
+    # The include's own directory is the Cat2 file it was written in - that
+    # is what makes the ascent collapse instead of being joined onto it.
+    reparse.include_file.must_equal("../parse_etc_passwd.yml")
+    reparse.include_file_dir.must_equal(File.join(roles_root, "roles", "stig_tasks", "tasks", "Cat2"))
+    resolved = Krikri::PlaybookParser.resolve_include_path(reparse.include_file.as(String), reparse.include_file_dir.as(String))
+    resolved.must_equal(File.join(roles_root, "roles", "stig_tasks", "tasks", "parse_etc_passwd.yml"))
+  end
+
   it "runs meta/main.yml dependencies before the role's own tasks" do
     build_role("base") { |role| role.tasks(<<-YAML) }
       - name: base task

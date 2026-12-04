@@ -1,0 +1,9 @@
+---
+# ansible-lockdown.rhel9_stig's include chain, trimmed to the three
+# include_tasks: levels plus the task that re-parses /etc/passwd: the
+# divergence is the `included:` line of the deepest one (issue #2334).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - stig_tasks

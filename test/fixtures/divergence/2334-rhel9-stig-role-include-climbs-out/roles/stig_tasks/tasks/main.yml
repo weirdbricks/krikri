@@ -1,0 +1,7 @@
+---
+- name: "PRELIM"
+  tags: always
+  block:
+    - name: "PRELIM | Run Cat 2 tasks"
+      ansible.builtin.include_tasks:
+        file: Cat2/main.yml
