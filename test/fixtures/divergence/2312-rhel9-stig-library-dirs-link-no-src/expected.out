@@ -1,0 +1,12 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [MEDIUM | RHEL-09-232210 | PATCH | RHEL 9 library directories must be owned by root.] ***
+ok: [localhost] => (item=/lib)
+ok: [localhost] => (item=/lib64)
+ok: [localhost] => (item=/usr/lib)
+ok: [localhost] => (item=/usr/lib64)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
