@@ -13,9 +13,13 @@ The rest of the wire behaviour matters too, because the case is judged under
 --check: a `Last-Modified` in the past plus If-Modified-Since support is what
 gives the role's second (check-mode) task the 304 real ansible turns into "ok".
 
-Started by the case's playbook as `python3 mirror.py <port>`; it forks itself
-into the background so the command task returns immediately, gives up after
-REQUESTS requests or LIFETIME seconds, and prints nothing.
+Started by the case's playbook as `python3 mirror.py <port> [<pid file>]`; it
+forks itself into the background so the command task returns immediately,
+gives up after REQUESTS requests or LIFETIME seconds, and prints nothing. The
+play's last task kills the pid written to the pid file, so a finished run
+never leaves a listener behind whose own deadline would fall in the middle of
+the next run - that handover made the case fail whenever the corpus was
+replayed twice within LIFETIME seconds.
 """
 
 import os
@@ -87,15 +91,36 @@ def bind(port):
     return server
 
 
-def serve(port):
-    server = None
-    # A previous run's mirror may still be listening (it outlives its play by
-    # up to LIFETIME seconds); it serves the same bytes, so just leave it.
-    for _ in range(50):
+def bind_within(port, seconds):
+    """An HTTPServer listening on 127.0.0.1:port, or None after *seconds*.
+
+    A previous run's mirror can still be holding the port (it outlives its play
+    by up to LIFETIME seconds, and a run that never got as far as the play's
+    kill task leaves it for that whole span); it serves the same bytes, but
+    binding behind it would leave this run with no server of its own the
+    moment it goes. Wait for the port to come free instead, for as long as
+    this run's server would have lived.
+    """
+    deadline = time.time() + seconds
+    while True:
         server = bind(port)
-        if server:
-            break
+        if server or time.time() >= deadline:
+            return server
         time.sleep(0.1)
+
+
+def serve(port, pid_file):
+    # Written before the bind, so the play's kill task also reaches a mirror
+    # that is still waiting for a port another run's mirror holds - otherwise
+    # that waiter would outlive its play for up to LIFETIME.
+    if pid_file:
+        try:
+            with open(pid_file, "w") as handle:
+                handle.write(str(os.getpid()))
+        except OSError:
+            pass
+
+    server = bind_within(port, LIFETIME)
     if server is None:
         return
 
@@ -103,6 +128,11 @@ def serve(port):
     while time.time() < deadline and server.served < REQUESTS:
         server.handle_request()
     server.server_close()
+    if pid_file:
+        try:
+            os.unlink(pid_file)
+        except OSError:
+            pass
 
 
 if os.fork():
@@ -113,4 +143,4 @@ if os.fork():
 with open(os.devnull, "w") as devnull:
     for stream in (sys.stdout, sys.stderr, sys.stdin):
         os.dup2(devnull.fileno(), stream.fileno())
-serve(int(sys.argv[1]))
+serve(int(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else None)

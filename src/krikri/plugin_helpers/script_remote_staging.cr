@@ -1,5 +1,8 @@
 # Pure helpers for TaskExecutor#stage_script_src's remote staging: the
 # per-task tmp dir shape and the remote one-shot mkdir+confirm script.
+# #tmp_dir_name is the shared `ansible-tmp-<time>-<pid>-<rand>` shell-plugin
+# dir name every action plugin's staging lands in - unarchive's own copy
+# (plugins/unarchive.cr's stage_controller_src) uses it too.
 #
 # Real ansible's script action plugin (2.19.11, issue #298) stages the
 # transferred file via self._connection._shell.join_path(shell.tmpdir,

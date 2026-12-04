@@ -96,6 +96,14 @@ the normalized transcript to `expected.out`. Capture rules:
     action writes the content into a `tempfile.mkstemp(prefix='.')` file, so
     both components are per-run random. The path around it and the rest of the
     diff (the dest header, the body, `changed`) are still compared.
+  - the per-task staging directory and the home it sits under
+    (`<home>/.ansible/tmp/ansible-tmp-<time>-<pid>-<rnd>/source`, issue #2314):
+    the shell plugin's mkdtemp name is drawn at random by either engine, and
+    the home above it is the passwd entry's rather than the scratch `HOME` a
+    replay runs with, so a module handed a staged copy (unarchive's
+    `failed to unpack %s to %s`, its `extract_results.cmd`) could otherwise
+    only replay where it was recorded. `.ansible/tmp`, the staged basename and
+    every message around it are still compared.
   - the recording machine's own name in `missing_required_lib`'s
     `on <hostname>'s Python <interpreter>` text (issue #2029): both engines
     report the run machine (`platform.node()`/the target's own uname), so a

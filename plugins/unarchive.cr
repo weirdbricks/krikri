@@ -6,6 +6,7 @@ require "uri"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/http_download"
 require "../src/krikri/plugin_helpers/multiext_split"
+require "../src/krikri/plugin_helpers/script_remote_staging"
 
 module Krikri
   # Unarchive plugin - extracts an archive into a directory. Compatible
@@ -209,6 +210,9 @@ module Krikri
       # after validation exactly like Ansible's module main() does.
       validate_bool_params!
 
+      original_src = src
+      src = stage_controller_src(src)
+
       begin
         res = run(src, dest)
         if warning = relative_dest_warning(dest)
@@ -216,7 +220,7 @@ module Krikri
         end
         res
       ensure
-        cleanup_after_unarchive(tmp_download_path, src)
+        cleanup_after_unarchive(tmp_download_path, original_src, src)
       end
     end
 
@@ -401,7 +405,7 @@ module Krikri
       true?(@params["remote_src"]?)
     end
 
-    private def cleanup_after_unarchive(tmp_download_path : String?, src : String) : Nil
+    private def cleanup_after_unarchive(tmp_download_path : String?, original_src : String, src : String) : Nil
       if tmp_download_path
         File.delete(tmp_download_path) if File.exists?(tmp_download_path)
         # resolve_src staged the URL download inside the ansible-tmp
@@ -422,7 +426,14 @@ module Krikri
       # SCP'd to a remote scratch path first, same reasoning as copy:'s
       # own __cleanup_after_copy. Best-effort.
       if @params["__cleanup_after_unarchive"]? == "true"
+        File.delete(original_src) rescue nil
+      end
+      # stage_controller_src's own ansible-tmp staging copy, never the
+      # role's controller file itself (original_src == src then).
+      unless src == original_src
         File.delete(src) rescue nil
+        staged_dir = File.dirname(src)
+        Dir.delete(staged_dir) rescue nil if File.basename(staged_dir).starts_with?("ansible-tmp-")
       end
     end
 
@@ -522,13 +533,44 @@ module Krikri
       reasons.uniq
     end
 
-    # A controller-side src: is copied by Ansible's unarchive action into
-    # the module tmpdir under the fixed name `source` (issue #112) and the
-    # module reports that staged path, not the original. The executor marks such srcs with
-    # __original_src_basename.
-    private def staged_src_echo(src : String) : String
-      @params["__original_src_basename"]? || return src
-      expand_tilde("~/.ansible/tmp/ansible-tmp-#{sprintf("%.7f", Time.local.to_unix_f)}-#{Process.pid}-#{Random.rand(100_000_000_000_000..999_999_999_999_999)}/source")
+    # Ansible's unarchive action plugin copies a controller-side src: into
+    # `join_path(shell.tmpdir, 'source')` and hands the MODULE that path, so
+    # every byte the module prints - `src`, extract_results.cmd, the
+    # "failed to unpack %s to %s" head, 'Failed to find handler for "%s"'
+    # (issue #112) - names the staged copy, never the path the play wrote.
+    # It stages on a LOCAL connection too, where the "transfer" is just a
+    # controller-side copy (issue #2314: cloudalchemy.systemd_exporter's
+    # `delegate_to: localhost` unpack into /tmp reports "failed to unpack
+    # ~/.ansible/tmp/ansible-tmp-<...>/source to /tmp" where krikri used to
+    # name the role's own /tmp/systemd_exporter-0.4.0.linux-amd64.tar.gz).
+    # By the time this runs the executor has made the bytes readable here,
+    # either as its own uploaded scratch copy (__cleanup_after_unarchive,
+    # safe to consume) or as the role's controller file itself on a local
+    # connection (must survive, so it is copied) - the flag
+    # __original_src_basename marks both.
+    private def stage_controller_src(src : String) : String
+      return src unless @params["__original_src_basename"]?
+      tmpdir = expand_tilde("~/.ansible/tmp/#{PluginHelpers::ScriptRemoteStaging.tmp_dir_name}")
+      staged = File.join(tmpdir, "source")
+      begin
+        Dir.mkdir_p(tmpdir, mode: 0o700)
+        # Only krikri's own uploaded scratch copy may be consumed; the local
+        # connection's src is the role's controller-side file.
+        File.copy(src, staged) unless @params["__cleanup_after_unarchive"]? == "true" && move_source(src, staged)
+        staged
+      rescue
+        # Best effort: a home krikri cannot write to still extracts from
+        # wherever the bytes already are, as it did before.
+        File.delete(staged) rescue nil
+        src
+      end
+    end
+
+    private def move_source(from : String, to : String) : Bool
+      File.rename(from, to)
+      true
+    rescue
+      false
     end
 
     private def could_not_handle_reason(command : String, binary_path : String, src : String) : String?
@@ -671,7 +713,7 @@ module Krikri
         src: src,
         dest: dest,
         handler: handler == :tar ? "TgzArchive" : "ZipArchive",
-        state: "directory",
+        state: stat_fields[:state],
         size: stat_fields[:size],
         uid: stat_fields[:uid],
         gid: stat_fields[:gid],
@@ -696,7 +738,9 @@ module Krikri
       # dropped - the only stable replica. Found via the podman-diff
       # unarchive_edge_cases E6 harness case, where this engine said
       # "Unsupported archive format for <src>" instead.
-      head = %(Failed to find handler for "#{staged_src_echo(src)}". Make sure the required command to extract the file is installed.)
+      # *src* is already the staged copy for a controller-side src: (see
+      # stage_controller_src), which is the path real's module reports.
+      head = %(Failed to find handler for "#{src}". Make sure the required command to extract the file is installed.)
       reasons = handler_failure_reasons(src)
       msg = reasons.empty? ? head : "#{head}\n#{reasons.join("\n")}"
       PluginResult.new(changed: false, failed: true, msg: msg)
@@ -746,7 +790,8 @@ module Krikri
       # /usr/bin", "owner": "root", "size": 4096, "src": ...,
       # "state": "directory", "uid": 0}, i.e. the same add_path_info
       # block the success path carries (dest is guaranteed an existing
-      # directory by the earlier gate, hence state "directory").
+      # directory by the earlier gate - or a symlink to one, which that
+      # block states as the link it lstats).
       stat_fields = dest_stat_fields(dest)
       PluginResult.new(
         changed: false,
@@ -756,7 +801,7 @@ module Krikri
         dest: dest,
         src: src,
         extract_results: extract_results,
-        state: "directory",
+        state: stat_fields[:state],
         size: stat_fields[:size],
         uid: stat_fields[:uid],
         gid: stat_fields[:gid],
@@ -2045,11 +2090,24 @@ module Krikri
       PluginResult.new(changed: true, failed: true, msg: "Failed to set #{attribute} under #{dest}: #{result[:stderr]}")
     end
 
-    private def dest_stat_fields(dest : String) : NamedTuple(size: Int64, uid: Int64, gid: Int64, owner: String, group: String, mode: String)
-      result = remote_exec("stat -c '%s|%u|%g|%U|%G|%a' #{shell_single_quote(dest)} 2>/dev/null")
+    # Real's add_path_info lstat()s the dest PARAM, so a dest: that is a
+    # symlink to the unpack directory reports the LINK's own mode/size and
+    # state "link", never the directory it resolves to (issue #2314). `stat -c`
+    # without -L lstats, and %f's file-type bits give the state without a
+    # localized %F.
+    private def dest_state(raw_mode : String?) : String
+      case raw_mode.try(&.to_i?(16)).try(&.&(0xF000))
+      when 0xA000 then "link"
+      when 0x4000 then "directory"
+      else             "file"
+      end
+    end
+
+    private def dest_stat_fields(dest : String) : NamedTuple(size: Int64, uid: Int64, gid: Int64, owner: String, group: String, mode: String, state: String)
+      result = remote_exec("stat -c '%s|%u|%g|%U|%G|%a|%f' #{shell_single_quote(dest)} 2>/dev/null")
       fields = result[:stdout].strip.split("|")
 
-      if result[:exit_code] == 0 && fields.size == 6
+      if result[:exit_code] == 0 && fields.size == 7
         {
           size:  fields[0].to_i64,
           uid:   fields[1].to_i64,
@@ -2057,9 +2115,10 @@ module Krikri
           owner: fields[3],
           group: fields[4],
           mode:  "0#{fields[5]}",
+          state: dest_state(fields[6]),
         }
       else
-        {size: 0_i64, uid: 0_i64, gid: 0_i64, owner: "", group: "", mode: ""}
+        {size: 0_i64, uid: 0_i64, gid: 0_i64, owner: "", group: "", mode: "", state: "directory"}
       end
     end
   end

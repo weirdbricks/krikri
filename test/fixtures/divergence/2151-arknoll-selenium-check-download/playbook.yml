@@ -19,6 +19,12 @@
 # in the same state inside ONE --check run instead of depending on an earlier
 # one, so this case reproduces the round's ok-vs-changed under --check and
 # nothing else.
+#
+# The mirror is stopped at the end of the play (the pid it wrote to mirror.pid)
+# because it otherwise outlives its run by up to its own LIFETIME: a replay
+# starting while the previous run's mirror is expiring waits on that listener,
+# then downloads from a port that has just gone quiet, failing on a connection
+# refused that has nothing to do with either engine.
 - hosts: localhost
   gather_facts: false
   vars:
@@ -28,7 +34,7 @@
   tasks:
     - name: Serve a GCS-shaped Selenium mirror
       ansible.builtin.command:
-        cmd: "python3 {{ playbook_dir }}/mirror.py {{ selenium_mirror_port }}"
+        cmd: "python3 {{ playbook_dir }}/mirror.py {{ selenium_mirror_port }} {{ playbook_dir }}/mirror.pid"
       check_mode: false
       changed_when: false
 
@@ -54,3 +60,9 @@
       get_url:
         url: "http://127.0.0.1:{{ selenium_mirror_port }}/{{ selenium_version | regex_replace('\\.[0-9]+$', '') }}/selenium-server-standalone-{{ selenium_version }}.jar"
         dest: "{{ selenium_install_dir }}/selenium/selenium-server-standalone-{{ selenium_version }}.jar"
+
+    - name: Stop the mirror
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/mirror.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false

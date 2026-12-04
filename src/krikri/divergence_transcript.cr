@@ -69,6 +69,26 @@ module Krikri
     STAGED_CONTENT_TEMPFILE = /ansible-local-[a-z0-9_]+\/\.[a-z0-9_]{8}(?![a-z0-9_])/
     STAGED_CONTENT_RND      = "ansible-local-<RND>/.<RND>"
 
+    # Ansible's per-task staging directory (issue #2314): the shell plugin's own
+    # mkdtemp dir is named `ansible-tmp-<time.time()>-<pid>-<rand48>`, so both
+    # the name and the staged `source` file inside it are drawn at random on
+    # every run - by either engine. A module handed such a copy (unarchive's
+    # "failed to unpack %s to %s", its extract_results.cmd, the action plugin's
+    # `_transfer_file`) names it in its result, so only that directory name is
+    # replaced: `.ansible/tmp`, the staged basename and every message around it
+    # still have to match.
+    STAGED_ANSIBLE_TMP = /(\/\.ansible\/tmp\/)ansible-tmp-[\d.]+-\d+-\d+(?=\/)/
+    STAGED_ANSIBLE_RND = "\\1ansible-tmp-<RND>"
+
+    # The home that directory sits under is the passwd entry's, not $HOME
+    # (ShellBase.expand_user: "We just ignore $HOME"), so real stages under the
+    # capturing user's real home while a replay's scratch HOME sends krikri's
+    # copy somewhere else. Masked for the same reason as HOST below: a
+    # committed recording that kept the name could only replay where it was
+    # captured.
+    STAGED_ANSIBLE_HOME = /[^\s"',]+(?=\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/)/
+    ANSIBLE_HOME        = "<ANSIBLE_HOME>"
+
     # Ansible's missing_required_lib text names the target's own machine
     # (`platform.node()`) and the module interpreter's sys.executable, and both
     # engines report the same pair on the same machine - but a committed
@@ -82,7 +102,8 @@ module Krikri
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration, blank the command timing values, mask npm's
-    # debug-log stamp, mask apt's package-cache mtime and hide the recording
+    # debug-log stamp, mask apt's package-cache mtime, mask the per-task
+    # staging directory (and the home it sits under) and hide the recording
     # machine's name. A transcript can name the case directory dozens of times
     # (Origin blocks, `included:` lines, every copied role path) and each run
     # happens in a fresh directory, so the path is the one path that cannot be
@@ -99,6 +120,8 @@ module Krikri
       end
       text = text.gsub(APT_CACHE_TIME, APT_CACHE_STAMP)
       text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
+      text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
+      text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
       unless hostname.empty?
         text = text.gsub("on #{hostname}'s Python ", "on #{HOST}'s Python ")
       end

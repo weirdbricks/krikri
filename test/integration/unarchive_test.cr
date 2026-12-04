@@ -389,6 +389,86 @@ describe "unarchive plugin" do
     result.as_h.keys.must_equal(%w[changed dest extract_results gid group handler mode msg owner size src state uid exception failed])
   end
 
+  it "stages a controller-side src: in an ansible-tmp dir and reports that path (issue #2314)" do
+    # Ansible's unarchive action plugin never hands the module the path the
+    # play wrote: it copies the archive to
+    # `<remote_tmp>/ansible-tmp-<...>/source` and the module reports THAT one
+    # in src, in msg and in extract_results.cmd. Real stages on a local
+    # connection too - cloudalchemy.systemd_exporter's `delegate_to: localhost`
+    # unpack of /tmp/systemd_exporter-0.4.0.linux-amd64.tar.gz failed with
+    # "failed to unpack <home>/.ansible/tmp/ansible-tmp-<...>/source to /tmp".
+    # The executor marks every controller-side src with
+    # __original_src_basename; on a local connection the file is still the
+    # role's own, so this plugin copies it instead of reading it in place.
+    dest = fresh_dest("staged-src-reported")
+    src = File.join(TMP_DIR, "traversal.tar.gz")
+    home = PluginSpecHelper.tmp_path("unarchive-staged-home")
+    FileUtils.mkdir_p(home)
+
+    result = PluginSpecHelper.run("unarchive", {
+      "src"                     => src,
+      "dest"                    => dest,
+      "__original_src_basename" => File.basename(src),
+    }, env: {"HOME" => home})
+
+    result["failed"].as_bool.must_equal(true)
+    staged = result["src"].as_s
+    staged.must_match(/\A#{Regex.escape(home)}\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/source\z/)
+    result["msg"].as_s.must_equal("failed to unpack #{staged} to #{dest}")
+    result["extract_results"]["cmd"].as_a.map(&.as_s).must_include(staged)
+    # The role's controller-side archive is not krikri's to consume, and the
+    # staging copy real would have removed is removed too.
+    File.exists?(src).must_equal(true)
+    File.exists?(staged).must_equal(false)
+    File.exists?(File.dirname(staged)).must_equal(false)
+  end
+
+  it "stages the executor's uploaded scratch copy and consumes it (issue #2314)" do
+    # The remote half of the same staging: the executor SCP'd its own copy of
+    # a controller-side src: to a scratch path and marked it
+    # __cleanup_after_unarchive, so that one is krikri's to move into the
+    # ansible-tmp staging dir (and to delete afterwards) rather than copy.
+    dest = fresh_dest("staged-src-uploaded")
+    uploaded = File.join(TMP_DIR, "uploaded-traversal.tar.gz")
+    FileUtils.cp(File.join(TMP_DIR, "traversal.tar.gz"), uploaded)
+    home = PluginSpecHelper.tmp_path("unarchive-staged-uploaded-home")
+    FileUtils.mkdir_p(home)
+
+    result = PluginSpecHelper.run("unarchive", {
+      "src"                       => uploaded,
+      "dest"                      => dest,
+      "__original_src_basename"   => File.basename(uploaded),
+      "__cleanup_after_unarchive" => "true",
+    }, env: {"HOME" => home})
+
+    result["failed"].as_bool.must_equal(true)
+    staged = result["src"].as_s
+    staged.must_match(/\A#{Regex.escape(home)}\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/source\z/)
+    result["msg"].as_s.must_equal("failed to unpack #{staged} to #{dest}")
+    File.exists?(uploaded).must_equal(false)
+    File.exists?(staged).must_equal(false)
+  end
+
+  it "reports a dest: that is a symlink as the link real add_path_info lstats (issue #2314)" do
+    # add_path_info lstat()s the dest PARAM, so a dest: that is a symlink to
+    # the unpack directory carries the LINK's mode/size and state "link", not
+    # the directory it resolves to.
+    target = fresh_dest("symlink-dest-target")
+    link = File.join(TMP_DIR, "symlink-dest-link")
+    File.delete(link) if File.symlink?(link)
+    File.symlink(target, link)
+
+    result = PluginSpecHelper.run("unarchive", {
+      "src"  => File.join(TMP_DIR, "traversal.tar.gz"),
+      "dest" => link,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["state"].as_s.must_equal("link")
+    result["mode"].as_s.must_equal("0777")
+    result["size"].as_i.must_equal(target.bytesize)
+  end
+
   it "fails like real when the requested mode makes a directory member unsearchable for its own children" do
     # bbaassssiiee.wso2db's "Unzip WSO2 API Manager Package" (issue #1818):
     # real applies owner/group/mode per member in listing order, so
