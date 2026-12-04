@@ -845,4 +845,71 @@ describe Krikri::FactsGatherer do
       end
     end
   end
+
+  # real runs setup as a command of the target's shell over `ssh -tt`, so
+  # its module environment carries that shell chain's `_` and the pty sshd
+  # allocated. This transport execs a plugin binary instead and asks ssh
+  # for no tty, so both entries have to be reported from what real's
+  # session would have carried - buluma.debug's whole-scope
+  # `debug: var: vars` printed them (issue #2302).
+  describe "ansible_env on a remote (ssh) gather (issue #2302)" do
+    serial! # the interpreter path and the shell probe are process state
+
+    it "reports what real's shell chain leaves in _" do
+      interpreter = Process.find_executable("python3") || "/usr/bin/python3"
+      config = JSON.parse({
+        "params" => {
+          "_krikri_ssh_session"        => "1",
+          "_krikri_ssh_pty"            => "0",
+          "ansible_python_interpreter" => interpreter,
+        },
+      }.to_json)
+
+      env = JSON.parse(Krikri::FactsGatherer.run(config))["ansible_facts"].as_h["ansible_env"].as_h
+      env["_"].as_s.must_equal(Krikri::FactsGatherer.module_underscore(interpreter))
+      # Pipelining sends the payload over stdin and allocates no tty, so
+      # real's session carries no SSH_TTY either.
+      env["SSH_TTY"]?.must_be_nil
+    end
+
+    it "answers the interpreter when the target's /bin/sh rewrites _" do
+      # bash (the RHEL family's) hands every command it execs down as `_`,
+      # so real's module process sees the interpreter (live-verified on
+      # rocky 9: /usr/bin/python3.12).
+      Krikri::FactsGatherer.module_underscore("/usr/bin/python3.12", shell_rewrites_underscore: true)
+        .must_equal("/usr/bin/python3.12")
+    end
+
+    it "answers the constant /bin/sh when the target's /bin/sh does not" do
+      # dash (Debian/Ubuntu) leaves the `/bin/sh` the outer shell used, and
+      # neither sudo nor the inner sh touches it (live-verified on ubuntu
+      # 24.04: /bin/sh).
+      Krikri::FactsGatherer.module_underscore("/usr/bin/python3", shell_rewrites_underscore: false)
+        .must_equal(Krikri::FactsGatherer::ANSIBLE_SH_UNDERSCORE)
+    end
+
+    it "reports the session's terminal as SSH_TTY" do
+      env = {} of String => String
+      Krikri::FactsGatherer.apply_ssh_session_environment(env,
+        Krikri::FactsGatherer::SshSession.new("/usr/bin/python3.12", "/dev/pts/0"))
+
+      env["_"].must_equal("/usr/bin/python3.12")
+      env["SSH_TTY"].must_equal("/dev/pts/0")
+    end
+
+    it "keeps whatever the session reports when nothing is known" do
+      env = {"_" => "/usr/bin/python3.12"} of String => String
+      Krikri::FactsGatherer.apply_ssh_session_environment(env,
+        Krikri::FactsGatherer::SshSession.new(nil, nil))
+
+      env.must_equal({"_" => "/usr/bin/python3.12"})
+    end
+
+    it "leaves a local gather's own environment untouched" do
+      inherited = ENV["_"]?
+      env = JSON.parse(Krikri::FactsGatherer.run(JSON.parse({"params" => {} of String => String}.to_json)))["ansible_facts"].as_h["ansible_env"].as_h
+      env["_"].as_s.must_equal(inherited) if inherited
+      env["SSH_TTY"]?.must_be_nil
+    end
+  end
 end

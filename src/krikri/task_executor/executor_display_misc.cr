@@ -1250,7 +1250,7 @@ module Krikri
       become_pw = Passwords.become(vars, exec_host)
       conn = ConnectionSettings.resolve(exec_host, vars)
       substituted_become_flags = resolve_task_become_flags(task, exec_host, vars, substitutor)
-      target = PluginManager.remote_plugin_target(task.module_name, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, PluginManager.remote_term_forwarding(vars), conn.staging_user)
+      target = PluginManager.remote_plugin_target(task.module_name, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, PluginManager.remote_term_forwarding(vars, conn), conn.staging_user)
       # With a become password the target is the probe+sudo -S wrapper,
       # which is full of single quotes - it cannot live inside an inline
       # shell string (the quotes would terminate it, and argv is exactly

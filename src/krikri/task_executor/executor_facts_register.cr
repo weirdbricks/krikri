@@ -541,6 +541,18 @@ module Krikri
         params["fact_path"] = fact_path
       end
       params["_first_gather"] = first_gather_for_host?(host).to_s
+      # What real's ssh session reports about itself, which the facts plugin
+      # has to present because a role reads it out of `ansible_env` (issue
+      # #2302): real's shell command leaves the module interpreter in `_`,
+      # and a non-pipelined module exec runs under the `ssh -tt` pty whose
+      # device sshd exports as SSH_TTY (pipelining sends the payload over
+      # stdin and allocates no tty, so real's session has none either).
+      # A local target presents neither, which is why the marker only rides
+      # a remote gather.
+      if remote
+        params["_krikri_ssh_session"] = "1"
+        params["_krikri_ssh_pty"] = SSHUnreachableMsg.pipelining_enabled?(vars_context) ? "0" : "1"
+      end
       # Ansible's setup module runs under the host's configured
       # ansible_python_interpreter (host vars or role defaults, which
       # Ansible applies at implicit-gather time) and fails Gathering

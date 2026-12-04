@@ -2479,7 +2479,7 @@ module Krikri
         return daemon_result
       end
 
-      target = remote_plugin_target(plugin_name, become, become_user, conn.become_baseline_user, Passwords.become(vars, host), become_flags, remote_term_forwarding(vars), conn.staging_user)
+      target = remote_plugin_target(plugin_name, become, become_user, conn.become_baseline_user, Passwords.become(vars, host), become_flags, remote_term_forwarding(vars, conn), conn.staging_user)
 
       # Execute plugin remotely with config via stdin.
       #
@@ -2687,7 +2687,7 @@ module Krikri
           extra_args: extra_args,
           daemon_scope: daemon_scope,
           ssh_executable: conn.ssh_executable,
-          term: remote_term_forwarding(vars),
+          term: remote_term_forwarding(vars, conn),
           connection: conn
         )
       rescue ex : SSHManager::DaemonDispatchUnknownError
@@ -2946,17 +2946,28 @@ module Krikri
     # value alone. ansible wraps every module exec in `ssh -tt` (ssh's
     # `use_tty` default) unless the module payload rides exec_command's
     # in_data - i.e. pipelining is off, the default - so the module
-    # process inherits the CONTROLLER's TERM, not the one sshd's own
-    # environment carries. That decides any script gating its color
-    # output on TERM: docksal's `fin` emits ESC codes only when
-    # `$TERM != "dumb"`, and a container whose sshd started without a
-    # TERM exports TERM=dumb, so krikri printed fin's notice as plain
-    # text where ansible's had colors (issue #1564). With pipelining on
-    # ansible sends the module over stdin, allocates no tty, and the
-    # target's own TERM stands - the split #remote_plugin_target's
-    # *term* follows.
-    def self.remote_term_forwarding(vars : Hash(String, JSON::Any)? = nil) : String?
+    # process gets the TERM that ssh put in its pty request: the effective
+    # `SetEnv TERM=` of the controller's ssh_config when one is set, else
+    # the CONTROLLER's TERM env (see SSHManager.pty_request_term). That
+    # decides any script gating its color output on TERM: docksal's `fin`
+    # emits ESC codes only when `$TERM != "dumb"`, and a container whose
+    # sshd started without a TERM exports TERM=dumb, so krikri printed
+    # fin's notice as plain text where ansible's had colors (issue
+    # #1564). With pipelining on ansible sends the module over stdin,
+    # allocates no tty, and the target's own TERM stands - the split
+    # #remote_plugin_target's *term* follows.
+    #
+    # *conn* is the connection the launch belongs to, needed for the
+    # ssh_config answer: buluma.debug's fact dump printed real's
+    # TERM=xterm-256color (the user's `Host * / SetEnv TERM=` block)
+    # against krikri's own controller TERM (issue #2302).
+    def self.remote_term_forwarding(vars : Hash(String, JSON::Any)? = nil, conn : ConnectionSettings? = nil) : String?
       return nil if SSHUnreachableMsg.pipelining_enabled?(vars)
+      if conn
+        configured = SSHManager.pty_request_term(conn.identity_file, conn.port, conn.user, conn.conn_host,
+          conn.ssh_extra_options, conn.ssh_executable)
+        return configured if configured
+      end
       term = ENV["TERM"]?
       term.nil? || term.empty? ? nil : term
     end
