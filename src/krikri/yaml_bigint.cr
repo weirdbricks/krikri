@@ -35,7 +35,25 @@ module YAML::Schema::Core
       digits = digits[1..] if digits.starts_with?('+')
       return Krikri.bigint_sentinel(digits)
     end
-    parse_float?(string)
+    parse_finite_float?(string)
+  end
+
+  # PyYAML's float resolver spells infinity and NaN ONLY in dotted form
+  # (`[-+]?\.(inf|Inf|INF)`, `\.(nan|NaN|NAN)`, handled by
+  # parse_float_infinity_and_nan? above), so a bare signed spelling like
+  # `+inf` / `-inf` is a plain STRING to ansible: `debug: var=` prints
+  # `"+inf"`, and roles write it as a plain config value (verdaccio's
+  # `max_users: +inf`, issue #2328). Crystal's strtod-backed `to_f?`
+  # accepts "inf"/"infinity"/"nan" without the dot and resolved those to
+  # non-finite floats, which no longer fit the JSON the module wire and
+  # the result display are built on - the whole play died with
+  # "Infinity not allowed in JSON". The same guard covers an overflowing
+  # exponent (`1e400`), which PyYAML also keeps a string because its
+  # exponential form requires a signed exponent.
+  private def self.parse_finite_float?(string) : Float64?
+    value = parse_float?(string)
+    return nil if value.nil? || !value.finite?
+    value
   end
 
   # Same untyped signature and body shape as the stdlib definition it
@@ -63,7 +81,7 @@ module YAML::Schema::Core
     when /\A[-+]?0x/
       parse_hex_scalar(string)
     when .starts_with?("0."), .starts_with?('.')
-      parse_float?(string) || string
+      parse_finite_float?(string) || string
     when .starts_with?('0')
       parse_octal_scalar(string)
     when .starts_with?('-'), .starts_with?('+')

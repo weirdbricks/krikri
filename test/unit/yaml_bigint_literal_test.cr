@@ -56,3 +56,42 @@ describe "YAML unquoted wide-integer scalar resolution (yaml_bigint_literal_test
     JSON.parse(doc["n"].to_json).as_s.must_equal(Krikri.bigint_sentinel("123456789012345678901234567890"))
   end
 end
+
+# PyYAML's float resolver spells infinity/NaN only in dotted form, so a bare
+# signed spelling (`+inf`) is the plain STRING ansible sees and prints (issue
+# #2328: verdaccio's `max_users: +inf` role default). Crystal's strtod-backed
+# `to_f?` accepts it without a dot, which resolved it to a non-finite float
+# whose JSON serialization killed the whole gather.
+describe "YAML infinity/NaN scalar resolution (yaml_bigint_literal_test.cr)" do
+  it "keeps a bare plus-signed inf the plain string ansible reads" do
+    YAML.parse("n: +inf")["n"].raw.must_equal("+inf")
+  end
+
+  it "keeps a bare minus-signed inf the plain string ansible reads" do
+    YAML.parse("n: -inf")["n"].raw.must_equal("-inf")
+  end
+
+  it "keeps an undotted Infinity spelling a plain string" do
+    YAML.parse("n: Infinity")["n"].raw.must_equal("Infinity")
+  end
+
+  it "keeps an overflowing exponent a plain string like PyYAML" do
+    YAML.parse("n: 1e400")["n"].raw.must_equal("1e400")
+  end
+
+  it "leaves the dotted +.inf spelling a positive infinity" do
+    YAML.parse("n: +.inf")["n"].raw.as(Float64).must_equal(Float64::INFINITY)
+  end
+
+  it "leaves the dotted -.inf spelling a negative infinity" do
+    YAML.parse("n: -.inf")["n"].raw.as(Float64).must_equal(-Float64::INFINITY)
+  end
+
+  it "leaves the dotted .nan spelling a NaN" do
+    YAML.parse("n: .nan")["n"].raw.as(Float64).nan?.must_equal(true)
+  end
+
+  it "keeps an ordinary signed float a float" do
+    YAML.parse("n: -1.5")["n"].raw.must_equal(-1.5)
+  end
+end
