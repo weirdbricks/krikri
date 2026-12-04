@@ -624,6 +624,42 @@ describe "file plugin" do
       File.symlink?(link).must_equal(true)
       File.readlink(link).must_equal(target)
     end
+
+    # Ansible's ensure_symlink only needs src: to CREATE a link: over a dest
+    # that is already a symlink it takes the link's own target as src when
+    # follow: is on (its default) and just runs the attribute setters.
+    # rhel9_stig's `file: path={{ item }} owner: root` loop over /lib and
+    # /lib64 is `ok` for real; krikri failed it "src parameter required for
+    # state=link" and aborted the play (round29939660).
+    it "updates an existing symlink's attributes when the task gives no src" do
+      target = tmp_path("nosrc-target.txt")
+      link = tmp_path("nosrc-link")
+      File.write(target, "hi")
+      PluginSpecHelper.run("file", {"path" => link, "src" => target, "state" => "link"})
+
+      result = PluginSpecHelper.run("file", {"path" => link})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["src"].as_s.must_equal(target)
+      File.readlink(link).must_equal(target)
+    end
+
+    # follow: false never reads the link's target, so real echoes a null src
+    # (live-verified vs ansible-core 2.21.6 at -v).
+    it "echoes a null src for a no-src run over a link with follow: false" do
+      target = tmp_path("nosrc-nofollow-target.txt")
+      link = tmp_path("nosrc-nofollow-link")
+      File.write(target, "hi")
+      PluginSpecHelper.run("file", {"path" => link, "src" => target, "state" => "link"})
+
+      result = PluginSpecHelper.run("file", {"path" => link, "follow" => "false"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["src"].raw.must_be_nil
+      File.readlink(link).must_equal(target)
+    end
   end
 
   describe "state=hard" do

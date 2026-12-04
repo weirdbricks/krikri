@@ -859,6 +859,18 @@ module Krikri
 
     # Handle state=link (symbolic link)
     private def handle_link(path : String) : PluginResult
+      # A dest that is ALREADY a symlink needs no src: - real's
+      # ensure_symlink reads it off the link ("If src is None that means we
+      # are expecting to update an existing link") and only runs the
+      # attribute setters, so rhel9_stig's `file: path={{ item }} owner:
+      # root` loop over /lib and /lib64 (both symlinks into /usr) is `ok`
+      # for real. krikri instead aborted the play at "src parameter
+      # required for state=link", cutting 220 tasks off the round's
+      # transcript (round29939660).
+      if @params["src"]?.nil? && File.symlink?(path)
+        return existing_link_result(path, implied_link_src(path))
+      end
+
       src = link_src(path)
       return src if src.is_a?(PluginResult)
 
@@ -897,7 +909,19 @@ module Krikri
       created_link_result(path, src)
     end
 
-    private def existing_link_result(path : String, src : String) : PluginResult
+    # The src an existing link implies when the task gave none: file.py's
+    # `if src is None: if follow and os.path.exists(b_path): src =
+    # readlink(b_path)`. follow: defaults to true here, and os.path.exists
+    # is false for a dangling link, so that link keeps a null src in the
+    # result (live-verified vs 2.21.6: the same task reports `"src":
+    # "target"` with follow at its default and `"src": null` with
+    # follow: false).
+    private def implied_link_src(path : String) : String?
+      return nil unless follow_symlinks? && File.exists?(path)
+      try_readlink(path)
+    end
+
+    private def existing_link_result(path : String, src : String?) : PluginResult
       # Link exists and points to correct target
       changed = update_attributes_if_needed(path, is_directory: false, skip_mode: skip_link_mode_compare?)
 
