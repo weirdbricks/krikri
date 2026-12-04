@@ -45,7 +45,7 @@ describe "yum: empty name: list (name: key present, resolves to [])" do
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["msg"].as_s.must_equal("Cache updated")
-    File.read(yum_log).split("\n").reject(&.empty?).must_equal(["makecache"])
+    File.read(yum_log).split("\n").reject(&.empty?).must_equal(["-y makecache"])
   end
 
   # robertdebock.powertools' "Yum update cache" handler (round 29935329,

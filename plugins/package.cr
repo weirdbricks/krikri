@@ -9,6 +9,7 @@ require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
+require "../src/krikri/plugin_helpers/repo_cache_refresh"
 require "../src/krikri/plugin_helpers/rpm_spec_probe"
 
 module Krikri
@@ -88,6 +89,7 @@ module Krikri
     include PluginHelpers::DnfInstallFailures
     include PluginHelpers::DnfTransactionProbe
     include PluginHelpers::PythonDnfProbe
+    include PluginHelpers::RepoCacheRefresh
     include PluginHelpers::RpmSpecProbe
     property? check_mode : Bool
     # Resolved remote path of apt-get (see #apt_get_bin), nil until first
@@ -680,9 +682,8 @@ module Krikri
       end
 
       command = case package_manager
-                when "dnf" then "dnf makecache"
-                when "yum" then "yum makecache"
-                else            "apt-get update"
+                when "dnf", "yum" then repo_cache_refresh_command(package_manager)
+                else                   "apt-get update"
                 end
 
       # Ansible's `package:` delegates to the apt module on apt
@@ -888,7 +889,7 @@ module Krikri
     private def dnf_fill_sack_metadata_failure : PluginResult?
       return @fill_sack_failure if @fill_sack_probed
       @fill_sack_probed = true
-      probe = remote_exec("dnf makecache || yum makecache")
+      probe = remote_exec(rpm_family_repo_cache_refresh_command)
       msg = repo_metadata_failure_msg(probe[:stdout] + "\n" + probe[:stderr])
       @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
     end

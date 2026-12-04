@@ -7,6 +7,7 @@ require "./http_download"
 require "./fetch_tempfile"
 require "./multiext_split"
 require "./python_dnf_probe"
+require "./repo_cache_refresh"
 require "./rpm_spec_probe"
 require "../base_plugin"
 
@@ -35,6 +36,7 @@ module Krikri
       include DnfInstallFailures
       include DnfTransactionProbe
       include PythonDnfProbe
+      include RepoCacheRefresh
       include RpmSpecProbe
       # ----- shared execution path (moved verbatim from yum.cr, whose
       # install path was the more-refactored of the two; dnf.cr now
@@ -663,7 +665,7 @@ module Krikri
       private def fill_sack_metadata_failure : PluginResult?
         return @fill_sack_failure if @fill_sack_probed
         @fill_sack_probed = true
-        probe = remote_exec("#{pkg_manager_binary} makecache")
+        probe = remote_exec(repo_cache_refresh_command(pkg_manager_binary))
         msg = repo_metadata_failure_msg(probe[:stdout] + "\n" + probe[:stderr])
         @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
       end
@@ -709,7 +711,7 @@ module Krikri
         return nil unless names.empty?
 
         if true?(@params["update_cache"]?)
-          result = remote_exec("#{pkg_manager_binary} makecache")
+          result = remote_exec(repo_cache_refresh_command(pkg_manager_binary))
           # changed: false even on success - same fix as dnf.cr's
           # identical branch (see its own comment): ansible-core's
           # dnf/yum module never reports changed for a cache-only

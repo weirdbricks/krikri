@@ -53,6 +53,7 @@ private def with_yum1794_shims(dep_broken : String, probe_json : String, &)
   pkg_shim = <<-'SH'
     #!/bin/sh
     printf '%s %s\n' "$(basename "$0")" "$*" >> "${KRIKRI_CALL_LOG:?}"
+    [ "$1" = "-y" ] && shift
     case "$1" in
       makecache)
         echo "Metadata cache created"

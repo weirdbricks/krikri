@@ -46,6 +46,7 @@ private def with_dnf_absent_shims(installed : Array(String), &)
   dnf_shim = <<-SH
     #!/bin/sh
     printf '%s\n' "$*" >> "${KRIKRI_DNF_LOG:?}"
+    [ "$1" = "-y" ] && shift
     case "$1" in
       makecache)
         echo "Metadata cache created"
