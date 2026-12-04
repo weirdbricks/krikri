@@ -1,0 +1,10 @@
+---
+# The task krikri-role-tester's round29940266 found diverging in
+# gwerlas.system (see NOTES.md); only the play is adapted to run it against
+# localhost, and the role's `become: true` is dropped (the round ran as
+# root, whose passwordless sudo is not part of the case).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - apt_sources

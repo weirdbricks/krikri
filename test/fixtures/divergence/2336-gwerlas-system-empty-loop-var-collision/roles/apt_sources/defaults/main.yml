@@ -1,0 +1,7 @@
+---
+system_sequence:
+  - configure
+# The Ubuntu host of the round lists no extra apt source, so the
+# with_subelements: in tasks/configure.yml binds no item at all.
+system_apt_sources_list: []
+system_packages_upgrade_unattended: false

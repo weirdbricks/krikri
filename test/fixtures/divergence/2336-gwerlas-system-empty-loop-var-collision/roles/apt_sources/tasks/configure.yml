@@ -1,0 +1,29 @@
+---
+- name: APT - Configure
+  block:
+    - name: APT - Configure - Sources list
+      vars:
+        source_name: "{{ item.0.name | default('') }}"
+        type: "{{ item.0.type | default('deb') }}"
+        uri: "{{ item.0.uri }}"
+        components: "{{ item.0.components }}"
+        options: "{{ item.0 | ansible.utils.remove_keys(target=['name', 'uri', 'components', 'proxy']) }}"
+        suite: "{{ item.1 }}"
+      ansible.builtin.lineinfile:
+        path: "{{ playbook_dir }}/sources.list{{ (source_name | length > 0) | ternary('.d/' + source_name, '') }}"
+        line: "{{ lookup('template', 'apt/sources.list.d/one-line.j2') }}"
+        regexp: "^#?{{ type }}\\s+.*{{ uri }}\\s+{{ suite }}\\s+.*$"
+        create: true
+        mode: "0644"
+      with_subelements:
+        - "{{ system_apt_sources_list }}"
+        - suites
+
+# The role's own next template compile (tasks/package-managers/apt/
+# unattended-upgrades.yml): the point where krikri used to surface the
+# deprecated-import block the skipped task above had raised (see NOTES.md).
+- name: APT - Unattended upgrades - Configuration
+  ansible.builtin.template:
+    src: apt/apt.conf.d/20auto-upgrades.j2
+    dest: "{{ playbook_dir }}/20auto-upgrades.conf"
+    mode: "0644"
