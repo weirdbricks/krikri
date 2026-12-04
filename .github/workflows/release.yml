@@ -40,7 +40,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Alpine (musl) rather than the glibc image: --static below
       # produces a binary with NO runtime libc dependency at all, so it
@@ -184,7 +184,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Broken for two releases in a row before this: the Homebrew bottle
       # these runners are served is Crystal 1.21.0, which has no
@@ -263,7 +263,7 @@ jobs:
       # default, which would delete those untracked tarballs if it ran
       # afterward instead.
       - name: Checkout (for later pushing the formula update)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
 
