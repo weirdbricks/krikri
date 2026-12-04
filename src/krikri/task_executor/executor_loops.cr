@@ -2112,13 +2112,20 @@ module Krikri
     # RESOLVED items (post loop-source render), never the declared terms -
     # macunha1.confluent_kafka's `when: item.group is defined` over an
     # include's threaded item read the whole task as skipped with real
-    # printing nothing at all (issue #2337).
+    # printing nothing at all (issue #2337), and gwerlas.system's empty
+    # `with_subelements:` inside a looped include_tasks: printed neither
+    # this line nor the deprecated-import blocks that task's own `vars:`
+    # would have raised (issue #2336).
+    #
+    # Its msg names the VARIABLE, not the loop: Display.warning(msg:
+    # f"The variable {var_value!r} is {conflict}."), help text and obj
+    # unchanged from the 2.19 shape.
     private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
       return if loop_items.empty?
       loop_var = task.loop_var || "item"
       return unless vars_context.has_key?(loop_var)
       Krikri::ResultDisplay.emit_display_warning(
-        "The loop variable '#{loop_var}' is already in use.\n" \
+        "The variable '#{loop_var}' is already in use.\n" \
         "Origin: <unknown>\n\n" \
         "#{loop_var}\n\n" \
         "You should set the `loop_var` value in the `loop_control` option for the task to something else to avoid variable collisions and unexpected behavior."

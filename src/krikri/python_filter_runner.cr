@@ -226,6 +226,23 @@ module Krikri
       texts.each { |text| ResultDisplay.emit_core_deprecation(text) }
     end
 
+    # A collection's plugins/filter import (see ModuleUtilsDeprecations::
+    # FILTER_DIR_IMPORT_DEPRECATIONS) is not the role `filter_plugins/*.py`
+    # kind the queue above exists for: real imports that collection's
+    # directory only at a compile whose template NAMES one of its filters,
+    # and every such compile re-derives the same texts here (see
+    # emit_collection_filter_import_deprecations), so holding them for "the
+    # next filter-bearing compile" invents a compile real never made -
+    # issue #2336, where gwerlas.system's zero-item loop task named
+    # ansible.utils.remove_keys in its own `vars:` and the block surfaced at
+    # an unrelated later template compile that named no ansible.utils
+    # filter at all. The eager `vars:` capture still replays it at the
+    # render that consumes the value, which is where real's own compile of
+    # that value would print it.
+    private def self.emit_collection_import_deprecation(text : String) : Nil
+      ResultDisplay.emit_core_deprecation(text)
+    end
+
     # Every filter call in the AST as (name, line) pairs, in source order.
     # The shared walk behind the filter_plugins scan gate AND the template
     # action's compile-time filter-name validation: Ansible/Jinja2 compile
@@ -281,7 +298,7 @@ module Krikri
     # ModuleUtilsDeprecations::FILTER_DIR_IMPORT_DEPRECATIONS, issue #2063).
     private def self.emit_collection_filter_import_deprecations(filter_calls : Array({String, Int32})) : Nil
       ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_calls.map(&.[0])).each do |text|
-        emit_import_deprecation(text)
+        emit_collection_import_deprecation(text)
       end
     end
 
