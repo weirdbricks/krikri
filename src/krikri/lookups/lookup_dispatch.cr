@@ -2,6 +2,7 @@ require "json"
 require "../collection_index"
 require "../aws_secret_lookup"
 require "../onepassword_lookup"
+require "./lookup_terms"
 
 module Krikri
   module VariableSubstitutor
@@ -615,8 +616,36 @@ module Krikri
       # Renders a single `lookup('list'/'items'/'together'/'nested', ...)`
       # TERM (one comma-separated argument, not the whole call) to its
       # real JSON::Any value - a term is usually a variable reference to
-      # a list, but may itself be a literal.
+      # a list, but may itself be a literal. ansible-core templates the
+      # term RECURSIVELY before the plugin runs, so a container's nested
+      # leaf that reads an undefined value fails the caller's templating
+      # there rather than reaching the plugin as data (see
+      # LookupTerms#deep_render); every list-shaped lookup term comes
+      # through here, so the rule is applied once for all of them.
       private def evaluate_lookup_term(part : String) : JSON::Any
+        value = evaluate_lookup_term_value(part)
+        case value.raw
+        when Array, Hash then render_lookup_term_leaves(value)
+        else                  value
+        end
+      end
+
+      # The hand-rolled evaluator's leaf render for #evaluate_lookup_term's
+      # recursive walk and #first_found_params' candidates: the same strict
+      # substitution evaluate_first_found already applies to a candidate
+      # entry, so an undefined read fails the templating instead of losing
+      # to the plugin's own `errors=`/`skip:` tolerance.
+      private def render_lookup_term_leaves(value : JSON::Any) : JSON::Any
+        any = KrikriJinja.from_json_any(value)
+        return value unless LookupTerms.templated_leaves?(any)
+        renderer = VarSubstitutor.new(vars: @vars)
+        rendered = LookupTerms.deep_render(any) do |leaf|
+          KrikriJinja.from_json_any(Krikri.parse_json_or_python_literal(renderer.substitute(leaf, strict: true)))
+        end
+        KrikriJinja.to_json_any(rendered)
+      end
+
+      private def evaluate_lookup_term_value(part : String) : JSON::Any
         stripped = part.strip
         # Jinja's own `none`/`None` literal as a lookup term: ansible-core
         # passes the real None to the plugin (`query('items', none)` is

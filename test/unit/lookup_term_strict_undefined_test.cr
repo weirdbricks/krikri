@@ -85,3 +85,53 @@ describe "double-templated lookup-term strict undefined (issue #717)" do
     (result.is_a?(String)).must_equal(true)
   end
 end
+
+# Issue #2309 (miteshget.satellite_installation): ansible-core templates a
+# lookup's TERMS recursively (listify_lookup_plugin_terms -> templar.template),
+# so a CONTAINER term's nested template leaf is rendered too and a leaf that
+# reads an undefined value fails the task there. The role's
+# `query('first_found', satellite_pre_installation_task_files |
+# d('/no/file/provided'), errors='ignore')` over a defaults entry
+# `../configs/{{ env_type }}/satellite_pre_installation.yml`, with `env_type`
+# set nowhere, made real ansible fail the task; krikri handed the still-raw
+# leaf to first_found, no file was found, and `errors='ignore'` turned that
+# miss into an empty list - every include was skipped and the play reported
+# success. LookupTerms#deep_render is the one walk both lookup routes now
+# apply to their terms, so neither can drift back to the plugin-side
+# tolerance.
+describe "lookup container term leaves (issue #2309)" do
+  it "fails the krikri-jinja route on an undefined leaf" do
+    v = Hash(String, JSON::Any).new
+    v["files"] = JSON.parse(%(["../../a.yml", "../configs/{{ env_type }}/b.yml"]))
+    substitutor = Krikri::VarSubstitutor.new(vars: v)
+
+    assert_raises_message(Krikri::UndefinedVariableError, /'env_type' is undefined/) do
+      substitutor.substitute(
+        %({{ query('first_found', files | d('/no/file/provided'), errors='ignore') }}), strict: true)
+    end
+  end
+
+  it "fails the hand-rolled dispatch on an undefined leaf" do
+    v = Hash(String, JSON::Any).new
+    v["files"] = JSON.parse(%(["../../a.yml", "../configs/{{ env_type }}/b.yml"]))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::UndefinedVariableError, /'env_type' is undefined/) do
+      evaluator.evaluate(%(query('first_found', files | d('/no/file/provided'), errors='ignore')))
+    end
+  end
+
+  it "still renders a DEFINED leaf and finds the file" do
+    dir = PluginSpecHelper.tmp_path("lookup_container_term_defined_leaf")
+    Dir.mkdir_p(dir)
+    target = File.join(dir, "candidate.yml")
+    File.write(target, "---\n")
+    v = Hash(String, JSON::Any).new
+    v["dir"] = JSON::Any.new(dir)
+    v["files"] = JSON.parse(%(["{{ dir }}/candidate.yml"]))
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    JSON.parse(evaluator.evaluate(%(query('first_found', files, errors='ignore'))))
+      .as_a.map(&.as_s).must_equal([target])
+  end
+end
