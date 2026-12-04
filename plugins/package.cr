@@ -1694,7 +1694,15 @@ module Krikri
             msg: "Package #{name} not installed"
           )
         else
-          remove_result = remote_exec("dnf remove -y #{remove_pkg} || yum remove -y #{remove_pkg}")
+          # Ansible's dnf module sets `conf.clean_requirements_on_remove =
+          # autoremove` - False for every plain `state: absent` - so removing
+          # nfs-utils leaves its dependency gssproxy installed. dnf's own
+          # config default is the opposite: a bare `dnf remove nfs-utils`
+          # erased gssproxy plus 20 other packages with it, which made
+          # rhel9_stig's next task (`package: name=gssproxy state=absent`)
+          # report ok where ansible removed the package (issue #2323).
+          setopt = true?(@params["autoremove"]?) ? "" : "--setopt=clean_requirements_on_remove=False "
+          remove_result = remote_exec("dnf remove -y #{setopt}#{remove_pkg} || yum remove -y #{setopt}#{remove_pkg}")
           if remove_result[:exit_code] == 0
             PluginResult.new(
               changed: true,
