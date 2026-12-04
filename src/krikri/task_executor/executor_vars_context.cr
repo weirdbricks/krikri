@@ -7445,6 +7445,22 @@ module Krikri
       false
     end
 
+    # YAML node properties (an anchor `&first` or a tag `!!str`) stand in
+    # FRONT of a scalar's value in the source while the parsed value the
+    # engine matches against has none - real 2.21.6 still labels such a
+    # clause's Origin at the node's own column, so the comparison has to
+    # see the bare value (tecnativa.docker's swarm/present.yml anchors a
+    # when: list item `- &first inventory_hostname == ...|first`).
+    private def strip_yaml_node_properties(text : String) : String
+      rest = text.lstrip
+      loop do
+        match = rest.match(/\A(?:&[^\s]+|!!?[A-Za-z_][\w.\/:-]*)/)
+        break unless match
+        rest = rest[match[0].size..].lstrip
+      end
+      rest
+    end
+
     # The conditional's own YAML origin: the `key:` line's value token
     # (column at the value's first character, quote included), or - for
     # the folded list form - the list ITEM line whose content matches the
@@ -7520,7 +7536,7 @@ module Krikri
               next
             end
             item_dash_indent ||= item_indent
-            item = item_stripped[2..].strip
+            item = strip_yaml_node_properties(item_stripped[2..]).strip
             # ansible pins the Origin on the clause's own text, and a
             # clause can legitimately END in a quote character (e.g.
             # `user_setup_group != "root"`): stripping quotes from both
@@ -7571,7 +7587,7 @@ module Krikri
             cont_idx += 1
           end
           if first = first_cont
-            folded = pieces.join(" ")
+            folded = strip_yaml_node_properties(pieces.join(" "))
             # A quoted multi-line scalar keeps its quote characters in the
             # source lines while the parsed clause has none - the same
             # single-matching-quote-pair tolerance the item branch above
