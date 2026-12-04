@@ -48,13 +48,15 @@ module Krikri
       end
 
       # regex_replace(pattern, replacement='') - Python re.sub semantics:
-      # every match replaced, `\1`-style backreferences in *replacement*
-      # substituted from the matched capture groups (a non-participating
-      # group renders as empty). This is the hand-rolled evaluator's
-      # implementation - the Crinja copy used Crystal's native
-      # gsub(pattern, replacement) backref expansion, which differs in
-      # corner cases (missing-group and multi-digit handling); one
-      # implementation now, so both evaluators answer identically.
+      # every match replaced, with *replacement* expanded as Python's own
+      # replacement TEMPLATE (see expand_replacement_escape): `\1`-style
+      # backreferences AND `\g<name>` named ones, both substituted from the
+      # matched capture groups (a non-participating group renders as
+      # empty). This is the hand-rolled evaluator's implementation - the
+      # Crinja copy used Crystal's native gsub(pattern, replacement)
+      # backref expansion, which differs in corner cases (missing-group and
+      # multi-digit handling); one implementation now, so both evaluators
+      # answer identically.
       # *options* carries the ignorecase/multiline kwargs Ansible's
       # regex_replace accepts (flags |= re.I / re.M). Python re.M only
       # moves ^/$ to line boundaries - NOT dot-matches-newline - so
@@ -62,8 +64,83 @@ module Krikri
       # MULTILINE (which implies DOTALL, Ruby semantics).
       def self.regex_replace(s : String, pattern : String, replacement : String, options : Regex::Options = Regex::Options::None) : String
         s.gsub(cached_regex(pattern, options)) do |_, mat|
-          replacement.gsub(/\\(\d)/) { mat[$1.to_i]? || "" }
+          expand_replacement(replacement, mat)
         end
+      end
+
+      # Python's re.sub replacement template, which is what Ansible hands to
+      # re.sub: `\g<name>`/`\g<number>` references, `\1`-`\99` indices (two
+      # digits read greedily, so `\20` is group 20, never group 2 then a
+      # literal '0'), and `\\` for a literal backslash. rhel9_stig parses
+      # /etc/passwd by mapping 'regex_replace' over every line with a
+      # `uid: \g<uid>` template and then 'from_yaml' - with the named refs
+      # left unexpanded every field stayed the literal `\g<uid>` text, so its
+      # `item.uid < min_int_uid | int` guard compared a string with an int
+      # and failed the play (round29939660).
+      private def self.expand_replacement(replacement : String, mat : Regex::MatchData) : String
+        result = String::Builder.new
+        chars = replacement.chars
+        index = 0
+        while index < chars.size
+          if chars[index] != '\\' || index + 1 >= chars.size
+            result << chars[index]
+            index += 1
+          else
+            index += expand_replacement_escape(result, chars, index, mat)
+          end
+        end
+        result.to_s
+      end
+
+      # One escape of a re.sub replacement template, whose backslash sits at
+      # *index*: appends what it stands for and returns what it consumed.
+      # Anything that is not a group reference or `\\` keeps its backslash
+      # as literal text.
+      private def self.expand_replacement_escape(result : String::Builder, chars : Array(Char), index : Int32, mat : Regex::MatchData) : Int32
+        escape = chars[index + 1]
+        if escape == '\\'
+          result << '\\'
+          return 2
+        end
+        if escape == 'g' && (close = closing_angle(chars, index + 2))
+          name = chars[(index + 3)...close].join
+          result << group_text(mat, name) unless name.empty?
+          return close + 1 - index
+        end
+        if escape.ascii_number?
+          digits = escape.to_s
+          if (second = chars[index + 2]?).try(&.ascii_number?)
+            digits += second.to_s
+          end
+          result << group_text(mat, digits)
+          return 1 + digits.size
+        end
+        result << '\\' << escape
+        2
+      end
+
+      # The index of the '>' closing a `\g<name>` whose '<' sits at *open*,
+      # or nil when this is not one.
+      private def self.closing_angle(chars : Array(Char), open : Int32) : Int32?
+        return nil unless chars[open]? == '<'
+        cursor = open + 1
+        while cursor < chars.size
+          return cursor if chars[cursor] == '>'
+          cursor += 1
+        end
+        nil
+      end
+
+      # A re.sub group reference's text: a number (negative counts from the
+      # last group, as Python allows) or a group name, with a group the
+      # pattern lacks - or that did not participate - rendering as empty.
+      private def self.group_text(mat : Regex::MatchData, ref : String) : String
+        unless ref.matches?(/\A-?\d+\z/)
+          return mat[ref]? || ""
+        end
+        group = ref.to_i
+        group += mat.size if group.negative?
+        mat[group]? || ""
       end
 
       # regex_escape(re_type='python') - escapes regex special characters
