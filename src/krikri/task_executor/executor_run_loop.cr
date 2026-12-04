@@ -3042,7 +3042,7 @@ module Krikri
           become_password: Passwords.become(vars, host),
           extra_args: conn.ssh_extra_options,
           ssh_executable: conn.ssh_executable,
-          term: PluginManager.remote_term_forwarding(vars),
+          term: PluginManager.remote_term_forwarding(vars, conn),
           connection: conn
         )
         # Same normalization the script transport applies one frame up in
@@ -3490,7 +3490,7 @@ module Krikri
         }.to_json)
       end
       step_conn = ConnectionSettings.resolve(host, vars_context)
-      plugin_target = PluginManager.remote_plugin_target(task.module_name, become, become_user, step_conn.become_baseline_user, Passwords.become(vars_context, host), substituted_become_flags, PluginManager.remote_term_forwarding(vars_context), step_conn.staging_user)
+      plugin_target = PluginManager.remote_plugin_target(task.module_name, become, become_user, step_conn.become_baseline_user, Passwords.become(vars_context, host), substituted_become_flags, PluginManager.remote_term_forwarding(vars_context, step_conn), step_conn.staging_user)
 
       # The daemon transport (item 3) dispatches by module NAME inside an
       # already-running process, and takes its privilege from which

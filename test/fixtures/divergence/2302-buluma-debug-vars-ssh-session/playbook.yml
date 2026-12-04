@@ -1,0 +1,25 @@
+---
+# buluma.debug's last task (roles/buluma.debug/tasks/main.yml) is
+# `debug: var: vars`, so its transcript is the whole variable scope and
+# cannot be pinned on its own (see 2284, 2290, 2291). Issue #2302 is the
+# session env real's module process reports in `ansible_env` over ssh:
+# `_` names the interpreter real's shell chain leaves, SSH_TTY names the
+# pty sshd allocated, and TERM carries ssh's pty-request value - none of
+# which this transport presents, because it execs a plugin binary over a
+# pty-less channel.
+#
+# That half needs a real ssh target, which an in-process replay cannot
+# provide (the corpus runs playbooks against localhost). What this case
+# pins instead is the boundary the fix must keep, from the same task: on
+# a LOCAL target real reports neither an ssh session's `_` shape nor
+# SSH_TTY, and krikri must not fabricate them there either - the report's
+# own negative half (issue #1728 is the pty half of the same rule).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Show vars
+      ansible.builtin.debug:
+        msg: >-
+          real_shape={{ (ansible_env['_'] | default('')) in [ansible_python_interpreter, '/bin/sh'] }}
+          ssh_tty={{ ansible_env['SSH_TTY'] is defined }}

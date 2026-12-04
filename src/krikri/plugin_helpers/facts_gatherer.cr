@@ -5,6 +5,7 @@ require "../version"
 require "./distribution_facts"
 require "./service_mgr_fact"
 require "./getfqdn"
+require "./controlling_tty"
 require "c/pwd"
 
 # The C bindings stay at TOP level, outside the module below, and have to:
@@ -488,6 +489,30 @@ module Krikri
     alias FactValue = String | Int64 | Bool | Hash(String, String) | Array(String) | Array(Hash(String, String)) | Hash(String, JSON::Any) | Hash(String, Int64 | String) | Array(Hash(String, Int64 | String))
     alias FactSet = Hash(String, FactValue)
 
+    # What real's ssh session reports about itself, which this transport has
+    # to present because a role reads it out of `ansible_env` (issue #2302).
+    #
+    # real runs the setup module as a command of the target's shell over
+    # `ssh -tt`, so the environment the module inherits carries that shell
+    # chain's `_` (see .module_underscore) and the pty sshd allocated as
+    # SSH_TTY - present only when ssh asked for a tty, i.e. pipelining off.
+    # This transport's own `_` names the plugin binary it exec'd and its
+    # session has no pty at all, so both entries have to be reported from
+    # what real's session would have carried. TERM needs no entry here: the
+    # launch prefix already supplies the pty request's value (see
+    # PluginManager.remote_term_forwarding).
+    struct SshSession
+      # The value real's module process carries in `_`, nil when no
+      # interpreter could be resolved on the target.
+      getter underscore : String?
+      # The device this process holds as its terminal, nil when real's
+      # session would have none (pipelining) or none could be manufactured.
+      getter pty_name : String?
+
+      def initialize(@underscore : String?, @pty_name : String?)
+      end
+    end
+
     # Ansible's LinuxNetwork.INTERFACE_TYPE map (network/linux.py): sysfs
     # /sys/class/net/<iface>/type numbers to the fact string, unknown
     # numbers reporting "unknown" - default_ipv4.type is sourced from the
@@ -675,7 +700,7 @@ module Krikri
     #
     # Subsetting exists to skip the EXPENSIVE families: `!hardware` avoids
     # reading every block device, `!mounts` avoids statting every mount.
-    def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil) : FactSet
+    def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil, ssh_session : SshSession? = nil) : FactSet
       # No tokens at all means Ansible's argument-spec default
       # gather_subset=["all"], not a bare "min" resolution.
       subset = ["all"] if subset.empty?
@@ -703,7 +728,7 @@ module Krikri
         jobs << FactJob.new("python_facts", ->(f : FactSet) { gather_python_facts(f, python_interpreter) })
         jobs << FactJob.new("user_facts", ->(f : FactSet) { gather_user_facts(f) })
         jobs << FactJob.new("date_time_facts", ->(f : FactSet) { gather_date_time_facts(f) })
-        jobs << FactJob.new("environment_facts", ->(f : FactSet) { gather_environment_facts(f) })
+        jobs << FactJob.new("environment_facts", ->(f : FactSet) { gather_environment_facts(f, ssh_session) })
         jobs << FactJob.new("cmdline_facts", ->(f : FactSet) { gather_cmdline_facts(f) })
         jobs << FactJob.new("dns_facts", ->(f : FactSet) { gather_dns_facts(f) })
         jobs << FactJob.new("system_capabilities_facts", ->(f : FactSet) { gather_system_capabilities_facts(f) })
@@ -3100,14 +3125,30 @@ module Krikri
     # not a fixed shortlist. juju4.lxdconfigure prints the whole dict and
     # compares it byte for byte against ansible, so a shortlist diverges as
     # soon as the session exports anything outside it.
-    def gather_environment_facts(facts)
+    def gather_environment_facts(facts, ssh_session : SshSession? = nil)
       env = {} of String => String
 
       ENV.each do |key, value|
         env[key] = value
       end
 
+      apply_ssh_session_environment(env, ssh_session) if ssh_session
       facts["ansible_env"] = env unless env.empty?
+    end
+
+    # The entries a remote gather has to report the way real's ssh session
+    # presents them, because this transport's own values name THIS engine's
+    # internals instead: `_` is the plugin binary the transport exec'd where
+    # real's shell chain leaves its own value, and SSH_TTY is missing
+    # entirely because this channel carries no pty (issue #2302 -
+    # buluma.debug's whole-scope dump printed both).
+    def apply_ssh_session_environment(env : Hash(String, String), session : SshSession) : Nil
+      if underscore = session.underscore
+        env["_"] = underscore
+      end
+      if pty = session.pty_name
+        env["SSH_TTY"] = pty
+      end
     end
 
     # /proc/cmdline facts - Ansible's CmdLineFactCollector
@@ -3752,7 +3793,8 @@ module Krikri
         )
       end
 
-      facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin)
+      facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin,
+        ssh_session: ssh_session(params, python_bin))
 
       # Ansible's own meta facts - every setup result carries the
       # requested subset list and module_setup under ansible_facts
@@ -3814,6 +3856,50 @@ module Krikri
         "failed"  => true,
         "msg"     => "Facts gathering failed: #{ex.message}",
       }.to_json
+    end
+
+    # The ssh session real's setup module ran in, from the executor's own
+    # markers, or nil when this gather did not run over ssh (a local
+    # target inherits the environment real's local connection leaves
+    # alone). `_krikri_ssh_session` says the module exec went to a remote
+    # target, `_krikri_ssh_pty` that real's transport asked ssh for a pty
+    # (`ssh -tt`: pipelining off) - the only case where sshd exports
+    # SSH_TTY. See SshSession for what each entry mirrors.
+    private def ssh_session(params : JSON::Any?, interpreter : String?) : SshSession?
+      return unless params.try(&.["_krikri_ssh_session"]?).try(&.as_s?) == "1"
+      pty = params.try(&.["_krikri_ssh_pty"]?).try(&.as_s?) == "1"
+      # The terminal this process holds is the only device name it can
+      # honestly report: real's SSH_TTY names the pty sshd allocated for
+      # its own session, and this channel carries none, so the equivalent
+      # is the pty manufactured here when one could be.
+      SshSession.new(interpreter.try { |path| module_underscore(path) }, pty ? ControllingTty.slave_name : nil)
+    end
+
+    # The `/bin/sh` real's sshd command names when the target's own
+    # /bin/sh does not rewrite `_` (see .module_underscore).
+    ANSIBLE_SH_UNDERSCORE = "/bin/sh"
+
+    # The value real's module process carries in `_`. sshd runs the
+    # target's own shell as `/bin/sh -c '<interpreter> <module>'`, so the
+    # answer depends on that /bin/sh: bash - the RHEL family's, and the one
+    # sudo and the inner sh keep handing down - rewrites `_` to the
+    # interpreter it execs, while dash (Debian/Ubuntu) leaves the constant
+    # `/bin/sh` the outer shell used. `become:` does not change either
+    # answer (live-verified against 2.21.6: rocky's dump printed
+    # /usr/bin/python3.12 where this plugin's `_` was its own path, and
+    # ubuntu's printed /bin/sh).
+    def module_underscore(interpreter : String, shell_rewrites_underscore : Bool = shell_rewrites_underscore?) : String
+      shell_rewrites_underscore ? interpreter : ANSIBLE_SH_UNDERSCORE
+    end
+
+    # Whether this target's /bin/sh rewrites `_` for the commands it execs.
+    # Probed rather than read off the binary name because that is the actual
+    # question posed to several possible shells (bash yes; dash and busybox
+    # ash no): a sentinel `_` reaches the child intact only when nothing
+    # rewrote it.
+    private def shell_rewrites_underscore? : Bool
+      sentinel = "krikri-underscore-probe"
+      capture("env", ["_=#{sentinel}", "/bin/sh", "-c", "printenv _"]) != sentinel
     end
 
     # gather_timeout - type=int in Ansible's argument spec: arrives

@@ -75,6 +75,8 @@ module Krikri
     @@master : IO::FileDescriptor? = nil
     # The slave end as a spawnable IO - see #slave_io.
     @@slave : IO::FileDescriptor? = nil
+    # That slave's device path (/dev/pts/N) - see #slave_name.
+    @@slave_name : String? = nil
 
     # Idempotent: safe to call before every spawn, and in particular
     # safe in the `--persistent-daemon` remote half, where one resident
@@ -113,6 +115,20 @@ module Krikri
       @@slave
     end
 
+    # The device path of the terminal this process holds (/dev/pts/N), or
+    # nil when it has none and none could be manufactured.
+    #
+    # sshd exports the device of the pty it allocated for a `ssh -tt`
+    # session as SSH_TTY, so a role reading `ansible_env` sees a device
+    # name. This transport carries no pty (see the module comment), so the
+    # only device name this process can honestly report is the pty it
+    # manufactured for itself - which is what the fact reports when real's
+    # session had one (issue #2302).
+    def self.slave_name : String?
+      self.ensure
+      @@slave_name
+    end
+
     # True if this process already has a controlling terminal - the
     # normal case for `ansible_connection=local` runs from an
     # interactive shell, where the plugin binary inherits the user's own
@@ -138,7 +154,7 @@ module Krikri
         LibC.close(master_fd)
         return false
       end
-      slave_name = String.new(name_ptr)
+      device = String.new(name_ptr)
 
       # TIOCSCTTY only works for a session leader with no controlling
       # terminal. Under ssh this process is a child of the remote
@@ -150,7 +166,7 @@ module Krikri
         return false
       end
 
-      slave_fd = LibC.open(slave_name, LibC::O_RDWR)
+      slave_fd = LibC.open(device, LibC::O_RDWR)
       if slave_fd < 0
         LibC.close(master_fd)
         return false
@@ -183,6 +199,7 @@ module Krikri
       slave = IO::FileDescriptor.new(slave_fd)
       IO::FileDescriptor.set_blocking(slave_fd, true)
       @@slave = slave
+      @@slave_name = device
 
       # A pty's line discipline holds only a few KB. Nothing on the
       # controller ever reads this side (Ansible's equivalent

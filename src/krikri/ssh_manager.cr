@@ -1821,6 +1821,68 @@ module Krikri
       parts.join
     end
 
+    # The argv behind #pty_request_term: `ssh -G` resolves the whole
+    # config chain (system, per-user, and every -o) and prints it instead
+    # of connecting, so the identity, port and extra options the real
+    # connection would carry have to be present for the answer to be
+    # that connection's. Public as a spec seam.
+    def self.pty_request_term_argv(identity_file : String?, port : Int32?, user : String, host : String,
+                                   extra_args : Array(String) = [] of String,
+                                   ssh_executable : String? = nil) : Array(String)
+      [ssh_executable || "ssh"] +
+        (identity_file ? ["-i", identity_file] : [] of String) +
+        (port ? ["-p", port.to_s] : [] of String) +
+        extra_args + ["-G", "#{user}@#{host}"]
+    end
+
+    # The `SetEnv TERM=<value>` line of an `ssh -G` dump, or nil when the
+    # controller's config sets none. Public as a spec seam.
+    def self.parse_setenv_term(config : String) : String?
+      config.each_line do |line|
+        line = line.strip
+        next unless line.starts_with?("setenv TERM=")
+        value = line["setenv TERM=".size..]
+        return value unless value.empty?
+      end
+      nil
+    end
+
+    @@pty_request_terms = {} of String => String?
+
+    # The TERM real's `ssh -tt` puts into its pty request for this
+    # connection, or nil when ssh would send its own TERM env (the
+    # caller's fallback).
+    #
+    # ssh(1) fills the pty request's TERM from an effective
+    # `SetEnv TERM=` when the ssh_config chain sets one - a controller
+    # with a `Host *` block carrying `SetEnv TERM=xterm-256color`
+    # presents that value to every session ssh opens, outranking the
+    # client's own TERM - and from its TERM env otherwise (live-verified
+    # against OpenSSH 9.6: `SetEnv TERM=xterm-probe-abc` reached a real
+    # `ssh -tt` session as TERM=xterm-probe-abc while the client's env
+    # said xterm-ghostty). Asking ssh itself is the only way to resolve
+    # that precedence without re-implementing ssh_config, and -G never
+    # connects, so the cost is one local process per connection.
+    def self.pty_request_term(identity_file : String?, port : Int32?, user : String, host : String,
+                              extra_args : Array(String) = [] of String,
+                              ssh_executable : String? = nil) : String?
+      key = {(ssh_executable || "ssh"), host, user, port, identity_file, extra_args.join("\u0000")}.to_s
+      return @@pty_request_terms[key] if @@pty_request_terms.has_key?(key)
+
+      output = IO::Memory.new
+      begin
+        Process.run(pty_request_term_argv(identity_file, port, user, host, extra_args, ssh_executable),
+          input: Process::Redirect::Close,
+          output: output,
+          error: Process::Redirect::Close)
+      rescue
+        # No ssh at all (or a wrapper that refuses the query): the
+        # caller's TERM env stands, exactly as before this existed.
+        return @@pty_request_terms[key] = nil
+      end
+      @@pty_request_terms[key] = parse_setenv_term(output.to_s)
+    end
+
     # The full argv every `ssh` invocation in this file spawns (exec,
     # exec_script and spawn_daemon all share the exact same option set) -
     # extracted so the construction is one definition instead of three,
