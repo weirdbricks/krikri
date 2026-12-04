@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/variable_substitutor"
+require "../../src/krikri/conditional_evaluator"
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -93,5 +94,51 @@ describe "Krikri::VarSubstitutor (whole_span_whitespace_test.cr)" do
     assert status.success?, "playbook failed: #{err}"
     out.must_include(%("msg": "1.156.0 "))
     out.must_include(%("out": "1.156.0 "))
+  end
+
+  # The exemption a trailing NEWLINE does not get either, and the one shape
+  # that made the difference between skipping and failing a task: Jinja's
+  # lexer drops exactly one trailing newline before parsing, so a `|` block
+  # scalar holding a single `{{ }}` is still one output node and keeps the
+  # expression's own type. gwerlas.system writes its
+  # `system_manage_storages` default that way; issue #2324 hit it through a
+  # bare `when:` (strict conditional check) after issue #2317 hit the same
+  # mechanism through a `set_fact` value.
+  it "native-types a block-scalar whole span whose source ends in a newline" do
+    v = Hash(String, JSON::Any).new
+    v["parts"] = JSON.parse(%([]))
+    v["flag"] = JSON::Any.new("{{\n  (\n    parts\n  ) | length > 0\n}}\n")
+    Krikri::ConditionalEvaluator.evaluate("flag", v, strict: true).must_equal(false)
+    Krikri::VariableSubstitutor::Rerender.whole_span_structured(v, v["flag"].as_s)
+      .try(&.to_s).must_equal("false")
+  end
+
+  it "prints a block-scalar whole span as the value it holds, not the rendered text" do
+    status, out, err = run_whitespace_playbook(<<-YAML
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          flag: |
+            {{
+              ([] + []) | length > 0
+            }}
+          names: |
+            {{
+              ['acl', 'apparmor']
+            }}
+        tasks:
+          - name: Show flag
+            ansible.builtin.debug:
+              var: flag
+          - name: Show names
+            ansible.builtin.debug:
+              var: names
+      YAML
+    )
+    assert status.success?, "playbook failed: #{err}"
+    out.must_include(%("flag": false))
+    out.must_include(%("names": [\n        "acl",\n        "apparmor"\n    ]))
   end
 end

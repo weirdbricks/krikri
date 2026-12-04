@@ -1,0 +1,18 @@
+---
+# Issue #2324: gwerlas.system's "Storages" block (tasks/storages.yml:2).
+# The trimmed role keeps that block's `when: system_manage_storages` and its
+# first task verbatim, plus the defaults it reads. Real ansible keeps the
+# block-scoped `system_manage_storages: |` default as a real bool, so the
+# block is skipped whole; this engine reported the flag as the STRING
+# "False\n", failed the strict conditional check and stopped the role there
+# (the round's `class:` pointed at that task being missing).
+- name: gwerlas.system storages block
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - gwerlas.system
+
+  tasks:
+    - name: Show the flag the storages block reads
+      ansible.builtin.debug:
+        var: system_manage_storages
