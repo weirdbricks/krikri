@@ -1946,6 +1946,17 @@ module Krikri
       entry["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
     end
 
+    # The identity of task's own `vars:` declaration of *key*: its defining
+    # position. Two tasks declaring the same name have different positions,
+    # while one declaration re-rendered (a loop item, a second pass) or a
+    # loaded task inheriting it keeps the same one (see
+    # ResultDisplay.begin_eager_var_deprecation_capture).
+    private def declaration_owner(task : Task, key : String) : String?
+      origin = task.vars_origins[key]?
+      return nil unless origin.is_a?(FileVarOrigin)
+      "#{origin.path}:#{origin.line}:#{origin.column}"
+    end
+
     # A task-level vars: value can itself be a template referencing other
     # vars (dev-sec os_hardening's own `vars: {mountinfo: "{{
     # ansible_facts.mounts | selectattr(...) | list | first | default(None)
@@ -2006,7 +2017,7 @@ module Krikri
           # render's operation identity (VarSubstitutor.
           # capture_var_deprecations - issue #1022, dubzland.nginx's
           # `params` value read in a `first_found` lookup).
-          vars_context[key] = VarSubstitutor.capture_var_deprecations(key) do
+          vars_context[key] = VarSubstitutor.capture_var_deprecations(key, declaration_owner(task, key)) do
             VarSubstitutor.push_preparing_var(host_name, key, raw.raw.as?(String), raw)
             begin
               render_task_var_value(raw, vars_context, host_name, stop_at_miss: true)

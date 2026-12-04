@@ -4284,14 +4284,14 @@ module Krikri
     # (#begin_eager_var_deprecation_capture) so the deprecation funnel can
     # record the blocks that ride no read site - a filter_plugins import's
     # block in particular - in the same raise order.
-    def self.capture_var_deprecations(name : String, & : -> T) : T forall T
+    def self.capture_var_deprecations(name : String, owner : String? = nil, & : -> T) : T forall T
       # The same laziness covers the import-time blocks a
       # `filter_plugins/*.py` scan raises: real imports those files at the
       # first filter-bearing template COMPILE, so an eager render that is
       # the run's first one must not print them ahead of an earlier
       # render's blocks (issue #2262).
       Krikri::PythonFilterRunner.within_eager_var_render do
-        ResultDisplay.begin_eager_var_deprecation_capture(name) { yield }
+        ResultDisplay.begin_eager_var_deprecation_capture(name, owner) { yield }
       end
     end
 

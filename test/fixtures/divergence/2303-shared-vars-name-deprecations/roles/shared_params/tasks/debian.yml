@@ -1,0 +1,4 @@
+---
+- name: rel
+  ansible.builtin.debug:
+    msg: rel

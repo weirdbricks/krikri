@@ -767,9 +767,18 @@ module Krikri
     # against the value's name; #flush_pending_eager_var_deprecations
     # replays them when the name next resolves.
     @@pending_eager_var_deprecations = {} of String => Array(Proc(Nil))
+    # The defining position of the `vars:` declaration that recorded each
+    # name's pending readings (see #declaration_owner). A later render of the
+    # same name by a DIFFERENT declaration starts a fresh pending list
+    # instead of appending to the earlier one: the earlier declaration's
+    # leftovers were recorded
+    # after its own consumer already replayed (a `include_vars:` re-rendering
+    # its `params` once its loop had consumed them), so a later task's
+    # consumer would replay them ahead of its own block (issue #2303).
+    @@pending_eager_var_owners = {} of String => String
     @@eager_var_deprecation_captures = {} of Fiber => Array(Array(Proc(Nil)))
 
-    def self.begin_eager_var_deprecation_capture(name : String, & : -> T) : T forall T
+    def self.begin_eager_var_deprecation_capture(name : String, owner : String? = nil, & : -> T) : T forall T
       buffer = [] of Proc(Nil)
       stack = (@@eager_var_deprecation_captures[Fiber.current] ||= Array(Array(Proc(Nil))).new)
       stack.push(buffer)
@@ -792,10 +801,17 @@ module Krikri
         # filter_plugins import's deprecation, printed once per run - would
         # otherwise be dropped. Replays dedupe per Origin/text, so a read
         # both passes made still prints once.
-        if existing = @@pending_eager_var_deprecations[name]?
+        # Only a render by the SAME declaration appends (see
+        # @@pending_eager_var_owners); another task's render replaces.
+        if (existing = @@pending_eager_var_deprecations[name]?) && @@pending_eager_var_owners[name]? == owner
           existing.concat(buffer) unless buffer.empty?
         else
           @@pending_eager_var_deprecations[name] = buffer
+          if owner
+            @@pending_eager_var_owners[name] = owner
+          else
+            @@pending_eager_var_owners.delete(name)
+          end
         end
       end
     end
@@ -829,6 +845,7 @@ module Krikri
       base = name.strip.split(/[.\[]/, 2)[0]
       return if base.empty?
       readings = @@pending_eager_var_deprecations.delete(base) || return
+      @@pending_eager_var_owners.delete(base)
       if stack = @@eager_var_deprecation_captures[Fiber.current]?
         unless stack.empty?
           stack.last.concat(readings)

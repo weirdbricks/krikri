@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [shared_params : include default variables] *******************************
+ok: [localhost]
+
+TASK [shared_params : include release specific variables] **********************
+ok: [localhost] => (item=<WORK>/roles/shared_params/vars/debian.yml)
+
+TASK [shared_params : include release specific tasks] **************************
+included: <WORK>/roles/shared_params/tasks/debian.yml for localhost => (item=<WORK>/roles/shared_params/tasks/debian.yml)
+
+TASK [shared_params : rel] *****************************************************
+ok: [localhost] => {
+    "msg": "rel"
+}
+
+TASK [shared_params : done] ****************************************************
+ok: [localhost] => {
+    "msg": "done"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/shared_params/tasks/main.yml:13:11
+
+11     params:
+12       files:
+13         - "{{ ansible_distribution | lower }}-{{ ansible_distribution_version | lower }}.yml"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/shared_params/tasks/main.yml:31:11
+
+29     params:
+30       files:
+31         - "{{ ansible_distribution | lower }}-{{ ansible_distribution_version | lower }}.yml"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
