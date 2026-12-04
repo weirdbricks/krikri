@@ -3,6 +3,8 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/service_mgr_fact"
+require "../src/krikri/plugin_helpers/service_socket_shortcut"
+require "../src/krikri/plugin_helpers/systemd_enabled_state"
 
 module Krikri
   # Service Plugin - Manage system services
@@ -702,7 +704,11 @@ module Krikri
     end
 
     private def enable_via_systemctl(name : String, should_enable : Bool) : NamedTuple(changed: Bool, message: String, failure: PluginResult?)
-      is_enabled = remote_exec("systemctl is-enabled #{shell_single_quote(name)} 2>/dev/null")[:exit_code] == 0
+      # Same query and decision as plugins/systemd.cr's enabled?: `-l` and
+      # stdout matter, since `alias` units (e.g. udev -> systemd-udevd) exit 0
+      # but Ansible still calls `enable` for them. See SystemdEnabledState.
+      result = remote_exec("systemctl is-enabled #{shell_single_quote(name)} -l 2>/dev/null")
+      is_enabled = SystemdEnabledState.enabled_from_is_enabled?(result[:exit_code], result[:stdout])
       return unchanged if should_enable == is_enabled
 
       action = should_enable ? "enable" : "disable"
@@ -904,6 +910,7 @@ module Krikri
         # #use_systemd's single status read) so a crash-looping unit
         # doesn't get restarted (and reported changed) on every run.
         return true if {"active", "activating"}.includes?(@systemd_active_state)
+        return false unless ServiceSocketShortcut.ssh_connection_unit?(name)
         socket_triggered?
       when Manager::OpenRC
         result = remote_exec("#{@svc_cmd} #{shell_single_quote(name)} status")
@@ -913,18 +920,25 @@ module Krikri
       end
     end
 
-    # Whether some enabled, listening socket starts this unit on demand.
+    # Whether the SSH daemon's triggering socket is listening. Only asked
+    # for ssh/sshd (see ServiceSocketShortcut.ssh_connection_unit?).
     #
-    # A socket-activated unit is INACTIVE between connections: Ubuntu
-    # 24.04's ssh.service is `TriggeredBy=ssh.socket`, so its ActiveState
-    # reads "inactive" whenever no session is open. Ansible's module asks
-    # while its own ssh session is keeping the unit active, so it reads
-    # "started" and reports ok; this plugin's probe runs from a connection
-    # that has already handed off, so reading ActiveState alone re-started
-    # the unit - and reported changed - on every warm run (issue #2285,
+    # Scope: this shortcut is for the unit that carries the connection and
+    # nothing else. Ubuntu 24.04's ssh.service is `TriggeredBy=ssh.socket`,
+    # so its ActiveState reads "inactive" whenever no session is open, while
+    # Ansible's module asks during its own ssh session, which keeps the unit
+    # active and reports ok. This plugin's probe runs from a connection that
+    # has already handed off, so reading ActiveState alone re-started ssh
+    # and reported changed on every warm run (issue #2285,
     # lean_delivery.jenkins_slave's "Start and enable openssh server").
-    # The socket is what serves connections, so a service whose triggering
-    # socket is listening is already doing its job.
+    #
+    # It must NOT apply to every socket-activated unit. An inactive unit is
+    # genuinely not running, whatever its socket does: rpcbind.service on a
+    # rocky host is ActiveState=inactive, UnitFileState=enabled,
+    # TriggeredBy=rpcbind.socket, with rpcbind.socket active. Ansible starts
+    # it and reports changed; the earlier any-socket shortcut wrongly
+    # reported ok (issues #2306 buluma.nfs, #2310 racqspace.microk8s; same
+    # with snapd and udev).
     private def socket_triggered? : Bool
       @systemd_triggered_by.split(' ').any? do |unit|
         next false unless unit.ends_with?(".socket")
