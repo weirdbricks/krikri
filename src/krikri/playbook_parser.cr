@@ -2582,8 +2582,10 @@ module Krikri
     # Resolves a task's module key (as written) to the AVAILABLE_PLUGINS
     # entry it refers to - itself unchanged if already fully qualified (or
     # a pseudo-module like "_block"), otherwise the first
-    # MODULE_SEARCH_COLLECTIONS prefix that matches. nil if nothing
-    # matches at all (a genuinely unimplemented/unknown module).
+    # MODULE_SEARCH_COLLECTIONS prefix that matches, or the collection
+    # ansible-core's builtin runtime redirects an `ansible.builtin.`/
+    # `ansible.legacy.` spelling onto. nil if nothing matches at all (a
+    # genuinely unimplemented/unknown module).
     #
     # *collections* is the task's own `collections:` scope (its keyword,
     # else the play's list plus the role's meta/main.yml declaration). It
@@ -2604,6 +2606,20 @@ module Krikri
       # left with a real module name, so `Task#unavailable_module` is never
       # set and the task is dispatched rather than skipped.
       return raw if RuntimePluginRegistry.registered?(raw)
+
+      # A spelling ansible-core's own ansible_builtin_runtime.yml redirects
+      # onto a module that moved out of ansible-core: real's loader chases
+      # that hop and RUNS the target module, so the task must not be dropped
+      # as an unavailable plugin. One shared lookup over the baked redirect
+      # table, instead of a hand-copied MODULE_ALIASES pair per moved module
+      # - gem is issue #2341 (darkwizard242.serverspec writes
+      # `ansible.builtin.gem:`, which real runs and fails the install of
+      # while krikri skipped the task and exited 4). The snap, zypper and
+      # make spellings MODULE_ALIASES used to carry by hand are the same
+      # mechanism, now routed through this one hop too.
+      if target = builtin_runtime_redirect_target(raw)
+        return target if AVAILABLE_PLUGINS.includes?(target) || RuntimePluginRegistry.registered?(target)
+      end
 
       if collections
         collections.each do |collection|
@@ -2631,6 +2647,26 @@ module Krikri
       end
 
       nil
+    end
+
+    # The collection FQCN ansible-core's own ansible_builtin_runtime.yml
+    # redirects an `ansible.builtin.<leaf>`/`ansible.legacy.<leaf>`
+    # spelling onto (gem -> community.general.gem), or nil for any other
+    # shape or a name the builtin runtime carries no redirect for.
+    #
+    # Restricted to that namespace on purpose: a BARE name keeps resolving
+    # through MODULE_SEARCH_COLLECTIONS exactly as before. Several bare
+    # names have a builtin redirect onto a module this engine also ships
+    # natively (bare `yum:` -> ansible.builtin.dnf), so chasing it for them
+    # would rename the task's own module for no behavioural gain, while an
+    # `ansible.builtin.`/`ansible.legacy.` spelling can only reach a plugin
+    # through this hop at all.
+    private def self.builtin_runtime_redirect_target(raw : String) : String?
+      parts = raw.split('.')
+      return nil unless parts.size >= 3 && parts[0] == "ansible"
+      return nil unless parts[1] == "builtin" || parts[1] == "legacy"
+      target = CollectionIndex.module_redirect_chain(raw)
+      target == raw ? nil : target
     end
 
     # The canonical `ns.coll.resource` real's loader actually runs for an
