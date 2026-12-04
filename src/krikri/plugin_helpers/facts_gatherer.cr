@@ -675,7 +675,7 @@ module Krikri
     #
     # Subsetting exists to skip the EXPENSIVE families: `!hardware` avoids
     # reading every block device, `!mounts` avoids statting every mount.
-    def gather_facts(subset : Array(String) = [] of String, remote_connection : Bool = false, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil) : FactSet
+    def gather_facts(subset : Array(String) = [] of String, gather_timeout : Int64? = nil, fact_path : String? = DEFAULT_FACT_PATH, python_interpreter : String? = nil) : FactSet
       # No tokens at all means Ansible's argument-spec default
       # gather_subset=["all"], not a bare "min" resolution.
       subset = ["all"] if subset.empty?
@@ -700,7 +700,7 @@ module Krikri
       if families.includes?("min")
         jobs << FactJob.new("hostname", ->(f : FactSet) { gather_hostname(f) })
         jobs << FactJob.new("os_facts", ->(f : FactSet) { gather_os_facts(f) })
-        jobs << FactJob.new("python_facts", ->(f : FactSet) { gather_python_facts(f, remote_connection, python_interpreter) })
+        jobs << FactJob.new("python_facts", ->(f : FactSet) { gather_python_facts(f, python_interpreter) })
         jobs << FactJob.new("user_facts", ->(f : FactSet) { gather_user_facts(f) })
         jobs << FactJob.new("date_time_facts", ->(f : FactSet) { gather_date_time_facts(f) })
         jobs << FactJob.new("environment_facts", ->(f : FactSet) { gather_environment_facts(f) })
@@ -2917,7 +2917,7 @@ module Krikri
       } of String => Int64 | String
     end
 
-    def gather_python_facts(facts, remote_connection : Bool = false, interpreter_override : String? = nil)
+    def gather_python_facts(facts, interpreter_override : String? = nil)
       # Ansible's PythonFactCollector exposes ansible_facts['python'] as
       # a single nested dict (version/version_info/executable/
       # has_sslcontext/type) - not the flat ansible_python (path string) /
@@ -2978,32 +2978,20 @@ module Krikri
       # modern Ubuntu) `python-apt` package name.
       facts["ansible_python_version"] = "#{parsed["major"]}.#{parsed["minor"]}.#{parsed["micro"]}"
 
-      # ansible_python_interpreter - Ansible's own flat magic var,
-      # but ONLY when the module is running on the CONTROLLER itself
-      # (a genuine ansible_connection: local target, where it's simply
-      # sys.executable) - live-verified against ansible-core 2.19.4 over
-      # a real SSH connection that a genuinely remote target NEVER
-      # defines this var at all: interpreter discovery still happens
-      # (its own warning still prints) but the result is exposed only
-      # internally, never as a templatable fact. `remote_connection`
-      # (threaded down from TaskExecutor#gather_facts_for_host_measured,
-      # which already knows whether this plugin got uploaded and run via
-      # a real SSH round trip) is exactly that distinction.
-      #
-      # 0.9.652 originally set this UNCONDITIONALLY, reasoning from
-      # azavea.pip's own idiom `{{ ansible_python_interpreter if
-      # ansible_python_interpreter is defined else 'python' }}` - but
-      # that reasoning was never verified against a genuine remote SSH
-      # target (ansible-core FAILS azavea.pip's task the exact same
-      # way krikri did before 0.9.652, both engines identically broken -
-      # not a divergence at all). Always-defining it instead created a
-      # NEW, real divergence: geerlingguy.mysql's own `{% if 'python3' in
-      # ansible_python_interpreter|default('') %}` branch (deciding
-      # between the `python-mysqldb`/`python3-mysqldb` package names)
-      # always took the wrong (krikri-only-defined) branch on a real
-      # remote host. Reuses the same python_bin this method already
-      # resolved above rather than re-discovering it, for the local case.
-      facts["ansible_python_interpreter"] = python_bin unless remote_connection
+      # No ansible_python_interpreter fact here, for a local connection
+      # either: 0.9.652 set it because a genuine ansible_connection: local
+      # target was believed to carry it, and ansible-core 2.21.6 does not.
+      # `clean_facts` strips every `ansible_.*_interpreter` key (it is a
+      # MAGIC_VARIABLE_MAPPING name) BEFORE the facts are namespaced, so
+      # real's `ansible_facts` never holds a `python_interpreter` key and
+      # the flat var only exists where a variable layer defines it. The
+      # one place real seeds that layer itself is the implicit localhost
+      # (`_create_implicit_localhost`), which inventory_parser mirrors -
+      # live-verified vs 2.21.6: with `connection: local` (keyword or
+      # inventory) and no pinned interpreter, `ansible_python_interpreter
+      # is defined` answers False while `discovered_interpreter_python`
+      # and `ansible_facts.python.executable` both carry the discovered
+      # path (buluma.debug's `debug: var: vars`, issue #2291).
     end
 
     def gather_user_facts(facts)
@@ -3659,7 +3647,6 @@ module Krikri
       filter_spec = parse_filter_spec(params)
       fact_path = params.try(&.["fact_path"]?).try(&.as_s?) || DEFAULT_FACT_PATH
 
-      remote_connection = params.try(&.["_remote_connection"]?).try(&.as_s?) == "true"
       first_gather = params.try(&.["_first_gather"]?).try(&.as_s?) == "true"
       # discover_interpreter names the host from task_vars['inventory_hostname'],
       # not from the connection it just probed. Under `delegate_to:` those
@@ -3765,7 +3752,7 @@ module Krikri
         )
       end
 
-      facts = gather_facts(requested_subset, remote_connection, gather_timeout, fact_path, python_interpreter: python_bin)
+      facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin)
 
       # Ansible's own meta facts - every setup result carries the
       # requested subset list and module_setup under ansible_facts

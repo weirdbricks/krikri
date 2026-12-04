@@ -77,52 +77,32 @@ describe "facts plugin" do
   end
 
   describe "ansible_python_interpreter fact" do
-    # Found via a real-host round on azavea.pip (a dependency of several
-    # azavea.* roles: celery, curator, aws-cli, beaver): this flat magic
-    # var - Ansible's own auto-discovered interpreter path
-    # (INTERPRETER_PYTHON=auto, the default since 2.8) - was never set at
-    # all, even though gather_python_facts already resolves the exact
-    # same executable path into the nested `ansible_python.executable`
-    # fact just above. The role's own "Install pip" task uses the common
-    # idiom `{{ ansible_python_interpreter if ansible_python_interpreter
-    # is defined else 'python' }}` - with the fact missing, `is defined`
-    # took the false branch and fell back to the bare literal "python",
-    # which doesn't exist as a command on any modern Debian/Ubuntu target
-    # (python3-only), failing with "python: No such file or directory"
-    # where Ansible succeeds via its own discovered /usr/bin/python3.
-    it "is set to the same executable path as ansible_python.executable for a local (non-remote) target" do
+    # Ansible has no such fact. `ansible_python_interpreter` is a
+    # MAGIC_VARIABLE_MAPPING name, and clean_facts drops every
+    # `ansible_.*_interpreter` fact BEFORE namespace_facts runs, so
+    # neither the flat var nor `ansible_facts.python_interpreter` exists
+    # on a target that doesn't pin one in a variable layer (live-verified
+    # vs 2.21.6 with `connection: local`, both the play keyword and the
+    # inventory spelling: `ansible_python_interpreter is defined` answers
+    # False while `ansible_python.executable` still names the discovered
+    # interpreter). The one exception real seeds itself is the implicit
+    # localhost - `_create_implicit_localhost` puts sys.executable on the
+    # host - which inventory_parser mirrors as a var, not a fact.
+    #
+    # 0.9.652's flat fact, and the local-connection-only version that
+    # replaced it, both made `vars` and `vars.ansible_facts` carry a key
+    # real's dict does not (buluma.debug's `debug: var: vars`, issue
+    # #2291), and made `ansible_python_interpreter is defined` answer
+    # True on a local target that never defines it - the same
+    # krikri-only branch geerlingguy.mysql's `{% if 'python3' in
+    # ansible_python_interpreter|default('') %}` picks on.
+    it "is NOT set while ansible_python.executable still names the interpreter" do
+      # One run, no connection flag: the old exposure was gated on a local
+      # vs remote connection, and real has no fact either way - the flag
+      # is gone with the fact.
       result = PluginSpecHelper.run("facts", {} of String => String)
 
-      interpreter = result["ansible_facts"]["ansible_python_interpreter"].as_s
-      executable = result["ansible_facts"]["ansible_python"]["executable"].as_s
-      interpreter.must_equal(executable)
-      interpreter.must_include("python")
-    end
-
-    it "is NOT set at all for a real remote (SSH-executed) target" do
-      # Live-verified against ansible-core 2.19.4 over a genuine remote
-      # SSH connection: `ansible_python_interpreter is defined` is
-      # False there - interpreter discovery still happens (its own
-      # warning still prints) but the discovered path is never exposed
-      # as this flat magic var, only for a Ansible_connection:
-      # local target (where it's simply sys.executable). The original
-      # 0.9.652 fix set this fact UNCONDITIONALLY, reasoning from
-      # azavea.pip's own `{{ ansible_python_interpreter if
-      # ansible_python_interpreter is defined else 'python' }}` idiom -
-      # but that reasoning was never checked against a genuine remote
-      # SSH target (ansible-core fails azavea.pip's task the exact
-      # same way krikri did before 0.9.652 there - both engines
-      # identically broken, not a real divergence at all). Always
-      # defining it instead created a NEW, real divergence:
-      # geerlingguy.mysql's own `{% if 'python3' in
-      # ansible_python_interpreter|default('') %}` branch (deciding the
-      # python-mysqldb/python3-mysqldb package name) always took the
-      # wrong, krikri-only-defined branch on a real remote host.
-      result = PluginSpecHelper.run("facts", {"_remote_connection" => "true"})
-
       result["ansible_facts"].as_h.has_key?("ansible_python_interpreter").must_equal(false)
-      # ansible_python.executable (the nested fact) is unaffected -
-      # only the flat magic var's connection-dependent exposure changed.
       result["ansible_facts"]["ansible_python"]["executable"].as_s.must_include("python")
     end
   end

@@ -76,6 +76,22 @@ describe Krikri::FactsGatherer do
     facts["ansible_fips"].as_bool.must_be_instance_of(Bool)
   end
 
+  it "never emits ansible_python_interpreter as a fact, for a local target either" do
+    # `ansible_python_interpreter` is a MAGIC_VARIABLE_MAPPING name, and
+    # real's clean_facts strips every `ansible_.*_interpreter` fact
+    # before namespace_facts builds the ansible_facts dict - so real has
+    # neither the flat key nor `ansible_facts.python_interpreter`, even
+    # with `connection: local` and no pinned interpreter (live-verified
+    # vs 2.21.6). krikri's own fact made both appear in a dumped `vars`
+    # (buluma.debug's `debug: var: vars`, issue #2291) and made
+    # `ansible_python_interpreter is defined` answer True where real
+    # alone seeds it (the implicit localhost, as a var, not a fact).
+    # ansible_python.executable keeps reporting the resolved path.
+    result = JSON.parse(Krikri::FactsGatherer.run(nil))["ansible_facts"].as_h
+    result.has_key?("ansible_python_interpreter").must_equal(false)
+    result["ansible_python"]["executable"].as_s.must_include("python")
+  end
+
   it "always sets ansible_processor_threads_per_core on hosts whose cpuinfo has siblings and cpu cores" do
     # Ansible's Linux hardware collector always derives this fact
     # (siblings / cpu cores from /proc/cpuinfo) - marvel-nccr.slurm's
