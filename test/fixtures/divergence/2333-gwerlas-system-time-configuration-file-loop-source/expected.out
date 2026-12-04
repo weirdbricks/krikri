@@ -1,0 +1,20 @@
+
+PLAY [gwerlas.system time configuration file] **********************************
+
+TASK [gwerlas.system : Time - Configuration file] ******************************
+skipping: [localhost] => (item={'src': 'systemd/timesyncd.conf', 'dest': 'systemd/timesyncd.conf'}) 
+skipping: [localhost]
+
+TASK [Show the loop source the task's loop reads] ******************************
+ok: [localhost] => {
+    "time_backend.templates": [
+        {
+            "dest": "systemd/timesyncd.conf",
+            "src": "systemd/timesyncd.conf"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

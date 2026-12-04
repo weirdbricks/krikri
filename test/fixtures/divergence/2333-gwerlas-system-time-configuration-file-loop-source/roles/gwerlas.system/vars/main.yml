@@ -1,0 +1,30 @@
+---
+# vars/main.yml's time-backend chain, verbatim: `time_backend` is a role var
+# computed from `time_backends[time_backend_name]`, and each of those is
+# itself a template - so the loop source a task reads through
+# `{{ time_backend.templates }}` is three lazy renders deep.
+time_backend_name: "{{ system_time_backend | default(default_time_backend_name | default('')) }}"
+
+time_backend: "{{ time_backends[time_backend_name] }}"
+
+time_backends: "{{ default_time_backends }}"
+
+default_time_backends:
+  chrony:
+    services:
+      - chronyd
+    templates:
+      - src: chrony.conf
+        dest: chrony/chrony.conf
+  ntp:
+    services:
+      - ntpd
+    templates:
+      - src: ntp.conf
+        dest: ntp.conf
+  systemd-timesyncd:
+    services:
+      - systemd-timesyncd
+    templates:
+      - src: systemd/timesyncd.conf
+        dest: systemd/timesyncd.conf
