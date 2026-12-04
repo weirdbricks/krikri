@@ -1543,7 +1543,11 @@ module Krikri
           extracted = begin
             FilterCore.extract(container, keys, hostvars_label)
           rescue ex
-            raise FilterFailureError.new(ex.message.to_s)
+            # The wording is final, but the TYPE marks this as a getitem
+            # miss - a marker ansible itself would have carried through
+            # the chain - so the span layer can referee an
+            # undefined-tolerant consumer (see ExtractMissError).
+            raise ExtractMissError.new(ex.message.to_s)
           end
           # The container is the hostvars magic: the walked value belongs
           # to the host named by the FIRST key (`map('extract', hostvars,

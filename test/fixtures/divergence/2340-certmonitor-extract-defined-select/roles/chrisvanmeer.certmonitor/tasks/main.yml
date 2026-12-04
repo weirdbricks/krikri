@@ -1,0 +1,17 @@
+- name: CertMonitor | Combine all expiring certificates into one list
+  ansible.builtin.set_fact:
+    expiring_certs_full: >-
+      {{
+        ansible_play_hosts_all
+        | map('extract', hostvars, 'expiring_certs')
+        | select('defined')
+        | flatten
+        | list
+      }}
+  run_once: true  # noqa run-once[task]
+
+- name: CertMonitor | Output expiring certificates
+  ansible.builtin.debug:
+    var: expiring_certs_full
+  run_once: true  # noqa run-once[task]
+  when: expiring_certs_full | default([]) | length > 0

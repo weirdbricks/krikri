@@ -567,6 +567,40 @@ module Krikri
     UNDEFINED_TOLERANT_FILTERS.includes?(filter_name)
   end
 
+  # Whether *expr* (a full `{{ }}` span) contains a filter that CONSUMES
+  # nothing of an undefined value - Jinja's `default`, or a `select`/
+  # `reject` test that only asks whether the value exists - so the span
+  # answers where a consuming filter would fail. This is the tolerance
+  # Ansible's extract relies on: real only answers a getitem miss with
+  # the undefined marker (see FilterEngine::ExtractMissError), so the
+  # span's own consumer decides whether the task runs; #2340's
+  # certmonitor span tolerates the miss through `select('defined')`
+  # while #1966's `| join(',')` consumes it (ansible-core 2.21.6,
+  # live-verified both ways). Position in the chain is not checked: a
+  # tolerant step ahead of the miss cannot rescue it, and the referee
+  # puts the original raise back whenever the strict engine still fails.
+  def self.undefined_tolerant_chain?(expr : String) : Bool
+    return false unless expr.includes?('|')
+
+    parts = VariableSubstitutor::FilterEngine.split_chain(expr)
+    return false unless parts.size >= 2
+
+    parts[1..].any? { |step| undefined_tolerant_step?(step) }
+  end
+
+  private def self.undefined_tolerant_step?(step : String) : Bool
+    name_and_args = step.strip.lchop("ansible.builtin.")
+    paren = name_and_args.index('(')
+    name = (paren ? name_and_args[0, paren] : name_and_args).strip
+    return true if UNDEFINED_TOLERANT_FILTERS.includes?(name)
+    # `select()`/`reject()` with no test name is a bare truthiness check,
+    # which an undefined value fails like anything else consumes it.
+    return false unless name.in?("select", "reject") && paren
+    test = name_and_args[paren + 1..]
+    test = test.split(/[\s,)]/, 2)[0]?.to_s.strip
+    test.in?("'defined'", "\"defined\"", "'undefined'", "\"undefined\"")
+  end
+
   # The nested-undefined companion to undefined_filter_chain_source:
   # *expr* is a filter chain whose head IS a defined bare variable, but
   # whose stored VALUE is itself unrendered Jinja that bottoms out at a
@@ -5141,6 +5175,8 @@ module Krikri
       self.class.enter_deferred_leaf_scope
       value = begin
         VariableSubstitutor::ExpressionEvaluator.new(@vars).evaluate_structured(expr)
+      rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
+        extract_miss_tolerant_value(expr) || raise e
       ensure
         self.class.exit_strict_span
       end
@@ -5506,6 +5542,12 @@ module Krikri
             else
               raise e
             end
+          rescue e : VariableSubstitutor::FilterEngine::ExtractMissError
+            # Same referee for the extract getitem miss (issue #2340):
+            # ansible carries the marker through the chain, so a span
+            # whose consumer tolerates undefined answers instead of
+            # failing.
+            extract_miss_tolerant_render(stripped, e)
           ensure
             self.class.exit_strict_span
           end
@@ -5576,6 +5618,33 @@ module Krikri
       raise error unless e.kind == KrikriJinja::ErrorKind::Undefined
       msg = Krikri.chain_failure_message(e.raw_message, @vars) || e.raw_message
       raise UndefinedVariableError.new(msg)
+    end
+
+    # The undefined-tolerant referee for an extract getitem miss (issue
+    # #2340). Ansible's extract is a bare `container[item]`, so Jinja's
+    # Environment.getitem swallows the LookupError and answers the
+    # undefined MARKER, carrying the getitem wording as its hint: a span
+    # whose consumer tolerates undefined runs (certmonitor's
+    # `map('extract', hostvars, 'expiring_certs') | select('defined') |
+    # flatten | list` is `[]`), and one that consumes it fails with that
+    # same wording (#1966's `| join(',')`). FilterEngine raises at the
+    # miss because its JSON pipeline cannot carry the marker, so the
+    # strict engine - which models undefined natively - answers for the
+    # tolerant spans, and a strict failure puts the original raise back
+    # with its exact wording.
+    private def extract_miss_tolerant_value(stripped : String) : JSON::Any?
+      return nil unless Krikri.undefined_tolerant_chain?(stripped)
+      # A second evaluation must not run a side-effecting lookup twice.
+      return nil if Krikri.probe_has_side_effecting_call?(stripped)
+      VariableSubstitutor::JinjaRenderer.evaluate_structured(stripped, @vars, strict: true)
+    rescue KrikriJinja::TemplateError
+      nil
+    end
+
+    private def extract_miss_tolerant_render(stripped : String, error : Exception) : String
+      value = extract_miss_tolerant_value(stripped)
+      raise error unless value
+      VariableSubstitutor::VariableLookup.new(@vars).format_value(value)
     end
 
     # Whether *stripped*'s raise of *message* is the issue-#495 shape:

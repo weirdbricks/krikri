@@ -1422,7 +1422,25 @@ module Krikri
             json_morekeys.as_a? ? keys.concat(json_morekeys.as_a) : keys << json_morekeys
           end
         end
-        KrikriJinja.from_json_any(VariableSubstitutor::FilterCore.extract(KrikriJinja.to_json_any(container), keys, label))
+        begin
+          KrikriJinja.from_json_any(VariableSubstitutor::FilterCore.extract(KrikriJinja.to_json_any(container), keys, label))
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          # Ansible's extract is a bare `container[item]`: Jinja's own
+          # Environment.getitem swallows the LookupError and answers the
+          # undefined MARKER, so a miss only fails the task where the value
+          # is CONSUMED (`| join(',')` reports the getitem wording, issue
+          # #1966) while a consumer that tolerates undefined drops it -
+          # `map('extract', hostvars, 'expiring_certs') | select('defined')
+          # | flatten | list` is `[]` and `ok` in ansible-core 2.21.6
+          # (chrisvanmeer.certmonitor, issue #2340). The miss therefore
+          # becomes a strict undefined carrying that wording as its hint,
+          # the same shape the `undef()` global returns.
+          undefined = KrikriJinja::StrictUndefined.new
+          undefined.hint = ex.message.to_s
+          KrikriJinja::AnyValue.new(undefined)
+        end
       end
 
       # ansible's `root` is the math nth-root filter (mathstuff.inversepower:
