@@ -83,7 +83,8 @@ module Krikri
     # as path|dest, changed (, diff - present only under --diff, popped
     # otherwise: `if not module._diff: result.pop('diff', None)`), then
     # AnsibleModule.add_path_info merges uid/gid/owner/group/mode/state/
-    # size and _return_formatted appends failed: false. Verified across
+    # secontext/size (secontext on SELinux hosts only) and _return_formatted
+    # appends failed: false. Verified across
     # state=directory/touch/absent (changed and unchanged), state=link/
     # hard (created and already-correct), check mode on existing and
     # absent paths, and state=file with a mode change under --diff.
@@ -93,7 +94,7 @@ module Krikri
     # `src` trails dest on the link/hard results (real: dest, src,
     # changed, ... - live-verified); no success result carries path and
     # src together.
-    private SUCCESS_KEY_ORDER = %w[path dest src changed diff uid gid owner group mode state size failed]
+    private SUCCESS_KEY_ORDER = %w[path dest src changed diff uid gid owner group mode state secontext size failed]
 
     # state=absent's variant: ensure_absent builds its dict with a
     # module-level `state: absent` echo BEFORE add_path_info runs, and a
@@ -103,7 +104,7 @@ module Krikri
     # on an existing directory reports path, changed, state, uid, gid,
     # owner, group, mode, size, failed - state BEFORE uid, unlike every
     # other state where add_path_info appends it after mode).
-    private ABSENT_KEY_ORDER = %w[path dest changed diff state uid gid owner group mode size failed]
+    private ABSENT_KEY_ORDER = %w[path dest changed diff state uid gid owner group mode secontext size failed]
 
     # ansible.builtin.file's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.file). Validated at

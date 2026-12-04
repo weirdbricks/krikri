@@ -1,0 +1,6 @@
+---
+
+- name: "PRELIM | Parse /etc/passwd"
+  tags: always
+  ansible.builtin.debug:
+    msg: parsing passwd

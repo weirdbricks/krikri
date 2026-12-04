@@ -721,7 +721,7 @@ module Krikri
         group: stat_fields[:group],
         mode: stat_fields[:mode],
         files: files || [] of String,
-        key_order: %w[handler dest src extract_results changed files uid gid owner group mode state size]
+        key_order: %w[handler dest src extract_results changed files uid gid owner group mode state secontext size]
       )
       plugin_result.extra["extract_results"] = extract_results if extract_results
       plugin_result

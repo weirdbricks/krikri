@@ -1,0 +1,8 @@
+---
+# The role's tasks/main.yml imports Cat2/main.yml, which imports
+# RHEL-09-411xxx.yml; trimmed to the one import chain that reaches the
+# include_tasks: statement this case pins (everything else in those files
+# only applies STIG rules to a real host).
+- name: Include CAT II patches
+  ansible.builtin.import_tasks:
+    file: Cat2/RHEL-09-411xxx.yml

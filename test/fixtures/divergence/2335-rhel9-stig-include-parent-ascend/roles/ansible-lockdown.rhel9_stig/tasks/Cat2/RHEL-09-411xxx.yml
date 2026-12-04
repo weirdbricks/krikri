@@ -1,0 +1,9 @@
+---
+# RHEL-09-411095's "Re-parse passwd file" include_tasks: statement, copied
+# verbatim apart from one adaptation the corpus requires: its
+# `when: discovered_accounts_removed is changed` gate (a noqa no-handler
+# test on a real `user: state=absent` removal, which needs a host) is
+# dropped, since the `included:` line this case pins prints either way.
+- name: "MEDIUM | RHEL-09-411095 | PATCH | RHEL 9 must not have unauthorized accounts. | Re-parse passwd file"
+  ansible.builtin.include_tasks:
+    file: ../parse_etc_passwd.yml

@@ -148,7 +148,7 @@ module Krikri
     # mode against a not-yet-existing path the stat block is absent (the
     # file does not exist at exit) and the same constant reduces to
     # changed, diff, msg, path, failed.
-    private SUCCESS_KEY_ORDER = %w[changed diff msg path backup_file uid gid owner group mode state size failed]
+    private SUCCESS_KEY_ORDER = %w[changed diff msg path backup_file uid gid owner group mode state secontext size failed]
 
     private def initial_lines(original : String) : Array(String)
       # Ansible's own ini_file module force-seeds a single blank line

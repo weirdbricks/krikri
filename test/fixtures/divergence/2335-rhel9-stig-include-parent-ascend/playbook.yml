@@ -1,0 +1,12 @@
+---
+# The failing task is ansible-lockdown.rhel9_stig's own
+# `MEDIUM | RHEL-09-411095 | PATCH | ... | Re-parse passwd file` include_tasks:
+# in tasks/Cat2/RHEL-09-411xxx.yml (issue #2335, cold and warm). Its file: arg
+# is written relative to the Cat2 subdirectory the statement sits in
+# (`../parse_etc_passwd.yml`), and real prints the collapsed
+# `tasks/parse_etc_passwd.yml` while krikri printed `tasks/Cat2/../...`.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ansible-lockdown.rhel9_stig

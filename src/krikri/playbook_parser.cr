@@ -3733,7 +3733,23 @@ module Krikri
         # expand_path result there. Every consumer either File.reads the
         # path or File.expand_paths it, and both accept the unnormalised
         # form, so the literal `./` is display-only.
-        return file_rel.starts_with?("/") ? direct : File.join(file_dir, file_rel)
+        #
+        # That raw candidate is anchored at the TOP of the role's own
+        # tasks/ (or handlers/) tree - `os.path.join(role_path, "tasks",
+        # source)` - not at the including file's own subdirectory under
+        # it, so a `..` source in a nested file (`tasks/Cat2/x.yml`
+        # doing `include_tasks: file: ../parse_etc_passwd.yml`) carries
+        # only the `..` real's own raw candidate would. When that string
+        # names nothing (real returns a candidate only where
+        # os.path.exists agrees), real has fallen through to a
+        # normalised candidate - unfrackpath, i.e. abspath - which is
+        # why `tasks/Cat2/../parse_etc_passwd.yml` prints as
+        # `tasks/parse_etc_passwd.yml` (#2335).
+        unless file_rel.starts_with?("/")
+          raw = File.join(role_task_tree_root(file_dir), file_rel)
+          return raw if File.exists?(raw)
+        end
+        return direct
       end
 
       if file_rel.starts_with?("tasks/")
@@ -3812,6 +3828,18 @@ module Krikri
       tasks_index = parts.rindex { |part| part == "tasks" || part == "handlers" }
       return nil unless tasks_index
       parts[0...tasks_index].join(File::SEPARATOR)
+    end
+
+    # <role>/tasks(/…nested) -> <role>/tasks (the same for handlers), or
+    # file_dir itself when it isn't inside a role's tasks/ tree at all.
+    # Ansible's raw include candidate is os.path.join(role_path,
+    # "tasks", source), so the raw form of a nested file's include is
+    # anchored at that top, not at the including file's own subdirectory.
+    private def self.role_task_tree_root(file_dir : String) : String
+      parts = file_dir.split(File::SEPARATOR)
+      tasks_index = parts.rindex { |part| part == "tasks" || part == "handlers" }
+      return file_dir unless tasks_index
+      parts[0..tasks_index].join(File::SEPARATOR)
     end
 
     private def self.try_parse_import_tasks(yaml : YAML::Any, play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Array(Task)?
