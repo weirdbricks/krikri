@@ -521,20 +521,17 @@ module Krikri
         wire_vars["ansible_connection"] = JSON::Any.new("local")
       end
 
-      # ansible_python_interpreter: Ansible only exposes this flat
-      # magic var when the module actually runs on the CONTROLLER itself
-      # (a genuine ansible_connection=local target, where it's just
-      # sys.executable) - live-verified against ansible-core 2.19.4 that
-      # a real REMOTE SSH target never defines it at all (interpreter
-      # discovery happens, prints its own warning, but the result is
-      # never surfaced as this var) - `ansible_python_interpreter is
-      # defined` is False there. `remote` here is exactly that
-      # distinction: true whenever this plugin gets uploaded and
-      # executed via a real SSH round trip, matching what the earlier
-      # (incorrect) 0.9.652 fix conflated with "always define it,
-      # anywhere" - found via geerlingguy.mysql's own `{% if 'python3'
-      # in ansible_python_interpreter|default('') %}` idiom picking the
-      # wrong (always-defined-by-krikri) branch on a real remote host.
+      # ansible_python_interpreter: a fact is NOT the source of this flat
+      # magic var, for a local connection either. Ansible only ever gets
+      # it from a variable layer (inventory/play/role vars) or from its
+      # own implicit-localhost seed (`_create_implicit_localhost`,
+      # mirrored in inventory_parser), and `clean_facts` strips every
+      # `ansible_.*_interpreter` fact before namespacing, so neither
+      # `ansible_python_interpreter` nor `ansible_facts.python_interpreter`
+      # exists for a target that does not pin one (live-verified vs
+      # 2.21.6; buluma.debug's `debug: var: vars`, issue #2291). Which
+      # interpreter this gather RUNS under is a separate question, still
+      # forwarded below as the setup module's own parameter.
       params = Hash(String, String).new
       params["gather_subset"] = @gather_subset.join(",") unless @gather_subset.empty?
       # gather_timeout/fact_path: the other two play keywords
@@ -543,7 +540,6 @@ module Krikri
       if fact_path = @fact_path
         params["fact_path"] = fact_path
       end
-      params["_remote_connection"] = remote.to_s
       params["_first_gather"] = first_gather_for_host?(host).to_s
       # Ansible's setup module runs under the host's configured
       # ansible_python_interpreter (host vars or role defaults, which
