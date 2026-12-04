@@ -81,10 +81,10 @@ module Krikri
       # past a target whose python lacks them and report its own
       # downstream state instead (issue #1416, dtoch56.ssh: Ansible
       # failed on the gate while krikri reported the task ok).
-      if gate = Krikri.missing_python_library("libselinux-python", "selinux")
+      if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
-      if gate = Krikri.missing_python_library("policycoreutils-python", "seobject")
+      if gate = Krikri.missing_python_library("policycoreutils-python", "seobject", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
 

@@ -161,7 +161,7 @@ module Krikri
       # detail rides along: Ansible's LXML_IMP_ERR is a formatted
       # traceback, which its display does not append to this message
       # (confirmed live - the [ERROR] block carries the bare text).
-      if gate = Krikri.missing_python_library("lxml", "lxml.etree")
+      if gate = Krikri.missing_python_library("lxml", "lxml.etree", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
 

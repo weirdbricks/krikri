@@ -93,7 +93,7 @@ module Krikri
       # argspec validation - before the state/path logic, so state=absent
       # fails too - when the target's Python lacks it, even though this
       # native plugin never needs it. Observed on a target without passlib.
-      if gate = Krikri.missing_python_library("passlib", "passlib.apache")
+      if gate = passlib_gate
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
 
@@ -139,6 +139,13 @@ module Krikri
 
     # The three failure checks real reaches before it ever reads or
     # writes the destination, in Ansible's own order.
+    # The passlib import probed under the interpreter the task's module
+    # would run under (ansible_python_interpreter), else discovery.
+    private def passlib_gate : {msg: String, detail: String}?
+      Krikri.missing_python_library("passlib", "passlib.apache",
+        Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
+    end
+
     private def preflight_failure(path : String, state : String, create : Bool, crypt_scheme : String) : PluginResult?
       return unknown_scheme_result(crypt_scheme) if state == "present" && !known_scheme?(crypt_scheme)
       missing_file_result(path, state, create) || read_error_result(path)

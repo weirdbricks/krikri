@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "json"
+require "file_utils"
 
 # Unit-tests the community.general.xml plugin through its real binary
 # entrypoint (the same way PluginManager invokes it). The module's core
@@ -8,18 +9,19 @@ require "json"
 # drives real files on disk, mirroring the corpus roles' own usage
 # (alvistack/buluma Atlassian web.xml patching, Saltbox config.xml
 # editing, and the upstream module's own documented examples).
-def run_xml(params : JSON::Any) : JSON::Any
+def run_xml(params : JSON::Any, vars : Hash(String, String) = {} of String => String,
+            env : Hash(String, String)? = nil) : JSON::Any
   binary = File.join(PluginSpecHelper::PLUGINS_DIR, "xml")
   raise "Plugin binary not found: #{binary} (run ./build.sh first)" unless File.exists?(binary)
 
   config = {
     "host"   => {"name" => "localhost", "user" => ENV["USER"]? || "root", "port" => 22},
     "params" => params,
-    "vars"   => {} of String => String,
+    "vars"   => vars,
   }
 
   output = IO::Memory.new
-  Process.run(binary, input: Process::Redirect::Pipe, output: output, error: Process::Redirect::Inherit) do |process|
+  Process.run(binary, env: env, input: Process::Redirect::Pipe, output: output, error: Process::Redirect::Inherit) do |process|
     process.input.print(config.to_json)
     process.input.close
   end
@@ -400,6 +402,56 @@ describe "community.general.xml plugin" do
       result = run_xml(xml_params({"path" => path}))
       result["failed"].must_equal(true)
       File.delete(path)
+    end
+  end
+
+  # The lxml gate must probe the interpreter the task pins, the way real
+  # ansible runs the module under ansible_python_interpreter. A fake
+  # discovered python3.13 (first in INTERPRETER_FALLBACK, put first on PATH)
+  # lacks lxml; the pinned fake interpreter has it.
+  describe "lxml interpreter gate" do
+    it "passes the gate under the task's pinned ansible_python_interpreter where discovery would fail" do
+      dir = PluginSpecHelper.tmp_path("xml-lxml-gate")
+      FileUtils.rm_rf(dir)
+      FileUtils.mkdir_p(File.join(dir, "discovered"))
+      FileUtils.mkdir_p(File.join(dir, "pinned"))
+
+      discovered = File.join(dir, "discovered", "python3.13")
+      File.write(discovered, <<-SHIM)
+        #!/bin/sh
+        case "$*" in
+          *"import lxml.etree"*)
+            echo "ModuleNotFoundError: No module named 'lxml'" >&2
+            exit 1 ;;
+          *) exit 0 ;;
+        esac
+        SHIM
+      File.chmod(discovered, 0o755)
+
+      pinned = File.join(dir, "pinned", "python3")
+      File.write(pinned, "#!/bin/sh\nexit 0\n")
+      File.chmod(pinned, 0o755)
+
+      path_env = {"PATH" => "#{File.join(dir, "discovered")}:#{ENV["PATH"]? || "/usr/bin:/bin"}"}
+      xml_file = File.join(dir, "config.xml")
+      File.write(xml_file, %(<business><rating>10</rating></business>\n))
+      params = xml_params({"path" => xml_file, "xpath" => "/business/rating", "value" => "11"})
+
+      begin
+        # Discovery alone: the gate probes the fake python3.13 and fails.
+        discovered_result = run_xml(params, env: path_env)
+        discovered_result["failed"]?.try(&.as_bool?).must_equal(true)
+        discovered_result["msg"].as_s.must_include("Failed to import the required Python library (lxml)")
+        File.read(xml_file).must_include("<rating>10</rating>")
+
+        # Pinned task interpreter with lxml: the gate passes and the task runs.
+        pinned_result = run_xml(params, {"ansible_python_interpreter" => pinned}, path_env)
+        (pinned_result["msg"]?.try(&.as_s?) || "").wont_include("Failed to import the required Python library")
+        pinned_result["changed"].must_equal(true)
+        File.read(xml_file).must_include("<rating>11</rating>")
+      ensure
+        FileUtils.rm_rf(dir)
+      end
     end
   end
 end

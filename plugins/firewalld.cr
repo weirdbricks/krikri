@@ -163,7 +163,7 @@ module Krikri
       # fails with that exact message regardless of anything else -
       # unless one of the system interpreters sanity_check respawns
       # under can import them (see #respawnable_python?).
-      if gate = Krikri.missing_python_library("firewall", "firewall.config")
+      if gate = Krikri.missing_python_library("firewall", "firewall.config", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         unless respawnable_python?
           return PluginResult.new(changed: false, failed: true,
             msg: "#{gate[:msg]}. Version 0.2.11 or newer required (0.3.9 or newer for offline operations)")

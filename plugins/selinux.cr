@@ -92,7 +92,7 @@ module Krikri
       # DOES have the bindings (see respawnable_python?), which is how
       # a Rocky 9 host whose discovered python3.12 lacks them still
       # reports changed via /usr/bin/python3 (issue #1513).
-      if gate = Krikri.missing_python_library("libselinux-python", "selinux")
+      if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg]) unless respawnable_python?
       end
 

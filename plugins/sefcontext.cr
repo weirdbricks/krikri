@@ -66,10 +66,10 @@ module Krikri
       # those exact messages before any getenforce/semanage logic runs -
       # this plugin is native, so it used to sail past to its own
       # "SELinux is disabled on this host." failure instead.
-      if gate = Krikri.missing_python_library("libselinux-python", "selinux")
+      if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
-      if gate = Krikri.missing_python_library("policycoreutils-python", "seobject")
+      if gate = Krikri.missing_python_library("policycoreutils-python", "seobject", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
         return PluginResult.new(changed: false, failed: true, msg: gate[:msg])
       end
 
