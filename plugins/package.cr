@@ -2509,7 +2509,7 @@ module Krikri
               return PluginResult.new(
                 changed: false,
                 failed: true,
-                msg: "no available installation candidate for #{bad_version}",
+                msg: no_candidate_msg(bad_version),
                 # real's check-mode updated_cache claim (see
                 # check_cache_claimed above), not this backend's own
                 # did-the-refresh-run (it never runs in check mode).
@@ -2573,7 +2573,7 @@ module Krikri
               return PluginResult.new(
                 changed: false,
                 failed: true,
-                msg: "no available installation candidate for #{bad_version}",
+                msg: no_candidate_msg(bad_version),
                 cache_updated: cache_refreshed,
                 cache_update_time: apt_cache_mtime(->remote_exec(String)),
                 key_order: %w[cache_updated cache_update_time failed msg]

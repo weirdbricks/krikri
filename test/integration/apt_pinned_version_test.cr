@@ -286,3 +286,115 @@ describe "apt plugin state=latest wildcard pin handling" do
     end
   end
 end
+
+# Stub PATH dir for the name python-apt's cache has never had but whose
+# `apt-cache policy` stanza still exists: apt prints that stub for any name
+# some OTHER package merely Depends: on (`libfoo1`), with "Candidate:
+# (none)" and an empty version table, and no package Provides: it. `showpkg`
+# mirrors it with an empty "Reverse Provides:" list, `dpkg-query` reports the
+# name not installed, `apt-get` logs and succeeds (it must never be reached),
+# and `stat` reports a static mtime.
+private def with_stub_policy_shim(name : String, &)
+  dir = File.join(Dir.tempdir, "krikri-apt-stub-policy-#{Random.rand(1_000_000)}")
+  log = File.join(dir, "calls.log")
+  FileUtils.mkdir_p(dir)
+  File.write(File.join(dir, "apt-get"), <<-'SHIM')
+    #!/bin/sh
+    echo "$@" >> "$KRIKRI_APT_CALLS"
+    exit 0
+  SHIM
+  File.write(File.join(dir, "dpkg-query"), "#!/bin/sh\nexit 1\n")
+  File.write(File.join(dir, "apt-cache"), <<-'CACHE_SHIM')
+    #!/bin/sh
+    case "$1" in
+      showpkg)
+        printf 'Package: %s\nVersions: \n\nReverse Depends: \n  a-package,%s\nDependencies: \nProvides: \nReverse Provides: \n\n' "$KRIKRI_APT_STUB_NAME" "$KRIKRI_APT_STUB_NAME"
+        ;;
+      *)
+        printf '%s:\n  Installed: (none)\n  Candidate: (none)\n  Version table:\n' "$KRIKRI_APT_STUB_NAME"
+        ;;
+    esac
+  CACHE_SHIM
+  File.write(File.join(dir, "stat"), "#!/bin/sh\necho 100\n")
+  File.write(File.join(dir, "apt-mark"), "#!/bin/sh\nexit 0\n")
+  File.chmod(File.join(dir, "apt-get"), 0o755)
+  File.chmod(File.join(dir, "dpkg-query"), 0o755)
+  File.chmod(File.join(dir, "apt-cache"), 0o755)
+  File.chmod(File.join(dir, "stat"), 0o755)
+  File.chmod(File.join(dir, "apt-mark"), 0o755)
+  env = {"PATH" => "#{dir}:/usr/bin:/bin", "KRIKRI_APT_CALLS" => log, "KRIKRI_APT_STUB_NAME" => name}.to_json
+  yield env, log
+ensure
+  FileUtils.rm_rf(dir) if dir
+end
+
+# Issue #2326 (azavea.python, round round29939958): the role pins
+# `python=2.7.5-5ubuntu3` on a host whose apt has no `python` package at all,
+# only the stub stanza apt prints because other packages Depend: on the name.
+# Real apt.py fails it in package_status()'s cache[name] lookup with "No
+# package matching 'python' is available" and no retvals beyond changed/msg;
+# this engine read the stub stanza as a known name with an unsatisfiable pin
+# and reported install()'s "no available installation candidate for
+# python=2.7.5-5ubuntu3" instead, cache keys and all. Every spec in the list
+# below reaches the same decision through AptPackageName#apt_cache_unknown?.
+describe "apt plugin resolution of a name python-apt's cache does not have" do
+  it "fails an unknown pinned name with apt.py's missing-name wording, for state present" do
+    with_stub_policy_shim("stubonly") do |env, log|
+      result = PluginSpecHelper.run("apt", {
+        "name"         => "stubonly=2.7.5-5ubuntu3",
+        "state"        => "present",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No package matching 'stubonly' is available")
+      # package_status()'s fail_json carries nothing but changed/msg - the
+      # cache keys belong to install()'s own exits.
+      result["cache_updated"]?.must_be_nil
+      result["cache_update_time"]?.must_be_nil
+      File.exists?(log).must_equal(false)
+    end
+  end
+
+  it "fails an unknown pinned name with apt.py's missing-name wording, for state latest" do
+    with_stub_policy_shim("stubonly") do |env, log|
+      result = PluginSpecHelper.run("apt", {
+        "name"         => "stubonly=2.7.5-5ubuntu3",
+        "state"        => "latest",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No package matching 'stubonly' is available")
+      File.exists?(log).must_equal(false)
+    end
+  end
+
+  it "fails an unknown bare name with apt.py's missing-name wording" do
+    with_stub_policy_shim("stubonly") do |env, log|
+      result = PluginSpecHelper.run("apt", {
+        "name"         => "stubonly",
+        "state"        => "present",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No package matching 'stubonly' is available")
+      File.exists?(log).must_equal(false)
+    end
+  end
+
+  it "fails an unknown name behind a wildcard pin with apt.py's missing-name wording" do
+    with_stub_policy_shim("stubonly") do |env, log|
+      result = PluginSpecHelper.run("apt", {
+        "name"         => "stubonly=2.*",
+        "state"        => "latest",
+        "_environment" => env,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No package matching 'stubonly' is available")
+      File.exists?(log).must_equal(false)
+    end
+  end
+end

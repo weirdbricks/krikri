@@ -1488,6 +1488,18 @@ module Krikri
       {false, nil}
     end
 
+    # The probe side of AptPackageName#apt_cache_unknown?: whether
+    # python-apt's cache would raise KeyError for this name (and so fail
+    # the task with apt.py's "No package matching" wording), plus the
+    # candidate the caller pins onto the spec when it does not. The
+    # provider walk is a second round trip, so it only runs for a name
+    # whose candidate is "(none)" - the only case providers can matter.
+    private def apt_cache_lookup(name : String, installed : Bool) : {Bool, String?}
+      cached, candidate = apt_candidate(name)
+      providers = candidate.nil? && (apt_reverse_provides_batch([name])[name]? || [] of String).present?
+      {apt_cache_unknown?(cached: cached, candidate: candidate, providers: providers, installed: installed), candidate}
+    end
+
     # Real install()'s pinned-version probe: version_installable in
     # package_status() is "does this exact version exist in the apt
     # cache" - apt-cache policy's own version table is the CLI-equivalent
@@ -1725,15 +1737,15 @@ module Krikri
             if resolved = resolve_pinned_version(base_name, pinned_version)
               candidates[pkg] = resolved
             else
-              # The pin probe failing means either the name is absent
-              # from the cache entirely or the name exists without that
+              # The pin probe failing means either python-apt's cache does
+              # not know the name or the name exists without that
               # version. Ansible tells them apart: python-apt's
-              # cache[name] lookup happens first, so a missing name is
+              # cache[name] lookup happens first, so an unknown name is
               # "No package matching 'X' is available" (live-verified
               # with `name: xcowsa.=1.6-1+b1`, state present AND
               # latest), and only a known name reaches
               # version_installable's own wording.
-              unless apt_candidate(base_name)[0]
+              if apt_cache_lookup(base_name, installed_probe)[0]
                 return PluginResult.new(
                   changed: false,
                   failed: true,
@@ -1748,25 +1760,24 @@ module Krikri
               return PluginResult.new(
                 changed: false,
                 failed: true,
-                msg: "no available installation candidate for #{pkg}",
+                msg: no_candidate_msg(pkg),
                 cache_update_time: @cache_update_time,
                 key_order: ["cache_updated", "cache_update_time", "failed", "msg"]
               )
             end
           else
-            resolvable, candidate = apt_candidate(base_name)
             # A name that is only referenced by other packages'
             # dependencies still prints an `apt-cache policy` stanza
             # ("Candidate: (none)"), but python-apt sees no versions and
-            # no providers, so it is a miss too - the same provider walk
-            # handle_latest below does (live-verified vs
+            # no providers, so it is a miss too (live-verified vs
             # ansible-playbook 2.19.11: `state: present` on
             # virtualbox-5.2 fails "No package matching 'virtualbox-5.2'
             # is available" in normal AND check mode, before any apt-get
             # call). Installed names never reach this branch (the
             # installed short-circuit above skips them), so the provider
             # probe alone decides here.
-            if !resolvable || (candidate.nil? && (apt_reverse_provides_batch([base_name])[base_name]? || [] of String).empty?)
+            unknown, candidate = apt_cache_lookup(base_name, installed_probe)
+            if unknown
               return PluginResult.new(
                 changed: false,
                 failed: true,
@@ -2195,22 +2206,20 @@ module Krikri
     # command line.
     private def resolve_latest_specs(packages : Array(String)) : PluginResult | Array(String)
       spec_list = [] of String
+      # One batched dpkg-query round trip for the whole list: whether a
+      # name is installed is what tells a stub "Candidate: (none)" stanza
+      # (an installed package no repo carries any more) apart from a name
+      # python-apt has never had.
+      installed_status = dpkg_installed_status(packages)
       packages.each do |pkg|
         base_name, pinned_version = split_name_version(pkg)
-        resolvable, candidate = apt_candidate(base_name)
-        # A name that is only referenced by other packages' dependencies
-        # still prints an `apt-cache policy` stanza ("Candidate: (none)"),
-        # but python-apt sees no versions and no providers, so it is a
-        # miss too.
-        unknown = !resolvable
-        if !unknown && candidate.nil? && pinned_version.nil?
-          no_providers = (apt_reverse_provides_batch([base_name])[base_name]? || [] of String).empty?
-          unknown = no_providers && !(dpkg_installed_status([base_name])[base_name]?.try(&.[0]) || false)
-        end
+        installed = installed_status[base_name]?.try(&.[0]) || false
+        unknown, candidate = apt_cache_lookup(base_name, installed)
         if unknown
           # A pin doesn't change a missing name's failure: install()
           # resolves cache[name] before it ever looks at the version
-          # (live-verified with `name: xcowsa.=1.6-1+b1`, state latest).
+          # (live-verified with `name: xcowsa.=1.6-1+b1` and with issue
+          # #2326's `python=2.7.5-5ubuntu3`, state latest).
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -2218,7 +2227,7 @@ module Krikri
           )
         end
         version = pinned_version || candidate
-        unless pinned_version || version || !resolvable
+        unless pinned_version || version
           # A purely virtual name (Candidate: (none)) with state=latest:
           # real package_status() resolves it through its providers - a
           # LONE provider that is already installed contributes its own
@@ -2324,10 +2333,23 @@ module Krikri
           if resolved = resolve_pinned_version(base_name, pinned_version)
             "#{base_name}=#{resolved}"
           else
+            # package_status() looks the NAME up in python-apt's cache
+            # before it fnmatches the pin, so a name the cache has never
+            # had fails with the "No package matching" wording even
+            # though a version was requested - issue #2326's `python` as
+            # `python=2.*`, live-verified against 2.21.6 for state
+            # present and latest alike.
+            if apt_cache_lookup(base_name, installed)[0]
+              return PluginResult.new(
+                changed: false,
+                failed: true,
+                msg: no_package_msg(base_name)
+              )
+            end
             return PluginResult.new(
               changed: false,
               failed: true,
-              msg: "no available installation candidate for #{pkg}",
+              msg: no_candidate_msg(pkg),
               cache_update_time: @cache_update_time,
               key_order: ["cache_updated", "cache_update_time", "failed", "msg"]
             )

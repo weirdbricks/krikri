@@ -1,0 +1,14 @@
+---
+# azavea.python's "Install Python" task from roles/azavea.python/tasks/main.yml
+# (line 2), verbatim; the role's own `python_version` default
+# (roles/azavea.python/defaults/main.yml) is inlined so the case needs no
+# role checkout. The pin is the Ubuntu 14.04 python package, which no host
+# with a modern apt archive has.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    python_version: "2.7.5-5ubuntu3"
+  tasks:
+    - name: Install Python
+      apt: pkg=python={{ python_version }} state=present
