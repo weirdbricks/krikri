@@ -340,6 +340,32 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
       sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
       sub.substitute("{{ s.split(':')[1] | default('x') }}", strict: true).must_equal("x")
     end
+
+    # Issue #2320 (githubixx.harden_linux, live-verified vs ansible-core
+    # 2.21.6): the role pipes the index through `| trim`, and a top-level
+    # filter chain does not save the miss - only a tolerant filter does.
+    it "raises the same message when a filter chain follows the index" do
+      vars = {"r" => JSON.parse(%({"stdout": ""}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /object of type 'list' has no attribute 1/) do
+        sub.substitute("{{ r.stdout.split()[1] | trim }}", strict: true)
+      end
+    end
+
+    it "raises for a non-stringifying filter chain step after the index" do
+      vars = {"r" => JSON.parse(%({"stdout": ""}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /object of type 'list' has no attribute 1/) do
+        sub.substitute("{{ r.stdout.split()[1] | string }}", strict: true)
+      end
+    end
+
+    it "stays lenient when a tolerant filter answers the miss later in the chain" do
+      vars = {"r" => JSON.parse(%({"stdout": ""}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      sub.substitute("{{ r.stdout.split()[1] | trim | default('x') }}", strict: true).must_equal("x")
+      sub.substitute("{{ r.stdout.split()[1] | default('x') | trim }}", strict: true).must_equal("x")
+    end
   end
 
   # Round 952063 (christiangda.amazon_cloudwatch_agent): the strict
