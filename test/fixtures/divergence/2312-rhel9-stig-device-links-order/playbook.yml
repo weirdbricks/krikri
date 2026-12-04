@@ -1,0 +1,20 @@
+---
+# rhel9_stig's "PRELIM | Discover removable devices" is a set_fact whose loop
+# item IS each ansible_facts['devices'] entry, so its transcript line prints
+# the whole device dict - and every value in it (model, serial, sizes,
+# partition names, link names) belongs to the recording host. This case
+# narrows that task to the one part of the dict that diverged (issue #2312):
+# the key ORDER of each device's `links` subdict, which real builds as
+# ids/uuids/labels/masters (iteritems over get_all_device_links()) and krikri
+# emitted as ids/labels/masters/uuids. `unique` keeps first-seen order, and
+# every device carries all four keys, so the message pins the order on any
+# host.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: PRELIM | Discover removable devices
+      ansible.builtin.debug:
+        msg: >-
+          device_links={{ ansible_facts['devices'].values() | map(attribute='links') | map('dict2items') | flatten | map(attribute='key') | unique | join(',') }}
+          partition_links={{ ansible_facts['devices'].values() | map(attribute='partitions') | map('dict2items') | flatten | map(attribute='value') | map(attribute='links') | map('dict2items') | flatten | map(attribute='key') | unique | join(',') }}

@@ -2548,10 +2548,15 @@ module Krikri
 
     # The per-device `links` subdict is filled from the same maps
     # ansible_device_links carries, with [] for a link type the device has
-    # no entry under.
+    # no entry under. The order is the one real emits, which is
+    # get_all_device_links()'s own dict order (ids, uuids, labels,
+    # masters, linux.py iterates it with iteritems), not alphabetical -
+    # the order is visible in any transcript that prints the device dict,
+    # e.g. rhel9_stig's `loop: "{{ ansible_facts['devices'] | dict2items }}"`
+    # item line (round29939660).
     private def device_link_lists(device : String, links : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
       result = {} of String => JSON::Any
-      {"ids", "labels", "masters", "uuids"}.each do |kind|
+      {"ids", "uuids", "labels", "masters"}.each do |kind|
         list = links[kind]?.try(&.as_h?).try { |map| map[device]? }
         result[kind] = list.nil? ? JSON::Any.new([] of JSON::Any) : list
       end

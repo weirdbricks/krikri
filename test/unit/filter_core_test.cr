@@ -19,6 +19,26 @@ describe Krikri::VariableSubstitutor::FilterCore do
       .must_equal("abc")
   end
 
+  # Python's re.sub template, which Ansible's regex_replace hands straight to
+  # it: named refs are as valid as indexed ones. rhel9_stig builds its
+  # /etc/passwd parser out of a `uid: \g<uid>` template (issue #2312).
+  it "regex_replace expands \\g<name> and \\g<number> references" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    entry = "^(?<id>[^:]*):(?<pw>[^:]*):(?<uid>[^:]*)$"
+    core.regex_replace("adm:x:3", entry, "uid: \\g<uid>").must_equal("uid: 3")
+    core.regex_replace("adm:x:3", entry, "\\g<2>/\\g<3>").must_equal("x/3")
+    # `\g<0>` is the whole match, and a name the pattern lacks renders empty.
+    core.regex_replace("ab", "ab", "\\g<0>\\g<missing>")
+      .must_equal("ab")
+  end
+
+  it "regex_replace reads two-digit indices greedily and \\\\ as a literal backslash" do
+    core = Krikri::VariableSubstitutor::FilterCore
+    pattern = "^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)"
+    core.regex_replace("abcdefghijkl", pattern, "\\12").must_equal("l")
+    core.regex_replace("a-b", "-", "\\\\").must_equal("a\\b")
+  end
+
   it "regex_replace honors ignorecase/multiline options (Python re.I/re.M, NOT dotall)" do
     core = Krikri::VariableSubstitutor::FilterCore
     core.regex_replace("a1\nb2", "^b(\\d)", "X\\1", Regex::Options::MULTILINE_ONLY)

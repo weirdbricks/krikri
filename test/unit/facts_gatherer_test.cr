@@ -609,6 +609,27 @@ describe Krikri::FactsGatherer do
       links["labels"].as_h.must_be_empty
       links["masters"].as_h["nvme0n1p1"].as_a.map(&.as_s).must_equal(["dm-0"])
     end
+
+    # Real's order comes from iteritems(get_all_device_links()), i.e.
+    # ids, uuids, labels, masters - and it is observable, not just a key
+    # set: rhel9_stig prints each device dict as a loop item, where a
+    # differently ordered subdict is a different transcript line even
+    # though both lines are 2285 bytes (round29939660).
+    it "orders each links subdict ids, uuids, labels, masters like real" do
+      sys_block, dev_disk = fake_block_tree
+      facts = Krikri::FactsGatherer::FactSet.new
+      Krikri::FactsGatherer.gather_device_facts(
+        facts,
+        sysfs_block_dir: sys_block,
+        dev_disk_dir: dev_disk,
+        probe_tools: false,
+      )
+
+      stored = facts["ansible_devices"].as(Hash(String, JSON::Any))
+      device = JSON.parse(stored.to_json)["nvme0n1"].as_h
+      device["links"].as_h.keys.must_equal(%w[ids uuids labels masters])
+      device["partitions"]["nvme0n1p1"].as_h["links"].as_h.keys.must_equal(%w[ids uuids labels masters])
+    end
   end
 
   describe "user_facts passwd reading (issue #1544)" do
