@@ -78,23 +78,26 @@ module Krikri
       }
     end
 
-    # Ansible's alias resolution iterates the argument_spec's aliases list in
-    # order and each present alias OVERWRITES the canonical name, so any
-    # present alias beats the canonical name, and among aliases the LAST
-    # one in the spec's list wins. Live-verified against ansible-core
-    # 2.19.4: `stat: {path: a.txt, name: b.txt}` stats b.txt (name is
-    # path's last alias), and `checksum_algorithm: sha256, checksum:
-    # md5` computes md5 (the alias wins even against the canonical).
-    private def aliased_param(canonical : String, aliases : Array(String)) : String?
-      value = @params[canonical]?
-      aliases.each do |alias_name|
-        value = @params[alias_name]? if @params.has_key?(alias_name)
-      end
-      value
+    # ansible.builtin.stat's argument_spec aliases, in the spec's own
+    # declaration order: path(dest, name), get_mime(mime, mime_type,
+    # mime-type), get_attributes(attr, attributes) and
+    # checksum_algorithm(checksum, checksum_algo). Resolved at
+    # construction by BasePlugin#resolve_param_aliases!, so an alias
+    # spelling reaches every read below as its canonical key.
+    PARAM_ALIASES = {
+      "path"               => ["dest", "name"],
+      "get_mime"           => ["mime", "mime_type", "mime-type"],
+      "get_attributes"     => ["attr", "attributes"],
+      "checksum_algorithm" => ["checksum", "checksum_algo"],
+    }
+
+    def initialize(config : JSON::Any)
+      super(config)
+      resolve_param_aliases!(PARAM_ALIASES)
     end
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
-      path = aliased_param("path", ["dest", "name"])
+      path = @params["path"]?
       unless path
         return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: path")
       end
@@ -107,10 +110,10 @@ module Krikri
 
       follow = true?(@params["follow"]?, default: false)
       get_checksum = true?(@params["get_checksum"]?, default: true)
-      get_mime = true?(aliased_param("get_mime", ["mime", "mime_type", "mime-type"]), default: true)
-      get_attributes = true?(aliased_param("get_attributes", ["attr", "attributes"]), default: true)
+      get_mime = true?(@params["get_mime"]?, default: true)
+      get_attributes = true?(@params["get_attributes"]?, default: true)
       get_selinux_context = true?(@params["get_selinux_context"]?, default: false)
-      algorithm = aliased_param("checksum_algorithm", ["checksum", "checksum_algo"]) || "sha1"
+      algorithm = @params["checksum_algorithm"]? || "sha1"
 
       # Ansible's argument_spec validates checksum_algorithm against
       # its choices list at module setup and fails the task with exactly

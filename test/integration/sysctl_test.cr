@@ -19,6 +19,23 @@ describe "sysctl plugin" do
     File.read(conf).must_equal("# custom sysctl\nnet.ipv4.ip_forward=1\n")
   end
 
+  # ansible.posix.sysctl's argument_spec declares `name` with aliases
+  # ['key'] and `value` with ['val'] (sysctl.py:423-424), so the alias
+  # spelling is a documented way to write the task - gwerlas.system's
+  # "Networks - IPv6 support" uses `key:` (issue #2322). Real ansible
+  # resolves the alias before every argument check, so it reported ok where
+  # this plugin failed with "missing required argument: name".
+  it "resolves name's key: and value's val: argument-spec aliases" do
+    conf = fresh_conf("aliases.conf")
+
+    result = PluginSpecHelper.run("sysctl", {
+      "key" => "net.ipv4.ip_forward", "val" => "1", "sysctl_file" => conf, "reload" => "false",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(conf).must_equal("net.ipv4.ip_forward=1\n")
+  end
+
   it "reports changed: false on an idempotent rerun" do
     conf = fresh_conf("idempotent.conf")
     params = {"name" => "net.ipv4.ip_forward", "value" => "1", "sysctl_file" => conf, "reload" => "false"}

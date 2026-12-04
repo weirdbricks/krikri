@@ -150,18 +150,17 @@ module Krikri
       proxy proxy_password proxy_username retries sslcacert sslclientcert
       sslclientkey throttle timeout ui_repoid_vars username
     ]
-    # Ansible's argument_spec aliases. Resolution happens in initialize: a
-    # present alias OVERWRITES the canonical name (ansible-core's
-    # _handle_aliases order, same convention stat.cr verified), and the
-    # alias key itself is removed so it can never render as its own
-    # key in the .repo file - Ansible pops aliases from the params
-    # dict before its write loop for exactly that reason.
+    # Ansible's argument_spec aliases. Resolution happens in initialize
+    # through the shared BasePlugin#resolve_param_aliases!, with the alias
+    # key dropped so it can never render as its own key in the .repo file
+    # - Ansible pops aliases from the params dict before its write loop
+    # for exactly that reason.
     PARAM_ALIASES = {
-      "excludepkgs"    => "exclude",
-      "ca_cert"        => "sslcacert",
-      "client_cert"    => "sslclientcert",
-      "client_key"     => "sslclientkey",
-      "validate_certs" => "sslverify",
+      "exclude"       => ["excludepkgs"],
+      "sslcacert"     => ["ca_cert"],
+      "sslclientcert" => ["client_cert"],
+      "sslclientkey"  => ["client_key"],
+      "sslverify"     => ["validate_certs"],
     }
 
     # ansible-core 2.21.6's yum_repository deprecates, inside YumRepo.add()
@@ -186,12 +185,7 @@ module Krikri
 
     def initialize(config : JSON::Any)
       super(config)
-      PARAM_ALIASES.each do |alias_name, canonical|
-        if value = @params[alias_name]?
-          @params[canonical] = value
-          @params.delete(alias_name)
-        end
-      end
+      resolve_param_aliases!(PARAM_ALIASES, drop_alias: true)
     end
 
     def execute : PluginResult

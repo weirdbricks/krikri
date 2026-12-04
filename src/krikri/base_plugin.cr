@@ -395,6 +395,28 @@ module Krikri
       @non_string_member_lists[key]?
     end
 
+    # ansible-core's _handle_aliases (parameters.py), which AnsibleModule
+    # runs before any other argument check and before the module body
+    # reads a single param: every alias PRESENT in the task's args
+    # overwrites its canonical key, in argument_spec order - so among an
+    # option's several aliases the LAST one listed wins - and the alias
+    # key itself stays in the params dict (real keeps it; it is a legal
+    # input either way). Live-verified against ansible-core 2.19.4:
+    # `stat: {path: a.txt, name: b.txt}` stats b.txt even though the
+    # canonical spelling was given too. A module that renders the whole
+    # params dict into a generated file passes drop_alias so an alias
+    # spelling cannot leak in under its own key (real yum_repository pops
+    # them for exactly that reason).
+    protected def resolve_param_aliases!(spec : Hash(String, Array(String)), drop_alias : Bool = false) : Nil
+      spec.each do |canonical, aliases|
+        aliases.each do |alias_name|
+          next unless @params.has_key?(alias_name)
+          @params[canonical] = @params[alias_name]
+          @params.delete(alias_name) if drop_alias
+        end
+      end
+    end
+
     # Python truthiness of one param, native-type aware: a marked
     # non-string literal carries its own truthiness (false/0/0.0 and an
     # empty mapping/list are falsy exactly like in Python), anything else

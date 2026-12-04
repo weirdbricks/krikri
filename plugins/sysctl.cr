@@ -83,6 +83,17 @@ module Krikri
       result
     end
 
+    # ansible.posix.sysctl's argument_spec declares `name` with aliases
+    # ['key'] and `value` with ['val'] (sysctl.py:423-424), so gwerlas.system's
+    # "Networks - IPv6 support" task (`key: net.ipv6.conf.all.disable_ipv6`)
+    # is real Ansible's ordinary spelling, not a missing argument - without
+    # this copy it failed as "Module failed: missing required argument:
+    # name" while ansible-playbook reported ok (issue #2322).
+    def initialize(config : JSON::Any)
+      super(config)
+      resolve_param_aliases!({"name" => ["key"], "value" => ["val"]})
+    end
+
     def execute : PluginResult
       name = @params["name"]?
       unless name

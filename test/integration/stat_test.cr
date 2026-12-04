@@ -151,6 +151,17 @@ describe "stat plugin" do
     result["stat"]["checksum"].as_s.must_equal(`sha256sum #{path}`.split(" ").first)
   end
 
+  # stat.py's argument_spec spells it `path(aliases=['dest','name'])`, and
+  # AnsibleModule resolves the alias before the required-argument check, so
+  # both alias spellings stat the same file real ansible does.
+  it "resolves path's dest: and name: argument-spec aliases" do
+    path = tmp_path("stat-alias.txt")
+    File.write(path, "alias me")
+
+    PluginSpecHelper.run("stat", {"name" => path})["stat"]["exists"].as_bool.must_equal(true)
+    PluginSpecHelper.run("stat", {"dest" => path})["stat"]["exists"].as_bool.must_equal(true)
+  end
+
   it "fails with a clear message when path is missing" do
     result = PluginSpecHelper.run("stat", {} of String => String)
 

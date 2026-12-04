@@ -148,6 +148,25 @@ describe "yum_repository plugin" do
     File.read(repo_path("listtest")).must_include("includepkgs = foo bar")
   end
 
+  # yum_repository's argument_spec spells the list option
+  # `exclude(aliases=['excludepkgs'])`, and the module pops alias keys out of
+  # the params dict before its write loop - so the value has to land under
+  # `exclude` and the alias spelling must never render as a key of its own
+  # in the .repo file.
+  it "resolves excludepkgs: onto exclude: without leaking the alias key" do
+    PluginSpecHelper.run("yum_repository", {
+      "name"        => "aliastest",
+      "description" => "d",
+      "baseurl"     => "https://example.com",
+      "excludepkgs" => "foo,bar",
+      "reposdir"    => repo_dir,
+    })
+
+    content = File.read(repo_path("aliastest"))
+    content.must_include("exclude = foo bar")
+    content.wont_include("excludepkgs")
+  end
+
   # baseurl/gpgkey are Ansible's own `type: list` params, joined with
   # a tab-indented continuation line rather than a space when there's more
   # than one - verified directly against real Python configparser output

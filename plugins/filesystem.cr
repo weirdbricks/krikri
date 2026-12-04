@@ -23,9 +23,11 @@ module Krikri
   # `ufs` IS in the accepted choices (real filesystem.py's FILESYSTEMS
   # has UFS with MKFS=newfs) but creating one only works on FreeBSD.
   class FilesystemPlugin < BasePlugin
+    # dev's `aliases=['device']` and fstype's `aliases=['type']` in
+    # filesystem.py's argument_spec.
     PARAM_ALIASES = {
-      "device" => "dev",
-      "type"   => "fstype",
+      "dev"    => ["device"],
+      "fstype" => ["type"],
     }
 
     # fstype -> {mkfs command argv (before force flags/opts/dev),
@@ -84,11 +86,7 @@ module Krikri
 
     def initialize(config : JSON::Any)
       super(config)
-      PARAM_ALIASES.each do |alias_name, canonical|
-        if (value = @params[alias_name]?) && !@params.has_key?(canonical)
-          @params[canonical] = value
-        end
-      end
+      resolve_param_aliases!(PARAM_ALIASES)
     end
 
     def execute : PluginResult

@@ -40,6 +40,19 @@ describe "ufw plugin argument validation" do
     result["msg"].as_s.must_equal("value of default must be one of: allow, deny, reject, got: krikri_policy")
   end
 
+  # ufw.py's argument_spec declares `default(aliases=['policy'])`,
+  # `from_ip(aliases=['from','src'])`, `to_ip(aliases=['dest','to'])`,
+  # `to_port(aliases=['port'])`, `proto(aliases=['protocol'])`,
+  # `name(aliases=['app'])` and `interface(aliases=['if'])`, and
+  # AnsibleModule resolves every one of them before any check - so an alias
+  # spelling has to reach the same validation the canonical spelling does.
+  it "resolves policy: as default: before validation" do
+    result = PluginSpecHelper.run("ufw", {"policy" => "krikri_policy"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value of default must be one of: allow, deny, reject, got: krikri_policy")
+  end
+
   it "fails an invalid logging choice (spec order: full high low medium off on)" do
     result = PluginSpecHelper.run("ufw", {"logging" => "krikri_level"})
 

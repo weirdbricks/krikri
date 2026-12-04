@@ -48,6 +48,24 @@ describe "filesystem plugin fstype class instantiation" do
     result["msg"].as_s.must_equal("Device /krikri-does-not-exist/dest.txt not found.")
   end
 
+  # filesystem.py's argument_spec spells them `dev(aliases=['device'])` and
+  # `fstype(aliases=['type'])`, and AnsibleModule resolves an alias before
+  # every check - so the alias spelling reaches the same required-arguments
+  # and choices failures the canonical spelling does.
+  it "resolves dev's device: and fstype's type: argument-spec aliases" do
+    no_dev = PluginSpecHelper.run("filesystem", {"state" => "present", "type" => "ext4"})
+    no_dev["msg"].as_s.must_equal("missing required arguments: dev")
+
+    result = PluginSpecHelper.run("filesystem", {
+      "device" => "/krikri-does-not-exist/dest.txt",
+      "type"   => "krikri_bogus_fs",
+      "state"  => "present",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.starts_with?("value of fstype must be one of: ").must_equal(true, result["msg"].as_s)
+  end
+
   it "never resolves mkfs for state=absent" do
     result = PluginSpecHelper.run("filesystem", {
       "dev"                 => existing_device("absent-probe"),
