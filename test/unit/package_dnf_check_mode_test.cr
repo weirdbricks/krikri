@@ -78,6 +78,7 @@ private def with_package753_shims(
   dnf_shim = <<-'SH'
     #!/bin/sh
     printf '%s\n' "$*" >> "${KRIKRI_DNF_LOG:?}"
+    [ "$1" = "-y" ] && shift
     case "$1" in
       makecache)
         if [ -n "${KRIKRI_DNF_METADATA_ERR:-}" ]; then

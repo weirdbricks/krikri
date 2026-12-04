@@ -56,7 +56,7 @@ describe "dnf5: libdnf5 python-bindings bootstrap (issue #767)" do
     dnf_calls.first.must_equal("install -y python3-libdnf5")
     dnf5_calls = File.read(dnf5_log).split("\n").reject(&.empty?)
     dnf5_calls.size.must_equal(1)
-    dnf5_calls.first.must_equal("makecache")
+    dnf5_calls.first.must_equal("-y makecache")
 
     FileUtils.rm_r(shim_dir)
   end
@@ -276,7 +276,7 @@ describe "dnf5: libdnf5 python-bindings bootstrap (issue #767)" do
     File.exists?(dnf_log).must_equal(false)
     dnf5_calls = File.read(dnf5_log).split("\n").reject(&.empty?)
     dnf5_calls.size.must_equal(1)
-    dnf5_calls.first.must_equal("makecache")
+    dnf5_calls.first.must_equal("-y makecache")
 
     FileUtils.rm_r(shim_dir)
   end
