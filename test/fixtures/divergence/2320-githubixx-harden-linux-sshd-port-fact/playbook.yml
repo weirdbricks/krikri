@@ -1,0 +1,23 @@
+---
+# githubixx.harden_linux's tasks/sshguard.yml, whose "Register sshd port
+# fact" is the task that diverged. A --check run skips the `shell` above it,
+# so harden_linux__ssh_port_tmp.stdout is "" and split()[1] runs past the end
+# of the one-element list. Only the two tasks that trigger the divergence are
+# kept: the role's preceding `Install sshguard package` needs a real host and
+# plays no part in it.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: Register sshd port setting in ssd_config
+      ansible.builtin.shell: "grep -E '^Port ' /etc/ssh/sshd_config || echo 'Port 22'"
+      register: harden_linux__ssh_port_tmp
+      changed_when: false
+      failed_when: false
+      tags:
+        - sshguard
+
+    - name: Register sshd port fact
+      ansible.builtin.set_fact:
+        harden_linux__ssh_port: "{{ harden_linux__ssh_port_tmp.stdout.split()[1] | trim }}"
+      tags:
+        - sshguard

@@ -1356,6 +1356,21 @@ module Krikri
   # convention here; or a base containing a side-effecting lookup(...)/
   # query(...) call that must not run a second time).
   def self.bracket_index_failure_message(expr : String, vars : Hash(String, JSON::Any)) : String?
+    # Issue #2320 (githubixx.harden_linux, live-verified vs ansible-core
+    # 2.21.6): a top-level filter chain AFTER the subscript does not save
+    # it. An out-of-range list index is Jinja's Undefined carrying ansible's
+    # own hint ("object of type 'list' has no attribute N"), and ansible
+    # passes that undefined through every filter that does not accept it,
+    # so `| trim`/`| string` still fail arg finalization exactly as the bare
+    # index does; only a tolerant filter anywhere in the chain answers the
+    # miss. The walks below only ever see a bracket that ENDS the
+    # expression, so the role's `r.stdout.split()[1] | trim` (a
+    # check-mode-skipped `shell` leaves stdout "") slipped through them and
+    # the task ran green.
+    if value_part = trailing_filter_chain_value_part(expr)
+      return bracket_index_failure_message(value_part, vars)
+    end
+
     stripped = expr.strip
     # Issue #515 (live-verified vs ansible-core 2.19.11): an index-0 miss
     # on an EMPTY list reached mid-chain (`r.files[0].path`,
@@ -1434,6 +1449,37 @@ module Krikri
     nil
   end
 
+  # The value part of *expr* - everything before its first TOP-LEVEL `|`
+  # - when the filter chain that follows cannot answer an undefined with
+  # its own value; nil when *expr* has no top-level chain or when one of
+  # its filters does (issue #2320). ansible-core 2.21 passes an undefined
+  # MARKER through every filter whose plugin does not accept markers
+  # (live-verified: `{{ nope | trim | default('x') }}` renders 'x', and
+  # `{{ [][1] | trim | type_debug }}` renders 'UndefinedMarker'), so one
+  # UNDEFINED_TOLERANT_FILTERS step ANYWHERE in the chain answers the
+  # miss no matter what precedes it.
+  private def self.trailing_filter_chain_value_part(expr : String) : String?
+    return nil unless expr.includes?('|')
+
+    chain = VariableSubstitutor::FilterEngine.split_chain(expr)
+    return nil if chain.size < 2
+    return nil if chain[1..].any? { |segment| undefined_tolerant_filter?(segment) }
+
+    value_part = chain[0].strip
+    value_part.empty? ? nil : value_part
+  end
+
+  # Whether *segment* (one `| filter(...)` step of a chain) is a filter
+  # that turns an undefined into a value of its own instead of passing it
+  # along - the allowlist Ansible's own tolerant set is built from
+  # (Krikri::UNDEFINED_TOLERANT_FILTERS).
+  private def self.undefined_tolerant_filter?(segment : String) : Bool
+    name = segment.strip.lchop("ansible.builtin.").lchop("ansible.legacy.")
+    paren = name.index('(')
+    name = (paren ? name[0, paren] : name).strip
+    UNDEFINED_TOLERANT_FILTERS.includes?(name)
+  end
+
   # Issue #2152 (wcm_io_devops.aem_dispatcher, live-verified vs
   # ansible-core 2.21.6): an out-of-range list index is fatal for real
   # Ansible even when more chain steps follow it.
@@ -1454,10 +1500,12 @@ module Krikri
   #   form), so it is skipped here;
   # - index 0 keeps the lazy-list machinery's wording for the same
   #   reason (only the non-zero wording is pinned down here);
-  # - a top-level `|` means a `default(...)`-style guard may consume the
-  #   undefined, and `if`/`else`/`is`/`and`/`or`/`not` may make Ansible
-  #   never evaluate the subscript at all (a ternary's other arm, an
-  #   `is defined` test, a short-circuited boolean);
+  # - a top-level `|` has already been handed to the value part by
+  #   trailing_filter_chain_value_part (a `default(...)`-style guard
+  #   anywhere in that chain means the miss is answered, so no chain ever
+  #   reaches this walk), and `if`/`else`/`is`/`and`/`or`/`not` may make
+  #   Ansible never evaluate the subscript at all (a ternary's other arm,
+  #   an `is defined` test, a short-circuited boolean);
   # - a side-effecting lookup(...)/query(...) is never evaluated twice,
   #   and a prefix that does not resolve on its own (dict-key miss,
   #   unknown method) keeps the lenient fallback.
