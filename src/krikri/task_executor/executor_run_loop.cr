@@ -5647,6 +5647,12 @@ module Krikri
     # condition), which is what keeps its entry out.
     private def attach_module_redirect_deprecations(task : Task, result : JSON::Any) : JSON::Any
       entry = PlaybookParser.redirect_deprecation_result_entry(task.module_name) || return result
+      # A task that ran the role's / playbook's own `library/` file rather
+      # than the collection module the bare name redirects to carries no
+      # load-time deprecation at all in real (issue #2329 - the same shadow
+      # that silences the console line in parse_task, checked after the
+      # table lookup so only a deprecated name pays the filesystem scan).
+      return result if PlaybookParser.bare_name_with_library_source?(task.module_name, task.role_path, @playbook_dir)
       hash = result.as_h? || return result
       return result if hash.has_key?("deprecations")
       return result if hash["unreachable"]?.try(&.as_bool?)

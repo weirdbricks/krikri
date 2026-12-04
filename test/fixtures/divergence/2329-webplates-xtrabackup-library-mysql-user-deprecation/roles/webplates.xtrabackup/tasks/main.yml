@@ -1,0 +1,7 @@
+---
+# The role's own tasks/main.yml, trimmed to the import that carries the
+# `mysql_user:` task; the gate is the role's own default (false), which is
+# why the task never ran on the round either - its module resolution, and
+# so the load-time deprecation, happens at parse time regardless.
+- import_tasks: mysql_user.yml
+  when: xtrabackup_create_mysql_user
