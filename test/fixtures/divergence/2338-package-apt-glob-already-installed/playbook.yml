@@ -1,0 +1,19 @@
+---
+# Issue #2338: ecgalaxy.oracle_instantclient's "Install dependencies" task
+# (tasks/setup-Debian.yml), verbatim except for `become:` (a localhost
+# replay runs as the invoking user). Real `package:` delegates to apt.py,
+# whose install() expands a wildcard NAME against the apt cache first -
+# `libaio1*` is the installed libaio1t64 on a current Debian/Ubuntu host -
+# so the task has nothing to install and is a check-mode no-op. krikri's
+# `package:` apt backend had no expansion (only its separate `apt:`
+# plugin did), looked the raw pattern up as a literal package name and
+# reported `changed`.
+- name: Install dependencies
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Install dependencies
+      ansible.builtin.package:
+        name:
+          - libaio1*
+        state: present

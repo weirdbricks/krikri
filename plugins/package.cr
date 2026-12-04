@@ -5,6 +5,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/apt_lock_retry"
 require "../src/krikri/plugin_helpers/apt_deb_install"
 require "../src/krikri/plugin_helpers/apt_locale"
+require "../src/krikri/plugin_helpers/apt_package_glob"
 require "../src/krikri/plugin_helpers/apt_package_name"
 require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
@@ -68,6 +69,7 @@ module Krikri
     include AptLockRetry
     include AptDebInstall
     include AptLocale
+    include AptPackageGlob
     include AptPackageName
 
     # Real apt.py's module-wide run_command_environ_update (see the
@@ -2391,6 +2393,29 @@ module Krikri
         )
       end
 
+      # apt.py's main() drops a bare `*` from the name list for every state
+      # but latest's own upgrade-all path, where "*" means "upgrade
+      # everything" rather than a package pattern (that branch below takes
+      # it) - `state: present`/`absent` with `name: "*"` is a no-package
+      # no-op in real, never a glob over the whole archive.
+      wildcard_latest = state == "latest" && names.includes?("*")
+      apt_names = wildcard_latest ? names : names.reject { |pkg| pkg.strip == "*" }
+      # Real install()/remove() run every spec through apt.py's
+      # expand_pkgspec_from_fnmatches before resolving anything, so a
+      # wildcard NAME acts on the apt cache's matches and a pattern that
+      # matches nothing fails the task there. Without it this backend
+      # looked the raw pattern up as a literal package name: `dpkg-query`
+      # has no `libaio1*` entry, so an already-satisfied glob fell through
+      # to apt-get's simulate run and reported changed in check mode where
+      # Ansible (whose expansion finds the installed libaio1t64) reported
+      # ok (issue #2338, ecgalaxy.oracle_instantclient's "Install
+      # dependencies").
+      unless wildcard_latest
+        expanded = expand_package_globs(apt_names)
+        return expanded if expanded.is_a?(PluginResult)
+        apt_names = expanded
+      end
+
       # Check if package is installed - each name checked individually
       # (see handle_dnf's own comment for why: a single combined `dpkg -l
       # pkg1 pkg2 | grep '^ii'` matches as soon as *any* one of them is
@@ -2399,7 +2424,6 @@ module Krikri
       # `dpkg -l <pkg>` per package (mirrors apt.cr's own
       # dpkg_installed_status; the two are separate plugin binaries, so
       # the helper is duplicated rather than shared).
-      apt_names = names
       installed_status = dpkg_installed_status(apt_names)
       # install()'s per-spec installed check resolves a purely virtual name
       # to its lone provider (see with_virtual_provider_installs). remove()
@@ -2513,7 +2537,7 @@ module Krikri
               return simulate_result(sim[:stdout], sim[:stderr])
             end
             folded = sim[:stdout] + sim[:stderr]
-            if bad_version = apt_unresolvable_version_name(folded, names)
+            if bad_version = apt_unresolvable_version_name(folded, apt_names)
               return PluginResult.new(
                 changed: false,
                 failed: true,
@@ -2528,7 +2552,7 @@ module Krikri
             end
             # apt.py names the first unresolvable list member, not the
             # whole joined name it was handed.
-            if missing = apt_first_missing_name(folded, names)
+            if missing = apt_first_missing_name(folded, apt_names)
               return PluginResult.new(
                 changed: false,
                 failed: true,
@@ -2577,7 +2601,7 @@ module Krikri
             # (ansible sets it only when its own cache.update() did);
             # cache_update_time reads the live mtime like the
             # already-installed path above.
-            if bad_version = apt_unresolvable_version_name(install_result[:stderr], names)
+            if bad_version = apt_unresolvable_version_name(install_result[:stderr], apt_names)
               return PluginResult.new(
                 changed: false,
                 failed: true,
@@ -2594,7 +2618,7 @@ module Krikri
             # keeps the "rc"-remnant case (dpkg record with a Version, no
             # repo candidate) on the raw result, matching ansible (see
             # apt_no_candidate_name).
-            missing = apt_first_missing_name(install_result[:stderr], names)
+            missing = apt_first_missing_name(install_result[:stderr], apt_names)
             if missing
               PluginResult.new(
                 changed: false,
@@ -2732,7 +2756,7 @@ module Krikri
           # failed here used to come back "already at latest version"/ok
           # where real ansible fails the task).
           if sim[:exit_code] != 0
-            if missing = apt_first_missing_name(folded, names)
+            if missing = apt_first_missing_name(folded, apt_names)
               return PluginResult.new(
                 changed: false,
                 failed: true,
@@ -2810,7 +2834,7 @@ module Krikri
           # Same locate-miss mapping as the present-state branch above
           # (same dpkg-record-has-a-version guard - see
           # apt_no_candidate_name).
-          missing = apt_first_missing_name(upgrade_result[:stderr], names)
+          missing = apt_first_missing_name(upgrade_result[:stderr], apt_names)
           if missing
             return PluginResult.new(
               changed: false,
