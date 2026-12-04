@@ -384,4 +384,44 @@ describe "set_fact keeps a Jinja string expression a string (2.19 native typing)
     status.success?.must_equal(true)
     output.must_include("LIT=str PRE=str SUF=str ALONE=list NL=list V=[[] + []] LEN=7")
   end
+
+  it "native-types a multi-line block-scalar span, trailing newline and all (issue #2317)" do
+    # Jinja's lexer drops exactly ONE trailing newline sequence from the
+    # template source before parsing (keep_trailing_newline defaults to
+    # false and ansible-core never turns it on), so a `|` block scalar -
+    # the idiomatic way a role writes a multi-line `{{ }}` - is still one
+    # output node and keeps the expression's own type. gwerlas.system
+    # fills `system_packages: |` that way and hands it to
+    # `apt: name: "{{ system_packages }}"`; this engine kept the fact the
+    # joined STRING `"['acl', 'apparmor', ...]"`, so apt took `['acl'` as
+    # a glob name and failed the whole run with "No package(s) matching
+    # '['acl'' available" where real installed every package.
+    # Live-verified vs ansible-playbook 2.21.6: MULTI/ONE/TWO/CRLF are
+    # list/list/str/list, and a trailing SPACE or a LEADING newline is the
+    # second TemplateData node that keeps the value a str.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          x: ["a", "b"]
+        tasks:
+          - set_fact:
+              multi: |
+                {{
+                  x
+                }}
+              one_nl: "{{ x }}\\n"
+              two_nl: "{{ x }}\\n\\n"
+              crlf_nl: "{{ x }}\\r\\n"
+              lead_nl: "\\n{{ x }}"
+              space_nl: "{{ x }} "
+          - debug:
+              msg: "MULTI={{ multi | type_debug }} ONE={{ one_nl | type_debug }} TWO={{ two_nl | type_debug }} CRLF={{ crlf_nl | type_debug }} LEAD={{ lead_nl | type_debug }} SPACE={{ space_nl | type_debug }} V={{ multi | to_json }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include(%(MULTI=list ONE=list TWO=str CRLF=list LEAD=str SPACE=str))
+    output.must_include(%(V=[\\"a\\", \\"b\\"]))
+  end
 end

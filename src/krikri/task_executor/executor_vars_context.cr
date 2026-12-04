@@ -3698,10 +3698,8 @@ module Krikri
     # the strict substitute below, which owns exactly what real fails
     # with there ('missing' is undefined) and what renders as text.
     private def msg_leaf_rendered(substitutor : VarSubstitutor, raw : String) : JSON::Any
-      stripped = raw.strip
-      if raw == stripped && stripped.starts_with?("{{") && stripped.ends_with?("}}") &&
-         raw.split("{{").size == 2 && raw.split("}}").size == 2 &&
-         (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, raw))
+      if VariableSubstitutor::Rerender.whole_span_top_level?(raw) &&
+         (structured = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, VariableSubstitutor::Rerender.template_source(raw)))
         return structured
       end
       rendered = substitutor.substitute(raw, strict: true, output: true)
@@ -4000,21 +3998,22 @@ module Krikri
         # to_nice_yaml then quoted as a scalar and the app failed to
         # parse, round 190).
         stripped_value = value.strip
-        # single_top_level_span? (not the naive scan count) so a nested
-        # `'{{ var }}'` string literal inside the expression - the
-        # double-templated lookup idiom, rhaamo.snmpd round 5460199 -
-        # still counts as ONE whole span: the braces are quoted text,
-        # and treating the param as mixed text cost it the native-typed
-        # container on the plugin wire (apt got the Python-repr text
-        # where ansible-core passes the real list).
-        # Whitespace around the span is literal TEXT to Ansible - a second
-        # TemplateData node, which keeps the value a str (see
-        # Rerender.whole_span_exact?) - so the decision must read the
-        # param's value with that whitespace still on it: buluma.
-        # victoriametrics' `victoriametrics_version2: "{{ ... }} "` keeps
-        # its trailing space in ansible's debug output and lost it here
-        # (issue #2272).
-        whole_single_span = value == stripped_value && VarSubstitutor.single_top_level_span?(value)
+        # Rerender.whole_span_top_level? owns both halves of the verdict: the
+        # quote-aware span count (a nested `'{{ var }}'` string literal is
+        # one span, the double-templated lookup idiom of rhaamo.snmpd round
+        # 5460199 - treating that param as mixed text cost it the
+        # native-typed container on the plugin wire, apt getting the
+        # Python-repr text where ansible-core passes the real list) and
+        # Jinja's single trailing-newline strip. Whitespace around the span
+        # is literal TEXT to Ansible - a second TemplateData node, which
+        # keeps the value a str (see Rerender.whole_span_exact?) - so the
+        # decision reads the param's value with that whitespace still on it:
+        # buluma.victoriametrics' `victoriametrics_version2: "{{ ... }} "`
+        # keeps its trailing space in ansible's debug output and lost it
+        # here (issue #2272). A trailing NEWLINE is not such text - Jinja's
+        # lexer drops it - which is what a `|` block-scalar fact's
+        # multi-line template ends with (issue #2317).
+        whole_single_span = VariableSubstitutor::Rerender.whole_span_top_level?(value)
         # set_fact whole-single-span values are evaluated STRUCTURALLY, once,
         # to keep the expression's native type (see NATIVE_TYPED_PREFIX's
         # comment below). Evaluating first and skipping the string
