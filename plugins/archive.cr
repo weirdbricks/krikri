@@ -390,7 +390,7 @@ module Krikri
         group: stat_fields[:group],
         mode: stat_fields[:mode],
         state: stat_fields[:state],
-        key_order: %w[archived dest dest_state changed arcroot missing expanded_paths expanded_exclude_paths uid gid owner group mode state size]
+        key_order: %w[archived dest dest_state changed arcroot missing expanded_paths expanded_exclude_paths uid gid owner group mode state secontext size]
       )
     end
 
@@ -426,7 +426,7 @@ module Krikri
         expanded_paths: expanded_paths,
         expanded_exclude_paths: expanded_exclude_paths,
         arcroot: root,
-        key_order: %w[archived dest dest_state changed arcroot missing expanded_paths expanded_exclude_paths uid gid owner group mode state size]
+        key_order: %w[archived dest dest_state changed arcroot missing expanded_paths expanded_exclude_paths uid gid owner group mode state secontext size]
       )
       attach_dest_stat(result, dest)
       result

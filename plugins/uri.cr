@@ -422,7 +422,7 @@ module Krikri
         order += ["msg", "elapsed", "changed"]
         order << "path" if result.extra.has_key?("path")
         order << "json" if result.extra.has_key?("json")
-        order += ["uid", "gid", "owner", "group", "mode", "state", "size"]
+        order += ["uid", "gid", "owner", "group", "mode", "state", "secontext", "size"]
         result.key_order = order
       end
       result

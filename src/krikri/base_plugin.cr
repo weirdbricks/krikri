@@ -1443,7 +1443,9 @@ module Krikri
     # NOT the stat module's "%04o" that renders that same directory as
     # "1777"; the two only diverge once a setuid/setgid/sticky bit is
     # set), state ("link"/"directory"/"hard" for a regular file with
-    # nlink > 1/"file"), and size.
+    # nlink > 1/"file"), secontext (SELinux hosts only), and size - in
+    # that insertion order, which is the order real prints wherever it
+    # renders a raw dict.
     #
     # Existence is checked through the link (os.path.exists), so a
     # DANGLING symlink - unstatable through the link - gets no fields
@@ -1484,14 +1486,18 @@ module Krikri
           "file"
         end
       )
-      result.extra["size"] = stat_hash["size"]
       # basic.py's add_path_info appends the file's current SELinux
       # context as a ':'-joined string on an SELinux-enabled host (only
       # there - the key is absent everywhere else, which is why no
-      # non-SELinux run has ever shown it).
+      # non-SELinux run has ever shown it). It does that BEFORE adding
+      # size, and a result's key order is its dict's insertion order
+      # wherever real prints a raw dict (a loop item line, to_json,
+      # not the -v dump, which sorts), so secontext sits between state
+      # and size - #2335's `file:` loop item line.
       if context = current_selinux_context(path)
         result.extra["secontext"] = JSON::Any.new(context.join(':'))
       end
+      result.extra["size"] = stat_hash["size"]
     end
 
     # Expands a leading `~` or `~username` the same way Python's own

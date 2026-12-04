@@ -68,7 +68,7 @@ module Krikri
       res
     end
 
-    private SUCCESS_KEY_ORDER = %w[changed path uid gid owner group mode state size failed]
+    private SUCCESS_KEY_ORDER = %w[changed path uid gid owner group mode state secontext size failed]
 
     private def normalized_state : String
       state = @params["state"]?

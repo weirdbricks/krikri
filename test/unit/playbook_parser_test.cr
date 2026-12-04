@@ -4335,6 +4335,44 @@ describe Krikri::PlaybookParser do
       FileUtils.rm_rf(scratch) if scratch
     end
 
+    it "normalises a `..` source from a nested role task file, the way real's abspath candidate does" do
+      # Issue #2335 (ansible-lockdown.rhel9_stig): tasks/Cat2/
+      # RHEL-09-411xxx.yml's own `include_tasks: file: ../parse_etc_
+      # passwd.yml` prints `included: <role>/tasks/parse_etc_passwd.yml`
+      # on real - the `..` collapsed. Real's RAW candidate is
+      # os.path.join(role_path, "tasks", source), anchored at the top of
+      # tasks/ (= <role>/tasks/../parse_etc_passwd.yml here), which
+      # doesn't exist, so it falls through to an unfrackpath'd
+      # (abspath) candidate. This engine printed the including file's
+      # own `<role>/tasks/Cat2/../parse_etc_passwd.yml` instead.
+      role_root = File.tempname("role-root-parent-ascend")
+      Dir.mkdir_p(File.join(role_root, "tasks", "Cat2"))
+      File.write(File.join(role_root, "tasks", "parse_etc_passwd.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
+
+      resolved = Krikri::PlaybookParser.resolve_include_path("../parse_etc_passwd.yml", File.join(role_root, "tasks", "Cat2"))
+      resolved.must_equal(File.join(role_root, "tasks", "parse_etc_passwd.yml"))
+      File.exists?(resolved).must_equal(true)
+    ensure
+      FileUtils.rm_rf(role_root) if role_root
+    end
+
+    it "keeps a literal .. in the resolved path when that raw candidate exists" do
+      # The mirror of the case above, live-verified against
+      # ansible-core 2.21.6: tasks/main.yml doing `include_tasks: file:
+      # ../sibling.yml` for a sibling at the ROLE root prints
+      # `included: <role>/tasks/../sibling.yml` - real's raw candidate
+      # does exist there, so it is returned untouched.
+      role_root = File.tempname("role-root-parent-raw")
+      Dir.mkdir_p(File.join(role_root, "tasks"))
+      File.write(File.join(role_root, "sibling.yml"), "- name: noop\n  ansible.builtin.debug: {msg: hi}\n")
+
+      resolved = Krikri::PlaybookParser.resolve_include_path("../sibling.yml", File.join(role_root, "tasks"))
+      resolved.must_equal(File.join(role_root, "tasks", "../sibling.yml"))
+      File.exists?(resolved).must_equal(true)
+    ensure
+      FileUtils.rm_rf(role_root) if role_root
+    end
+
     it "falls back to the playbook dir for a non-role include when the target isn't under the including file's own dir" do
       # Issue #690: a playbook subdirectory's include_tasks that names a
       # sibling by a path relative to the PLAYBOOK directory (`sub/a.yml`

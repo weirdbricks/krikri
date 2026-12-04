@@ -74,8 +74,8 @@ module Krikri
     #   (live-verified; no msg, no stat fields) - copy's noop order.
     # - check-mode would-change: the action-level bare {diff, changed}
     #   (live-verified) - copy's check order.
-    private CHANGED_KEY_ORDER   = %w[diff dest src md5sum checksum changed backup_file uid gid owner group mode state size failed]
-    private UNCHANGED_KEY_ORDER = %w[diff path changed uid gid owner group mode state size checksum dest failed]
+    private CHANGED_KEY_ORDER   = %w[diff dest src md5sum checksum changed backup_file uid gid owner group mode state secontext size failed]
+    private UNCHANGED_KEY_ORDER = %w[diff path changed uid gid owner group mode state secontext size checksum dest failed]
     private NOOP_KEY_ORDER      = %w[dest src changed failed]
     private CHECK_KEY_ORDER     = %w[diff changed failed]
     # - atomic_move's failed final rename: the copy-module crash result

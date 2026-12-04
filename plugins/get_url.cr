@@ -45,7 +45,7 @@ module Krikri
     # doesn't carry on a given path (e.g. backup_file when no backup: was
     # requested) are simply skipped by the reorder; keys krikri emits that
     # Ansible doesn't would keep their current relative order at the end.
-    private SUCCESS_KEY_ORDER = %w[msg status_code changed checksum_dest checksum_src dest elapsed url src md5sum backup_file uid gid owner group mode state size]
+    private SUCCESS_KEY_ORDER = %w[msg status_code changed checksum_dest checksum_src dest elapsed url src md5sum backup_file uid gid owner group mode state secontext size]
 
     # 2.21 masks the url: value it echoes back (module_utils/urls.py
     # mask_url()), so a user:password@host login stops showing up in task

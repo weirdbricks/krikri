@@ -62,7 +62,7 @@ module Krikri
     # modeled on (see ini_file.cr's own copy): changed, diff, msg, path,
     # backup_file only when a backup was taken, then add_path_info's stat
     # block and failed.
-    SUCCESS_KEY_ORDER = %w[changed diff msg path backup_file uid gid owner group mode state size failed]
+    SUCCESS_KEY_ORDER = %w[changed diff msg path backup_file uid gid owner group mode state secontext size failed]
 
     # One requested edit, already resolved into its path segments and
     # whether it sets or removes the addressed leaf.

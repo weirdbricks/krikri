@@ -74,8 +74,8 @@ module Krikri
       python_param_truthy?("content") ? dest : Krikri::LocalTmp.staged_dotfile
     end
 
-    private CHANGED_KEY_ORDER   = %w[diff dest src md5sum checksum changed backup_file uid gid owner group mode state size failed]
-    private UNCHANGED_KEY_ORDER = %w[diff path changed uid gid owner group mode state size checksum dest failed]
+    private CHANGED_KEY_ORDER   = %w[diff dest src md5sum checksum changed backup_file uid gid owner group mode state secontext size failed]
+    private UNCHANGED_KEY_ORDER = %w[diff path changed uid gid owner group mode state secontext size checksum dest failed]
     # force: false against an existing dest: Ansible's result is ONLY
     # {dest, src, changed} (live-verified) - dest leads.
     private NOOP_KEY_ORDER = %w[dest src changed failed]
@@ -88,7 +88,7 @@ module Krikri
     # file checksum) and add_path_info's stat block - with no msg and no
     # diff key (live-verified against ansible-core 2.21.6, registered
     # result).
-    private REMOTE_SRC_DIR_KEY_ORDER = %w[changed failed dest src md5sum checksum uid gid owner group mode state size]
+    private REMOTE_SRC_DIR_KEY_ORDER = %w[changed failed dest src md5sum checksum uid gid owner group mode state secontext size]
 
     # ansible.builtin.copy's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.copy). Validated at

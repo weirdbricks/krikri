@@ -202,7 +202,7 @@ module Krikri
     # mode. In check mode against a not-yet-existing dest the stat block
     # is absent and the same constant reduces to src, dest, checksum,
     # md5sum, changed, msg, failed.
-    private SUCCESS_KEY_ORDER = %w[src dest checksum md5sum backup_file changed msg uid gid owner group mode state size failed]
+    private SUCCESS_KEY_ORDER = %w[src dest checksum md5sum backup_file changed msg uid gid owner group mode state secontext size failed]
 
     # Whether Ansible's action plugin takes its controller-side branch for
     # this task's remote_src: PRESENT and boolean(remote_src, strict=False)

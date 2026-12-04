@@ -219,7 +219,7 @@ module Krikri
       # changed (omit_changed) so normalize_module_result appends the
       # same failed, changed tail on register.
       result = PluginResult.new(changed: false, failed: false, msg: "", omit_changed: true, path: path, elapsed: (Time.instant - started).total_seconds.to_i,
-        key_order: %w[state port search_regex match_groups match_groupdict path elapsed uid gid owner group mode size])
+        key_order: %w[state port search_regex match_groups match_groupdict path elapsed uid gid owner group mode secontext size])
       groups = match.try(&.to_a[1..].compact.map { |group| JSON::Any.new(group) }) || [] of JSON::Any
       result.extra["match_groups"] = JSON::Any.new(groups)
       result.extra["match_groupdict"] = JSON::Any.new(Hash(String, JSON::Any).new)
