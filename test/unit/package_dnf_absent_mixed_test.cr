@@ -95,8 +95,11 @@ describe "package:/dnf absent mixed-list removal (installed subset only)" do
       result["msg"].as_s.must_equal("Package #{SEP_INSTALLED} #{SEP_MISSING} removed")
 
       calls = File.read(log)
-      calls.includes?("remove -y #{SEP_INSTALLED}").must_equal(true)
-      calls.includes?("remove -y #{SEP_INSTALLED} #{SEP_MISSING}").must_equal(false)
+      # The removal carries dnf's `clean_requirements_on_remove` OFF, the
+      # way ansible's dnf module sets it - see
+      # package_dnf_absent_clean_requirements_test.cr (issue #2323).
+      calls.includes?("remove -y --setopt=clean_requirements_on_remove=False #{SEP_INSTALLED}").must_equal(true)
+      calls.includes?("remove -y --setopt=clean_requirements_on_remove=False #{SEP_INSTALLED} #{SEP_MISSING}").must_equal(false)
     end
   end
 
