@@ -7849,7 +7849,11 @@ module Krikri
     # Without this, tasks nested in a delegated block ran on the play
     # host and printed `ok: [testhost]` where Ansible prints
     # `ok: [testhost -> localhost]` (GitHub issue #89).
-    private def self.propagate_delegate_to_descendants(tasks : Array(Task), delegate_to : String) : Nil
+    #
+    # Public because a dynamically loaded file's tasks have no parse pass of
+    # their own to inherit through: the executor's apply_include_attrs routes
+    # them through this same helper (issue #2327).
+    def self.propagate_delegate_to_descendants(tasks : Array(Task), delegate_to : String) : Nil
       tasks.each do |child|
         child.delegate_to = delegate_to if child.delegate_to.nil?
         # A child block's own (possibly just-filled) value is what its
@@ -8887,6 +8891,17 @@ module Krikri
 
       parse_common_task_attributes(task, task_hash, play, "IncludeRole", source_file, source_map, source_prefix, source_index)
       apply_become_keywords(task, task_hash, play)
+
+      # The statement's own delegate_to: is a parent-inherited attribute for
+      # every task the role loads - and only a STATIC import_role: may carry
+      # one at all: real refuses the dynamic form with "'delegate_to' is not
+      # a valid attribute for a IncludeRole" (live-verified vs 2.21.6), so
+      # only the static branch reads it. Dropped here before, the value never
+      # reached the role's tasks, which printed `ok: [testhost]` where real
+      # stamps `ok: [testhost -> localhost]` (issue #2327 - the same
+      # keyword-inheritance gap the include_tasks: path had, at the
+      # import_role: call site).
+      task.delegate_to = task_hash["delegate_to"]?.try { |v| safe_yaml_to_string(v) } if is_static
 
       # A STATIC import_role:'s own `when:` clause positions, recorded the
       # same way import_tasks: records them (see try_parse_import_tasks):

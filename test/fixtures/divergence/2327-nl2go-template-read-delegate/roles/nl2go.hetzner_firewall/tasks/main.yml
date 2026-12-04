@@ -1,0 +1,4 @@
+---
+- import_tasks: templates/main.yml
+  delegate_to: localhost
+  run_once: yes
