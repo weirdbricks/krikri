@@ -2099,12 +2099,22 @@ module Krikri
       {task.loop_template_kind, task.loop_literal_kind}.any? { |kind| kind.try(&.starts_with?("with_")) }
     end
 
-    # task_executor.py (_execute, 2.19.11): a looped task whose loop_var
-    # (default "item") is already in the task's variables - the outer
-    # include_tasks: loop's item threaded into the included task's vars -
-    # warns once per run before the loop binds it, the loop_var itself as
-    # the obj dump under Origin: <unknown>.
-    private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any)) : Nil
+    # task_executor.py (`run()` -> `_run_loop` -> `_check_loop_control`,
+    # 2.21.6): a looped task whose loop_var (default "item") is already in
+    # the task's variables - the outer include_tasks: loop's item threaded
+    # into the included task's vars - warns once per run before the loop
+    # binds it, the loop_var itself as the obj dump under Origin: <unknown>.
+    #
+    # The check lives INSIDE _run_loop, so it only runs for a loop that is
+    # actually about to iterate: `run()` skips a zero-item loop directly
+    # and routes a loop source it could not template to the non-loop path,
+    # neither of which ever reaches _run_loop. Callers therefore pass the
+    # RESOLVED items (post loop-source render), never the declared terms -
+    # macunha1.confluent_kafka's `when: item.group is defined` over an
+    # include's threaded item read the whole task as skipped with real
+    # printing nothing at all (issue #2337).
+    private def warn_loop_var_collision(task : Task, vars_context : Hash(String, JSON::Any), loop_items : Array(JSON::Any)) : Nil
+      return if loop_items.empty?
       loop_var = task.loop_var || "item"
       return unless vars_context.has_key?(loop_var)
       Krikri::ResultDisplay.emit_display_warning(
@@ -2132,8 +2142,6 @@ module Krikri
       # bogus rc=4 "unavailable modules" exit on an otherwise-green run).
       # A NON-empty loop's registration still happens per-item inside
       # when_passes?.
-
-      warn_loop_var_collision(task, base_vars_context)
 
       # Render each item *before* it's ever bound to "item" or checked
       # against when: - a literal loop: entry can itself be a template
@@ -2181,6 +2189,11 @@ module Krikri
         rendered_items = flatten_with_items_one_level(rendered_items)
         tagged_item_paths = aligned
       end
+
+      # The loop-source render succeeded and there is something to iterate,
+      # which is exactly the point real's _run_loop (and its loop_control
+      # check) is reached - see warn_loop_var_collision.
+      warn_loop_var_collision(task, base_vars_context, rendered_items)
 
       # Per-item fact target, for delegate_to:/delegate_facts: - only ever
       # diverges from `host` in the non-batched branch below (batching is

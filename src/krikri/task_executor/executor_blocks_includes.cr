@@ -1117,7 +1117,7 @@ module Krikri
         # looped-module path.
         item_results = [] of JSON::Any
         unsafe_items = loop_items_derive_from_unsafe_data?(task, host.name)
-        warn_loop_var_collision(task, vars_context)
+        warn_loop_var_collision(task, vars_context, loop_items)
         # Unsafe-derived items are already rendered data - the pass below
         # would be their second render, so it is skipped and the values are
         # marked instead (see loop_items_derive_from_unsafe_data?).
@@ -2766,7 +2766,6 @@ module Krikri
         # actually binds it - an undefined loop source never binds and
         # stays silent (live-verified vs 2.19.11, issue #239).
         warn_reserved_loop_var(task)
-        warn_loop_var_collision(task, base_vars_context)
         loop_var = task.loop_var
         index_var = task.index_var
         # One entry per (flattened) item: the paths of its own values that
@@ -2802,6 +2801,10 @@ module Krikri
           return
         end
         loop_items = rendered_items
+        # Only now is the loop really about to iterate, which is where real's
+        # _run_loop performs its loop_control check - see
+        # warn_loop_var_collision.
+        warn_loop_var_collision(task, base_vars_context, loop_items)
         if task.loop_items_needs_flatten?
           # with_items:'s implicit flatten(levels=1) runs on the rendered
           # values, so each element of a spliced nested list inherits its

@@ -76,4 +76,53 @@ describe "loop variable collision warning" do
     _stdout, stderr = run_loop_playbook(pb)
     stderr.wont_include("already in use")
   end
+
+  it "stays silent for a loop that never runs" do
+    # Real's check lives inside _run_loop (task_executor.py's run()), so it
+    # only fires for a loop that is about to iterate: an empty list is
+    # skipped straight out of run(), and a loop source that cannot template
+    # routes to the non-loop path - neither reaches _run_loop, so neither
+    # warns even with the loop var already bound by the throwing include.
+    # macunha1.confluent_kafka hit the second shape (issue #2337): its
+    # `when: item.group is defined` read the include's threaded `item`,
+    # skipped the whole task, and real printed nothing where krikri warned.
+    dir = PluginSpecHelper.tmp_path("loopvar-never-runs")
+    FileUtils.mkdir_p(dir)
+    sub = File.join(dir, "services.yml")
+    pb = File.join(dir, "pb.yml")
+    File.write(sub, <<-YAML)
+      - name: Group-gated environment file
+        debug:
+          msg: "{{ item.template }}"
+        loop:
+          - template: "kafka-env.sh.j2"
+            group: "{{ groups['kafka'] }}"
+        when:
+          - item.group is defined
+          - inventory_hostname in item.group
+
+      - name: Empty loop
+        debug:
+          msg: "{{ item }}"
+        loop: []
+      YAML
+    File.write(pb, <<-YAML)
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Outer include
+            include_tasks: "{{ item }}"
+            loop:
+              - services.yml
+      YAML
+
+    stdout, stderr = run_loop_playbook(pb)
+    # Both tasks are skips in real too - only the warning must be gone.
+    stdout.must_include("TASK [Group-gated environment file]")
+    stdout.must_include("TASK [Empty loop]")
+    stdout.scan(/skipping: \[localhost\]/).size.must_equal(2)
+    stderr.wont_include("already in use")
+  end
 end

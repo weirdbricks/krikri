@@ -2493,6 +2493,39 @@ describe "INJECT_FACTS_AS_VARS deprecation from a parent block's become_user" do
     stderr.must_include("Origin: #{File.join(dir, "play.yml")}:10:14\n")
   end
 
+  it "reports a hostvars.get() entry read in a task param" do
+    # Issue #2337, macunha1.confluent_kafka: its looped
+    # `wait_for: host: "{{ hostvars.get(zookeeper_host).ansible_all_ipv4_addresses | first }}"`
+    # printed no block here while real printed one at the `host:` value
+    # token. ansible's HostVars is a Mapping, so `.get(<host>)` funnels
+    # through __getitem__ and hands back the SAME tagged entry the
+    # `hostvars[<host>]` subscript spelling does; merely holding the entry
+    # (sizing it) reads no tagged value and stays silent (live-verified vs
+    # 2.21.6).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: whole span
+            debug:
+              msg: "{{ hostvars.get(inventory_hostname).ansible_default_ipv4.address }}"
+          - name: mixed text
+            debug:
+              msg: "family {{ hostvars.get(inventory_hostname).ansible_os_family }}"
+          - name: no fact read
+            debug:
+              msg: "keys {{ hostvars.get(inventory_hostname) | length }}"
+      PLAYBOOK
+    })
+
+    stdout.must_include("TASK [no fact read]")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:7:14\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:10:14\n")
+  end
+
   it "stays silent for a hostvars fact read on a host the inventory lacks" do
     # Issue #2218 (scicore.slurm, live-verified vs 2.21.6): hostvars hands
     # back an undefined Marker for a host the inventory does not carry, so
