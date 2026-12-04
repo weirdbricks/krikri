@@ -3,6 +3,7 @@ require "uri"
 require "base64"
 require "compress/gzip"
 require "./socket_connect"
+require "./fetch_url_failure"
 require "./cookie_jar"
 
 module Krikri
@@ -243,36 +244,62 @@ module Krikri
         end
       rescue ex : FetchError
         raise ex
-      rescue ex : IO::TimeoutError
-        raise timeout_failure(ex, uri.scheme.to_s)
-      rescue Socket::Addrinfo::Error
-        # getaddrinfo EAI_NONAME surfaces in urllib as socket.gaierror -2.
-        raise FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error [Errno -2] Name or service not known>")
-      rescue ex : Socket::ConnectError
-        # real fetch_url's failure msg is urllib's own URLError text
-        # ("Request failed: <urlopen error [Errno 111] Connection
-        # refused>"); Crystal's connect reports the wrong errno for a
-        # refused connect, so rebuild it from a re-probe (see
-        # SocketConnect) and only fall back to Crystal's wording when
-        # even that cannot name the error.
-        text = SocketConnect.urlopen_error_text(uri, ex) ||
-               "<urlopen error #{ex.message || ex.class.name}>"
-        raise FetchError.new(FetchError::Kind::UrlError, "Request failed: #{text}")
-      rescue ex : OpenSSL::SSL::Error
-        # Every certificate rejection is a URLError carrying CPython's
-        # ssl-module text in real Ansible
-        # ("<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate
-        # verify failed: <reason> (_ssl.c:1147)>"), where Crystal only
-        # has OpenSSL's own handshake error ("SSL_connect:
-        # error:0A000086:SSL routines::certificate verify failed") -
-        # which names neither the failure's cause nor Python's shape. The
-        # trailing _ssl.c line number is CPython's own, so it is pinned to
-        # the one the benchmark hosts run.
-        reason = certificate_verify_reason(uri)
-        if reason
-          raise FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
+      rescue ex
+        # One exception, one decision: which fetch_url branch the failure
+        # lands in (and so the whole message the module reports) is
+        # decided by #fetch_url_failure, never here.
+        raise fetch_url_failure(ex, uri)
+      end
+
+      # urls.py's except chain for ONE hop, in one place.
+      #
+      # Each branch below was learned from a real divergence and used to
+      # sit in whichever module made the request; every HTTPDownload
+      # caller (get_url, deb822_repository, unarchive, apt_deb_install,
+      # rpm_package) reaches a failed hop through here, and the generic
+      # socket aborts are worded by FetchUrlFailure, which the plugins
+      # that run their own client (uri) share. An exception urls.py has no
+      # branch for keeps its own text: it is re-raised for the caller.
+      private def self.fetch_url_failure(ex : Exception, uri : URI) : FetchError
+        case ex
+        when IO::TimeoutError
+          timeout_failure(ex, uri.scheme.to_s)
+        when Socket::Addrinfo::Error
+          # getaddrinfo EAI_NONAME surfaces in urllib as socket.gaierror -2.
+          FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error [Errno -2] Name or service not known>")
+        when Socket::ConnectError
+          # real fetch_url's failure msg is urllib's own URLError text
+          # ("Request failed: <urlopen error [Errno 111] Connection
+          # refused>"); Crystal's connect reports the wrong errno for a
+          # refused connect, so rebuild it from a re-probe (see
+          # SocketConnect) and only fall back to Crystal's wording when
+          # even that cannot name the error.
+          text = SocketConnect.urlopen_error_text(uri, ex) ||
+                 "<urlopen error #{ex.message || ex.class.name}>"
+          FetchError.new(FetchError::Kind::UrlError, "Request failed: #{text}")
+        when OpenSSL::SSL::Error
+          # Every certificate rejection is a URLError carrying CPython's
+          # ssl-module text in real Ansible
+          # ("<urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate
+          # verify failed: <reason> (_ssl.c:1147)>"), where Crystal only
+          # has OpenSSL's own handshake error ("SSL_connect:
+          # error:0A000086:SSL routines::certificate verify failed") -
+          # which names neither the failure's cause nor Python's shape. The
+          # trailing _ssl.c line number is CPython's own, so it is pinned to
+          # the one the benchmark hosts run.
+          reason = certificate_verify_reason(uri)
+          raise ex unless reason
+
+          FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
+        else
+          # A peer that hung up or reset the connection is an OSError for
+          # urllib, so fetch_url prefixes it "Connection failure: " rather
+          # than wrapping it in a URLError.
+          msg = FetchUrlFailure.info_msg(ex)
+          raise ex unless msg
+
+          FetchError.new(FetchError::Kind::ConnectionFailure, msg)
         end
-        raise ex
       end
 
       # Host names the ORIGIN, not the proxy hop the request travels over

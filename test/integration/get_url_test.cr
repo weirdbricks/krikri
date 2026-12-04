@@ -1499,6 +1499,92 @@ describe "get_url plugin" do
       File.delete(dest) if dest && File.exists?(dest)
     end
 
+    it "reports a peer that closes before any response as fetch_url's OSError branch" do
+      # Issue #2319 (uspdev.vimspell's "Download languages"): the ftp.pl.vim.org
+      # mirror hangs up mid-request, and ansible-core 2.21.6 reports
+      # http.client's RemoteDisconnected text through fetch_url's OSError
+      # branch (live-verified). krikri surfaced Crystal's own "Unexpected
+      # end of http response" under "Request failed: <urlopen error ...>",
+      # i.e. urllib's URLError branch, with no status_code either way.
+      close_server = TCPServer.new("127.0.0.1", 0)
+      close_port = close_server.local_address.port
+      spawn do
+        loop do
+          client = close_server.accept
+          begin
+            client.read_timeout = 1.second
+            loop do
+              line = client.gets("\r\n")
+              break if line.nil? || line.strip.empty?
+            end
+          rescue
+          end
+          # FIN, no response head at all.
+          client.close
+        end
+      rescue
+        # the server was closed by the test
+      end
+      dest = File.tempname("get-url-spec")
+
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "http://127.0.0.1:#{close_port}/closed", "dest" => dest, "timeout" => "10",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Connection failure: Remote end closed connection without response")
+      result["url"].as_s.must_equal("http://127.0.0.1:#{close_port}/closed")
+      result["dest"].as_s.must_equal(dest)
+      result["status_code"]?.must_be_nil
+      File.exists?(dest).must_equal(false)
+    ensure
+      close_server.try(&.close)
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
+    it "reports a peer that resets before any response with python's str(OSError) text" do
+      # Same branch, reset instead of a clean close: live-verified against
+      # ansible-core 2.21.6, the msg is "[Errno 104] Connection reset by
+      # peer". Crystal's own text here is "read (#<TCPSocket:0x...>):
+      # Connection reset by peer", whose address and inspect no ansible
+      # output ever contains.
+      rst_server = TCPServer.new("127.0.0.1", 0)
+      rst_port = rst_server.local_address.port
+      spawn do
+        loop do
+          client = rst_server.accept
+          begin
+            client.read_timeout = 1.second
+            loop do
+              line = client.gets("\r\n")
+              break if line.nil? || line.strip.empty?
+            end
+          rescue
+          end
+          client.linger = 0
+          client.close
+        end
+      rescue
+        # the server was closed by the test
+      end
+      dest = File.tempname("get-url-spec")
+
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "http://127.0.0.1:#{rst_port}/reset-head", "dest" => dest, "timeout" => "10",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Connection failure: [Errno 104] Connection reset by peer")
+      result["msg"].as_s.includes?("#<").must_equal(false)
+      result["url"].as_s.must_equal("http://127.0.0.1:#{rst_port}/reset-head")
+      result["dest"].as_s.must_equal(dest)
+      result["status_code"]?.must_be_nil
+      File.exists?(dest).must_equal(false)
+    ensure
+      rst_server.try(&.close)
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
     it "reports a directory dest as the directory itself on a download failure" do
       # Real get_url only derives the filename from the final response,
       # which a failed request never produces - so a failed download into

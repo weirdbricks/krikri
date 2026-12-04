@@ -13,6 +13,7 @@ require "../src/krikri/py_dump"
 require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/socket_connect"
+require "../src/krikri/plugin_helpers/fetch_url_failure"
 
 module Krikri
   # uri plugin (ansible.builtin.uri) - makes an HTTP request (API calls,
@@ -300,8 +301,15 @@ module Krikri
         # (live-verified against ansible-core 2.19.11), which `request` has
         # already rebuilt from a re-probe - Crystal's connect reports the
         # wrong errno for it.
+        #
+        # A socket abort is the exception: urls.py words those itself
+        # ("Connection failure: <str(ex)>"), so fetch_url's info['msg'] is
+        # neither a URLError nor wrapped in "Request failed: " - the same
+        # text get_url reports for the same host (live-verified vs 2.21.6:
+        # "Status code was -1 and not [200]: Connection failure: Remote end
+        # closed connection without response").
         return failed_request_result(
-          "Status code was -1 and not #{status_codes}: Request failed: #{ex.message}", url, start)
+          "Status code was -1 and not #{status_codes}: #{fetch_url_msg(ex)}", url, start)
       end
       elapsed = (Time.instant - start).total_seconds.to_i
 
@@ -712,6 +720,16 @@ module Krikri
       result.key_order = order
       result.extra["content"] = JSON::Any.new("") if true?(@params["return_content"]?)
       result
+    end
+
+    # fetch_url's info['msg'] for an exception that escaped `request`:
+    # urls.py's socket-abort branches word the whole message themselves
+    # ("Connection failure: <str(ex)>"), while everything `request` raises
+    # on its own is urllib's URLError text and needs its "Request failed: "
+    # wrapper. Both wordings live in FetchUrlFailure/the caller, so no
+    # Crystal exception text can leak into the result.
+    private def fetch_url_msg(ex : Exception) : String
+      PluginHelpers::FetchUrlFailure.info_msg(ex) || "Request failed: #{ex.message}"
     end
 
     # ciphers: real uri types it as a LIST of cipher names joined with ":"

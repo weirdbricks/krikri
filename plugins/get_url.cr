@@ -7,6 +7,7 @@ require "socket"
 require "../src/krikri/base_plugin"
 require "../src/krikri/python_literal"
 require "../src/krikri/plugin_helpers/http_download"
+require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
@@ -507,10 +508,14 @@ module Krikri
                when PluginHelpers::HTTPDownload::FetchError
                  fetch_error_result(ex, url, dest, elapsed)
                else
-                 # Anything else on this path died on the socket layer,
-                 # where urllib would have wrapped it in a URLError.
+                 # Anything else on this path is either a socket-layer
+                 # abort, which urls.py words itself (see FetchUrlFailure,
+                 # the wording uri reports for the same host), or a
+                 # krikri-side raise urllib would have wrapped in a
+                 # URLError.
                  PluginResult.new(changed: false, failed: true,
-                   msg: "Request failed: <urlopen error #{ex.message}>", url: url, dest: dest, elapsed: elapsed)
+                   msg: PluginHelpers::FetchUrlFailure.info_msg(ex) || "Request failed: <urlopen error #{ex.message}>",
+                   url: url, dest: dest, elapsed: elapsed)
                end
       add_path_info(result, dest)
       result
