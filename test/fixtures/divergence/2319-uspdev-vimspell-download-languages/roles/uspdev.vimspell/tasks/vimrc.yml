@@ -1,0 +1,16 @@
+- name: Install vimrc spell toggle configuration
+  ansible.builtin.template:
+    src: vimrc.spell.toggle.j2
+    dest: "{{ vimspell_home }}/.vimrc.spell.toggle"
+    owner: "{{ vimspell_user }}"
+    group: "{{ vimspell_user }}"
+    mode: '0644'
+
+- name: Configure vimrc to source spell toggle
+  ansible.builtin.lineinfile:
+    path: "{{ vimspell_home }}/.vimrc"
+    line: 'source ~/.vimrc.spell.toggle'
+    create: true
+    owner: "{{ vimspell_user }}"
+    group: "{{ vimspell_user }}"
+    mode: '0644'

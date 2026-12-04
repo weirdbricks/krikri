@@ -282,6 +282,46 @@ describe "uri plugin" do
       "Status code was -1 and not [200]: Request failed: <urlopen error [Errno 111] Connection refused>")
   end
 
+  it "reports a peer that resets before any response as fetch_url's OSError branch" do
+    # Live-verified against ansible-core 2.21.6: a socket abort is urls.py's
+    # OSError branch, whose whole info['msg'] ("Connection failure: <str(ex)>")
+    # uri.py prefixes with its own status line - NOT urllib's URLError
+    # wording, so no "Request failed: " wrapper and no "<urlopen error ...>".
+    # krikri used to report Crystal's own "read (#<TCPSocket:0x...>):
+    # Connection reset by peer" here (issue #2319's shape).
+    rst_server = TCPServer.new("127.0.0.1", 0)
+    rst_port = rst_server.local_address.port
+    spawn do
+      loop do
+        client = rst_server.accept
+        begin
+          client.read_timeout = 1.second
+          loop do
+            line = client.gets("\r\n")
+            break if line.nil? || line.strip.empty?
+          end
+        rescue
+        end
+        client.linger = 0
+        client.close
+      end
+    rescue
+      # the server was closed by the test
+    end
+
+    result = PluginSpecHelper.run("uri", {
+      "url" => "http://127.0.0.1:#{rst_port}/reset-head", "timeout" => "10", "return_content" => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["status"].as_i.must_equal(-1)
+    result["content"].as_s.must_equal("")
+    result["msg"].as_s.must_equal("Status code was -1 and not [200]: Connection failure: [Errno 104] Connection reset by peer")
+    result["msg"].as_s.includes?("#<").must_equal(false)
+  ensure
+    rst_server.try(&.close)
+  end
+
   it "names a DNS lookup failure with urllib's gaierror text" do
     # Live-verified against ansible-core 2.19.11: agaffney.synology_dsm's
     # Login (issue #399) hits an unresolvable hostname and the uri msg

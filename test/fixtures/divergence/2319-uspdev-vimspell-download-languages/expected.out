@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Download languages] ******************************************************
+[ERROR]: Task failed: 'vimspell_languages' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Download languages
+        ^ column 7
+
+<<< caused by >>>
+
+'vimspell_languages' is undefined
+Origin: <WORK>/playbook.yml:15:13
+
+13         group: "{{ vimspell_user }}"
+14         mode: '0644'
+15       loop: "{{ vimspell_languages }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'vimspell_languages' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
