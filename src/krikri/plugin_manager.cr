@@ -2900,16 +2900,40 @@ module Krikri
     end
 
     # The user this process is already running as - the local-connection
-    # equivalent of `remote_user` for #become_needed?. Memoized; falls
-    # back to $USER when the passwd lookup is unavailable.
+    # equivalent of `remote_user` for #become_needed?.
+    #
+    # Ansible's local connection sets it to `getpass.getuser()`, which reads
+    # LOGNAME, USER, LNAME and USERNAME off the environment before it ever
+    # consults the passwd entry for the uid. Resolving the uid first instead
+    # disagreed with it wherever the process's own uid has a different passwd
+    # name than the login the environment reports - an unprivileged container
+    # or user namespace shows the uid as `root` while LOGNAME/USER still name
+    # the invoking account. There krikri judged `become: true` a same-user
+    # no-op and ran the task unescalated where real ansible wraps it in sudo
+    # (issue #2331). The passwd lookup stays as the fallback, memoized; the
+    # environment probe is re-read each call the way ansible builds a fresh
+    # connection per task.
     @@local_username : String?
 
     def self.local_username : String?
-      @@local_username ||= begin
-        System::User.find_by?(id: LibC.getuid.to_s).try(&.username) || ENV["USER"]?
-      rescue
-        ENV["USER"]?
+      logged_in_username || (@@local_username ||= passwd_username)
+    rescue
+      ENV["USER"]?
+    end
+
+    # getpass.getuser()'s order: the first of these that is set and non-empty.
+    GETPASS_USER_VARS = %w[LOGNAME USER LNAME USERNAME]
+
+    private def self.logged_in_username : String?
+      GETPASS_USER_VARS.each do |name|
+        value = ENV[name]?
+        return value if value && !value.empty?
       end
+      nil
+    end
+
+    private def self.passwd_username : String?
+      System::User.find_by?(id: LibC.getuid.to_s).try(&.username)
     end
 
     # The environment a locally exec'd plugin starts with. Ansible runs a
