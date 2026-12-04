@@ -2733,6 +2733,23 @@ module Krikri
         end
       end
 
+      # ansible renders a dotted reference segment by segment, each step
+      # templated when it is READ, so a reference into a var whose own value
+      # is still-unrendered template text (`time_backend: "{{
+      # time_backends[time_backend_name] }}"`, gwerlas.system's own
+      # vars/main.yml) walked to nil above - and the re-render just above
+      # only ever sees it for a plain single-name source. Read it the way
+      # ansible does instead, as the loop keyword's own template expression,
+      # rather than reporting it undefined: that false undefined made
+      # resolve_loop_items_or_raise's when:-False leniency print one bare
+      # `skipping:` where real iterates the item and prints its
+      # `skipping: [host] => (item=...)` line (issue #2333). The flat path
+      # above stays first - it preserves the source's NATIVE types.
+      if current.nil?
+        resolved = structured_loop_source_value(match[1], vars_context)
+        current = resolved unless resolved.nil? || resolved.raw.nil?
+      end
+
       # current can be `nil` two ways: the top-level var (parts[0]) is
       # missing from vars_context entirely, OR it IS present but a later
       # dotted segment (`some_dict.missing_key`) isn't. Both are
