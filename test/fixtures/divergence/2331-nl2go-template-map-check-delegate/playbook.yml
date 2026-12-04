@@ -1,0 +1,16 @@
+---
+# Issue #2331: nl2go.hetzner_firewall's "Map origin firewall templates"
+# (tasks/templates/read.yml's set_fact), reached through the role's own
+# import/include chain in check mode.
+#
+# The role's three-file chain is kept verbatim: tasks/main.yml imports
+# templates/main.yml with `delegate_to: localhost`, and that file reaches
+# read.yml through its own `include_tasks:`. read.yml's uri call is pointed
+# at a closed loopback port - the round's url (the public Hetzner Robot API)
+# and its credentials cannot run in a corpus case - and in check mode the
+# uri task is skipped by both engines, so the set_fact that follows resolves
+# `get_templates_response.json` on the skipped registration and fails.
+- hosts: target
+  gather_facts: false
+  roles:
+    - nl2go.hetzner_firewall

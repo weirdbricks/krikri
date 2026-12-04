@@ -74,6 +74,55 @@ describe "Krikri::PluginManager (become_needed_test.cr)" do
     end
   end
 
+  describe ".local_username (getpass.getuser order)" do
+    # Ansible's local connection takes remote_user from `getpass.getuser()`:
+    # LOGNAME, USER, LNAME and USERNAME from the environment, in that order,
+    # and the passwd entry for the uid only when none of them is set.
+    private def with_login_env(values : Hash(String, String?), &)
+      names = %w[LOGNAME USER LNAME USERNAME]
+      saved = names.map { |name| {name, ENV[name]?} }
+      names.each { |name| ENV.delete(name) }
+      values.each { |name, value| value ? (ENV[name] = value) : ENV.delete(name) }
+      yield
+    ensure
+      saved.try &.each { |(name, value)| value ? (ENV[name] = value) : ENV.delete(name) }
+    end
+
+    it "prefers the login the environment reports over the uid's passwd name" do
+      # An unprivileged container or user namespace runs as uid 0, whose
+      # passwd name is `root`, while LOGNAME/USER still name the invoking
+      # account. Ansible reads remote_user from the environment's login, so
+      # `become: true` there escalates to root (and fails with sudo's own
+      # message when sudo is unusable) where krikri judged it a same-user
+      # no-op and ran the task unescalated (issue #2331).
+      with_login_env({"LOGNAME" => "krikri-spec-login", "USER" => "krikri-spec-login"}) do
+        Krikri::PluginManager.local_username.must_equal("krikri-spec-login")
+        Krikri::PluginManager.become_needed?(true, "root", Krikri::PluginManager.local_username)
+          .must_equal(true)
+      end
+    end
+
+    it "reads the variables in getpass.getuser's order" do
+      with_login_env({"LOGNAME" => "krikri-spec-first", "USER" => "krikri-spec-second",
+                      "LNAME" => "krikri-spec-third", "USERNAME" => "krikri-spec-fourth"}) do
+        Krikri::PluginManager.local_username.must_equal("krikri-spec-first")
+      end
+    end
+
+    it "skips a variable that is set but empty" do
+      with_login_env({"LOGNAME" => "", "USER" => "krikri-spec-usable"}) do
+        Krikri::PluginManager.local_username.must_equal("krikri-spec-usable")
+      end
+    end
+
+    it "falls back to the passwd entry when the environment names nobody" do
+      with_login_env({} of String => String?) do
+        Krikri::PluginManager.local_username
+          .must_equal(System::User.find_by?(id: LibC.getuid.to_s).try(&.username))
+      end
+    end
+  end
+
   describe ".remote_plugin_target" do
     it "omits the sudo wrapper for a same-user become" do
       Krikri::PluginManager.remote_plugin_target("copy", true, "root", "root")
