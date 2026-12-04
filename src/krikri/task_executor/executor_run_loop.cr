@@ -6604,6 +6604,19 @@ module Krikri
       unless task.effective_module_defaults.empty?
         PlaybookParser.apply_module_defaults(loaded, task.effective_module_defaults)
       end
+      # delegate_to: is a parent-inherited attribute in ansible-core, so the
+      # statement's own value rides down to the tasks it loads. The parser
+      # applies that to a STATIC import's file at parse time; a file reached
+      # through a dynamic include_tasks:/include_role: is only ever seen
+      # here. Without it the child ran on the play host: the round's
+      # nl2go.hetzner_firewall delegates its template reads to the controller
+      # from templates/main.yml, so the tasks that file's own include_tasks:
+      # loaded ran on testhost and escalated there instead of on the
+      # delegated controller (issue #2327). Same fill-the-gap rule as the
+      # parser's - a child's own delegate_to: wins.
+      if delegate_to = task.delegate_to
+        PlaybookParser.propagate_delegate_to_descendants(loaded, delegate_to)
+      end
       apply_inherited_bool_keywords(task, loaded)
     end
 
