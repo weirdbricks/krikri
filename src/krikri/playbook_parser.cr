@@ -2507,7 +2507,14 @@ module Krikri
     # (eagleusb.consul_acl, issue #724) resolves such a name to the
     # library file BEFORE any collection lookup, so a collection
     # tombstone is never consulted for it and the run proceeds.
-    private def self.bare_name_with_library_source?(module_name : String, role_path : String?, playbook_dir : String?) : Bool
+    # The same shadow decides a collection redirect's load-time
+    # deprecation: the local file is what the task runs, so real emits
+    # neither the console warning nor the result's `deprecations` entry
+    # for it (webplates.xtrabackup's own library/mysql_user.py, issue
+    # #2329, live-verified vs ansible-core 2.21.6 - the identical task
+    # without the file does warn). Only bare spellings are shadowed: an
+    # as-written FQCN bypasses the legacy path and still warns.
+    def self.bare_name_with_library_source?(module_name : String, role_path : String?, playbook_dir : String?) : Bool
       !module_name.includes?('.') &&
         CollectionIndex.library_module?(module_name, role_path, playbook_dir)
     end
@@ -5069,6 +5076,18 @@ module Krikri
             positionless_excerpt = deprecation_fqcn
           end
         end
+        # A bare name a role's or the playbook's own `library/` serves
+        # resolves to that file before any collection lookup (see
+        # bare_name_with_library_source?), so the redirect the table above
+        # just matched is never consulted and real prints no warning at
+        # all (issue #2329 - webplates.xtrabackup's library/mysql_user.py
+        # leaves its `mysql_user:` task silent, while the identical task
+        # without the file warns). Checked only for a name the table
+        # flagged: every other task would pay the filesystem lookups for
+        # nothing.
+        if deprecated && bare_name_with_library_source?(module_name, role_path, playbook_dir)
+          deprecated = false
+        end
         deprecation_origin =
           if !deprecated
             nil
@@ -5092,7 +5111,7 @@ module Krikri
             end
             deprecation_origin_block(source_file, source_map, deprecation_pos)
           end
-        ResultDisplay.emit_module_redirect_deprecation(module_name, deprecation_origin)
+        ResultDisplay.emit_module_redirect_deprecation(module_name, deprecation_origin) if deprecated
       end
 
       # A `static:` beside a NON-include action is ansible-core's own
