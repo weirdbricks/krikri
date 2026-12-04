@@ -1,0 +1,17 @@
+
+PLAY [serverspec gem install] **************************************************
+
+TASK [EL Family | Installing serverspec] ***************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'/nonexistent/gem'
+Origin: <WORK>/playbook.yml:28:7
+
+26     serverspec_include_dependencies: yes
+27   tasks:
+28     - name: EL Family | Installing {{ serverspec_app }}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/nonexistent/gem --version", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

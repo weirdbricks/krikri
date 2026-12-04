@@ -706,43 +706,27 @@ module Krikri
       "ansible.legacy.openssl_certificate_info"    => "community.crypto.x509_certificate_info",
       "community.crypto.openssl_certificate_info"  => "community.crypto.x509_certificate_info",
       "community.general.openssl_certificate_info" => "community.crypto.x509_certificate_info",
-      # snap moved out of ansible-core into community.general long before
-      # FQCNs existed, but ansible-core's builtin runtime still redirects
-      # the ansible.builtin./ansible.legacy. spellings onto
-      # community.general.snap (live-verified against 2.19.11: an
-      # `ansible.builtin.snap:` task on a host without the snap CLI
-      # resolves and RUNS, failing with the module's own 'Failed to find
-      # required executable "snap"' - it does not skip). The bare
-      # spelling needs no entry here - community.general is already in
-      # MODULE_SEARCH_COLLECTIONS.
-      "ansible.builtin.snap" => "community.general.snap",
-      "ansible.legacy.snap"  => "community.general.snap",
-      # zypper's builtin-runtime redirect (ansible_builtin_runtime.yml
-      # sends both spellings to community.general.zypper, issue #1850).
-      # The bare spelling needs no entry here - community.general is
-      # already in MODULE_SEARCH_COLLECTIONS.
-      "ansible.builtin.zypper" => "community.general.zypper",
-      "ansible.legacy.zypper"  => "community.general.zypper",
-      # make was never in ansible-core, but its builtin runtime redirects
-      # the ansible.builtin./ansible.legacy. spellings onto
-      # community.general.make and resolves and runs the module (issue
-      # #708); krikri only registered community.general.make, so the task
-      # was skipped as an unavailable plugin. The bare spelling needs no
-      # entry here - community.general is already in
-      # MODULE_SEARCH_COLLECTIONS.
-      "ansible.builtin.make" => "community.general.make",
-      "ansible.legacy.make"  => "community.general.make",
-      # community.general shipped the docker_* modules before they moved
-      # to community.docker, and its own meta/runtime.yml still redirects
-      # every one of those pre-2.0 FQCNs to the new collection (only
-      # docker_compose/docker_service/docker_image_facts are tombstoned
-      # instead - see REMOVED_MODULE_TOMBSTONES). Real therefore resolves
-      # community.general.docker_container and RUNS the module;
-      # salessandri.monero (round 1794677073) writes that spelling, and
-      # without these entries the task became an unavailable-module skip
-      # in --check mode (recap skipped=1, exit 4) where real ran it and
-      # hit its own docker connection failure (failed=1, exit 2). The
-      # bare spellings need no entries - community.docker is already in
+      # snap, zypper and make have no entries here: every one of them is a
+      # plain redirect ansible-core's own builtin runtime
+      # (ansible_builtin_runtime.yml) carries, and real's loader chases it
+      # and RUNS the target module. PlaybookParser now follows that baked
+      # redirect table for the whole spelling class instead (see
+      # resolve_module_name/builtin_runtime_redirect_target), so a
+      # hand-copied pair per module is exactly the drift that let
+      # `ansible.builtin.gem:` be skipped in issue #2341.
+      #
+      # community.general's pre-2.0 docker_* FQCNs still need their pairs:
+      # that redirect lives in the COLLECTION's meta/runtime.yml, and the
+      # baked collection table carries no redirect for it, so the shared
+      # hop cannot answer it. Real resolves these spellings and RUNS the
+      # module (only docker_compose/docker_service/docker_image_facts are
+      # tombstoned instead - see REMOVED_MODULE_TOMBSTONES);
+      # salessandri.monero (round 1794677073) writes
+      # `community.general.docker_container:` and without these entries the
+      # task became an unavailable-module skip in --check mode (recap
+      # skipped=1, exit 4) where real ran it and hit its own docker
+      # connection failure (failed=1, exit 2). The bare spellings need no
+      # entries - community.docker is already in
       # MODULE_SEARCH_COLLECTIONS.
       "community.general.docker_container"    => "community.docker.docker_container",
       "community.general.docker_image"        => "community.docker.docker_image",

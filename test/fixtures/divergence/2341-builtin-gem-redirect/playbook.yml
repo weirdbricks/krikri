@@ -1,0 +1,34 @@
+---
+# darkwizard242.serverspec's tasks/install_el.yml "EL Family | Installing
+# {{ serverspec_app }}" task: the same action, its parameters and the vars
+# it reads from the role's defaults. The divergence was that real ansible
+# RUNS this `ansible.builtin.gem:` task while krikri skipped it outright as
+# an unimplemented plugin.
+#
+# Three adaptations, none touching the action or the meaning of its
+# parameters: gather_facts is off, the task targets the local host (the
+# round ran it over ssh against a rocky box), and `executable:` pins the
+# gem CLI to a path that cannot exist so the module fails on its own first
+# command, `<gem> --version`, instead of really installing serverspec -
+# the round's failure was the target's missing ruby development headers
+# (`mkmf.rb can't find header files for ruby`), which no scratch replay
+# can reproduce; this pins the same "the module ran and failed the task"
+# outcome without network access or host mutation.
+- name: serverspec gem install
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ruby_app_el_package: ruby
+    ruby_desired_state: present
+    serverspec_app: serverspec
+    serverspec_desired_state: present
+    serverspec_user_install: no
+    serverspec_include_dependencies: yes
+  tasks:
+    - name: EL Family | Installing {{ serverspec_app }}
+      ansible.builtin.gem:
+        name: "{{ serverspec_app }}"
+        state: "{{ serverspec_desired_state }}"
+        user_install: "{{ serverspec_user_install }}"
+        include_dependencies: "{{ serverspec_include_dependencies }}"
+        executable: /nonexistent/gem
