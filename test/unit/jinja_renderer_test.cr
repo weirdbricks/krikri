@@ -1241,6 +1241,21 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     end
   end
 
+  it "extract answers a getitem miss with the undefined marker for a tolerant consumer" do
+    # Ansible's extract is a bare `container[item]`, so Jinja's
+    # Environment.getitem swallows the LookupError and answers the
+    # undefined marker; only a consumer that USES the value fails
+    # (live-verified vs 2.21.6: chrisvanmeer.certmonitor's
+    # `map('extract', hostvars, 'expiring_certs') | select('defined') |
+    # flatten | list` renders `[]` and the task is ok, issue #2340).
+    v = Hash(String, JSON::Any).new
+    v["hostvars"] = JSON.parse(%({"host-a": {"node_ip": "10.0.0.1"}}))
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    renderer.render!(
+      %({{ ["host-a"] | map("extract", hostvars, "expiring_certs") | select("defined") | flatten | list }})
+    ).must_equal("[]")
+  end
+
   it "dict.pop removes the key for the rest of the render" do
     # mila.syslog_ng's sources.conf.j2 strips comment fields with
     # `{% set _ = dic.pop('comment') %}` before its items() loop

@@ -61,6 +61,22 @@ module Krikri
       class FilterFailureError < UnknownFilterError
       end
 
+      # Raised for an `extract` getitem miss. Ansible's extract is a bare
+      # `container[item]`, so Jinja's Environment.getitem swallows the
+      # LookupError and answers the undefined MARKER: the miss only fails
+      # where the value is CONSUMED, and a consumer that tolerates
+      # undefined (`select('defined')`, `default`) drops it (issue #2340,
+      # chrisvanmeer.certmonitor: `map('extract', hostvars,
+      # 'expiring_certs') | select('defined') | flatten | list` renders
+      # `[]` in ansible-core 2.21.6). This engine's pipeline is
+      # JSON::Any-valued and cannot carry a marker through it, so the
+      # miss raises here with the wording a consuming span must report
+      # verbatim (issue #1966); spans whose consumer tolerates undefined
+      # are refereed on the strict engine instead (see
+      # VarSubstitutor#extract_miss_tolerant_value).
+      class ExtractMissError < FilterFailureError
+      end
+
       # Every filter name the `case filter_name` dispatch inside #apply
       # below implements. Lives alongside that dispatch as the one list
       # ConditionalEvaluator's compile-time filter-name pre-pass checks

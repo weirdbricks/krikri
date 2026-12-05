@@ -86,6 +86,43 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
       "{{ false and d.missing == 'x' }}", strict: true).must_equal("False")
   end
 
+  # Issue #2340 (chrisvanmeer.certmonitor, live-verified vs 2.21.6):
+  # extract's getitem miss is the undefined MARKER ansible carries through
+  # the chain, so a span whose consumer only ASKS about the value answers
+  # instead of failing, while a consuming filter still reports the getitem
+  # wording the marker carries (#1966's `| join`).
+  it "tolerates an extract getitem miss only for undefined-tolerant consumers" do
+    vars = matrix_vars_hash
+    vars["hostvars"] = JSON.parse(%({"myhost": {}, "otherhost": {"expiring_certs": [{"path": "/a"}]}}))
+    vars["group_hosts"] = JSON.parse(%(["myhost", "otherhost"]))
+    chain = "group_hosts | map('extract', hostvars, 'expiring_certs')"
+
+    Krikri::VarSubstitutor.new(vars: vars).substitute(
+      "{{ #{chain} | select('defined') | flatten | map(attribute='path') | first }}", strict: true
+    ).must_equal("/a")
+
+    vars["group_hosts"] = JSON.parse(%(["myhost"]))
+    Krikri::VarSubstitutor.new(vars: vars).substitute(
+      "{{ #{chain} | select('defined') | flatten | list }}", strict: true
+    ).must_equal("[]")
+
+    miss = "object of type 'HostVarsVars' has no attribute 'expiring_certs'"
+    error = assert_raises(Exception) do
+      Krikri::VarSubstitutor.new(vars: vars).substitute(
+        "{{ #{chain} | join(',') }}", strict: true)
+    end
+    error.message.must_equal(miss)
+
+    # A tolerant test whose result still CARRIES the undefined cannot
+    # rescue the span: the referee's own strict failure puts the raise
+    # back, with the same wording.
+    error = assert_raises(Exception) do
+      Krikri::VarSubstitutor.new(vars: vars).substitute(
+        "{{ #{chain} | reject('defined') | list }}", strict: true)
+    end
+    error.message.must_equal(miss)
+  end
+
   # Issue #495 (live-verified vs real ansible-playbook 2.19): a variable
   # whose own stored value is a template bottoming out at a name set
   # nowhere (`user: "{{ app.value.django.user }}"`) is DEFINED - only its

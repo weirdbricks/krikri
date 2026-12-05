@@ -1,0 +1,16 @@
+---
+# chrisvanmeer.certmonitor (rocky, round round29940462): the role's own
+# "CertMonitor | Combine all expiring certificates into one list" task maps
+# extract over hostvars for a fact (`expiring_certs`) that no host set - the
+# role's earlier loop over `_expiring_certs` only sets it when a certificate
+# is actually expiring, and on this host none was. ansible's extract answers
+# a getitem miss with the undefined marker, so `select('defined')` drops it
+# and the task is `ok` with an empty list, where krikri failed arg
+# finalization with the getitem wording. The role's two tasks (combine and
+# output) are shipped verbatim; the certificate-gathering tasks ahead of them
+# only decide WHICH fact each host ends up carrying, so the case starts from
+# the state they leave behind on a host with nothing expiring.
+- hosts: local
+  gather_facts: false
+  roles:
+    - chrisvanmeer.certmonitor
