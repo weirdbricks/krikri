@@ -1861,6 +1861,77 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "stays silent for a set_fact list built around a fact comparison" do
+    # Issue #2374, oatakan.rhel_template_build: the role's
+    # `growpart_packages` literal reads the fact only inside a COMPARISON
+    # (`| int < 10`), and the fresh boolean it yields is all the built list
+    # keeps - so real stores an untagged list and the next task's render of
+    # the name stays silent (live-verified against 2.21.6 in --check: one
+    # block, at the write's 7:28). krikri read any container literal in a
+    # write's expression as proof the stored container still held a tagged
+    # leaf, so the read printed a second block - the 480 extra bytes the
+    # round's check transcript carried.
+    _stdout, stderr = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: set package lists based on RHEL version
+            ansible.builtin.set_fact:
+              growpart_packages: "{{ ['cloud-utils-growpart'] + (['gdisk'] if ansible_distribution_major_version | int < 10 else []) }}"
+          - name: ensure growpart packages are installed
+            ansible.builtin.debug:
+              msg: "{{ growpart_packages }}"
+      PLAYBOOK
+    }, ["--check"])
+
+    stderr.must_include(":7:28\n")
+    stderr.wont_include(":10:14\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "warns for a container literal holding a fact's own value" do
+    # The tag rides the fact's VALUE, so a literal whose ELEMENT is that
+    # value stores it and every later read warns again - `[ansible_fqdn]`
+    # at 7:17/10:14 and `['x'] + [ansible_distribution]` at 13:17/16:14
+    # below. The same literal rebuilt through a filter (`[ansible_distribution
+    # | upper]`, a fresh string) keeps nothing, so only its own write warns,
+    # at 19:17 (live-verified against 2.21.6).
+    _stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: bare fact inside a list literal
+            ansible.builtin.set_fact:
+              a_list: "{{ [ansible_fqdn] }}"
+          - name: read the bare-fact literal
+            ansible.builtin.debug:
+              msg: "{{ a_list }}"
+          - name: concat a literal holding the fact
+            ansible.builtin.set_fact:
+              b_list: "{{ ['x'] + [ansible_distribution] }}"
+          - name: read the concatenated literal
+            ansible.builtin.debug:
+              msg: "{{ b_list }}"
+          - name: literal rebuilt through a filter
+            ansible.builtin.set_fact:
+              c_list: "{{ [ansible_distribution | upper] }}"
+          - name: read the filtered literal
+            ansible.builtin.debug:
+              msg: "{{ c_list }}"
+      PLAYBOOK
+
+    stderr.must_include(":7:17\n")
+    stderr.must_include(":10:14\n")
+    stderr.must_include(":13:17\n")
+    stderr.must_include(":16:14\n")
+    stderr.must_include(":19:17\n")
+    stderr.wont_include(":22:14\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(5)
+  end
+
   it "warns at a folded block scalar loop item's own token" do
     # Issue #1871: the role's NodeSource repo entries are `- >-` items
     # whose text sits on the indented lines BELOW the dash. Real anchors
