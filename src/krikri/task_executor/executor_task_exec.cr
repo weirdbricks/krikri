@@ -1228,9 +1228,10 @@ module Krikri
 
     # Python's own str() of a resolved value, for the lookup-plugin and
     # loop type error wordings ("got 'False' of type <class 'bool'>)",
-    # live-verified matrix vs 2.19.11). Containers render via the same
-    # compact JSON the engine's stringification produces - the matrix
-    # only exercised scalars.
+    # live-verified matrix vs 2.19.11). Python's str() of a container is
+    # its repr(), so a list/dict renders single-quoted with ", " separators
+    # - ansible's dict lookup interpolates one into its type refusal
+    # ("got '['one', 'two']' of type ...", live-verified vs 2.21.6).
     private def python_str(value : JSON::Any) : String
       case raw = value.raw
       when Nil     then "None"
@@ -1238,7 +1239,7 @@ module Krikri
       when Int64   then raw.to_s
       when Float64 then raw.to_s
       when String  then raw
-      else              value.to_json
+      else              python_repr(value)
       end
     end
 

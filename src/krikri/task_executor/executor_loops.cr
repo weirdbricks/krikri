@@ -297,36 +297,26 @@ module Krikri
           # resolve to nil, running the task once with `item` undefined).
           hash_result = (JSON.parse(result).as_h? rescue nil)
           unless hash_result
-            # A filter chain that resolved to a LIST (e.g. over a
-            # list-of-dicts variable) rides the lookup's own term
-            # semantics - each element is one dictionary term - exactly
-            # like the direct-resolution path below; a non-list scalar
-            # keeps the type refusal.
-            if (resolved_list = structured_loop_source_value(bare, vars_context) ||
-                                (Krikri.parse_json_or_python_literal(result) rescue nil)) &&
-               (list_result = resolved_list.as_a?)
+            # The chain's resolved TERM. The rendered TEXT loses Python's
+            # type for a None result (`d.get('missing')` renders ""), so
+            # prefer the STRUCTURED value and fall back to the parsed
+            # text only when there is none.
+            term = structured_loop_source_value(bare, vars_context) ||
+                   Krikri.parse_json_or_python_literal(result)
+            # A list resolution rides the lookup's own term semantics -
+            # each element is one dictionary term, exactly like the
+            # direct-resolution path below - but only in the BARE source
+            # shape: an array-wrapped source's explicit YAML list is
+            # itself ONE term, so the whole list is refused as a
+            # non-Mapping (live-verified vs 2.21.6: `with_dict: - "{{
+            # 'a,b'.split(',') }}"` refuses ['a', 'b']).
+            if (list_result = term.as_a?) && !task.loop_template_array_wrapped?
               return dict_lookup_terms(list_result)
             end
-            # A with_dict: source that resolves to a NON-dictionary fails
-            # in ansible-core with the dict LOOKUP plugin's own type
-            # error (live-verified matrix vs 2.19.11: `with_dict: "{{
-            # d.missing is defined }}"` → "The lookup plugin 'dict'
-            # failed: the 'dict' lookup plugin expects a dictionary, got
-            # 'False' of type <class 'bool'>)"). Same raise-and-get-
-            # rescued channel as the loop type error below.
-            # The rendered TEXT loses Python's type for a None result
-            # (`d.get('missing')` renders ""), so type the STRUCTURED
-            # value when one is available and fall back to the parsed
-            # text only when it isn't.
-            resolved = structured_loop_source_value(bare, vars_context) ||
-                       Krikri.parse_json_or_python_literal(result)
-            # ansible-core 2.19 words the type of a TEMPLATE-resolved
-            # string as its internal tagged-string class, and there is no
-            # trailing period (live-verified matrix vs 2.19.11).
-            dict_type = resolved.raw.is_a?(String) ? "ansible.module_utils._internal._datatag._AnsibleTaggedStr" : python_type_name(resolved)
-            raise UndefinedVariableError.new(
-              "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, " \
-              "got '#{python_str(resolved)}' of type <class '#{dict_type}'>)")
+            # Every other non-dictionary resolution (a scalar, a null, a
+            # list in the array-wrapped shape) is the dict lookup's own
+            # type refusal.
+            raise dict_lookup_type_error(term)
           end
           return LoopResolver.with_dict(hash_result.transform_keys(&.to_s))
         end
@@ -509,58 +499,28 @@ module Krikri
         end
       when "with_dict"
         hash = value.as_h?
-        if hash.nil?
-          if value.raw.nil?
-            # A with_dict: source that resolves to None (a DEFINED null
-            # default, round 5410000's `vulhub_envs:` shape) fails the
-            # task with the dict LOOKUP plugin's own type refusal - the
-            # task never skips. Live-verified vs 2.19.11: both the bare
-            # and the array-wrapped form print `The lookup plugin 'dict'
-            # failed: the 'dict' lookup plugin expects a dictionary, got
-            # 'None' of type <class 'NoneType'>)` and fail=1. The old gap
-            # let the null fall through (`hash` stayed nil, the whole
-            # resolver chain gave up), so the task ran ONCE with an
-            # unbound `item` instead.
-            raise LoopLookupError.new(
-              "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, " \
-              "got '#{python_str(value)}' of type <class '#{python_type_name(value)}'>)")
-          elsif value.as_a? && task.loop_template_array_wrapped?
-            # The list-wrapped source shape (`with_dict:\n  - "{{ git_
-            # users }}"` - volker-raschek.git, round 812006): there the
-            # explicit YAML list is itself ONE lookup TERM, and
-            # ansible-core 2.19's lookup/dict.py requires every term to
-            # be a Mapping, so a list resolution HARD-FAILS the
-            # task ("The lookup plugin 'dict' failed: the 'dict' lookup
-            # plugin expects a dictionary, got '[]' of type ...)").
-            # Live-verified against ansible-core 2.19.11 that the two
-            # shapes really diverge this way (bare scalar skips,
-            # list-wrapped fails) - previously BOTH hit the empty-list
-            # leniency below and silently skipped where Ansible
-            # fails. The type name Ansible prints is a 2.19-internal
-            # lazy-templating container class not reproducible here;
-            # "list" is the direct `dict()` equivalent.
-            # LoopLookupError (real's own bare-msg channel for this
-            # lookup-plugin wording), not UndefinedVariableError - see
-            # the null branch above; only the type of the RESOLVED term
-            # differs (an empty list here, live-verified vs 2.19.11:
-            # `The lookup plugin 'dict' failed: ... got '[]' of type
-            # <class 'list'>)` in the array-wrapped form).
-            raise LoopLookupError.new(
-              "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, " \
-              "got '#{python_str(value)}' of type <class '#{python_type_name(value)}'>)")
-          elsif arr = value.as_a?
-            # The BARE source shape (`with_dict: "{{ var }}"`, no YAML
-            # list wrapper) resolving to a LIST: the resolution IS the
-            # lookup's terms, so each element is one dictionary term and
-            # a non-dictionary element fails at the lookup's own refusal
-            # - the same semantics the literal list form gets (see the
-            # parse-time branch / resolve_loop_dict_terms). An empty
-            # resolution is zero terms, zero items, task "skipping"
-            # (round 180's buluma.rsyslog empty-default shape).
+        unless hash
+          # The BARE source shape (`with_dict: "{{ var }}"`, no YAML list
+          # wrapper) resolving to a LIST: the resolution IS the lookup's
+          # terms, so each element is one dictionary term and a
+          # non-dictionary element fails at the lookup's own refusal - the
+          # same semantics the literal list form gets (see the parse-time
+          # branch / resolve_loop_dict_terms). An empty resolution is zero
+          # terms, zero items, task "skipping" (round 180's
+          # buluma.rsyslog empty-default shape).
+          if (arr = value.as_a?) && !task.loop_template_array_wrapped?
             return dict_lookup_terms(arr)
           end
+          # Every other non-Mapping resolution - a DEFINED null (round
+          # 5410000's `vulhub_envs:`), a scalar, or a list under the
+          # array-wrapped shape - is the dict lookup's own type refusal,
+          # refused before the task ever runs (it never skips). The
+          # array-wrapped shape's explicit YAML list is itself ONE lookup
+          # TERM, and lookup/dict.py requires every term to be a Mapping
+          # (`with_dict:\n  - "{{ git_users }}"`, volker-raschek.git,
+          # issue #2345).
+          raise dict_lookup_type_error(value)
         end
-        return nil unless hash
         LoopResolver.with_dict(hash.transform_keys(&.to_s))
       when "with_nested"
         # Only the DIRECT scalar forms (`with_nested: "{{ var }}"` /
@@ -1063,6 +1023,18 @@ module Krikri
       LoopResolver.with_nested(lists)
     end
 
+    # The dict lookup plugin's own type refusal, the ONE place that builds
+    # it: lookup/dict.py raises it for every non-Mapping term
+    # ("the 'dict' lookup plugin expects a dictionary, got '<str(term)>' of
+    # type <class '<type(term)>')", no trailing period), and every with_dict:
+    # route - a literal term list, a templated source, a filter chain -
+    # funnels its refusal through here.
+    private def dict_lookup_type_error(term : JSON::Any) : LoopLookupError
+      LoopLookupError.new(
+        "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, " \
+        "got '#{python_str(term)}' of type <class '#{dict_term_type_name(term)}'>)")
+    end
+
     # The class name the dict lookup prints for a non-Mapping term. Ansible
     # templates every term before the lookup runs, so a resolved scalar
     # reaches it as its internal tagged class - str, int and float alike -
@@ -1070,11 +1042,17 @@ module Krikri
     # ansible-core 2.21.6: bare `with_dict: ldap_auth_config`,
     # `with_dict: 5`, `with_dict: 1.5` and `with_dict: true` print
     # _AnsibleTaggedStr / _AnsibleTaggedInt / _AnsibleTaggedFloat / bool).
+    # A templated LIST is the lazy template container, not a plain list -
+    # even a literal list term, which ansible's term templating still wraps
+    # (live-verified vs 2.21.6: `with_dict: - [1, 2]` and `with_dict: - "{{
+    # git_users }}"` with `git_users: []` both print
+    # _AnsibleLazyTemplateList, issue #2345).
     private def dict_term_type_name(term : JSON::Any) : String
       case term.raw
-      when String  then "ansible.module_utils._internal._datatag._AnsibleTaggedStr"
-      when Int64   then "ansible.module_utils._internal._datatag._AnsibleTaggedInt"
-      when Float64 then "ansible.module_utils._internal._datatag._AnsibleTaggedFloat"
+      when String  then Krikri::TAGGED_STR_TYPE
+      when Int64   then Krikri::TAGGED_INT_TYPE
+      when Float64 then Krikri::TAGGED_FLOAT_TYPE
+      when Array   then Krikri::LAZY_TEMPLATE_LIST_TYPE
       else              python_type_name(term)
       end
     end
@@ -1085,16 +1063,12 @@ module Krikri
     # so one non-dictionary term fails the whole task, never a partial
     # iteration). Shared by the literal with_dict:-as-list path
     # (resolve_loop_dict_terms) and the runtime templated-source path in
-    # resolve_loop_template. There is no trailing period.
+    # resolve_loop_template.
     private def dict_lookup_terms(terms : Array(JSON::Any)) : Array(JSON::Any)
       items = [] of JSON::Any
       terms.each do |term|
         term_hash = term.as_h?
-        unless term_hash
-          raise LoopLookupError.new(
-            "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, " \
-            "got '#{python_str(term)}' of type <class '#{dict_term_type_name(term)}'>)")
-        end
+        raise dict_lookup_type_error(term) unless term_hash
         items.concat(LoopResolver.with_dict(term_hash.transform_keys(&.to_s)))
       end
       items

@@ -856,7 +856,9 @@ module Krikri
   # "object of type ... has no attribute" hint is only built for
   # truthy names, so index 0 - the one shape live-verified on the
   # issue #582 repro - falls through to it). Literal lists and other
-  # indexes keep the plain list wording.
+  # indexes keep the plain list wording. The same wrapper is what a
+  # templated with_dict: LIST term is tagged with when the dict lookup
+  # refuses it (issue #2345).
   LAZY_TEMPLATE_LIST_TYPE = "ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList"
 
   # ansible-core 2.19 tags every scalar flowing through templating with a
