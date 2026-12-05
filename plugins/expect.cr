@@ -39,6 +39,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/python_lib_gate"
 
 @[Link("util")]
 lib LibPty
@@ -87,27 +88,12 @@ module Krikri
       command = @params["command"]? || @params["_raw_params"]?
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: command") unless command
 
-      if failure = preflight(command, @params["responses"]?)
+      if failure = module_setup_failure(@params["responses"]?)
         return failure
       end
 
-      # expect.py passes no supports_check_mode to its AnsibleModule, so
-      # basic.py's __init__ gate (check_mode and not supports_check_mode)
-      # exits with skipped=true before the module body ever runs - the
-      # command must not execute under --check, and the registered result
-      # is "skipped" (so `kpg_task_0 is not skipped` and friends see a
-      # skipped task). basic.py fails argument-spec validation BEFORE this
-      # gate ("Fail for validation errors, even in check mode"), so it
-      # sits after preflight/validate_bool_params! and before the module
-      # body - the same shape tempfile.cr's gate uses.
-      if true?(@params["_ansible_check_mode"]?)
-        invoked = @params["_module_name"]? || "ansible.builtin.expect"
-        return PluginResult.new(changed: false, failed: false, msg: "remote module (#{invoked}) does not support check mode", skipped: true)
-      end
-
       # Real expect.py's own check_type_int(timeout), right after its
-      # pexpect import gate (krikri has no gate - see preflight) and
-      # BEFORE the empty-command check: `timeout` is
+      # pexpect import gate and BEFORE the empty-command check: `timeout` is
       # declared `type: raw`, so a non-numeric one gets no argspec error,
       # it fails here in the module body instead.
       converted = convert_timeout
@@ -165,25 +151,11 @@ module Krikri
       nil
     end
 
-    # Everything real expect.py's main() does before its first line of
-    # module logic: the AnsibleModule argument validation (responses
-    # required, coerced to a dict).
-    #
-    # There is deliberately NO pexpect import gate here, even though real
-    # expect.py fails with missing_required_lib("pexpect") before any of
-    # its own logic when the target cannot import pexpect (it was once
-    # reproduced that way). krikri drives the pty layer directly and has
-    # no pexpect dependency, and the target's pexpect importability is a
-    # fact about the TARGET, not about the module - one that diverges the
-    # moment the two engines compare against different machines. The
-    # generator's podman pair provisions python3-pexpect on the real side
-    # only (the only side that imports it), so a probe of the local
-    # interpreter failed tasks the reference ansible carried out - e.g.
-    # the creates:/removes: skip kpg expect cases are built around. With
-    # the reference side guaranteed pexpect-present, krikri behaves as
-    # pexpect-present: it falls through to the timeout, empty-command,
-    # chdir and skip logic below.
-    private def preflight(command : String, responses_json : String?) : PluginResult?
+    # Everything real expect.py's main() settles before its first line of
+    # module logic, in real's order: the AnsibleModule argument validation
+    # (responses required, coerced to a dict), basic.py's check-mode gate
+    # and expect.py's own pexpect import gate. nil when all of them pass.
+    private def module_setup_failure(responses_json : String?) : PluginResult?
       unless responses_json
         return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: responses")
       end
@@ -191,8 +163,42 @@ module Krikri
       unless responses = parse_responses(responses_json)
         return PluginResult.new(changed: false, failed: true, msg: "responses must be a dictionary of pattern -> response")
       end
-
       @responses = responses
+
+      # expect.py passes no supports_check_mode to its AnsibleModule, so
+      # basic.py's __init__ gate (check_mode and not supports_check_mode)
+      # exits with skipped=true before the module body ever runs - the
+      # command must not execute under --check, and the registered result
+      # is "skipped" (so `kpg_task_0 is not skipped` and friends see a
+      # skipped task). basic.py fails argument-spec validation BEFORE this
+      # gate ("Fail for validation errors, even in check mode") and the
+      # pexpect gate below comes after it, so --check wins over a target
+      # that cannot import pexpect - the same shape tempfile.cr's gate
+      # uses.
+      if true?(@params["_ansible_check_mode"]?)
+        invoked = @params["_module_name"]? || "ansible.builtin.expect"
+        return PluginResult.new(changed: false, failed: false, msg: "remote module (#{invoked}) does not support check mode", skipped: true)
+      end
+
+      # expect.py's `if not HAS_PEXPECT: module.fail_json(msg=
+      # missing_required_lib("pexpect"), exception=PEXPECT_IMP_ERR)`, which
+      # runs right after AnsibleModule() - so after its check-mode gate -
+      # and before every line of the module's own logic. pexpect is a
+      # module-level import there, so a target without it fails HERE: it
+      # never reaches the timeout conversion, the empty-command check, the
+      # creates/removes skip or the spawn. krikri drives the pty layer
+      # itself and needs no pexpect, which left it reporting its own
+      # downstream outcome ("realm: No such realm found" for
+      # buluma.ad_auth's "Join domain" task on Rocky, issue #2366, or "The
+      # command was not found or was not executable: ...") where real
+      # reports the missing library. Same shared helper and wording as the
+      # other module-level library gates (xml's lxml, seport's selinux),
+      # whose separate `detail` is the [ERROR]-only ImportError tail real
+      # gets from passing PEXPECT_IMP_ERR as `exception`.
+      if gate = Krikri.missing_python_library("pexpect", "pexpect", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
+        return PluginResult.new(changed: false, failed: true, msg: gate[:msg], _ansible_error_detail: gate[:detail])
+      end
+
       nil
     end
 

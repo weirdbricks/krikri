@@ -2,6 +2,7 @@ require "json"
 require "./bigint_json"
 require "./spawn_error"
 require "./controller_python"
+require "./plugin_helpers/python_lib_gate"
 # run_wrapper funnels the load's controller-context deprecations through
 # ResultDisplay.emit_core_deprecation (run-wide dedup plus the one-time
 # "deprecation_warnings=False" hint) - a leaf-file require, so a compile
@@ -152,7 +153,7 @@ module Krikri
       end
       status = process.wait
       return nil if status.success?
-      "The lookup plugin '#{name}' failed to load: Failed to import the required Python library (hvac) on #{System.hostname}'s Python #{python}. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"
+      "The lookup plugin '#{name}' failed to load: #{Krikri.missing_required_lib_message("hvac", python)}"
     rescue ex : SpawnError
       warning_sink.puts "[WARNING]: Lookup plugin '#{name}' availability probe failed: #{ex.message}"
       nil

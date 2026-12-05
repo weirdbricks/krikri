@@ -581,11 +581,11 @@ module Krikri
     def self.k8s_import_gate_source : String
       <<-PYTHON
         #!/usr/bin/python3
-        import platform
-        import sys
-
         from ansible.module_utils._text import to_native, to_bytes, to_text
-        from ansible.module_utils.basic import AnsibleModule
+        # missing_required_lib comes from the same shim basic.py the gate
+        # imports AnsibleModule from: one copy of the wording (see
+        # BASIC_PY_SHIM) instead of a second inline transcription of it.
+        from ansible.module_utils.basic import AnsibleModule, missing_required_lib
 
         try:
             import kubernetes
@@ -600,11 +600,7 @@ module Krikri
             # shim's own supports_check_mode gate must not skip the body.
             module = AnsibleModule(argument_spec={}, supports_check_mode=True)
             if not KUBERNETES_IMPORTABLE:
-                module.fail_json(msg="Failed to import the required Python library (kubernetes) on %s's Python %s. "
-                                     "Please read the module documentation and install it in the appropriate location. "
-                                     "If the required library is installed, but Ansible is using the wrong Python "
-                                     "interpreter, please consult the documentation on ansible_python_interpreter"
-                                     % (platform.node(), sys.executable))
+                module.fail_json(msg=missing_required_lib("kubernetes"))
             module.exit_json(changed=False, _krikri_k8s_lib_present=True)
 
 

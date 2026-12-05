@@ -1,0 +1,14 @@
+- name: 'Repro issue 2366: buluma.ad_auth Join domain on a target without pexpect'
+  hosts: local
+  gather_facts: false
+  # The round's Rocky 9 target has no python3-pexpect (the role's own install
+  # task is commented out), so real ansible's expect.py fails at its
+  # module-level `import pexpect`. A stub `pexpect` that cannot be imported
+  # puts every module-process python in that state without touching the
+  # machine's real install - and krikri's own gate probe reads the same
+  # PYTHONPATH through env.txt, since it runs in the plugin process rather
+  # than a module process.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/poison"
+  roles:
+    - role: buluma.ad_auth

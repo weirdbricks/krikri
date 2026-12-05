@@ -1,0 +1,8 @@
+---
+- name: Join domain
+  ansible.builtin.expect:
+    command: "{{ ad_auth_join_command }}"
+    responses:
+      Password for *: "{{ ad_auth_registration_password }}"
+  when:
+    - ad_auth_join | bool

@@ -3,6 +3,7 @@ require "json"
 require "../../src/krikri/param_sentinels"
 require "../../src/krikri/argspec_validator"
 require "../../src/krikri/plugin_helpers/facts_gatherer"
+require "../../src/krikri/plugin_helpers/python_lib_gate"
 
 # Regression tests for the six module groups a krikri-playbook-generator
 # sweep (seed 32) flagged: expect, setup, subversion, apt_key, xml and
@@ -258,34 +259,39 @@ private def python_without_libs(name : String) : String
   dir
 end
 
-# expect is the one kpg32-era gate that had to go: the generator's podman
-# pair installs python3-pexpect on the REAL container only (the only side
-# whose module imports it), so a probe of the krikri container's own
-# interpreter answered a question about a machine the reference ansible
-# never ran on - and failed the skip-shaped kpg expect cases real
-# completed. With the reference side guaranteed pexpect-present, krikri
-# behaves as pexpect-present unconditionally: the target's pexpect
-# importability must not change its outcome in either direction.
-describe "expect plugin - no pexpect library gate" do
-  it "proceeds on a target whose python cannot import pexpect" do
-    dir = python_without_libs("pexpect-gateless")
+# expect's gate was dropped in #891 on the grounds that the generator's
+# podman pair installed python3-pexpect on the real container only - which
+# made a probe of the krikri container's interpreter answer a question about
+# a machine the reference ansible never ran on. The pair installs it in BOTH
+# containers now (testing/podman-diff/run.sh), and real-host rounds compare
+# two runs on ONE host, where a target without pexpect is exactly what
+# buluma.ad_auth's "Join domain" hit (issue #2366): real fails with
+# missing_required_lib("pexpect") and krikri, running the command natively,
+# reported "realm: No such realm found" instead.
+describe "expect plugin - pexpect library gate (kpg32, issue 2366)" do
+  it "fails with missing_required_lib before the command is even looked up" do
+    dir = python_without_libs("pexpect-gate")
 
     result = PluginSpecHelper.run("expect", {
       "command"   => "krikri-no-such-command-xyz",
       "responses" => "{}",
     }, {} of String => String, "localhost", env: {"PATH" => dir})
 
-    # The gate used to fail here with missing_required_lib before the
-    # command was even looked up; the native pty path has no pexpect
-    # dependency, so the run falls through to pexpect's own
-    # command-not-found wording instead.
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("The command was not found or was not executable: krikri-no-such-command-xyz.")
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(Krikri.missing_required_lib_message("pexpect", File.join(dir, "python3.13")))
+    # real passes PEXPECT_IMP_ERR as `exception`, so the [ERROR] block gains
+    # Python's own ImportError tail after the message and the fatal line does
+    # not - the shared helper returns the two separately for exactly that.
+    result["_ansible_error_detail"].as_s.must_equal(
+      "#{result["msg"].as_s}: No module named 'pexpect'")
+    # No rc: expect.py's fail_json for the gate carries msg/exception only.
+    result["rc"]?.must_be_nil
   end
 
-  it "still reaches the removes: skip on such a target (the kpg expect shape)" do
-    dir = python_without_libs("pexpect-gateless-skip")
-    missing = PluginSpecHelper.tmp_path("kpg891-expect-removes")
+  it "beats the creates:/removes: skip real also never reaches" do
+    dir = python_without_libs("pexpect-gate-skip")
+    missing = PluginSpecHelper.tmp_path("kpg891-expect-removes-gated")
 
     result = PluginSpecHelper.run("expect", {
       "command"   => "true",
@@ -293,18 +299,17 @@ describe "expect plugin - no pexpect library gate" do
       "responses" => "{}",
     }, {} of String => String, "localhost", env: {"PATH" => dir})
 
-    # Real ansible with pexpect installed exits ok with the skip text as
-    # stdout (changed=false, rc=0, no msg) - the outcome the generator's
-    # podman pair produces, which the gate used to preempt.
-    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    result["changed"].as_bool.must_equal(false)
-    result["stdout"].as_s.must_equal("skipped, since #{missing} does not exist")
-    result["rc"].as_i.must_equal(0)
+    # A pexpect-present target exits ok with the skip text (the kpg891
+    # shape) - but the gate runs before creates/removes are looked at, so
+    # this target must never see that skip.
+    result["failed"].as_bool.must_equal(true)
+    result["stdout"]?.must_be_nil
+    expect(str_starts_with?(result["msg"].as_s, "Failed to import the required Python library (pexpect) on ")).must_equal(true)
   end
 
-  it "is unaffected when the target's python can import pexpect" do
-    # This dev machine has real pexpect, so the plugin must behave
-    # exactly as it does on a target without it.
+  it "stays inert when the target's python can import pexpect" do
+    # This dev machine has real pexpect, so the plugin must behave exactly
+    # as it does on any pexpect-present target.
     result = PluginSpecHelper.run("expect", {
       "command"   => "krikri-no-such-command-xyz",
       "responses" => "{}",
@@ -312,6 +317,20 @@ describe "expect plugin - no pexpect library gate" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("The command was not found or was not executable: krikri-no-such-command-xyz.")
+    result["_ansible_error_detail"]?.must_be_nil
+  end
+
+  it "loses to the check-mode gate, which real's basic.py applies in __init__" do
+    dir = python_without_libs("pexpect-gate-check-mode")
+
+    result = PluginSpecHelper.run("expect", {
+      "command"             => "krikri-no-such-command-xyz",
+      "responses"           => "{}",
+      "_ansible_check_mode" => "true",
+    }, {} of String => String, "localhost", env: {"PATH" => dir})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["skipped"].as_bool.must_equal(true)
   end
 end
 
