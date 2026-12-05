@@ -252,7 +252,9 @@ module Krikri
       # on the ansible-core 2.21.6 reference hosts). On success the caller
       # owns the returned EVP_PKEY (free_pkey).
       def load_checked(data : Bytes | String, passphrase : String?) : {Void*?, LoadFailure?}
-        text = data.is_a?(String) ? data : String.new(data, invalid: :skip)
+        # Byte-for-byte - the PEM scan below is byte-oriented, and the
+        # `invalid: :skip` this used to pass has no Bytes overload at all.
+        text = data.is_a?(String) ? data : String.new(data)
         sections, scan_error = pem_sections(text)
         return {nil, unparsable_key_failure("#{UNABLE_TO_LOAD_PEM} #{scan_error}")} if scan_error
         return {nil, unparsable_key_failure("#{UNABLE_TO_LOAD_PEM} MalformedFraming")} if sections.empty?

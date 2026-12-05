@@ -97,9 +97,9 @@ module Krikri
     # warn_func("Cannot determine consistency for key of type {type(key)}")
     # with key_is_consistent None - observed live: <class
     # 'cryptography.hazmat.bindings._rust.openssl.rsa.RSAPrivateKey'>.
-    # X25519/X448/ML-DSA have no test either, but krikri classifies their
-    # private keys as "unknown" (openssl's text output has no
-    # "Public-Key" header to match), so only RSA is reachable here.
+    # X25519/X448/ML-DSA have no test either, and real warns for them too
+    # ("Cannot determine consistency for key of type ..."); this table
+    # carries only the RSA class name.
     CONSISTENCY_WARN_CLASS = {
       "RSA" => "cryptography.hazmat.bindings._rust.openssl.rsa.RSAPrivateKey",
     }

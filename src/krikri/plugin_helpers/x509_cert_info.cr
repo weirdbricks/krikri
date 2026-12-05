@@ -705,6 +705,15 @@ module Krikri
       "prime256v1" => "secp256r1",
     }
 
+    # openssl spells these types in capitals ("ED25519 Private-Key:");
+    # cryptography - and so every module's `type` field - uses these.
+    EDWARDS_KEY_NAMES = {
+      "ED25519" => "Ed25519",
+      "ED448"   => "Ed448",
+      "X25519"  => "X25519",
+      "X448"    => "X448",
+    }
+
     # Reads the same openssl -text shapes the Ansible module's Python
     # backend reads from cryptography objects: RSA gives size/modulus/
     # exponent, ECC gives curve/x/y/exponent_size, Ed25519/X25519 etc.
@@ -734,8 +743,12 @@ module Krikri
         data["exponent_size"] = JSON::Any.new(size || 0) if size
         return {"ECC", data}
       end
-      if m = text.match(/(Ed25519|Ed448|X25519|X448)\s+Public-Key/i)
-        return {m[1], data}
+      # openssl names the Edwards/montgomery types in the header of a
+      # PRIVATE key's dump too ("ED25519 Private-Key:"), and both spellings
+      # are the same key type to cryptography, whose names for them are the
+      # ones the modules report.
+      if m = text.match(/(Ed25519|Ed448|X25519|X448)\s+(?:Public|Private)-Key/i)
+        return {EDWARDS_KEY_NAMES[m[1].upcase], data}
       end
       if text.includes?("DSA Public-Key") || text.includes?("DSA public key")
         # DSA's p/q/g/y parsing is not worth the text-format risk for a

@@ -354,4 +354,73 @@ describe "openssl_privatekey plugin" do
       "Only found a too old version (3.2) at #{File.join(package, "__init__.py")}.")
     File.exists?(path).must_equal(false)
   end
+
+  # The module builds `diff` on every success run (PrivateKeyBackend#dump):
+  # get_privatekey_info dumps of the key material before and after its own
+  # work. The callback renders them under --diff (sorted 4-space JSON fed
+  # through difflib) and a registered result carries them either way, so
+  # kpg's read-only destination - plain text, not a key - shows up as the
+  # module's unparsable-key dict on the old side (issue #2362).
+  it "reports the before/after key facts of a regeneration" do
+    path = key_path("diff.key")
+    File.write(path, "kpg read-only dest\n")
+
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => path, "size" => "2048", "passphrase" => "pw", "regenerate" => "full_idempotence"})
+
+    result["changed"].as_bool.must_equal(true)
+    diff = result["diff"].as_h
+
+    before = diff["before"].as_h
+    before.size.must_equal(2)
+    before["can_parse_key"].as_bool.must_equal(false)
+    before["key_is_consistent"].as_s?.must_be_nil
+
+    after = diff["after"].as_h
+    after["can_parse_key"].as_bool.must_equal(true)
+    after["key_is_consistent"].as_s?.must_be_nil
+    after["type"].as_s.must_equal("RSA")
+    after["public_data"].as_h["size"].as_i.must_equal(2048)
+    after["public_data"].as_h["exponent"].as_i.must_equal(65_537)
+    after["public_key"].as_s.starts_with?("-----BEGIN PUBLIC KEY-----").must_equal(true)
+    # prefer_one_fingerprint: the module's dict holds sha256 alone here.
+    after["public_key_fingerprints"].as_h.keys.must_equal(["sha256"])
+  end
+
+  # Both sides come from the same key material when the run left the key
+  # alone, which is exactly why the callback prints nothing then.
+  it "reports the same key facts on both sides of a no-op run" do
+    path = key_path("diff-noop.key")
+    PluginSpecHelper.run("openssl_privatekey", {"path" => path, "size" => "2048"})
+
+    result = PluginSpecHelper.run("openssl_privatekey", {"path" => path, "size" => "2048"})
+
+    result["changed"].as_bool.must_equal(false)
+    diff = result["diff"].as_h
+    diff["before"].as_h.size.must_equal(6)
+    diff["before"].to_json.must_equal(diff["after"].to_json)
+  end
+
+  # remove() hands the backend None first, so an absent run's two sides are
+  # the module's empty dict rather than the key it deleted.
+  it "reports an empty diff on both sides of a state=absent run" do
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => key_path("diff-absent.key"), "state" => "absent"})
+
+    diff = result["diff"].as_h
+    diff["before"].as_h.empty?.must_equal(true)
+    diff["after"].as_h.empty?.must_equal(true)
+  end
+
+  # format: raw leaves bare key material behind, and the module dumps the
+  # bytes it just wrote - which it cannot parse back as a key - so the new
+  # side is the same two-field dict the unparsable case above starts from.
+  it "reports an unparsable after side for a raw Ed25519 key" do
+    result = PluginSpecHelper.run("openssl_privatekey",
+      {"path" => key_path("diff-raw.key"), "type" => "Ed25519", "format" => "raw"})
+
+    after = result["diff"].as_h["after"].as_h
+    after.size.must_equal(2)
+    after["can_parse_key"].as_bool.must_equal(false)
+  end
 end

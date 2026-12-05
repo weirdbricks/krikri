@@ -5,6 +5,7 @@ require "openssl"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/openssl_pkey"
 require "../src/krikri/plugin_helpers/python_lib_gate"
+require "../src/krikri/plugin_helpers/x509_cert_info"
 
 module Krikri
   # openssl_privatekey plugin (community.crypto.openssl_privatekey) -
@@ -75,12 +76,16 @@ module Krikri
     # unchanged, check-mode and state=absent runs. Variant positions
     # confirmed live too: curve sits after fingerprint (before diff),
     # privatekey after curve, backup_file after changed, warnings last.
-    # `diff` is present in Ansible's every success result; krikri emits no
-    # diff here, so the key is simply skipped by the reorder.
     SUCCESS_KEY_ORDER = %w[
       type size fingerprint curve privatekey diff filename changed
       backup_file failed warnings
     ]
+
+    # The destination's key facts as they were before this task touched
+    # anything - the `before` half of the result's `diff`, captured once
+    # because the module reads the file at construction time
+    # (PrivateKeyModule#__init__ -> set_existing).
+    @before_info : JSON::Any?
 
     def execute : PluginResult
       path = @params["path"]?
@@ -141,6 +146,7 @@ module Krikri
       end
 
       existing = File.exists?(path)
+      @before_info = key_info_file(path)
       # Mirrors PrivateKeyBackend#needs_regeneration exactly, including
       # the order of its checks - the passphrase check comes first and
       # short-circuits the type/size one, because a key that cannot be
@@ -311,6 +317,7 @@ module Krikri
       if true?(@params["return_content"]?) && File.exists?(path)
         extra["privatekey"] = JSON::Any.new(File.read(path))
       end
+      extra["diff"] = key_diff(path)
 
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
       extra.each { |k, v| res.extra[k] = v }
@@ -328,6 +335,12 @@ module Krikri
       res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
       res.extra["filename"] = JSON::Any.new(path)
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+      # remove() drops the existing bytes first (set_existing(None)), so both
+      # sides are the empty dict and the callback prints nothing.
+      res.extra["diff"] = JSON::Any.new({
+        "before" => empty_key_info,
+        "after"  => empty_key_info,
+      })
       res
     end
 
@@ -553,6 +566,87 @@ module Krikri
     end
 
     # --- reporting ----------------------------------------------------
+
+    # The result's `diff`, which the Ansible module builds in every success
+    # path (PrivateKeyBackend#dump) and its callback prints whenever
+    # --diff is on: `before` is the destination's key facts as the module
+    # read them at construction time, `after` the facts of the key
+    # material it leaves behind. Both sides being equal is what makes a
+    # no-op run print no diff at all, so the two sides are computed the
+    # same way and only differ when the file's key actually changed.
+    private def key_diff(path : String) : JSON::Any
+      before = @before_info || key_info_file(path)
+      JSON::Any.new({
+        "before" => before,
+        "after"  => key_info_file(path),
+      })
+    end
+
+    private def empty_key_info : JSON::Any
+      JSON::Any.new({} of String => JSON::Any)
+    end
+
+    private def key_info_file(path : String) : JSON::Any
+      return empty_key_info unless File.file?(path)
+      key_info(File.read(path).to_slice)
+    rescue
+      empty_key_info
+    end
+
+    # PrivateKeyBackend#_get_info: get_privatekey_info with
+    # return_private_key_data false and prefer_one_fingerprint true. Key
+    # material it cannot parse keeps only the two parse fields - that is
+    # the side kpg's read-only fixture shows, since the file there holds
+    # plain text rather than a key (issue #2362).
+    private def key_info(data : Bytes) : JSON::Any
+      info = {} of String => JSON::Any
+      info["can_parse_key"] = JSON::Any.new(false)
+      info["key_is_consistent"] = JSON::Any.new(nil)
+      pkey, _failure = Pkey.load_checked(data, @params["passphrase"]?)
+      return JSON::Any.new(info) unless pkey
+      begin
+        info["can_parse_key"] = JSON::Any.new(true)
+        if pem = Pkey.public_pem(pkey)
+          info["public_key"] = JSON::Any.new(String.new(pem))
+        end
+        if der = Pkey.public_der(pkey)
+          # prefer_one_fingerprint stops at the first preferred algorithm,
+          # and sha256 is always available, so this dict holds one entry.
+          digests = {} of String => JSON::Any
+          if sha256 = colon_digest(der, "SHA256")
+            digests["sha256"] = JSON::Any.new(sha256)
+          end
+          info["public_key_fingerprints"] = JSON::Any.new(digests)
+        end
+        key_type, public_data = key_classification(data)
+        info["type"] = JSON::Any.new(key_type)
+        info["public_data"] = JSON::Any.new(public_data)
+      ensure
+        Pkey.free_pkey(pkey)
+      end
+      JSON::Any.new(info)
+    end
+
+    # The key's numeric components only exist as openssl's `-text` output
+    # (the same walk openssl_privatekey_info does); the key bytes go in on
+    # stdin, so no copy of the key material is ever staged on disk for it.
+    private def key_classification(data : Bytes) : Tuple(String, Hash(String, JSON::Any))
+      text = key_text(data)
+      return {"unknown", {} of String => JSON::Any} unless text
+      X509CertInfo.classify_public_key(text)
+    end
+
+    private def key_text(data : Bytes) : String?
+      passphrase = @params["passphrase"]?
+      args = ["pkey", "-noout", "-text"]
+      args.concat(["-passin", "pass:#{passphrase}"]) if passphrase && !passphrase.empty?
+      stdout_io = IO::Memory.new
+      status = Process.run("openssl", args, input: IO::Memory.new(data),
+        output: stdout_io, error: IO::Memory.new)
+      status.success? ? stdout_io.to_s : nil
+    rescue
+      nil
+    end
 
     # The Ansible module fingerprints the PUBLIC key's DER
     # (SubjectPublicKeyInfo), colon-separated lowercase hex, over every

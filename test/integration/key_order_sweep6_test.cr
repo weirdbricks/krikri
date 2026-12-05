@@ -16,7 +16,7 @@ describe "openssl_privatekey plugin result key order" do
 
     result["changed"].as_bool.must_equal(true)
     result.as_h.keys.must_equal([
-      "type", "size", "fingerprint", "filename", "changed",
+      "type", "size", "fingerprint", "diff", "filename", "changed",
     ])
   end
 
@@ -29,7 +29,7 @@ describe "openssl_privatekey plugin result key order" do
 
     result["changed"].as_bool.must_equal(false)
     result.as_h.keys.must_equal([
-      "type", "size", "fingerprint", "filename", "changed",
+      "type", "size", "fingerprint", "diff", "filename", "changed",
     ])
   end
 
@@ -42,7 +42,7 @@ describe "openssl_privatekey plugin result key order" do
 
     result["changed"].as_bool.must_equal(true)
     result.as_h.keys.must_equal([
-      "type", "size", "fingerprint", "curve", "filename", "changed",
+      "type", "size", "fingerprint", "curve", "diff", "filename", "changed",
     ])
   end
 end
