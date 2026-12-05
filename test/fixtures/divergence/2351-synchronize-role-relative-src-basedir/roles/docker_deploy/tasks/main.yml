@@ -1,0 +1,32 @@
+---
+# The role's own up.ansible.yml, minus the apt task (it installs packages on a
+# real host) and minus become: (the replay host has no sudo).
+- name: Ensure destination directory exists
+  ansible.builtin.file:
+    path: "{{ docker_deploy_destination }}"
+    state: directory
+    mode: "0755"
+
+- name: Copy the deployment
+  ansible.posix.synchronize:
+    src: "{{ docker_deploy_source }}/"
+    dest: "{{ docker_deploy_destination }}"
+    archive: false
+    checksum: true
+    owner: false
+    group: false
+    delete: false
+    dirs: true
+    recursive: true
+    rsync_opts: >-
+      {{
+        ['--delete'] + docker_deploy_rsync_opts +
+        (docker_deploy_files |
+          selectattr('dest', 'defined') |
+          map(attribute='dest') |
+          map('regex_replace', '^./', '') |
+          map('regex_replace', '^', '--exclude="') |
+          map('regex_replace', '$', '"') |
+          list)
+      }}
+  register: docker_deploy_rsync_changed

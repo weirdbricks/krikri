@@ -57,6 +57,19 @@ private def cleanup_podman_objects : Nil
   Process.run("podman", ["rmi", "localhost/#{PROJECT_NAME}-shape:1"], error: IO::Memory.new)
 end
 
+# A host port nothing holds, for the containers these specs publish to. A
+# fixed 8080 collided with the other suite sharing this host (a second
+# worktree's run, or this round's other shards): rootlessport then failed the
+# container START with "bind: address already in use" and the spec failed
+# without ever exercising the port binding. Probed on the wildcard address,
+# which is what rootlessport binds.
+private def free_host_port : Int32
+  server = TCPServer.new("0.0.0.0", 0)
+  port = server.local_address.port
+  server.close
+  port
+end
+
 describe "docker_container published_ports" do
   serial!
 
@@ -64,12 +77,13 @@ describe "docker_container published_ports" do
     skip_unless_live_docker
     skip("no podman socket at #{PODMANN_SOCKET_PATH}") unless podman_socket?
     name = "krikri-spec___#{Process.pid}-pubport"
+    host_port = free_host_port
     begin
       result = PluginSpecHelper.run("docker_container", {
         "name"            => name,
         "image"           => "docker.io/library/alpine:latest",
         "command"         => "sleep 30",
-        "published_ports" => "8080:80",
+        "published_ports" => "#{host_port}:80",
         "docker_host"     => PODMANN_SOCKET,
       })
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true, result.to_json)
@@ -81,7 +95,7 @@ describe "docker_container published_ports" do
       port_bindings.has_key?("80/tcp").must_equal(true)
       port_bindings["80/tcp"].as_a.size.must_equal(1)
       port_bindings["80/tcp"].as_a.first.as_h["HostIp"].as_s.must_equal("0.0.0.0")
-      port_bindings["80/tcp"].as_a.first.as_h["HostPort"].as_s.must_equal("8080")
+      port_bindings["80/tcp"].as_a.first.as_h["HostPort"].as_s.must_equal(host_port.to_s)
     ensure
       PluginSpecHelper.run("docker_container", {"name" => name, "state" => "absent", "docker_host" => PODMANN_SOCKET})
     end
@@ -91,12 +105,13 @@ describe "docker_container published_ports" do
     skip_unless_live_docker
     skip("no podman socket at #{PODMANN_SOCKET_PATH}") unless podman_socket?
     name = "krikri-spec___#{Process.pid}-pubport-alias"
+    host_port = free_host_port
     begin
       result = PluginSpecHelper.run("docker_container", {
         "name"        => name,
         "image"       => "docker.io/library/alpine:latest",
         "command"     => "sleep 30",
-        "ports"       => "8080:80",
+        "ports"       => "#{host_port}:80",
         "docker_host" => PODMANN_SOCKET,
       })
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true, result.to_json)
@@ -106,7 +121,7 @@ describe "docker_container published_ports" do
       host_config = container["HostConfig"].as_h
       port_bindings = host_config["PortBindings"].as_h
       port_bindings.has_key?("80/tcp").must_equal(true)
-      port_bindings["80/tcp"].as_a.first.as_h["HostPort"].as_s.must_equal("8080")
+      port_bindings["80/tcp"].as_a.first.as_h["HostPort"].as_s.must_equal(host_port.to_s)
     ensure
       PluginSpecHelper.run("docker_container", {"name" => name, "state" => "absent", "docker_host" => PODMANN_SOCKET})
     end
@@ -116,19 +131,20 @@ describe "docker_container published_ports" do
     skip_unless_live_docker
     skip("no podman socket at #{PODMANN_SOCKET_PATH}") unless podman_socket?
     name = "krikri-spec___#{Process.pid}-pubport-idem"
+    host_port = free_host_port
     begin
       PluginSpecHelper.run("docker_container", {
         "name"            => name,
         "image"           => "docker.io/library/alpine:latest",
         "command"         => "sleep 30",
-        "published_ports" => "8080:80",
+        "published_ports" => "#{host_port}:80",
         "docker_host"     => PODMANN_SOCKET,
       })
       second = PluginSpecHelper.run("docker_container", {
         "name"            => name,
         "image"           => "docker.io/library/alpine:latest",
         "command"         => "sleep 30",
-        "published_ports" => "8080:80",
+        "published_ports" => "#{host_port}:80",
         "docker_host"     => PODMANN_SOCKET,
       })
       falsey?(second["failed"]?.try(&.as_bool)).must_equal(true, second.to_json)

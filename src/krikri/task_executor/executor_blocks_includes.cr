@@ -4646,21 +4646,26 @@ module Krikri
       src = "" if src == Krikri::NONE_SENTINEL
       return params if src.nil? || src.starts_with?('/')
 
-      # synchronize (ansible.posix) shares the copy:/assemble: files/-
-      # dir dwim (Ansible's own _get_absolute_path resolves a
-      # relative synchronize path against the role's files/). The
-      # remote-path guard matters ONLY for synchronize - pull mode's
-      # src: (and an explicit user@host:path anywhere) is an rsync
-      # remote spec, not a controller-relative path - but a ':' in a
-      # copy:/template: src is meaningless anyway, so the guard is
+      # The remote-path guard matters ONLY for synchronize - pull mode's
+      # src: (and an explicit user@host:path anywhere) is an rsync remote
+      # spec, not a controller-relative path - but a ':' in a copy:/
+      # template: src is meaningless anyway, so the guard is
       # unconditional.
       return params if src.includes?(':') || src.starts_with?("rsync://")
 
+      # synchronize resolves a relative src: through a chain of its own
+      # (the ansible.posix action plugin's _get_absolute_path) and,
+      # unlike copy:/template:/assemble:, always hands its module an
+      # ABSOLUTE path - even when nothing on that chain exists. See
+      # synchronize_absolute_src.
+      if task.module_name == "ansible.posix.synchronize"
+        return rewrite_src_absolute(params, src, synchronize_absolute_src(task, src))
+      end
+
       subdir = case task.module_name
-               when "ansible.builtin.copy"      then "files"
-               when "ansible.builtin.template"  then "templates"
-               when "ansible.builtin.assemble"  then "files"
-               when "ansible.posix.synchronize" then "files"
+               when "ansible.builtin.copy"     then "files"
+               when "ansible.builtin.template" then "templates"
+               when "ansible.builtin.assemble" then "files"
                end
       return params unless subdir
 
@@ -4681,83 +4686,44 @@ module Krikri
                    # not found on controller" where ansible-playbook
                    # changed the file.
                    task.role_templates_dir || task.role_path
-                 when "ansible.builtin.assemble"  then task.role_files_dir
-                 when "ansible.posix.synchronize" then task.role_files_dir
+                 when "ansible.builtin.assemble" then task.role_files_dir
                  end
       return params unless role_dir
 
-      # Ansible searches a role task's ENTIRE parent-role chain for
-      # a relative src:, not just the currently-executing role's own
-      # files:/templates: dir - a shared/generic role commonly relies on
-      # this to let each CALLING role supply its own asset under the
-      # same relative name (prometheus.prometheus's own `_common` role,
-      # invoked by every exporter role: `src: "{{ _common_service_name
-      # }}.service.j2"` resolves to `node_exporter/templates/node_
-      # exporter.service.j2` when invoked FROM node_exporter, not to
-      # any file inside _common's own templates/ dir at all). Checked
-      # nearest-parent-first (role_parent_paths is root-first, so
-      # reversed here), falling back to the current role's own dir
-      # unchanged (even if the file doesn't exist there either) so the
-      # existing "not found" error still names the expected location.
-      candidate = File.join(role_dir, src)
-      # Some roles bake the subdir prefix into src: itself (buluma.
-      # confluence's own `src: "./templates/opt/atlassian/confluence/
-      # bin/setenv.sh.j2"` - "templates/" already there, meant to
-      # resolve against the ROLE ROOT, not role_templates_dir/role_
-      # files_dir again) - the same "prefix already baked in" idiom
-      # already handled for first_found's own paths: entries
-      # (ExpressionEvaluator#resolve_first_found_roots). Without this,
-      # `File.join(role_dir, src)` doubled the subdir
-      # (".../templates/templates/opt/...", never existing), while
-      # ansible-playbook correctly resolves it against the role root.
-      # Tried only as a fallback (role_dir/src checked first, matching
-      # every existing role using the plain "opt/atlassian/..." form
-      # without the prefix) so neither idiom regresses the other.
-      unless File.exists?(candidate)
-        role_root_candidate = task.role_path.try { |root| File.join(root, src) }
-        candidate = role_root_candidate if role_root_candidate && File.exists?(role_root_candidate)
-      end
-      unless File.exists?(candidate)
-        if parent_paths = task.role_parent_paths
-          parent_paths.reverse_each do |parent_path|
-            parent_candidate = File.join(parent_path, subdir, src)
-            if File.exists?(parent_candidate)
-              candidate = parent_candidate
-              break
-            end
-          end
-        end
-      end
-
+      candidate = role_chain_src_candidate(task, src, subdir, role_dir)
       # A TOTAL miss (nothing under the role chain, task dir, or role
       # root exists): copy:'s and template:'s controller-side lookup
       # (_find_needle) RAISES there - AnsibleFileNotFound with the full
       # "Searched in:" list naming the still-RELATIVE src - so handing
-      # either module an absolute-but-nonexistent path (the rewrite below)
-      # turns the error into the listless absolute-src wording real never
-      # produces. Leave the src untouched for those two and let the
-      # downstream controller lookup fail with real's exact text;
-      # assemble:/synchronize: keep the absolute fallback (real's
-      # path_dwim_relative_stack itself returns the basedir-joined miss
-      # instead of raising, so an absolute path is what reaches them).
-      unless File.exists?(candidate)
+      # either module an absolute-but-nonexistent path (the rewrite
+      # below) turns the error into the listless absolute-src wording
+      # real never produces. Leave the src untouched for those two and
+      # let the downstream controller lookup fail with real's exact
+      # text; assemble: keeps the role-dir-joined fallback it has always
+      # had.
+      unless candidate
         return params if {"ansible.builtin.copy", "ansible.builtin.template"}.includes?(task.module_name)
+        candidate = File.join(role_dir, src)
       end
 
-      # Must be absolute (FOUND paths only, per the miss branch above):
-      # #inline_copy_source_content's own "is this a real controller-side
-      # path that needs staging to a remote host" gate is
-      # `src.starts_with?('/')` - a relative candidate (which this always
-      # was whenever krikri-playbook is invoked with a relative playbook
-      # path, the common case) silently skipped that gate entirely,
-      # leaving `src:` as an unresolved relative string in the params sent
-      # to copy.cr's plugin binary - which runs ON THE REMOTE HOST, where
-      # that relative path never existed. Found via robertdebock.dns's
-      # "Place override.conf" (a role-relative copy: src: reached over a
-      # real SSH connection, previously untested - every prior
-      # copy:-with-role-relative-src: round used either remote_src: true
-      # or a local connection).
-      resolved = params.dup
+      rewrite_src_absolute(params, src, candidate)
+    end
+
+    # The src: value a resolution chain hands its module. Both callers'
+    # candidates are already absolute - which they must be:
+    # #inline_copy_source_content's own "is this a real controller-side
+    # path that needs staging to a remote host" gate is
+    # `src.starts_with?('/')` - a relative candidate (which this always
+    # was whenever krikri-playbook is invoked with a relative playbook
+    # path, the common case) silently skipped that gate entirely,
+    # leaving `src:` as an unresolved relative string in the params sent
+    # to copy.cr's plugin binary - which runs ON THE REMOTE HOST, where
+    # that relative path never existed. Found via robertdebock.dns's
+    # "Place override.conf" (a role-relative copy: src: reached over a
+    # real SSH connection, previously untested - every prior
+    # copy:-with-role-relative-src: round used either remote_src: true
+    # or a local connection).
+    private def rewrite_src_absolute(params : Hash(String, String), src : String, path : String) : Hash(String, String)
       # Real's loader normalizes every path it resolves (unfrackpath ->
       # os.path.normpath), which strips the trailing separator - an EMPTY
       # relative src (`{{ var }}` rendering to "", apolloclark.mysql_deploy's
@@ -4766,7 +4732,7 @@ module Krikri
       # "Is a directory: '<dir>'" naming the path WITHOUT a slash. Crystal's
       # File.expand_path keeps the separator, so the slash survived into the
       # loader's error text. Never strip past the filesystem root itself.
-      expanded = File.expand_path(candidate)
+      expanded = File.expand_path(path)
       # A trailing "/" on a copy: src: is Ansible's directory-copy SIGNAL
       # (rsync's convention: contents land directly in dest) - real's dwim
       # keeps it because os.path.join preserves the user's trailing
@@ -4781,8 +4747,75 @@ module Krikri
       # Re-append the user's own trailing separator so the signal survives
       # into the src the plugin (and its directory-copy dispatch) sees.
       expanded = expanded == "/" ? expanded : expanded.rstrip('/')
+      resolved = params.dup
       resolved["src"] = src.ends_with?('/') && !expanded.ends_with?('/') ? expanded + "/" : expanded
       resolved
+    end
+
+    # The role-relative src: candidates real finds, in its own order: the
+    # role's own files:/templates: dir, then the ROLE ROOT, then the
+    # parent-role chain. Ansible searches a role task's ENTIRE
+    # parent-role chain, not just the currently-executing role's own dir -
+    # a shared/generic role commonly relies on this to let each CALLING
+    # role supply its own asset under the same relative name
+    # (prometheus.prometheus's own `_common` role, invoked by every
+    # exporter role: `src: "{{ _common_service_name }}.service.j2"`
+    # resolves to `node_exporter/templates/node_exporter.service.j2` when
+    # invoked FROM node_exporter, not to any file inside _common's own
+    # templates/ dir at all). Checked nearest-parent-first
+    # (role_parent_paths is root-first, so reversed here).
+    private def role_chain_src_candidate(task : Task, src : String, subdir : String, role_dir : String) : String?
+      candidate = File.join(role_dir, src)
+      return candidate if File.exists?(candidate)
+      # Some roles bake the subdir prefix into src: itself (buluma.
+      # confluence's own `src: "./templates/opt/atlassian/confluence/
+      # bin/setenv.sh.j2"` - "templates/" already there, meant to resolve
+      # against the ROLE ROOT, not role_templates_dir/role_files_dir
+      # again) - the same "prefix already baked in" idiom already handled
+      # for first_found's own paths: entries
+      # (ExpressionEvaluator#resolve_first_found_roots). Without this,
+      # File.join(role_dir, src) doubled the subdir
+      # (".../templates/templates/opt/...", never existing), while
+      # ansible-playbook correctly resolves it against the role root.
+      # Tried only as a fallback (role_dir/src checked first, matching
+      # every existing role using the plain "opt/atlassian/..." form
+      # without the prefix) so neither idiom regresses the other.
+      if role_root_candidate = task.role_path.try { |root| File.join(root, src) }
+        return role_root_candidate if File.exists?(role_root_candidate)
+      end
+      if parent_paths = task.role_parent_paths
+        parent_paths.reverse_each do |parent_path|
+          parent_candidate = File.join(parent_path, subdir, src)
+          return parent_candidate if File.exists?(parent_candidate)
+        end
+      end
+      nil
+    end
+
+    # The path real's synchronize action plugin hands its module for a
+    # relative src:, walking _get_absolute_path's own list: path_dwim_relative
+    # searches <role>/files/<src> whether or not the role ships a files/
+    # dir, then <role>/<src> (the ROLE ROOT), then the loader basedir's
+    # files/<src>, and returns the LAST entry - path_dwim(src), i.e.
+    # <playbook dir>/<src> - when nothing on the list exists. That miss is
+    # what tinyblargon.docker_deploy's "Copy the deployment" hits (`src:
+    # "docker-deploy/"` in a role with no files/ dir): real's failing rsync
+    # `cmd` names "<playbook dir>/docker-deploy/", where leaving the src
+    # relative named the bare "docker-deploy/". A playbook-level (non-role)
+    # task gets the same list minus the role entries.
+    private def synchronize_absolute_src(task : Task, src : String) : String
+      if role_dir = task.role_files_dir
+        candidate = File.join(role_dir, src)
+        return candidate if File.exists?(candidate)
+      end
+      if role_root = task.role_path
+        candidate = File.join(role_root, src)
+        return candidate if File.exists?(candidate)
+      end
+      basedir = File.expand_path(@playbook_dir)
+      files_candidate = File.join(basedir, "files", src)
+      return files_candidate if File.exists?(files_candidate)
+      File.join(basedir, src)
     end
 
     # copy.cr runs on the *target* host (uploaded there like every other
