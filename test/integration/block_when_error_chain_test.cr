@@ -95,6 +95,44 @@ describe "when: block-inherited conditional failure chain" do
     FileUtils.rm_rf(root) if root
   end
 
+  # Issue #2350 (mrlesmithjr.mariadb_galera_cluster): that third-record
+  # chain's SHORTENED middle link keeps 2.21's clause label - real prints
+  # "A 'when' expression failed: Error while evaluating conditional."
+  # before the bare attribute cause (live-verified vs 2.21.6), where
+  # krikri printed the bare sentence alone.
+  it "labels the shortened middle link with the failing clause" do
+    root = PluginSpecHelper.tmp_path("block-when-chain-2350")
+    playbook = File.join(root, "pb.yml")
+    FileUtils.mkdir_p(root)
+    File.write(playbook, <<-YAML)
+      ---
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        vars:
+          galera_cluster_nodes_group: "galera-cluster-nodes"
+          galera_mysql_first_node: "{{ groups[galera_cluster_nodes_group][0] }}"
+        tasks:
+          - name: first node wait
+            debug:
+              msg: hi
+            when: inventory_hostname == galera_mysql_first_node
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), playbook],
+      output: output, error: output, input: IO::Memory.new)
+
+    text = output.to_s
+    status.success?.must_equal(false)
+    text.must_include("<<< caused by >>>\n\nA 'when' expression failed: Error while evaluating conditional.\nOrigin: #{playbook}:12:13")
+    text.wont_include("<<< caused by >>>\n\nError while evaluating conditional.")
+    text.must_include("<<< caused by >>>\n\nobject of type 'dict' has no attribute 'galera-cluster-nodes'\nOrigin: #{playbook}:7:30")
+    text.scan("<<< caused by >>>").size.must_equal(2)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
   # Issue #996 (serlophug.ceph-config): a block's when: in LIST form is
   # still inherited by its children, and a child failing one of those
   # clauses gets the same two-level chain - but with the "caused by"
