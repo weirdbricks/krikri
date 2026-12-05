@@ -1602,25 +1602,23 @@ module Krikri
 
       unless path
         falsy_candidate = include_vars_falsy_native?(substitutor, task.include_vars_file || "")
-        finish_include_vars_failure(task, host, "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}")
+        display_include_vars_load_failure(task, host, vars_context,
+          "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}",
+          first_found_item, first_found_item_label)
         return
       end
 
       loaded = begin
         RoleLoader.load_include_vars_file(path)
       rescue ex : RoleLoader::VarsFileNotDictError
-        # with_first_found makes the found file a one-item loop, so
-        # Ansible prints the failure as `failed: [host] (item=...)` with
-        # the loop bindings in the dump.
-        if (fi = first_found_item) && (label = first_found_item_label)
-          display_include_vars_item_failure(task, host, vars_context, fi, label, "include_vars: not a dictionary: #{ex.message}")
-          include_vars_failure_stats(task, host)
-        else
-          finish_include_vars_failure(task, host, "include_vars: not a dictionary: #{ex.message}")
-        end
+        display_include_vars_load_failure(task, host, vars_context,
+          "include_vars: not a dictionary: #{ex.message}",
+          first_found_item, first_found_item_label)
         return
       rescue ex
-        finish_include_vars_failure(task, host, "include_vars: could not parse #{path}: #{ex.message}")
+        display_include_vars_load_failure(task, host, vars_context,
+          "include_vars: could not parse #{path}: #{ex.message}",
+          first_found_item, first_found_item_label)
         return
       end
       # ansible-core warns on the file's reserved top-level keys as
@@ -2230,6 +2228,22 @@ module Krikri
       ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
     end
 
+    # Which shape a missing/unparsable/faulty include_vars: file takes:
+    # with_first_found: turns the found candidate into a ONE-ITEM LOOP, so
+    # real reports the load failure on that item (`failed: [host]
+    # (item=<candidate>) => {...}`, loop bindings included) and prints NO
+    # task-level fatal afterwards, while a plain include_vars: keeps the
+    # task-level one (live-verified vs 2.21.6 for hadenlabs.authorization's
+    # os-specific-vars include, issue #2370).
+    private def display_include_vars_load_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any), message : String, first_found_item : JSON::Any?, first_found_item_label : String?) : Nil
+      if (fi = first_found_item) && (label = first_found_item_label)
+        display_include_vars_item_failure(task, host, vars_context, fi, label, message)
+        include_vars_failure_stats(task, host)
+      else
+        finish_include_vars_failure(task, host, message)
+      end
+    end
+
     # A looped include_vars:'s per-item load failure (missing/unparsable
     # file) displays exactly like a solo one: Ansible runs the include_vars
     # action plugin once per loop item, so a failing item produces the
@@ -2309,9 +2323,9 @@ module Krikri
     # NeedleLookup's header; live-verified vs 2.21.6 for honzamach
     # .accounts' missing vault/secrets.yml, issue #969).
     private def include_vars_file_not_found_message(task : Task, file : String, falsy_native : Bool = false) : String
-      tail = " on the Ansible Controller."
-      head = falsy_native ? "Could not find file" : "Could not find or access '#{file}'"
-      return "#{head}#{tail}" if file.starts_with?("/")
+      # An ABSOLUTE path gets no candidate list (the dataloader never
+      # searches for one), which is NeedleLookup's empty-candidates shape.
+      return NeedleLookup.not_found_message(file, [] of String, falsy_native) if file.starts_with?("/")
       bases = [] of String
       bases << (task.role_path || Dir.current)
       task.role_parent_paths.try(&.reverse.each { |path| bases << path })
@@ -2320,7 +2334,7 @@ module Krikri
       searched = bases.flat_map do |base|
         [File.join(base, "vars", file), File.join(base, file)]
       end
-      "#{head}\nSearched in:\n\t#{searched.join("\n\t")}#{tail}"
+      NeedleLookup.not_found_message(file, searched, falsy_native)
     end
 
     # Whether the include_vars file argument resolves to a FALSY

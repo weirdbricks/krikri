@@ -1,0 +1,7 @@
+---
+# vars file for authorization
+
+_root_group: root
+_authorization_packages:
+  - git
+  - wget

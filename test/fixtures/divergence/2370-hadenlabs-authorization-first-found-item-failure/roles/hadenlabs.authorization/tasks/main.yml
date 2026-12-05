@@ -1,0 +1,5 @@
+# hadenlabs.authorization tasks/main.yml's first statement ("Include vars by
+# operating system.") importing the role's own include_vars.yml verbatim.
+---
+- name: Include vars by operating system.
+  import_tasks: include_vars.yml
