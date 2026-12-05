@@ -864,9 +864,40 @@ module Krikri
         nil
       when String
         return nil unless raw.includes?("{{") || raw.includes?("{%")
+        # An unconditional read renders before any arm does, so a fact it
+        # reaches is the operation's FIRST access even when an arm of the
+        # same text names a fact itself (see #unconditional_fact_origin).
+        if origin = unconditional_fact_origin(raw, name, host_name, prefix, seen)
+          return origin
+        end
         return VarSubstitutor.published_var_origin(host_name, name, prefix) if names_top_level_fact?(raw)
         forwarded_fact_origin(raw, seen)
       end
+    end
+
+    # The Origin of the first fact access *text* makes BEFORE any of its
+    # conditional arms runs: a read of a fact's injected spelling warns at
+    # this value's own declaration, and a read of a value that itself reads
+    # a fact warns at the innermost value naming it. Reads are taken in the
+    # order the render makes them, so the first hit is the block real
+    # keeps: galaxyproject.postfix's
+    # `"{{ 'smartos' if __postfix_smartos else ansible_os_family | lower }}"`
+    # reads the TEST value first, whose own template names the fact, so real
+    # Origin'd the read at that value's declaration and printed nothing more
+    # when a template file rendered the default a second time - the arm's
+    # own fact name is the same operation's later access (issue #2368).
+    private def unconditional_fact_origin(text : String, name : String, host_name : String?,
+                                          prefix : Array(String), seen : Set(String)) : String?
+      reads = unconditionally_read_var_names(text) || return nil
+      reads.each do |read|
+        if VarSubstitutor.top_level_fact_name?(read, @vars)
+          return VarSubstitutor.published_var_origin(host_name, name, prefix)
+        end
+        if origin = re_rendered_var_fact_origin(read, seen.dup)
+          return origin
+        end
+      end
+      nil
     end
 
     # The distinct Origins the values behind *refs* read a fact at, resolved

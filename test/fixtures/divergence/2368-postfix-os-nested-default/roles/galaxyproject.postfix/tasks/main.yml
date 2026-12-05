@@ -1,0 +1,18 @@
+---
+
+- name: Include preinstallation tasks
+  include_tasks: "{{ include_file }}"
+  with_first_found:
+    - files:
+        - preinstall_{{ __postfix_os }}.yml
+      skip: true
+  loop_control:
+    loop_var: include_file
+
+- name: Install/update Postfix config files
+  template:
+    src: "{{ item }}.j2"
+    dest: "{{ postfix_config_dir }}/{{ item }}"
+    backup: "{{ postfix_backup_configs }}"
+  loop:
+    - main.cf
