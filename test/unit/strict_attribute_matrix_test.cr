@@ -492,4 +492,59 @@ describe "strict missing-attribute matrix (ansible-core 2.19 semantics)" do
         value, "expected {{ #{expr} }} to tolerate the nested miss and render #{value.inspect}")
     end
   end
+
+  # Issue #2380 (sig-ansible.tomcat, live-verified vs 2.21.6): the
+  # item-ATTRIBUTE filters resolve an absent path to the same strict
+  # MARKER a direct `item.attr` read gets, so a consumer that needs the
+  # value names the missing attribute - selectattr with a test, selectattr/
+  # rejectattr on bare truthiness, map(attribute=) reached through a `list`
+  # - while the presence tests and map's `default=` still tolerate it.
+  # Without the marker the empty selection made the following `first`
+  # report "No first item, sequence was empty." where real names the miss
+  # (the role's fetch loop is skipped in check mode, so the registered
+  # results carry no `status` at all). Dotted paths blame the segment that
+  # is actually absent, and non-dict items blame their own type.
+  it "raises the item-attribute miss from selectattr/rejectattr/map, and tolerates the guarded forms" do
+    vars = JSON.parse(<<-JSON
+      {
+        "dicts": [{"changed": true}, {"changed": false}],
+        "nested": [{"stat": {"size": 1}}, {"stat": {"size": 2}}],
+        "nums": [1, 2],
+        "nulls": [null],
+        "strs": ["ab", "cd"]
+      }
+      JSON
+    ).as_h
+
+    raising = {
+      "dicts | selectattr('missing', 'eq', 1) | first" => "object of type 'dict' has no attribute 'missing'",
+      "dicts | selectattr('missing') | list"           => "object of type 'dict' has no attribute 'missing'",
+      "dicts | rejectattr('missing') | length"         => "object of type 'dict' has no attribute 'missing'",
+      "dicts | map(attribute='missing') | list"        => "object of type 'dict' has no attribute 'missing'",
+      "nested | selectattr('stat.exists', 'eq', true)" => "object of type 'dict' has no attribute 'exists'",
+      "nested | selectattr('gone.x') | first"          => "object of type 'dict' has no attribute 'gone'",
+      "nested | map(attribute='stat.exists') | list"   => "object of type 'dict' has no attribute 'exists'",
+      "nums | selectattr('x') | first"                 => "object of type 'int' has no attribute 'x'",
+      "nulls | selectattr('x') | first"                => "object of type 'NoneType' has no attribute 'x'",
+      "strs | selectattr('x') | first"                 => "object of type 'str' has no attribute 'x'",
+    }
+    raising.each do |expr, message|
+      error = assert_raises(Krikri::UndefinedVariableError, "expected {{ #{expr} }} to fail") do
+        Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true)
+      end
+      error.message.must_equal(message)
+    end
+
+    tolerated = {
+      "dicts | selectattr('missing', 'defined') | list"                                => "[]",
+      "dicts | rejectattr('missing', 'defined') | length"                              => "2",
+      "dicts | map(attribute='missing', default='d') | join(',')"                      => "d,d",
+      "nested | selectattr('stat.size', 'eq', 2) | map(attribute='stat.size') | first" => "2",
+      "dicts | selectattr('changed') | length"                                         => "1",
+    }
+    tolerated.each do |expr, value|
+      Krikri::VarSubstitutor.new(vars: vars).substitute("{{ #{expr} }}", strict: true).must_equal(
+        value, "expected {{ #{expr} }} to tolerate the miss and render #{value.inspect}")
+    end
+  end
 end

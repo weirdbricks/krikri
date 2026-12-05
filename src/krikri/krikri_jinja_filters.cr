@@ -862,25 +862,60 @@ module Krikri
         found
       end
 
+      # A missing path segment is Jinja2's undefined MARKER, and
+      # ansible-core 2.19+ makes that marker STRICT: any consumer needing
+      # the value (a test such as eq, bare truthiness, `| list`) fails the
+      # task with the marker's own hint, "object of type '<type>' has no
+      # attribute '<part>'", while `defined`/`undefined` and map's
+      # `default=` still answer without touching it (live-verified vs
+      # 2.21.6 for selectattr with and without a test, rejectattr,
+      # map(attribute=), and dotted paths). Handing krikri-jinja's bare
+      # context.undefined here instead loses both the hint and the
+      # strictness, so a `selectattr('status', 'eq', 200)` over a
+      # check-mode loop result - whose entries have no `status` at all,
+      # uri being a module that does not support check mode - silently
+      # matched nothing and the following `first` failed with "No first
+      # item, sequence was empty." where real names the missing attribute
+      # (issue #2380, sig-ansible.tomcat).
+      attr_path_lookup = ->(item : KrikriJinja::AnyValue, attr : String, context : KrikriJinja::Context) do
+        current = item
+        missing_on : KrikriJinja::AnyValue? = nil
+        missing_part = ""
+        attr.split('.').each do |part|
+          break if current.raw.is_a?(KrikriJinja::Undefined)
+          found = map_attr_segment.call(current, part)
+          if found.nil?
+            missing_on = current
+            missing_part = part
+            break
+          end
+          current = found
+        end
+        if owner = missing_on
+          context.missing_attribute(owner, missing_part)
+        else
+          current
+        end
+      end
+
       # map(attribute='a.b') resolves the dotted path through nested dicts:
       # Ansible gives the nested value, where krikri-jinja's map looked up
       # the literal key "a.b" and yielded undefined for every item
       # (ansible_facts.q through a registered result list, triplepoint's
-      # secure_device ufw policies). The dotted and all-digit forms are
-      # intercepted; every other map form keeps krikri-jinja's own
-      # implementation.
+      # secure_device ufw policies). The attribute forms are intercepted
+      # (see attr_path_lookup for why the miss carries the marker); a
+      # filter/test/none form keeps krikri-jinja's own implementation.
       original_map = KrikriJinja::BUILTIN_FILTERS["map"]
       KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
-        attr = kwargs["attribute"]?.try(&.raw.as?(String))
-        if attr && (attr.includes?('.') || attr.to_i64?)
+        attr = kwargs["attribute"]?
+        if attr
+          attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
           default = kwargs["default"]? || KrikriJinja::AnyValue.new(nil)
           has_default = !default.raw.nil? && !default.raw.is_a?(KrikriJinja::Undefined)
           items = KrikriJinja.to_iterable(value).map do |item|
-            found = attr.split('.').reduce(item.as(KrikriJinja::AnyValue?)) do |current, part|
-              current && map_attr_segment.call(current, part)
-            end
-            if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
-              has_default ? default : KrikriJinja::AnyValue.new(context.undefined)
+            found = attr_path_lookup.call(item, attr_s, context)
+            if found.raw.is_a?(KrikriJinja::Undefined)
+              has_default ? default : found
             else
               found
             end
@@ -892,9 +927,9 @@ module Krikri
       end
 
       # selectattr/rejectattr resolve a dotted attribute path through
-      # nested dicts and list indices, exactly like map's dotted attribute
-      # form: krikri-jinja's builtins looked up the literal key "a.b" and
-      # never matched, so a following `first` failed with "No first item,
+      # nested dicts and list indices, exactly like map's attribute form:
+      # krikri-jinja's builtins looked up the literal key "a.b" and never
+      # matched, so a following `first` failed with "No first item,
       # sequence was empty." (issue #127, zabbix-agent2's
       # zip-then-selectattr shape). Jinja2's make_attrgetter turns an
       # all-digit segment into an integer list index, so '1.rc' reads the
@@ -903,23 +938,7 @@ module Krikri
       # krikri-jinja's engine-side get_attr only knows dict keys and
       # method names: `zip | selectattr('0', 'match', '^pub:')` never
       # matched, leaving buluma.zabbix_repository's verified key list
-      # empty and its assertion failing (issue #2087). The dotted and
-      # all-digit forms are intercepted; every other form keeps
-      # krikri-jinja's own implementation.
-      original_selectattr = KrikriJinja::BUILTIN_FILTERS["selectattr"]
-      original_rejectattr = KrikriJinja::BUILTIN_FILTERS["rejectattr"]
-      attr_path_lookup = ->(item : KrikriJinja::AnyValue, attr : String, context : KrikriJinja::Context) do
-        found = attr.split('.').reduce(item.as(KrikriJinja::AnyValue?)) do |current, part|
-          next nil unless current
-          raw = current.raw
-          if raw.is_a?(Array)
-            (idx = part.to_i64?) ? raw[idx]? : nil
-          else
-            KrikriJinja.get_attr(current, part)
-          end
-        end
-        (found.nil? || found.raw.is_a?(KrikriJinja::Undefined)) ? KrikriJinja::AnyValue.new(context.undefined) : found
-      end
+      # empty and its assertion failing (issue #2087).
       attr_path_select = ->(value : KrikriJinja::AnyValue, args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue), context : KrikriJinja::Context, keep : Bool) do
         attr = args[0]?.try(&.raw.as?(String)) ||
                raise KrikriJinja::TemplateError.new("selectattr/rejectattr requires an attribute", 0)
@@ -935,28 +954,22 @@ module Krikri
             keep ? result : !result
           end
         else
+          # No test name is Jinja2's bare truthiness check, and truthiness
+          # CONSUMES the value: a strict marker trips there (real fails
+          # `selectattr('status')` over entries without one) while a
+          # lenient undefined simply answers false.
           items.select do |item|
             val = attr_path_lookup.call(item, attr, context)
-            result = !KrikriJinja.undefined?(val) && KrikriJinja.truthy?(val)
+            result = KrikriJinja.truthy?(val)
             keep ? result : !result
           end
         end
       end
       KrikriJinja.default_engine.register_filter("selectattr") do |value, args, kwargs, context|
-        attr = args[0]?.try(&.raw.as?(String))
-        if attr && (attr.includes?('.') || attr.to_i64?)
-          KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, true)))
-        else
-          original_selectattr.call(value, args, kwargs, context)
-        end
+        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, true)))
       end
       KrikriJinja.default_engine.register_filter("rejectattr") do |value, args, kwargs, context|
-        attr = args[0]?.try(&.raw.as?(String))
-        if attr && (attr.includes?('.') || attr.to_i64?)
-          KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, false)))
-        else
-          original_rejectattr.call(value, args, kwargs, context)
-        end
+        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, false)))
       end
 
       KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|

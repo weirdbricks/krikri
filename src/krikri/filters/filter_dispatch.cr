@@ -483,7 +483,16 @@ module Krikri
             JSON::Any.new(as_array(value).map do |item|
               # Ansible resolves a dotted attribute path through nested dicts,
               # not as one literal key.
-              extracted = dotted_attr_value(item, attr) || JSON::Any.new(nil)
+              found = dotted_attr_value(item, attr)
+              # An absent attribute is the strict undefined MARKER under
+              # ansible-core 2.19+, so a consumer of the extracted list (a
+              # `list`/`first`/`join` further down) fails the task with
+              # "object of type '<type>' has no attribute '<part>'" where
+              # this pipeline answered null (live-verified vs 2.21.6). Same
+              # miss signal as selectattr_matches? - the strict probe owns
+              # the wording (issue #2380).
+              KrikriJinja.note_miss if found.nil?
+              extracted = found || JSON::Any.new(nil)
               if (vars = @vars) && (raw_s = extracted.try(&.raw.as?(String))) &&
                  (raw_s.includes?("{{") || raw_s.includes?("{%") || raw_s.includes?("{#")) &&
                  !chain_root_unsafe? && !UnsafeValues.unsafe_text?(raw_s)
