@@ -1,0 +1,29 @@
+# elan.monitoring_promtail tasks/main.yml's "make adm group own /var/log on
+# RedHat" verbatim, except for the tree it recurses into: /var/log cannot be
+# replayed (`group: adm recurse: true` over the real log tree really changes
+# the machine, and the round's shell only failed there because the container's
+# /var/log holds a link to an unprivileged-owned target). The two scaffold
+# tasks build the same shape inside the scratch tree: one walk entry that is a
+# symlink to a path the running user can never chgrp, so the failing member is
+# the link's TARGET, exactly like the round's /dev/null.
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: scaffold the tree to recurse into
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/tree"
+        state: directory
+        mode: '0755'
+
+    - name: give it one entry whose target cannot be chgrp'd
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/tree/version"
+        src: /proc/version
+        state: link
+
+    - name: make adm group own /var/log on RedHat
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/tree"
+        group: adm
+        recurse: true
