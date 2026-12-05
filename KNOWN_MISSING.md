@@ -1202,8 +1202,9 @@ because anyone intends to fix them.
   booted host.
 
 - **The kpg state oracle counts a `tempfile` module's own random name as a file-tree change (kpg
-  multi-template and multi-tempfile-chaos cases, issues #1803 and #1812).** The multi-template
-  playbook's second play runs `ansible.builtin.tempfile` with `path: /tmp/kpg-work`, `prefix:
+  multi-template, multi-tempfile-chaos and multi-tempfile-happy cases, issues #1803, #1812 and
+  #2357).** The multi-template playbook's second play runs
+  `ansible.builtin.tempfile` with `path: /tmp/kpg-work`, `prefix:
   kpg.` and `suffix: .tmp`, and both engines create exactly one empty 0600 file there - but
   mkstemp's eight random `[a-z0-9_]` characters sit between the prefix and the suffix, so the
   name differs on every run by construction. The oracle lists that path in its `#files` and
@@ -1220,7 +1221,18 @@ because anyone intends to fix them.
   with the same empty hash - so two real Ansible runs disagree here identically and no krikri
   change can match it. The oracle needs to normalise a mkstemp-shaped name - the same
   eight-character run its `ByteDiff::MASKS` already drops from tempfile's failure message - before
-  comparing or hashing that path. What krikri owns is pinned in-process by
+  comparing or hashing that path. The multi-tempfile-happy playbook (issue #2357) reaches the same
+  limit through the shape the current state mask misses: it asks for `prefix: kpg.` with no
+  `suffix:` at all, so mkstemp's eight random characters run straight into the end of the name
+  (`/tmp/kpg-work/kpg.<rnd>`) and the mask's custom-prefix branch, which requires a deterministic
+  suffix after those characters, never matches it - while everything else in that playbook's state
+  delta is byte-identical on both engines (the template render's 28 -> 31 bytes and its sha256 under
+  `/tmp/kpg-work/dest-0400.txt`, `lookup-sideeffect.txt`, `retry.count`). Live-verified on
+  ansible-core 2.21.6 with a `connection: local` playbook: two real `ansible-playbook` runs of that
+  exact `path:`/`prefix:`/`state: file` task on one host left `kpg.nfa0utyi` then `kpg.ni93jtlp`,
+  both empty 0600 files, and krikri left `kpg.egfqhz6h` with the same shape, mode and size - so two
+  real Ansible runs disagree here identically and no krikri change can match the name. What krikri
+  owns is pinned in-process by
   `test/integration/tempfile_test.cr` (the name's shape and the on-disk 0600 mode and empty size
   that the oracle's `f ... 0 0 600 0` and `e3b0c442...` lines report, with and without an explicit
   `path:`/`prefix:`).

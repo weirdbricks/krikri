@@ -113,6 +113,31 @@ describe "tempfile plugin" do
     paths.each { |path| File.delete(path) }
   end
 
+  # The kpg multi-tempfile-happy case (issue #2357) asks for a custom prefix and
+  # NO suffix at all, so mkstemp's eight random characters run straight into the
+  # end of the name (`kpg.<rnd>`) and that name is the only field the two
+  # engines' state deltas disagree on. Pin the shape and a fresh name per run,
+  # like the two cases above.
+  it "leaves a prefix-only mkstemp file when no suffix is requested" do
+    dir = PluginSpecHelper.tmp_path("tempfile-prefix-only-shape")
+    Dir.mkdir_p(dir)
+
+    paths = [
+      PluginSpecHelper.run("tempfile", {"path" => dir, "prefix" => "kpg.", "state" => "file"})["path"].as_s,
+      PluginSpecHelper.run("tempfile", {"path" => dir, "prefix" => "kpg.", "state" => "file"})["path"].as_s,
+    ]
+
+    paths.each do |path|
+      File.dirname(path).must_equal(dir)
+      File.basename(path).must_match(/\Akpg\.[a-z0-9_]{8}\z/)
+      File.size(path).must_equal(0)
+      File.info(path).permissions.value.must_equal(0o600)
+    end
+    paths.uniq.size.must_equal(2)
+    Dir.children(dir).size.must_equal(2)
+    paths.each { |path| File.delete(path) }
+  end
+
   # The same oracle section reports a created directory as `d <uid> <gid> 700 0`,
   # so the directory state leaves the same private mode on both engines: Python's
   # mkdtemp creates 0700, and only its random name may differ per run.
