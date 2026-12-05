@@ -517,7 +517,7 @@ module Krikri
     def apt_python_apt_import(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
                               vars : Hash(String, JSON::Any)? = nil,
                               *, stderr : IO = STDERR) : NamedTuple(present: Bool, crash: String?)
-      if python = Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
+      if python = apt_module_interpreter(vars)
         # stderr rides along with stdout here (rather than /dev/null)
         # because the traceback's last line IS the exception whose text real
         # reports.
@@ -533,6 +533,65 @@ module Krikri
         stderr.print(probe[:stderr])
       end
       {present: probe[:present], crash: nil}
+    end
+
+    # The python-apt call apt.py's get_cache() makes, run verbatim: only
+    # constructing the cache parses apt's source list, so this is what turns a
+    # source list apt itself refuses ("The list of sources could not be read.")
+    # into the task failure real reports.
+    APT_CACHE_OPEN_SCRIPT = "import apt; apt.Cache()"
+
+    # apt.py's get_cache(): the FIRST thing its `while True:` loop does for
+    # every task that is not a clean-only one (aptclean() runs and exits before
+    # the loop) is build the python-apt cache, whose construction reads
+    # /etc/apt/sources.list and every sources.list.d file. A list apt cannot
+    # read at all - two entries for one repo with conflicting Signed-By values,
+    # a malformed line, an unknown type - raises apt_pkg.Error (a SystemError)
+    # right there, and get_cache's handler re-creates the cache only when the
+    # text names /var/lib/apt/lists/ (the corrupt-index case apt_corrupt_lists?
+    # owns); everything else is `fail_json(msg=to_native(e))`, i.e. the task
+    # dies with the exception's own text as its only msg.
+    #
+    # Nothing else in this engine's apt path covers that: its `apt-get update`
+    # shells only run when a cache flag asks for one, so a check-mode task (the
+    # cache pass just claims "Would update apt cache") and a plain name install
+    # both reached their package work with apt's list unread - issue #2365,
+    # darkwizard242.keybase's check run against the list its own warm run broke.
+    #
+    # Returns the text real's fail_json carries, or nil when the cache opens (or
+    # no interpreter can import the bindings, which the import probe's own
+    # ladder already answered). `vars` picks the interpreter the module runs
+    # under; the respawn ladder's candidates follow it, exactly as in
+    # apt_python_apt_import, because real's cache open happens in whichever
+    # interpreter survived that ladder. Every cache-open failure python-apt
+    # produces is apt_pkg.Error, the SystemError subclass get_cache converts
+    # into that fail_json; an exception of another class would kill real's
+    # module instead, and no round has produced one.
+    def apt_cache_open_crash(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                             vars : Hash(String, JSON::Any)? = nil) : String?
+      candidates = [apt_module_interpreter(vars)].compact + APT_RESPAWN_PROBE_INTERPRETERS
+      candidates.each do |interpreter|
+        result = exec_remote.call("#{Shell.quote_arg(interpreter)} -c '#{APT_CACHE_OPEN_SCRIPT}' 2>&1")
+        return nil if result[:exit_code] == 0
+        detail = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+        # No detectable exception: this interpreter could not even import the
+        # bindings, which is a different failure the import ladder owns.
+        next unless detail
+        # apt.Cache()'s corrupt-index SystemError: get_cache() re-creates the
+        # cache and carries on instead of failing (apt_corrupt_lists?).
+        return nil if detail.downcase.includes?("/var/lib/apt/lists/")
+        return detail
+      end
+      nil
+    end
+
+    # The interpreter apt.py's own module body runs under - the pinned or
+    # discovered one, which is where its module-level `import apt` happens and
+    # (after a respawn) where its cache open happens too. Both the import probe
+    # above and apt_cache_open_crash consult it first, so the two agree on which
+    # python real would be running.
+    private def apt_module_interpreter(vars : Hash(String, JSON::Any)?) : String?
+      Krikri.interpreter_from_vars(vars) || Krikri.discovered_target_python
     end
 
     # real's ladder over *interpreters*, run for both of its outcomes: the

@@ -269,6 +269,11 @@ module Krikri
         # diverged (ansible=changed, krikri=ok) because a freshly
         # provisioned host always has pending updates.
         if (upgrade_mode = apt_upgrade_mode) && (requested_package_manager || detect_package_manager()) == "apt"
+          # apt.py's get_cache(), ahead of the refresh and upgrade() alike
+          # (issue #2365).
+          if failure = apt_cache_open_failure
+            return failure
+          end
           # apt.py's main() refreshes the cache before upgrade() runs
           # whenever update_cache: is set, and fails the task rather than
           # upgrading off the unrefreshed lists.
@@ -720,6 +725,12 @@ module Krikri
             return apt_auto_install_failure_result(failure)
           end
         end
+        # apt.py's get_cache() opens the python-apt cache - which parses
+        # apt's source list - before the refresh this task asked for, so a
+        # list apt refuses fails here (issue #2365).
+        if failure = apt_cache_open_failure
+          return failure
+        end
       end
 
       # Ansible's apt module (which `package:` delegates to on apt
@@ -852,6 +863,24 @@ module Krikri
     private def apt_upgrade_mode : String?
       return nil unless (mode = @params["upgrade"]?) && mode != "no"
       APT_UPGRADE_MODES.includes?(mode) ? mode : nil
+    end
+
+    # apt.py's get_cache(), which the module this backend delegates to runs
+    # before any of its own work: the python-apt cache open is what parses
+    # apt's source list, so a list apt refuses ("The list of sources could not
+    # be read.") fails the task with the exception's text - in check mode and
+    # with no cache flag alike (issue #2365; the classifier is
+    # AptLockRetry#apt_cache_open_crash). nil on a non-apt backend, whose own
+    # module opens no such thing.
+    private def apt_cache_open_failure : PluginResult?
+      return nil unless (requested_package_manager || detect_package_manager()) == "apt"
+      return nil unless crash = apt_cache_open_crash(->remote_exec(String), @vars)
+      # get_cache()'s fail_json(msg=to_native(e)): the exception's own text IS
+      # the task's msg, and main()'s retvals assignment never runs, so the
+      # result carries neither the "Task failed: Module failed:" prefix a
+      # module death reports nor any cache key.
+      @omit_cache_updated = true
+      PluginResult.new(changed: false, failed: true, msg: crash)
     end
 
     # One detection per plugin process: a single task asks several times (an
@@ -2323,6 +2352,13 @@ module Krikri
           # with apt.cr so the shape can't drift (issue #522).
           return apt_auto_install_failure_result(failure)
         end
+      end
+      # apt.py's get_cache() - the python-apt cache open every apt-module task
+      # performs before its own work, ahead of the deb:, cache and package
+      # branches below, so a source list apt refuses fails the task with the
+      # exception's text here too (issue #2365).
+      if failure = apt_cache_open_failure
+        return failure
       end
       # A `deb:` install (URL or local .deb) carries no name: - ansible's
       # package action plugin forwards deb: verbatim to apt.py, whose

@@ -680,3 +680,80 @@ describe "apt python3-apt respawn-probe stderr (issue #2200)" do
     stub.commands.size.must_equal(1)
   end
 end
+
+# Byte-for-byte what `python3 -c 'import apt; apt.Cache()'` prints on a host
+# whose source list apt refuses: python-apt raises apt_pkg.Error (a
+# SystemError) from Cache()'s construction, and get_cache()'s handler answers
+# it with fail_json(msg=to_native(e)) - the exception's own text.
+private APT_CACHE_SOURCE_LIST_CONFLICT = "Traceback (most recent call last):\n" \
+                                         "  File \"<string>\", line 1, in <module>\n" \
+                                         "    import apt; apt.Cache()\n" \
+                                         "  File \"/usr/lib/python3/dist-packages/apt/cache.py\", line 152, in __init__\n" \
+                                         "    self._cache = apt_pkg.Cache(progress)\n" \
+                                         "apt_pkg.Error: E:Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != , E:The list of sources could not be read.\n"
+
+# The corrupt-index SystemError get_cache() answers differently: the text
+# names /var/lib/apt/lists/, so it runs `apt-get update -q` (twice at most)
+# and re-opens the cache instead of failing the task.
+private APT_CACHE_CORRUPT_LISTS_TRACEBACK = "Traceback (most recent call last):\n" \
+                                            "apt_pkg.Error: E:Unable to write /var/lib/apt/lists/lock - open (13: Permission denied), E:The package lists or status file could not be parsed or opened.\n"
+
+# Issue #2365 (darkwizard242.keybase, round29941459, check phase): apt.py's
+# get_cache() builds the python-apt cache at the top of its `while True:`
+# loop, and Cache()'s construction is what parses apt's source list - so a
+# list apt refuses ("The list of sources could not be read.") fails the task
+# with the exception's own text, BEFORE the check-mode cache pass (which only
+# claims "Would update apt cache") and before any install shell. The round's
+# check run re-ran the role against the list its own warm run had broken (two
+# entries for keybase's repo, conflicting Signed-By values); real failed
+# there while this engine reported ok.
+describe "apt cache open (get_cache) crash (issue #2365)" do
+  it "reports the exception text when the module interpreter's cache open raises" do
+    stub = AptProbeStub.new([{exit_code: 1, stdout: APT_CACHE_SOURCE_LIST_CONFLICT, stderr: ""}])
+
+    detail = HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS)
+
+    detail.must_equal("E:Conflicting values set for option Signed-By regarding source " \
+                      "http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != , " \
+                      "E:The list of sources could not be read.")
+    # one probe, under the interpreter the module itself would run in
+    stub.commands.must_equal(["/usr/bin/module-python -c 'import apt; apt.Cache()' 2>&1"])
+  end
+
+  it "reports nothing when the cache opens, running only that one probe" do
+    stub = AptProbeStub.new([{exit_code: 0, stdout: "", stderr: ""}])
+
+    HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS).must_be_nil
+    stub.commands.size.must_equal(1)
+  end
+
+  it "reports nothing for the corrupt-lists SystemError get_cache repairs and retries" do
+    stub = AptProbeStub.new([{exit_code: 1, stdout: APT_CACHE_CORRUPT_LISTS_TRACEBACK, stderr: ""}])
+
+    HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS).must_be_nil
+    # and it stops there rather than asking the next interpreter
+    stub.commands.size.must_equal(1)
+  end
+
+  # A respawned module opens its cache under the interpreter real's ladder
+  # found, which is not the discovered one when that one cannot see the
+  # bindings at all.
+  it "falls back to real's respawn ladder when the module interpreter cannot import apt" do
+    stub = AptProbeStub.new([
+      APT_PROBE_MODULE_FAILED,
+      {exit_code: 1, stdout: APT_CACHE_SOURCE_LIST_CONFLICT, stderr: ""},
+    ])
+
+    detail = HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS)
+
+    detail.not_nil!.must_include("The list of sources could not be read.")
+    stub.commands[1].must_equal("/usr/bin/python3 -c 'import apt; apt.Cache()' 2>&1")
+  end
+
+  it "reports nothing when no interpreter can see the bindings at all" do
+    stub = AptProbeStub.new([APT_PROBE_MODULE_FAILED])
+
+    HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS).must_be_nil
+    stub.commands.size.must_equal(3)
+  end
+end
