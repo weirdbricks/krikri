@@ -1070,7 +1070,8 @@ module Krikri
       # only, so a second run over an already-extracted dest reported
       # ok where real ansible reported changed. unzip's own written
       # mtime and zipinfo -T's printed one can also legitimately
-      # differ (see #ansible_zip_epoch for the hour-wide DST case);
+      # differ (see #ansible_zip_epoch: they only do when the archive's
+      # wall clock was recorded in a zone other than the host's);
       # ansible deliberately treats that as a change - its own
       # comment: "this timestamp calculation has a rounding error
       # somewhere... unzip and this timestamp can be one second off.
@@ -1255,18 +1256,19 @@ module Krikri
     # Ansible's ZipArchive#_valid_time_stamp: regex-parse
     # "YYYYMMDD.HHMMSS", clamp years before 1980 (the DOS timestamp
     # format's own floor) to 1980-01-01 and years past 2107 to
-    # 2107-12-31 23:59:59, then time.mktime - whose struct_time ansible
-    # builds with tm_isdst=0, NOT -1. That isdst=0 is the whole quirk:
-    # a zip's timestamp is a wall-clock time with no DST marking, but
-    # ansible forces the STANDARD-time interpretation, so for any member
-    # stored while DST was in effect the computed epoch lands one hour
-    # away from the epoch unzip actually wrote to the extracted file
-    # (unzip restores the UT extra field's exact epoch) - the
-    # guaranteed-mtime-mismatch that makes real ansible re-extract such
-    # zips on every run on a DST-zone host, and exactly what this mirror
-    # has to reproduce rather than "fix". (The 2038 clamp only fires on
-    # 32-bit time_t systems - ansible's _y2038_impacted - and krikri
-    # targets 64-bit Linux, where it never does.)
+    # 2107-12-31 23:59:59, then time.mktime over a struct_time whose
+    # tm_isdst is -1 ("match.groups() + (0, 0, -1)"). The -1 is what
+    # lets libc resolve the zip's DST-less wall clock with the host's
+    # own DST rules, so a warm rerun reports ok whenever the archive's
+    # wall clock reads the way the host's zone renders the UT extra
+    # field's epoch unzip restored (issue #2367: darkwizard242.vagrant's
+    # EL extract, where forcing standard time put krikri's computed
+    # epoch an hour off on a DST-zone host and re-extracted a file real
+    # ansible left alone). A wall clock recorded in another zone still
+    # mismatches, and real re-extracts then, by design.
+    # (The 2038 clamp only fires on 32-bit time_t systems - ansible's
+    # _y2038_impacted - and krikri targets 64-bit Linux, where it never
+    # does.)
     private def ansible_zip_epoch(timestamp : String) : Int64
       match = timestamp.match(/^(\d{4})(\d{2})(\d{2})\.(\d{2})(\d{2})(\d{2})$/)
       unless match
@@ -1298,8 +1300,9 @@ module Krikri
       end
     end
 
-    # time.mktime's equivalent: local-TZ conversion with tm_isdst forced
-    # to 0 (see #ansible_zip_epoch for why that isdst=0 is deliberate).
+    # time.mktime's equivalent: local-TZ conversion with tm_isdst=-1, so
+    # libc resolves the DST-less wall clock the same way ansible's
+    # struct_time does (see #ansible_zip_epoch).
     # Runs in the plugin process's own local TZ - identical to the module
     # process's TZ for ansible_connection=local (the only case where the
     # archive and the compared files live on this machine anyway).
@@ -1311,7 +1314,7 @@ module Krikri
       tm.tm_hour = hour
       tm.tm_min = minute
       tm.tm_sec = second
-      tm.tm_isdst = 0
+      tm.tm_isdst = -1
       LibC.mktime(pointerof(tm))
     end
 
