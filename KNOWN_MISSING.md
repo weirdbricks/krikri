@@ -1410,6 +1410,26 @@ because anyone intends to fix them.
   `start`/`end`/`delta` values as `<TIME>`, the same three fields the round harness masks; no earlier
   case printed a command result, so those values had never been compared.
 
+- **Real ansible's own `ansible_interfaces` order changes on every run, so a check-mode template that
+  iterates it cannot match (`arillso.motd`, issue #2353).** The role's `Ubuntu : configure motd` loop
+  renders `03-sysinfo.j2` - which walks `ansible_interfaces` and emits one block per interface - into
+  a file its own warm run already wrote. Real ansible's list is not `/sys/class/net`'s readdir order:
+  it comes out of its fact pipeline in a hash-ordered (PYTHONHASHSEED-dependent) order, so the render
+  differs from the previous run's whenever that order flips, and ansible's own check run then reports
+  `changed` where krikri's stable order reports `ok`. Measured on ansible-core 2.21.6 with a
+  `connection: local` playbook: eight `--check` runs of that task against one unchanged destination
+  printed `changed: [localhost] => (item=03-sysinfo)` once and `ok` seven times, a `debug:` task
+  printing `ansible_interfaces` on the same host printed both `["lo", "wlo1"]` and `["wlo1", "lo"]`
+  across runs, and `PYTHONHASHSEED=<n>` fixed each seed's order deterministically (1 and 3 put
+  `wlo1` first, 2 and 4 `lo`). Not a krikri gap: krikri lists `/sys/class/net` in its raw readdir
+  order (issue #2097), which is stable, so it reports that task `ok` on every run - no engine can
+  match a per-process coin flip, and a krikri that randomised too would only trade one stable answer
+  for another random one. The #2097 case's NOTES read real ansible's order as `glob.glob`'s raw
+  readdir order; the seed experiment above shows it is a hash-set order, so krikri's readdir listing
+  can only ever coincide with real ansible by chance. The round harness needs to mask that task's
+  per-item verdict (or drop the row) before a `template:` source that iterates `ansible_interfaces`
+  can be trusted in check mode.
+
 ### Everything else
 
 - **`ansible-playbook`'s CLI flag surface is fully covered by name, and all but one flag is
