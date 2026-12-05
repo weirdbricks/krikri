@@ -542,6 +542,46 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "attributes a conditional leaf's read to its test even when an arm names the fact" do
+    # Issue #2368, galaxyproject.postfix: the role's `__postfix_os` names
+    # the fact in its own else arm, and the .j2 that renders it is still
+    # ONE templating operation whose first access is the value its TEST
+    # reads - real pinned the block at that value's declaration (2:15
+    # below) and printed nothing for the arm (live-verified against
+    # 2.21.6). Naming the fact directly used to outrank the render order,
+    # so the arm's own declaration got the block instead.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - postfix_os
+      PLAYBOOK
+      "roles/postfix_os/defaults/main.yml" => <<-YAML,
+      ---
+      smartos_flag: "{{ ansible_os_family == 'Solaris' }}"
+      os_name: "{{ 'smartos' if smartos_flag else ansible_os_family | lower }}"
+      YAML
+      "roles/postfix_os/tasks/main.yml" => <<-TASKS,
+      ---
+      - name: render the config
+        ansible.builtin.template:
+          src: t.j2
+          dest: out.txt
+      TASKS
+      "roles/postfix_os/templates/t.j2" => "os={{ os_name }}\n",
+    })
+
+    defaults = File.join(dir, "roles", "postfix_os", "defaults", "main.yml")
+    stdout.must_include("TASK [postfix_os : render the config]")
+    stderr.must_include("Origin: #{defaults}:2:15\n")
+    stderr.must_include(%(2 smartos_flag: "{{ ansible_os_family == 'Solaris' }}"\n))
+    stderr.must_include("^ column 15")
+    stderr.wont_include("#{defaults}:3:")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "ignores a loop target that shadows a same-named injected fact" do
     # Issue #1087, Turgon37.sssd: sssd.conf.j2 iterates
     # `{% for domain in sssd__domains %}` while the gathered facts inject
