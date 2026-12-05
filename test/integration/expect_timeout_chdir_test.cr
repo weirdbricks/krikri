@@ -15,6 +15,11 @@ require "json"
 #     unusable chdir is an uncaught OSError the controller reports as
 #     "Task failed: Module failed: <errno text>", before the
 #     creates/removes guards are looked at.
+#
+# The pexpect gate itself sits in front of all of this (issue #2366, see
+# kpg32_sweep_fixes_test.cr), so these specs need an interpreter that can
+# really import pexpect - a shimmed PATH would stop every one of them at
+# the gate.
 
 describe "expect timeout conversion" do
   it "fails a non-numeric timeout with Ansible's check_type_int wording" do

@@ -1,8 +1,10 @@
-# ansible.builtin.expect edge cases. The REAL container needs
-# python3-pexpect (run.sh gated block) - real expect.py fails with
-# "Failed to import the required Python library (pexpect)." without it,
-# which would mask every behavior below. krikri's plugin talks to the
-# kernel pty directly (openpty + fork), no pexpect anywhere.
+# ansible.builtin.expect edge cases. python3-pexpect is needed in BOTH
+# containers (run.sh gated block): real expect.py fails with "Failed to
+# import the required Python library (pexpect)." without it, which would
+# mask every behavior below, and krikri reproduces that same module-level
+# import failure on a target that cannot import it (issue #2366) - with
+# the package on one side only, every case here would diverge on
+# provisioning instead of behavior.
 #
 # Real expect.py specifics under test here:
 # - parameters.py "missing required arguments" for command/responses

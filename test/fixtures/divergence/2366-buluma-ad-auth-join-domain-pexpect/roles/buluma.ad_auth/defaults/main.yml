@@ -1,0 +1,6 @@
+---
+ad_auth_registration_password: "unset"
+ad_auth_registration_username: "unset"
+ad_auth_ou: "unset"
+ad_auth_server: "unset"
+ad_auth_join: true
