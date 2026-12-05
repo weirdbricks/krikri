@@ -6024,6 +6024,17 @@ module Krikri
           merged["hostvars"] ||= JSON::Any.new(build_hostvars)
           merged["inventory_hostname"] ||= JSON::Any.new(h.name)
         end
+        # Registered results sit outside every var layer too, and a
+        # definition that reads one is the same shape (#2346:
+        # buluma.perforce's `_perforce_key_dir: "{{
+        # _perforce_rpm_key_dir.path }}"`, whose re-render without the
+        # registered dict failed "'_perforce_rpm_key_dir' is undefined"
+        # instead of the attribute miss the message names). Only names no
+        # layer defines are added, so no candidate's own resolution
+        # changes - the registered value is only there for the re-render.
+        if message.starts_with?("object of type '")
+          @registered_vars[h.name]?.try(&.each { |key, value| merged[key] ||= value })
+        end
       end
 
       reachable = candidate_reachable_keys(merged, reachable_from)

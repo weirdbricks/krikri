@@ -1,0 +1,94 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [redhat | Verify and import rpm keys] *************************************
+included: <WORK>/rpm-key.yml for localhost => (item=https://package.perforce.com/perforce.pubkey)
+
+TASK [rpm-key | Create temporary directory] ************************************
+skipping: [localhost]
+
+TASK [rpm-key | Export the verified key] ***************************************
+included: <WORK>/export-key.yml for localhost
+
+TASK [export-key | Download key] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'dest': object of type 'dict' has no attribute 'path'
+
+Task failed.
+Origin: <WORK>/export-key.yml:13:3
+
+11 # a throwaway keyring, and only the pinned key is exported again and checked
+12 # once more.
+13 - name: export-key | Download key
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.get_url' failed.
+Origin: <WORK>/export-key.yml:14:3
+
+12 # once more.
+13 - name: export-key | Download key
+14   ansible.builtin.get_url:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'dest'.
+Origin: <WORK>/export-key.yml:16:11
+
+14   ansible.builtin.get_url:
+15     url: "{{ _perforce_key_url }}"
+16     dest: "{{ _perforce_key_dir }}/key"
+             ^ column 11
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'path'
+Origin: <WORK>/rpm-key.yml:22:28
+
+20         _perforce_key_url: "{{ _perforce_rpm_key.key }}"
+21         _perforce_key_id: "{{ _perforce_rpm_key.fingerprint }}"
+22         _perforce_key_dir: "{{ _perforce_rpm_key_dir.path }}"
+                              ^ column 28
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'dest': object of type 'dict' has no attribute 'path'"}
+
+TASK [rpm-key | Stop the gpg-agent started by the key import] ******************
+skipping: [localhost]
+
+TASK [rpm-key | Remove temporary directory] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'path': object of type 'dict' has no attribute 'path'
+
+Task failed.
+Origin: <WORK>/rpm-key.yml:44:7
+
+42       when: _perforce_rpm_key_dir.path is defined
+43
+44     - name: rpm-key | Remove temporary directory
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.file' failed.
+Origin: <WORK>/rpm-key.yml:45:7
+
+43
+44     - name: rpm-key | Remove temporary directory
+45       ansible.builtin.file:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'path': object of type 'dict' has no attribute 'path'
+Origin: <WORK>/rpm-key.yml:46:15
+
+44     - name: rpm-key | Remove temporary directory
+45       ansible.builtin.file:
+46         path: "{{ _perforce_rpm_key_dir.path }}"
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'path': object of type 'dict' has no attribute 'path'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=2    skipped=2    rescued=0    ignored=0   
+

@@ -353,11 +353,7 @@ module Krikri
 
           apply_include_attrs(task, included_tasks)
 
-          if include_vars = task.include_vars
-            included_tasks.each do |included_task|
-              include_vars.each { |key, value| included_task.vars[key] = value }
-            end
-          end
+          propagate_include_task_vars(task, included_tasks)
 
           # The included tasks' own `name:` strings are NOT pre-substituted
           # here - same rationale as run_include_tasks_once's matching note
@@ -546,6 +542,30 @@ module Krikri
       return if Krikri::Oneline.enabled?
       return unless (file = task.source_file) && task.source_line > 0
       puts "task path: #{File.expand_path(file)}:#{task.source_line}"
+    end
+
+    # Carries an include_tasks: statement's own `vars:` into the tasks its
+    # file loaded, ORIGINS included. The values are what those tasks
+    # resolve against; the origins are what ansible's error chain reports
+    # when one of the values fails to render, because every stored value is
+    # tagged with the position it was written at and the innermost stanza
+    # of a finalization chain points there rather than at the task that
+    # read it (issue #2346, buluma.perforce's
+    # `_perforce_key_dir: "{{ _perforce_rpm_key_dir.path }}"` on the
+    # include statement, failing inside the included get_url's dest:).
+    # Without the origins the var-definition scan behind that stanza finds
+    # the value but no defining site and drops the stanza. An
+    # include_role: already carries both (its own vars_origins slice).
+    private def propagate_include_task_vars(task : Task, included_tasks : Array(Task)) : Nil
+      return unless include_vars = task.include_vars
+      included_tasks.each do |included_task|
+        include_vars.each do |key, value|
+          included_task.vars[key] = value
+          if origin = task.vars_origins[key]?
+            included_task.vars_origins[key] = origin
+          end
+        end
+      end
     end
 
     # Substitutes each *notify_list* entry against *task*'s own
@@ -3294,11 +3314,7 @@ module Krikri
       # execute_task rebuilds a fresh vars_context per task from scratch
       # (play/host/registered/task vars), which wouldn't otherwise see
       # either of these.
-      if include_vars = task.include_vars
-        included_tasks.each do |included_task|
-          include_vars.each { |key, value| included_task.vars[key] = value }
-        end
-      end
+      propagate_include_task_vars(task, included_tasks)
 
       # Thread this iteration's item into each included task's own scope as
       # `item` - or, when loop_control.loop_var is set, under that custom
