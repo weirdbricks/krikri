@@ -1,0 +1,22 @@
+
+PLAY [arillso.motd check mode] *************************************************
+
+TASK [seed the destinations a warm run leaves behind] **************************
+changed: [localhost] => (item=90-updates-available)
+changed: [localhost] => (item=91-release-upgrade)
+changed: [localhost] => (item=95-hwe-eol)
+changed: [localhost] => (item=97-overlayroot)
+changed: [localhost] => (item=98-fsck-at-reboot)
+changed: [localhost] => (item=98-reboot-required)
+
+TASK [Ubuntu : configure motd] *************************************************
+ok: [localhost] => (item=90-updates-available)
+ok: [localhost] => (item=91-release-upgrade)
+ok: [localhost] => (item=95-hwe-eol)
+ok: [localhost] => (item=97-overlayroot)
+ok: [localhost] => (item=98-fsck-at-reboot)
+ok: [localhost] => (item=98-reboot-required)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
