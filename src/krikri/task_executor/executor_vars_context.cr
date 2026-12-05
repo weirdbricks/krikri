@@ -8730,15 +8730,19 @@ module Krikri
             # fails on that direct reference and keeps the two-record block.
             !raw.match(/\b#{Regex.escape(m[1])}\b/) &&
             (origin = undef_chain_var_origin(task, m[1], reachable_from: raw))
-        mid = "Error while evaluating conditional."
+        # 2.21's clause label rides EVERY stanza of the block, the shortened
+        # middle link included (ansible-core 2.21.6 prints "A 'when'
+        # expression failed: Error while evaluating conditional." before the
+        # bare cause; live-verified, issue #2350).
+        mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "'#{m[1]}' is undefined\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif (m = inner.match(/\AError while evaluating conditional: ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw))
         # Empty-key `groups[...]` miss inside a var the when: reads: the
         # same shortened middle link and var-definition cause (live-verified
-        # 2.19.11, issue #319).
-        mid = "Error while evaluating conditional."
+        # 2.19.11, issue #319) - clause-labelled as above.
+        mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif (m = inner.match(/\AError while evaluating conditional: (object of type '[^']+' has no attribute '[^']+')\z/)) &&
@@ -8750,8 +8754,8 @@ module Krikri
         # under `when: inventory_hostname == galera_mysql_first_node` with
         # no such group: the templar's dict-typed rewording ("object of
         # type 'dict' has no attribute '...'") still chains through the
-        # defining var's value.
-        mid = "Error while evaluating conditional."
+        # defining var's value. Clause-labelled as above.
+        mid = "#{clause_label}Error while evaluating conditional."
         cause_stanza = "#{m[1]}\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       end
