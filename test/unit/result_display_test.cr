@@ -17,6 +17,14 @@ private def capture_output(&)
   io.to_s
 end
 
+private def write_conditional_origin_file(name : String, lines : Array(String)) : String
+  dir = PluginSpecHelper.tmp_path(name)
+  FileUtils.mkdir_p(dir)
+  path = File.join(dir, "main.yml")
+  File.write(path, lines.join('\n'))
+  path
+end
+
 describe Krikri::ResultDisplay do
   describe ".update_stats" do
     # Ansible's own PLAY RECAP counters overlap rather than being
@@ -277,6 +285,56 @@ describe Krikri::ResultDisplay do
       Krikri::ResultDisplay.assert_that_position(undented, 0, 0).must_equal({4, 7})
       Krikri::ResultDisplay.assert_that_position(undented, 0, 1).must_equal({5, 7})
       Krikri::ResultDisplay.assert_that_position(undented, 0, 2).must_be_nil
+    end
+  end
+
+  describe ".conditional_value_origin" do
+    # A `when:` written as ONE plain multi-line scalar - nothing after the
+    # colon, the expression on the lines below - is a single YAML node in
+    # real, whose start mark is the FIRST content line's own first
+    # character (veselahouba.docker's `(ansible_distribution == 'Debian'
+    # and ... or` over two lines, issue #2372, live-verified against
+    # 2.21.6). The scan used to report the `when:` key line's
+    # just-past-the-colon column instead.
+    it "places an itemless plain multi-line scalar on its first content line" do
+      path = write_conditional_origin_file("when-plain-scalar-origin", [
+        "---",
+        "- name: Determine package name",
+        "  set_fact:",
+        "    _gpg_package: gpg",
+        "  when:",
+        "    (ansible_distribution == 'Debian' and ansible_distribution_major_version is version('9','>') or",
+        "    ansible_distribution == 'Ubuntu' and ansible_distribution_major_version is version('16','>'))",
+        "",
+      ])
+      Krikri::ResultDisplay.conditional_value_origin(path, 2, "when", "ansible_distribution").must_equal(
+        "Origin: #{path}:6:5\n\n" \
+        "4     _gpg_package: gpg\n" \
+        "5   when:\n" \
+        "6     (ansible_distribution == 'Debian' and ansible_distribution_major_version is version('9','>') or\n" \
+        "      ^ column 5")
+    end
+
+    # The whole scalar is one templating operation, so a fact named only on
+    # a LATER continuation line is still Origin'd at the scalar's first
+    # content line - not at the line that spells the name (live-verified
+    # against 2.21.6).
+    it "keeps the first content line when the fact is named on a later line" do
+      path = write_conditional_origin_file("when-plain-scalar-later-name", [
+        "- name: gated",
+        "  debug:",
+        "    msg: hi",
+        "  when:",
+        "    ansible_os_family == 'DebianPool' or",
+        "    ansible_distribution == 'Debian'",
+        "",
+      ])
+      Krikri::ResultDisplay.conditional_value_origin(path, 1, "when", "ansible_distribution").must_equal(
+        "Origin: #{path}:5:5\n\n" \
+        "3     msg: hi\n" \
+        "4   when:\n" \
+        "5     ansible_os_family == 'DebianPool' or\n" \
+        "      ^ column 5")
     end
   end
 end

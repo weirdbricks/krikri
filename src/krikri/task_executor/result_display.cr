@@ -3115,6 +3115,7 @@ module Krikri
 
       key_indent = key_line.size - key_line.lstrip.size
       items = [] of {Int32, Int32}
+      plain_start = nil
       name_hit = nil
       clause_hit = nil
       ((idx + 1)...lines.size).each do |val_idx|
@@ -3134,7 +3135,18 @@ module Krikri
         # are a wrapped item's continuation.
         break if val_indent < key_indent
         break if val_indent == key_indent && !val_stripped.starts_with?("- ")
-        next unless val_stripped.starts_with?("- ")
+        unless val_stripped.starts_with?("- ")
+          # A clause written as a PLAIN multi-line scalar (`when:` with
+          # nothing after the colon and the expression on the lines below,
+          # veselahouba.docker's `(ansible_distribution == 'Debian' and
+          # ... or <second line>`, issue #2372): YAML makes the whole thing
+          # ONE node whose start mark is the FIRST content line's own first
+          # character, and real tags every read inside it there - the fact
+          # named on a later continuation line included (live-verified
+          # against 2.21.6).
+          plain_start ||= {val_idx, val_indent}
+          next
+        end
         # YAML folds a wrapped item's continuation lines into ONE scalar,
         # and real templates that whole value as the item's own operation,
         # anchoring the Origin at the item's first line - a wrap-split
@@ -3151,6 +3163,9 @@ module Krikri
         return ErrorBlock.origin_context(path, hit[0] + 1, hit[1] + 3)
       end
       return ErrorBlock.origin_context(path, items.first[0] + 1, items.first[1] + 3) if items.size == 1
+      if (first = plain_start) && items.empty?
+        return ErrorBlock.origin_context(path, first[0] + 1, first[1] + 1)
+      end
       param_value_origin(path, source_line, key, text: text)
     end
 
