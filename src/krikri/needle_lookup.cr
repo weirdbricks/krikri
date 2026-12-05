@@ -70,11 +70,17 @@ module Krikri
       search
     end
 
-    def self.not_found_message(src : String, candidates : Array(String)) : String
+    # `falsy_name` picks AnsibleFileNotFound's other head: only a TRUTHY
+    # lookup name renders "Could not find or access '<X>'" - a falsy one
+    # (None, [], {} ...) falls back to the bare "Could not find file"
+    # while the Searched-in list stays the same (live-verified vs 2.19.11,
+    # issue #850; an include_vars: lookup can carry such a value).
+    def self.not_found_message(src : String, candidates : Array(String), falsy_name : Bool = false) : String
+      head = falsy_name ? "Could not find file" : "Could not find or access '#{src}'"
       if candidates.empty?
-        "Could not find or access '#{src}' on the Ansible Controller."
+        "#{head} on the Ansible Controller."
       else
-        "Could not find or access '#{src}'\nSearched in:\n\t#{candidates.join("\n\t")} on the Ansible Controller."
+        "#{head}\nSearched in:\n\t#{candidates.join("\n\t")} on the Ansible Controller."
       end
     end
 

@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [hadenlabs.authorization : include os specific variables] *****************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/roles/hadenlabs.authorization/tasks/include_vars.yml:2:3
+
+1 ---
+2 - name: include os specific variables
+    ^ column 3
+
+failed: [localhost] (item=<WORK>/roles/hadenlabs.authorization/vars/main.yml) => {"ansible_facts": {}, "ansible_included_var_files": [], "ansible_loop_var": "item", "changed": false, "item": "<WORK>/roles/hadenlabs.authorization/vars/main.yml", "message": "Could not find or access 'debian.yml'\nSearched in:\n\t<WORK>/roles/hadenlabs.authorization/vars/debian.yml\n\t<WORK>/roles/hadenlabs.authorization/debian.yml\n\t<WORK>/roles/hadenlabs.authorization/tasks/vars/debian.yml\n\t<WORK>/roles/hadenlabs.authorization/tasks/debian.yml\n\t<WORK>/vars/debian.yml\n\t<WORK>/debian.yml on the Ansible Controller.", "msg": "Task failed: Action failed: Unknown error."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

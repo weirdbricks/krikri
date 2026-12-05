@@ -84,3 +84,55 @@ describe "include_vars: of a file whose top level is not a mapping" do
     FileUtils.rm_rf(src_dir) if src_dir
   end
 end
+
+describe "include_vars: of a file missing after with_first_found picked one" do
+  it "reports the miss on the item and prints no task-level fatal" do
+    # hadenlabs.authorization ships vars/Debian.yml (capital D) and
+    # vars/main.yml, and loads "{{ ansible_os_family | lower }}.yml":
+    # first_found falls through to main.yml, then the include misses
+    # debian.yml. ansible-core 2.21.6 makes the found candidate a
+    # one-item loop, so the miss is that item's failure line and there
+    # is no `fatal: [host]: FAILED!` after it (issue #2370).
+    src_dir = PluginSpecHelper.tmp_path("include-vars-first-found-miss")
+    FileUtils.rm_rf(src_dir)
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "vars"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    File.write(File.join(src_dir, "roles", "myrole", "vars", "main.yml"), "---\nkey: value\n")
+    File.write(File.join(src_dir, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: include os specific variables
+        include_vars: '{{ansible_os_family | lower }}.yml'
+        with_first_found:
+          - '{{ ansible_os_family | lower }}.yml'
+          - 'main.yml'
+      YAML
+
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          ansible_os_family: Debian
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+
+    found = File.join(src_dir, "roles", "myrole", "vars", "main.yml")
+    text = output.to_s
+    status.success?.must_equal(false)
+    text.must_include("failed: [localhost] (item=#{found}) => ")
+    text.must_include("\"ansible_loop_var\": \"item\"")
+    text.must_include("\"item\": \"#{found}\"")
+    text.must_include("\"message\": \"Could not find or access 'debian.yml'\\nSearched in:\\n\\t")
+    text.wont_include("fatal: [localhost]: FAILED!")
+    # The Searched-in list and its two-head wording come from
+    # NeedleLookup.not_found_message, the one place that builds this text.
+    text.must_include("#{File.join(src_dir, "roles", "myrole", "vars", "debian.yml")}\\n\\t")
+    text.scan("Could not find or access 'debian.yml'").size.must_equal(1)
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+end
