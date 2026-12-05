@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Point apt at this case's unreadable source list] *************************
+changed: [localhost]
+
+TASK [Debian/Ubuntu Family | Installing gnupg] *********************************
+[ERROR]: Task failed: Module failed: E:Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != /usr/share/keyrings/other.asc, E:The list of sources could not be read.
+Origin: <WORK>/playbook.yml:31:7
+
+29       check_mode: false
+30
+31     - name: Debian/Ubuntu Family | Installing {{ keybase_debian_pre_reqs }}
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "E:Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != /usr/share/keyrings/other.asc, E:The list of sources could not be read."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

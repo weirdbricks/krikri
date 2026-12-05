@@ -669,6 +669,23 @@ module Krikri
         end
       end
 
+      # apt.py's get_cache() - the top of its `while True:` loop, ahead of both
+      # the update_cache pass and every package/upgrade/deb branch: build the
+      # python-apt cache, whose construction is what parses apt's own source
+      # list. A list apt cannot read raises apt_pkg.Error right there and
+      # get_cache's handler fail_json()s with the exception's text, so the task
+      # dies with that text and nothing else. In check mode the cache pass below
+      # only *claims* "Would update apt cache", so this engine used to report ok
+      # against a list apt itself refuses (issue #2365: darkwizard242.keybase's
+      # check run re-ran the role against the list its own warm run broke), and
+      # a plain name install with no cache flag reaches its install shell with
+      # the list equally unread. aptclean() is main()'s FIRST action and
+      # exit_json()s a clean-only task before the loop opens anything - the
+      # clean block above mirrors that and has already returned.
+      if crash = apt_cache_open_crash(->remote_exec(String), @vars)
+        return cache_open_failure_result(crash)
+      end
+
       # python-apt opens the cache with APT::Default-Release set and raises
       # SystemError("E:The value ... is invalid ...") for an unknown release -
       # an unhandled module exception, surfaced as "Task failed: Module failed:"
@@ -2679,8 +2696,7 @@ module Krikri
       # below retried a source-list parse error five times (issue #2364's
       # apt_repository sibling).
       if apt_source_list_unreadable?(update_result) && !apt_corrupt_lists?(update_result[:stderr])
-        @omit_cache_updated = true
-        return PluginResult.new(changed: false, failed: true, msg: apt_fetch_failure_reason(update_result))
+        return cache_open_failure_result(apt_fetch_failure_reason(update_result))
       end
       fetch_failed = apt_fetch_failed?(update_result) &&
                      (update_result[:exit_code] == 0 || !apt_lock_held?(update_result[:stderr]))
@@ -2710,6 +2726,18 @@ module Krikri
         )
       end
       nil
+    end
+
+    # apt.py's get_cache() fail_json(msg=to_native(e)), the shape every path
+    # that reaches an unopenable cache reports: the exception's own text IS the
+    # task's msg, so the fatal dict quotes it bare - unlike a module that DIED
+    # on the exception (an import-time apt_pkg.Error, an uncaught cache.open),
+    # whose msg carries the "Task failed: Module failed:" prefix (see
+    # PluginResult.module_crash). get_cache runs before the retvals assignment
+    # in main(), so a fail_json from it carries no cache keys at all.
+    private def cache_open_failure_result(detail : String) : PluginResult
+      @omit_cache_updated = true
+      PluginResult.new(changed: false, failed: true, msg: detail)
     end
 
     # Check if cache should be updated based on validity time
