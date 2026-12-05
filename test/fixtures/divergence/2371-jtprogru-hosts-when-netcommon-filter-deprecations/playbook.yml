@@ -1,0 +1,20 @@
+---
+# The task krikri-role-tester's round29941515 found diverging in
+# jtprogru.hosts (see NOTES.md). The role's `set internal IP.` task is kept
+# verbatim, but the play runs it against localhost with its loop list pinned
+# to one literal address: the role loops over the host's own gathered
+# `ansible_all_ipv4_addresses`, which would put this machine's address into
+# the transcript. `gather_facts: false` drops the setup task the role never
+# needs to reach the failing clause.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    host_prefix: '10.110.0.0/24'
+  tasks:
+    - name: "hosts | set internal IP."
+      set_fact:
+        main_internal_ipv4: "{{ item }}"
+      when: host_prefix | ansible.netcommon.network_in_usable( item )
+      with_items:
+        - 10.110.0.5

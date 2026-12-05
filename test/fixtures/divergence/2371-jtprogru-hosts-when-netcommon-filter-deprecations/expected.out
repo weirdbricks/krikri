@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [hosts | set internal IP.] ************************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in expression: No filter named 'ansible.netcommon.network_in_usable'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     host_prefix: '10.110.0.0/24'
+14   tasks:
+15     - name: "hosts | set internal IP."
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in expression: No filter named 'ansible.netcommon.network_in_usable'.
+Origin: <WORK>/playbook.yml:18:13
+
+16       set_fact:
+17         main_internal_ipv4: "{{ item }}"
+18       when: host_prefix | ansible.netcommon.network_in_usable( item )
+               ^ column 13
+
+failed: [localhost] (item=10.110.0.5) => {"ansible_loop_var": "item", "changed": false, "item": "10.110.0.5", "msg": "Task failed: A 'when' expression failed: Syntax error in expression: No filter named 'ansible.netcommon.network_in_usable'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The `ansible.module_utils.common._collections_compat` module is deprecated. This feature will be removed from ansible-core version 2.24. Use `collections.abc` from the Python standard library instead.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[DEPRECATION WARNING]: Importing 'to_text' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

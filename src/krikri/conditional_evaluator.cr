@@ -3050,6 +3050,16 @@ module Krikri
         elsif byte == '|'.ord
           if matched = filter_name_at(bytes, i + 1)
             name, after = matched
+            # Jinja's compiler asks ansible's loader for the name, and the
+            # loader imports the whole plugins/filter package of the
+            # collection that owns it BEFORE it can find (or fail to find)
+            # the name - so a clause naming one of that collection's
+            # filters prints the directory's deprecated module_utils import
+            # lines even when no such filter exists and the clause then
+            # fails (issue #2371: jtprogru.hosts' `when: host_prefix |
+            # ansible.netcommon.network_in_usable(item)`, a filter netcommon
+            # 8.1.0 no longer ships - real still printed its three lines).
+            PythonFilterRunner.emit_collection_filter_import_deprecations([name])
             unless VariableSubstitutor::FilterEngine.known_filter_name?(name) ||
                    VariableSubstitutor::JinjaRenderer.known_filter?(name) ||
                    KrikriJinjaFilters.ensure_shared_python_filter(name, vars)
