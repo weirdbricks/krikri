@@ -1,0 +1,35 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Check Terraform version] *************************************************
+skipping: [testhost]
+
+TASK [Determine Terraform checksums] *******************************************
+skipping: [testhost]
+
+TASK [Download Terraform] ******************************************************
+[ERROR]: Task failed: object of type 'dict' has no attribute 'content'
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29       register: terraform_checksums
+30
+31     - name: Download Terraform
+         ^ column 7
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'content'
+Origin: <WORK>/playbook.yml:35:19
+
+33                dest="/usr/local/src/terraform_{{ terraform_version }}_linux_amd64.zip"
+34                checksum="sha256:{{ item.split(' ') | first }}"
+35       with_items: "{{ terraform_checksums.content.split('\n') | select('search', 'linux_amd64') | list | first }}"
+                     ^ column 19
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: object of type 'dict' has no attribute 'content'"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=2    rescued=0    ignored=0   
+

@@ -252,7 +252,21 @@ module Krikri
         end
 
         signal_before = KrikriJinja.miss_count
-        result = expression_evaluator_for(vars_context).evaluate(bare)
+        result = begin
+          expression_evaluator_for(vars_context).evaluate(bare)
+        rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
+          # A filter that raised over a value the lenient chain had already
+          # fabricated from a missing attribute is not the failure real
+          # ansible reports: its undefined MARKER stops the chain at the
+          # miss (issue #2354, azavea.terraform's
+          # `checksums.content.split('\n') | select(...) | list | first`
+          # in `with_items:`). Ask the shared consumed-miss verdict first;
+          # a genuine empty-sequence failure with no miss in the span keeps
+          # its own wording.
+          raise ex unless (probe_msg = Krikri.consumed_miss_message(bare, vars_context, signal_before))
+
+          raise UndefinedVariableError.new(probe_msg)
+        end
 
         # The strict-undefined probe (see Krikri.strict_undefined_probe_
         # message): a loop source whose expression CONSUMED a missing
@@ -260,9 +274,7 @@ module Krikri
         # over one) fails the task in ansible-core 2.19 with the
         # attribute-shaped error, before any loop typing is considered
         # (live-verified matrix vs 2.19.11).
-        if KrikriJinja.miss_count > signal_before &&
-           !Krikri.probe_has_side_effecting_call?(bare) &&
-           (probe_msg = Krikri.strict_undefined_probe_message(bare, vars_context))
+        if (probe_msg = Krikri.consumed_miss_message(bare, vars_context, signal_before))
           raise UndefinedVariableError.new(probe_msg)
         end
 

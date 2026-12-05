@@ -794,6 +794,38 @@ describe "undefined loop: source is strict" do
     output.must_include("'undefined_var' is undefined")
     output.must_include("failed=1")
   end
+
+  # Issue #2354 (azavea.terraform, live-verified vs ansible-core 2.21.6): a
+  # check-mode-skipped `uri` registers a result with no `content` key, and
+  # the role's loop source read `checksums.content`, then split/selected/
+  # listed it and took `first`. The lenient chain built an empty list out of
+  # the undefined sentinel, so `first` raised its own "No first item,
+  # sequence was empty." and that hard failure preempted the strict probe -
+  # the task still failed, but with a message real ansible never prints (its
+  # marker stops the chain at the miss).
+  it "reports a consumed attribute miss rather than the filter failure it caused" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          terraform_checksums:
+            skipped: true
+        tasks:
+          - name: looped
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_items: "{{ terraform_checksums.content.split('\\n') | select('search', 'linux_amd64') | list | first }}"
+          - name: sentinel
+            ansible.builtin.debug:
+              msg: "SENTINEL-SHOULD-NOT-RUN"
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("object of type 'dict' has no attribute 'content'")
+    output.wont_include("No first item")
+    output.wont_include("SENTINEL-SHOULD-NOT-RUN")
+    output.must_include("failed=1")
+  end
 end
 
 # Strict-undefined semantics for the loop-source LIST's own literal

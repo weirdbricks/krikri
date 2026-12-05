@@ -1958,6 +1958,29 @@ module Krikri
     nil
   end
 
+  # The ONE answer to "did this expression's lenient evaluation consume a
+  # missing attribute/key, and therefore fail with that miss?": the strict
+  # probe's message, or nil when the miss was tolerated (or no miss
+  # happened at all). Every strict-undefined EMITTER asks here - the
+  # task-arg/set_fact span, the structured-arg seam, a nested templated
+  # value, a loop source - so a new call site inherits the wording instead
+  # of re-deriving it (this message has had to be re-fixed at call site
+  # after call site; see the emitters below).
+  #
+  # *signal_before* is KrikriJinja.miss_count sampled before the lenient
+  # evaluation: a delta means some lookup produced an undefined value
+  # somewhere in the span, and only then is the (expensive) probe worth a
+  # second evaluation. A value that is itself template text can fail
+  # without moving that counter, so strict_probe_candidate? is ORed in. The
+  # probe stays the sole authority - a miss signal is only a hint - and a
+  # side-effecting lookup(...)/query(...) is never evaluated twice.
+  def self.consumed_miss_message(expr : String, vars : Hash(String, JSON::Any), signal_before : Int32) : String?
+    return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
+    return nil if probe_has_side_effecting_call?(expr)
+
+    strict_undefined_probe_message(expr, vars)
+  end
+
   # The innermost strict-failure message of the templated value owned by
   # the name a strict probe blamed, or nil when the name's value renders
   # fine (the outer message was a genuine miss) or the name is not a
@@ -2281,9 +2304,8 @@ module Krikri
           # a module arg fails the task there, not silently (live-verified
           # matrix vs 2.19.11). The probe runs BEFORE the memo write so a
           # raising evaluation is never cached as a value.
-          if VarSubstitutor.strict_span_active? && value_has_no_probe_side_effect?(inner_expr) &&
-             (KrikriJinja.miss_count > signal_before || Krikri.strict_probe_candidate?(inner_expr, vars)) &&
-             (msg = Krikri.strict_undefined_probe_message(inner_expr, vars))
+          if VarSubstitutor.strict_span_active? &&
+             (msg = Krikri.consumed_miss_message(inner_expr, vars, signal_before))
             # ansible-core 2.19 words a nested value whose own template is
             # an undefined-source chain piped FIRST through mandatory with
             # the mandatory filter-plugin wrapper, not the plain undefined
@@ -2352,13 +2374,6 @@ module Krikri
           raise Krikri::FilterPluginError.new(msg[start..], detail)
         end
         nil
-      end
-
-      # Side-effect gate for whole_span_structured's strict probe - the
-      # same convention bracket_index_failure_message applies (a second
-      # evaluation of a pipe lookup must never run the command twice).
-      private def self.value_has_no_probe_side_effect?(expr : String) : Bool
-        !expr.includes?("lookup(") && !expr.includes?("query(")
       end
 
       # The pure, single-level bare indirection (`x: "{{ y }}"` - no
@@ -5235,9 +5250,7 @@ module Krikri
       ensure
         self.class.exit_strict_span
       end
-      if (KrikriJinja.miss_count > signal_before || Krikri.strict_probe_candidate?(expr, @vars)) &&
-         !Krikri.probe_has_side_effecting_call?(expr) &&
-         (msg = Krikri.strict_undefined_probe_message(expr, @vars))
+      if (msg = Krikri.consumed_miss_message(expr, @vars, signal_before))
         raise UndefinedVariableError.new(msg)
       end
       # A strict whole-expression evaluation that read a DEFERRED container
@@ -5603,12 +5616,26 @@ module Krikri
             # whose consumer tolerates undefined answers instead of
             # failing.
             extract_miss_tolerant_render(stripped, e)
+          rescue e : VariableSubstitutor::FilterEngine::FilterFailureError
+            # A filter whose own body raised over a value the LENIENT
+            # pipeline had already fabricated from a missing attribute
+            # ("No first item, sequence was empty." over the empty list
+            # `select` built out of one) reports a failure real ansible
+            # never reaches: its undefined MARKER stops the chain at the
+            # miss, so the MISS owns the message (issue #2354,
+            # azavea.terraform's `checksums.content.split('\n') |
+            # select('search', ...) | list | first`). Same verdict the probe
+            # reaches below for a chain that does NOT raise - the signal
+            # gate keeps a genuine empty-sequence failure (no miss anywhere
+            # in the span) worded exactly as before.
+            if (msg = Krikri.consumed_miss_message(stripped, @vars, signal_before))
+              raise UndefinedVariableError.new(msg)
+            end
+            raise e
           ensure
             self.class.exit_strict_span
           end
-          if (KrikriJinja.miss_count > signal_before || Krikri.strict_probe_candidate?(stripped, @vars)) &&
-             !Krikri.probe_has_side_effecting_call?(stripped) &&
-             (msg = Krikri.strict_undefined_probe_message(stripped, @vars))
+          if (msg = Krikri.consumed_miss_message(stripped, @vars, signal_before))
             raise UndefinedVariableError.new(msg)
           end
           if rendered == "undefined" &&

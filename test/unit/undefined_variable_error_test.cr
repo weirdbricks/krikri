@@ -368,6 +368,31 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
     end
   end
 
+  # Issue #2354 (azavea.terraform, live-verified vs ansible-core 2.21.6): a
+  # check-mode-skipped `uri` registers a result with no `content` key, and the
+  # role's `checksums.content.split('\n') | select('search', 'linux_amd64') |
+  # list | first` then built an EMPTY list out of the lenient undefined
+  # sentinel, so `first` raised "No first item, sequence was empty." and that
+  # hard failure preempted the strict probe. Real ansible stops at the miss:
+  # its undefined marker never reaches `first`.
+  describe "a filter chain that raises over a consumed miss" do
+    it "reports the missing attribute instead of the sequence failure" do
+      vars = {"terraform_checksums" => JSON.parse(%({"skipped": true}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::UndefinedVariableError, /object of type 'dict' has no attribute 'content'/) do
+        sub.substitute("{{ terraform_checksums.content.split('\\n') | select('search', 'linux_amd64') | list | first }}", strict: true)
+      end
+    end
+
+    it "keeps the sequence failure when nothing in the span missed" do
+      vars = {"r" => JSON.parse(%({"content": ""}))}
+      sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+      assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, /No first item, sequence was empty\./) do
+        sub.substitute("{{ r.content.split('\\n') | select('search', 'linux_amd64') | list | first }}", strict: true)
+      end
+    end
+  end
+
   # Round 952063 (christiangda.amazon_cloudwatch_agent): the strict
   # undefined probes matched Jinja2's bare boolean/null literal spellings
   # against REGEX_BARE_VAR_REF as if they were variable NAMES, so both a
