@@ -3544,7 +3544,7 @@ module Krikri
     # Whether real's callback dies exporting this task's skipped result, so
     # that its result line (and the deprecations riding it) never reach the
     # console. The mechanism is
-    # ResultDisplay.emit_callback_skipped_dispatch_failure's: a `no_log:` that
+    # ResultDisplay.emit_callback_dispatch_failure's: a `no_log:` that
     # is a template resolving to `omit` is the trigger, while any other shape
     # leaves the result's `no_log` a real bool. The RAW expression is
     # re-rendered against live vars, like resolve_task_no_log above - with no
@@ -3552,11 +3552,9 @@ module Krikri
     # `{{ item.no_log | default(omit) }}` reaches `omit` through the undefined
     # item it is given on a when:-false skip.
     private def skipped_result_callback_dropped?(task : Task, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
-      expr = task.no_log_expr
-      return false unless expr
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
-      return false unless VarSubstitutor.new(vars: vars).substitute(expr) == OMIT_SENTINEL
-      Krikri::ResultDisplay.emit_callback_skipped_dispatch_failure(item_level)
+      return false unless Krikri::ResultDisplay.no_log_renders_omit?(task, vars)
+      Krikri::ResultDisplay.emit_callback_dispatch_failure(item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped")
       true
     end
 
@@ -5994,6 +5992,29 @@ module Krikri
     # inventory) yield nil so no origin ever gets mislabeled.
     private def undef_chain_var_origin(task : Task, missing : String, reachable_from : String? = nil, first_leaf : Bool = false, host : Host? = nil) : FileVarOrigin?
       value_failure_var_origin(task, "'#{missing}' is undefined", skip_key: missing, required_text: missing, reachable_from: reachable_from, first_leaf: first_leaf, host: host)
+    end
+
+    # The task's own `vars:` entry whose VALUE reads *missing* as a whole
+    # identifier - real labels a chain cause reached through such a value at
+    # that value's own source position when no var-layer DEFINITION of the
+    # missing name exists to point at (issue #2378:
+    # `vars: {json_item: "{{ item | from_json }}"}` under a `when:` reading
+    # json_item, with `item` the task's never-bound loop variable, pins the
+    # cause at the json_item value - live-verified vs 2.21.6). nil when no
+    # single entry matches, so an ambiguous shape keeps the two-record block
+    # #undef_chain_var_origin's own scan leaves it with.
+    private def task_var_reference_origin(task : Task, missing : String, reachable_from : String? = nil) : FileVarOrigin?
+      return nil if reachable_from && reachable_from.matches?(/(?<![A-Za-z0-9_])#{Regex.escape(missing)}(?![A-Za-z0-9_])/)
+      matches = [] of FileVarOrigin
+      task.vars.each do |key, value|
+        next if key == missing
+        raw = value.raw
+        next unless raw.is_a?(String) && whole_identifier_text?(raw, missing)
+        origin = task.vars_origins[key]?
+        next unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
+        matches << origin
+      end
+      matches.size == 1 ? matches[0] : nil
     end
 
     # The unique var-layer DEFINITION whose templated own value (a plain
@@ -8771,7 +8792,8 @@ module Krikri
             # `when: - nodejs_version == _nodejs_version_short`), ansible
             # fails on that direct reference and keeps the two-record block.
             !raw.match(/\b#{Regex.escape(m[1])}\b/) &&
-            (origin = undef_chain_var_origin(task, m[1], reachable_from: raw))
+            (origin = undef_chain_var_origin(task, m[1], reachable_from: raw) ||
+                      task_var_reference_origin(task, m[1], reachable_from: raw))
         # 2.21's clause label rides EVERY stanza of the block, the shortened
         # middle link included (ansible-core 2.21.6 prints "A 'when'
         # expression failed: Error while evaluating conditional." before the

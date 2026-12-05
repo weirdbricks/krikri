@@ -1,0 +1,52 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Create list of configured runners] ***************************************
+[ERROR]: Task failed: 'registered_runners_json_result' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Create list of configured runners
+        ^ column 7
+
+<<< caused by >>>
+
+'registered_runners_json_result' is undefined
+Origin: <WORK>/playbook.yml:13:13
+
+11       vars:
+12         json_item: "{{ item | from_json }}"
+13       loop: "{{ registered_runners_json_result.container.Output | trim('\n') | split('\n') }}"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'registered_runners_json_result' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[ERROR]: A 'when' expression failed: Error while evaluating conditional: 'item' is undefined
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:14:13
+
+12         json_item: "{{ item | from_json }}"
+13       loop: "{{ registered_runners_json_result.container.Output | trim('\n') | split('\n') }}"
+14       when: "'Executor' in json_item"
+               ^ column 13
+
+<<< caused by >>>
+
+'item' is undefined
+Origin: <WORK>/playbook.yml:12:20
+
+10         registered_gitlab_runner_names: "{{ registered_gitlab_runner_names + [json_item['msg']] }}"
+11       vars:
+12         json_item: "{{ item | from_json }}"
+                      ^ column 20
+

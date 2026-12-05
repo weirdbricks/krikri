@@ -1621,6 +1621,25 @@ module Krikri
           ErrorBlock::Node.new(detail, source_context: source_context,
             help_text: "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."))
         ErrorBlock.emit_stderr(label)
+      elsif (m = detail.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)) &&
+            (task_pos = task_origin_position(task)) &&
+            (clause = conditional_cause_position(task, "when", nil, task_pos)) &&
+            !clause[:raw].matches?(/(?<![A-Za-z0-9_])#{Regex.escape(m[1])}(?![A-Za-z0-9_])/) &&
+            (cause_origin = undef_chain_var_origin(task, m[1], reachable_from: clause[:raw]) ||
+                            task_var_reference_origin(task, m[1], reachable_from: clause[:raw]))
+        # A deferred loop when:-failure reached through a failing var VALUE
+        # is the three-record chain emit_when_error_chain builds for the
+        # non-deferred shape: ErrorBlock's brief message concatenates the
+        # clause-labelled middle link with the bare cause, giving real's
+        # head line, and the two events follow as their own records - the
+        # middle link at the when: token, the cause at the value that read
+        # it (issue #2378, live-verified vs 2.21.6).
+        label = ErrorBlock::Node.new("#{WHEN_EXPRESSION_FAILED_PREFIX}Error while evaluating conditional.",
+          source_context: source_context)
+        label.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+          ErrorBlock::Node.new("'#{m[1]}' is undefined",
+            source_context: ErrorBlock.origin_context(cause_origin.path, cause_origin.line, cause_origin.column)))
+        ErrorBlock.emit_stderr(label)
       else
         ErrorBlock.emit_stderr(ErrorBlock::Node.new(inner, source_context: source_context))
       end

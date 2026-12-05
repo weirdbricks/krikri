@@ -2376,12 +2376,24 @@ module Krikri
         return false
       end
       unless defer_display
+        # A when:-failure is recorded before ansible post-validates no_log:,
+        # so a `no_log:` templating to omit makes real's callback die
+        # exporting the result: neither the [ERROR] chain, the FAILED! line
+        # nor the "...ignoring" suffix prints - only the export failure's
+        # dispatch warning (live-verified vs 2.21.6, issue #2378). The
+        # oneline callback's own line is a different shape and stays.
+        # Decided on the same minimal-fallback vars the skip path uses (see
+        # #skipped_result_callback_dropped?): this funnel holds no live vars.
+        dropped = item_label.nil? && !Krikri::Oneline.enabled? &&
+                  Krikri::ResultDisplay.no_log_renders_omit?(task)
         # no_log is a task-level security control: the conditional's
         # error text embeds the rendered condition, which can quote
         # variable values the task asked to keep out of the output.
         # Ansible stamps _ansible_no_log onto these action failures and
         # shows the censored JSON - mirror that shape here.
-        if Krikri::Oneline.enabled?
+        if dropped
+          Krikri::ResultDisplay.emit_callback_dispatch_failure("v2_runner_on_failed")
+        elsif Krikri::Oneline.enabled?
           # A looped task's per-item when-failure prints nothing here -
           # the loop's aggregate line carries it.
           unless item_label
@@ -2456,7 +2468,7 @@ module Krikri
         else
           puts "fatal: [#{host_label}]#{suffix}: FAILED! => #{msg}".colorize(:red)
         end
-        puts "...ignoring".colorize(:red) if ignore_errors && !Krikri::Oneline.enabled?
+        puts "...ignoring".colorize(:red) if ignore_errors && !Krikri::Oneline.enabled? && !dropped
       end
       register_name = task.register
       unless register_name.nil? || register_name.empty?
@@ -2487,8 +2499,16 @@ module Krikri
     # a *prior* iteration's real "changed" result into a later iteration
     # whose own task was skipped, wrongly running the dependent task.
     private def print_batched_skip(task : Task, host : Host, vars_context : Hash(String, JSON::Any)) : Nil
-      puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix(task.when_condition)).colorize(:cyan)
       @results[host.name]["skipped"] += 1
+      # The same export crash the solo path's perform_skip drops the print
+      # for (see #skipped_result_callback_dropped?): a batch member's skip is
+      # decided before ansible post-validates no_log:, so real's callback
+      # dies on the omit sentinel it stored and prints only the dispatch
+      # failure warning - live-verified vs 2.21.6, issue #2378, where the
+      # role's four skipped `no_log: "{{ x | default(omit) }}"` tasks each
+      # printed a "skipping:" line real's transcript does not carry.
+      return if skipped_result_callback_dropped?(task, item_level: false, vars_context: vars_context)
+      puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix(task.when_condition)).colorize(:cyan)
     end
 
     # Populates @task_group for *tasks* (a flat task list - a play's own
@@ -2566,6 +2586,12 @@ module Krikri
       # [ERROR] block ahead of the crash block's own (issue #1997,
       # dev-sec.ssh-hardening's quoted `#jinja2: trim_blocks:` header).
       chain_needed = chain_failure_msg.is_a?(String) && result.try(&.["_ansible_when_error_emitted"]?).try(&.as_bool?) == true
+      # ...unless the member's no_log: rendered to omit: real's callback dies
+      # exporting that result, so neither the chain, its held deprecations
+      # nor the fatal line reach the console - only the export failure's
+      # dispatch warning, which the result's own display prints (see
+      # ResultDisplay.mark_callback_export_dropped, issue #2378).
+      chain_needed = false if chain_needed && result && Krikri::ResultDisplay.callback_export_dropped?(result)
       # Same "when the task is reached, not at batch-build time" rule for
       # the output captured during when: evaluation and step preparation
       # (issue #489's warnings, issue #979's read deprecations): the
@@ -2731,7 +2757,14 @@ module Krikri
             # rather than all at once here during batch-build.
             member_state = :skip unless when_passes?(task, vars_context, host, shared: member_substitutor, defer_stats: true, defer_display: true)
           rescue ex : WhenEvaluationError
-            cache[task] = {when_error_result(ex, task, host, pre_keyword_failure: true), vars_context}
+            # Marked with the live vars in hand, like the solo raise: a
+            # no_log: that really renders to omit makes real's callback die
+            # exporting this failure, so only its dispatch warning prints
+            # (see ResultDisplay.mark_callback_export).
+            member_result = Krikri::ResultDisplay.mark_callback_export(
+              when_error_result(ex, task, host, pre_keyword_failure: true),
+              Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context))
+            cache[task] = {member_result, vars_context}
             # A member whose when: RAISED is a failed task, not a skipped
             # one, and Ansible aborts the play at it - so the group's
             # remaining members must never reach the target. Without this
@@ -3893,12 +3926,28 @@ module Krikri
         # result's (already per-item-origin-decorated) msg. The chain
         # dedups identical repeats only.
         unless defer_when_chain
-          # The clause's own fact reads print before the [ERROR] chain -
-          # real's exception rendering follows the deprecations.
-          ResultDisplay.replay_open_task_deprecation_capture
-          emit_when_error_chain(task, ex.message || "", host, loop_item: loop_item, loop_index: loop_index, cause_text: ex.cause_text)
+          # A when:-failure is recorded before ansible post-validates
+          # no_log:, so a `no_log:` templating to omit makes real's callback
+          # die exporting the result: nothing reaches the console but the
+          # export failure's dispatch warning - no chain, no FAILED! line,
+          # and none of the clause's own deprecations either (issue #2378).
+          # The pipeline display (ResultDisplay) prints that warning.
+          unless Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context)
+            # The clause's own fact reads print before the [ERROR] chain -
+            # real's exception rendering follows the deprecations.
+            ResultDisplay.replay_open_task_deprecation_capture
+            emit_when_error_chain(task, ex.message || "", host, loop_item: loop_item, loop_index: loop_index, cause_text: ex.cause_text)
+          end
         end
-        return when_error_result(ex, task, host, loop_item: loop_item, loop_index: loop_index, pre_keyword_failure: true)
+        result = when_error_result(ex, task, host, loop_item: loop_item, loop_index: loop_index, pre_keyword_failure: true)
+        # Marked here, where the live vars can tell a real omit from a
+        # defined falsy no_log: only the former's export crashes real's
+        # callback (see ResultDisplay.mark_callback_export). A looped
+        # caller's per-item display is not this path (defer_when_chain).
+        unless defer_when_chain
+          return Krikri::ResultDisplay.mark_callback_export(result, Krikri::ResultDisplay.no_log_renders_omit?(task, vars_context))
+        end
+        return result
       end
 
       # A delegated task's CONNECTION is the delegated host's, not the

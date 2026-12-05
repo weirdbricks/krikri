@@ -116,19 +116,27 @@ module Krikri
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(dump))}"
     end
 
-    # Real's default callback dies exporting a skipped result whose
-    # `no_log:` templated to the omit sentinel, and prints no result line at
-    # all. A skip is recorded BEFORE ansible post-validates the keyword, so
-    # `Task.update_result_no_log` (playbook/base.py) stores its internal
-    # `Sentinel` class in the result's `no_log` field; exporting that result
-    # for the callback then raises `Type 'type' is unsupported for variable
-    # storage`, and `TaskQueueManager.send_callback` reports the failed
-    # dispatch instead of the line (live-verified vs ansible-core 2.21.6,
-    # issue #2165 - the same crash as #852). The banner and the recap
-    # counters are unaffected, only the result line - so this block takes its
-    # place, deduplicated by full text like every other ansible warning.
-    def self.emit_callback_skipped_dispatch_failure(item_level : Bool) : Nil
-      method_name = item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped"
+    # Real's default callback dies exporting a result whose `no_log:`
+    # templated to the omit sentinel, and prints no result line at all. Such
+    # a result is recorded BEFORE ansible post-validates the keyword (a
+    # `when:` skip, or a `when:`/loop-source failure, which all raise ahead
+    # of that pass), so `Task.update_result_no_log` (playbook/base.py) stores
+    # its internal `Sentinel` class in the result's `no_log` field; exporting
+    # that result for the callback then raises `Type 'type' is unsupported
+    # for variable storage`, and `TaskQueueManager.send_callback` reports the
+    # failed dispatch instead of the line (live-verified vs ansible-core
+    # 2.21.6, issue #2165 - the same crash as #852 - and #2378 for the
+    # failed shape). A failure raised AFTER post-validation (a module's own
+    # non-zero rc, an args-templating failure) carries a real bool in that
+    # field instead and keeps its normal display, so callers must only take
+    # this path for the pre-keyword shapes. The banner and the recap counters
+    # are unaffected, only the result line - so this block takes its place,
+    # deduplicated by full text like every other ansible warning.
+    #
+    # *method_name* names the callback method whose dispatch real reports:
+    # v2_runner_on_skipped for a solo skip, v2_runner_item_on_skipped per
+    # loop item, v2_runner_on_failed for a task-level failure.
+    def self.emit_callback_dispatch_failure(method_name : String) : Nil
       ErrorBlock.emit_rendered_stderr(
         "[WARNING]: Callback dispatch '#{method_name}' failed for plugin 'default': Type 'type' is unsupported for variable storage.\n" \
         "\n" \
@@ -142,6 +150,44 @@ module Krikri
         "<class 'ansible.module_utils.common.sentinel.Sentinel'>\n" \
         "\n"
       )
+    end
+
+    # Whether *task*'s `no_log:` is a template rendering to the omit
+    # sentinel - the value that makes real's callback export crash (see
+    # emit_callback_dispatch_failure), so its result line never prints. Any
+    # other shape (a literal bool, or a template resolving to one) leaves
+    # the result exportable. Rendered against *vars_context* when the caller
+    # has the task's live vars; the minimal fallback resolves an undefined
+    # name - the shape every observed case takes - to `omit` as well.
+    def self.no_log_renders_omit?(task : Task?, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      expr = task.try(&.no_log_expr)
+      return false unless expr
+      vars = vars_context || {"ansible_check_mode" => JSON::Any.new(false)} of String => JSON::Any
+      VarSubstitutor.new(vars: vars).substitute(expr) == OMIT_SENTINEL
+    end
+
+    # Result marker recording whether real's callback dies exporting this
+    # failure, decided where the task's live vars are available (the raise
+    # sites) so a display reached later, without them, cannot fall back to
+    # the undefined-name guess and swallow an error real prints. Always
+    # written, value and all: a defined falsy no_log reaches display as an
+    # ordinary failure. register: strips every `_ansible_*` key, so it
+    # never reaches a registered var.
+    CALLBACK_EXPORT_DROPPED_KEY = "_ansible_callback_export_dropped"
+
+    def self.mark_callback_export(result : JSON::Any, dropped : Bool) : JSON::Any
+      hash = result.as_h?.try(&.dup)
+      return result unless hash
+      hash[CALLBACK_EXPORT_DROPPED_KEY] = JSON::Any.new(dropped)
+      JSON::Any.new(hash)
+    end
+
+    def self.callback_export_dropped?(result : JSON::Any) : Bool
+      result.as_h?.try(&.[CALLBACK_EXPORT_DROPPED_KEY]?).try(&.as_bool?) == true
+    end
+
+    def self.callback_export_decided?(result : JSON::Any) : Bool
+      result.as_h?.try(&.has_key?(CALLBACK_EXPORT_DROPPED_KEY)) == true
     end
 
     # Merge a loop item's bindings into a per-item result hash the way
@@ -1550,6 +1596,20 @@ module Krikri
       # a documented, deliberately-not-yet-matched cosmetic gap - so only
       # the NON-loop (no item_label) case takes the single-line dump.
       if failed && item_label.nil?
+        # A failure raised before the task's keywords were post-validated
+        # (a `when:`/loop-source raise) whose `no_log:` templated to omit
+        # hits the export crash emit_callback_dispatch_failure documents, so
+        # real prints neither the [ERROR] block, the FAILED! dump, nor the
+        # "...ignoring" suffix - only the dispatch-failure warning (the
+        # session_timeout task of stylers.ansible-gitlab-runner, issue
+        # #2378). Its recap counters and register still land. The raise
+        # sites decide with the task's live vars and mark the result; the
+        # expr fallback covers a path that reached display without them.
+        if Krikri.pre_keyword_failure_result?(result) && !Krikri::Oneline.enabled? &&
+           (callback_export_decided?(result) ? callback_export_dropped?(result) : no_log_renders_omit?(source_task))
+          emit_callback_dispatch_failure("v2_runner_on_failed")
+          return
+        end
         # Ansible's stdout callbacks strip failed/skipped/_ansible_* before
         # dumping (as_callback_task_result), so the FAILED! dump carries
         # neither "failed": true nor any _ansible_* key.

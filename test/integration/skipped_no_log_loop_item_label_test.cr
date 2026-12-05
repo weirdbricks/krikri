@@ -244,4 +244,57 @@ describe "skipped loop item labels under a raw-truthy no_log" do
     output.must_include("skipping: [localhost]")
     output.wont_include("Callback dispatch")
   end
+
+  # Issue #2378: a failing `when:` is recorded before the keyword
+  # post-validation too, so the same export crash eats the failure's whole
+  # display - no [ERROR] chain, no FAILED! line, no "...ignoring" - leaving
+  # only the dispatch failure for v2_runner_on_failed. Found on
+  # stylers.ansible-gitlab-runner's
+  # `when: gitlab_runner_session_server_session_timeout`, a role default of
+  # 1800.
+  it "prints no error block for a when failure whose no_log resolves to omit" do
+    status, output = run_skipped_no_log_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: omit no_log when failure
+            ansible.builtin.command: echo never
+            no_log: '{{ hide_secrets | default(omit) }}'
+            when: 1800
+      YAML
+
+    status.success?.must_equal(false)
+    output.wont_include("[ERROR]")
+    output.wont_include("fatal: [localhost]")
+    output.wont_include("Task failed")
+    output.must_include("[WARNING]: Callback dispatch 'v2_runner_on_failed' failed for plugin 'default': Type 'type' is unsupported for variable storage.")
+    output.must_include("<class 'ansible.module_utils.common.sentinel.Sentinel'>")
+    output.scan("[WARNING]: Callback dispatch 'v2_runner_on_failed'").size.must_equal(1)
+    output.must_include("failed=1")
+  end
+
+  # `default(omit)` yields omit only when the variable is really absent: a
+  # defined (falsy) one leaves no_log a bool, so the result exports fine and
+  # the failure's usual block and dump print.
+  it "keeps a when failure's block when its no_log variable is defined" do
+    status, output = run_skipped_no_log_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          hide_secrets: false
+        tasks:
+          - name: defined no_log when failure
+            ansible.builtin.command: echo never
+            no_log: '{{ hide_secrets | default(omit) }}'
+            when: 1800
+      YAML
+
+    status.success?.must_equal(false)
+    output.must_include("A 'when' expression failed")
+    output.must_include("fatal: [localhost]: FAILED!")
+    output.wont_include("Callback dispatch")
+    output.must_include("failed=1")
+  end
 end
