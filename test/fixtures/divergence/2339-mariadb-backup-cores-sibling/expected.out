@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [mariadb_dirs : MariaDB | Creating directories] ***************************
+[ERROR]: Task failed: 'mariadb' is undefined
+
+Task failed.
+Origin: <WORK>/roles/mariadb_dirs/tasks/main.yml:2:3
+
+1 ---
+2 - name: MariaDB | Creating directories
+    ^ column 3
+
+<<< caused by >>>
+
+'mariadb' is undefined
+Origin: <WORK>/roles/mariadb_dirs/defaults/main/9_merge.yml:3:17
+
+1 ---
+2
+3 MARIADB_CONFIG: "{{ default_mariadb | combine(mariadb, recursive=true) }}"
+                  ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: 'mariadb' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

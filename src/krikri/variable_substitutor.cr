@@ -2977,9 +2977,17 @@ module Krikri
     # expression reaches (see ExpressionReadPaths and #with_preparing_leaf).
     # Only a LEAF entry can carry that, so the container whose own
     # preparation is in progress never blocks its members' reads.
+    #
+    # The whole stack is scanned, not just the top: an unreached member's own
+    # template can resolve FURTHER variables (`other: "{{ inner }}"`, whose
+    # value is `"{{ ansible_memtotal_mb }}"`), and those render only in
+    # service of a member real never runs - so the read they make is equally
+    # one real never makes, whichever frame happens to be innermost
+    # (live-verified against 2.21.6, issue #2339: reading a dict's `keep`
+    # sibling prints nothing while reading the fact-bearing member itself
+    # prints its block).
     private def self.current_leaf_unreached? : Bool
-      top = @@preparing_vars[Fiber.current]?.try(&.last?)
-      !!(top && top.leaf && top.unreached)
+      @@preparing_vars[Fiber.current]?.try(&.any? { |preparing| preparing.leaf && preparing.unreached }) || false
     end
 
     # Runs *block* with *text* registered as the nested leaf being
@@ -2999,7 +3007,7 @@ module Krikri
     def self.with_preparing_leaf(text : String, & : -> T) : T forall T
       top = @@preparing_vars[Fiber.current]?.try(&.last?)
       return yield unless top && top.text.nil? && top.container && !top.name.empty?
-      unreached = !VariableSubstitutor::ExpressionReadPaths.reached?(top.name, top.container, text)
+      unreached = unreached_container_leaf?(top, text)
       return yield unless unreached || text.includes?("ansible_") || vars_dict_named_in_text?(text)
       (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
         PreparingVar.new(top.host_name, top.name, text, top.container, true, false, unreached))
@@ -3008,6 +3016,51 @@ module Krikri
       ensure
         pop_preparing_var
       end
+    end
+
+    # Whether the container member being re-rendered is one real ansible
+    # never runs. Two placements qualify:
+    #
+    #  - the expression being evaluated reads the member's OWN container
+    #    through an access (`pdir.usr` never runs the `home` sibling) or hands
+    #    it to a filter/test/call, which walks only its DIRECT members, so
+    #    everything deeper waits for an access (see
+    #    ExpressionReadPaths#reached?);
+    #  - the container is INLINED into another variable's own template -
+    #    `MARIADB_CONFIG: "{{ default_mariadb | combine(mariadb,
+    #    recursive=true) }}"` - whose operation never names it at all. ansible
+    #    renders nothing of that operand, so only the members the reading
+    #    operation's access reaches are ever templated (issue #2339,
+    #    live-verified against 2.21.6: `{{ merged.backup.enabled }}` prints
+    #    nothing while `{{ merged.backup.compression_cores }}` prints the
+    #    leaf's block). See #enclosing_var_reaches?.
+    private def self.unreached_container_leaf?(top : PreparingVar, text : String) : Bool
+      reaches = enclosing_var_reaches?(top, text)
+      return !reaches unless reaches.nil?
+      !VariableSubstitutor::ExpressionReadPaths.reached?(top.name, top.container, text)
+    end
+
+    # Whether the ACCESS the reading operation makes of the variable whose own
+    # value INLINES the container reaches the member at *text*. nil - no
+    # verdict, the container's own read path decides - when no variable's own
+    # template encloses this render, when that operation records no access to
+    # it (a whole-value read finalizes every member, and a probe outside any
+    # expression cannot place one), or when the member cannot be placed
+    # uniquely.
+    private def self.enclosing_var_reaches?(top : PreparingVar, text : String) : Bool?
+      stack = @@preparing_vars[Fiber.current]?
+      return nil unless stack && stack.size > 1
+      enclosing = nil
+      stack[0...-1].reverse_each do |preparing|
+        next unless preparing.text
+        enclosing = preparing
+        break
+      end
+      return nil unless enclosing
+      access = VariableSubstitutor::ExpressionReadPaths.narrowed_read_paths(enclosing.name)
+      return nil unless access
+      path = leaf_components(top.container, text) || return nil
+      access.any? { |candidate| VariableSubstitutor::ExpressionReadPaths.access_covers?(candidate, path) }
     end
 
     # The key/index path of the unique leaf inside *container* whose

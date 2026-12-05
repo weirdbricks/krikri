@@ -1,0 +1,11 @@
+---
+- name: MariaDB | Creating directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: 0755
+    owner: 'root'
+    group: 'root'
+  loop:
+    - "{{ MARIADB_CONFIG.config.path_base }}"
+    - '/etc/systemd/system/mariadb@.service.d'

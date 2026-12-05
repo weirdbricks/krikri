@@ -329,6 +329,36 @@ private INJECT_FACTS_CELLS = {
               "2 role_var_family: \"{{ ansible_os_family }}\"\n" \
               "                   ^ column 18\n\n" + INJECT_FACTS_FOOTER,
   ),
+
+  # 11. A container member no access reaches, handed to a filter as an OPERAND
+  # inside another variable's own template (`merged: "{{ defaults | combine(...)
+  # }}"`). ansible renders nothing of the operand, so the fact-bearing leaf one
+  # level down never runs and the read prints no block - while krikri, which
+  # renders a container whole when it resolves it, used to print it at the
+  # leaf's own defaults line (issue #2339: ansibleguy.infra_mariadb's
+  # `MARIADB_CONFIG: "{{ default_mariadb | combine(mariadb, recursive=true) }}"`).
+  "filter operand sibling" => InjectFactsCell.new(
+    placement: "unreached member of a filter operand",
+    playbook: <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          defaults:
+            keep: false
+            backup:
+              enabled: false
+              cores: "{% if ansible_processor_cores - 2 > 0 %}{{ ansible_processor_cores - 2 }}{% else %}1{% endif %}"
+          merged: "{{ defaults | combine({'keep': true}, recursive=true) }}"
+        tasks:
+          - name: read a sibling of the fact-bearing leaf
+            ansible.builtin.debug:
+              msg: "{{ merged.backup.enabled }}"
+      PLAYBOOK
+    files: {} of String => String,
+    flags: [] of String,
+    expected: "",
+  ),
 }
 
 private def write_inject_facts_cell(dir : String, cell : InjectFactsCell) : Nil
@@ -408,6 +438,10 @@ describe "INJECT_FACTS_AS_VARS trigger matrix" do
 
   it "attributes a consumed role var to the role's vars file" do
     run_inject_facts_cell("role vars value").must_equal(INJECT_FACTS_CELLS["role vars value"].expected)
+  end
+
+  it "stays silent for a member no access reaches in a filter operand" do
+    run_inject_facts_cell("filter operand sibling").must_equal("")
   end
 
   # ── pending cells: expected behaviour NOT verified against real ansible ──
