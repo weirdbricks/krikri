@@ -650,9 +650,10 @@ module Krikri
       # out". Every read on the connection times out that way - the wait
       # for the response head as much as the body copy - so both
       # fetch_url's OSError text and get_url's copyfileobj text depend on
-      # the URL scheme, not on anything in the response.
+      # the URL scheme, not on anything in the response. Worded once, in
+      # FetchUrlFailure, which the curl-based key fetch shares.
       def self.read_timeout_reason(scheme : String) : String
-        scheme.downcase == "https" ? "The read operation timed out" : "timed out"
+        FetchUrlFailure.read_timeout_reason(scheme)
       end
 
       # Streams the response body onto the staging path. perm 0666 (not
@@ -732,14 +733,15 @@ module Krikri
       # waiting for the response head is a bare timeout on the socket
       # layer, which fetch_url's OSError branch prefixes with
       # "Connection failure: " and whose own text is python's
-      # scheme-dependent read-timeout wording (see
-      # read_timeout_reason). Crystal reports the two with different
-      # messages.
+      # scheme-dependent read-timeout wording. Both strings come from
+      # FetchUrlFailure#timeout_info_msg, the one place that words them
+      # (the curl-based key fetch needs the same two). Crystal reports
+      # the two with different messages.
       private def self.timeout_failure(ex : IO::TimeoutError, scheme : String) : FetchError
         if connect_timeout?(ex)
-          FetchError.new(FetchError::Kind::UrlError, "Request failed: <urlopen error timed out>")
+          FetchError.new(FetchError::Kind::UrlError, FetchUrlFailure.timeout_info_msg(scheme, connected: false))
         else
-          FetchError.new(FetchError::Kind::ConnectionFailure, "Connection failure: #{read_timeout_reason(scheme)}")
+          FetchError.new(FetchError::Kind::ConnectionFailure, FetchUrlFailure.timeout_info_msg(scheme, connected: true))
         end
       end
 
