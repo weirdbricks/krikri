@@ -14,6 +14,7 @@ require "../module_utils_deprecations"
 # The owner:/group: setter failure wording is owned by one helper so the
 # display-side matching here cannot drift from what the plugins emit.
 require "../plugin_helpers/file_attrs"
+require "../plugin_helpers/module_crash_wording"
 require "./error_block"
 # The become-failure key-rejection below reads the shared become message
 # constants. They live in a leaf file (plugin_manager.cr re-exports them
@@ -1243,7 +1244,7 @@ module Krikri
     # same params' fail_json and success results do).
     def self.module_crash_result?(result : JSON::Any) : Bool
       return false unless Krikri.result_failed_flag(result)
-      (result["msg"]?.try(&.as_s?) || "").starts_with?("Task failed: Module failed: ")
+      ModuleCrashWording.crash_msg?(result["msg"]?.try(&.as_s?) || "")
     end
 
     # Display task result with appropriate formatting.
@@ -3410,7 +3411,7 @@ module Krikri
       # `except`). The context event itself never prints - the link does not
       # follow.
       if crash_context
-        detail = msg.starts_with?("Task failed: Module failed: ") ? msg["Task failed: Module failed: ".size..] : msg
+        detail = ModuleCrashWording.detail(msg)
         return root.with_chain(ErrorBlock::DIRECT_CAUSE, true,
           ErrorBlock::Node.new("Module failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true,
             ErrorBlock::Node.new(detail).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))))
@@ -3424,8 +3425,8 @@ module Krikri
       # strip the prefix back to the bare detail before rebuilding the
       # generic "Module failed." chain - otherwise the block renders the
       # prefix twice (issue #949).
-      if msg.starts_with?("Task failed: Module failed: ")
-        detail = msg["Task failed: Module failed: ".size..]
+      if ModuleCrashWording.crash_msg?(msg)
+        detail = ModuleCrashWording.detail(msg)
         return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Module failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(detail)))
       end
 
@@ -3437,7 +3438,7 @@ module Krikri
       # bare ValueError kills the module). The detail-carrying crash above
       # collapses instead, so this shape needs its own chain; the empty
       # source context on the child keeps the fold from swallowing it.
-      if msg == "Task failed: Module failed."
+      if msg == ModuleCrashWording::BARE
         return ErrorBlock::Node.new(msg, source_context: origin)
           .with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("", source_context: ""))
       end

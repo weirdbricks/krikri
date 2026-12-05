@@ -2,6 +2,7 @@ require "json"
 require "digest/sha1"
 require "big"
 require "./param_sentinels"
+require "./plugin_helpers/module_crash_wording"
 require "./python_literal"
 # The systemd unused-params warning below goes through
 # Krikri::ResultDisplay.emit_action_warning; without this require the
@@ -106,8 +107,8 @@ module Krikri
     end
 
     # The module API's wrapper around an uncaught module exception (see
-    # Failure#module_crash?).
-    MODULE_CRASH_PREFIX = "Task failed: Module failed: "
+    # Failure#module_crash?), spelled once in ModuleCrashWording.
+    MODULE_CRASH_PREFIX = ModuleCrashWording::PREFIX
 
     # Params the sweep environment's collections mark removed_in_version:
     # passing one deprecates at module bootstrap (the general

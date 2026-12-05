@@ -223,9 +223,7 @@ module Krikri
       if wrap = lookup.invalid_repo
         # Uncaught InvalidRepository escape: ansible's module-outer wrapper
         # builds the fatal result (round 5331000's live shape).
-        result = PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{wrap}")
-        result.key_order = FATAL_MODULE_KEY_ORDER
+        result = PluginResult.module_crash(wrap, key_order: FATAL_MODULE_KEY_ORDER, include_detail: false)
         return result
       end
       existing_image = lookup.image

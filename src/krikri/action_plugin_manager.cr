@@ -1,6 +1,7 @@
 require "json"
 require "./needle_lookup"
 require "./module_utils_deprecations"
+require "./plugin_helpers/module_crash_wording"
 require "./variable_substitutor"
 require "./base_action_plugin"
 require "./template_action_plugin"
@@ -302,7 +303,7 @@ module Krikri
       # ansible-core 2.21.6 + ansible.posix 2.1.0, issue #1306).
       return true if hash["_ansible_module_never_ran"]?.try(&.as_bool?)
       hash["failed"]?.try(&.as_bool?) == true &&
-        (hash["msg"]?.try(&.as_s?) || "").starts_with?("Task failed: Module failed: ")
+        ModuleCrashWording.crash_msg?(hash["msg"]?.try(&.as_s?) || "")
     end
 
     # Puts *entries* ahead of the deprecations the result already lists (the

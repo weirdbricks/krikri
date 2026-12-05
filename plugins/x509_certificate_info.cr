@@ -233,8 +233,7 @@ module Krikri
     # unavailable)" bookkeeping - same shape assemble.cr/mount.cr use
     # for their module crashes.
     private def module_crash_result(detail : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+      PluginResult.module_crash(detail)
     end
 
     private def asn1_time(value : JSON::Any?) : Time?

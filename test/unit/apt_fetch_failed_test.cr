@@ -86,6 +86,26 @@ describe "apt fetch-failure detection and FetchFailedException retry loop (round
     end
   end
 
+  # apt's "The list of sources could not be read." line is ReadMainList's
+  # own failure marker - python-apt raises it from apt.Cache()
+  # CONSTRUCTION, so both retry loops have to fail fast instead of
+  # retrying it like a fetch failure (issue #2364).
+  describe "#apt_source_list_unreadable?" do
+    it "detects apt's source-list read failure (issue #2364 keybase shape)" do
+      unreadable = {
+        exit_code: 100,
+        stdout:    "",
+        stderr:    "E: Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != \nE: The list of sources could not be read.\n",
+      }
+      FetchFailedHostClass.new.apt_source_list_unreadable?(unreadable).must_equal(true)
+    end
+
+    it "returns false for a plain fetch failure and for a clean update" do
+      FetchFailedHostClass.new.apt_source_list_unreadable?(APT_UPDATE_FETCH_FAILED).must_equal(false)
+      FetchFailedHostClass.new.apt_source_list_unreadable?(APT_UPDATE_FETCH_CLEAN).must_equal(false)
+    end
+  end
+
   describe "#apt_fetch_failed_update_retry" do
     it "stays unrecovered and emits one warn pair per failed attempt" do
       stub = FetchFailedStubExec.new([APT_UPDATE_FETCH_FAILED])
@@ -198,6 +218,45 @@ describe "apt plugin round-1100002 result shapes" do
       File.read(counter).strip.to_i.must_equal(2)
     end
   end
+
+  # Issue #2364's apt-side sibling: an unreadable source list is an
+  # apt_pkg.Error from `apt.Cache()` construction, which apt.py's
+  # get_cache() answers with fail_json(msg=to_native(e)) - the bare
+  # diagnostic, no "Failed to update apt cache" wrapper, no retry
+  # warnings, and no cache keys (main() never got that far). Shelling that
+  # output out to the FetchFailedException loop retried a parse error the
+  # retry budget's worth of times.
+  it "fails at once with apt.py's bare msg when the source list is unreadable" do
+    shim_dir = PluginSpecHelper.tmp_path("fake-apt-get-unreadable-source-list")
+    counter = PluginSpecHelper.tmp_path("apt-get-unreadable-calls")
+    Dir.mkdir_p(shim_dir)
+    File.write("#{shim_dir}/apt-get", <<-SH)
+      #!/bin/sh
+      if [ "$1" != "update" ]; then
+        echo "fake apt-get shim: refusing subcommand $1" >&2
+        exit 99
+      fi
+      echo "x" >> "#{counter}"
+      echo "E: Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != " >&2
+      echo "E: The list of sources could not be read." >&2
+      exit 100
+      SH
+    File.chmod("#{shim_dir}/apt-get", 0o755)
+
+    with_path_prefixed(shim_dir) do
+      result = PluginSpecHelper.run("apt", {
+        "update_cache"                 => "true",
+        "update_cache_retries"         => "5",
+        "update_cache_retry_max_delay" => "0",
+      })
+
+      result.as_h.keys.must_equal(["failed", "msg", "changed", "exception"])
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("E:Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != , E:The list of sources could not be read.")
+      result["changed"].as_bool.must_equal(false)
+      File.read_lines(counter).size.must_equal(1)
+    end
+  end
 end
 
 # Writes a counting fake `apt-get` that answers `apt-get update` with the
@@ -246,4 +305,19 @@ private def with_fake_apt_get_update(recover_after : Int32 = Int32::MAX, &) : Ni
   end
 ensure
   FileUtils.rm_r(shim_dir) if shim_dir
+end
+
+# Runs the block with *shim_dir* first on PATH, restoring the previous
+# value afterwards (PATH is process-wide, hence the same mutex the fake
+# apt-get helper above uses).
+private def with_path_prefixed(shim_dir : String, &) : Nil
+  PluginSpecHelper::ENV_MUTEX.synchronize do
+    old_path = ENV["PATH"]?
+    ENV["PATH"] = "#{shim_dir}:#{old_path}"
+    begin
+      yield
+    ensure
+      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
+    end
+  end
 end

@@ -71,8 +71,7 @@ module Krikri
         # Module failed: " brief in the fatal msg, the bare exception
         # text in the [ERROR] block (same shape debconf.cr's join_crash
         # and mount.cr's os.makedirs('') already produce).
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{rule_flags}", _ansible_error_detail: rule_flags)
+        return PluginResult.module_crash(rule_flags)
       end
 
       # Ansible's main() resolves the binary with

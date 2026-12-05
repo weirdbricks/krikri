@@ -68,9 +68,7 @@ module Krikri
     # result stays bare), while the [ERROR] block is built from the bare
     # detail the engine picks up through _ansible_error_detail.
     private def crash_result(detail : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}",
-        _ansible_error_detail: detail)
+      PluginResult.module_crash(detail)
     end
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity

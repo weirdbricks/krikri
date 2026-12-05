@@ -245,8 +245,7 @@ module Krikri
     # bookkeeping - same shape mount.cr/apt.cr use for their module
     # crashes.
     private def module_crash_result(detail : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+      PluginResult.module_crash(detail)
     end
 
     # Runs validate: (with %s substituted by a temp file holding the

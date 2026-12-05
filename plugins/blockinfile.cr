@@ -482,9 +482,7 @@ module Krikri
     # ladders.
     private def atomic_move_crash(detail : String, cause_text : String?) : PluginResult
       joined = detail.empty? ? cause_text.to_s : "#{detail.rstrip(". ")}: #{cause_text}"
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{joined}",
-        _ansible_error_detail: joined)
+      PluginResult.module_crash(joined)
     end
 
     # The module tmpfile path real's crash details echo: the module staged

@@ -110,8 +110,7 @@ module Krikri
     # recovered uncaught exceptions use.
     private def head_branch_crash : PluginResult
       detail = "'NoneType' object has no attribute 'startswith'"
-      result = PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+      result = PluginResult.module_crash(detail)
       result.extra["_ansible_module_exception"] = JSON::Any.new(true)
       result
     end

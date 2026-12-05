@@ -168,8 +168,7 @@ module Krikri
         # module dict and no warnings (they are collected only by the
         # wrapper that never runs here).
         detail = ex.message.to_s
-        PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        PluginResult.module_crash(detail)
       end
     end
 

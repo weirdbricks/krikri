@@ -310,10 +310,7 @@ module Krikri
       # section, unlike a crash without a context (see
       # ResultDisplay.task_error_chain's crash_context argument).
       if @server_ips.empty?
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed.",
-          _ansible_error_detail: "",
-          _ansible_crash_context: true)
+        return PluginResult.module_crash("", crash_context: true)
       end
 
       last_error = nil.as(Exception?)

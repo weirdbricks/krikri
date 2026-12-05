@@ -193,4 +193,65 @@ describe "apt_repository update-cache retry final msg reason" do
   ensure
     FileUtils.rm_rf(dir) if dir
   end
+
+  # Issue #2364 (darkwizard242.keybase, warm run): the keybase package
+  # installs its own apt line carrying
+  # `signed-by=/usr/share/keyrings/keybase.asc`, so the role's plain line
+  # for the same repo leaves apt unable to read the source list at all.
+  # Real ansible-core 2.21.6 never enters its retry loop for that: the
+  # apt_pkg.Error comes from `apt.Cache()` construction, its `except
+  # OSError` around the block does not catch a SystemError, and the module
+  # dies - one attempt, no warnings, no "Failed to update apt cache"
+  # wrapper, and no revert_sources_list, so the line just saved stays.
+  # The crash brief is that exception's str(): the CLI's two E: diagnostics
+  # joined with ", " and the space after each marker stripped, which is how
+  # python-apt reports them (verified in-process against this box's
+  # python-apt with a conflicting sources.list: apt_pkg.Error from
+  # apt.Cache(), text "E:Malformed entry 1 in list file ... (Suite),
+  # E:The list of sources could not be read.").
+  it "fails immediately as a module crash on an unreadable source list (issue #2364)" do
+    dir = PluginSpecHelper.tmp_path("aptrepo-issue2364-unreadable")
+    log = File.join(dir, "apt-calls.log")
+    shim = File.join(dir, "apt-get")
+    FileUtils.mkdir_p(File.join(dir, "sources.list.d"))
+    File.write(shim, <<-SHIM)
+      #!/bin/sh
+      echo "$@" >> "$KRIKRI_APTREPO_CALLS"
+      if [ "$1" != "update" ]; then
+        echo "fake apt-get shim: refusing subcommand $1" >&2
+        exit 99
+      fi
+      echo "E: Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != " >&2
+      echo "E: The list of sources could not be read." >&2
+      exit 100
+      SHIM
+    File.chmod(shim, 0o755)
+
+    target = File.join(dir, "sources.list.d", "keybase.list")
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"                         => "deb http://prerelease.keybase.io/deb stable main",
+      "filename"                     => "keybase",
+      "_sources_list"                => File.join(dir, "sources.list"),
+      "_sources_list_d"              => File.join(dir, "sources.list.d"),
+      "update_cache"                 => "true",
+      "update_cache_retries"         => "5",
+      "update_cache_retry_max_delay" => "0",
+      "_environment"                 => {
+        "PATH"                 => "#{dir}:/usr/bin:/bin",
+        "KRIKRI_APTREPO_CALLS" => log,
+      }.to_json,
+    })
+
+    detail = "E:Conflicting values set for option Signed-By regarding source http://prerelease.keybase.io/deb/ stable: /usr/share/keyrings/keybase.asc != , E:The list of sources could not be read."
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Task failed: Module failed: #{detail}")
+    result.as_h.has_key?("warnings").must_equal(false)
+    # A crashed construction never gets a second attempt.
+    File.read_lines(log).size.must_equal(1)
+    # No revert_sources_list on the crash path: the line is still saved.
+    File.read(target).must_equal("deb http://prerelease.keybase.io/deb stable main\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
 end

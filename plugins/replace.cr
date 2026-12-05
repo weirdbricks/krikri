@@ -153,12 +153,7 @@ module Krikri
       # take verbatim ("latin-1", "cp1252", "us-ascii", ...).
       unless PythonCodecs.known?(encoding)
         detail = "unknown encoding: #{encoding}"
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Task failed: Module failed: #{detail}",
-          _ansible_error_detail: detail
-        )
+        return PluginResult.module_crash(detail)
       end
       # The spelling iconv converts with, or nil for a codec Python
       # resolves but no iconv here can - the file's bytes are then read
@@ -334,12 +329,7 @@ module Krikri
         # the pattern does not define) escapes replace.py's
         # `except re.error`, so it is a module CRASH, not a fail_json:
         # "unknown group name 'x'", wrapped as real wraps it.
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Task failed: Module failed: #{ex.message}",
-          _ansible_error_detail: ex.message
-        )
+        return PluginResult.module_crash(ex.message.to_s)
       end
 
       # Real counts replacements with re.subn and requires BOTH a
@@ -432,12 +422,7 @@ module Krikri
     # "Task failed: Module failed: <text>" with no rc key - distinct from
     # replace.py's own fail_json paths (live-verified vs 2.19.11).
     private def crash_result(detail : String) : PluginResult
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Task failed: Module failed: #{detail}",
-        _ansible_error_detail: detail
-      )
+      PluginResult.module_crash(detail)
     end
 
     # CPython's `re` replacement-template parser (re._parser.Tokenizer plus
