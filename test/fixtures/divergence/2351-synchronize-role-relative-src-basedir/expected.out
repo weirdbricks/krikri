@@ -1,0 +1,22 @@
+
+PLAY [krikri divergence 2351] **************************************************
+
+TASK [docker_deploy : Ensure destination directory exists] *********************
+changed: [localhost]
+
+TASK [docker_deploy : Copy the deployment] *************************************
+[ERROR]: Task failed: Module failed: rsync: [sender] change_dir "<WORK>/docker-deploy" failed: No such file or directory (2)
+rsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1394) [sender=3.5.0]
+
+Origin: <WORK>/roles/docker_deploy/tasks/main.yml:10:3
+
+ 8     mode: "0755"
+ 9
+10 - name: Copy the deployment
+     ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/rsync --delay-updates -F --compress --checksum --recursive --dirs --delete --exclude=\"*.example\" --out-format='<<CHANGED>>%i %n%L' <WORK>/docker-deploy/ <WORK>/deployment-dest", "msg": "rsync: [sender] change_dir \"<WORK>/docker-deploy\" failed: No such file or directory (2)\nrsync error: some files/attrs were not transferred (see previous errors) (code 23) at main.c(1394) [sender=3.5.0]\n", "rc": 23}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
