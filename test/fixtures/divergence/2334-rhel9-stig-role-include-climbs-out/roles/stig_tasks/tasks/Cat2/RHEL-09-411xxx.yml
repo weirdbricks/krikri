@@ -1,0 +1,9 @@
+---
+- name: "MEDIUM | RHEL-09-411095 | PATCH | RHEL 9 must not have unauthorized accounts."
+  tags:
+    - RHEL-09-411095
+    - CAT2
+  block:
+    - name: "MEDIUM | RHEL-09-411095 | PATCH | RHEL 9 must not have unauthorized accounts. | Re-parse passwd file"
+      ansible.builtin.include_tasks:
+        file: ../parse_etc_passwd.yml
