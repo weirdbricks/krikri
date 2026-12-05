@@ -1,0 +1,10 @@
+---
+# tasks file for terraforming - EL Family
+
+- name: EL Family | Installing {{ terraforming_app }}
+  ansible.builtin.gem:
+    name: "{{ terraforming_app }}"
+    state: "{{ terraforming_desired_state }}"
+    user_install: "{{ terraforming_user_install }}"
+    include_dependencies: "{{ terraforming_include_dependencies }}"
+    executable: /nonexistent/ruby/bin/gem
