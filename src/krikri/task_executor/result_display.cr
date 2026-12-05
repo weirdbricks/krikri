@@ -1047,6 +1047,19 @@ module Krikri
       result_deprecations_in_range(frames.last, 0, frames.last.size)
     end
 
+    # The same entries, restricted to the ones raised since *from* - the
+    # per-item slice a when:-false loop item's skip result carries. Real
+    # runs each iteration in its own DeferredWarningContext, so the fact
+    # read a skipped item's clause made rides that item's skip dict, and a
+    # later task looping over the registered results prints it (issue
+    # #2360, uchida.nvidia-container-runtime: the second loop's printed
+    # block was 534 bytes - the deprecations entry - short).
+    def self.result_deprecations_since(from : Int32) : Array(JSON::Any)
+      return [] of JSON::Any unless frames = @@task_deprecation_captures[Fiber.current]?
+      return [] of JSON::Any if frames.empty?
+      result_deprecations_in_range(frames.last, from, frames.last.size)
+    end
+
     # How many reads the innermost open window holds right now. Real runs
     # every loop ITERATION in its own DeferredWarningContext, so each item
     # result carries only the entries that iteration raised; krikri shares
