@@ -34,6 +34,17 @@ private TMP_DIR = begin
   File.write(File.join(dir, "nested_zip_src", "rclone-v1.76.0-linux-amd64", "rclone"), "binary")
   `cd #{File.join(dir, "nested_zip_src")} && zip -qr #{File.join(dir, "nested.zip")} rclone-v1.76.0-linux-amd64`
 
+  # A release zip whose member timestamps were recorded while the
+  # recording zone was on DST (2025-08-21 03:17:31 EDT) - the shape
+  # hashicorp's own vagrant release zip has, and what the #2367 spec
+  # needs to tell a standard-time conversion apart from real ansible's.
+  # Built under the TZ that spec pins both of its runs to, so the DOS
+  # wall clock and the UT extra field's epoch agree on any host.
+  Dir.mkdir_p(File.join(dir, "dst_zip_src"))
+  File.write(File.join(dir, "dst_zip_src", "vagrant"), "binary")
+  `TZ=America/New_York touch -d '2025-08-21 03:17:31' #{File.join(dir, "dst_zip_src", "vagrant")}`
+  `cd #{File.join(dir, "dst_zip_src")} && TZ=America/New_York zip -q #{File.join(dir, "dst.zip")} vagrant`
+
   # A zip whose listing starts with the top directory and then its nested
   # directories - bbaassssiiee.wso2db's wso2am pack shape (issue #1818).
   # With a directory member listed before its children, real's per-member
@@ -139,38 +150,6 @@ private def fresh_dest(name : String) : String
   FileUtils.rm_rf(path) if Dir.exists?(path)
   Dir.mkdir_p(path)
   path
-end
-
-# Sets every extracted regular member's mtime to the epoch real
-# ansible's ZipArchive#is_unarchived computes for it: the zipinfo -T
-# "YYYYMMDD.HHMMSS" wall-clock time converted with tm_isdst=0 (local
-# STANDARD time, never DST). unzip itself restores the UT extra field's
-# exact epoch instead, so on a DST-zone host the freshly extracted mtime
-# sits a full hour away from what ansible's timestamp comparison expects
-# and a rerun reports changed (itemize `.f..t....??`) - real ansible
-# behavior this suite has to opt OUT of explicitly per fixture to assert
-# content-only idempotency. Symlinks are skipped: ansible never compares
-# timestamps for non-regular files.
-private def align_zip_member_mtimes(zip_path : String, dest : String)
-  `zipinfo -T -s #{zip_path}`.each_line do |line|
-    pcs = line.split(/\s+/, 8)
-    next unless pcs.size == 8
-    perms = pcs[0]
-    next unless perms[0]? == '-' && pcs[6].matches?(/\A\d{8}\.\d{6}\z/)
-    m = pcs[6].match!(/\A(\d{4})(\d{2})(\d{2})\.(\d{2})(\d{2})(\d{2})\z/)
-    tm = LibC::Tm.new
-    tm.tm_year = m[1].to_i - 1900
-    tm.tm_mon = m[2].to_i - 1
-    tm.tm_mday = m[3].to_i
-    tm.tm_hour = m[4].to_i
-    tm.tm_min = m[5].to_i
-    tm.tm_sec = m[6].to_i
-    tm.tm_isdst = 0
-    epoch = LibC.mktime(pointerof(tm)).to_i64
-    target = File.join(dest, pcs[7])
-    next if File.symlink?(target) || !File.exists?(target)
-    File.utime(Time.unix(epoch), Time.unix(epoch), target)
-  end
 end
 
 describe "unarchive plugin" do
@@ -1020,10 +999,6 @@ describe "unarchive plugin" do
   it "reports changed: false on an idempotent zip rerun" do
     dest = fresh_dest("zip-idempotent")
     PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
-    # unzip restores the UT extra field's epoch, not the standard-time
-    # epoch ansible's zipinfo comparison computes - align before rerunning
-    # or a DST-zone host fails this purely on the mtime comparison.
-    align_zip_member_mtimes(File.join(TMP_DIR, "archive.zip"), dest)
 
     result = PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
 
@@ -1043,9 +1018,6 @@ describe "unarchive plugin" do
     dest = fresh_dest("zip-symlink-idempotent")
     PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "symlink.zip"), "dest" => dest})
     File.symlink?(File.join(dest, "link.txt")).must_equal(true)
-    # Only the regular member needs aligning - ansible never compares
-    # timestamps for non-regular (symlink) files.
-    align_zip_member_mtimes(File.join(TMP_DIR, "symlink.zip"), dest)
 
     result = PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "symlink.zip"), "dest" => dest})
 
@@ -1093,9 +1065,27 @@ describe "unarchive plugin" do
   it "reports changed: false on a zip rerun whose member mtime matches the zip timestamp" do
     dest = fresh_dest("zip-mtime-equal")
     PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
-    align_zip_member_mtimes(File.join(TMP_DIR, "archive.zip"), dest)
 
     result = PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
+
+    result["changed"].as_bool.must_equal(false)
+  end
+
+  it "reports changed: false on a warm zip rerun of an archive recorded in a DST zone (issue #2367)" do
+    # Regression (issue #2367): the zipinfo timestamp was converted with
+    # tm_isdst=0 - standard time - so on a host zone that honours DST
+    # krikri computed an epoch an hour away from the mtime unzip had
+    # written and re-extracted a file real ansible's
+    # ZipArchive#is_unarchived calls unchanged (darkwizard242.vagrant's
+    # "EL Family | Extract vagrant archive"). Real builds its
+    # struct_time with tm_isdst=-1, so mktime resolves the DST-less wall
+    # clock with the host's own DST rules; the TZ is pinned for both
+    # runs so that resolution is exercised on any host zone.
+    dest = fresh_dest("zip-dst-mtime-equal")
+    src = File.join(TMP_DIR, "dst.zip")
+    PluginSpecHelper.run("unarchive", {"src" => src, "dest" => dest}, env: {"TZ" => "America/New_York"})
+
+    result = PluginSpecHelper.run("unarchive", {"src" => src, "dest" => dest}, env: {"TZ" => "America/New_York"})
 
     result["changed"].as_bool.must_equal(false)
   end
@@ -1111,7 +1101,6 @@ describe "unarchive plugin" do
     # permission clause can flag it.
     dest = fresh_dest("zip-mode-changed")
     PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
-    align_zip_member_mtimes(File.join(TMP_DIR, "archive.zip"), dest)
     mode_before = File.info(File.join(dest, "src", "a.txt")).permissions.value
 
     result = PluginSpecHelper.run("unarchive", {
@@ -1132,7 +1121,6 @@ describe "unarchive plugin" do
     # its timestamp and content still match.
     dest = fresh_dest("zip-embedded-mode-changed")
     PluginSpecHelper.run("unarchive", {"src" => File.join(TMP_DIR, "archive.zip"), "dest" => dest})
-    align_zip_member_mtimes(File.join(TMP_DIR, "archive.zip"), dest)
     # File.write never sets the execute bit, so 0755 can never match the
     # mode the fixture's `zip` recorded, whatever the umask.
     File.chmod(File.join(dest, "src", "a.txt"), 0o755)
