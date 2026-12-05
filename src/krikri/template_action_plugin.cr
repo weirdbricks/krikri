@@ -237,8 +237,18 @@ module Krikri
         template_content = Krikri::SurrogateEscape.decode(template_bytes)
       end
 
-      # Render template on CONTROLLER
-      rendered_content = render_template(template_content, src)
+      # Render template on CONTROLLER. A source with no delimiter marker at
+      # all is never compiled by real: its templating engine's
+      # is_possibly_template gate hands the string back object-for-object,
+      # so no Jinja behavior reaches it - Jinja's own CRLF-to-LF lexer
+      # normalization and the trailing-newline convention included. A role
+      # that vendors stock message-of-the-day scripts (arillso.motd's
+      # 90-updates-available and friends are CRLF with no `{{`/`{%`) then
+      # keeps those CRLF bytes: real wrote them verbatim, so its converged
+      # host compares EQUAL on the check re-run, while a rendered-and-
+      # normalized LF copy read `changed` (issue #2353). Verbatim content is
+      # also what makes a non-UTF-8 source land byte-identical.
+      rendered_content = template_engine_would_render?(template_content) ? render_template(template_content, src) : template_content
       unless rendered_content
         # An invalid `#jinja2:` directive line is an UNCAUGHT Python
         # exception inside Ansible's template action plugin: the fatal
