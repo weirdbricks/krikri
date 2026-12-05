@@ -2,6 +2,7 @@ require "./executor"
 require "../controller_python"
 require "../python_filter_runner"
 require "../plugin_helpers/ansible_splitlines"
+require "../plugin_helpers/module_crash_wording"
 require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
 require "../connection_types"
@@ -5012,7 +5013,7 @@ module Krikri
       # certificate_info's invalid valid_at spec vs slurp's missing
       # source). krikri spells the crash shape with the controller's
       # "Task failed: Module failed: " msg prefix.
-      return result if hash["msg"]?.try(&.as_s?).try(&.starts_with?("Task failed: Module failed: "))
+      return result if ModuleCrashWording.crash_msg?(hash["msg"]?.try(&.as_s?) || "")
       commandish = short == "command" || short == "shell"
       spec_params = params
       # A free-form command/shell hands its argument to the module as

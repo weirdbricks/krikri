@@ -223,8 +223,7 @@ module Krikri
                    else
                      "[Errno 2] No such file or directory: '#{path}'"
                    end
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{errno_text}", _ansible_error_detail: errno_text)
+      PluginResult.module_crash(errno_text)
     end
 
     private def parse_responses(json : String) : Array(Response)?

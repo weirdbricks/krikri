@@ -2063,11 +2063,7 @@ module Krikri
     # merge a path/stat block into, unlike every fail_json path - the wire
     # dump is just changed plus msg (issue #2237).
     private def attribute_crash_result(detail : String) : PluginResult
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Task failed: Module failed: #{detail}"
-      )
+      PluginResult.module_crash(detail, include_detail: false)
     end
 
     # Python's str(OSError) shape for a failed file syscall on *path*:

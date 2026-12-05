@@ -115,8 +115,7 @@ module Krikri
       # render "None@<version>" instead; the sweep's version is the
       # parity target.
       if version && !version.empty? && state != "absent" && name.nil?
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: unsupported operand type(s) for +: 'NoneType' and 'str'")
+        return PluginResult.module_crash("unsupported operand type(s) for +: 'NoneType' and 'str'", include_detail: false)
       end
       name_version = version ? "#{name}@#{version}" : name
 

@@ -751,11 +751,9 @@ module Krikri
     private def final_rename_crash_result(ex : Exception, stage : String, dest : String, content_sha1 : String) : PluginResult
       detail = "Unable to make b'#{module_tmp_source_path}' into to '#{dest}', " \
                "failed final rename from '#{stage}': #{rename_errno_text(ex, stage, dest)}"
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}",
-        checksum: content_sha1,
-        key_order: RENAME_CRASH_KEY_ORDER,
-        _ansible_error_detail: detail)
+      result = PluginResult.module_crash(detail, key_order: RENAME_CRASH_KEY_ORDER)
+      result.extra["checksum"] = JSON::Any.new(content_sha1)
+      result
     end
 
     # The [Errno N] text the way Python str(OSError) renders it, from the

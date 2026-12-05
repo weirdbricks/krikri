@@ -283,8 +283,7 @@ module Krikri
     # the fatal msg carries the full "Task failed: Module failed: <exc>"
     # chain while the error block shows the bare exception text.
     private def unhandled_error(detail : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+      PluginResult.module_crash(detail)
     end
 
     # cryptography's generate_private_key size guards (its own ValueError

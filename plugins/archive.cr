@@ -876,8 +876,7 @@ module Krikri
         # PermissionError escapes as a module crash: the fatal dump's msg
         # carries the whole "Task failed: Module failed: <OSError>" chain
         # and no dest/path keys at all.
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        return PluginResult.module_crash(detail)
       end
 
       failure = PluginResult.new(changed: false, failed: true,

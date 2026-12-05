@@ -1,4 +1,5 @@
 require "./python_codecs"
+require "./module_crash_wording"
 
 module Krikri
   module PluginHelpers
@@ -20,7 +21,7 @@ module Krikri
       # for, or nil when the name resolves.
       def self.unknown_codec_failure(encoding : String) : String?
         return nil if PythonCodecs.known?(encoding)
-        "Task failed: Module failed: unknown encoding: #{encoding}"
+        "#{ModuleCrashWording::PREFIX}unknown encoding: #{encoding}"
       end
 
       # Bytes to UTF-8 text: {text, nil}, or {"", failure message} when the

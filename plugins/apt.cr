@@ -240,7 +240,7 @@ module Krikri
       # own "E: " spelling and the auto-install warning - instead.
       python_apt = python_apt_import
       if crash = python_apt[:crash]
-        return PluginResult.new(changed: false, failed: true, msg: "Task failed: Module failed: #{crash}", _ansible_error_detail: crash)
+        return PluginResult.module_crash(crash)
       end
 
       # Ansible's apt module rejects ANY parameter outside its own
@@ -684,7 +684,7 @@ module Krikri
           probe = remote_exec("apt-get -o APT::Default-Release=#{Process.quote(release)} check 2>&1")
           if line = probe[:stdout].lines.find(&.includes?("is invalid for APT::Default-Release"))
             detail = line.strip.sub(/\AE: /, "E:")
-            return PluginResult.new(changed: false, failed: true, msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+            return PluginResult.module_crash(detail)
           end
         end
       end
@@ -2669,6 +2669,19 @@ module Krikri
     # retry attempt - the caller then proceeds to its normal post-update
     # mtime bookkeeping.
     private def settle_update_cache_failure(update_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), update_cache_retries : Int32, update_cache_retry_max_delay : Int32) : PluginResult?
+      # An unreadable source list is the apt_pkg.Error apt.py's get_cache()
+      # catches as a SystemError and answers with fail_json(msg=to_native(e))
+      # - bare, with no retry warnings and no "Failed to update apt cache"
+      # wrapper, since the cache cannot even be constructed. Its only
+      # exception is a diagnostic naming /var/lib/apt/lists/ (the
+      # corrupt-index case apt_corrupt_lists? owns, which re-creates the
+      # lists and retries). Dumping this into the FetchFailedException loop
+      # below retried a source-list parse error five times (issue #2364's
+      # apt_repository sibling).
+      if apt_source_list_unreadable?(update_result) && !apt_corrupt_lists?(update_result[:stderr])
+        @omit_cache_updated = true
+        return PluginResult.new(changed: false, failed: true, msg: apt_fetch_failure_reason(update_result))
+      end
       fetch_failed = apt_fetch_failed?(update_result) &&
                      (update_result[:exit_code] == 0 || !apt_lock_held?(update_result[:stderr]))
       if fetch_failed

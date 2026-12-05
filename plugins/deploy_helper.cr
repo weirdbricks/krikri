@@ -402,7 +402,7 @@ module Krikri
     # once it has been coerced to '' (issue #2286).
     private def mkdir_failure(path : String, error : File::Error) : PluginResult
       detail = os_error_text(path, error)
-      PluginResult.new(changed: false, failed: true, msg: "Task failed: Module failed: #{detail}")
+      PluginResult.module_crash(detail, include_detail: false)
     end
 
     # Python's OSError.__str__ carries the errno's own wording and the path

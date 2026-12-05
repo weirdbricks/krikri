@@ -425,8 +425,7 @@ module Krikri
       # where posixpath gives "", hence the raw-slash test.
       if !existed && !path.includes?('/')
         detail = "[Errno 2] No such file or directory: b''"
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        return PluginResult.module_crash(detail)
       end
       nil
     end

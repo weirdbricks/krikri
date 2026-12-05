@@ -312,8 +312,7 @@ module Krikri
     # _ansible_error_detail bookkeeping, and mount's own os.makedirs('')).
     private def join_crash(index : Int32, type_name : String) : PluginResult
       detail = "sequence item #{index}: expected str instance, #{type_name} found"
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+      PluginResult.module_crash(detail)
     end
 
     # Does the stored selection differ from the requested value?
@@ -353,8 +352,7 @@ module Krikri
         # and the [ERROR] block shows the bare exception text - the same
         # shape as #join_crash above.
         detail = %(Failed to find required executable "debconf-get-selections" in paths: #{searched})
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        return PluginResult.module_crash(detail)
       end
 
       dump = remote_exec(shell_single_quote(found))

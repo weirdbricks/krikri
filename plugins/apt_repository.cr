@@ -489,63 +489,8 @@ module Krikri
 
       if update_cache
         retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
-        outcome = update_cache_with_repo_retry(retries)
-        if outcome[:failed]
-          # ansible-playbook's own apt_repository module rolls back
-          # the line it just wrote when the post-add cache update fails,
-          # rather than leaving a broken repo definition behind - found
-          # via robertdebock.hashicorp's own block:/rescue: pattern
-          # (modern signed-by method, falling back to the legacy apt_key
-          # method on failure): without the rollback, the modern
-          # method's own (unsigned-key, update-failed) line stayed in
-          # the SAME target file the legacy method's retry also writes
-          # to, so the legacy attempt's differently-formatted line
-          # landed ALONGSIDE it instead of alone - two conflicting
-          # `signed-by=` definitions for the same repo URL in one file,
-          # which apt itself then refuses outright ("Conflicting values
-          # set for option Signed-By"), turning one recoverable failure
-          # into two.
-          #
-          # The retry loop itself (and the "Failed to update apt cache
-          # after N retries" final wording) is ansible-core 2.19.11's
-          # own update_cache block: python-apt's Cache().update() inside
-          # `for retry in range(update_cache_retries)`, one warn pair per
-          # failed attempt, revert_sources_list before the final
-          # fail_json. python-apt raises only when apt itself reports a
-          # failed item (E:/Err: markers); a standalone "W: GPG error ...
-          # NO_PUBKEY ..." warning exits 0 and the update succeeds, the
-          # same changed outcome real ansible reports. The retry loop's
-          # Cache().update() calls all run in ONE python-apt process, and
-          # a reason whose text ended on a refused repo's "E: The
-          # repository ..." line gains the fixed two-line W:
-          # untrusted-repo prefix at its front from the second call
-          # onward (AptLockRetry.apt_fetch_attempt_reason) -
-          # live-verified against ansible-core 2.19.11 and round 29903261
-          # (marauderxtreme.local_system), whose five identical texts end
-          # on git-core's keyring warning and gain no prefix at all. The
-          # signed-repo retry shape is still caught (see
-          # AptLockRetry.apt_fetch_signature_failure?) - previously this
-          # plugin classified signature-level failures as plain
-          # nonzero-exit failures and failed fast with no retries where
-          # real warned five times with the GPG/E: text first (round
-          # 5210000, artem_shestakov.nginx).
-          rollback_line(target, normalized)
-          # Real fail_json(msg=...) carries ONLY changed=false + msg - no
-          # repo/state keys, and changed stays false (the file was
-          # reverted before failing, live-verified vs 2.19.11, round
-          # 5215000 confirm: real changed=8 vs krikri changed=9 in the
-          # recap came from this +1).
-          # 'unknown reason' only when no attempt ever ran - ansible's
-          # fallback is `err if err` on the exception OBJECT (see
-          # update_cache_with_repo_retry), so a bare FetchFailedException's
-          # empty reason is quoted verbatim.
-          result = PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Failed to update apt cache after #{retries} retries: #{retries <= 0 ? "unknown reason" : outcome[:last_reason]}"
-          )
-          result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
-          return result
+        if failure = settle_cache_update(retries) { rollback_line(target, normalized) }
+          return failure
         end
       end
 
@@ -576,21 +521,8 @@ module Krikri
 
       if update_cache
         retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
-        outcome = update_cache_with_repo_retry(retries)
-        if outcome[:failed]
-          # Same revert_sources_list semantics as the add() path above:
-          # ansible-core 2.19.11's shared update_cache block reverts the
-          # sources list before its final fail_json regardless of which
-          # direction the change went.
-          File.write(file, original_content)
-          # Same 'unknown reason' semantics as the add() path above.
-          result = PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Failed to update apt cache after #{retries} retries: #{retries <= 0 ? "unknown reason" : outcome[:last_reason]}"
-          )
-          result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
-          return result
+        if failure = settle_cache_update(retries) { File.write(file, original_content) }
+          return failure
         end
       end
 
@@ -684,7 +616,7 @@ module Krikri
     # once a repo has been refused authentication - never for the
     # tolerated failure shapes, whose reason stays identical and
     # unprefixed on every attempt (AptLockRetry helpers).
-    private def update_cache_with_repo_retry(retries : Int32) : NamedTuple(failed: Bool, last_reason: String)
+    private def update_cache_with_repo_retry(retries : Int32) : NamedTuple(failed: Bool, unreadable: Bool, last_reason: String)
       max_delay = int_param("update_cache_retry_max_delay", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRY_MAX_DELAY)
       attempt = 0
       last_reason = ""
@@ -695,8 +627,11 @@ module Krikri
       randomize = Random.rand(1000) / 1000.0
       while attempt < retries
         cache_result = remote_exec("apt-get update")
+        if apt_source_list_unreadable?(cache_result)
+          return {failed: true, unreadable: true, last_reason: apt_fetch_failure_reason(cache_result)}
+        end
         if cache_result[:exit_code] == 0 && !apt_fetch_failed?(cache_result)
-          return {failed: false, last_reason: ""}
+          return {failed: false, unreadable: false, last_reason: ""}
         end
         reason = apt_fetch_failure_reason(cache_result)
         last_reason, trailing_refusal = apt_fetch_attempt_reason(reason, trailing_refusal)
@@ -708,7 +643,59 @@ module Krikri
         @warnings << "Sleeping for #{AptRepositoryCacheRetry.sleeping_seconds(delay)} seconds, before attempting to update the cache again"
         attempt += 1
       end
-      {failed: true, last_reason: last_reason}
+      {failed: true, unreadable: false, last_reason: last_reason}
+    end
+
+    # Shared tail of add() and remove()'s `if update_cache` block: the
+    # retry loop's outcome decides between "fine, carry on" (nil) and the
+    # two failure shapes real's apt_repository.py produces.
+    #
+    # Unreadable source list (apt's "The list of sources could not be
+    # read."): python-apt's apt_pkg.Error comes from `apt.Cache()`
+    # construction, i.e. before the loop's first attempt, and
+    # apt_repository.py's only handler around that block is
+    # `except OSError`, which does not catch a SystemError - so the module
+    # dies there. No warnings, no "Failed to update apt cache after N
+    # retries" wrapper (that message belongs to the loop's own fail_json),
+    # and no revert_sources_list either: the change the module just saved
+    # stays saved (issue #2364, darkwizard242.keybase warm, where the
+    # keybase package's own `signed-by=` line and the role's plain line
+    # for the same repo coexist).
+    #
+    # Exhausted retries: ansible's loop rolls the sources list back before
+    # its final fail_json, rather than leaving a broken repo definition
+    # behind - found via robertdebock.hashicorp's own block:/rescue:
+    # pattern (modern signed-by method, falling back to the legacy apt_key
+    # method on failure): without the rollback, the modern method's own
+    # (unsigned-key, update-failed) line stayed in the SAME target file
+    # the legacy method's retry also writes to, so the legacy attempt's
+    # differently-formatted line landed ALONGSIDE it instead of alone -
+    # two conflicting `signed-by=` definitions for the same repo URL in
+    # one file, which apt itself then refuses outright, turning one
+    # recoverable failure into two. *revert* is that rollback, per
+    # direction (add strips the line it appended, remove restores the
+    # file's bytes).
+    private def settle_cache_update(retries : Int32, &revert : -> Nil) : PluginResult?
+      outcome = update_cache_with_repo_retry(retries)
+      return PluginResult.module_crash(outcome[:last_reason]) if outcome[:unreadable]
+      return nil unless outcome[:failed]
+
+      revert.call
+      # Real fail_json(msg=...) carries ONLY changed=false + msg - no
+      # repo/state keys, and changed stays false (the file was reverted
+      # before failing, live-verified vs 2.19.11, round 5215000 confirm:
+      # real changed=8 vs krikri changed=9 in the recap came from this
+      # +1). 'unknown reason' only when no attempt ever ran - ansible's
+      # fallback is `err if err` on the exception OBJECT (see
+      # update_cache_with_repo_retry), so a bare FetchFailedException's
+      # empty reason is quoted verbatim.
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Failed to update apt cache after #{retries} retries: #{retries <= 0 ? "unknown reason" : outcome[:last_reason]}"
+      )
+      result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
+      result
     end
 
     private def int_param(name : String, default : Int32) : Int32

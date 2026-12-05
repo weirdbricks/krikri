@@ -404,9 +404,7 @@ module Krikri
       # BaseException-only exits (SystemExit etc., nil from the helper,
       # or no traceback at all) still fall through to MODULE FAILURE.
       if python_module && (detail = PythonModuleRunner.uncaught_exception_detail(err_text))
-        crash = PluginResult.new(changed: false, failed: true,
-          msg: detail.empty? ? "Task failed: Module failed." : "Task failed: Module failed: #{detail}",
-          _ansible_error_detail: detail)
+        crash = PluginResult.module_crash(detail)
         return crash
       end
 

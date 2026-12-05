@@ -176,8 +176,7 @@ module Krikri
         else                           run_absent(path, state, fstab, check_mode)
         end
       rescue ex : FstabOpenCrash
-        PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{ex.detail}", _ansible_error_detail: ex.detail)
+        PluginResult.module_crash(ex.detail)
       end
     end
 
@@ -227,8 +226,7 @@ module Krikri
           # crash real renders as "Task failed: Module failed: ..." in both
           # the [ERROR] block and the fatal msg.
           detail = "[Errno 2] No such file or directory: ''"
-          return PluginResult.new(changed: false, failed: true,
-            msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+          return PluginResult.module_crash(detail)
         end
         if local_connection?
           Dir.mkdir_p(dirname)

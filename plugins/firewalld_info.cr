@@ -152,15 +152,9 @@ module Krikri
     # leaf. A message-less exception keeps the bare brief.
     private def crash_result(stderr : String) : PluginResult
       detail = exception_message(stderr)
-      msg = detail.empty? ? "Task failed: Module failed." : "Task failed: Module failed: #{detail}"
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: msg,
-        _ansible_error_detail: detail,
-        _ansible_crash_context: stderr.includes?("During handling of the above exception, another exception occurred") ||
-                                stderr.includes?("The above exception was the direct cause of the following exception"),
-      )
+      PluginResult.module_crash(detail,
+        crash_context: stderr.includes?("During handling of the above exception, another exception occurred") ||
+                       stderr.includes?("The above exception was the direct cause of the following exception"))
     end
 
     # The crash wrapper rebuilds the result from the exception alone, so the
@@ -168,7 +162,7 @@ module Krikri
     # ride along on a crash (live-verified vs 2.21.6 through `register`: the
     # registered dict is only changed/exception/failed/msg).
     def finalize_result(result : PluginResult) : PluginResult
-      return result if result.msg.starts_with?("Task failed: Module failed")
+      return result if ModuleCrashWording.crash_msg?(result.msg) || result.msg == ModuleCrashWording::BARE
       super
     end
 

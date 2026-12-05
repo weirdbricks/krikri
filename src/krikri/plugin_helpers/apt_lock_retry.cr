@@ -137,6 +137,27 @@ module Krikri
         apt_fetch_signature_failure?(result)
     end
 
+    # apt's own "The list of sources could not be read." line, printed by
+    # `pkgSourceList::ReadMainList` whenever the source list as a whole was
+    # unreadable - a malformed entry, an unknown type, or two entries for
+    # one repo whose Signed-By values conflict - a DIFFERENT failure class
+    # from a fetch. python-apt reports it as an apt_pkg.Error (a
+    # SystemError) raised by `apt.Cache()` CONSTRUCTION, i.e. before either
+    # update_cache retry loop's first attempt, so neither loop's
+    # `except FetchFailedException` bridge ever sees it. apt_repository.py's
+    # enclosing handler is `except OSError` alone, so the module dies on
+    # it: the task fails at once with "Task failed: Module failed:
+    # <diagnostics>" and no retry warnings (issue #2364,
+    # darkwizard242.keybase warm, where the keybase package's own
+    # `signed-by=` line and the role's plain one coexist), while apt.py's
+    # get_cache() turns the same exception into
+    # `fail_json(msg=to_native(e))` - the bare diagnostics, again with no
+    # retries (its SystemError branch only re-creates a corrupt
+    # /var/lib/apt/lists index, which apt_corrupt_lists? owns).
+    def apt_source_list_unreadable?(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : Bool
+      "#{result[:stdout]}\n#{result[:stderr]}".includes?("The list of sources could not be read")
+    end
+
     # The SECOND FetchFailedException shape python-apt raises:
     # `raise FetchFailedException(e)` around the SystemError apt_pkg throws
     # for repository-level errors, which the CLI surfaces as a top-level

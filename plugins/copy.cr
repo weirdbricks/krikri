@@ -1378,11 +1378,9 @@ module Krikri
     # plugin backfills it into any result lacking one (issue #1841).
     private def atomic_move_crash(detail : String, cause_text : String, content_sha1 : String) : PluginResult
       joined = "#{detail.rstrip(". ")}: #{cause_text}"
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{joined}",
-        checksum: content_sha1,
-        key_order: RENAME_CRASH_KEY_ORDER,
-        _ansible_error_detail: joined)
+      result = PluginResult.module_crash(joined, key_order: RENAME_CRASH_KEY_ORDER)
+      result.extra["checksum"] = JSON::Any.new(content_sha1)
+      result
     end
 
     # AnsibleModule.atomic_move's rename ladder (module_utils/basic.py): on

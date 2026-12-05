@@ -20,6 +20,7 @@ require "./plugin_helpers/file_attrs"
 require "./plugin_helpers/invocation_serial"
 require "./plugin_helpers/controlling_tty"
 require "./plugin_helpers/ansible_splitlines"
+require "./plugin_helpers/module_crash_wording"
 
 # Every plugin binary writes its result JSON to stdout once; keep a closed
 # pipe a catchable IO::Error on Crystal 1.22+ (see the file for why).
@@ -170,6 +171,30 @@ module Krikri
       end
     end
 
+    # AnsibleModule's top-level exception handler is real ansible's ONE
+    # place that turns an uncaught module exception into a task result; the
+    # wording lives in ModuleCrashWording so the controller-side consumers
+    # can share it. Every plugin that reports a crash builds its result
+    # here, so the msg cannot drift site by site. `detail` is also handed
+    # over as the internal `_ansible_error_detail` twin the [ERROR] block
+    # renders from, exactly as a fail_json(exception=...) does.
+    def self.module_crash(detail : String, changed : Bool = false, key_order : Array(String)? = nil,
+                          crash_context : Bool = false, include_detail : Bool = true) : PluginResult
+      result = PluginResult.new(
+        changed: changed,
+        failed: true,
+        msg: ModuleCrashWording.brief(detail),
+        key_order: key_order,
+      )
+      # The `_ansible_error_detail` twin is how the [ERROR] block gets its
+      # own text where that differs from msg; a crash whose block is the
+      # msg itself (file's attribute crash, npm/pip's Controller-side
+      # literal) leaves it off, as it did before this was centralised.
+      result.extra["_ansible_error_detail"] = JSON::Any.new(detail) if include_detail
+      result.extra["_ansible_crash_context"] = JSON::Any.new(true) if crash_context
+      result
+    end
+
     def to_json(io : IO) : Nil
       result = Hash(String, JSON::Any::Type).new
       # omit_changed reproduces Ansible's CONTROLLER-SIDE failure
@@ -238,7 +263,7 @@ module Krikri
       # Live-verified vs 2.19.11 (e.g. replace with an unknown encoding);
       # loop items' item/ansible_loop_var come after msg, which the
       # extras scan below keeps in place.
-      if @msg.starts_with?("Task failed: Module failed: ")
+      if ModuleCrashWording.crash_msg?(@msg)
         order = ["failed", "changed", "exception", "msg"]
         result.each_key do |key|
           next if key.in?("failed", "msg", "diff", "changed", "exception", "deprecations", "warnings", "_ansible_core_deprecations")

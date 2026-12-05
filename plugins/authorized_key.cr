@@ -648,9 +648,7 @@ module Krikri
     # final_rename_crash_result rides for its own rename ladder.
     private def atomic_move_crash(detail : String, cause_text : String?) : PluginResult
       joined = detail.empty? ? cause_text.to_s : "#{detail.rstrip(". ")}: #{cause_text}"
-      PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: #{joined}",
-        _ansible_error_detail: joined)
+      PluginResult.module_crash(joined)
     end
 
     # keyfile()'s manage_dir branch: os.mkdir (a single level) when
@@ -670,8 +668,7 @@ module Krikri
         File.chown(sshdir, uid, gid) unless uid == -1
       rescue e : File::Error
         detail = os_error_text(e, sshdir)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        return PluginResult.module_crash(detail)
       end
       File.chmod(sshdir, 0o700)
       nil
@@ -685,8 +682,7 @@ module Krikri
         FileUtils.mkdir_p(sshdir)
       rescue e : File::Error
         detail = os_error_text(e, sshdir)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Task failed: Module failed: #{detail}", _ansible_error_detail: detail)
+        return PluginResult.module_crash(detail)
       end
       nil
     end

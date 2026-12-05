@@ -497,8 +497,7 @@ module Krikri
       executable = @params["executable"]?
       return installed_pip_version(pip_bin) unless executable
 
-      interpreter_pip_version(executable) || PluginResult.new(changed: false, failed: true,
-        msg: "Task failed: Module failed: 'NoneType' object has no attribute 'split'")
+      interpreter_pip_version(executable) || PluginResult.module_crash("'NoneType' object has no attribute 'split'", include_detail: false)
     end
 
     # _is_present for one probe: an unresolved unparseable requirement is

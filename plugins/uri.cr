@@ -265,11 +265,10 @@ module Krikri
         end
         case scheme
         when "file", "data"
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Task failed: Module failed: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
+          return PluginResult.module_crash(
+            "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
             key_order: ["failed", "changed", "exception", "msg"],
+            include_detail: false,
           )
         when "http", "https", "ftp"
           # fall through to the ordinary failure shapes below
