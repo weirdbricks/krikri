@@ -199,7 +199,19 @@ module Krikri
       run_hosts, skip_hosts = partition_include_by_when(task, hosts, skip_conditions)
 
       skip_hosts.each do |host|
-        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+        # Real's default callback dies exporting a when:-skipped include
+        # whose no_log: rendered to the omit sentinel, so the line never
+        # prints - only the dispatch warning does (see
+        # #skipped_result_callback_dropped?; issue #2378). Decided on this
+        # host's live vars so a defined falsy no_log still prints normally;
+        # a context that cannot be built keeps the line rather than
+        # guessing, since a wrongly dropped line loses output real shows.
+        dropped = begin
+          skipped_result_callback_dropped?(task, item_level: false, vars_context: build_vars_context(task, host))
+        rescue VariableSubstitutor::FilterEngine::UnknownFilterError
+          false
+        end
+        puts Krikri::Oneline.skip_line(host.name).colorize(:cyan) unless dropped
         @results[host.name]["skipped"] += 1
         # A skipped include still registers its skip result (issue #888):
         # Ansible's register fires for the skipped include too, so a later
@@ -3017,7 +3029,15 @@ module Krikri
           # every item's failed line has printed (issue #1499).
           book_include_loop_keyword_failure(task, host, block_vars_context || base_vars_context)
         elsif !any_iteration_ran
-          puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          # The looped task's own aggregate result hits the same export crash
+          # as its items did (see #skipped_result_callback_dropped?), so its
+          # trailing bare `skipping:` line never prints either (issue
+          # #2378). A zero-item source never reaches here - it returns above
+          # - matching real's rule that the keyword's post-validation does
+          # not run for it.
+          unless skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
+            puts Krikri::Oneline.skip_line(host.name).colorize(:cyan)
+          end
           @results[host.name]["skipped"] += 1
         end
         # Ansible runs a looped include in two phases: every
@@ -3188,8 +3208,14 @@ module Krikri
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the
           # aggregate line carries them); a plain skip renders the bare
-          # `host | SKIPPED` shape.
-          unless Krikri::Oneline.enabled? && item_label
+          # `host | SKIPPED` shape. Real's callback prints nothing either
+          # when exporting this skip raises (see
+          # #skipped_result_callback_dropped?): the role's
+          # `no_log: "{{ gitlab_runner_no_log_secrets | default(omit) }}"`
+          # include_tasks: loop is skipped by its when:, and real shows only
+          # the item-level dispatch warning (issue #2378).
+          unless (Krikri::Oneline.enabled? && item_label) ||
+                 skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context)
             puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): the per-item skip must NOT
@@ -4146,7 +4172,11 @@ module Krikri
           connection_host = host.name
           shown = skipped_loop_item_censored_label(task, vars_context) || item_label
           suffix = shown ? " => (item=#{shown}) " : ""
-          unless Krikri::Oneline.enabled? && item_label
+          # Same export crash as the include_tasks: sibling above - this
+          # include_role: line drops with it when the skip cannot be
+          # exported (issue #2378's rule, second call site).
+          unless (Krikri::Oneline.enabled? && item_label) ||
+                 skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context)
             puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
           end
           @results[host.name]["skipped"] += 1

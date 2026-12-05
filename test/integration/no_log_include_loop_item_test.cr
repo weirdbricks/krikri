@@ -187,3 +187,102 @@ describe "no_log include_tasks without a loop" do
     output.wont_include("censored due to no_log")
   end
 end
+
+# Issue #2378: a `no_log: "{{ x | default(omit) }}"` renders to the omit
+# sentinel, and real's default callback raises exporting such a skip
+# result - so no skipping: line reaches the console, only the
+# dispatch-failure warning, which real prints once per callback hook.
+# stylers.ansible-gitlab-runner's looped "(Unix) Register GitLab Runner"
+# include_tasks: is skipped by its when: under exactly that no_log and
+# real's transcript carries the banner with no result line at all.
+private def run_include_role_playbook(yaml : String)
+  dir = PluginSpecHelper.tmp_path("no-log-include-role-#{Random::Secure.hex(4)}")
+  role_tasks = File.join(dir, "roles", "no_log_stub", "tasks")
+  FileUtils.mkdir_p(role_tasks)
+  File.write(File.join(role_tasks, "main.yml"), "- debug:\n    msg: role ran\n")
+  playbook = File.join(dir, "playbook.yml")
+  File.write(playbook, yaml)
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  {status, output.to_s}
+end
+
+describe "include skips under a no_log that renders to omit" do
+  it "prints no item or aggregate skip line for a looped include_tasks" do
+    _status, output = run_include_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: omitted no_log include loop
+            include_tasks: "{{ INCLUDE_PATH }}"
+            no_log: "{{ secret_flag | default(omit) }}"
+            when: false
+            loop:
+              - very-secret-item
+      YAML
+
+    output.wont_include("skipping:")
+    output.must_include("Callback dispatch 'v2_runner_item_on_skipped' failed")
+    output.must_include("Callback dispatch 'v2_runner_on_skipped' failed")
+    output.must_include("skipped=1")
+  end
+
+  it "prints no skip line for a non-looped include_tasks" do
+    _status, output = run_include_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: omitted no_log include
+            include_tasks: "{{ INCLUDE_PATH }}"
+            no_log: "{{ secret_flag | default(omit) }}"
+            when: false
+      YAML
+
+    output.wont_include("skipping:")
+    output.must_include("Callback dispatch 'v2_runner_on_skipped' failed")
+    output.must_include("skipped=1")
+  end
+
+  it "prints no skip line for a looped include_role" do
+    _status, output = run_include_role_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: omitted no_log include role loop
+            include_role:
+              name: no_log_stub
+            no_log: "{{ secret_flag | default(omit) }}"
+            when: false
+            loop:
+              - very-secret-item
+      YAML
+
+    output.wont_include("skipping:")
+    output.must_include("Callback dispatch 'v2_runner_item_on_skipped' failed")
+    output.must_include("skipped=1")
+  end
+
+  it "keeps the skip lines when the same no_log resolves false" do
+    _status, output = run_include_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          secret_flag: false
+        tasks:
+          - name: defined-false no_log include loop
+            include_tasks: "{{ INCLUDE_PATH }}"
+            no_log: "{{ secret_flag }}"
+            when: false
+            loop:
+              - very-secret-item
+      YAML
+
+    output.must_include("skipping: [localhost] => (item=None)")
+    output.must_include("skipping: [localhost]")
+    output.wont_include("Callback dispatch")
+  end
+end
