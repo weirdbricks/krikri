@@ -1701,25 +1701,41 @@ module Krikri
       # fact read in the clause deprecates, so its block comes first and
       # the delimiters one is emitted once the substitution below ran, and
       # before the evaluation itself (issue #1800).
-      pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, when_condition, "when", vars_context) if task
-      maybe_fact_alias_defined_deprecation(task, when_condition, vars_context) if task
-      # The play_hosts read deprecation raised while THIS clause evaluates
-      # gets its Origin from the clause's own source position (issue #835:
-      # bloxberg.corosync_pacemaker's import-line `when: >- ... play_hosts
-      # [0] ...` warning pointed at tasks/auth/main.yml:7:9). An
-      # import-merged clause carries the import line's when: VALUE token
-      # position outright from the parse-time source map
-      # (imported_when_origins, else inherited_when_origin); the task's own
-      # when: falls back to the same forward "when:" key scan
-      # param_value_origin performs for templated params, which also lands
-      # on the value token (column 9 for a folded `>-`). Pushed as a STACK
-      # site and popped in an ensure so nested evaluations (a lookup inside
-      # the condition rendering its own template) restore the outer one.
+      #
+      # A BLOCK's when: is only PRE-evaluated here, while real evaluates it
+      # on the block's CHILDREN - after the first child's banner, whose own
+      # name templating deprecates first. Emitting it here jumped ahead of
+      # those reads (ezamriy.epel, issue #2344), so the block is only
+      # RECORDED and replayed by the skip path; a child evaluating the
+      # inherited clause emits its own block below, Origin'd at the block's
+      # own clause token.
+      pending_delimiters_deprecation = nil
       if task
+        # The play_hosts read deprecation raised while THIS clause evaluates
+        # gets its Origin from the clause's own source position (issue #835:
+        # bloxberg.corosync_pacemaker's import-line `when: >- ... play_hosts
+        # [0] ...` warning pointed at tasks/auth/main.yml:7:9). An
+        # import-merged clause carries the import line's when: VALUE token
+        # position outright from the parse-time source map
+        # (imported_when_origins, else inherited_when_origin); the task's own
+        # when: falls back to the same forward "when:" key scan
+        # param_value_origin performs for templated params, which also lands
+        # on the value token (column 9 for a folded `>-`). Pushed as a STACK
+        # site and popped in an ensure so nested evaluations (a lookup inside
+        # the condition rendering its own template) restore the outer one.
+        inherited_clause_pos = task.block_inherited_when.try { |inherited| inherited.origins.try { |origins| origins[when_condition]? } }
         exact_pos = task.imported_when_origins.try { |origins| origins[when_condition]? } ||
                     role_when_origin_for(task, when_condition) ||
-                    task.block_inherited_when.try { |inherited| inherited.origins.try { |origins| origins[when_condition]? } } ||
+                    inherited_clause_pos ||
                     task.inherited_when_origin
+        delimiters_text = conditional_delimiters_deprecation_text(task, when_condition, "when", vars_context,
+          origin_pos: task.block? ? nil : inherited_clause_pos)
+        if task.block?
+          record_block_when_delimiters_deprecation(task, when_condition, delimiters_text)
+        else
+          pending_delimiters_deprecation = delimiters_text
+        end
+        maybe_fact_alias_defined_deprecation(task, when_condition, vars_context)
         # A BLOCK's when: is only ever pre-evaluated here (to decide
         # whether the block runs at all); ansible evaluates it on the
         # block's CHILDREN, so the deprecation a fact-alias read raises

@@ -385,6 +385,13 @@ module Krikri
     # `origins` maps each clause to its own YAML token so the clauses keep
     # the block's Origin instead of the inner task's.
     property block_inherited_when : BlockInheritedWhen?
+    # The "Conditionals should not be surrounded by templating delimiters"
+    # block each whole-template `when:` clause of a `block:` raises, keyed by
+    # the clause text. A block's condition is only PRE-evaluated here, while
+    # real evaluates it on the children - after the first child's banner - so
+    # the pre-evaluation records the block and the skip path replays it
+    # beside that clause's fact block (issue #2344).
+    property block_when_delimiters_deprecations : Hash(String, String)?
     property register : String?
     property notify : Array(String)?
     # Ansible's handler `listen:` accepts a single topic string OR a
