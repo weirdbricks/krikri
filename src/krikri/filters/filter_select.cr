@@ -93,6 +93,21 @@ module Krikri
 
       private def selectattr_matches?(item : JSON::Any, attr : String, test : String, compare_value : JSON::Any?) : Bool
         attr_value = dotted_attr_value(item, attr)
+        # An absent path is Jinja2's undefined MARKER, which ansible-core
+        # 2.19+ makes strict: consuming it (a test, bare truthiness, a
+        # `list` conversion) fails the task with "object of type '<type>'
+        # has no attribute '<part>'", while a `defined`/`undefined` test
+        # and map's `default=` still answer untouched (live-verified vs
+        # 2.21.6). This JSON pipeline has no marker to carry, so the miss
+        # is reported on the shared signal counter instead: the strict
+        # probe then re-evaluates the span and owns the wording, the same
+        # route a direct `item.attr` miss takes. Found via issue #2380 (a
+        # check-mode loop result has no `status` at all, so
+        # `selectattr('status', 'eq', 200) | first` reported "No first
+        # item, sequence was empty." where real names the miss). A JSON
+        # null under the path is a DEFINED value, so nil here is always an
+        # absent segment, never a null one.
+        KrikriJinja.note_miss if attr_value.nil?
 
         # A dict-list entry's own attribute can itself be an unrendered
         # template string - openstack.ansible-hardening's own
