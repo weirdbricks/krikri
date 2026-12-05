@@ -7190,7 +7190,7 @@ module Krikri
       return unless reads_fact || reads_vars_dict
       origin = conditional_deprecation_text(task, "that", raw, that_index, header: "", footer: "").chomp
       return if origin.empty?
-      ResultDisplay.emit_top_level_fact_deprecation(origin) if reads_fact
+      VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
     end
 
@@ -7232,7 +7232,7 @@ module Krikri
       origin = inherited_clause_origin(task, raw) ||
                conditional_deprecation_text(task, "when", raw, header: "", footer: "").chomp
       return if origin.empty?
-      ResultDisplay.emit_top_level_fact_deprecation(origin) if reads_fact
+      VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
     end
 
@@ -7285,7 +7285,7 @@ module Krikri
                      conditional_deprecation_text(block_task, "when", clause, header: "", footer: "").chomp
                    end
           unless origin.empty?
-            ResultDisplay.emit_top_level_fact_deprecation(origin) if reads_fact
+            VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
             ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
           end
         end

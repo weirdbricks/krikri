@@ -24,6 +24,7 @@ module Krikri
 
       @parsed = false
       @paths : Hash(String, Array(Array(String))?)?
+      @operand_names : Set(String)?
       @root_chain : Bool? = nil
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
@@ -31,11 +32,12 @@ module Krikri
 
       # Runs *block* with *expr* recorded as the expression being evaluated.
       # Only a dotted/subscripted expression can reach part of a container,
-      # and an object-only TEST (`x is string`) reaches none of it, so the
-      # parse is skipped - and paid lazily on the first container member
-      # render - for the vast majority of spans.
+      # an object-only TEST (`x is string`) reaches none of it, and a filter
+      # or call chain without a dot (`b | combine(patch)`) hands its OPERAND
+      # to the consumer (see #operand?), so the parse is skipped - and paid
+      # lazily on the first container member render - for the rest.
       def self.with_scope(expr : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
-        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ")
+        return yield unless expr.includes?('[') || expr.includes?('.') || expr.includes?(" is ") || expr.includes?('|')
         fiber = Fiber.current
         (@@scopes[fiber] ||= Array(ExpressionReadPaths).new).push(new(expr, vars))
         begin
@@ -55,15 +57,20 @@ module Krikri
       # or when the member cannot be placed uniquely.
       def self.reached?(name : String, container : JSON::Any?, text : String) : Bool
         return true unless stack = @@scopes[Fiber.current]?
-        scope = nil
+        path = VarSubstitutor.leaf_components(container, text) || return true
+        reached_through_scopes?(stack, name, path)
+      end
+
+      # #reached? for a member already placed at *path*: the innermost scope
+      # naming *name* decides, and an OPERAND read of it is one level deep
+      # (see #operand?).
+      private def self.reached_through_scopes?(stack : Array(ExpressionReadPaths), name : String,
+                                               path : Array(String)) : Bool
         stack.reverse_each do |candidate|
           next unless candidate.mentions?(name)
-          scope = candidate
-          break
+          return candidate.reached?(name, path)
         end
-        return true unless scope
-        path = VarSubstitutor.leaf_components(container, text) || return true
-        scope.reached?(name, path)
+        true
       end
 
       # The key/index paths the expression being evaluated subscripts *name*
@@ -80,6 +87,26 @@ module Krikri
           break
         end
         scope.try(&.accesses(name))
+      end
+
+      # The key/index paths the operation in progress subscripts *name*
+      # through, taken from the OUTERMOST scope that narrows it. A nested
+      # render re-entered through a fallback - a failing filter chain rendered
+      # again as its own bare name - records a whole-value read of that very
+      # name, and that inner scope would otherwise hide the access the real
+      # template makes (issue #2339: `MARIADB_CONFIG: "{{ default_mariadb |
+      # combine(mariadb, recursive=true) }}"` read through
+      # `MARIADB_CONFIG.config.path_base` while the merge itself is
+      # undefined). nil when no scope narrows the name: a whole-value read
+      # finalizes every member of it.
+      def self.narrowed_read_paths(name : String) : Array(Array(String))?
+        return nil unless stack = @@scopes[Fiber.current]?
+        stack.each do |candidate|
+          next unless candidate.mentions?(name)
+          next unless access = candidate.accesses(name)
+          return access
+        end
+        nil
       end
 
       # Whether the expression being evaluated reads any of *tagged* - the
@@ -113,8 +140,22 @@ module Krikri
         end
       end
 
+      # Whether the expression being evaluated READS *name* at all - through a
+      # subscript path, as a whole value, or as an OPERAND (see #operand?).
       def mentions?(name : String) : Bool
-        paths.try(&.has_key?(name)) || false
+        paths.try(&.has_key?(name)) || (operand_names.try(&.includes?(name)) || false)
+      end
+
+      # Whether the expression HANDS *name*'s container to something that only
+      # ever looks at its DIRECT members: a filter, a test or a method call.
+      # ansible's lazy containers render one level when such a consumer walks
+      # them (`b | combine(patch)`, `b | to_json` - live-verified against
+      # 2.21.6: of two fact-reading members, only the one at the container's
+      # first level trips a block, the nested one stays unrendered), while
+      # everything below that level waits for an access to reach it.
+      def operand?(name : String) : Bool
+        paths
+        operand_names.try(&.includes?(name)) || false
       end
 
       # Whether the operation being evaluated hands back the container at one
@@ -174,9 +215,12 @@ module Krikri
 
       def reached?(name : String, path : Array(String)) : Bool
         map = paths || return true
-        map.has_key?(name) || return true
-        accesses = map[name] || return true
-        accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+        if map.has_key?(name)
+          accesses = map[name] || return true
+          return accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
+        end
+        return path.size == 1 if operand_names.try(&.includes?(name))
+        true
       end
 
       # Name -> the subscript paths the expression reads it through, or nil
@@ -188,24 +232,52 @@ module Krikri
         @parsed = true
         @paths = begin
           collected = {} of String => Array(Array(String))?
+          operands = Set(String).new
           root = KrikriJinja.parse_expression(@expr)
           @root_chain = chain_node?(root)
-          collect(root, [] of String, collected) ? collected : nil
+          @operand_names = operands
+          collect(root, [] of String, collected, operands) ? collected : nil
         rescue
           nil
         end
+      end
+
+      # The names handed to a filter/test/call as an OPERAND (see #operand?).
+      private def operand_names : Set(String)?
+        paths
+        @operand_names
       end
 
       # *outer* is the subscript path applied to this node's value, ordered
       # outermost-first - so it is reversed into the container's own key
       # order once a name is reached.
       private def collect(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
-                          paths : Hash(String, Array(Array(String))?)) : Bool
-        return collect_chain(node, outer, paths) if chain_node?(node)
+                          paths : Hash(String, Array(Array(String))?),
+                          operands : Set(String)) : Bool
+        return collect_chain(node, outer, paths, operands) if chain_node?(node)
         return collect_object_only_test(node, paths) if object_only_test?(node, outer)
+        if consumer_children = call_children(node)
+          return consumer_children.all? do |child|
+            chain_node?(child) ? collect_operand(child, paths, operands) : collect(child, [] of String, paths, operands)
+          end
+        end
         children = whole_value_children(node)
         return false unless children
-        collect_all(children, paths)
+        collect_all(children, paths, operands)
+      end
+
+      # Records *node*, which a filter/test/call reads as an OPERAND: a bare
+      # name is marked as such (it keeps no read path - a consumer walks its
+      # direct members at most, see #operand?), while a subscripted chain keeps
+      # the path it reaches.
+      private def collect_operand(node : KrikriJinja::Nodes::ExprNode,
+                                  paths : Hash(String, Array(Array(String))?),
+                                  operands : Set(String)) : Bool
+        collect_chain(node, [] of String, paths, operands)
+        if name = node.as?(KrikriJinja::Nodes::NameNode)
+          operands << name.name unless paths.has_key?(name.name)
+        end
+        true
       end
 
       # Tests ansible-core hands the value it is given as an OBJECT - a type
@@ -250,14 +322,15 @@ module Krikri
       end
 
       private def collect_chain(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
-                                paths : Hash(String, Array(Array(String))?)) : Bool
+                                paths : Hash(String, Array(Array(String))?),
+                                operands : Set(String)) : Bool
         case node
         when KrikriJinja::Nodes::NameNode
           record(paths, node.name, outer)
         when KrikriJinja::Nodes::GetattrNode
-          collect_chain(node.obj, outer.try { |outer_path| outer_path + [node.attr] }, paths)
+          collect_chain(node.obj, outer.try { |outer_path| outer_path + [node.attr] }, paths, operands)
         when KrikriJinja::Nodes::GetitemNode
-          collect_subscript(node, outer, paths)
+          collect_subscript(node, outer, paths, operands)
         else
           false
         end
@@ -266,11 +339,13 @@ module Krikri
       # The key is a value read of its own (`pdir[key]` reads `key` whole); the
       # object is read through that key.
       private def collect_subscript(node : KrikriJinja::Nodes::ExprNode, outer : Array(String)?,
-                                    paths : Hash(String, Array(Array(String))?)) : Bool
+                                    paths : Hash(String, Array(Array(String))?),
+                                    operands : Set(String)) : Bool
         getitem = node.as(KrikriJinja::Nodes::GetitemNode)
-        return false unless collect(getitem.key, nil, paths)
+        return false unless collect(getitem.key, nil, paths, operands)
         component = subscript_key(getitem.key, @vars)
-        collect(getitem.obj, component.try { |key_path| outer.try { |outer_path| outer_path + [key_path] } }, paths)
+        collect(getitem.obj, component.try { |key_path| outer.try { |outer_path| outer_path + [key_path] } },
+          paths, operands)
       end
 
       # Every expression a NON-chain node reads as a whole value, or nil for a
@@ -342,8 +417,9 @@ module Krikri
       # reaches only `usr`, since an empty starting path still collects the
       # attributes (a nil one would record the whole container instead).
       private def collect_all(nodes : Enumerable(KrikriJinja::Nodes::ExprNode),
-                              paths : Hash(String, Array(Array(String))?)) : Bool
-        nodes.all? { |node| collect(node, [] of String, paths) }
+                              paths : Hash(String, Array(Array(String))?),
+                              operands : Set(String)) : Bool
+        nodes.all? { |node| collect(node, [] of String, paths, operands) }
       end
 
       private def record(paths : Hash(String, Array(Array(String))?), name : String,
