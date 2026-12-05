@@ -78,6 +78,33 @@ module Krikri
       end
     end
 
+    # copy's action plugin re-raises the loader's AnsibleFileNotFound as an
+    # empty-message AnsibleActionFail (`raise AnsibleActionFail(result=result)
+    # from ex`), and the executor renders that empty message as this prefix in
+    # front of the not-found text. It holds on EVERY connection type (local
+    # and ssh both live-verified against 2.19.11): copy's action-level fail is
+    # re-raised through the controller rather than collapsed into a
+    # "Task failed: " wrapper, unlike script/unarchive. The emitter (the
+    # executor's copy src-miss result) and the consumers (the display's
+    # caused-by chain and its no_log block gate) all go through this module so
+    # the wording and the shape tests cannot drift apart.
+    ACTION_FAIL_PREFIX = "Unexpected AnsibleActionFail error: "
+
+    def self.action_fail_message(src : String, candidates : Array(String)) : String
+      ACTION_FAIL_PREFIX + not_found_message(src, candidates)
+    end
+
+    # The not-found text inside copy's ACTION_FAIL_PREFIX wrapper when *msg*
+    # is copy's action-level src miss, nil for every other not-found wording
+    # (script/unarchive/template keep their own prefix, and a uri src miss
+    # carries "Task failed: ").
+    def self.action_fail_not_found(msg : String) : String?
+      return nil unless msg.starts_with?(ACTION_FAIL_PREFIX)
+      inner = msg[ACTION_FAIL_PREFIX.size..]
+      return nil unless inner.starts_with?("Could not find or access '") && inner.ends_with?(" on the Ansible Controller.")
+      inner
+    end
+
     # Matches DataLoader._is_role's shape: a directory that looks like a
     # role because it (or its parent) holds a main.yml/meta/tasks entry.
     def self.role_path?(path : String) : Bool

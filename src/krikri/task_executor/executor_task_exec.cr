@@ -2893,20 +2893,17 @@ module Krikri
       resolved
     end
 
-    # Ansible's own failure text for a controller-side src: miss
-    # (copy action plugin). Real 2.19.11 prefixes the fatal msg with
-    # "Unexpected AnsibleActionFail error: " on EVERY connection type
-    # (local and ssh both live-verified) - copy's action-level fail is
-    # re-raised through the controller rather than collapsed into a
-    # "Task failed: " wrapper, unlike script/unarchive. A relative src
-    # carries the full Searched-in list (Ansible's AnsibleFileNotFound
-    # paths); an absolute one carries none (Ansible's absolute lookup
-    # branch never populates one).
+    # Ansible's own failure text for a controller-side src: miss (copy action
+    # plugin). NeedleLookup owns the wording, its action-level prefix and the
+    # shape test the display side reads, so the two cannot drift. A relative
+    # src carries the full Searched-in list (Ansible's AnsibleFileNotFound
+    # paths); an absolute one carries none (Ansible's absolute lookup branch
+    # never populates one).
     private def controller_missing_copy_result(src : String, candidates : Array(String)) : JSON::Any
       result = JSON.parse({
         "changed" => false,
         "failed"  => true,
-        "msg"     => "Unexpected AnsibleActionFail error: #{NeedleLookup.not_found_message(src, candidates)}",
+        "msg"     => NeedleLookup.action_fail_message(src, candidates),
       }.to_json)
       Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_MSG_FIRST)
       result

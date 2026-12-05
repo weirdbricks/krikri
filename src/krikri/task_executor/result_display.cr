@@ -6,6 +6,9 @@ require "../oneline_output"
 require "../variable_substitutor/filter_core"
 require "../argspec_validator"
 require "../difflib"
+# copy's controller-side src-miss wording and its AnsibleActionFail wrapper
+# shape are owned by NeedleLookup, like the not-found text itself.
+require "../needle_lookup"
 # The task-result `deprecations` entries below reuse the builder
 # module_utils_deprecations already ships for a module's own deprecations -
 # one shape, so the controller-side entries cannot drift from the module
@@ -1455,9 +1458,11 @@ module Krikri
         # text ansible also composes itself and names only the target's
         # PATH entries - plus fetch_file's "Failure downloading ..."
         # wording (issue #1863), the only explanation of a failed remote
-        # download and what real always shows. Every other failure's
-        # block would echo the very thing this control exists to hide,
-        # so those stay suppressed.
+        # download and what real always shows, and copy's controller-side
+        # src miss (issue #2369), whose action-level AnsibleFileNotFound
+        # never passes through the module result no_log censors. Every
+        # other failure's block would echo the very thing this control
+        # exists to hide, so those stay suppressed.
         # Everything else matches Ansible 2.19.11: a solo failed no_log
         # task prints the censored fatal dump (which carries no secret)
         # plus "...ignoring" when ignore_errors: caught it; ok/changed
@@ -1885,6 +1890,19 @@ module Krikri
       # wins here: suppressing it hides the only explanation of the
       # failure the role produces.
       return true if msg.starts_with?("Failure downloading ")
+      # copy's controller-side src miss (issue #2369, observed on
+      # githubixx.etcd's no_log "Copy certificates"): the copy ACTION
+      # plugin resolves src on the controller and raises AnsibleFileNotFound
+      # before any module result exists, so the censoring no_log applies to
+      # a module result never reaches this msg - real prints the block above
+      # the censored per-item line (live-verified vs 2.21.6, for the role's
+      # templated `{{ dir }}/{{ item }}` src and for a relative one).
+      # Like fetch_file's download failure above, the block is the only
+      # explanation of the failure the role produces, and it names one
+      # controller-side path per attempt (the src ansible itself searched),
+      # never a file's contents. NeedleLookup owns the wrapper shape, so
+      # this gate cannot drift from the emitter.
+      return true if NeedleLookup.action_fail_not_found(msg)
       # copy's missing-parent check (issue #644): real prints the block
       # for a no_log copy whose dest's parent is absent (live-verified
       # against 2.19.11), and its wording echoes the destination directory.
@@ -1982,16 +2000,17 @@ module Krikri
     # is emitted by TaskExecutor's own emit_when_error_chain, including
     # the `when:` value's own Origin), or no_log hides the result -
     # except the messages no_log_error_block_allowed? clears (copy's
-    # fixed required-argument texts, debconf's get_bin_path miss,
-    # command/shell's non-zero return code, assert's literal fail_msg),
-    # the classes whose
+    # fixed required-argument texts and its controller-side src miss,
+    # debconf's get_bin_path miss, command/shell's non-zero return code,
+    # assert's literal fail_msg), the classes whose
     # uncensored block carries no secret (see above).
     private def self.emit_task_error_block(source_task : Task?, result : JSON::Any, msg : String, loop_item : JSON::Any? = nil) : Nil
       return unless source_task
       # no_log's block suppression is lifted only for the messages
       # no_log_error_block_allowed? clears (copy's fixed controller-side
-      # required-argument texts, issue #271; debconf's get_bin_path miss,
-      # issue #578; command/shell's non-zero return code, issue #623) -
+      # required-argument texts, issue #271, and its controller-side src
+      # miss, issue #2369; debconf's get_bin_path miss, issue #578;
+      # command/shell's non-zero return code, issue #623) -
       # ansible's own block here carries the raw msg, which would
       # otherwise echo the data no_log exists to hide. The no_log
       # display branch calls this method only for those messages already;
@@ -3664,8 +3683,9 @@ module Krikri
         # the header - so the "<<< caused by >>>" section exists at all
         # (Ansible's message_lines puts the sentence on the not-found line
         # for an absolute src, below the Searched-in list otherwise).
-        if msg.starts_with?("Unexpected AnsibleActionFail error: Could not find or access '")
-          not_found = msg["Unexpected AnsibleActionFail error: ".size..]
+        # NeedleLookup owns that shape; the no_log gate asks it the same
+        # question.
+        if (not_found = NeedleLookup.action_fail_not_found(msg))
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Unexpected AnsibleActionFail error.").with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(not_found)))
         elsif msg.starts_with?("Task failed: Could not find or access '") && msg.ends_with?(" on the Ansible Controller.")
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, controller_file_not_found_node(msg["Task failed: ".size..]))
