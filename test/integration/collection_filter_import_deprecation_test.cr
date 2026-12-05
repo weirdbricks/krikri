@@ -66,6 +66,33 @@ private def assert_emitted_in_order(text : String, first : String, second : Stri
   (second_index < third_index).must_equal(true, text)
 end
 
+# Run a playbook whose single task gates on `when_condition` and return the
+# combined output, a failing run included: a `when:` naming a filter nothing
+# implements kills the task, and that transcript is exactly what this site has
+# to match.
+private def run_when_condition_playbook(name : String, when_condition : String) : String
+  playbook = File.tempname("filter-import-when-#{name}", ".yml")
+  File.write(playbook, <<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        host_prefix: '10.0.0.0/24'
+      tasks:
+        - set_fact:
+            marker: "{{ item }}"
+          when: #{when_condition}
+          with_items:
+            - 10.0.0.1
+    YAML
+
+  output = IO::Memory.new
+  Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+  output.to_s
+ensure
+  File.delete(playbook) if playbook && File.exists?(playbook)
+end
+
 describe "collection filter plugin import deprecations" do
   it "prints netcommon's filter-directory imports for a filter name in a dead branch" do
     text = run_dead_branch_template("netcommon", "ansible.netcommon.ipaddr('private')")
@@ -104,5 +131,28 @@ describe "collection filter plugin import deprecations" do
     text.scan(TO_NATIVE_LINE).size.must_equal(1, text)
     text.scan(TO_TEXT_LINE).size.must_equal(1, text)
     assert_emitted_in_order(text, COMPAT_LINE, TO_NATIVE_LINE, TO_TEXT_LINE)
+  end
+
+  it "prints the collection's imports for a filter name in a when: clause (issue #2371)" do
+    # A `when:` expression compiles through the same Jinja environment as a
+    # template, so ansible's loader imports netcommon's whole plugins/filter
+    # package to resolve the name - even when the name is one 8.1.0 no longer
+    # ships, which is what jtprogru.hosts' `when: host_prefix |
+    # ansible.netcommon.network_in_usable(item)` hit: both engines fail the
+    # task with "No filter named ...", and real still prints the three lines.
+    text = run_when_condition_playbook("netcommon", "host_prefix | ansible.netcommon.network_in_usable( item )")
+
+    text.must_include("No filter named 'ansible.netcommon.network_in_usable'.")
+    text.scan(COMPAT_LINE).size.must_equal(1, text)
+    text.scan(TO_NATIVE_LINE).size.must_equal(1, text)
+    text.scan(TO_TEXT_LINE).size.must_equal(1, text)
+    assert_emitted_in_order(text, COMPAT_LINE, TO_NATIVE_LINE, TO_TEXT_LINE)
+  end
+
+  it "prints nothing for a when: clause with only builtin filter names" do
+    text = run_when_condition_playbook("builtin", "host_prefix | default('10.0.0.0/24') | length > 0")
+
+    text.wont_include(COMPAT_LINE)
+    text.wont_include("Importing 'to_native' from 'ansible.module_utils._text' is deprecated.")
   end
 end

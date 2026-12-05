@@ -278,7 +278,7 @@ module Krikri
       filter_calls = collect_filter_calls(template)
       return if filter_calls.empty?
       flush_deferred_import_deprecations
-      emit_collection_filter_import_deprecations(filter_calls)
+      emit_collection_filter_import_deprecations(filter_calls.map(&.[0]))
       scan_unloadable_plugins(playbook_dir)
     end
 
@@ -286,7 +286,7 @@ module Krikri
       filter_calls = collect_filter_calls(expr)
       return if filter_calls.empty?
       flush_deferred_import_deprecations
-      emit_collection_filter_import_deprecations(filter_calls)
+      emit_collection_filter_import_deprecations(filter_calls.map(&.[0]))
       scan_unloadable_plugins(playbook_dir)
     end
 
@@ -296,8 +296,13 @@ module Krikri
     # whole plugins/filter directory, whose files print the deprecated
     # module_utils import warnings krikri would otherwise never produce (see
     # ModuleUtilsDeprecations::FILTER_DIR_IMPORT_DEPRECATIONS, issue #2063).
-    private def self.emit_collection_filter_import_deprecations(filter_calls : Array({String, Int32})) : Nil
-      ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_calls.map(&.[0])).each do |text|
+    # The one emission point for that block: the template/expression compile
+    # scans above and ConditionalEvaluator's compile-time name gate for a
+    # `when:`/`until:` expression (same Jinja environment, same import - a
+    # clause naming one of the collection's filters compiles it too, issue
+    # #2371).
+    def self.emit_collection_filter_import_deprecations(filter_names : Array(String)) : Nil
+      ModuleUtilsDeprecations.filter_import_deprecation_texts(filter_names).each do |text|
         emit_collection_import_deprecation(text)
       end
     end
