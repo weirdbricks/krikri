@@ -3,9 +3,11 @@
 require "json"
 require "http/status"
 require "base64"
+require "uri"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/apt_locale"
+require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
@@ -444,10 +446,10 @@ module Krikri
       current = url
       visited = {} of String => Int32
       loop do
-        result = remote_exec("curl --fail --silent --show-error #{insecure_flag}-w '%{http_code} %{redirect_url}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(urllib_request_url(current))}")
-        parts = result[:stdout].strip.split(' ', 2)
-        code = parts[0]?.try(&.to_i?)
-        location = parts[1]?.try { |loc| loc.empty? ? nil : loc }
+        result = remote_exec("curl --fail --silent --show-error #{PluginHelpers::FetchUrlFailure.curl_timeout_args} #{insecure_flag}-w '%{http_code} #{PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD} %{redirect_url}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(urllib_request_url(current))}")
+        write_out = PluginHelpers::FetchUrlFailure.parse_write_out(result[:stdout])
+        code = write_out.code
+        location = write_out.rest.empty? ? nil : write_out.rest
 
         unless result[:exit_code] == 0
           # Ansible's fetch_url reports an HTTP failure as urllib's
@@ -455,12 +457,20 @@ module Krikri
           if result[:exit_code] == 22 && (bad = code) && bad >= 400
             return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: HTTP Error #{bad}: #{HTTP::Status.new(bad).description}")
           end
+          # urlopen gives up after fetch_url's 10 seconds (see
+          # FetchUrlFailure::TIMEOUT_SECONDS), which curl only does when asked
+          # (its --timeout args above): exit 28 then means either a connect
+          # that never completed - urllib's "<urlopen error timed out>" - or a
+          # connected transfer that stalled on a read, which is the OSError
+          # branch and words itself by the scheme. A key server that answers
+          # after 10 seconds has to fail the task here, not fetch the key
+          # (issue #2375).
+          if msg = PluginHelpers::FetchUrlFailure.curl_timeout_info_msg(result[:exit_code], write_out.time_connect, url_scheme(current))
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: #{msg}")
+          end
           # Transport failures surface in Ansible as urllib's
           # "Request failed: <urlopen error ...>" with the errno text.
-          # A curl timeout (28) has no errno - Python's socket.timeout
-          # is errno-less, and ansible's observed message for a
-          # timed-out key URL is a bare "<urlopen error timed out>".
-          if reason = {6 => "[Errno -2] Name or service not known", 7 => "[Errno 111] Connection refused", 28 => "timed out"}[result[:exit_code]]?
+          if reason = {6 => "[Errno -2] Name or service not known", 7 => "[Errno 111] Connection refused"}[result[:exit_code]]?
             return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: Request failed: <urlopen error #{reason}>")
           end
           # A TLS rejection (curl 60 - bad chain, expired cert, wrong
@@ -567,6 +577,17 @@ module Krikri
         return nil
       end
       nil
+    end
+
+    # The scheme of the URL being fetched, for the one timeout message that
+    # words itself by it. The hop being fetched (`current`) is what the failing
+    # request went to, while the message quotes the key's original `url`: a
+    # redirect from http to https stalls on the https hop and reads
+    # "The read operation timed out".
+    private def url_scheme(url : String) : String
+      URI.parse(url).scheme.to_s
+    rescue URI::Error
+      ""
     end
 
     # Runs urlopen and prints str() of whatever it raised - urllib's own

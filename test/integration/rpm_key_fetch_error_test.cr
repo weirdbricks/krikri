@@ -97,6 +97,109 @@ describe "rpm_key URL fetch failure message (issue #339)" do
   end
 end
 
+# A fake `curl` fronted on PATH, for the timeout wording a real stall would need
+# ten seconds to reach. `write_out` is whatever the plugin's own -w format would
+# print; empty means curl died before the transfer started.
+def with_rpm_key_curl_shim(write_out : String, stderr : String, exit_code : Int32, &)
+  shim = PluginSpecHelper.tmp_path("rpm-key-curl-shim-#{Random::Secure.hex(4)}")
+  FileUtils.mkdir_p(shim)
+  rpm = File.join(shim, "rpm")
+  File.write(rpm, "#!/bin/sh\nexit 0\n")
+  File.chmod(rpm, 0o755)
+  curl = File.join(shim, "curl")
+  File.write(curl, <<-SH)
+    #!/bin/sh
+    printf '%s\\n' "#{write_out}"
+    printf '%s\\n' "#{stderr}" >&2
+    exit #{exit_code}
+    SH
+  File.chmod(curl, 0o755)
+
+  begin
+    yield shim
+  ensure
+    FileUtils.rm_r(shim)
+  end
+end
+
+# Issue #2375 (deekayen.alremote, Rocky): real rpm_key fetches through
+# fetch_url, so urlopen gives up after 10 seconds. The round's alertlogic key
+# URL answered only after ~24s, so real ansible's task failed at the import -
+# the rest of the role never ran - while krikri's curl, which carried no
+# timeout at all, downloaded the key, imported it and reported `changed` for
+# both the key and the agent install. The messages below are the two shapes
+# urlopen's timeout takes, live-verified against ansible-core 2.21.6 (get_url
+# against a server that never answers: msg "Connection failure: timed out",
+# elapsed 10; against an unresolvable peer: "Request failed: <urlopen error
+# timed out>").
+describe "rpm_key URL fetch timeout (issue #2375)" do
+  it "fails a key server that never answers at urlopen's 10 second bound" do
+    # One listener that accepts and then answers nothing: urlopen's read
+    # timeout and the curl speed check both abort at the same 10s.
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.local_address.port
+    # The accepted sockets are held for the test's lifetime: letting one be
+    # collected closes its fd, and curl would then see the peer hang up
+    # instead of stalling.
+    held = [] of TCPSocket
+    spawn do
+      while connection = server.accept?
+        held << connection
+      end
+    end
+
+    shim = PluginSpecHelper.tmp_path("rpm-key-timeout-shim-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(shim)
+    rpm = File.join(shim, "rpm")
+    File.write(rpm, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpm, 0o755)
+
+    begin
+      url = "http://127.0.0.1:#{port}/software/al-agent-pkg-key.asc"
+      started = Time.instant
+      result = PluginSpecHelper.run("rpm_key",
+        {"key" => url, "state" => "present"},
+        env: {"PATH" => "#{shim}:#{ENV["PATH"]?}"})
+      elapsed = Time.instant - started
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: Connection failure: timed out")
+      # It really was the 10s bound that fired, not an immediate failure and
+      # not the kernel giving up much later.
+      assert elapsed.total_seconds >= 9.0, "gave up after #{elapsed.total_seconds}s, not at urlopen's 10s bound"
+      assert elapsed.total_seconds < 60.0, "took #{elapsed.total_seconds}s"
+    ensure
+      server.close
+      FileUtils.rm_r(shim)
+    end
+  end
+
+  it "words a stalled https read as urlopen's ssl timeout, not as a connect timeout" do
+    with_rpm_key_curl_shim("000 0.012345", "curl: (28) Operation too slow.", 28) do |shim|
+      url = "https://127.0.0.1:1/software/al-agent-pkg-key.asc"
+      result = PluginSpecHelper.run("rpm_key",
+        {"key" => url, "state" => "present"},
+        env: {"PATH" => "#{shim}:#{ENV["PATH"]?}"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: Connection failure: The read operation timed out")
+    end
+  end
+
+  it "words a timeout that never connected as urlopen's URLError" do
+    with_rpm_key_curl_shim("000 0.000000", "curl: (28) Connection timed out.", 28) do |shim|
+      url = "http://192.0.2.1/software/al-agent-pkg-key.asc"
+      result = PluginSpecHelper.run("rpm_key",
+        {"key" => url, "state" => "present"},
+        env: {"PATH" => "#{shim}:#{ENV["PATH"]?}"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: Request failed: <urlopen error timed out>")
+    end
+  end
+end
+
 # Issue #1438 (Amazon Linux 2023): state=absent with a `key:` URL failed with
 # "Failed to get keyid" while ansible reported ok/unchanged. Real rpm_key's
 # RpmKey.__init__ downloads a `://` key to a temp file before it looks at

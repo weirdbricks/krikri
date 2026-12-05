@@ -5,6 +5,7 @@ require "http/status"
 require "socket"
 require "uri"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/fetch_url_failure"
 require "../src/krikri/plugin_helpers/socket_connect"
 
 module Krikri
@@ -229,15 +230,27 @@ module Krikri
 
     private def download_key(key : String, tmp_path : String) : String?
       insecure_flag = true?(@params["validate_certs"]?, default: true) ? "" : "--insecure "
-      result = remote_exec("curl --fail --silent --show-error --location #{insecure_flag}-w '%{http_code}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(key)}")
+      result = remote_exec("curl --fail --silent --show-error --location #{PluginHelpers::FetchUrlFailure.curl_timeout_args} #{insecure_flag}-w '%{http_code} #{PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(key)}")
       return nil if result[:exit_code] == 0
+      write_out = PluginHelpers::FetchUrlFailure.parse_write_out(result[:stdout])
       # Real rpm_key fetches through fetch_url, whose HTTPError's str() is
       # urllib's "HTTP Error <code>: <reason phrase>" - NOT curl's own stderr
       # text, which is what a bare `curl: (22) The requested URL returned
       # error: 404` gave this message. -w '%{http_code}' recovers codes curl
       # exits 22 for (the same trick apt_key.cr's url branch uses).
-      if result[:exit_code] == 22 && (code = result[:stdout].strip.to_i?) && code >= 400
+      if result[:exit_code] == 22 && (code = write_out.code) && code >= 400
         return "failed to fetch key at #{key} , error was: HTTP Error #{code}: #{HTTP::Status.new(code).description}"
+      end
+      # urlopen gives up after fetch_url's 10 seconds (see
+      # FetchUrlFailure::TIMEOUT_SECONDS); curl does the same under --timeout
+      # args and reports it as exit 28, whose message depends on whether the
+      # transfer had connected - the URLError branch's "<urlopen error timed
+      # out>" or the OSError branch's scheme-specific read timeout. Without
+      # this bound a key server that answered at ~24s let krikri import the
+      # key and run the rest of the role while real ansible had already
+      # failed the task (issue #2375, deekayen.alremote).
+      if msg = PluginHelpers::FetchUrlFailure.curl_timeout_info_msg(result[:exit_code], write_out.time_connect, url_scheme(key))
+        return "failed to fetch key at #{key} , error was: #{msg}"
       end
       # Transport-level failures (unresolvable name, refused/unreachable
       # connect) are fetch_url's separate URLError branch, formatted as
@@ -255,16 +268,25 @@ module Krikri
       "failed to fetch key at #{key} , error was: #{result[:stderr].strip}"
     end
 
+    # The scheme of a `key:` URL, for the one timeout message that words
+    # itself by it. curl's URL parser accepts more than URI.parse does, so a
+    # URL curl fetched may still fail to parse here - and then only the
+    # plaintext wording is lost.
+    private def url_scheme(key : String) : String
+      URI.parse(key).scheme.to_s
+    rescue URI::Error
+      ""
+    end
+
     # Python's str() of the exception fetch_url's URLError branch stringifies,
     # for the curl exit codes that mean "the transport never got anywhere" -
     # nil for anything else, so the caller keeps curl's own stderr. The
     # returned text is the full urlopen-error segment including urllib's own
     # "<urlopen error ...>" wrapping (urlopen_dns_error_text ships it that
-    # way). Exit 28 never fires under this plugin's timeout-less curl, but
-    # urllib's socket.timeout has no errno, so its text is the constant
-    # "timed out".
+    # way). Exit 28 (a timeout) never reaches here: it is worded one branch
+    # up, by FetchUrlFailure#curl_timeout_info_msg, which needs the scheme.
     private def urllib_failure_detail(exit_code : Int32, key : String) : String?
-      return nil unless {6, 7, 28}.includes?(exit_code)
+      return nil unless {6, 7}.includes?(exit_code)
       uri = URI.parse(key)
       host = uri.host
       return nil unless host
@@ -279,14 +301,12 @@ module Krikri
         rescue
           nil
         end
-      when 7
+      else
         if errno = PluginHelpers::SocketConnect.probe_errno(host, port)
           "<urlopen error #{PluginHelpers::SocketConnect.python_error_text(errno)}>"
         else
           URLOPEN_FALLBACK_TEXT[exit_code]?
         end
-      else
-        URLOPEN_FALLBACK_TEXT[28]?
       end
     end
 
@@ -294,9 +314,8 @@ module Krikri
     # codes - the fallback when the in-process probe cannot reproduce the
     # original failure (e.g. the port came back up between attempts).
     URLOPEN_FALLBACK_TEXT = {
-       6 => "<urlopen error [Errno -2] Name or service not known>",
-       7 => "<urlopen error [Errno 111] Connection refused>",
-      28 => "<urlopen error timed out>",
+      6 => "<urlopen error [Errno -2] Name or service not known>",
+      7 => "<urlopen error [Errno 111] Connection refused>",
     }
 
     # fingerprint: is a documented LIST param (Ansible's own

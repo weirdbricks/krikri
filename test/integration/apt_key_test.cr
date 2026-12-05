@@ -492,19 +492,21 @@ describe "apt_key plugin" do
   end
 
   it "maps a curl timeout (exit 28) to Ansible's urllib timed-out message" do
-    # A real unroutable URL takes ~130s to time out (the plugin's curl
-    # invocation carries no --max-time), so a fake curl fronted on PATH
-    # (same mechanism as the apt-key double above) stands in: exit 28
-    # with a stderr line, like a real timed-out connect prints. Real
-    # ansible's message for a timed-out key URL is urllib's bare
-    # "<urlopen error timed out>" - no errno prefix and none of curl's
-    # own stderr, which krikri used to leak with a trailing newline.
+    # A real unroutable URL takes 10s to time out under the plugin's curl
+    # timeout args, so a fake curl fronted on PATH (same mechanism as the
+    # apt-key double above) stands in: exit 28 with a stderr line and no -w
+    # output, like a transfer that died before it ever connected. Real
+    # ansible's message for a connect that never completed is urllib's bare
+    # "<urlopen error timed out>" - no errno prefix and none of curl's own
+    # stderr, which krikri used to leak with a trailing newline. A stall
+    # AFTER the connection is the other branch; see the ssl read timeout
+    # case below.
     shim_dir = PluginSpecHelper.tmp_path("curl-timeout-shim")
     Dir.mkdir(shim_dir)
     fake_curl = File.join(shim_dir, "curl")
     File.write(fake_curl, <<-'SH')
       #!/bin/bash
-      echo 'curl: (28) Failed to connect to keyserver.example.com port 443 after 130000 ms: Connection timed out' >&2
+      echo 'curl: (28) Failed to connect to keyserver.example.com port 443 after 10000 ms: Connection timed out' >&2
       exit 28
       SH
     File.chmod(fake_curl, 0o755)
@@ -516,6 +518,33 @@ describe "apt_key plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Failed to download key at https://keyserver.example.com/key.gpg: Request failed: <urlopen error timed out>")
+  end
+
+  it "words a key server that connected and then stalled as urlopen's ssl read timeout" do
+    # Issue #2375: fetch_url's 10s timeout is per socket operation, so a peer
+    # that accepted and then sent nothing times out on the READ - an OSError
+    # for urllib, which urls.py words "Connection failure: <str(ex)>" with the
+    # ssl socket's own "The read operation timed out" (live-verified against
+    # ansible-core 2.21.6). curl reports this and a connect timeout alike as
+    # exit 28, so the -w line's CONNECT_TIME is what tells them apart.
+    shim_dir = PluginSpecHelper.tmp_path("curl-read-timeout-shim")
+    Dir.mkdir(shim_dir)
+    fake_curl = File.join(shim_dir, "curl")
+    File.write(fake_curl, <<-'SH')
+      #!/bin/bash
+      echo '000 0.012345'
+      echo 'curl: (28) Operation too slow. Less than 1 bytes/sec transferred the last 10 seconds' >&2
+      exit 28
+      SH
+    File.chmod(fake_curl, 0o755)
+    File.write(File.join(shim_dir, "apt-key"), APT_KEY_SHIM)
+    File.chmod(File.join(shim_dir, "apt-key"), 0o755)
+    state = PluginSpecHelper.tmp_path("apt-key-state2")
+    result = PluginSpecHelper.run("apt_key", {"state" => "present", "url" => "https://keyserver.example.com/key.gpg"},
+      env: apt_key_shim_env(shim_dir, state))
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to download key at https://keyserver.example.com/key.gpg: Connection failure: The read operation timed out")
   end
 
   it "reports a TLS rejection (curl 60) as the target python's own urlopen error text" do
