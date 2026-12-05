@@ -1,0 +1,24 @@
+---
+# tcharl.ansible_nameserver's tasks/assert.yml:3 runs a real
+# `setup: gather_subset: [network]` and the next task dumps the whole result
+# (`debug: var: nameserver_current_host_facts.ansible_facts`). That dict is
+# the round host's own facts (addresses, clock, sshd keys), so the case keeps
+# the failing setup task verbatim and asserts the slice of it the subset
+# decides: whether ansible_systemd is in there at all, and the ssh host keys
+# the min bundle contributes. The role's `become: true` is dropped - it only
+# changed whether /etc/ssh was readable, not which collectors ran.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Assert | Network facts
+      ansible.builtin.setup:
+        gather_subset:
+          - network
+      register: nameserver_current_host_facts
+
+    - name: Assert | debug network facts
+      ansible.builtin.debug:
+        msg:
+          ansible_systemd: "{{ nameserver_current_host_facts.ansible_facts.ansible_systemd is defined }}"
+          ssh_host_keys: "{{ nameserver_current_host_facts.ansible_facts | dict2items | map(attribute='key') | select('match', 'ansible_ssh_host_key') | list }}"

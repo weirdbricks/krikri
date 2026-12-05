@@ -3472,6 +3472,7 @@ module Krikri
       if PluginManager.remote_execution?(task.module_name, host, vars_context, context_first: true)
         substituted_params = substituted_params.dup
         substituted_params["__krikri_remote_tty"] = "1"
+        add_facts_ssh_session_markers(substituted_params, task, vars_context)
       end
 
       config_json = build_plugin_config(task, host, substituted_params, remote_vars_context, substituted_become_user, substituted_env, become_flag: become)
@@ -3799,6 +3800,22 @@ module Krikri
         return nil
       end
       PythonModuleRunner.shebang_launch_text(source, vars_context)
+    end
+
+    # The module names that all run the fact gatherer (setup and its
+    # gather_facts action wrapper).
+    FACTS_MODULE_NAMES = %w[setup gather_facts]
+
+    # A facts module's `ansible_env` reports the ssh session it ran in: real's
+    # shell chain leaves the module interpreter in `_`, and the `ssh -tt` pty
+    # sshd allocated is SSH_TTY (issue #2302). The implicit gather marks its
+    # own payload (executor_facts_register), and an EXPLICIT setup: task has
+    # to be marked here or its fact dump is missing exactly those two entries
+    # (issue #2379: tcharl.ansible_nameserver's `debug: var: <setup result>`
+    # printed a `_` naming this engine's plugin binary and no SSH_TTY at all).
+    private def add_facts_ssh_session_markers(params : Hash(String, String), task : Task, vars : Hash(String, JSON::Any)) : Nil
+      return unless FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
+      FactsGatherer.add_ssh_session_markers(params, SSHUnreachableMsg.pipelining_enabled?(vars))
     end
 
     private def execute_task_once(
@@ -4515,6 +4532,7 @@ module Krikri
       if goes_remote
         substituted_params = substituted_params.dup
         substituted_params["__krikri_remote_tty"] = "1"
+        add_facts_ssh_session_markers(substituted_params, task, dispatch_vars)
       end
 
       config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags)

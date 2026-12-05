@@ -548,10 +548,10 @@ module Krikri
       # device sshd exports as SSH_TTY (pipelining sends the payload over
       # stdin and allocates no tty, so real's session has none either).
       # A local target presents neither, which is why the marker only rides
-      # a remote gather.
+      # a remote gather. An explicit setup:/gather_facts: task marks its own
+      # payload the same way (execute_task_once / execute_batch_group).
       if remote
-        params["_krikri_ssh_session"] = "1"
-        params["_krikri_ssh_pty"] = SSHUnreachableMsg.pipelining_enabled?(vars_context) ? "0" : "1"
+        FactsGatherer.add_ssh_session_markers(params, SSHUnreachableMsg.pipelining_enabled?(vars_context))
       end
       # Ansible's setup module runs under the host's configured
       # ansible_python_interpreter (host vars or role defaults, which
