@@ -513,6 +513,16 @@ module Krikri
       end
     end
 
+    # The two params that tell a facts module it ran in real's ssh session
+    # (see SshSession): *pipelining* is the transport's own resolution, so a
+    # pipelined dispatch claims no pty and leaves SSH_TTY alone. Both the
+    # implicit gather and an explicit setup:/gather_facts: task mark their
+    # payload with these.
+    def add_ssh_session_markers(params : Hash(String, String), pipelining : Bool) : Nil
+      params["_krikri_ssh_session"] = "1"
+      params["_krikri_ssh_pty"] = pipelining ? "0" : "1"
+    end
+
     # Ansible's LinuxNetwork.INTERFACE_TYPE map (network/linux.py): sysfs
     # /sys/class/net/<iface>/type numbers to the fact string, unknown
     # numbers reporting "unknown" - default_ipv4.type is sourced from the
@@ -574,6 +584,13 @@ module Krikri
       # 5466303's `hostvars[..]["ansible_ssh_host_key_*"]` reads resolved
       # undefined before this family existed at all.
       "ssh_pub_keys" => %w[ssh_pub_keys ssh_host_pub_keys ssh_host_key_dsa_public ssh_host_key_rsa_public ssh_host_key_ecdsa_public ssh_host_key_ed25519_public],
+      # SystemdFactCollector's own name (its _fact_ids is empty). Real
+      # gathers ansible_systemd for `all` and for an explicit
+      # `gather_subset: systemd`, but NOT for the min bundle - it is absent
+      # from setup.py's minimal_gather_subset, so a `gather_subset:
+      # [network]` gather has no ansible_systemd in it while a min-only one
+      # has none either (live-verified vs 2.21.6, issue #2379).
+      "systemd" => %w[systemd],
       # Ansible gathers virtualization/dmi-adjacent singleton
       # collectors OUTSIDE the min bundle - `!all` (min only) on a real
       # host never reports ansible_virtualization_type/ansible_is_chroot/
@@ -596,9 +613,14 @@ module Krikri
     # minimal_gather_subset also includes 'local' (the ansible_local
     # fact_path collector), which this tracks as its own family entry so
     # `!local` can drop just the custom-facts scan without touching the
-    # rest of min. "min" itself is the bookkeeping name for the six
-    # always-on gatherers in gather_facts.
-    MIN_FAMILIES = %w[min local]
+    # rest of min, and 'ssh_pub_keys', whose collector a narrower subset
+    # never drops either - tcharl.ansible_nameserver's `gather_subset:
+    # [network]` setup dumped real's ssh_host_key_* facts and this
+    # engine's absent ones (issue #2379). Its FAMILY_SUBSETS aliases stay
+    # wired to the same name, so an explicit `!ssh_pub_keys` still drops
+    # it. "min" itself is the bookkeeping name for the always-on
+    # gatherers in gather_facts.
+    MIN_FAMILIES = %w[min local ssh_pub_keys]
 
     ALL_FAMILIES           = MIN_FAMILIES + FAMILY_SUBSETS.keys
     DEFAULT_GATHER_TIMEOUT = 10
@@ -762,6 +784,7 @@ module Krikri
       jobs << FactJob.new(nil, ->(f : FactSet) { gather_iscsi_fact(f) }) if families.includes?("iscsi")
       jobs << FactJob.new(nil, ->(f : FactSet) { gather_hostnqn_fact(f) }) if families.includes?("hostnqn")
       jobs << FactJob.new("ssh_pub_keys", ->(f : FactSet) { gather_ssh_pub_keys_facts(f) }) if families.includes?("ssh_pub_keys")
+      jobs << FactJob.new(nil, ->(f : FactSet) { gather_systemd_facts(f) }) if families.includes?("systemd")
 
       jobs.each(&.start)
       jobs.each { |job| collect_fact_job(facts, job, gather_timeout) }
@@ -1201,28 +1224,6 @@ module Krikri
         service_mgr = "service" if service_mgr.empty?
       end
       facts["ansible_service_mgr"] = service_mgr
-
-      # ansible_systemd.version / .features - Ansible parses these from
-      # `systemctl --version`'s two lines (version number on line 1, feature
-      # flags on line 2+). Roles gate systemd-feature-specific config on the
-      # version (dev-sec's ssh_hardening and konstruktoid's resolved.conf.j2
-      # both do `ansible_facts.systemd.version | int >= N`).
-      if service_mgr == "systemd" && Dir.exists?("/run/systemd/system")
-        version_output = capture("systemctl", ["--version"])
-        unless version_output.empty?
-          lines = version_output.lines
-          if first_line = lines[0]?
-            if version = first_line.split(" ")[1]?
-              # version is int(systemctl --version's first field) in ansible
-              # (facts/system/systemd.py), so a dump prints 252, not "252".
-              systemd_facts = {} of String => String | Int64
-              systemd_facts["version"] = version.to_i64? || version
-              systemd_facts["features"] = lines[1..].join(" ").strip
-              facts["ansible_systemd"] = systemd_facts
-            end
-          end
-        end
-      end
 
       # apparmor.status - Ansible's own ApparmorFactCollector just
       # checks for /sys/kernel/security/apparmor's existence (not whether any
@@ -3402,6 +3403,37 @@ module Krikri
       collected.each { |name, value| facts["ansible_#{name}"] = value }
     end
 
+    # ansible_systemd.version / .features - Ansible's SystemdFactCollector
+    # parses these from `systemctl --version`'s two lines (version number on
+    # line 1, feature flags on line 2+). Roles gate systemd-feature-specific
+    # config on the version (dev-sec's ssh_hardening and konstruktoid's
+    # resolved.conf.j2 both do `ansible_facts.systemd.version | int >= N`).
+    #
+    # Gated on is_systemd_managed's own canaries (systemctl installed plus
+    # an sd_booted canary directory), never on ansible_service_mgr, and it
+    # is NOT part of the min bundle: real's minimal_gather_subset omits this
+    # collector entirely, so `gather_subset: [network]` has no
+    # ansible_systemd while `all` and an explicit `gather_subset: systemd`
+    # both do (live-verified vs 2.21.6, issue #2379).
+    def gather_systemd_facts(facts)
+      return unless find_fact_binary("systemctl")
+      return unless {"/run/systemd/system/", "/dev/.run/systemd/", "/dev/.systemd/"}.any? { |canary| File.exists?(canary) }
+
+      version_output = capture("systemctl", ["--version"])
+      return if version_output.empty?
+      lines = version_output.lines
+      first_line = lines[0]?
+      return unless first_line
+      version = first_line.split(" ")[1]?
+      return unless version
+      # version is int(systemctl --version's first field) in ansible
+      # (facts/system/systemd.py), so a dump prints 252, not "252".
+      systemd_facts = {} of String => String | Int64
+      systemd_facts["version"] = version.to_i64? || version
+      systemd_facts["features"] = lines[1..].join(" ").strip
+      facts["ansible_systemd"] = systemd_facts
+    end
+
     # ansible_fibre_channel_wwn - Ansible scans
     # /sys/class/fc_host/*/node_name + port_name ("0x..." strings); no FC
     # adapters (containers, most VMs) yields []. The KEY is still set
@@ -3708,9 +3740,9 @@ module Krikri
       # ("/bin/sh: 1: <path>: not found") when that interpreter is
       # missing - it never falls back to another python. Mirror that
       # instead of gathering under whatever interpreter this machine has.
-      if (interpreter = params.try(&.["ansible_python_interpreter"]?).try(&.as_s?)) &&
-         !interpreter.empty? && interpreter_missing?(interpreter)
-        return missing_interpreter_failure(interpreter)
+      configured_interpreter = configured_python_interpreter(params)
+      if configured_interpreter && interpreter_missing?(configured_interpreter)
+        return missing_interpreter_failure(configured_interpreter)
       end
 
       # Interpreter resolution for the module itself: a configured
@@ -3728,8 +3760,7 @@ module Krikri
       # marker (gated on _first_gather, since a later gather finds the
       # discovery already cached in real and never warns again) for the
       # executor to emit on stderr.
-      python_bin = params.try(&.["ansible_python_interpreter"]?).try(&.as_s?)
-      python_bin = nil if python_bin.try(&.empty?)
+      python_bin = configured_interpreter
       discovered_interpreter = nil
       discovery_warnings = [] of String
       # The same warnings in the shape a module RESULT carries them: real's
@@ -3905,6 +3936,21 @@ module Krikri
     private def shell_rewrites_underscore? : Bool
       sentinel = "krikri-underscore-probe"
       capture("env", ["_=#{sentinel}", "/bin/sh", "-c", "printenv _"]) != sentinel
+    end
+
+    # The interpreter this gather must run under, or nil to let discovery
+    # pick one - exactly real's choice. `ansible_python_interpreter` is the
+    # implicit gather's own wire key; an EXPLICIT setup:/gather_facts: task
+    # reaches this module as a real task arg, where that name is an
+    # unsupported parameter, so the executor forwards the host's pin under
+    # the internal key instead (issue #2379 - a pinned host otherwise got a
+    # discovery warning real never prints).
+    private def configured_python_interpreter(params : JSON::Any?) : String?
+      ["_ansible_python_interpreter", "ansible_python_interpreter"].each do |key|
+        value = params.try(&.[key]?).try(&.as_s?)
+        return value if value && !value.empty?
+      end
+      nil
     end
 
     # gather_timeout - type=int in Ansible's argument spec: arrives

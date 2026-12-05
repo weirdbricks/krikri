@@ -918,6 +918,27 @@ describe Krikri::FactsGatherer do
       env["SSH_TTY"].must_equal("/dev/pts/0")
     end
 
+    # The implicit gather marks its own payload; an explicit setup: task is
+    # dispatched like any other module, so the executor adds the same pair
+    # to its params (issue #2379 - tcharl.ansible_nameserver's
+    # `gather_subset: [network]` setup printed a `_` naming this engine's
+    # plugin binary where real printed /usr/bin/python3.12, and no SSH_TTY).
+    it "marks a facts module's params with the session pair" do
+      params = {"gather_subset" => "network"} of String => String
+      Krikri::FactsGatherer.add_ssh_session_markers(params, pipelining: false)
+      params.must_equal({
+        "gather_subset"       => "network",
+        "_krikri_ssh_session" => "1",
+        "_krikri_ssh_pty"     => "1",
+      })
+
+      # Pipelining sends the payload over stdin and allocates no tty, so
+      # real's session carries no SSH_TTY there either.
+      pipelined = {} of String => String
+      Krikri::FactsGatherer.add_ssh_session_markers(pipelined, pipelining: true)
+      pipelined["_krikri_ssh_pty"].must_equal("0")
+    end
+
     it "keeps whatever the session reports when nothing is known" do
       env = {"_" => "/usr/bin/python3.12"} of String => String
       Krikri::FactsGatherer.apply_ssh_session_environment(env,

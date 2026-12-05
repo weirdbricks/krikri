@@ -17,12 +17,12 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
   describe "#resolve_enabled_families" do
     it "gathers every family with no tokens (real get_collector_names' `gather_subset or ['all']`)" do
       families = Krikri::FactsGatherer.resolve_enabled_families([] of String)
-      families.must_equal(Set.new(%w[min local network hardware mounts ssh_pub_keys virtual is_chroot loadavg fibre_channel_wwn iscsi hostnqn]))
+      families.must_equal(Set.new(%w[min local ssh_pub_keys network hardware mounts systemd virtual is_chroot loadavg fibre_channel_wwn iscsi hostnqn]))
     end
 
     it "keeps the min floor for !all, exactly like Ansible" do
       families = Krikri::FactsGatherer.resolve_enabled_families(["!all"])
-      families.must_equal(Set.new(%w[min local]))
+      families.must_equal(Set.new(%w[min local ssh_pub_keys]))
     end
 
     it "gathers nothing but the min bundle for a bare !min" do
@@ -35,7 +35,7 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
 
     it "restricts to the named families plus min" do
       Krikri::FactsGatherer.resolve_enabled_families(["network", "virtual"])
-        .must_equal(Set.new(%w[min local network virtual]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys network virtual]))
     end
 
     it "lets an explicit positive token override a negation of the same family (real exclude-minus-explicit rule)" do
@@ -43,12 +43,12 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
       # removes (exclude - explicitly_added), so a family named
       # positively is kept even when a negation elsewhere targets it.
       Krikri::FactsGatherer.resolve_enabled_families(["network", "!network"])
-        .must_equal(Set.new(%w[min local network]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys network]))
     end
 
     it "re-includes an explicitly named family excluded by !all" do
       Krikri::FactsGatherer.resolve_enabled_families(["!all", "network"])
-        .must_equal(Set.new(%w[min local network]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys network]))
     end
 
     it "ignores an unknown NEGATED token (real behavior: it disables nothing)" do
@@ -56,16 +56,16 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
       # min bundle only - the unknown negation adds nothing to the
       # exclusion set, but the min floor is all that was ever added.
       Krikri::FactsGatherer.resolve_enabled_families(["!bogus"])
-        .must_equal(Set.new(%w[min local]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys]))
     end
 
     it "activates a whole family from one of its per-fact aliases" do
       # Ansible's fact_id -> collector map: all_ipv4_addresses is
       # an alias of the network collector's family.
       Krikri::FactsGatherer.resolve_enabled_families(["all_ipv4_addresses"])
-        .must_equal(Set.new(%w[min local network]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys network]))
       Krikri::FactsGatherer.resolve_enabled_families(["devices"])
-        .must_equal(Set.new(%w[min local hardware]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys hardware]))
     end
 
     it "accepts valid-but-unimplemented subset names without failing" do
@@ -74,7 +74,7 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
       # must too (gathering nothing extra). virtual IS implemented now
       # (its own family), so only dns stays a gather-nothing token.
       Krikri::FactsGatherer.resolve_enabled_families(["virtual", "dns"])
-        .must_equal(Set.new(%w[min local virtual]))
+        .must_equal(Set.new(%w[min local ssh_pub_keys virtual]))
     end
 
     it "fails on an unknown positive token with Ansible's message" do
@@ -127,6 +127,22 @@ describe "Krikri::FactsGatherer (setup_param_coverage_test.cr)" do
       facts = result["ansible_facts"].as_h
       facts["gather_subset"].as_a.map(&.as_s).must_equal(["min"])
       facts["module_setup"].as_bool.must_equal(true)
+    end
+
+    it "gathers ansible_systemd only for all/systemd, never for a narrower subset (issue #2379)" do
+      # Real's SystemdFactCollector is NOT in setup.py's
+      # minimal_gather_subset, so tcharl.ansible_nameserver's
+      # `gather_subset: [network]` setup dumped no ansible_systemd on the
+      # round's host while this engine always added one (live-verified vs
+      # 2.21.6: network and !all lack it, all and systemd have it).
+      Krikri::FactsGatherer.gather_facts(["network"]).has_key?("ansible_systemd").must_equal(false)
+      Krikri::FactsGatherer.gather_facts(["!all"]).has_key?("ansible_systemd").must_equal(false)
+      # The positive facts need a systemd-managed host; without one real
+      # has no ansible_systemd for `systemd`/`all` either.
+      if Dir.exists?("/run/systemd/system")
+        systemd = JSON.parse(Krikri::FactsGatherer.gather_facts(["systemd"])["ansible_systemd"].to_json)
+        (systemd["version"].as_i64 > 0).must_equal(true)
+      end
     end
 
     it "defaults the echoed subset to [\"all\"] (real argument-spec default)" do

@@ -3738,8 +3738,16 @@ module Krikri
       # same thing (an action plugin delegating to setup), so it gets the
       # identical gate - on a gather_facts: false play its invocation IS
       # the host's first gather.
-      if ["setup", "gather_facts"].includes?(task.module_name.split(".").last)
+      if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
         final_params["_first_gather"] = first_gather_for_host?(host).to_s
+        # Real runs setup under the host's pinned ansible_python_interpreter
+        # and never discovers an interpreter then, so no first-gather
+        # discovery warning appears. That name is an unsupported setup
+        # ARGUMENT, so the pin rides as an internal key the gatherer reads
+        # (issue #2379).
+        if interpreter = effective_python_interpreter(host, vars_context)
+          final_params["_ansible_python_interpreter"] = interpreter
+        end
       end
       # Whether the gather_facts ACTION would run its fact module async
       # (`parallel:`): the failed-module payload it reports for an unknown

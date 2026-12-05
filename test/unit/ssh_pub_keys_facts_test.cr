@@ -94,8 +94,11 @@ describe Krikri::FactsGatherer do
       Krikri::FactsGatherer.resolve_enabled_families(["ssh_host_key_ecdsa_public"]).includes?("ssh_pub_keys").must_equal(true)
       Krikri::FactsGatherer.resolve_enabled_families(["ssh_pub_keys"]).includes?("ssh_pub_keys").must_equal(true)
       Krikri::FactsGatherer.resolve_enabled_families(["all", "!ssh_pub_keys"]).includes?("ssh_pub_keys").must_equal(false)
-      # min-only gathers never carry it (the collector is outside min).
-      Krikri::FactsGatherer.resolve_enabled_families(["!all"]).includes?("ssh_pub_keys").must_equal(false)
+      # The collector IS part of Ansible's minimal_gather_subset, so a
+      # min-only gather carries it and only an explicit negation drops it
+      # (setup.py's minimal_gather_subset list, live-verified vs 2.21.6 -
+      # issue #2379's network-only setup printed real's ssh_host_key_*).
+      Krikri::FactsGatherer.resolve_enabled_families(["!all"]).includes?("ssh_pub_keys").must_equal(true)
     end
   end
 end
