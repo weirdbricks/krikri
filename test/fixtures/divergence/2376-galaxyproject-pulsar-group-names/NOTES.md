@@ -48,3 +48,11 @@ per-item result.
 **Verified** byte-for-byte against ansible-core 2.21.6 on a local run of the
 role (stdout and stderr both), and pinned by this case plus three specs in
 `test/integration/inject_facts_deprecation_test.cr`.
+
+**Ordering.** The blocks also have to reach the console BEFORE the failing
+item's `[ERROR]` chain: real's callback renders a result's captured
+deprecations first, then the exception detail the result carries. That
+ordering is across the two streams (blocks on stderr, chain on stdout), so
+this case's `expected.out` - stdout followed by stderr - cannot see it; the
+two `[ERROR] chain` specs in the same file pin it against one merged stream
+instead, and both failed before the chain emitter replayed the held blocks.

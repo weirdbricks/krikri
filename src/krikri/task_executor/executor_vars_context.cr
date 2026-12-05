@@ -5027,7 +5027,21 @@ module Krikri
     # makes the text task-unique).
     def self.flush_deferred_finalization_error_block(result : JSON::Any) : Nil
       return unless text = result.as_h?.try(&.["_ansible_finalization_error_block"]?).try(&.as_s?)
+      emit_finalization_error_chain(text)
+    end
+
+    # The one place a finalization chain's text reaches the console, for
+    # the inline and the stashed (deferred-display) paths alike. Real's
+    # callback shows a failed result's captured deprecations BEFORE the
+    # exception detail the result carries, so a task-arg template that also
+    # read a top-level fact prints its INJECT_FACTS_AS_VARS block ahead of
+    # this chain - the block is still held in the task's window when the
+    # display site asks for the stashed chain (issue #2376:
+    # galaxyproject.pulsar's loop_control.label block came out after the
+    # chain, in the looped and the solo shape both).
+    def self.emit_finalization_error_chain(text : String) : Nil
       return unless @@finalization_error_chain_seen.add?(text)
+      ResultDisplay.replay_open_task_deprecation_capture
       puts text
     end
 
@@ -5104,8 +5118,7 @@ module Krikri
     # when the task can't be located there, no block is printed.
     private def emit_finalization_error_block(task : Task, ex : UndefinedVariableError, host : Host) : Nil
       if text = finalization_error_block_text(task, ex, host)
-        return unless @@finalization_error_chain_seen.add?(text)
-        puts text
+        TaskExecutor.emit_finalization_error_chain(text)
       end
     end
 

@@ -24,6 +24,23 @@ private def run_playbook(playbook_text : String) : String
   stderr.to_s
 end
 
+# The same run with both streams on ONE file, so the transcript keeps the
+# order the engine wrote them in: a deprecation block goes to stderr and a
+# failed task's [ERROR] chain to stdout, and real's callback shows the
+# blocks first. A FileDescriptor is handed to the child directly, so there
+# are no copy fibers that could reorder the two streams.
+private def run_playbook_merged(playbook_text : String) : String
+  dir = PluginSpecHelper.tmp_path("inject-facts-merged-#{Random::Secure.hex(4)}")
+  FileUtils.mkdir_p(dir)
+  playbook = File.join(dir, "play.yml")
+  File.write(playbook, playbook_text)
+  transcript = File.join(dir, "transcript.txt")
+  File.open(transcript, "w") do |io|
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
+  end
+  File.read(transcript)
+end
+
 # A role whose meta/argument_specs.yml default: reads a top-level fact, run
 # in check mode. Real templates the whole spec while finalizing the
 # synthesized validation task's args, so the read is Origin'd at the spec
@@ -3525,5 +3542,41 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
     # leads the become_user: one for a task naming a value in both.
     (err.index!("Origin: #{playbook}:14:20\n") <
       err.index!("Origin: #{playbook}:15:20\n")).must_equal(true)
+  end
+end
+
+# A failed result reaches the console as its captured deprecation blocks and
+# THEN the exception detail it carries: real's callback replays the
+# DeferredWarningContext's entries before the [ERROR] chain of the same
+# result, so a task whose args fail to finalize after reading a top-level
+# fact prints that block ahead of the chain, never after it (live-verified
+# vs 2.21.6 with galaxyproject.pulsar, issue #2376: the loop's label block
+# came out below the chain krikri had already printed).
+describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" do
+  it "prints a solo task's block before the chain" do
+    transcript = run_playbook_merged(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Fails while reading a fact
+            ansible.builtin.debug:
+              msg: "{{ ansible_user_id.no_such_attribute }}"
+      PLAYBOOK
+
+    transcript.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS")
+    (transcript.index!("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS") <
+      transcript.index!("[ERROR]: Task failed: Finalization of task args")).must_equal(true)
+  end
+
+  it "prints a looped item's label block before the chain" do
+    case_playbook = File.expand_path(
+      "../fixtures/divergence/2376-galaxyproject-pulsar-group-names/playbook.yml", __DIR__)
+    transcript = run_playbook_merged(File.read(case_playbook))
+
+    label_block = transcript.index!("label: \"{{ item.item }}\"")
+    chain = transcript.index!(
+      "[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.getent'")
+    (label_block < chain).must_equal(true)
   end
 end
