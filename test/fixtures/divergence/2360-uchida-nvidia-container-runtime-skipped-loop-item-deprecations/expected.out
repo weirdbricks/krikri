@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [nvidia-container-runtime apt repositories are registered] ****************
+skipping: [localhost] => (item=deb https://nvidia.github.io/libnvidia-container/rocky9.6/amd64 /) 
+skipping: [localhost] => (item=deb https://nvidia.github.io/nvidia-container-runtime/rocky9.6/amd64 /) 
+skipping: [localhost]
+
+TASK [set fact for apt repository already exists or not] ***********************
+ok: [localhost] => (item={'changed': False, 'failed': False, 'skipped': True, 'deprecations': [{'msg': 'INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.', 'collection_name': 'ansible.builtin', 'version': '2.24', 'deprecator': {'resolved_name': 'ansible.builtin', 'type': None}}], 'skip_reason': 'Conditional result was False', 'false_condition': 'ansible_os_family == "RedHat"', 'ansible_loop_var': 'item', 'item': 'deb https://nvidia.github.io/libnvidia-container/rocky9.6/amd64 /'})
+ok: [localhost] => (item={'changed': False, 'failed': False, 'skipped': True, 'deprecations': [{'msg': 'INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.', 'collection_name': 'ansible.builtin', 'version': '2.24', 'deprecator': {'resolved_name': 'ansible.builtin', 'type': None}}], 'skip_reason': 'Conditional result was False', 'false_condition': 'ansible_os_family == "RedHat"', 'ansible_loop_var': 'item', 'item': 'deb https://nvidia.github.io/nvidia-container-runtime/rocky9.6/amd64 /'})
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:23:13
+
+21         - 'deb https://nvidia.github.io/nvidia-container-runtime/rocky9.6/amd64 /'
+22       register: nvidia_container_runtime_apt_repo
+23       when: ansible_os_family == "RedHat"
+               ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

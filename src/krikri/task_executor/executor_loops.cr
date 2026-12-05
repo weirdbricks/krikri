@@ -2426,7 +2426,8 @@ module Krikri
                 if label_error
                   next loop_label_failure_result(task, item, label_error, skip_condition: @last_false_condition)
                 end
-                skipped_items[idx] = SkippedLoopItem.new(item_label, @last_false_condition)
+                skipped_items[idx] = SkippedLoopItem.new(item_label, @last_false_condition,
+                  ResultDisplay.result_deprecations_since(item_deprecation_start))
                 next nil
               end
             end
@@ -2680,7 +2681,8 @@ module Krikri
             # in iteration order with the executed items (Ansible's ordering);
             # printing here (during batch-prep, before the shared round
             # trip) would put skips ahead of the changed/ok lines.
-            skipped_items[idx] = SkippedLoopItem.new(item_lbl, @last_false_condition)
+            skipped_items[idx] = SkippedLoopItem.new(item_lbl, @last_false_condition,
+              ResultDisplay.result_deprecations_since(item_deprecation_start))
             next
           end
         rescue ex : WhenEvaluationError
@@ -2750,8 +2752,11 @@ module Krikri
     # it - the label its `skipping:` line shows, and the expression real
     # reports as that item's own `false_condition` (which is per-item, not
     # per-task: a `when:` LIST's failing clause, or the single condition
-    # itself, evaluated against THIS item's bindings).
-    private record SkippedLoopItem, label : String, false_condition : String?
+    # itself, evaluated against THIS item's bindings). `deprecations` are
+    # the controller blocks this item's own clause read raised - real files
+    # them on the item's skip dict, so the registered `results` a later loop
+    # iterates carry them too (issue #2360).
+    private record SkippedLoopItem, label : String, false_condition : String?, deprecations : Array(JSON::Any) = [] of JSON::Any
 
     # The INJECT_FACTS_AS_VARS block ansible prints while it LABELS a loop
     # item whose bound value IS a deprecated fact's own value (live-verified
@@ -3029,7 +3034,7 @@ module Krikri
           # printing a single bare `skipping:` where Ansible prints one line
           # per skipped item (konstruktoid.hardening's audit loop over an
           # earlier all-skipped loop's results).
-          results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition))
+          results << JSON::Any.new(loop_item_skip_result(task, item, idx, skipped.false_condition, skipped.deprecations))
           next
         end
 
@@ -3560,17 +3565,26 @@ module Krikri
     # false_condition landing last) with this item's loop bindings appended
     # - live-verified against 2.19.11 for the all-skipped and mixed loops
     # alike, so the key order here is fixed by real, not chosen.
-    private def loop_item_skip_result(task : Task, item : JSON::Any, idx : Int32, condition : String?) : Hash(String, JSON::Any)
+    #
+    # *deprecations* are the blocks the item's own clause read raised; on
+    # 2.21 they are declared fields, so real exports them right after
+    # `skipped`, ahead of the skip context (see ResultShape's LEAD_KEYS).
+    private def loop_item_skip_result(task : Task, item : JSON::Any, idx : Int32, condition : String?,
+                                      deprecations : Array(JSON::Any) = [] of JSON::Any) : Hash(String, JSON::Any)
       # The bare literal `false` stays a bool, exactly as in the non-looped
       # shape (register_skip_result): a false_condition is the EXPRESSION
       # real echoes, and `false` was a bool before it was ever a string.
       false_condition = condition == "false" ? JSON::Any.new(false) : JSON::Any.new(condition || "")
       entry = {
-        "changed"         => JSON::Any.new(false),
-        "skipped"         => JSON::Any.new(true),
-        "skip_reason"     => JSON::Any.new("Conditional result was False"),
-        "false_condition" => false_condition,
+        "changed" => JSON::Any.new(false),
+        "skipped" => JSON::Any.new(true),
       } of String => JSON::Any
+      # Real's exported result carries the window's collected blocks among
+      # the declared fields, ahead of the skip context (2.21.6: changed,
+      # failed, skipped, deprecations, skip_reason, false_condition).
+      entry["deprecations"] = JSON::Any.new(deprecations) unless deprecations.empty?
+      entry["skip_reason"] = JSON::Any.new("Conditional result was False")
+      entry["false_condition"] = false_condition
       append_loop_item_bindings(task, entry, item, idx)
       entry
     end

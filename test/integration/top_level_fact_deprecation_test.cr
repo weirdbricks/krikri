@@ -2377,6 +2377,40 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "files a skipped loop item's when: read on that item's result" do
+    # Issue #2360, uchida.nvidia-container-runtime: every iteration runs in
+    # its own window even when its clause skips it, so each skipped item's
+    # skip dict carries the read - and a later task looping over the
+    # registered results prints it in that item's own `item=` dict (the
+    # role's second `set_fact` loop came out 534 bytes short). Real exports
+    # the collected blocks among the declared fields, between `skipped` and
+    # `skip_reason` (live-verified vs 2.21.6).
+    stdout, stderr = run(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: looped skip
+            debug:
+              msg: "{{ item }}"
+            with_items:
+              - one
+              - two
+            register: skipped_loop
+            when: ansible_os_family == 'NoSuchFamily'
+
+          - name: print each skipped item
+            set_fact:
+              seen: "{{ item }}"
+            with_items: "{{ skipped_loop.results }}"
+      PLAYBOOK
+
+    stdout.must_include("TASK [print each skipped item]")
+    stdout.scan(/'skipped': True, 'deprecations': \[\{'msg': '#{Regex.escape(FACT_DEPRECATION_MSG)}'/).size.must_equal(2)
+    stdout.scan(/'skip_reason': 'Conditional result was False'/).size.must_equal(2)
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "leaves the deprecations key out of a -vvv result dump" do
     # CallbackBase._handle_warnings pops `warnings`/`deprecations` off the
     # result before `_dump_results`, at EVERY verbosity - so a -vvv dump
