@@ -3624,17 +3624,185 @@ module Krikri
     # STORED container already holds a tagged leaf keeps it through the
     # filters that rebuild containers (criecm.nginx's `union(tmpmon)`,
     # issue #2034), and a container LITERAL in the expression puts a
-    # fact's own tagged value inside the result as a leaf.
+    # fact's own tagged value inside the result as a leaf - but only where
+    # that fact's value is what the literal HOLDS, see
+    # #container_literal_keeps_tagged_leaf?.
     private def self.container_value_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
       names = ConditionalEvaluator.referenced_names(expr)
       return false if names.empty?
-      literal = expr.starts_with?('[') || expr.starts_with?('{')
+      return true if container_literal_keeps_tagged_leaf?(expr, vars, depth, owner, history)
       host_name = host_from_vars(vars)
       names.any? do |referenced|
         stepped = set_fact_history_step(history, referenced, owner)
         next false unless top_level_fact_name?(referenced, vars, depth + 1, stepped)
-        literal || set_fact_container_holds_tagged_leaf?(host_name, referenced, vars, depth + 1, stepped)
+        set_fact_container_holds_tagged_leaf?(host_name, referenced, vars, depth + 1, stepped)
       end
+    end
+
+    # Whether a container literal in *expr* holds a deprecated fact's own
+    # tagged value as one of its leaves. The tag rides the VALUE, so a
+    # literal only carries it where the fact's value itself lands in the
+    # built container: `[ansible_fqdn]` stores it, while
+    # `['cloud-utils-growpart'] + (['gdisk'] if
+    # ansible_distribution_major_version | int < 10 else [])` reads the
+    # fact inside a COMPARISON whose fresh boolean is all the concatenation
+    # keeps - real stores an untagged list and every later read of the name
+    # is silent (oatakan.rhel_template_build's `growpart_packages`, issue
+    # #2374, live-verified against 2.21.6).
+    private def self.container_literal_keeps_tagged_leaf?(expr : String, vars : Hash(String, JSON::Any), depth : Int32, owner : String?, history : Hash(String, Int32)?) : Bool
+      container_literal_leaves(expr).any? { |leaf| tagged_fact_expression_text?(leaf, vars, depth, owner, history) }
+    end
+
+    # The VALUE leaves of every container literal that is an OPERAND of
+    # *expr*: a `[...]`/`{...}` written outside any call, plus the leaves
+    # of the literals nested inside one (see
+    # #container_literal_keeps_tagged_leaf?). A call's argument list never
+    # reaches the value the expression builds, so its contents are no
+    # operand of it - while a grouping parenthesis is the expression
+    # itself and is read through.
+    private def self.container_literal_leaves(expr : String) : Array(String)
+      leaves = [] of String
+      index = 0
+      while index < expr.size
+        char = expr[index]
+        if char == '\'' || char == '"'
+          index = quoted_run_end(expr, index)
+          next
+        end
+        close = char.in?('(', '[', '{') ? matching_bracket_index(expr, index) : nil
+        if close.nil?
+          index += 1
+          next
+        end
+        if char == '('
+          leaves.concat(container_literal_leaves(expr[(index + 1)...close])) unless operand_precedes?(expr, index)
+        elsif !operand_precedes?(expr, index)
+          collect_container_literal_leaves(expr, index, close, leaves)
+        end
+        index = close + 1
+      end
+      leaves
+    end
+
+    # Appends the leaves of the literal opened at *open* and closed at
+    # *close*, descending into the literals nested inside its elements.
+    private def self.collect_container_literal_leaves(expr : String, open : Int32, close : Int32, leaves : Array(String)) : Nil
+      container_element_texts(expr[(open + 1)...close], expr[open] == '{').each do |element|
+        stripped = element.strip
+        next if stripped.empty?
+        if stripped.starts_with?('[') || stripped.starts_with?('{')
+          leaves.concat(container_literal_leaves(stripped))
+        else
+          leaves << stripped
+        end
+      end
+    end
+
+    # The index just past the quoted run opening at *index*.
+    private def self.quoted_run_end(expr : String, index : Int32) : Int32
+      quote = expr[index]
+      cursor = index + 1
+      while cursor < expr.size
+        char = expr[cursor]
+        if char == '\\'
+          cursor += 2
+          next
+        end
+        return cursor + 1 if char == quote
+        cursor += 1
+      end
+      expr.size
+    end
+
+    # Whether an operand ends just before *index*. A bracket after one
+    # SUBSCRIPTS (its content is a key, not a value the built container
+    # holds) and a parenthesis after one opens a CALL rather than a
+    # grouping.
+    private def self.operand_precedes?(expr : String, index : Int32) : Bool
+      previous = index
+      while previous > 0 && expr[previous - 1].whitespace?
+        previous -= 1
+      end
+      return false if previous.zero?
+      before = expr[previous - 1]
+      before.ascii_alphanumeric? || before == '_' || before == ')' || before == ']' || before == '}' || before == '\'' || before == '"'
+    end
+
+    # The index of the bracket closing the literal opened at *index*,
+    # quote-aware and nesting any bracket kind, or nil when unbalanced.
+    private def self.matching_bracket_index(expr : String, index : Int32) : Int32?
+      depth = 0
+      cursor = index
+      while cursor < expr.size
+        char = expr[cursor]
+        if char == '\'' || char == '"'
+          cursor = quoted_run_end(expr, cursor)
+          next
+        end
+        if char == '[' || char == '{' || char == '('
+          depth += 1
+        elsif char == ']' || char == '}' || char == ')'
+          depth -= 1
+          return cursor if depth.zero?
+        end
+        cursor += 1
+      end
+      nil
+    end
+
+    # Splits one literal's inner text into its elements at top level, and
+    # for a mapping hands back each entry's VALUE half.
+    private def self.container_element_texts(inner : String, mapping : Bool) : Array(String)
+      elements = [] of String
+      current = String::Builder.new
+      depth = 0
+      cursor = 0
+      while cursor < inner.size
+        char = inner[cursor]
+        if char == '\'' || char == '"'
+          stop = quoted_run_end(inner, cursor)
+          current << inner[cursor...stop]
+          cursor = stop
+          next
+        end
+        if char == '(' || char == '[' || char == '{'
+          depth += 1
+        elsif char == ')' || char == ']' || char == '}'
+          depth -= 1 if depth > 0
+        elsif char == ',' && depth.zero?
+          elements << current.to_s
+          current = String::Builder.new
+          cursor += 1
+          next
+        end
+        current << char
+        cursor += 1
+      end
+      elements << current.to_s
+      mapping ? elements.map { |element| mapping_value_text(element) } : elements
+    end
+
+    # The value half of one `key: value` mapping entry, or the entry whole
+    # when it carries no top-level colon.
+    private def self.mapping_value_text(entry : String) : String
+      depth = 0
+      cursor = 0
+      while cursor < entry.size
+        char = entry[cursor]
+        if char == '\'' || char == '"'
+          cursor = quoted_run_end(entry, cursor)
+          next
+        end
+        if char == '(' || char == '[' || char == '{'
+          depth += 1
+        elsif char == ')' || char == ']' || char == '}'
+          depth -= 1 if depth > 0
+        elsif char == ':' && depth.zero?
+          return entry[(cursor + 1)..]
+        end
+        cursor += 1
+      end
+      entry
     end
 
     # Whether *name*'s stored set_fact value is a container holding a
