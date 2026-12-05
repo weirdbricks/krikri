@@ -4090,7 +4090,7 @@ module Krikri
       # failure at the line that actually wrote the value (this very
       # import line), even though the failing task's mapping lives in the
       # imported file (issue #1213, Alex2357.enable-vino).
-      play.inherited_become_origins = merge_become_origins(saved_become_origins, ambient_become_origins(hash, source_file, source_map, source_prefix, source_index))
+      play.inherited_become_origins = merge_become_origins(saved_become_origins, ambient_keyword_origins(hash, source_file, source_map, source_prefix, source_index))
       # ensure-restore, not fall-through-restore: if the child parse
       # raises (a parse error, or a nested import), the play's become
       # must still be restored - a clobbered play.become would silently
@@ -6717,7 +6717,11 @@ module Krikri
         else
           play.throttle_value
         end
-      task.remote_user = task_hash["remote_user"]?.try { |entry| safe_yaml_to_string(entry).strip }
+      # Ansible's precedence is task > block > play; play.remote_user is
+      # temporarily the enclosing block's value while its children parse
+      # (see parse_block_task).
+      task.remote_user = task_hash["remote_user"]?.try { |entry| safe_yaml_to_string(entry).strip } ||
+                         play.try(&.remote_user)
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
       # `timeout:` - the task's OWN keyword first; unset falls back to the
       # ambient play/block scope (play.task_timeout is temporarily the
@@ -8033,6 +8037,15 @@ module Krikri
       end
       play.become_user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
       play.become_flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
+      # remote_user: is an inherited FieldAttribute too, so a block-level one
+      # reaches every child task that writes none of its own, and real
+      # renders it per child as PlayContext's own templating operation
+      # (issue #2376: galaxyproject.pulsar's block-level `remote_user: "{{ ...
+      # }}"`, whose children a krikri that ignored the block value both
+      # connected as the play's user and lost the block a fact read through
+      # it prints).
+      saved_remote_user = play.remote_user
+      play.remote_user = task_hash["remote_user"]?.try { |v| safe_yaml_to_string(v).strip } || play.remote_user
       # A block that writes its OWN become-family keyword shadows the
       # ambient value an enclosing import_tasks: line contributed - its
       # children take the block's value, whose token lives in the same
@@ -8046,7 +8059,7 @@ module Krikri
       # file, so their own keyword scan can never find the block's line,
       # and real prints the read at the block's value token when their
       # play context re-templates the inherited keyword (issue #2107).
-      if written = ambient_become_origins(task_hash, source_file, source_map, source_prefix, source_index)
+      if written = ambient_keyword_origins(task_hash, source_file, source_map, source_prefix, source_index)
         recorded = written.reject { |keyword, _| keyword == "become" && !(play.become_invalid || play.become_expr) }
         unless recorded.empty?
           origins = (play.inherited_become_origins || Hash(String, {String, Int32, Int32}).new).dup
@@ -8143,6 +8156,7 @@ module Krikri
         play.become_expr = saved_become_expr
         play.become_user = saved_become_user
         play.become_flags = saved_become_flags
+        play.remote_user = saved_remote_user
         play.become_invalid = saved_become_invalid
         play.inherited_become_origins = saved_become_origins
         play.check_mode = saved_check_mode
@@ -10688,20 +10702,23 @@ module Krikri
       given.nil? ? play.become? : given
     end
 
-    # The become-family keywords Ansible resolves task > block > role >
-    # play, and whose values an import_tasks: line passes down to the tasks
-    # it inlines.
-    BECOME_FAMILY_KEYWORDS = %w[become become_user become_flags]
+    # The keywords Ansible resolves task > block > role > play as inherited
+    # FieldAttributes, and whose values an import_tasks: line passes down to
+    # the tasks it inlines. remote_user: rides that same chain (a
+    # block-level one applies to every child task), and PlayContext
+    # templates it as an operation of its own, so its value token must be
+    # locatable for the deprecation a fact read inside it prints.
+    AMBIENT_KEYWORD_ORIGINS = %w[become become_user become_flags remote_user]
 
-    # Every become-family keyword a task/block/import mapping WROTE, paired
+    # Every such keyword a task/block/import mapping WROTE, paired
     # with its value token's position in *source_file*. Used to record the
     # ambient layer a parse window installs and to drop the entries an
     # inner statement shadows with its own value.
-    private def self.ambient_become_origins(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, {String, Int32, Int32})?
+    private def self.ambient_keyword_origins(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Hash(String, {String, Int32, Int32})?
       return nil unless source_file && source_map
       prefix = task_source_prefix(source_prefix, source_index)
       origins = Hash(String, {String, Int32, Int32}).new
-      BECOME_FAMILY_KEYWORDS.each do |keyword|
+      AMBIENT_KEYWORD_ORIGINS.each do |keyword|
         next unless task_hash[keyword]?
         next unless pos = source_map.at?("#{prefix}/#{keyword}")
         origins[keyword] = {File.expand_path(source_file), pos[0], pos[1]}

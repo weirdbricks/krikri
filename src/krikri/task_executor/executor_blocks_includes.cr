@@ -3183,7 +3183,7 @@ module Krikri
           # (live-verified vs 2.21.6; issue #1417, dzangolab.gitlab_runner's
           # looped skipped `include_tasks:`). A RUNNING include never shows
           # it: real's "included:" path drops the result's warnings.
-          emit_loop_item_label_fact_deprecation(task) unless item_tagged_paths.empty?
+          emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context) unless item_tagged_paths.empty?
           shown = skipped_loop_item_censored_label(task, vars_context) || item_label
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the

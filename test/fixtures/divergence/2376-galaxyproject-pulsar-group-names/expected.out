@@ -1,0 +1,115 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Set remote user default] *************************************************
+ok: [localhost]
+
+TASK [Get group IDs for pulsar users] ******************************************
+ok: [localhost] => (item=labros)
+ok: [localhost] => (item=root)
+
+TASK [Get group names for pulsar users] ****************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.getent' failed: Error while resolving value for 'key': object of type 'dict' has no attribute 'invocation'
+
+Task failed.
+Origin: <WORK>/playbook.yml:45:11
+
+43           register: __pulsar_passwd_result
+44
+45         - name: Get group names for pulsar users
+             ^ column 11
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.getent' failed.
+Origin: <WORK>/playbook.yml:46:11
+
+44
+45         - name: Get group names for pulsar users
+46           ansible.builtin.getent:
+             ^ column 11
+
+<<< caused by >>>
+
+Error while resolving value for 'key': object of type 'dict' has no attribute 'invocation'
+Origin: <WORK>/playbook.yml:48:18
+
+46           ansible.builtin.getent:
+47             database: group
+48             key: "{{ item.ansible_facts.getent_passwd[item.invocation.module_args.key][2] }}"
+                    ^ column 18
+
+failed: [localhost] (item=labros) => {"ansible_loop_var": "item", "changed": false, "item": {"ansible_facts": {"getent_passwd": {"labros": ["x", "1000", "1000", "Labros", "/home/labros", "/bin/bash"]}}, "ansible_loop_var": "item", "changed": false, "deprecations": [{"collection_name": "ansible.builtin", "deprecator": {"resolved_name": "ansible.builtin", "type": null}, "msg": "INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.", "version": "2.24"}, {"collection_name": "ansible.builtin", "deprecator": {"resolved_name": "ansible.builtin", "type": null}, "msg": "INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.", "version": "2.24"}, {"collection_name": "ansible.builtin", "deprecator": {"resolved_name": "ansible.builtin", "type": null}, "msg": "While processing 'item': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.", "version": "2.24"}], "failed": false, "item": "labros"}, "msg": "Task failed: Finalization of task args for 'ansible.builtin.getent' failed: Error while resolving value for 'key': object of type 'dict' has no attribute 'invocation'"}
+failed: [localhost] (item=root) => {"ansible_loop_var": "item", "changed": false, "item": {"ansible_facts": {"getent_passwd": {"root": ["x", "0", "0", "root", "/root", "/bin/bash"]}}, "ansible_loop_var": "item", "changed": false, "deprecations": [{"collection_name": "ansible.builtin", "deprecator": {"resolved_name": "ansible.builtin", "type": null}, "msg": "INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.", "version": "2.24"}], "failed": false, "item": "root"}, "msg": "Task failed: Finalization of task args for 'ansible.builtin.getent' failed: Error while resolving value for 'key': object of type 'dict' has no attribute 'invocation'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:32:31
+
+30     - name: Set remote user default
+31       ansible.builtin.set_fact:
+32         __pulsar_remote_user: "{{ ansible_user_id | default(omit) }}"
+                                 ^ column 31
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:24:18
+
+22   gather_facts: true
+23   vars:
+24     pulsar_user: "{{ ansible_user_id }}"
+                    ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:54:20
+
+52           when: pulsar_group is not defined
+53           register: __pulsar_group_result
+54       remote_user: "{{ pulsar_remote_users.root | default(__pulsar_remote_user) }}"
+                      ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:38:18
+
+36           ansible.builtin.getent:
+37             database: passwd
+38             key: "{{ item }}"
+                    ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+item
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'invoke_lookup()': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+invoke_lookup()
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:51:20
+
+49           with_items: "{{ __pulsar_passwd_result.results }}"
+50           loop_control:
+51             label: "{{ item.item }}"
+                      ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
