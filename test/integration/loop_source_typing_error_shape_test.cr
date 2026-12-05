@@ -333,6 +333,98 @@ describe "loop: source typing errors" do
     output.must_include("ignored=2")
   end
 
+  # volker-raschek.git's `with_dict:\n  - "{{ git_users }}"` (issue #2345):
+  # the array-wrapped source's explicit YAML list is itself ONE lookup term,
+  # and lookup/dict.py reports a templated list term's class as ansible's
+  # lazy template container, not the plain 'list' this engine printed. The
+  # refusal rides the same bodyless lookup block every other non-Mapping
+  # term gets.
+  it "refuses an array-wrapped templated with_dict: list as ansible's lazy template list" do
+    success, output, _pb = run_play_file(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        vars:
+          git_users: []
+        tasks:
+          - name: Configure git
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dict:
+              - "{{ git_users }}"
+          - ansible.builtin.debug:
+              msg: AFTER
+      YAML
+
+    success.must_equal(false)
+    output.must_include(
+      "[ERROR]: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '[]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)")
+    output.must_include("Origin: <unknown>")
+    output.must_include("invoke_lookup()")
+    output.must_include(
+      "fatal: [localhost]: FAILED! => {\"msg\": \"The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '[]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)\"}")
+    output.wont_include("<class 'list'>")
+    output.wont_include("Task failed: The lookup plugin 'dict' failed")
+    output.must_include("failed=1")
+    output.wont_include("AFTER")
+  end
+
+  # The other two routes into lookup/dict.py's refusal, both of which used
+  # to diverge here: a with_dict: FILTER CHAIN resolving to a scalar printed
+  # the "Task failed:"-prefixed conditional chain instead of the lookup's
+  # own bodyless block, and an array-wrapped templated SCALAR source bound
+  # no loop item at all (the task then died on "'item' is undefined" where
+  # real refuses the term).
+  it "refuses a filter-chain and an array-wrapped templated scalar with_dict: term at the lookup's own refusal shape" do
+    success, output, _pb = run_play_file(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        vars:
+          scalar_var: hello
+        tasks:
+          - name: filter-chain term
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dict: "{{ scalar_var | upper }}"
+            ignore_errors: true
+          - name: array-wrapped scalar term
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dict:
+              - "{{ scalar_var }}"
+            ignore_errors: true
+      YAML
+
+    success.must_equal(true)
+    output.wont_include("Task failed: The lookup plugin 'dict' failed")
+    output.wont_include("'item' is undefined")
+    output.scan(/\[ERROR\]: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '(?:HELLO|hello)' of type <class 'ansible\.module_utils\._internal\._datatag\._AnsibleTaggedStr'>\)/).size.must_equal(2)
+    output.must_include("ignored=2")
+  end
+
+  # Python's str() of a container is its repr(): a refused list term prints
+  # single-quoted with ", " separators, not this engine's compact JSON
+  # (live-verified vs 2.21.6 on a literal nested-list term).
+  it "renders a refused container with_dict: term the way Python's str() does" do
+    success, output, _pb = run_play_file(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        connection: local
+        tasks:
+          - name: literal list term
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dict:
+              - [1, 2]
+      YAML
+
+    success.must_equal(false)
+    output.must_include(
+      "got '[1, 2]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)")
+    output.wont_include("got '[1,2]'")
+  end
+
   # The issue's own check-mode shape (round29906962): a replace: whose
   # regexp templates `item` over a with_dict: LIST, target file missing -
   # real fails each ITEM with the module's own "Path ... does not exist !"

@@ -1,0 +1,13 @@
+---
+# volker-raschek.git's own "Configure git" task (tasks/main.yaml) with the
+# role's default `git_users: []` (defaults/main.yaml) - issue #2345.
+- name: Repro 2345
+  hosts: local
+  gather_facts: false
+  vars:
+    git_users: []
+  tasks:
+    - name: Configure git
+      ansible.builtin.include_tasks: git_user.yaml
+      with_dict:
+      - "{{ git_users }}"
