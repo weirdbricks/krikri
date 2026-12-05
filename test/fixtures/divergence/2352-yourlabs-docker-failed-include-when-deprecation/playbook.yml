@@ -1,0 +1,8 @@
+---
+# The role's own `roles:` entry, as the round ran it: the play itself is the
+# round's site.yml.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - yourlabs.docker
