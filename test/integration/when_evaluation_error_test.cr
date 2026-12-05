@@ -1005,4 +1005,42 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # Issue #2378: a looped task whose loop SOURCE failed still evaluates its
+  # when:, which reads the never-bound loop variable through the task's own
+  # `vars:` value. Real renders the full three-record chain for that class -
+  # the head line, the clause-labelled middle link at the when: token, then
+  # the bare missing-name cause at the value that read it (live-verified vs
+  # 2.21.6) - where krikri printed the head plus the when: Origin only.
+  it "chains a deferred loop when: failure through the task var that read the loop var" do
+    playbook = File.tempname("when-loop-var-chain", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: loop source missing
+            ansible.builtin.debug:
+              msg: SHOULD_NOT_PRINT
+            vars:
+              json_item: "{{ item | from_json }}"
+            loop: "{{ missing_loop_source | trim('\\n') | split('\\n') }}"
+            when: "'Executor' in json_item"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    path = File.expand_path(playbook)
+    output.to_s.must_include(
+      "[ERROR]: A 'when' expression failed: Error while evaluating conditional: 'item' is undefined\n" \
+      "\n" \
+      "A 'when' expression failed: Error while evaluating conditional.\n" \
+      "Origin: #{path}:11:13\n", output.to_s)
+    output.to_s.must_include("<<< caused by >>>\n\n'item' is undefined\nOrigin: #{path}:9:20\n", output.to_s)
+    output.to_s.wont_include("ok: [localhost]")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
 end
