@@ -31,6 +31,80 @@ module Krikri
     # Live-verified against ansible-core 2.19.11 for ini_file (kpg32
     # seed 32) and htpasswd.
     module FileAttrs
+      # Which file-common setter failed. Besides the verb, the two setters
+      # do NOT share a failure shape: basic.py's set_owner_if_different
+      # calls fail_json(msg='chown failed', exception=ex), so the errno
+      # text reaches the [ERROR] block, while set_group_if_different calls
+      # fail_json(msg='chgrp failed') and throws the OSError away
+      # (live-verified against ansible-core 2.21.6, issue #2343: a
+      # `file: path=/var/log group=adm recurse=true` task run without
+      # privileges prints "chgrp failed" alone). Every krikri emitter of
+      # these two messages reads them from here, so the asymmetry can only
+      # be regressed in one place.
+      enum Attr
+        Owner
+        Group
+      end
+
+      LOOKUP_FAILURE    = /\A(?:chown failed: failed to look up user|chgrp failed: failed to look up group) (.+)\z/
+      TASK_FAILED_BRIEF = /\ATask failed: Module failed: /
+
+      # The fatal msg of a refused chown/chgrp syscall.
+      def self.syscall_msg(attr : Attr) : String
+        attr.owner? ? "chown failed" : "chgrp failed"
+      end
+
+      # The fatal msg of a failed owner:/group: NAME lookup - basic.py's
+      # own wording, which says "user"/"group" and keeps the trailing
+      # space of an empty name.
+      def self.lookup_msg(attr : Attr, name : String) : String
+        attr.owner? ? "chown failed: failed to look up user #{name}" : "chgrp failed: failed to look up group #{name}"
+      end
+
+      # The exception text a refused syscall hands over - str(OSError), or
+      # nil when Ansible passes no exception at all: fail_json's
+      # exception= key is display-only past the fatal line, and the
+      # "<msg>: <exception>" join is the renderer's job.
+      def self.syscall_exception(attr : Attr, path : String, ex : File::Error) : String?
+        return nil if attr.group?
+        os_error_text(ex, path)
+      end
+
+      # The whole [ERROR]-block text, for the emitters that hand the
+      # renderer one finished string rather than a msg/exception pair.
+      def self.syscall_block_text(attr : Attr, path : String, ex : File::Error) : String
+        exception = syscall_exception(attr, path, ex)
+        exception ? "#{syscall_msg(attr)}: #{exception}" : syscall_msg(attr)
+      end
+
+      # Whether an already-rendered failure msg is one of these two
+      # setters' syscall failures (the errno detail may follow, and the
+      # executor may have prefixed its "Task failed: Module failed: " brief).
+      def self.syscall_failure?(msg : String) : Bool
+        stripped = msg.sub(TASK_FAILED_BRIEF, "")
+        stripped.starts_with?("chown failed") || stripped.starts_with?("chgrp failed")
+      end
+
+      # The owner:/group: name a lookup failure names, nil when msg is not
+      # one of those failures.
+      def self.lookup_failure_name(msg : String) : String?
+        msg.sub(TASK_FAILED_BRIEF, "").match(LOOKUP_FAILURE).try &.[1]
+      end
+
+      def self.lookup_failure?(msg : String) : Bool
+        !lookup_failure_name(msg).nil?
+      end
+
+      # Formats the Errno the way Python's str(OSError) does over a
+      # BYTES path - the b'...' repr included, since that is literally
+      # what Ansible's os.lchown(b_path, ...) raises with.
+      def self.os_error_text(ex : File::Error, path : String) : String
+        errno = ex.os_error.try(&.value)
+        return ex.message || "OSError" unless errno
+        strerror = ex.os_error.try(&.message) || "Unknown error"
+        "[Errno #{errno}] #{strerror}: b'#{path}'"
+      end
+
       # Returns {changed, failure}: failure a failed PluginResult when an
       # owner:/group: could not be applied, nil otherwise.
       def apply_file_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
@@ -109,14 +183,14 @@ module Krikri
         File.chown(path, uid: uid, gid: -1)
         nil
       rescue ex : File::Error
-        attrs_failure(path, "chown failed", "chown failed: #{os_error_text(ex, path)}")
+        attrs_failure(path, Attr::Owner, ex)
       end
 
       def chgrp(path : String, gid : Int32) : PluginResult?
         File.chown(path, uid: -1, gid: gid)
         nil
-      rescue
-        attrs_failure(path, "chgrp failed", "chgrp failed")
+      rescue ex : File::Error
+        attrs_failure(path, Attr::Group, ex)
       end
 
       def chmod(path : String, mode : String) : Nil
@@ -131,19 +205,11 @@ module Krikri
       # Ansible's fail_json(path=..., msg=..., exception=...) routes through
       # add_path_info, so the file's stat fields ride along on the
       # failure too - exactly as on a successful result.
-      def attrs_failure(path : String, msg : String, detail : String) : PluginResult
-        result = PluginResult.new(changed: false, failed: true, msg: msg, path: path, _ansible_error_detail: detail)
+      def attrs_failure(path : String, attr : Attr, ex : File::Error) : PluginResult
+        result = PluginResult.new(changed: false, failed: true, msg: FileAttrs.syscall_msg(attr), path: path,
+          _ansible_error_detail: FileAttrs.syscall_block_text(attr, path, ex))
         add_path_info(result, path)
         result
-      end
-
-      # Formats the Errno the way Python's str(OSError) does over a
-      # BYTES path - the b'...' repr included, since that is literally
-      # what Ansible's os.lchown(b_path, ...) raises with.
-      def os_error_text(ex : File::Error, path : String) : String
-        errno = ex.os_error.try(&.value)
-        strerror = ex.os_error.try(&.message) || "Unknown error"
-        "[Errno #{errno}] #{strerror}: b'#{path}'"
       end
     end
   end

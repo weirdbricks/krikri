@@ -16,6 +16,7 @@ require "./collection_index"
 require "./module_utils_deprecations"
 require "./plugin_helpers/strict_bool_params"
 require "./plugin_helpers/stat_fields"
+require "./plugin_helpers/file_attrs"
 require "./plugin_helpers/invocation_serial"
 require "./plugin_helpers/controlling_tty"
 require "./plugin_helpers/ansible_splitlines"
@@ -1598,7 +1599,7 @@ module Krikri
       elsif owner.matches?(/\A\d+\z/)
         owner.to_i
       else
-        raise OwnerLookupFailure.new("chown failed: failed to look up user #{owner}")
+        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Owner, owner))
       end
     end
 
@@ -1608,7 +1609,7 @@ module Krikri
       elsif group.matches?(/\A\d+\z/)
         group.to_i
       else
-        raise OwnerLookupFailure.new("chgrp failed: failed to look up group #{group}")
+        raise OwnerLookupFailure.new(PluginHelpers::FileAttrs.lookup_msg(PluginHelpers::FileAttrs::Attr::Group, group))
       end
     end
 

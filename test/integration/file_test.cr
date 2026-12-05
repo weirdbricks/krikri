@@ -903,6 +903,61 @@ describe "file plugin" do
       result["uid"]?.must_be_nil
     end
 
+    it "reports a recurse chgrp failure as the bare 'chgrp failed', naming the walked entry (issue #2343)" do
+      # elan.monitoring_promtail's "make adm group own /var/log on RedHat"
+      # (`file: path=/var/log group=adm recurse: true`) died in the round's
+      # container on a walked symlink's TARGET rather than on /var/log
+      # itself. basic.py's set_group_if_different fails
+      # `fail_json(path=path, msg='chgrp failed')` - no exception at all -
+      # and file.py's recursive_set_attributes has already swapped the
+      # entry's own path into the module's file_args, so real's block text
+      # is the bare msg and its dumped stat block is the ENTRY's.
+      # /proc/version is the cheapest target every kernel refuses to chgrp
+      # for an unprivileged caller; the walk's own entry is a symlink to it,
+      # the shape the round's /var/log held.
+      skip "must run unprivileged: root's chgrp of the target is not refused" if PluginSpecHelper.running_as_root?
+      group = `id -Gn`.split.find { |name| `getent group #{name} | cut -d: -f3`.strip != "0" }
+      skip "needs a group this user may chgrp into whose gid is not 0" unless group
+      tree = tmp_path("recurse-chgrp-entry")
+      Dir.mkdir_p(tree)
+      File.symlink("/proc/version", File.join(tree, "version"))
+
+      result = PluginSpecHelper.run("file", {"path" => tree, "group" => group, "recurse" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("chgrp failed")
+      # No exception= argument reaches fail_json, so nothing but the
+      # placeholder every failed result carries is left for the renderer -
+      # which ignores it, leaving real's bare "<msg>" header (see the
+      # 2343- divergence corpus case for the rendered transcript).
+      result["exception"].as_s.must_equal("(traceback unavailable)")
+      result["path"].as_s.must_equal("/proc/version")
+      result["state"].as_s.must_equal("file")
+      result["group"].as_s.must_equal("root")
+    end
+
+    it "reports a recurse chown failure naming the walked entry, not the task's path (issue #2343)" do
+      # Same walk, the other setter: set_owner_if_different passes
+      # `exception=ex`, so the [ERROR] block carries the OSError - raised
+      # over the ENTRY's path, since that is the b_path real's os.lchown
+      # handed it. The top-level dest is already owned by this user, so the
+      # only refused change is the walk's own entry.
+      skip "must run unprivileged: root's chown of the target is not refused" if PluginSpecHelper.running_as_root?
+      me = (System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil").username
+      tree = tmp_path("recurse-chown-entry")
+      Dir.mkdir_p(tree)
+      File.symlink("/proc/version", File.join(tree, "version"))
+
+      result = PluginSpecHelper.run("file", {"path" => tree, "owner" => me, "recurse" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("chown failed")
+      result["exception"].as_s.must_match(/\A\[Errno \d+\] [^:]+: b'\/proc\/version'\z/)
+      result["path"].as_s.must_equal("/proc/version")
+      result["owner"].as_s.must_equal("root")
+    end
+
     it "reports the chown-already-applied owner when a later group lookup fails (issue #1166)" do
       # Ansible's set_fs_attributes_if_different runs set_owner_if_different
       # to completion (chown included) before set_group_if_different looks

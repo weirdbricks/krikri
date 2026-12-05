@@ -1,0 +1,70 @@
+require "../minitest_helper"
+require "../../src/krikri/plugin_helpers/file_attrs"
+
+# basic.py's two file-common setters do NOT report a refused syscall the same
+# way: set_owner_if_different calls
+# `fail_json(path=..., msg='chown failed', exception=ex)` while
+# set_group_if_different calls `fail_json(msg='chgrp failed')` and drops the
+# OSError entirely. Every krikri emitter of those two messages reads them from
+# here (issue #2343, elan.monitoring_promtail's `group: adm recurse: true` on
+# /var/log), so the asymmetry below is the single place it can regress.
+
+# A real File::Error carrying a real errno text, whatever the running user's
+# privileges: ENOENT needs no privilege at all.
+private def file_attrs_spec_error : File::Error
+  File.info("/no/such/path/or/daemon")
+  raise "expected File.info to raise"
+rescue ex : File::Error
+  ex
+end
+
+describe Krikri::PluginHelpers::FileAttrs do
+  it "words a refused chgrp without the OSError and a refused chown with it" do
+    error = file_attrs_spec_error
+    path = "/no/such/path/or/daemon"
+
+    Krikri::PluginHelpers::FileAttrs.syscall_msg(Krikri::PluginHelpers::FileAttrs::Attr::Owner).must_equal("chown failed")
+    Krikri::PluginHelpers::FileAttrs.syscall_msg(Krikri::PluginHelpers::FileAttrs::Attr::Group).must_equal("chgrp failed")
+
+    Krikri::PluginHelpers::FileAttrs.syscall_exception(Krikri::PluginHelpers::FileAttrs::Attr::Group, path, error).must_be_nil
+    Krikri::PluginHelpers::FileAttrs.syscall_exception(Krikri::PluginHelpers::FileAttrs::Attr::Owner, path, error).must_equal(
+      "[Errno 2] No such file or directory: b'#{path}'")
+
+    # The finished-string form keeps the msg as the block's first segment.
+    Krikri::PluginHelpers::FileAttrs.syscall_block_text(Krikri::PluginHelpers::FileAttrs::Attr::Group, path, error).must_equal("chgrp failed")
+    Krikri::PluginHelpers::FileAttrs.syscall_block_text(Krikri::PluginHelpers::FileAttrs::Attr::Owner, path, error).must_equal(
+      "chown failed: [Errno 2] No such file or directory: b'#{path}'")
+  end
+
+  it "words an unresolvable owner/group name the way basic.py does" do
+    Krikri::PluginHelpers::FileAttrs.lookup_msg(Krikri::PluginHelpers::FileAttrs::Attr::Owner, "deploy")
+      .must_equal("chown failed: failed to look up user deploy")
+    Krikri::PluginHelpers::FileAttrs.lookup_msg(Krikri::PluginHelpers::FileAttrs::Attr::Group, "deploy")
+      .must_equal("chgrp failed: failed to look up group deploy")
+    # An explicit empty name keeps its trailing space, like real's %s.
+    Krikri::PluginHelpers::FileAttrs.lookup_msg(Krikri::PluginHelpers::FileAttrs::Attr::Group, "")
+      .must_equal("chgrp failed: failed to look up group ")
+  end
+
+  it "recognises a rendered syscall failure with or without the executor's brief" do
+    {
+      "chown failed",
+      "chown failed: [Errno 1] Operation not permitted: b'/var/log'",
+      "chgrp failed",
+      "Task failed: Module failed: chgrp failed",
+    }.each do |msg|
+      Krikri::PluginHelpers::FileAttrs.syscall_failure?(msg).must_equal(true, msg)
+    end
+    Krikri::PluginHelpers::FileAttrs.syscall_failure?("chown failed: failed to look up user deploy").must_equal(true)
+    Krikri::PluginHelpers::FileAttrs.syscall_failure?("Failed to find handler for \"x\"").must_equal(false)
+    Krikri::PluginHelpers::FileAttrs.syscall_failure?("chmod failed").must_equal(false)
+  end
+
+  it "recognises a rendered lookup failure and extracts the name it names" do
+    Krikri::PluginHelpers::FileAttrs.lookup_failure_name("chgrp failed: failed to look up group wheel").must_equal("wheel")
+    Krikri::PluginHelpers::FileAttrs.lookup_failure_name("Task failed: Module failed: chown failed: failed to look up user crystal_ansible_spec_nonexistent_user")
+      .must_equal("crystal_ansible_spec_nonexistent_user")
+    Krikri::PluginHelpers::FileAttrs.lookup_failure?("chgrp failed").must_equal(false)
+    Krikri::PluginHelpers::FileAttrs.lookup_failure_name("chown failed").must_be_nil
+  end
+end

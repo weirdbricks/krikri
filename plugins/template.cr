@@ -5,6 +5,7 @@ require "digest/md5"
 require "digest/sha1"
 require "file_utils"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/file_attrs"
 require "../src/krikri/surrogate_escape"
 
 module Krikri
@@ -873,8 +874,7 @@ module Krikri
     # failed to look up group <name>"); the copy-module fail_json shape
     # above applies only to that pair, not to other attribute errors.
     private def owner_group_lookup_failure?(ex : OwnerLookupFailure) : Bool
-      message = ex.message || ""
-      message.starts_with?("chown failed: ") || message.starts_with?("chgrp failed: ")
+      PluginHelpers::FileAttrs.lookup_failure?(ex.message || "")
     end
 
     # Apply file attributes (owner, group, mode). Returns true if anything

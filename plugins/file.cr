@@ -6,6 +6,7 @@ require "system/user"
 require "system/group"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/stat_fields"
+require "../src/krikri/plugin_helpers/file_attrs"
 
 module Krikri
   # File plugin - manages files and file properties
@@ -76,6 +77,11 @@ module Krikri
   # native. This matches the *existing* (pre-conversion) limitation
   # documented in `normalize_mode` below, not a new one introduced here.
   class FilePlugin < BasePlugin
+    # The shared file-common attribute helpers: this plugin and every other
+    # one applying owner:/group:/mode: read their failure wording from there,
+    # so the chown/chgrp asymmetry basic.py has (and the walked entry a
+    # refused syscall names) lives in exactly one place.
+    alias FileAttrs = PluginHelpers::FileAttrs
     # ansible-core 2.19.11's registered file result key order -
     # live-verified via `{{ r | to_json }}` on registered file: tasks
     # (the -v dump sorts alphabetically, so the order is only observable
@@ -119,12 +125,26 @@ module Krikri
     # module fails with the bare "chown failed" msg and hands the OSError
     # to fail_json(exception=...) - the errno text rides a display-only
     # key, so krikri carries the original File::Error along for
-    # dispatch_state_rescued to compose that shape (issue #603).
+    # dispatch_state_rescued to compose that shape (issue #603). The
+    # attribute is carried too: chgrp's wording and its missing errno
+    # detail come from the same shared helper every other plugin uses
+    # (issue #2343).
     class AttributeSyscallError < Exception
-      getter label : String
+      getter attr : FileAttrs::Attr
       getter original : File::Error
+      # The path the refused syscall was issued on: file.py's
+      # recursive_set_attributes swaps each walked entry's path into
+      # file_args, so a `recurse: true` failure names THAT entry (and real's
+      # fail_json(path=...) stats it) rather than the task's own path - a
+      # walk that dies on a symlink's target reports the target (issue
+      # #2343, elan.monitoring_promtail's /var/log walk reaching /dev/null).
+      getter path : String
+      # Whether that path is the follow-resolved top-level dest
+      # (load_file_common_arguments' realpath) or a walked entry lchown'd
+      # as itself.
+      getter? follow : Bool
 
-      def initialize(@label : String, @original : File::Error)
+      def initialize(@attr : FileAttrs::Attr, @path : String, @follow : Bool, @original : File::Error)
         super(original.message || "file syscall failed")
       end
     end
@@ -471,18 +491,24 @@ module Krikri
         msg: "mode must be in octal or symbolic form"
       )
     rescue ex : AttributeSyscallError
-      # Ansible follows the dest before chown, so the failure's path
-      # (and the stat block add_path_info merges onto it) names the
-      # TARGET - the bare msg plus the errno text in the display-only
-      # `exception` key is exactly the shape real emits (issue #603).
-      target = follow_resolved_path(path)
+      # Ansible follows the top-level dest before chown and names that
+      # resolved target, while a `recurse: true` walk hands the setters
+      # each entry's own path - so the failure's path (and the stat block
+      # add_path_info merges onto it) is the failing entry itself, never
+      # the task's path (issue #603 for the resolved dest, issue #2343 for
+      # the walked entry). The bare msg plus, for a chown, the errno text
+      # in the display-only `exception` key is exactly the shape real
+      # emits.
+      failing_path = ex.follow? ? follow_resolved_path(ex.path) : ex.path
       result = PluginResult.new(
         changed: false,
         failed: true,
-        msg: "#{ex.label} failed",
-        path: target
+        msg: FileAttrs.syscall_msg(ex.attr),
+        path: failing_path
       )
-      result.extra["exception"] = JSON::Any.new(oserror_repr(target, ex.original))
+      if exception = FileAttrs.syscall_exception(ex.attr, failing_path, ex.original)
+        result.extra["exception"] = JSON::Any.new(exception)
+      end
       result
     rescue ex : AttributeSyscallCrash
       attribute_crash_result(ex.detail)
@@ -652,13 +678,13 @@ module Krikri
         end
         true
       rescue ex : AttributeSyscallError
-        # A failed chown on a just-created ancestor keeps the same
-        # split shape as every other syscall failure: bare "<label> failed"
-        # msg plus the OSError under `exception` (issue #603). The lookup
-        # failures below stay on the combined-string form because Ansible
-        # raises those as plain strings in basic.py.
-        create_failure_msg = "#{ex.label} failed"
-        create_failure_exception = oserror_repr(failing_component, ex.original)
+        # A failed chown/chgrp on a just-created ancestor keeps the same
+        # split shape as every other syscall failure: bare "<attr> failed"
+        # msg plus, for a chown, the OSError under `exception` (issue
+        # #603). The lookup failures below stay on the combined-string
+        # form because Ansible raises those as plain strings in basic.py.
+        create_failure_msg = FileAttrs.syscall_msg(ex.attr)
+        create_failure_exception = FileAttrs.syscall_exception(ex.attr, ex.path, ex.original)
         false
       rescue ex : AttributeSyscallCrash
         # A re-raised chmod OSError is an uncaught module exception, so
@@ -1871,7 +1897,7 @@ module Krikri
           begin
             File.chown(path, uid: uid, gid: -1, follow_symlinks: follow)
           rescue ex : File::Error
-            raise AttributeSyscallError.new("chown", ex)
+            raise AttributeSyscallError.new(FileAttrs::Attr::Owner, path, follow, ex)
           end
         end
       end
@@ -1882,7 +1908,10 @@ module Krikri
           begin
             File.chown(path, uid: -1, gid: gid, follow_symlinks: follow)
           rescue ex : File::Error
-            raise AttributeSyscallError.new("chown", ex)
+            # Attr::Group, not Owner: a refused chgrp reports "chgrp
+            # failed" with NO errno text, unlike the chown above (issue
+            # #2343, elan.monitoring_promtail's `group: adm` on /var/log).
+            raise AttributeSyscallError.new(FileAttrs::Attr::Group, path, follow, ex)
           end
         end
       end
@@ -2045,12 +2074,11 @@ module Krikri
     # "[Errno 2] No such file or directory: b'<path>'" - errno text from
     # strerror(3), path in Python bytes repr (Ansible hands the file
     # module's paths around as bytes, so every OSError it surfaces carries
-    # the b'' prefix). Used by the touch failure path and the
-    # chown/chmod syscall-failure shape in dispatch_state_rescued.
+    # the b'' prefix). Used by the touch failure path and the chmod
+    # syscall-crash shape; the formatter itself is the one shared with
+    # every other plugin applying file-common attributes.
     private def oserror_repr(path : String, ex : File::Error) : String
-      errno = ex.os_error.try(&.value)
-      return ex.message || "OSError" unless errno
-      oserror_text(errno, path)
+      FileAttrs.os_error_text(ex, path)
     end
 
     # The exception-free sibling of oserror_repr, for failure paths that
@@ -2130,7 +2158,7 @@ module Krikri
       elsif owner.matches?(/\A\d+\z/)
         owner.to_i
       else
-        raise "chown failed: failed to look up user #{owner}"
+        raise FileAttrs.lookup_msg(FileAttrs::Attr::Owner, owner)
       end
     end
 
@@ -2145,7 +2173,7 @@ module Krikri
         # string, verified live against ansible-core 2.19.11 (a
         # nonexistent name AND an explicit empty group: "" both produce
         # "chgrp failed: failed to look up group <name>").
-        raise "chgrp failed: failed to look up group #{group}"
+        raise FileAttrs.lookup_msg(FileAttrs::Attr::Group, group)
       end
     end
 

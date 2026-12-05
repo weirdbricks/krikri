@@ -11,6 +11,9 @@ require "../difflib"
 # one shape, so the controller-side entries cannot drift from the module
 # ones real files the same way.
 require "../module_utils_deprecations"
+# The owner:/group: setter failure wording is owned by one helper so the
+# display-side matching here cannot drift from what the plugins emit.
+require "../plugin_helpers/file_attrs"
 require "./error_block"
 # The become-failure key-rejection below reads the shared become message
 # constants. They live in a leaf file (plugin_manager.cr re-exports them
@@ -1925,8 +1928,7 @@ module Krikri
       # excerpt already shows it. A templated owner:/group: may carry a
       # secret and stays suppressed. The "Task failed: Module failed: "
       # brief is optional for the same reason as the checks above.
-      if source_task && (match = msg.match(/\A(?:Task failed: Module failed: )?(?:chown failed: failed to look up user|chgrp failed: failed to look up group) (.+)\z/))
-        lookup_name = match[1]
+      if source_task && (lookup_name = PluginHelpers::FileAttrs.lookup_failure_name(msg))
         ["owner", "group"].each do |key|
           raw = source_task.params[key]?
           next unless raw
@@ -3514,7 +3516,7 @@ module Krikri
           # chain as the "failed to validate" result (live-verified against
           # ansible-core 2.21.6 with `validate: 68`, issue #939).
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Module failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
-        elsif msg.starts_with?("chown failed: ") || msg.starts_with?("chgrp failed: ")
+        elsif PluginHelpers::FileAttrs.syscall_failure?(msg)
           # The owner/group application runs inside the copy MODULE that
           # template's action delegates to (live-verified vs ansible 2.19,
           # issue #514), so real renders the generic "Module failed."
@@ -3563,7 +3565,7 @@ module Krikri
         if msg.starts_with?("Failed to find handler for ") || msg.starts_with?("Failure downloading ") ||
            msg.starts_with?("failed to unpack ") ||
            msg.starts_with?("Unexpected error when accessing exploded file") ||
-           msg.starts_with?("chown failed: ") || msg.starts_with?("chgrp failed: ") ||
+           PluginHelpers::FileAttrs.syscall_failure?(msg) ||
            (msg.starts_with?("Source '") && msg.ends_with?("' does not exist"))
           # pick_handler's and fetch_file's failures are raised by the MODULE
           # itself (AnsibleModule.fail_json in unarchive.py), not the
