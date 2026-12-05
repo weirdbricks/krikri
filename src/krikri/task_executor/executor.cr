@@ -400,6 +400,19 @@ module Krikri
     # applied to a different pass; run_task_batch clears both per task.
     @probe_when_verdicts : Hash(String, ProbeWhenVerdict)
     @probe_verdict_task : Task?
+    # Readings a DYNAMIC include statement's own templating raised - its
+    # `when:` clause, then its path - kept per host from the moment the
+    # statement starts judging that host until the statement either LOADS
+    # (dropped: real attaches them to the include task's result, and the
+    # strategy's "included:" display never shows a result's warnings,
+    # issue #1187) or FAILS (shown ahead of the failure text, where that
+    # same result's warnings DO display: a role that resolves nowhere, a
+    # missing tasks file, an unconvertible keyword - live-verified against
+    # 2.21.6, issue #2352). One holder for every include statement, so the
+    # `when:` and path readings replay together in read order from every
+    # failure display point (see hold/replay/drop_include_statement_readings
+    # in executor_blocks_includes.cr).
+    @include_statement_readings = {} of String => Array(Proc(Nil))
     # Max hosts run concurrently per task via the --forks flag; defaults
     # to 5, matching ansible-playbook's own default (--forks 1
     # restores the original one-host-at-a-time behavior). Only tasks

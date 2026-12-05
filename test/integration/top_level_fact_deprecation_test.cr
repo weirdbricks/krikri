@@ -1202,6 +1202,150 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.wont_include(":8:13")
   end
 
+  it "shows a failed include_role's own when: deprecation (issue 2352)" do
+    # yourlabs.docker's `include_role: name=yourlabs.aptrepo` guarded by
+    # `when: ansible_distribution != 'CentOS'`: the role resolved nowhere, so
+    # the include statement FAILED, and real displays the fact read it
+    # captured with that failed result - ahead of the role-not-found block
+    # (live-verified against 2.21.6). A passing include of the same statement
+    # stays silent (the test above).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: missing role
+            include_role:
+              name: nowhere
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+    })
+
+    stdout.must_include("TASK [missing role]")
+    stdout.must_include("The role 'nowhere' was not found in:")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:8:13\n")
+    stderr.must_include("^ column 13")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "shows a missing include_tasks file's own when: deprecation" do
+    # Same failed-result rule on the include_tasks side: a file that resolves
+    # nowhere (an empty path renders to a missing name) and an undefined path
+    # argument both fail the statement AFTER its when: passed, so the read it
+    # captured prints before the error text (live-verified against 2.21.6).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: missing tasks file
+            include_tasks: nosuch.yml
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+    })
+
+    stdout.must_include("Unable to retrieve file contents")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:7:13\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+
+    stdout2, stderr2, dir2 = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: undefined path
+            include_tasks: "{{ nosuch_var }}.yml"
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+    })
+
+    stdout2.must_include("Finalization of task args")
+    stderr2.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr2.must_include("Origin: #{File.join(dir2, "play.yml")}:7:13\n")
+    stderr2.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "shows an unconvertible include keyword's own when: deprecation" do
+    # The statement's keyword post-validation fails it after the conditional
+    # passed, and real shows the result's captured read before that error
+    # chain too (live-verified against 2.21.6 with `run_once: "definitely not
+    # a bool"`).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: bad keyword
+            include_tasks: inc.yml
+            run_once: "definitely not a bool"
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+      "inc.yml" => "---\n- name: inside include\n  debug:\n    msg: inside\n",
+    })
+
+    stdout.must_include("Error processing keyword 'run_once'")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:8:13\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "shows a loaded file's role-not-found failure's own when: deprecation" do
+    # The statement's failure can also come from the file it did load: a
+    # static import_role: naming a role that resolves nowhere raises while
+    # the file is parsed, and that is still the include task's own failed
+    # result - so real displays the read its when: captured before the
+    # [ERROR] block (live-verified against 2.21.6).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: inc with missing role inside
+            include_tasks: inc.yml
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+      "inc.yml" => "---\n- name: static import of a missing role\n  import_role:\n    name: nowhere\n",
+    })
+
+    stdout.must_include("The role 'nowhere' was not found in:")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:7:13\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
+  it "shows a loaded file's removed-action failure's own when: deprecation" do
+    # Same rule for the removed-module/action flavor, through the LOOPED
+    # include path (a looped include's load failure prints the error block
+    # but no per-item fatal: line). Real still prints the read its when:
+    # captured (live-verified against 2.21.6 with a bare `include:` in the
+    # loaded file).
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: looped include with a removed module inside
+            include_tasks: removed.yml
+            loop: [1]
+            when: ansible_distribution != 'CentOS'
+      PLAYBOOK
+      "removed.yml" => "---\n- name: bare include removed from core\n  include: sub.yml\n",
+    })
+
+    stdout.must_include("action plugin has been removed")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:8:13\n")
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
+  end
+
   it "attributes a templated action's module-name read to the directive's value" do
     # Issue #988, galexrt.ntp: `action: "{{ ansible_pkg_mgr }}"` makes the
     # module NAME a template, which ansible-core post-validates before the

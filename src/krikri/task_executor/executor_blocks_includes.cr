@@ -210,10 +210,6 @@ module Krikri
 
       run_groups = Hash(String, Array(Host)).new { |hash, key| hash[key] = [] of Host }
       include_names = {} of String => String
-      # Each host's held-back path-render readings (see
-      # ResultDisplay.take_deferred_fact_deprecations), replayed at this
-      # include's failure display points and dropped once it runs.
-      held_path_deprecations = {} of String => Array(Proc(Nil))
       # Per-host resolved no_log for the included: line's censored-item
       # suffix - the suffix appears for ANY no_log include, looped or not
       # (issue #805), so the batched path needs each host's resolution
@@ -243,6 +239,7 @@ module Krikri
         # statement itself, per host that was not skipped (live-verified vs
         # 2.21.6, issue #1467).
         if error = boolean_keyword_invalid_error(task, vars_context)
+          replay_include_statement_readings(host)
           finish_single_task(task, host, keyword_failure_json(error, task), vars_context: vars_context)
           next
         end
@@ -269,26 +266,24 @@ module Krikri
           # the literal text "undefined" and reports the rendered name as
           # missing instead (live-verified vs 2.19.11). A failed include
           # shows what it captured, so the held readings print here.
-          ResultDisplay.finish_deferred_fact_deprecations(flush: true)
+          hold_include_statement_readings(host)
           fail_include_tasks_undefined_var(task, host, ex)
           next
         rescue ex
           ResultDisplay.finish_deferred_fact_deprecations(flush: true)
           raise ex
         end
-        path_deprecations = ResultDisplay.take_deferred_fact_deprecations
         raise_include_tasks_non_string_file_crash(task) if task.include_file_native
+        hold_include_statement_readings(host)
         resolved_path = PlaybookParser.resolve_include_path(file_rel, task.include_file_dir.as(String), File.expand_path(@playbook_dir))
 
         unless File.exists?(resolved_path)
-          replay_include_path_deprecations(path_deprecations)
           fail_include_tasks_file_not_found(task, host, resolved_path)
           next
         end
 
         run_groups[resolved_path] << host
         include_names[resolved_path] = file_rel
-        held_path_deprecations[host.name] = path_deprecations
       end
 
       run_groups.each do |resolved_path, group_hosts|
@@ -335,14 +330,13 @@ module Krikri
             puts "included: #{resolved_path} for #{connection_names.join(", ")}#{suffix}".colorize(:cyan)
             group_hosts.each { |host| register_include_result(task, host, Hash(String, JSON::Any).new, include_names[resolved_path]) }
             # A running include's "included:" display never shows the
-            # readings its path render captured - real drops them with the
-            # result (see held_path_deprecations), so they die here.
-            group_hosts.each { |host| held_path_deprecations.delete(host.name) }
+            # readings its statement captured - real drops them with the
+            # result, so they die here.
+            group_hosts.each { |host| drop_include_statement_readings(host) }
             next
           end
           unless yaml.as_a?
             group_hosts.each do |host|
-              replay_include_path_deprecations(held_path_deprecations.delete(host.name))
               fail_include(task, host, "Included tasks file must be a YAML list: #{resolved_path}")
             end
             next
@@ -395,7 +389,7 @@ module Krikri
           included_label = no_log_by_host[group_hosts.first.name]? ? "(censored due to no_log)" : nil
           suffix = included_label ? " => (item=#{included_label})" : ""
           puts "included: #{resolved_path} for #{connection_names.join(", ")}#{suffix}".colorize(:cyan)
-          group_hosts.each { |host| held_path_deprecations.delete(host.name) }
+          group_hosts.each { |host| drop_include_statement_readings(host) }
 
           run_task_batch(included_tasks, group_hosts)
         rescue ex : HandlerNotFoundError
@@ -418,14 +412,12 @@ module Krikri
           # that host, rc=2) - not the whole-run load refusal a top-level
           # occurrence is, so this must not ride the UnresolvedModuleError
           # bypass below.
-          group_hosts.each { |host| replay_include_path_deprecations(held_path_deprecations.delete(host.name)) }
           fail_include_removed_module(task, group_hosts, ex)
         rescue ex : RemovedActionError
           # A bare `include:` inside the loaded file is the include task's
           # own fatal failure in Ansible (one [ERROR]+Origin block on
           # STDOUT, then a changed+msg fatal: line, live-verified vs
           # 2.21.6), not the whole-run refusal a top-level occurrence is.
-          group_hosts.each { |host| replay_include_path_deprecations(held_path_deprecations.delete(host.name)) }
           fail_include_removed_module(task, group_hosts, ex)
         rescue ex : RoleNotFoundError
           # A static import_role: inside the included file whose role
@@ -433,7 +425,6 @@ module Krikri
           # Ansible too (single "[ERROR]" block on STDOUT, then a
           # changed+msg fatal: line, live-verified vs 2.21.6) - not a
           # "Failed to load included tasks" degradation.
-          group_hosts.each { |host| replay_include_path_deprecations(held_path_deprecations.delete(host.name)) }
           fail_include_not_found(task, group_hosts, ex)
         rescue ex : UnresolvedModuleError
           # Same bypass, same reason: an included file's task naming a
@@ -481,7 +472,6 @@ module Krikri
           raise ex
         rescue ex
           group_hosts.each do |host|
-            replay_include_path_deprecations(held_path_deprecations.delete(host.name))
             fail_include(task, host, "Failed to load included tasks: #{ex.message}")
           end
         end
@@ -857,16 +847,46 @@ module Krikri
       end
     end
 
-    # Replays the held readings of an include whose result is about to
-    # DISPLAY (a failure) at that display point - real's callback shows a
-    # failed include's captured warnings before its error text, and shows
-    # none of a running one's (see the path render's deferral at
-    # execute_include_tasks_multi). nil/empty is a no-op: a successful
-    # include drops its readings before any later rescue can see them.
-    private def replay_include_path_deprecations(path_deprecations : Array(Proc(Nil))?) : Nil
-      return unless path_deprecations
-      ResultDisplay.replay_deferred_fact_deprecations(path_deprecations)
-      path_deprecations.clear
+    # Parks the readings the current include statement's evaluation just
+    # raised (see the holder's own comment in executor.cr) until its
+    # verdict is known: a skipped include replays them at the skip line
+    # instead (issue #974), a loading one drops them, and a resulting
+    # failure replays them ahead of its error text.
+    private def hold_include_statement_readings(host : Host) : Nil
+      hold_include_statement_readings(host, ResultDisplay.take_deferred_fact_deprecations)
+    end
+
+    private def hold_include_statement_readings(host : Host, readings : Array(Proc(Nil))) : Nil
+      return if readings.empty?
+      (@include_statement_readings[host.name] ||= [] of Proc(Nil)).concat(readings)
+    end
+
+    # Shows what *host*'s include statement captured, at a display point
+    # where real shows that statement's own result (every FAILURE of the
+    # statement itself: role not found, missing tasks file, unconvertible
+    # keyword, load error). A loading include never does - real's
+    # "included:" path never displays a result's warnings - so the
+    # success paths call #drop_include_statement_readings instead.
+    private def replay_include_statement_readings(host : Host) : Nil
+      readings = @include_statement_readings.delete(host.name)
+      return unless readings
+      ResultDisplay.replay_deferred_fact_deprecations(readings)
+      readings.clear
+    end
+
+    # The same for every host of a batched failure display: one include
+    # statement can fail for several hosts at once (a load error finding the
+    # same missing role or removed module in the file they share), and real
+    # shows each host's result with the readings ITS statement captured. A
+    # block two hosts both captured still prints once - the run-wide
+    # per-Origin dedupe in ResultDisplay.emit_or_defer_deprecation decides
+    # that, not the number of hosts replayed here.
+    private def replay_include_statement_readings(hosts : Array(Host)) : Nil
+      hosts.each { |host| replay_include_statement_readings(host) }
+    end
+
+    private def drop_include_statement_readings(host : Host) : Nil
+      @include_statement_readings.delete(host.name)
     end
 
     # Renders include_vars's own path argument (the free-form statement's
@@ -890,12 +910,20 @@ module Krikri
     # A DYNAMIC INCLUDE's own `when:` clause, evaluated with its deprecations
     # held back: ansible-core shows the warnings it captured for an include
     # only when the include is skipped or fails, never when it runs (see
-    # ResultDisplay.begin_deferred_fact_deprecations, issue #974).
+    # ResultDisplay.begin_deferred_fact_deprecations, issue #974). A PASSING
+    # verdict parks them on the host instead of dropping them - the include
+    # statement can still FAIL further down (a role that resolves nowhere,
+    # a missing tasks file, an unconvertible keyword), and that failure's
+    # display shows them (issue #2352).
     private def evaluate_include_when_items(task : Task, vars_context : Hash(String, JSON::Any), host : Host) : Bool
       ResultDisplay.begin_deferred_fact_deprecations
       begin
         verdict = evaluate_when_items(task, vars_context, host)
-        ResultDisplay.finish_deferred_fact_deprecations(flush: !verdict)
+        if verdict
+          hold_include_statement_readings(host)
+        else
+          ResultDisplay.finish_deferred_fact_deprecations(flush: true)
+        end
         verdict
       rescue ex
         # A clause that raised is a FAILED include: real still shows what it
@@ -907,15 +935,26 @@ module Krikri
 
     # #partition_by_when for a dynamic include, holding the batch's
     # conditional deprecations until its verdicts are known - they reach the
-    # console only for the hosts the include is SKIPPED for (see
-    # ResultDisplay.begin_deferred_fact_deprecations), or for one whose
-    # clause RAISED (partition_by_when flushes those itself, at the failure
-    # display point).
+    # console at a skip line when any host skipped (see
+    # ResultDisplay.begin_deferred_fact_deprecations), and at a host's
+    # failure display otherwise (see hold_include_statement_readings), or
+    # for one whose clause RAISED (partition_by_when flushes those itself,
+    # at the failure display point).
     private def partition_include_by_when(task : Task, hosts : Array(Host), skip_conditions : Hash(String, String)) : {Array(Host), Array(Host)}
       ResultDisplay.begin_deferred_fact_deprecations
       begin
         run_hosts, skip_hosts = partition_by_when(task, hosts, skip_conditions: skip_conditions, flush_held_fact_deprecations: true)
-        ResultDisplay.finish_deferred_fact_deprecations(flush: !skip_hosts.empty?)
+        if skip_hosts.empty?
+          # The whole batch's readings, parked on every host that runs. The
+          # batch shares one evaluation buffer, so they cannot be split per
+          # host any more than the skip branch above splits them; a
+          # failure's replay prints them all and the run-wide per-Origin
+          # dedupe keeps a later host's failure from repeating the block.
+          readings = ResultDisplay.take_deferred_fact_deprecations
+          run_hosts.each { |host| hold_include_statement_readings(host, readings) }
+        else
+          ResultDisplay.finish_deferred_fact_deprecations(flush: true)
+        end
         {run_hosts, skip_hosts}
       rescue ex
         ResultDisplay.finish_deferred_fact_deprecations(flush: true)
@@ -3170,6 +3209,7 @@ module Krikri
       # 2.21.6, issue #1467).
       if error = boolean_keyword_invalid_error(task, vars_context)
         result = keyword_failure_json(error, task)
+        replay_include_statement_readings(host)
         if item_label
           # Same looped shape as run_include_role_once's own keyword branch:
           # one `failed: [host] (item=X) => {...}` line per item, with the
@@ -3223,7 +3263,7 @@ module Krikri
         # caller aggregates a :failed return into a SECOND booking. A
         # failed include's result shows what it captured, readings
         # included, so they print here.
-        ResultDisplay.finish_deferred_fact_deprecations(flush: true)
+        hold_include_statement_readings(host)
         fail_include_tasks_undefined_var(task, host, ex)
         return :ok
       rescue ex
@@ -3231,16 +3271,14 @@ module Krikri
         raise ex
       end
       # Held-back readings of this include's own path render (see the
-      # batched path's own note): replayed at this include's failure
-      # display points below, dropped once the include runs. The tail
-      # rescues that can fire before this line see nil and no-op, which
-      # is right - nothing was held yet.
-      path_deprecations = ResultDisplay.take_deferred_fact_deprecations
+      # batched path's own note): parked with the `when:` clause's, to be
+      # replayed at this include's failure display points and dropped once
+      # the include runs.
+      hold_include_statement_readings(host)
       raise_include_tasks_non_string_file_crash(task) if task.include_file_native
       resolved_path = PlaybookParser.resolve_include_path(file_rel, task.include_file_dir.as(String), File.expand_path(@playbook_dir))
 
       unless File.exists?(resolved_path)
-        replay_include_path_deprecations(path_deprecations)
         fail_include_tasks_file_not_found(task, host, resolved_path)
         return :ok
       end
@@ -3275,7 +3313,7 @@ module Krikri
           suffix = included_label ? " => (item=#{included_label})" : ""
           puts "included: #{resolved_path} for #{host.name}#{suffix}".colorize(:cyan)
         end
-        path_deprecations.clear
+        drop_include_statement_readings(host)
         # The zero-task include still registers (issue #888).
         if entries = loop_entries
           if item = vars_context[task.loop_var || "item"]?
@@ -3287,7 +3325,6 @@ module Krikri
         return :ok
       end
       unless yaml.as_a?
-        replay_include_path_deprecations(path_deprecations)
         fail_include(task, host, "Included tasks file must be a YAML list: #{resolved_path}")
         return :ok
       end
@@ -3414,7 +3451,7 @@ module Krikri
         suffix = included_label ? " => (item=#{included_label})" : ""
         puts "included: #{resolved_path} for #{connection_names.join(", ")}#{suffix}".colorize(:cyan)
       end
-      path_deprecations.clear
+      drop_include_statement_readings(host)
       # The successful include registers its result here (issue #888) - a
       # looped caller collects the entry for its aggregate instead.
       if entries = loop_entries
@@ -3454,9 +3491,7 @@ module Krikri
       # and a looped include's load failure prints just the error block in
       # Ansible - no per-item fatal: line - so keep the same looped rule
       # fail_include_not_found applies.
-      replay_include_path_deprecations(path_deprecations)
-      emit_include_removed_module_block(ex)
-      emit_include_fatal_lines(task, [host], ex.message || "", print_lines: !task_has_loop?(task))
+      fail_include_removed_module(task, [host], ex, print_lines: !task_has_loop?(task))
       :ok
     rescue ex : RemovedActionError
       # Same as the batched include path's removed-`include:` rescue - the
@@ -3466,16 +3501,13 @@ module Krikri
       # RemovedModuleError rescue above: this path only serves looped
       # includes, and a looped include's load failure prints no per-item
       # fatal: line.
-      replay_include_path_deprecations(path_deprecations)
-      emit_include_removed_module_block(ex)
-      emit_include_fatal_lines(task, [host], ex.message || "", print_lines: !task_has_loop?(task))
+      fail_include_removed_module(task, [host], ex, print_lines: !task_has_loop?(task))
       :ok
     rescue ex : RoleNotFoundError
       # Same include-task-fatal shape as the batched include path's
       # role-not-found rescue above (the single-host path handles the
       # looped/deferred cases the batched one cannot) - not a "Failed to
       # load included tasks" degradation.
-      replay_include_path_deprecations(path_deprecations)
       fail_include_not_found(task, [host], ex)
       :ok
     rescue ex : YamlSyntaxError
@@ -3506,12 +3538,12 @@ module Krikri
       # per-item degradation.
       raise ex
     rescue ex
-      replay_include_path_deprecations(path_deprecations)
       fail_include(task, host, "Failed to load included tasks: #{ex.message}")
       :ok
     end
 
     private def fail_include(task : Task, host : Host, message : String) : Nil
+      replay_include_statement_readings(host)
       connection_host = host.name
       puts "failed: [#{connection_host}]".colorize(:red)
       puts "  #{message}".colorize(:red)
@@ -3535,6 +3567,7 @@ module Krikri
     # host halts only when the failure stands), unlike the missing-file
     # failure below whose ignore_errors: never applies.
     private def fail_include_tasks_undefined_var(task : Task, host : Host, ex : UndefinedVariableError) : Nil
+      replay_include_statement_readings(host)
       # include_tasks is free-form, so its failing arg is always
       # _raw_params - the same key convention the include_vars path's
       # undefined branch uses.
@@ -3566,6 +3599,7 @@ module Krikri
     # apply (live-verified: failed=1 ignored=0 with ignore_errors: true)
     # - and the play halts for the host (rc=2).
     private def fail_include_tasks_file_not_found(task : Task, host : Host, resolved_path : String) : Nil
+      replay_include_statement_readings(host)
       node = ErrorBlock::Node.new(
         "Unable to retrieve file contents. Could not find or access '#{resolved_path}' on the Ansible Controller.",
         help_text: "If you are using a module and expect the file to exist on the remote, see the remote_src option.")
@@ -3623,6 +3657,7 @@ module Krikri
     # variable - the failed count and the unconditional halt are the
     # same as the single-role case below.
     private def fail_include_role_not_found(task : Task, host : Host, message : String, loop_index : Int32? = nil, lineage_origin : {String, Int32, Int32}? = nil) : Nil
+      replay_include_statement_readings(host)
       connection_host = host.name
       # Real points the looped case's Origin at the failing ITEM's own
       # position - but only when the role name is exactly the loop
@@ -3678,7 +3713,8 @@ module Krikri
     # rendering "Origin: <unknown>" plus the value's Python repr
     # ("True"), while every tagged value (int/float/list) renders the
     # Origin block at its own source position.
-    private def fail_include_role_invalid_definition(task : Task, raw_name : JSON::Any) : Nil
+    private def fail_include_role_invalid_definition(task : Task, host : Host, raw_name : JSON::Any) : Nil
+      replay_include_statement_readings(host)
       unknown_context = "Origin: <unknown>\n\n#{python_repr(raw_name)}"
       source_context = if raw_name.raw.is_a?(Bool)
                          unknown_context
@@ -3704,9 +3740,10 @@ module Krikri
     # fatal: line per host carrying only changed+msg - failed=1 in the
     # recap, the play halts for that host, ignore_errors does NOT apply
     # (rc=2).
-    private def fail_include_removed_module(task : Task, hosts : Array(Host), ex : RemovedModuleError | RemovedActionError) : Nil
+    private def fail_include_removed_module(task : Task, hosts : Array(Host), ex : RemovedModuleError | RemovedActionError, print_lines : Bool = true) : Nil
+      replay_include_statement_readings(hosts)
       emit_include_removed_module_block(ex)
-      emit_include_fatal_lines(task, hosts, ex.message || "")
+      emit_include_fatal_lines(task, hosts, ex.message || "", print_lines: print_lines)
     end
 
     # The per-host half of an include task's own fatal failure: one
@@ -3759,6 +3796,7 @@ module Krikri
     # include_tasks two-key dump, and not the "Failed to load included
     # tasks" degradation the generic rescue used to give it.
     private def fail_include_not_found(task : Task, hosts : Array(Host), ex : RoleNotFoundError) : Nil
+      replay_include_statement_readings(hosts)
       if render = ex.render
         ErrorBlock.emit_rendered(render)
       else
@@ -3775,6 +3813,7 @@ module Krikri
     # dump as include_tasks:'s (live-verified vs 2.21.6); no "Failed to
     # load" text either.
     private def fail_include_role_removed_module(task : Task, host : Host, ex : RemovedModuleError) : Nil
+      replay_include_statement_readings(host)
       emit_include_removed_module_block(ex)
       connection_host = host.name
       message = ex.message || ""
@@ -3798,6 +3837,7 @@ module Krikri
     # two-key fatal dump, ignore_errors: DOES apply, and the play halts
     # for that host like any other failed task (rc=2).
     private def fail_include_role_bool_keyword(task : Task, host : Host, failure : RoleBoolKeywords::Failure, item_label : String?) : Nil
+      replay_include_statement_readings(host)
       ignore_errors = resolve_task_ignore_errors(task, host: host)
       if ignore_errors
         @results[host.name]["ok"] += 1
@@ -4152,6 +4192,7 @@ module Krikri
       unless task.is_static_import?
         if error = boolean_keyword_invalid_error(task, vars_context)
           result = keyword_failure_json(error, task)
+          replay_include_statement_readings(host)
           if item_label
             # A LOOPED include is ONE task in real's recap: every item
             # still prints its own `failed: [host] (item=X) => {...}` line
@@ -4182,6 +4223,7 @@ module Krikri
           if text = finalization_error_block_text(task, failure, host, vars_context)
             TaskExecutor.stash_finalization_error_block(result, text)
           end
+          replay_include_statement_readings(host)
           if item_label
             finish_single_task(task, host, result, vars_context: vars_context,
               item_label: item_label, loop_item: vars_context[task.loop_var || "item"]?,
@@ -4210,7 +4252,7 @@ module Krikri
       # after the when: verdict and the boolean keywords, exactly like
       # real's order (see fail_include_role_invalid_definition).
       if raw_name = task.include_role_nonstring_name
-        fail_include_role_invalid_definition(task, raw_name)
+        fail_include_role_invalid_definition(task, host, raw_name)
         return :ok
       end
 
@@ -4362,6 +4404,10 @@ module Krikri
         return :ok
       end
 
+      # The role loaded, so this statement's "included:" display never
+      # shows what its own `when:` captured - real drops the readings with
+      # that result (see hold_include_statement_readings).
+      drop_include_statement_readings(host)
       apply_include_attrs(task, included_tasks)
 
       # The import statement's own ignore_errors: rides real's static
