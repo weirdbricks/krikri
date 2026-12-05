@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/playbook_parser"
+require "../../src/krikri/plugin_manager"
 
 # A module that moved out of ansible-core is still reachable through its
 # old `ansible.builtin.`/`ansible.legacy.` spelling: ansible-core's own
@@ -38,4 +39,30 @@ describe "builtin-runtime module redirects" do
   it "keeps resolving the bare `gem:` spelling through the collection search" do
     Krikri::PlaybookParser.resolve_module_name("gem").must_equal("community.general.gem")
   end
+
+  # The parse-time call site, which is what darkwizard242.terraforming's
+  # install_el.yml hits (issue #2342): a task written under the legacy
+  # spelling must be DISPATCHED to the gem plugin, not left as an
+  # unavailable module. That `unavailable_module` verdict is what the
+  # executor's `skipping:` line and end-of-run accounting read and what
+  # validate()'s "uses unimplemented plugin" warning keys off, so before the
+  # shared redirect hop the task was dropped and counted skipped (failed=0
+  # skipped=3, exit 4) while real ansible ran the gem module and failed it
+  # (failed=1 skipped=2, exit 2).
+  {% for spelling in ["ansible.builtin.gem", "ansible.legacy.gem"] %}
+    it "dispatches a task written {{ spelling.id }}: to the gem plugin" do
+      playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: play
+          hosts: all
+          tasks:
+            - name: EL Family | Installing terraforming
+              {{ spelling.id }}:
+                name: terraforming
+        YAML
+      task = playbook.plays[0].tasks[0]
+      task.unavailable_module.must_be_nil
+      Krikri::PluginManager.simple_plugin_name(task.module_name).must_equal("gem")
+      Krikri::PlaybookParser.validate(playbook).must_be_empty
+    end
+  {% end %}
 end

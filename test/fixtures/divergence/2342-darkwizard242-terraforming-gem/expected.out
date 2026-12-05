@@ -1,0 +1,23 @@
+
+PLAY [target] ******************************************************************
+
+TASK [darkwizard242.terraforming : Debian/Ubuntu Family | Installing ruby-full as required for terraforming] ***
+skipping: [testhost]
+
+TASK [darkwizard242.terraforming : Debian/Ubuntu Family | Installing terraforming] ***
+skipping: [testhost]
+
+TASK [darkwizard242.terraforming : EL Family | Installing terraforming] ********
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'/nonexistent/ruby/bin/gem'
+Origin: <WORK>/roles/darkwizard242.terraforming/tasks/install_el.yml:4:3
+
+2 # tasks file for terraforming - EL Family
+3
+4 - name: EL Family | Installing {{ terraforming_app }}
+    ^ column 3
+
+fatal: [testhost]: FAILED! => {"changed": false, "cmd": "/nonexistent/ruby/bin/gem --version", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=2    rescued=0    ignored=0   
+
