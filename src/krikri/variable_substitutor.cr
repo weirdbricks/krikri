@@ -4334,6 +4334,17 @@ module Krikri
     private def self.reads_tagged_item_path?(state : LoopItemFactState, name : String) : Bool
       tagged = state.tagged_paths
       return false if tagged.empty?
+      reads_tagged_item_paths?(name, tagged)
+    end
+
+    # Whether an operation reading *name* reaches any of *tagged* - the
+    # key/index paths inside a loop item whose value IS a deprecated fact's
+    # value. An EMPTY path means the item itself is that value, so every read
+    # of it trips the tag; otherwise real keeps the item's members unrendered
+    # until an access reaches one, and only that read warns (see
+    # ExpressionReadPaths.reads_any?). Shared by the per-item arg reads and
+    # the loop_control.label probe.
+    def self.reads_tagged_item_paths?(name : String, tagged : Array(Array(String))) : Bool
       return true if tagged.any?(&.empty?)
       VariableSubstitutor::ExpressionReadPaths.reads_any?(name, tagged)
     end
@@ -4372,13 +4383,45 @@ module Krikri
       @@registered_result_tagged_paths[host_name]?.try(&.[register_name]?) || [] of Array(String)
     end
 
+    # The same registry seen from the ITEMS a later loop iterates: one entry
+    # per `results[<index>]`, holding the paths the tag sits at INSIDE that
+    # item (its `results.<index>.` prefix stripped). A loop over the
+    # aggregate hands those items on still tagged, so a per-item read that
+    # reaches one of these paths warns at its own site - a
+    # loop_control.label naming the echoed member included (issue #2376:
+    # galaxyproject.pulsar's `label: "{{ item.item }}"` over a loop whose
+    # items came from `"{{ ansible_user_id }}"`, live-verified vs 2.21.6).
+    def self.registered_result_item_tagged_paths(host_name : String?, register_name : String) : Array(Array(Array(String)))
+      per_index = {} of Int32 => Array(Array(String))
+      registered_result_tagged_paths(host_name, register_name).each do |path|
+        next unless path.size > 2 && path[0] == "results"
+        index = path[1].to_i?
+        next unless index
+        (per_index[index] ||= [] of Array(String)) << path[2..]
+      end
+      return [] of Array(Array(String)) if per_index.empty?
+      Array(Array(Array(String))).new(per_index.keys.max + 1) do |index|
+        per_index[index]? || [] of Array(String)
+      end
+    end
+
     # Emits the INJECT_FACTS_AS_VARS block for a read that reaches a
     # registered aggregate's tagged value. *access* is the key/index path
     # the reader knows it subscripts (the bare-variable loop-source fast
     # path); nil means the expression being evaluated decides (see
-    # ExpressionReadPaths.finalizes_any?).
+    # ExpressionReadPaths.finalizes_any?). *lookup_invocation* is set by a
+    # `with_<lookup>:` loop source: real renders that value inside the
+    # lookup machinery, which carries no source position, so the block loses
+    # the keyword's Origin and prints its `While processing 'invoke_lookup()'`
+    # headline over a constant `Origin: <unknown>` instead. That constant is
+    # what real's own de-duplication keys on, so the run prints it once no
+    # matter how many `with_items:` sources reach a tagged aggregate
+    # (live-verified vs 2.21.6, issue #2376) - both shapes therefore decide
+    # here, in the one function every registered-aggregate read routes
+    # through.
     def self.emit_registered_result_read_deprecation(name : String, vars : Hash(String, JSON::Any),
-                                                     access : Array(String)? = nil) : Nil
+                                                     access : Array(String)? = nil,
+                                                     lookup_invocation : Bool = false) : Nil
       tagged = registered_result_tagged_paths(host_from_vars(vars), name)
       return if tagged.empty?
       reached = if access
@@ -4387,8 +4430,16 @@ module Krikri
                   VariableSubstitutor::ExpressionReadPaths.finalizes_any?(name, tagged)
                 end
       return unless reached
-      emit_fact_deprecation(current_deprecation_origin(name))
+      if lookup_invocation
+        ResultDisplay.emit_unplaced_top_level_fact_deprecation(LOOKUP_INVOCATION_TEMPLATE)
+      else
+        emit_fact_deprecation(current_deprecation_origin(name))
+      end
     end
+
+    # The template description real's lookup invocation carries into the
+    # deprecation it trips (ansible-core's `_invoke_lookup` frame).
+    LOOKUP_INVOCATION_TEMPLATE = "invoke_lookup()"
 
     # The declaration of the VALUE whose own template is being re-rendered
     # right now, for a loop-item read that rides no render site (a task

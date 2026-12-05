@@ -2676,14 +2676,22 @@ module Krikri
       end
       # A REGISTERED result keeps the deprecation tag ansible put on the loop
       # item it echoes back into every per-item result, and a loop source
-      # reading that aggregate renders the value, so real warns at the
-      # keyword's value token (issue #2296, diodonfrost.p10k's
-      # `loop: "{{ p10k_users_register.results }}"`). `with_*` sources are
-      # left out: real renders those through the lookup invocation, whose
-      # warning carries the `While processing 'invoke_lookup()'` shape.
-      if current && (site = VarSubstitutor.current_loop_source_site) &&
-         (site.key == "loop" || site.key == "with_list")
-        VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..])
+      # reading that aggregate renders the value, so real warns - at the
+      # keyword's value token for `loop:` (issue #2296,
+      # diodonfrost.p10k's `loop: "{{ p10k_users_register.results }}"`),
+      # and through the positionless lookup invocation for a
+      # `with_<lookup>:` source, whose block loses that Origin (issue #2376:
+      # galaxyproject.pulsar's `with_items: "{{ __pulsar_passwd_result
+      # .results }}"`, live-verified vs 2.21.6). The shape is decided by the
+      # shared emitter, see
+      # VarSubstitutor#emit_registered_result_read_deprecation.
+      if current && (site = VarSubstitutor.current_loop_source_site)
+        case site.key
+        when "loop", "with_list"
+          VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..])
+        when .starts_with?("with_")
+          VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..], lookup_invocation: true)
+        end
       end
       parts[1..].each do |part|
         break unless current
@@ -3140,6 +3148,38 @@ module Krikri
       become
     end
 
+    # PlayContext templates the remote_user: keyword as its own templating
+    # operation, ahead of become:/become_user: - so its block leads theirs
+    # for a task naming a fact in both, and a top-level fact read inside it
+    # prints Origin'd at that keyword's value token (live-verified vs
+    # 2.21.6, issue #2376). Every place that resolves a become keyword
+    # resolves this one first, because the keyword ladder starts with it;
+    # krikri instead copied the raw text into the connection vars and
+    # rendered it there with no templating site at all, which left the read
+    # with no placeable Origin and dropped the block (galaxyproject.pulsar's
+    # block-level `remote_user: "{{ pulsar_remote_users.root | default(
+    # __pulsar_remote_user) }}"`, whose default() argument is a
+    # set_fact-copied fact value - real warns there even though the value
+    # was already rendered once at the write). The repeated render per
+    # keyword resolution is harmless: ansible's own de-duplication keys on
+    # the Origin, so a second read of the same keyword prints nothing. The
+    # render itself stays lenient - only its deprecation side effect is
+    # observable here, the value reaches the connection through the
+    # `ansible_user` variable exactly as before.
+    private def render_task_remote_user(task : Task, substitutor : VarSubstitutor) : Nil
+      raw = task.remote_user
+      return unless raw
+      return unless raw.includes?("{{") || raw.includes?("{%")
+      begin
+        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "remote_user", raw,
+          origin: keyword_value_origin(task, "remote_user"))
+        substitutor.substitute(raw)
+      rescue
+      ensure
+        VarSubstitutor.pop_current_task_param
+      end
+    end
+
     # Real resolves the become PLUGIN for every task whose become is on
     # (TaskExecutor._set_become_plugin), reading `ansible_become_method`
     # out of the task's vars - and a role's vars/main.yml is EXPORTED to
@@ -3255,6 +3295,7 @@ module Krikri
     end
 
     private def resolve_task_become_flag(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
+      render_task_remote_user(task, substitutor)
       if raw = substitutor.vars["ansible_become"]?
         decided = ansible_become_var_boolean(raw, substitutor)
         return decided unless decided.nil?
@@ -3311,6 +3352,7 @@ module Krikri
     # the task's vars context outranks a task-level `become_user:`
     # keyword, which falls back to nil (the caller defaults to "root").
     private def resolve_task_become_user(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
+      render_task_remote_user(task, substitutor)
       if raw = vars_context["ansible_become_user"]?
         if user = ansible_become_var_string(raw, substitutor)
           return user

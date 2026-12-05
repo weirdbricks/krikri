@@ -889,6 +889,12 @@ module Krikri
     # bare template, which a default `item` spelling leaves untagged).
     def self.emit_unplaced_top_level_fact_deprecation(name : String) : Nil
       origin = "Origin: <unknown>\n\n#{name}\n"
+      # The headline's "While processing '<template>': " prefix is part of
+      # real's MESSAGE (its _datatag prepends it to the deprecation's own
+      # msg), so a result entry filed from this block carries it too - the
+      # loop item's deprecations list a later task echoes shows the prefixed
+      # wording (issue #2376, live-verified vs 2.21.6).
+      msg = "While processing '#{name}': #{TOP_LEVEL_FACT_DEPRECATION_MSG}"
       lines = [
         "[DEPRECATION WARNING]: While processing '#{name}': #{TOP_LEVEL_FACT_DEPRECATION_TEXT}".colorize(:light_magenta).to_s,
         origin.colorize(:light_magenta).to_s,
@@ -896,7 +902,7 @@ module Krikri
         "Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.".colorize(:light_magenta).to_s,
         "",
       ]
-      entry = ModuleUtilsDeprecations.deprecation_result_entry(TOP_LEVEL_FACT_DEPRECATION_MSG)
+      entry = ModuleUtilsDeprecations.deprecation_result_entry(msg)
       return if hold_task_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
       emit_or_defer_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
     end

@@ -3398,4 +3398,132 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
 
     err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS)
   end
+
+  # A `with_items:` source renders its terms inside the lookup invocation,
+  # which carries no source position at all: the block real prints for a
+  # tagged aggregate loses the keyword's Origin and takes the
+  # `While processing 'invoke_lookup()'` headline over a constant
+  # `Origin: <unknown>`. That constant is what real's own display
+  # de-duplication keys on, so the run prints it once however many
+  # `with_items:` sources reach a tagged aggregate (issue #2376,
+  # galaxyproject.pulsar, live-verified against 2.21.6).
+  it "warns once, unplaced, for a with_items: source over the aggregate" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - "{{ ansible_user_id }}"
+        tasks:
+          - name: Seed
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            register: seed
+            loop: "{{ users }}"
+
+          - name: First consumer
+            ansible.builtin.debug:
+              msg: one
+            with_items: "{{ seed.results }}"
+
+          - name: Second consumer
+            ansible.builtin.debug:
+              msg: two
+            with_items: "{{ seed.results }}"
+      PLAYBOOK
+
+    err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS + 1)
+    err.must_include("[DEPRECATION WARNING]: While processing 'invoke_lookup()': INJECT_FACTS_AS_VARS")
+    err.must_include("Origin: <unknown>\n\ninvoke_lookup()\n")
+    # Neither `with_items:` keyword line is the block's Origin - the
+    # invocation has no position to name.
+    err.wont_include("with_items: \"{{ seed.results }}\"\n            ^")
+  end
+
+  # ansible labels a loop item after it ran, by templating
+  # `loop_control.label` as its own operation against a context holding the
+  # item's still-tagged members - so a label reaching the echoed member warns
+  # at the label's value token, while one reading a sibling does not (issue
+  # #2376, live-verified against 2.21.6).
+  it "warns at the label only when it reaches the echoed tagged member" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          users:
+            - "{{ ansible_user_id }}"
+        tasks:
+          - name: Seed
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            register: seed
+            loop: "{{ users }}"
+
+          - name: Label reaches the echoed item
+            ansible.builtin.debug:
+              msg: reaching
+            with_items: "{{ seed.results }}"
+            loop_control:
+              label: "{{ item.item }}"
+
+          - name: Label reads a sibling member
+            ansible.builtin.debug:
+              msg: sibling
+            with_items: "{{ seed.results }}"
+            loop_control:
+              label: "{{ item.changed }}"
+      PLAYBOOK
+
+    err.must_include("label: \"{{ item.item }}\"\n                  ^ column 16")
+    err.wont_include("label: \"{{ item.changed }}\"")
+    # The reaching label is the second consumer's one block, on top of the
+    # seed's three and the `with_items:` source's unplaced one.
+    err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS + 2)
+  end
+end
+
+# PlayContext templates the remote_user: keyword as its own operation, ahead
+# of become:/become_user:, and a BLOCK-level one reaches every child task.
+# krikri copied the raw text into the connection vars and rendered it with no
+# templating site, which dropped the block (and never inherited a block-level
+# remote_user: at all) - issue #2376: galaxyproject.pulsar's block-level
+# `remote_user: "{{ pulsar_remote_users.root | default(__pulsar_remote_user) }}"`,
+# live-verified against 2.21.6.
+describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
+  it "prints it for a block-level keyword, ahead of the become_user: one" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-remote-user-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Store the fact values
+            ansible.builtin.set_fact:
+              remote: "{{ ansible_user_id | default(omit) }}"
+              becomes: "{{ ansible_user_id | default(omit) }}"
+
+          - block:
+              - name: Inner task
+                ansible.builtin.debug:
+                  msg: inner
+            remote_user: "{{ nobody_here.root | default(remote) }}"
+            become_user: "{{ nobody_here.root | default(becomes) }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    err.must_include("Origin: #{playbook}:14:20\n")
+    err.must_include("14       remote_user: \"{{ nobody_here.root | default(remote) }}\"\n                      ^ column 20")
+    err.must_include("Origin: #{playbook}:15:20\n")
+    # PlayContext's field order renders remote_user: first, so its block
+    # leads the become_user: one for a task naming a value in both.
+    (err.index!("Origin: #{playbook}:14:20\n") <
+      err.index!("Origin: #{playbook}:15:20\n")).must_equal(true)
+  end
 end

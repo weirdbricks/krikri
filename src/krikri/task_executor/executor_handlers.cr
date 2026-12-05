@@ -1274,6 +1274,9 @@ module Krikri
       # Same keyword-first ordering as execute_task_once: become: comes
       # before become_user: (PlayContext's field order), so its error wins
       # and a task naming a fact in both prints the blocks in that order.
+      # remote_user: renders ahead of both (see
+      # TaskExecutor#render_task_remote_user).
+      render_task_remote_user(handler, substitutor)
       if handler.become_expr
         begin
           resolve_task_become_flag(handler, host, vars_context, substitutor)

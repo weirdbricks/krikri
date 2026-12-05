@@ -2450,6 +2450,16 @@ module Krikri
                      else
                        execute_task_once(task, host, vars_context, item_label: item_label, exec_host: item_exec_host, defer_loop_stats: true, loop_item: item, loop_index: idx, defer_when_chain: true)
                      end
+            # Real labels the item while it RECORDS the result (its worker's
+            # _populate_item_label), i.e. inside that iteration's own
+            # DeferredWarningContext, so the label's read rides the item's
+            # deprecations and replays at its display point. Without a
+            # loop_control.label that read is the bare loop-var resolution,
+            # whose block has no Origin - and it is filed on the result all
+            # the same (issue #2376: galaxyproject.pulsar's first loop, whose
+            # registered `results` carry it, live-verified vs 2.21.6).
+            item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
+            emit_loop_item_label_fact_deprecation(task, item_tagged, vars_context) unless item_tagged.empty?
             item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
             # A nil from a looped execute_task_once call on an
             # unported module is the arg-finalized unavailable
@@ -2747,6 +2757,51 @@ module Krikri
       item_results
     end
 
+    # The REGISTER name a loop source reads as a bare aggregate reference
+    # `"{{ <name>.results }}"` (see #loop_item_tagged_paths).
+    private def registered_loop_source_name(task : Task) : String?
+      template = task.loop_template
+      return nil unless template
+      template.strip.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\.results\s*\}\}\z/).try(&.[1])
+    end
+
+    # The paths inside THIS loop item whose value ansible tagged as a
+    # deprecated fact's own. Two sources: the item render's own probe (see
+    # render_loop_items_strict_or_raise), and - for a loop iterating a
+    # REGISTERED aggregate - the tags recorded when the aggregate was
+    # written, which ansible echoes into every per-item result under the
+    # loop variable's name, so this loop's items carry them on. The label
+    # templating is where that tag trips again (issue #2376:
+    # galaxyproject.pulsar's `label: "{{ item.item }}"` over a loop whose
+    # items came from `"{{ ansible_user_id }}"`, live-verified vs 2.21.6).
+    private def loop_item_tagged_paths(task : Task, host : Host, index : Int32,
+                                       tagged_item_paths : Array(Array(Array(String)))) : Array(Array(String))
+      paths = tagged_item_paths[index]? || [] of Array(String)
+      register_name = registered_loop_source_name(task)
+      if register_name
+        registered = VarSubstitutor.registered_result_item_tagged_paths(host.name, register_name)
+        registered[index]?.try &.each { |path| paths << path unless paths.includes?(path) }
+      end
+      paths
+    end
+
+    # Whether the loop_control.label's own template reaches one of the item's
+    # tagged values: real templates the label as its own operation and keeps
+    # the item's members unrendered until an access reaches one, so
+    # `label: "{{ item.changed }}"` prints nothing while
+    # `label: "{{ item.item }}"` trips the tag (issue #2376, live-verified
+    # vs 2.21.6).
+    private def label_reads_tagged_path?(label : String, loop_var : String, tagged : Array(Array(String)),
+                                         vars_context : Hash(String, JSON::Any)) : Bool
+      expressions = label.scan(/\{\{(.*?)\}\}/m).map(&.[1])
+      return false if expressions.empty?
+      expressions.any? do |expression|
+        VariableSubstitutor::ExpressionReadPaths.with_scope(expression, vars_context) do
+          VarSubstitutor.reads_tagged_item_paths?(loop_var, tagged)
+        end
+      end
+    end
+
     # One iterated item whose `when:` evaluated false: everything
     # finish_looped_task needs to replay Ansible's registered shape for
     # it - the label its `skipping:` line shows, and the expression real
@@ -2767,10 +2822,11 @@ module Krikri
     # when the task spelled out `loop_var:` - otherwise the untagged name
     # prints the "While processing 'item'" form with `Origin: <unknown>` and
     # the name itself as the excerpt.
-    private def emit_loop_item_label_fact_deprecation(task : Task) : Nil
+    private def emit_loop_item_label_fact_deprecation(task : Task, tagged : Array(Array(String)),
+                                                      vars_context : Hash(String, JSON::Any)) : Nil
       loop_var = task.loop_var || "item"
       if label = task.loop_label
-        return unless label.matches?(/(?<![A-Za-z0-9_.])#{Regex.escape(loop_var)}(?![A-Za-z0-9_])/)
+        return unless label_reads_tagged_path?(label, loop_var, tagged, vars_context)
         origin = ResultDisplay.param_value_origin(task.source_file, task.source_line, "label", text: label)
         VarSubstitutor.emit_fact_deprecation(origin)
         return
@@ -3005,7 +3061,10 @@ module Krikri
         # reading an item that IS a deprecated fact's own value trips the
         # deprecation there, so this block lands after the item's when:/args
         # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
-        emit_loop_item_label_fact_deprecation(task) if tagged_item_paths.try(&.[idx]?).try(&.present?)
+        item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
+        unless item_tagged.empty?
+          emit_loop_item_label_fact_deprecation(task, item_tagged, label_base_context || base_vars_context || {} of String => JSON::Any)
+        end
         # A per-item `when:`-false iteration (batched path only - the
         # one-at-a-time path prints its own skips inline in execute_task_
         # once): print it here, in iteration order, so the "skipping:" line

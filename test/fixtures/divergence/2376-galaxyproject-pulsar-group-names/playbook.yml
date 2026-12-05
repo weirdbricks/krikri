@@ -1,0 +1,54 @@
+---
+# The failing task pair from galaxyproject.pulsar's
+# roles/galaxyproject.pulsar/tasks/paths.yml (issue #2376), copied verbatim
+# together with the block's own `remote_user:` keyword and the role defaults
+# they read (inlined, so the case needs no role checkout). The play is
+# adapted to run against localhost, the way every corpus case does.
+#
+# What the case pins: `Get group IDs` loops over `"{{ __pulsar_user_name }}"`,
+# which resolves to `pulsar_user: "{{ ansible_user_id }}"` - a deprecated
+# fact's own VALUE, which ansible echoes back into every per-item result.
+# The block's `remote_user:` reads a set_fact copy of that value (one block,
+# Origin'd at the keyword), `with_items:` over the registered aggregate
+# renders the tagged items through the positionless lookup invocation (one
+# `While processing 'invoke_lookup()'` block per run), and the second task's
+# `loop_control.label: "{{ item.item }}"` reaches the echoed tagged member
+# (one block, Origin'd at the label). `Get group names` then fails on
+# `item.invocation` - the role's own bug, identical on both engines - which
+# is what makes the role's round diverge at all.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    pulsar_user: "{{ ansible_user_id }}"
+    pulsar_privsep_user: root
+    __pulsar_user_name: "{{ pulsar_user.name | default(pulsar_user) }}"
+    __pulsar_privsep_user_name: "{{ pulsar_privsep_user.name | default(pulsar_privsep_user) }}"
+    pulsar_remote_users: {}
+  tasks:
+    - name: Set remote user default
+      ansible.builtin.set_fact:
+        __pulsar_remote_user: "{{ ansible_user_id | default(omit) }}"
+
+    - block:
+        - name: Get group IDs for pulsar users
+          ansible.builtin.getent:
+            database: passwd
+            key: "{{ item }}"
+          with_items:
+            - "{{ __pulsar_user_name }}"
+            - "{{ __pulsar_privsep_user_name }}"
+          when: pulsar_group is not defined
+          register: __pulsar_passwd_result
+
+        - name: Get group names for pulsar users
+          ansible.builtin.getent:
+            database: group
+            key: "{{ item.ansible_facts.getent_passwd[item.invocation.module_args.key][2] }}"
+          with_items: "{{ __pulsar_passwd_result.results }}"
+          loop_control:
+            label: "{{ item.item }}"
+          when: pulsar_group is not defined
+          register: __pulsar_group_result
+      remote_user: "{{ pulsar_remote_users.root | default(__pulsar_remote_user) }}"
