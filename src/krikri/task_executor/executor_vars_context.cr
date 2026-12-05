@@ -7070,6 +7070,16 @@ module Krikri
       ResultDisplay.emit_or_hold_deprecation(@@conditional_deprecation_seen, text, lines)
     end
 
+    # Keeps a `block:`'s pre-evaluated delimiters block until the block's
+    # skip path reaches the clause that raised it (issue #2344). Real
+    # evaluates the condition on the children, so the pre-evaluation is the
+    # only place that can probe the clause's rendered value while having no
+    # right to print the block yet.
+    private def record_block_when_delimiters_deprecation(task : Task, clause : String, text : String?) : Nil
+      return unless text
+      (task.block_when_delimiters_deprecations ||= Hash(String, String).new)[clause] = text
+    end
+
     # The whole-span block's text, or nil when the conditional is not one.
     # Split from the emission because real TEMPLATES the conditional first
     # (a fact read inside it deprecates at the conditional's Origin during
@@ -7077,7 +7087,11 @@ module Krikri
     # probe before the render and emit after it (live-verified vs 2.21.6,
     # issue #1800: the INJECT_FACTS_AS_VARS block comes out first, the
     # delimiters block second, both at the same Origin).
-    private def conditional_delimiters_deprecation_text(task : Task, raw : String, key : String, vars_context : Hash(String, JSON::Any), that_index : Int32? = nil) : String?
+    # *origin_pos*, when given, is the Origin the block must name instead of
+    # one found by scanning *task*'s own file: a child of a `block:` evaluates
+    # the block's clause, and real pins that warning at the BLOCK's `when:`
+    # value token (issue #2344).
+    private def conditional_delimiters_deprecation_text(task : Task, raw : String, key : String, vars_context : Hash(String, JSON::Any), that_index : Int32? = nil, origin_pos : {String, Int32, Int32}? = nil) : String?
       conditional = raw.strip
       # Real 2.19 renders a conditional as a template before compiling it
       # as an expression, and its constant detection runs on that render:
@@ -7127,8 +7141,13 @@ module Krikri
       return unless value
       return if value.as_s?
 
-      text = conditional_deprecation_text(task, key, raw, that_index,
-        footer: DELIMITERS_DEPRECATION_FOOTER)
+      text = if pos = origin_pos
+               lines = File.read_lines(pos[0]) rescue return
+               DELIMITERS_DEPRECATION_HEADER + origin_context_block(pos[0], lines, pos[1], pos[2]) + DELIMITERS_DEPRECATION_FOOTER
+             else
+               conditional_deprecation_text(task, key, raw, that_index,
+                 footer: DELIMITERS_DEPRECATION_FOOTER)
+             end
       return nil if text.empty?
       text
     end
@@ -7270,6 +7289,10 @@ module Krikri
             ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
           end
         end
+        # Real templates the clause first and deprecates its delimiters only
+        # afterwards (issue #1800), so the block the pre-evaluation recorded
+        # for it goes out right here, behind that clause's fact block.
+        emit_conditional_delimiters_deprecation(block_task.block_when_delimiters_deprecations.try(&.[clause]?))
         # Python's `and` short-circuits, so a clause past the first False one
         # is never templated and a fact read in it warns about nothing.
         break if clause == @last_false_condition

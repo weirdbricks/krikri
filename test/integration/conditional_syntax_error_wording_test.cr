@@ -493,4 +493,74 @@ describe "unknown filter/test in conditionals: Syntax error in expression" do
     output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(1, output)
     output.scan("[DEPRECATION WARNING]: Conditionals should not be surrounded").size.must_equal(1, output)
   end
+
+  # A block:'s when: is only PRE-evaluated by krikri, while real evaluates
+  # it on the block's CHILDREN - after the first child's banner, whose own
+  # templated name deprecates first. Emitting the delimiters block from the
+  # pre-evaluation pushed it ahead of both reads (issue #2344:
+  # ezamriy.epel's skipped `when: "{{ epel_installed.rc != 0 and
+  # ansible_distribution_major_version == '5' }}"` block).
+  it "emits a skipped block's delimiters deprecation after the first child's banner" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          probe_file: "probe-{{ ansible_distribution_major_version }}.rpm"
+        tasks:
+          - name: Probing installation status
+            command: "true"
+            register: probe
+          - block:
+              - name: "Downloading {{ probe_file }}"
+                debug:
+                  msg: downloading
+            when: "{{ probe.rc == 0 and ansible_distribution_major_version == 'none' }}"
+      YAML
+    status.exit_code.must_equal(0)
+    output.must_include("skipping: [localhost]")
+    banner_at = output.index("TASK [Downloading") || -1
+    vars_at = output.index("probe_file: \"probe-") || -1
+    block_facts_at = output.index("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS", banner_at + 1) || -1
+    delimiters_at = output.index("[DEPRECATION WARNING]: Conditionals should not be surrounded") || -1
+    (banner_at >= 0).must_equal(true, output)
+    (vars_at >= 0 && vars_at < banner_at).must_equal(true, output)
+    (block_facts_at > banner_at).must_equal(true, output)
+    (delimiters_at > block_facts_at).must_equal(true, output)
+    output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(2, output)
+    output.scan("[DEPRECATION WARNING]: Conditionals should not be surrounded").size.must_equal(1, output)
+  end
+
+  # The same order when the block actually RUNS: the children evaluate the
+  # inherited clause themselves, and the block they raise is Origin'd at the
+  # block's own when: token (live-verified vs 2.21.6).
+  it "emits a running block's delimiters deprecation after the first child's banner" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          probe_file: "probe-{{ ansible_distribution_major_version }}.rpm"
+        tasks:
+          - name: Probing installation status
+            command: "true"
+            register: probe
+          - block:
+              - name: "Downloading {{ probe_file }}"
+                debug:
+                  msg: downloading
+              - name: "Installing {{ probe_file }}"
+                debug:
+                  msg: installing
+            when: "{{ probe.rc == 0 and ansible_distribution_major_version != 'none' }}"
+      YAML
+    status.exit_code.must_equal(0)
+    banner_at = output.index("TASK [Downloading") || -1
+    delimiters_at = output.index("[DEPRECATION WARNING]: Conditionals should not be surrounded") || -1
+    (banner_at >= 0).must_equal(true, output)
+    (delimiters_at > banner_at).must_equal(true, output)
+    output.must_match(/Conditionals should not be surrounded[^\n]*\nOrigin: [^\n]*:17:13/)
+    output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(2, output)
+    output.scan("[DEPRECATION WARNING]: Conditionals should not be surrounded").size.must_equal(1, output)
+  end
 end
