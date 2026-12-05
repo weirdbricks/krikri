@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "../../src/krikri/needle_lookup"
 
 # ansible-core 2.19.11's controller-side relative-src lookups
 # (live-verified in the krikri repo's output-parity sweep sweep10/000044 +
@@ -202,5 +203,31 @@ describe "copy/script/unarchive controller-side src miss parity" do
     output.must_include("\nTask failed.\nOrigin: ")
     output.must_include("\n<<< caused by >>>\n\nCould not find or access '68.tar.gz'\nSearched in:")
     output.must_include("\nIf you are using a module and expect the file to exist on the remote, see the remote_src option.\n")
+  end
+end
+
+# copy's action-level wrapper is one shared contract (Krikri::NeedleLookup):
+# the executor builds its controller-side src-miss msg with
+# action_fail_message, and the display's caused-by chain and no_log block gate
+# both ask action_fail_not_found about that same msg. Pinning the contract
+# itself keeps a change at one call site from drifting from the others.
+describe "NeedleLookup's copy action-level wrapper" do
+  it "wraps an absolute src miss with no searched list" do
+    msg = Krikri::NeedleLookup.action_fail_message("/nonexistent/ca.pem", [] of String)
+    msg.must_equal("Unexpected AnsibleActionFail error: Could not find or access '/nonexistent/ca.pem' on the Ansible Controller.")
+    Krikri::NeedleLookup.action_fail_not_found(msg).must_equal("Could not find or access '/nonexistent/ca.pem' on the Ansible Controller.")
+  end
+
+  it "keeps a relative src miss's searched list inside the wrapper" do
+    candidates = ["/roles/x/files/missing.txt", "/pb/missing.txt"]
+    msg = Krikri::NeedleLookup.action_fail_message("missing.txt", candidates)
+    msg.must_equal("Unexpected AnsibleActionFail error: Could not find or access 'missing.txt'\nSearched in:\n\t/roles/x/files/missing.txt\n\t/pb/missing.txt on the Ansible Controller.")
+    Krikri::NeedleLookup.action_fail_not_found(msg).must_equal("Could not find or access 'missing.txt'\nSearched in:\n\t/roles/x/files/missing.txt\n\t/pb/missing.txt on the Ansible Controller.")
+  end
+
+  it "rejects the not-found spellings belonging to the other actions" do
+    Krikri::NeedleLookup.action_fail_not_found("Task failed: Could not find or access '/x' on the Ansible Controller.").must_be_nil
+    Krikri::NeedleLookup.action_fail_not_found("Could not find or access '/x' on the Ansible Controller.").must_be_nil
+    Krikri::NeedleLookup.action_fail_not_found("Task failed: Module failed: nope").must_be_nil
   end
 end

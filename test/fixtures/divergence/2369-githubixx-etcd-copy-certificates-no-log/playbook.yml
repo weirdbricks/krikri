@@ -1,0 +1,34 @@
+---
+# githubixx.etcd's tasks/main.yml "Copy certificates" (issue #2369), copied
+# verbatim apart from the role defaults it reads. The trigger is the pair of
+# templated src and no_log: copy resolves src on the controller, so with no
+# /etcd-certificates tree in $HOME every loop item misses, and real prints the
+# action-level [ERROR] block above each censored per-item line.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  vars:
+    etcd_ca_conf_directory: "{{ '~/etcd-certificates' | expanduser }}"
+    etcd_conf_dir: "{{ playbook_dir }}/etcd-conf"
+    etcd_conf_dir_user: root
+    etcd_conf_dir_group: root
+    etcd_certificates:
+      - ca-etcd.pem
+      - ca-etcd-key.pem
+      - cert-etcd-peer.pem
+      - cert-etcd-peer-key.pem
+      - cert-etcd-server.pem
+      - cert-etcd-server-key.pem
+  tasks:
+    - name: Copy certificates
+      ansible.builtin.copy:
+        src: "{{ etcd_ca_conf_directory }}/{{ item }}"
+        dest: "{{ etcd_conf_dir }}/{{ item }}"
+        mode: "0640"
+        owner: "{{ etcd_conf_dir_user }}"
+        group: "{{ etcd_conf_dir_group }}"
+      with_items:
+        - "{{ etcd_certificates }}"
+      no_log: '{{ ansible_verbosity < 3 }}'
+      tags:
+        - etcd

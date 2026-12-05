@@ -1,0 +1,98 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Copy certificates] *******************************************************
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/ca-etcd.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/ca-etcd.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/ca-etcd-key.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/ca-etcd-key.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-peer.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-peer.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-peer-key.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-peer-key.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-server.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-server.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-server-key.pem' on the Ansible Controller.
+
+Task failed: Unexpected AnsibleActionFail error.
+Origin: <WORK>/playbook.yml:23:7
+
+21       - cert-etcd-server-key.pem
+22   tasks:
+23     - name: Copy certificates
+         ^ column 7
+
+<<< caused by >>>
+
+Could not find or access '<WORK>/home/etcd-certificates/cert-etcd-server-key.pem' on the Ansible Controller. If you are using a module and expect the file to exist on the remote, see the remote_src option.
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

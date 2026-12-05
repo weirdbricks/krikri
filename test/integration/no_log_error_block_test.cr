@@ -588,4 +588,54 @@ describe "failed no_log copy's [ERROR] block" do
     end
     output.wont_include("mariadb_backup")
   end
+
+  # copy's controller-side src miss (issue #2369, githubixx.etcd's no_log
+  # "Copy certificates"): the copy ACTION plugin resolves src on the
+  # controller and raises AnsibleFileNotFound before any module result
+  # exists, so the censoring no_log applies to a module result never reaches
+  # this msg - real prints the block above every censored per-item line
+  # (live-verified vs 2.21.6 for the role's templated absolute src and for a
+  # relative one, whose block also carries the Searched-in list). Both
+  # spellings go through NeedleLookup's one shape test, which the display's
+  # caused-by chain reads too.
+  it "prints copy's controller-side src-miss block above each censored item line" do
+    scratch = PluginSpecHelper.tmp_path("no-log-copy-src-miss")
+    FileUtils.mkdir_p(scratch)
+
+    output = run_playbook_in(scratch, <<-YAML)
+          - name: absolute src miss
+            ansible.builtin.copy:
+              src: "{{ playbook_dir }}/no-such-certs/{{ item }}"
+              dest: "{{ playbook_dir }}/out/{{ item }}"
+              mode: "0640"
+            loop:
+              - ca.pem
+              - ca-key.pem
+            no_log: '{{ ansible_verbosity < 3 }}'
+            ignore_errors: true
+          - name: relative src miss
+            ansible.builtin.copy:
+              src: "no-such-{{ item }}.txt"
+              dest: "{{ playbook_dir }}/out/{{ item }}.txt"
+            loop:
+              - first
+              - second
+            no_log: true
+            ignore_errors: true
+      YAML
+
+    absolute = "[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access '#{scratch}/no-such-certs/"
+    output.scan(absolute).size.must_equal(2)
+    output.scan("(item=(censored due to no_log))").size.must_equal(4)
+    output.scan("<<< caused by >>>").size.must_equal(4)
+    output.must_include("[ERROR]: Task failed: Unexpected AnsibleActionFail error: Could not find or access 'no-such-first.txt'\nSearched in:")
+    # Each block is the explanation of the censored line that follows it.
+    first_block = output.index(absolute)
+    first_censored = output.index("(item=(censored due to no_log))")
+    if first_block && first_censored
+      (first_block < first_censored).must_equal(true, output)
+    else
+      flunk output
+    end
+  end
 end
