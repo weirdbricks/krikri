@@ -3026,8 +3026,9 @@ module Krikri
             # `name:` templates both report defaults/main.yml:55:11,
             # issue #1092; live-verified against 2.21.6).
             if preparing.ordered && (container = preparing.container) && !preparing.name.empty?
-              if components = named_leaf_components(container, name)
-                return published_var_origin(preparing.host_name, preparing.name, components)
+              scoped = access_subtree(container, preparing.access)
+              if components = named_leaf_components(scoped, name)
+                return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
               end
             end
             next
@@ -3042,9 +3043,9 @@ module Krikri
             # (issue #1030, Turgon37.bind; live-verified against 2.21.6).
             # An ambiguous or otherwise unplaceable leaf stays silent the
             # way an unplaceable whole value does - never mislabel.
-            components = leaf_components(preparing.container, text)
+            components = leaf_components(access_subtree(preparing.container, preparing.access), text)
             return nil unless components
-            return published_var_origin(preparing.host_name, preparing.name, components)
+            return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
           end
           # A value whose own defining site krikri cannot place stays
           # silent: real points at the value, so the site that merely used
@@ -3108,8 +3109,12 @@ module Krikri
     # the whole value in *container* so the nested-leaf renders inside it
     # can register themselves (see #with_preparing_leaf); a *leaf* entry is
     # one of those renders, its *container* still the base variable's whole
-    # value, its *text* the leaf's own stored template.
-    record PreparingVar, host_name : String?, name : String, text : String?, container : JSON::Any? = nil, leaf : Bool = false, ordered : Bool = false, unreached : Bool = false
+    # value, its *text* the leaf's own stored template. *access* is the
+    # key path a dotted loop source subscripts the base variable with
+    # (`{{ docker.users }}`), so both scans stay inside the subtree real
+    # handed the loop and the leaf positions they report stay anchored to
+    # the base variable's own node (issue #2419).
+    record PreparingVar, host_name : String?, name : String, text : String?, container : JSON::Any? = nil, leaf : Bool = false, ordered : Bool = false, unreached : Bool = false, access : Array(String) = [] of String
     @@preparing_vars = {} of Fiber => Array(PreparingVar)
 
     def self.push_preparing_var(host_name : String?, name : String, text : String?, container : JSON::Any? = nil) : Nil
@@ -3160,7 +3165,7 @@ module Krikri
       unreached = unreached_container_leaf?(top, text)
       return yield unless unreached || text.includes?("ansible_") || vars_dict_named_in_text?(text)
       (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-        PreparingVar.new(top.host_name, top.name, text, top.container, true, false, unreached))
+        PreparingVar.new(top.host_name, top.name, text, top.container, true, false, unreached, top.access))
       begin
         yield
       ensure
@@ -5275,18 +5280,23 @@ module Krikri
     # own declaration the warning reports (defaults/main.yml:55:11 for
     # mullholland.gitlab_runner's `gitlab_runner_configs` list, issue
     # #1092) - not the loop keyword's value token, which names only the
-    # variable. Any other source text (a literal list, a filter chain, a
-    # lookup, a dotted reference) reaches leaves this cannot place, so it
-    # keeps the loop-site attribution.
+    # variable. A DOTTED reference (`{{ docker.users }}`) hands over the
+    # subtree it subscripts, whose leaves keep their own tags too, so it is
+    # registered with its access path (godleon.docker's `users:` default
+    # under `loop: '{{ docker.users }}'`, issue #2419). Any other source
+    # text (a literal list, a filter chain, a lookup, a dynamic subscript)
+    # reaches leaves this cannot place, so it keeps the loop-site
+    # attribution.
     def self.with_preparing_loop_source_container(
       template : String?, vars : Hash(String, JSON::Any), host_name : String?, & : -> T
     ) : T forall T
-      name = loop_source_container_var(template, vars, host_name)
-      return yield unless name
+      ref = loop_source_container_ref(template, vars, host_name)
+      return yield unless ref
+      name, access = ref
       # ordered: the caller renders the container's items leaf by leaf from
       # its first element, so a read belongs to the earliest leaf naming it.
       (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-        PreparingVar.new(host_name, name, nil, vars[name], false, true)
+        PreparingVar.new(host_name, name, nil, vars[name], false, true, false, access)
       )
       begin
         yield
@@ -5297,9 +5307,9 @@ module Krikri
 
     # The same registration for the INDEPENDENT sources of a
     # with_nested:/with_together: task: each one is its own templated term
-    # list, and a term that is exactly one bare `{{ name }}` reference
-    # hands its container's leaves to the cartesian product/zip still
-    # tagged, exactly like the single loop_template above. Real then
+    # list, and a term that is exactly one container reference (bare or
+    # dotted) hands its leaves to the cartesian product/zip still tagged,
+    # exactly like the single loop_template above. Real then
     # reports the read at the leaf's declaration where the loop source
     # does not name the fact itself (issue #1223's with_nested over a
     # role default holding `- "{{ ansible_user_id }}"`, live-verified
@@ -5309,10 +5319,11 @@ module Krikri
     ) : T forall T
       pushed = 0
       templates.each do |template|
-        name = loop_source_container_var(template, vars, host_name)
-        next unless name
+        ref = loop_source_container_ref(template, vars, host_name)
+        next unless ref
+        name, access = ref
         (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-          PreparingVar.new(host_name, name, nil, vars[name], false, true)
+          PreparingVar.new(host_name, name, nil, vars[name], false, true, false, access)
         )
         pushed += 1
       end
@@ -5324,19 +5335,25 @@ module Krikri
       end
     end
 
-    # The container variable a loop SOURCE that is exactly one bare
-    # `{{ name }}` span reads, or nil (see
+    # The container a loop SOURCE names - a bare `{{ name }}` span or a
+    # dotted chain of plain keys into it (`{{ name.sub }}`) - as its base
+    # variable plus the access path below it, or nil (see
     # #with_preparing_loop_source_container).
-    def self.loop_source_container_var(template : String?, vars : Hash(String, JSON::Any), host_name : String?) : String?
+    def self.loop_source_container_ref(template : String?, vars : Hash(String, JSON::Any), host_name : String?) : {String, Array(String)}?
       return nil unless template
       text = template.strip
       return nil unless text.starts_with?("{{") && text.ends_with?("}}")
-      name = text[2..-3].strip
-      return nil unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-      value = vars[name]?
-      return nil unless value && (value.as_a? || value.as_h?)
+      chain = text[2..-3].strip
+      components = chain.split('.')
+      return nil unless components.all? { |component| component.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) }
+      name = components[0]
+      base = vars[name]?
+      return nil unless base
+      access = components.size > 1 ? components[1..] : [] of String
+      container = access.empty? ? base : access_subtree(base, access)
+      return nil unless container && (container.as_a? || container.as_h?)
       return nil if resolved_var_name?(host_name, name)
-      name
+      {name, access}
     end
 
     # `lookup('first_found', <var>)` renders the candidate and `paths:`
