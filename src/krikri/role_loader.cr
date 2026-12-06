@@ -1861,8 +1861,14 @@ module Krikri
       # source exactly where the executor later will.
       # playbook_dir makes a static import_role: inside the role report
       # ansible's playbook-basedir search list, not the tasks/ dir's.
+      # A role that declares no meta/main.yml `collections:` still gets an
+      # EMPTY list here, not nil: ansible resets a role's collection scope
+      # to its own declaration rather than inheriting the play's, so a
+      # not-found search list inside a meta-less role carries no prefix
+      # even when the play sets `collections:` (live-verified vs 2.21.6) -
+      # nil must keep meaning "not inside a role at all".
       saved = play.role_meta_collections
-      play.role_meta_collections = role_meta_collections(role_dir) if role_dir
+      play.role_meta_collections = (role_meta_collections(role_dir) || [] of String) if role_dir
       begin
         PlaybookParser.parse_tasks(yaml.as_a, play, "task in #{path}", File.dirname(path), known_vars, role_dir, playbook_dir, path, cached_source_map(path), handler: handler)
       ensure

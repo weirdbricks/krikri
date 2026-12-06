@@ -1419,8 +1419,9 @@ module Krikri
     property collections : Array(String) = [] of String
     # The `collections:` of the role whose tasks are being parsed (its
     # meta/main.yml); set only for the duration of that parse. Ansible gives a
-    # role's tasks the role's own list instead of the play's, which shows in
-    # an include_role not-found search-path prefix.
+    # role's tasks the role's own list INSTEAD of the play's, which shows in a
+    # role-not-found search-path prefix - so a role that declares none is
+    # marked with an empty list, and nil means "not inside a role".
     property role_meta_collections : Array(String)? = nil
 
     # The role dirs whose entry task files are currently being pre-loaded
@@ -4749,7 +4750,7 @@ module Krikri
               # <playbook>/roles:...:<playbook>, not .../tasks/sub/roles).
               # Resolution itself (role_exists?) keeps its wider
               # role-relative search, which is a superset.
-              message = "The role '#{role_name_raw}' was not found in: #{RoleLoader.role_search_display(playbook_dir || file_dir, play.collections)}"
+              message = "The role '#{role_name_raw}' was not found in: #{RoleLoader.role_search_display(playbook_dir || file_dir, role_task_collections(play))}"
               # Ansible's Origin for this raise points at the `name:` VALUE
               # (not the task's first key), live-verified vs 2.19.11. The
               # source map only has a `name` entry for the mapping form -
@@ -8837,6 +8838,20 @@ module Krikri
       end
     end
 
+    # The collection scope a role-not-found search-path list shows for a
+    # task. ansible-core RESETS each role's collection list to that role's
+    # own meta/main.yml `collections:` - roles never inherit the play's -
+    # so a task inside a role reports the role's list, and a role that
+    # declares none reports NO prefix even when the play sets
+    # `collections:` (live-verified vs 2.21.6, for import_role and the
+    # runtime include_role alike). RoleLoader keeps the enclosing role's
+    # list on the play for the duration of its task-file parse, marking a
+    # meta-less role with an empty list rather than nil; nil therefore
+    # means "not inside a role", where the play's list applies.
+    private def self.role_task_collections(play : Play) : Array(String)
+      play.role_meta_collections || play.collections
+    end
+
     private def self.parse_include_role(name : String?, task_hash : Hash(YAML::Any, YAML::Any), action : String, role_args : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, is_static : Bool = false, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, playbook_dir : String? = nil) : Task
       # See parse_include_tasks above for the rationale; import_role:
       # (the is_static branch, also called from this same function) is
@@ -8956,7 +8971,7 @@ module Krikri
       task.include_role_dir = file_dir
       task.include_role_tasks_from = role_args["tasks_from"]?.try(&.as_s)
       task.include_role_vars_from = role_args["vars_from"]?.try(&.as_s)
-      task.include_role_collections = play.role_meta_collections || play.collections
+      task.include_role_collections = role_task_collections(play)
       # The role-name value's own source position - the runtime
       # role-not-found failure's Origin points there (not at the task's
       # first key), live-verified vs 2.19.11. The source map only has a

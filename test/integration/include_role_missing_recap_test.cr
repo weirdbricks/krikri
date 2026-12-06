@@ -62,6 +62,39 @@ describe "include_role: naming a role that doesn't exist" do
     FileUtils.rm_rf(src_dir)
   end
 
+  it "reports no collections prefix for a runtime include_role in a role that declares none" do
+    # ansible-core 2.21.6 hands a role's tasks the role's OWN meta/main.yml
+    # `collections:` and never the play's, so a meta-less role's
+    # include_role: not-found list starts straight at the role paths even
+    # when the play sets `collections:` (live-verified, issue #2417) - the
+    # same scope the static import_role check reports.
+    src_dir = File.tempname("include-role-missing-meta-less-collections")
+    Dir.mkdir_p(File.join(src_dir, "roles", "outer", "tasks"))
+    File.write(File.join(src_dir, "roles", "outer", "tasks", "main.yml"), <<-YAML)
+      - name: Installing missing role
+        include_role:
+          name: nonexistent_role_xyz
+      YAML
+
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        collections:
+          - community.crypto
+        roles:
+          - outer
+      YAML
+
+    output = `cd #{src_dir} && #{BINARY} -i #{INVENTORY} pb.yml 2>&1`
+
+    output.must_include("[ERROR]: The role 'nonexistent_role_xyz' was not found in: #{src_dir}/roles:")
+    output.wont_include("community.crypto:ansible.legacy:")
+
+    FileUtils.rm_rf(src_dir)
+  end
+
   it "writes the role-not-found block to STDOUT, ahead of the fatal line and the recap" do
     # Issue #1398 (stephan_koch.ilo_kickstart): the block belongs to the
     # task RESULT, and ansible's callback routes exception blocks for task

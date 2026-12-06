@@ -1265,6 +1265,41 @@ describe Krikri::RoleLoader do
     include_task.include_role_collections.must_equal(["community.general"])
   end
 
+  it "records an empty collection scope for an include_role in a role that declares none" do
+    # ansible-core 2.21.6 resets a role's collection list to the role's OWN
+    # meta/main.yml declaration, so a meta-less role's tasks report NO
+    # collections prefix even when the play sets `collections:` - the
+    # play's list does not leak into the role.
+    build_role("metacoll_less") do |role|
+      role.tasks("- ansible.builtin.include_role:\n    name: nonexistent_role_xyz\n")
+    end
+    play = fresh_play
+    play.collections = ["community.crypto"]
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- metacoll_less"), play, roles_root)
+    include_task = tasks.find! { |task| task.include_role_name == "nonexistent_role_xyz" }
+    include_task.include_role_collections.must_equal([] of String)
+  end
+
+  it "reports a static import_role inside a role with the role's meta collections prefix" do
+    # ansible-core 2.21.6's RoleDefinition._load_role_path prefixes the
+    # not-found list with the IMPORTING task's collection list, and a
+    # role's tasks carry the role's meta/main.yml `collections:` (plus the
+    # legacy suffix) - live-verified with ansibleguy.sw_awx, whose meta
+    # declares community.general and whose tasks/main.yml statically
+    # imports a role nobody installed (issue #2417).
+    build_role("metacoll_import") do |role|
+      role.meta("collections:\n  - community.general\n")
+      role.tasks("- ansible.builtin.import_role:\n    name: nonexistent_role_xyz\n")
+    end
+
+    error = assert_raises(Krikri::RoleNotFoundError) do
+      Krikri::RoleLoader.load_roles(roles_yaml("- metacoll_import"), fresh_play, roles_root)
+    end
+    (error.message || "").must_include(
+      "The role 'nonexistent_role_xyz' was not found in: community.general:ansible.legacy:")
+  end
+
   it "keeps the not-found search list without a prefix when the play has no collections" do
     error = assert_raises(Krikri::RoleNotFoundError) do
       Krikri::RoleLoader.load_roles(roles_yaml("- nonexistent_role_xyz"), fresh_play, roles_root)

@@ -1,0 +1,8 @@
+[ERROR]: The role 'ansibleguy.infra_docker_minimal' was not found in: community.general:ansible.legacy:<WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>
+Origin: <WORK>/roles/ansibleguy.sw_awx/tasks/main.yml:5:11
+
+3 - name: Ansible AWX | Installing docker
+4   ansible.builtin.import_role:
+5     name: ansibleguy.infra_docker_minimal
+            ^ column 11
+

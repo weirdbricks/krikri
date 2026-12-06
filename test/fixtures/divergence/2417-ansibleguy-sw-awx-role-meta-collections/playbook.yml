@@ -1,0 +1,11 @@
+# ansibleguy.sw_awx, round29942801 (issue #2417): the round ran
+# `roles: [ansibleguy.sw_awx]`. The role's own meta/main.yml declares
+# `collections: [community.general]`, and its tasks/main.yml statically
+# imports ansibleguy.infra_docker_minimal, which the round never installed -
+# so the role-not-found error fires while the role is being parsed and no
+# module runs on the host.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ansibleguy.sw_awx
