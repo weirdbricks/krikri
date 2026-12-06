@@ -293,6 +293,15 @@ module Krikri
       # Ansible answered `ok` for each one under --check. See
       # plugins/redis.cr.
       "community.general.redis",
+      # dconf (issue #2391, ccdc.build_machine_desktop_environment):
+      # "Disable idle screen lock" is a community.general.dconf loop, and
+      # krikri answered every item `skipping:` plus the engine-limit exit 4
+      # where real ran the module and reported changed/ok per dconf's own
+      # database (its --check block: ansible `skipped=4 exit 0` against
+      # krikri's `skipped=5 exit 4`). The bare `dconf:` spelling resolves
+      # through the community.general prefix strip, so only the FQCN is
+      # listed. See plugins/dconf.cr.
+      "community.general.dconf",
       "community.general.alternatives",
       # ansible.builtin.alternatives (round 601430, T2L.php): same
       # legacy-core-FQCN redirect story as ansible.builtin.mount above -

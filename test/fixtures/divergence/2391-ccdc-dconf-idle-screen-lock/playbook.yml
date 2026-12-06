@@ -1,0 +1,18 @@
+---
+# ccdc.build_machine_desktop_environment's tasks/Linux.yml:65 "Disable idle
+# screen lock", verbatim except for running against localhost - the role's
+# own task is the community.general.dconf loop below (issue #2391).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Disable idle screen lock
+      community.general.dconf:
+        key: "{{ option.key }}"
+        value: "{{ option.value }}"
+      loop:
+        - { "key": "/org/gnome/desktop/screensaver/lock-enabled", "value": "false" }
+        - { "key": "/org/gnome/desktop/screensaver/lock-delay", "value": 0 }
+        - { "key": "/org/gnome/desktop/session/idle-delay", "value": 0 }
+      loop_control:
+        loop_var: option
