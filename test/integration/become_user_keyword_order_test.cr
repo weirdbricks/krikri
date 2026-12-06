@@ -152,4 +152,48 @@ describe "an undefined become_user: wins over an undefined module arg" do
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  # Issue #2388 (gantsign.backup): the keyword's template reads `backup_user`
+  # directly, and the role's own vars/main.yml happens to declare
+  # `backup_group: '{{ backup_user }}'`, which fails with the SAME message.
+  # Real 2.21.6 only points the chain's innermost link at a definition the
+  # keyword's template actually REACHES, so this shape keeps the two-link
+  # collapsed form and never mentions the sibling role var.
+  it "keeps the two-link chain when a sibling role var fails with the same message" do
+    root = PluginSpecHelper.tmp_path("become-user-sibling-var")
+    role = File.join(root, "roles", "sibling")
+    Dir.mkdir_p(File.join(role, "tasks"))
+    Dir.mkdir_p(File.join(role, "vars"))
+    File.write(File.join(role, "vars", "main.yml"), <<-YAML)
+      ---
+      backup_group: '{{ backup_user }}'
+      YAML
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: create backup script directory
+        become: yes
+        become_user: '{{ backup_user }}'
+        file:
+          path: '~/.backup'
+          state: directory
+      YAML
+    File.write(File.join(root, "pb.yml"), <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        become: true
+        roles:
+          - sibling
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "pb.yml"], output: output, error: output, chdir: root)
+
+    text = output.to_s
+    status.success?.must_equal(false, text)
+    text.must_include("<<< caused by >>>\n\nError processing keyword 'become_user': 'backup_user' is undefined\nOrigin: #{File.join(role, "tasks", "main.yml")}:4:16")
+    text.wont_include("vars/main.yml")
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end

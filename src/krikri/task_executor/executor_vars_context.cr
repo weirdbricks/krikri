@@ -4872,7 +4872,7 @@ module Krikri
           "keyword"           => keyword,
           "conversion"        => conversion,
           "origin"            => keyword_value_origin(task, keyword),
-          "conversion_origin" => undef_chain_origin_block(task, conversion),
+          "conversion_origin" => undef_chain_origin_block(task, conversion, reachable_from: keyword_value_text(task, keyword)),
         }.to_json)
         return result
       end
@@ -4894,6 +4894,33 @@ module Krikri
         path, line, column = inherited
         return ErrorBlock.origin_context(path, line, column)
       end
+      return nil unless span = keyword_value_span(task, keyword)
+      ErrorBlock.origin_context(span[0], span[1], span[2])
+    end
+
+    # The keyword VALUE's raw source text (the template literal `become_user:
+    # "{{ backup_user }}"` carries, not the variable it resolves through).
+    # ansible's failure chain only gains the definition link when one of the
+    # keyword's own templates reaches that definition, so the chain scan
+    # needs the literal the keyword was written with: a role var like
+    # gantsign.backup's `backup_group: '{{ backup_user }}'` fails with the
+    # same "'backup_user' is undefined" message but is unreachable from
+    # `become_user: '{{ backup_user }}'`, and real prints the two-link
+    # collapsed form there (issue #2388, live-verified vs 2.21.6).
+    private def keyword_value_text(task : Task, keyword : String) : String?
+      if inherited = task.inherited_become_origins.try(&.[keyword]?)
+        path, line, column = inherited
+        return nil unless File.file?(path)
+        return nil unless row = File.read_lines(path)[line - 1]?
+        return row[(column - 1)..].strip
+      end
+      keyword_value_span(task, keyword).try(&.[3])
+    end
+
+    # The keyword VALUE's source span in the file the task was written in:
+    # {path, 1-based line, 1-based column, raw value text}. See
+    # keyword_value_origin for the block-form and import_tasks: rules.
+    private def keyword_value_span(task : Task, keyword : String) : {String, Int32, Int32, String}?
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
       lines = File.read_lines(path)
@@ -4918,16 +4945,15 @@ module Krikri
           while nxt < lines.size && lines[nxt].strip.empty?
             nxt += 1
           end
-          if nxt < lines.size
-            ncol = 0
-            while ncol < lines[nxt].size && lines[nxt][ncol] == ' '
-              ncol += 1
-            end
-            return ErrorBlock.origin_context(path, nxt + 1, ncol + 1) if ncol > at
+          next unless nxt < lines.size
+          ncol = 0
+          while ncol < lines[nxt].size && lines[nxt][ncol] == ' '
+            ncol += 1
           end
+          return {path, nxt + 1, ncol + 1, lines[nxt][ncol..].strip} if ncol > at
           return nil
         end
-        return ErrorBlock.origin_context(path, idx + 1, col + 1)
+        return {path, idx + 1, col + 1, line[col..].strip}
       end
       nil
     end
@@ -6360,7 +6386,10 @@ module Krikri
     # }}"`) rather than the template file, exactly matching real
     # 2.19.11's chain for the same playbook. nil = leave the crash shape's
     # template-file default in place (no unique origin to show).
-    private def undef_chain_origin_block(task : Task, bare_msg : String, template_path : String? = nil) : String?
+    # REACHABLE_FROM: the failing template's own source text when the caller
+    # knows it, so the definition scan only considers vars that template can
+    # actually reach (see value_failure_var_origin).
+    private def undef_chain_origin_block(task : Task, bare_msg : String, template_path : String? = nil, *, reachable_from : String? = nil) : String?
       if bare_msg.starts_with?(DO_TAG_SYNTAX_PREFIX)
         origin = do_tag_var_origin(task, bare_msg, template_path)
         return nil unless origin
@@ -6378,7 +6407,7 @@ module Krikri
       end
       m = bare_msg.match(/\A'([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)
       return nil unless m
-      origin = undef_chain_var_origin(task, m[1])
+      origin = undef_chain_var_origin(task, m[1], reachable_from)
       return nil unless origin
       ErrorBlock.origin_context(origin.path, origin.line, origin.column)
     end

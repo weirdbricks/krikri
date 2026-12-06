@@ -1,0 +1,8 @@
+---
+- name: create backup script directory
+  become: yes
+  become_user: '{{ backup_user }}'
+  file:
+    path: '{{ backup_script_dir }}'
+    state: directory
+    mode: 'u=rwx,go=rx'
