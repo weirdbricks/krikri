@@ -63,4 +63,31 @@ describe "mandatory in loop source: filter-plugin failure" do
       YAML
     assert_loop_mandatory_failure(status, output)
   end
+
+  # The miss one level deeper: the source is a defined variable whose OWN
+  # value carries the `| mandatory` chain (issue #2411). Real still words it
+  # as the loop keyword's lookup-shaped failure, quoting the chain step that
+  # missed; krikri let the FilterPluginError escape the source resolver and
+  # killed the run with an unhandled exception.
+  it "prints the filter-plugin wording for a miss inside the source's own value" do
+    status, output = run_loop_mandatory_playbook(<<-YAML, check: false)
+      ---
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          src: {}
+          ep: "https://api.example/repos/{{ src.owner | mandatory }}/releases"
+        tasks:
+          - ansible.builtin.debug:
+              msg: "{{ item }}"
+            loop: "{{ ep }}"
+      YAML
+    status.exit_code.must_equal(2)
+    output.must_include("[ERROR]: The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined.")
+    output.must_match(/Origin: .*loop-mandatory.*\.yml:11:13/)
+    output.must_include(%(loop: "{{ ep }}"))
+    output.wont_include("Task failed:")
+    output.wont_include("Unhandled exception")
+  end
 end

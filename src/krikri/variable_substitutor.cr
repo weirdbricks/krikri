@@ -490,6 +490,62 @@ module Krikri
     "Mandatory variable '#{undefined_name}' not defined."
   end
 
+  # The ONE constructor for a `| mandatory` filter-plugin failure, for every
+  # caller that has to word it without running the filter itself (the
+  # engine's own registration raises it directly when the strict undefined
+  # actually reaches the filter). Both halves of the text come from here so
+  # the wrapper and the quoted name can never drift apart again - they did:
+  # the sites used to pass the whole chain source, so a miss one level deep
+  # reported "'gh_assets_src.owner'" where ansible quotes just "'owner'"
+  # (issue #2411).
+  def self.mandatory_filter_error(chain : String, vars : Hash(String, JSON::Any)) : Krikri::FilterPluginError
+    detail = mandatory_message(chain, mandatory_undefined_name(chain, vars))
+    Krikri::FilterPluginError.new(MANDATORY_FAILED_PREFIX + detail, detail)
+  end
+
+  # The name ansible's mandatory plugin quotes, which is jinja2's: the
+  # UNDEFINED value it was handed carries the name of the chain STEP that
+  # missed, so `src.owner` and `src['owner']` both report "owner", `lst[3]`
+  # reports "3", and a chain whose ROOT is set nowhere keeps that root's
+  # name (`nothere.owner` reports "nothere") - live-verified vs 2.21.6 for
+  # every one of those shapes.
+  def self.mandatory_undefined_name(chain : String, vars : Hash(String, JSON::Any)) : String
+    source = VariableSubstitutor::FilterEngine.split_chain(chain)[0]?.try(&.strip)
+    source ||= chain.strip
+    failing_chain_step_name(source, vars) || source
+  end
+
+  CHAIN_STEP_RE = /\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*(?:'([^']*)'|"([^"]*)"|(-?\d+))\s*\]/
+
+  # The name of the first chain step whose lookup misses, walked prefix by
+  # prefix so a DEFINED container's missing attribute/key is reported by its
+  # own name and an absent root by the root's. nil when the whole reference
+  # resolves.
+  def self.failing_chain_step_name(source : String, vars : Hash(String, JSON::Any)) : String?
+    root = source[/\A[A-Za-z_][A-Za-z0-9_]*/]? || return nil
+    lookup = VariableSubstitutor::VariableLookup.new(vars)
+    return root unless lookup.resolve(root)
+    source.scan(CHAIN_STEP_RE) do |step|
+      step_name = step[1]? || step[2]? || step[3]? || step[4]?
+      next unless step_name
+      return step_name unless lookup.resolve(source[0, step.end(0)])
+    end
+    nil
+  end
+
+  # The same failure recovered from an engine TemplateError's message: a
+  # strict evaluation of a VARIABLE's own value re-raises the resolver's
+  # FilterPluginError through the engine, which wraps every non-TemplateError
+  # raise as a RUNTIME one ("<original text>"). The wrapper's own wording is
+  # the only marker left, and it must not be mistaken for a lenient
+  # "undefined" verdict (see Krikri.strict_undefined_probe_message).
+  def self.mandatory_filter_error_from_wrapped(message : String?) : Krikri::FilterPluginError?
+    return nil unless (msg = message)
+    return nil unless (start = msg.index(MANDATORY_FAILED_PREFIX))
+    text = msg[start..]
+    Krikri::FilterPluginError.new(text, text[MANDATORY_FAILED_PREFIX.size..])
+  end
+
   # The ansible-core wording for a FILTER plugin's own runtime TypeError,
   # nil for every other engine message. Two shapes are live-verified:
   # upstream Jinja's do_indent runs `s += newline` before its splitlines
@@ -1950,6 +2006,19 @@ module Krikri
     end
     nil
   rescue e : KrikriJinja::TemplateError
+    # A filter PLUGIN that ran and failed is ansible's own task failure, not
+    # a "did this expression consume a missing value" verdict - and the
+    # engine re-wraps the resolver's raise (a variable's own value whose
+    # `| mandatory` misses) as a RUNTIME TemplateError carrying the same
+    # wrapper text. Treating that as "not the undefined class" answered nil
+    # and the caller kept the lenient pipeline's output, which for a
+    # `default(<templated var> + ...)` fallback was the value's RAW template
+    # text passed on to the module (issue #2411: uri got
+    # "unknown url type: '{{ gh_assets_github_api }}/repos/{{ ... }}'" where
+    # ansible fails the arg finalization on the mandatory miss).
+    if (failure = Krikri.mandatory_filter_error_from_wrapped(e.raw_message))
+      raise failure
+    end
     return nil unless e.kind == KrikriJinja::ErrorKind::Undefined
     msg = e.raw_message
     # `missing | mandatory` reaches the mandatory FILTER PLUGIN in ansible,
@@ -1958,10 +2027,9 @@ module Krikri
     # and assert: alike. The strict engine raises on the bare operand
     # before any filter runs, so raise the plugin failure from here (the
     # same wording raise_if_strict_undefined produces for a `{{ }}` span).
-    if (undefined_name = Krikri.undefined_filter_chain_source(expr.strip, vars)) &&
+    if Krikri.undefined_filter_chain_source(expr.strip, vars) &&
        Krikri.chain_first_filter?(expr.strip, "mandatory")
-      detail = Krikri.mandatory_message(expr.strip, undefined_name)
-      raise Krikri::FilterPluginError.new(Krikri::MANDATORY_FAILED_PREFIX + detail, detail)
+      raise Krikri.mandatory_filter_error(expr.strip, vars)
     end
     # The engine words a dict-subscript miss from the key's STRINGIFIED
     # form, which loses a non-string key's type and truthiness - exactly
@@ -2377,10 +2445,9 @@ module Krikri
             # undefined source to JSON null before the filter could be
             # blamed. Same chain shape, same wording, checked before the
             # probe's own message is used.
-            if (undefined_name = Krikri.undefined_filter_chain_source(inner_expr, vars)) &&
+            if Krikri.undefined_filter_chain_source(inner_expr, vars) &&
                Krikri.chain_first_filter?(inner_expr, "mandatory")
-              detail = Krikri.mandatory_message(inner_expr, undefined_name)
-              raise Krikri::FilterPluginError.new(MANDATORY_FAILED_PREFIX + detail, detail)
+              raise Krikri.mandatory_filter_error(inner_expr, vars)
             end
             raise UndefinedVariableError.new(msg)
           end
@@ -2424,9 +2491,8 @@ module Krikri
         # keep the failure: `_ext_usb_device_part: "{{ ... _ext_usb_device
         # ~ 1 }}"` otherwise passed as '' where ansible fails the item
         # with the mandatory message (issue #632).
-        if (msg = e.message) && (start = msg.index(MANDATORY_FAILED_PREFIX))
-          detail = msg[start + MANDATORY_FAILED_PREFIX.size..]
-          raise Krikri::FilterPluginError.new(msg[start..], detail)
+        if (failure = Krikri.mandatory_filter_error_from_wrapped(e.message))
+          raise failure
         end
         nil
       end
@@ -7362,10 +7428,7 @@ module Krikri
           # failed: <message>"), not the plain undefined-variable error
           # (live-verified vs 2.19.11).
           if Krikri.chain_first_filter?(inner, "mandatory")
-            raise Krikri::FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.mandatory' failed: #{Krikri.mandatory_message(inner, undefined_name)}",
-              Krikri.mandatory_message(inner, undefined_name)
-            )
+            raise Krikri.mandatory_filter_error(inner, @vars)
           end
           raise UndefinedVariableError.new(Krikri.strict_undefined_message(undefined_name, @vars))
         end

@@ -191,7 +191,17 @@ module Krikri
         return LoopResolver.with_sequence(unquoted)
       end
 
-      value = resolve_template_value(template, vars_context)
+      value = begin
+        resolve_template_value(template, vars_context)
+      rescue ex : Krikri::FilterPluginError
+        # A filter PLUGIN that failed inside the source's own value (a
+        # nested `| mandatory` miss, see issue #2411) is the loop keyword's
+        # lookup-shaped error in ansible - the bare plugin message with an
+        # Origin at the keyword's VALUE token and no "Task failed:" prefix,
+        # exactly like the undefined-source chain below. Letting it escape
+        # killed the whole run with an unhandled exception instead.
+        raise LoopLookupError.new(ex.message.to_s, origin_known: true)
+      end
       # A loop source resolving to the omit sentinel. The DIRECT form
       # (`with_items: "{{ var }}"`, var itself `"{{ x | default(omit) }}"`
       # as a role param - orachide.springboot_service, issue #2402) fails
@@ -259,7 +269,7 @@ module Krikri
           # (live-verified vs 2.21.6, issue #1528).
           if Krikri.chain_first_filter?(bare, "mandatory")
             raise LoopLookupError.new(
-              Krikri::MANDATORY_FAILED_PREFIX + Krikri.mandatory_message(bare, undefined_name),
+              Krikri.mandatory_filter_error(bare, vars_context).message.to_s,
               origin_known: true
             )
           end

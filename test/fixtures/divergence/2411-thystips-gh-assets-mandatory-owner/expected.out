@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [thystips.gh_assets : Set release url] ************************************
+skipping: [localhost]
+
+TASK [thystips.gh_assets : Set Authorization header for GitHub API] ************
+skipping: [localhost]
+
+TASK [thystips.gh_assets : Set headers for GitHub API] *************************
+ok: [localhost]
+
+TASK [thystips.gh_assets : Get GitHub release details] *************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.uri' failed: Error while resolving value for 'url': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined.
+
+Task failed.
+Origin: <WORK>/roles/thystips.gh_assets/tasks/main.yml:31:3
+
+29     - gh_assets_headers
+30
+31 - name: Get GitHub release details
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.uri' failed.
+Origin: <WORK>/roles/thystips.gh_assets/tasks/main.yml:32:3
+
+30
+31 - name: Get GitHub release details
+32   ansible.builtin.uri:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'url': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined.
+Origin: <WORK>/roles/thystips.gh_assets/tasks/main.yml:33:10
+
+31 - name: Get GitHub release details
+32   ansible.builtin.uri:
+33     url: "{{ _gh_assets_api_url | default(gh_assets_github_release_endpoint + '/latest') }}"
+            ^ column 10
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.uri' failed: Error while resolving value for 'url': The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=2    rescued=0    ignored=0   
+
