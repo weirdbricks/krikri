@@ -3104,6 +3104,21 @@ module Krikri
       groups.each { |group| run_task_batch(group[3], group[4]) }
     end
 
+    # The `(item=...)` label for a skipped include's line, nil when the
+    # line carries none. Only a PER-ITEM skip has an item to label: a skip
+    # of the whole task (a plain include, or the looped include whose own
+    # conditional is false before any item runs) prints real's bare
+    # `skipping: [host]` line, so a `no_log:` must not invent one for it.
+    # ansibleguy.linux_users' group.yml/debian group+user `include_tasks:`
+    # sit under an imported file whose parent `when:` is false (issue
+    # #2394: real prints six bare skip lines, this printed
+    # `(item=(censored due to no_log))` for each).
+    private def skipped_include_item_label(task : Task, item_label : String?, vars_context : Hash(String, JSON::Any), item_level : Bool) : String?
+      return item_label unless item_level
+
+      skipped_loop_item_censored_label(task, vars_context) || item_label
+    end
+
     # Runs *block* inside the loop-item fact state of the include iteration
     # being processed, so a read of the loop variable trips the
     # INJECT_FACTS_AS_VARS block when the item IS a deprecated fact's own
@@ -3174,7 +3189,7 @@ module Krikri
           if displayed && !item_tagged_paths.empty?
             emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context)
           end
-          shown = skipped_loop_item_censored_label(task, vars_context) || item_label
+          shown = skipped_include_item_label(task, item_label, vars_context, defer_when_stats)
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the
           # aggregate line carries them); a plain skip renders the bare
@@ -4114,7 +4129,7 @@ module Krikri
 
         unless when_result
           connection_host = host.name
-          shown = skipped_loop_item_censored_label(task, vars_context) || item_label
+          shown = skipped_include_item_label(task, item_label, vars_context, !loop_index.nil?)
           suffix = shown ? " => (item=#{shown}) " : ""
           # Same export crash as the include_tasks: sibling above - this
           # include_role: line drops with it when the skip cannot be

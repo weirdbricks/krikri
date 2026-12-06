@@ -1,0 +1,23 @@
+---
+
+- name: Group | Adding groups
+  ansible.builtin.include_tasks: group_add.yml
+  vars:
+    group: "{{ defaults_group | combine(group_item.value, recursive=true) }}"
+    group_name: "{{ group_item.key }}"
+  loop_control:
+    loop_var: group_item
+  with_dict: "{{ user_groups }}"
+  no_log: true
+  when: group.state == 'present'
+
+- name: Group | Removing groups
+  ansible.builtin.include_tasks: group_rm.yml
+  vars:
+    group: "{{ defaults_group | combine(group_item.value, recursive=true) }}"
+    group_name: "{{ group_item.key }}"
+  loop_control:
+    loop_var: group_item
+  with_dict: "{{ user_groups }}"
+  no_log: true
+  when: group.state != 'present'
