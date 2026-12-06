@@ -633,25 +633,41 @@ module Krikri
       false
     end
 
+    # One line of a Python traceback's exception summary, `<class>: <str>`.
+    # python prints a multi-line exception text's remaining lines raw (no
+    # indent, no marker), so a fresh summary line is the only boundary
+    # between one failure's text and anything the stream carries after it.
+    PYTHON_EXCEPTION_LINE = /\A(?<klass>[A-Za-z_][\w.]*(?:Error|Exception)): (?<detail>.+)\z/
+
     # The text a failed `import apt` would report as real's task msg, when
-    # that failure was NOT missing bindings, else nil. A traceback's last
-    # line is `<exception class>: <str(exception)>`, and that str() is
-    # exactly what apt.py's get_cache fail_json hands the task
-    # (`E:Syntax error <file>:<line>: Extra junk after value`, keeping apt's
-    # own `E:` spelling). Every line is scanned, not just the last one: an
-    # interpreter that is not installed ("open ...: No such file or
-    # directory") or a plain "No module named 'apt'" can follow the real
-    # failure in the same stream, and neither names an exception class the
-    # module import raises, so both stay a plain "absent".
+    # that failure was NOT missing bindings, else nil. That text is the whole
+    # `str(exception)` - what apt.py's get_cache fail_json hands the task - so
+    # a message spanning lines keeps ALL of them, not just the summary line's
+    # own (`E:Conflicting values set for option Signed-By regarding source
+    # ... noble: -----BEGIN PGP PUBLIC KEY BLOCK-----` followed by the key
+    # block's own lines and apt's trailing `, E:The list of sources could not
+    # be read.`; issue #2395's ecgalaxy.php reported only that first line).
+    # Every line is scanned, not just the last one: an interpreter that is not
+    # installed ("open ...: No such file or directory") or a plain "No module
+    # named 'apt'" can follow the real failure in the same stream, and neither
+    # names an exception class the module import raises, so both stay a plain
+    # "absent".
     private def apt_python_apt_import_crash(output : String) : String?
-      output.lines.reverse_each do |candidate|
-        match = candidate.strip.match(/\A(?<klass>[A-Za-z_][\w.]*(?:Error|Exception)): (?<detail>.+)\z/)
+      lines = output.lines
+      header_index = nil.as(Int32?)
+      detail = ""
+      lines.each_with_index do |candidate, index|
+        match = candidate.strip.match(PYTHON_EXCEPTION_LINE)
         next unless match
         klass = match["klass"].split('.').last
         next if klass.ends_with?("ImportError") || klass == "ModuleNotFoundError"
-        return match["detail"]
+        header_index = index
+        detail = match["detail"]
       end
-      nil
+      return nil unless index = header_index
+
+      rest = lines[(index + 1)..].take_while { |line| !line.strip.matches?(PYTHON_EXCEPTION_LINE) }
+      ([detail] + rest).join('\n')
     end
 
     # Emulates Ansible's apt module module-start auto-install of the
