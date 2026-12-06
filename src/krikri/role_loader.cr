@@ -558,6 +558,18 @@ module Krikri
       # (a role reachable again after its ancestors finished) keeps
       # loading while a cycle raises.
       in_flight : Set(String) = Set(String).new,
+      # Tags written on an ANCESTOR role entry (the play's `roles:` entry,
+      # or any meta/main.yml dependency entry between that one and this
+      # role). Ansible inherits role tags down the WHOLE dependency chain -
+      # Block#_get_parent_attribute extends its tags attribute with every
+      # role in Role#get_dep_chain - so `tags: [never]` on a dependency
+      # keeps that dependency's own dependencies from running too.
+      # amtega.python depends on amtega.proxy_client with `tags: never`,
+      # and proxy_client's own dependency amtega.check_platform must stay
+      # out of the run as well; it used to run and failed the play with
+      # its own "ubuntu distribution is not supported" (issue #2416).
+      # Empty for a play-level roles: entry, which has no ancestors.
+      inherited_entry_tags : Array(String) = [] of String,
     )
       # When a play-level `roles:` entry's own meta/main.yml DEPENDENCY
       # names a role that is nowhere on disk, the raise carries the
@@ -683,13 +695,17 @@ module Krikri
       own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
 
       dependency_default_origins = Hash(String, VarOrigin).new
+      # Ansible pushes an entry's tags down onto every task of the whole
+      # dependency subtree below it (see inherited_entry_tags' comment), so
+      # this role's own entry tags become its dependencies' inherited ones.
+      entry_tags = (invocation_tags + inherited_entry_tags).uniq
       # The ensure pop matters for diamond-shaped graphs, where the SAME
       # in_flight set is shared by sibling chains: without it, a role
       # reached through ancestor B would look in-flight to ancestor C's
       # chain and read as a false cycle.
       begin
         in_flight.add(role_dir)
-        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, play_scope, parent_default_origins, dependency_default_origins, in_flight)
+        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, play_scope, parent_default_origins, dependency_default_origins, in_flight, entry_tags)
       ensure
         in_flight.delete(role_dir)
       end
@@ -853,7 +869,7 @@ module Krikri
         task.role_parent_names = parent_names
         task.role_parent_paths = parent_paths
         task.ansible_collection_name = collection_name
-        task.tags = (task.tags + invocation_tags).uniq
+        task.tags = (task.tags + entry_tags).uniq
         # ...and into the inherited context as well: a roles: entry's
         # tags (and an import_role:'s, passed through the same path) are
         # a block-level push in Ansible, so they reach not just these
@@ -863,7 +879,9 @@ module Krikri
         # `roles: [{role: r, tags: [rtag]}]` where r include_tasks:'s an
         # untagged file - `--tags rtag` runs the inner task in real
         # Ansible; same for an import_role: with `tags: [itag]`).
-        task.inherited_tags = (task.inherited_tags + invocation_tags).uniq
+        # entry_tags (not invocation_tags) so an ancestor entry's tags
+        # reach a dependency's own run-time includes too.
+        task.inherited_tags = (task.inherited_tags + entry_tags).uniq
       end
 
       tag_role_tasks_with_dedup(role_tasks, run_dedup_key, run_occurrence)
@@ -1085,7 +1103,7 @@ module Krikri
     # dependencies winning over earlier ones on a name collision, matching
     # Ansible's load order), for the declaring role to merge under
     # its own - see `load_role`'s `dependency_defaults` comment.
-    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new) : Hash(String, JSON::Any)
+    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String) : Hash(String, JSON::Any)
       collected = Hash(String, JSON::Any).new
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return collected unless File.exists?(meta_path)
@@ -1117,7 +1135,7 @@ module Krikri
         # parent_paths handed in - see load_role's dependency comment for
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
-          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight)
+          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags)
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency
           # entry inside the declaring role's own meta/main.yml (issue #12,
