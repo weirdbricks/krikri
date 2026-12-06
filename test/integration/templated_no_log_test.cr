@@ -59,16 +59,17 @@ describe "templated no_log: re-resolved at runtime, not parse time" do
     output.must_include("SECRET_SENTINEL_VALUE", output)
   end
 
-  it "hides the failure message when the role-default no_log: resolves to true" do
-    # no_log: true suppresses everything that could carry the secret -
-    # the msg, the error block Ansible 2.19 itself leaks on failed no_log
-    # tasks, per-item detail - while the censored fatal dump (which
-    # carries no secret) and any "...ignoring" note still print,
-    # matching Ansible 2.19.11's shape minus its own leak.
+  it "censors the result but prints Ansible's own error block when the no_log: resolves to true" do
+    # no_log: true censors the result dump, its per-item detail and the
+    # msg key - not the `[ERROR]: Task failed:` block, which Ansible
+    # builds from the raw msg and prints for every failed task
+    # (live-verified vs 2.21.6: the block carries the rendered message).
+    # The censored fatal dump and any "...ignoring" note still print.
     status, output = run_role_playbook("true")
 
     status.success?.must_equal(true, output)
-    output.wont_include("SECRET_SENTINEL_VALUE", output)
+    output.must_include("[ERROR]: Task failed: Action failed: SECRET_SENTINEL_VALUE", output)
+    output.must_include(%({"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}), output)
   end
 
   it "falls back to the safe (hide-it) guess when the expression can't resolve at all" do

@@ -69,7 +69,11 @@ describe "no_log templated per loop item" do
 
     output.must_include("failed: [localhost] (item={'name': 'plain-question', 'vtype': 'string'})")
     output.must_include("failed: [localhost] (item=(censored due to no_log))")
-    output.wont_include("secret-question")
+    # The censored item still gets its [ERROR] block, with the raw msg -
+    # no_log censors the result, not the error summary (live-verified vs
+    # 2.21.6, same shape as the visible item's block above it).
+    output.must_include("[ERROR]: Task failed: Action failed: boom plain-question")
+    output.must_include("[ERROR]: Task failed: Action failed: boom secret-question")
   end
 
   it "leaves a loop with a literal no_log: true fully censored" do

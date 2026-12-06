@@ -1536,33 +1536,19 @@ module Krikri
       end
 
       # no_log: print the status line and NOTHING else - no msg, no
-      # stdout, no diff, no error detail. ansible-playbook shows
-      # exactly `changed: [host]` / `ok: [host]` for such a task and
-      # leaks nothing even under -v (verified against 2.19.4). This is a
-      # security control, so it is applied before any other branch below
-      # can print part of the result.
+      # stdout, no diff. ansible-playbook shows exactly `changed: [host]`
+      # / `ok: [host]` for such a task and leaks nothing even under -v
+      # (verified against 2.19.4), so the result dump is censored before
+      # any other branch below can print part of it.
       if no_log
-        # Ansible 2.19 DOES print the error block for a failed no_log task
-        # (with the raw, uncensored message - an upstream leak), but
-        # krikri replicates it ONLY where the message is one of copy's
-        # fixed controller-side required-argument texts: ansible
-        # generates those itself, so they can carry no secret (issue
-        # #271) - and debconf's get_bin_path miss (issue #578), whose
-        # text ansible also composes itself and names only the target's
-        # PATH entries - plus fetch_file's "Failure downloading ..."
-        # wording (issue #1863), the only explanation of a failed remote
-        # download and what real always shows, and copy's controller-side
-        # src miss (issue #2369), whose action-level AnsibleFileNotFound
-        # never passes through the module result no_log censors. Every
-        # other failure's block would echo the very thing this control
-        # exists to hide, so those stay suppressed.
-        # Everything else matches Ansible 2.19.11: a solo failed no_log
-        # task prints the censored fatal dump (which carries no secret)
-        # plus "...ignoring" when ignore_errors: caught it; ok/changed
-        # stay bare status lines, and a failed loop item prints the
-        # block (for the allowed messages only) above its censored
-        # failed line, deduped across identical items by ErrorBlock
-        # (live-verified against 2.19.11).
+        # A failed no_log task still gets its `[ERROR]: Task failed:` block
+        # above the censored fatal line: ansible's no_log censors the
+        # RESULT, never the error summary built from the raw message
+        # (live-verified vs 2.21.6, issue #2414's podman_image pull
+        # failure among them). A solo failure prints the censored fatal
+        # dump plus "...ignoring" when ignore_errors: caught it; a failed
+        # loop item prints the block above its censored per-item line,
+        # deduped across identical items by ErrorBlock.
         if failed && item_label.nil?
           # Issue #317: the failure comes from the no_log KEYWORD's own
           # undefined template (the task failed before any module ran -
@@ -1579,7 +1565,7 @@ module Krikri
             puts "...ignoring".colorize(:red) if ignore_errors
             return
           end
-          emit_task_error_block(source_task, result, msg, loop_item) if no_log_error_block_allowed?(module_name, msg, source_task)
+          emit_task_error_block(source_task, result, msg, loop_item)
           puts "fatal: [#{host_label}]: FAILED! => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\", \"changed\": #{changed}}".colorize(:red)
           puts "...ignoring".colorize(:red) if ignore_errors
           return
@@ -1597,10 +1583,10 @@ module Krikri
         # print verbatim.
         if failed && item_label
           # A failed loop item is printed in Ansible's loop-failure shape: item before the `=>`, then the censored result dict.
-          # Real prints the error block BEFORE those per-item lines too (the
-          # same gate as the solo branch above); ErrorBlock dedups the
-          # identical repeats into the one block real shows.
-          emit_task_error_block(source_task, result, msg, loop_item) if no_log_error_block_allowed?(module_name, msg, source_task)
+          # Real prints the error block BEFORE those per-item lines too, as
+          # the solo branch above does; ErrorBlock dedups the identical
+          # repeats into the one block real shows.
+          emit_task_error_block(source_task, result, msg, loop_item)
           puts "failed: [#{host_label}] (item=(censored due to no_log)) => {\"censored\": \"the output has been hidden due to the fact that 'no_log: true' was specified for this result\", \"changed\": #{changed}}".colorize(:red)
           return
         end
@@ -1847,258 +1833,28 @@ module Krikri
       end
     end
 
-    # The copy result messages safe to show in the `[ERROR]: Task
-    # failed:` block even under no_log: real ansible prints the block
-    # for every failed no_log task with the raw msg, but these are
-    # copy's controller-side required-argument texts - fixed strings
-    # ansible composes itself (copy.py's own required-arg checks), so
-    # they carry none of the data a no_log task holds and the block can
-    # print without leaking (issue #271).
-    private NO_LOG_SAFE_MSGS = {
-      "src and content are mutually exclusive",
-      "src (or content) is required",
-      "dest is required",
-    }
-
-    # The mysql_* modules krikri runs through its own native driver gate
-    # (plugin_helpers/mysql_connection.cr).
-    private NO_LOG_SAFE_MYSQL_MODULES = {
-      "mysql_db",
-      "mysql_info",
-      "mysql_query",
-      "mysql_user",
-      "mysql_variables",
-    }
-
-    # Upstream module_utils/mysql.py's import-gate text, kept byte-identical
-    # to PluginHelpers::MysqlConnection::MYSQL_DRIVER_FAIL_MSG.
-    private MYSQL_DRIVER_FAIL_MSG = "A MySQL module is required: for Python 2.7 either PyMySQL, or " \
-                                    "MySQL-python, or for Python 3.X mysqlclient or PyMySQL. " \
-                                    "Consider setting ansible_python_interpreter to use " \
-                                    "the intended Python version."
-
-    private def self.no_log_error_block_allowed?(module_name : String?, msg : String, source_task : Task? = nil) : Bool
-      copy_task = module_name.try { |name| name == "copy" || name.ends_with?(".copy") }
-      # The template action's non-iteration TypeError joins them, keyed
-      # on the message shape rather than the module: ansible composes
-      # the whole wording from a Python type name (issue #274 -
-      # live-verified: real prints the block before the censored fatal
-      # line), so like the copy texts it names no part of the task's
-      # data - only what kind of value refuses to iterate.
-      return true if msg =~ /\ATask failed: Error rendering template: '[\w.]+' object is not iterable\z/
-      # An uncaught exception inside a role-local Python action plugin
-      # (issue #1575, amtega.gitlab_projects_fact's
-      # gitlab_projects_api_rest under --check, whose own `except:` masks
-      # an undefined dependency var into Python's UnboundLocalError): real
-      # prints the block above the censored fatal line. The wording is
-      # CPython's own UnboundLocalError text - it names a local variable
-      # from the PLUGIN's source, never the task's data - so it is safe to
-      # print like the fixed texts above. Python 3.11 reworded it; both
-      # spellings are CPython's own.
-      return true if msg =~ /\ATask failed: (?:cannot access local variable '\w+' where it is not associated with a value|local variable '\w+' referenced before assignment)\z/
-      # debconf's get_bin_path miss (issue #578): ansible raises this
-      # from its own get_bin_path when the read-back binary is absent,
-      # and the message is ansible's fixed wording - it names only the
-      # target's PATH entries, none of the task's data, so the block
-      # prints like real's does (live-verified: before the censored
-      # per-item lines, once for identical loop items).
-      return true if module_name.try { |name| name == "debconf" || name.ends_with?(".debconf") } &&
-                     msg.starts_with?("Task failed: Module failed: Failed to find required executable \"debconf-get-selections\" in paths: ")
-      # cron's own get_bin_path miss (issue #1992, observed on
-      # yurihs.mariadb_backup's no_log "Add cron entries"): cron.py's
-      # CronTab resolves `crontab` with get_bin_path(required=True) before
-      # any read or write, and real prints the block above the censored
-      # per-item line. Same safe wording as the debconf entry above - the
-      # binary name is cron.py's own literal and the block names only the
-      # target's PATH entries. The brief is optional because this engine's
-      # plugin reports the bare get_bin_path text (a fail_json-shaped
-      # result) while a crash-mimicking module composes it into its msg.
-      return true if module_name.try { |name| name == "cron" || name.ends_with?(".cron") } &&
-                     msg.matches?(/\A(?:Task failed: Module failed: )?Failed to find required executable "crontab" in paths: /)
-      # missing_required_lib's import gate (issue #557, observed on
-      # linux-system-roles.selinux's own library/selinux_modules_facts.py
-      # without python3-libsemanage): the wording is ansible's basic.py
-      # helper text, composed from only the library name, the target
-      # hostname and the interpreter path - none of the task's data - so
-      # the block prints like real's does (live-verified: before the
-      # censored fatal line). A module's own reason sentence
-      # (gssapi-style) may sit between the first sentence and the generic
-      # advice; the "Task failed: Module failed: " brief is optional
-      # because crash-mimicking plugins compose it into their own msg
-      # while a fail_json result carries the bare text.
-      return true if msg =~ /\A(?:Task failed: Module failed: )?Failed to import the required Python library \([^\s()]+\) on \S+'s Python \S+\. .*Please read the module documentation and install it in the appropriate location\. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter\z/
-      # package_facts's not-detectable failure (issue #597, observed on
-      # ovirt.engine-setup's no_log pre_install_checks): ansible composes
-      # this wording itself and it names only the manager list the user
-      # requested - none of the task's data - so the block prints like
-      # real's does (live-verified: before the censored fatal line).
-      return true if msg =~ /\A(?:Task failed: Module failed: )?Could not detect a supported package manager from the following list: \[[^\]]*\], or the required Python library is not installed\. Check warnings for details\.\z/
-      # mysql_* modules' driver-import gate (issue #2080, observed on
-      # robertdebock.mysql's no_log "List databases" under --check on a host
-      # whose interpreter has neither PyMySQL nor MySQLdb): module_utils/
-      # mysql.py fails before any connection with this fixed text, built
-      # only from the driver names it accepts and the interpreter advice -
-      # none of the task's data - so real prints the block above the
-      # censored fatal line. The "Task failed: Module failed: " brief is
-      # optional for the same reason as the gates above (crash-mimicking
-      # plugins compose it into their own msg while a fail_json result
-      # carries the bare text).
-      if module_name.try { |name| NO_LOG_SAFE_MYSQL_MODULES.includes?(name.split('.').last) }
-        return true if msg == MYSQL_DRIVER_FAIL_MSG ||
-                       msg == "Task failed: Module failed: #{MYSQL_DRIVER_FAIL_MSG}"
-      end
-      # command/shell's non-zero exit (issue #623): the wording is
-      # ansible's own fixed command-action text, naming none of the
-      # task's data, and the command's stdout/stderr are never part of
-      # the block - so it prints like real's does (live-verified against
-      # 2.19 for both command and shell, before the censored fatal line).
-      # The gate sees the raw module msg; the "Task failed: Module
-      # failed: " brief is composed by the chain builder. 2.21 reworded
-      # command.py/shell.py's text ("The command exited with a non-zero
-      # return code.", live-verified) while raw.py kept the old one and
-      # dispatches through the same plugin, so both spellings allow.
-      return true if module_name.try { |name| name == "command" || name.ends_with?(".command") || name == "shell" || name.ends_with?(".shell") } &&
-                     (msg == "non-zero return code" ||
-                     msg == "The command exited with a non-zero return code.")
-      # fetch_file's download failure (issue #1863, observed on
-      # drew1kun.dnscrypt's no_log unarchive of a GitHub release whose
-      # asset URL 404s): the wording is urls.py's own "Failure downloading
-      # <masked url>, <detail>" - mask_url strips any credentials from the
-      # url - and real prints the block with it above the censored
-      # per-item line (live-verified vs 2.21.6). Real's block is what a
-      # role's operator reads to learn WHY the download failed, so parity
-      # wins here: suppressing it hides the only explanation of the
-      # failure the role produces.
-      return true if msg.starts_with?("Failure downloading ")
-      # copy's controller-side src miss (issue #2369, observed on
-      # githubixx.etcd's no_log "Copy certificates"): the copy ACTION
-      # plugin resolves src on the controller and raises AnsibleFileNotFound
-      # before any module result exists, so the censoring no_log applies to
-      # a module result never reaches this msg - real prints the block above
-      # the censored per-item line (live-verified vs 2.21.6, for the role's
-      # templated `{{ dir }}/{{ item }}` src and for a relative one).
-      # Like fetch_file's download failure above, the block is the only
-      # explanation of the failure the role produces, and it names one
-      # controller-side path per attempt (the src ansible itself searched),
-      # never a file's contents. NeedleLookup owns the wrapper shape, so
-      # this gate cannot drift from the emitter.
-      return true if NeedleLookup.action_fail_not_found(msg)
-      # copy's missing-parent check (issue #644): real prints the block
-      # for a no_log copy whose dest's parent is absent (live-verified
-      # against 2.19.11), and its wording echoes the destination directory.
-      # That directory is task data, so the block prints only when dest is
-      # a literal in the playbook source (no `{{ }}`/`{% %}`/`{# #}`) - the
-      # block's own Origin excerpt already shows that same text. A templated
-      # dest may carry a secret and stays suppressed.
-      if copy_task && source_task && (dest = source_task.params["dest"]?) &&
-         !dest.includes?("{{") && !dest.includes?("{%") && !dest.includes?("{#")
-        return true if msg == "Destination directory #{File.dirname(dest)} does not exist"
-      end
-      # A failed include_vars: (issue #645): ansible prints this generic
-      # block under no_log for the action's own load failure, and its msg
-      # is ansible's own fixed "unknown error" text - it names no task
-      # data (the missing file lives only in the result's `message` key,
-      # which never reaches the block), so the block can print without
-      # leaking (live-verified: before the censored fatal line). The
-      # parser models include_vars: as the internal "_include_vars"
-      # pseudo-module (playbook_parser.cr), so that name is what the
-      # executor passes here.
-      return true if module_name.try { |name| name == "include_vars" || name == "_include_vars" || name.ends_with?(".include_vars") } &&
-                     msg == "Task failed: Action failed: Unknown error."
-      # user's group-existence check (issue #1024, observed on
-      # laniakea.rstudio's no_log user task): real prints the block for
-      # user.py's plain "Group <g> does not exist" fail_json (live-
-      # verified vs 2.21.6), whose wording echoes the group name from
-      # the task's group:/groups: param. That name is task data, so -
-      # like copy's missing-parent check above - the block prints only
-      # when the param is a literal in the playbook source (no
-      # `{{ }}`/`{% %}`/`{# #}`): the echoed name is then a substring of
-      # source text, so the block reveals nothing the source doesn't
-      # already contain. A templated group may carry a secret and stays
-      # suppressed. The "Task failed: Module failed: " brief is optional
-      # for the same reason as the import-gate messages above (crash-
-      # mimicking plugins compose it into their own msg while a fail_json
-      # result carries the bare text).
-      if module_name.try { |name| name == "user" || name.ends_with?(".user") } && source_task &&
-         (match = msg.match(/\A(?:Task failed: Module failed: )?Group (.+) does not exist\z/))
-        group_name = match[1]
-        ["group", "groups"].each do |key|
-          raw = source_task.params[key]?
-          next unless raw
-          next if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-          return true if raw.includes?(group_name)
-        end
-      end
-      # basic.py's set_owner_if_different / set_group_if_different name the
-      # requested owner:/group: in their lookup failure ("chown failed:
-      # failed to look up user <u>" / "chgrp failed: failed to look up
-      # group <g>") and ansible prints the block above the censored fatal
-      # line (issue #1678: gokev.motd-splash's check-mode template task,
-      # recorded with no_log). The name is task data, so - like user's
-      # group-existence check above - the block prints only when that same
-      # name is a literal in the playbook source: the block's own Origin
-      # excerpt already shows it. A templated owner:/group: may carry a
-      # secret and stays suppressed. The "Task failed: Module failed: "
-      # brief is optional for the same reason as the checks above.
-      if source_task && (lookup_name = PluginHelpers::FileAttrs.lookup_failure_name(msg))
-        ["owner", "group"].each do |key|
-          raw = source_task.params[key]?
-          next unless raw
-          next if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-          return true if raw == lookup_name
-        end
-      end
-      # assert's failing fail_msg (issue #1131, ax-bzh.authentik's no_log
-      # "Validate required variables" task): real prints the block above
-      # the censored fatal with the raw fail_msg - the assert ACTION's
-      # AnsibleActionFail event is displayed even though the result itself
-      # is censored (live-verified vs 2.21.6, including the default
-      # "Assertion failed" wording when no fail_msg was given). Like
-      # copy's dest (#644) and user's group (#1024), that text is task
-      # data, so the block prints only when the param is a literal in the
-      # playbook source (no `{{ }}`/`{% %}`/`{# #}`): the echoed text is
-      # then a substring of source text, so the block reveals nothing the
-      # source doesn't already contain. A templated fail_msg may carry a
-      # secret (real leaks the RENDERED value here) and stays suppressed.
-      if module_name.try { |name| name == "assert" || name.ends_with?(".assert") }
-        return true if msg == "Assertion failed" && source_task &&
-                       !source_task.params.has_key?("fail_msg") &&
-                       !source_task.params.has_key?("msg")
-        ["fail_msg", "msg"].each do |key|
-          next unless source_task && (raw = source_task.params[key]?)
-          next if raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
-          return true if msg == raw
-        end
-      end
-      !!(copy_task && NO_LOG_SAFE_MSGS.includes?(msg))
-    end
-
     # Builds and prints ansible-core 2.19's `[ERROR]: Task failed:`
     # block for a failed task result, labeled with the task's parsed
-    # playbook origin. No-op when the task has no parsed position, the
+    # playbook origin. No-op when the task has no parsed position, or the
     # failure is a conditional-evaluation failure (whose two-level chain
     # is emitted by TaskExecutor's own emit_when_error_chain, including
-    # the `when:` value's own Origin), or no_log hides the result -
-    # except the messages no_log_error_block_allowed? clears (copy's
-    # fixed required-argument texts and its controller-side src miss,
-    # debconf's get_bin_path miss, command/shell's non-zero return code,
-    # assert's literal fail_msg), the classes whose
-    # uncensored block carries no secret (see above).
+    # the `when:` value's own Origin).
+    #
+    # no_log does NOT gate this block: ansible's no_log censors only the
+    # RESULT dump, while this summary is built from the raw message and
+    # printed for every failed task, no_log or not (live-verified vs
+    # 2.21.6 on a no_log `fail: msg: "secret is <rendered secret>"`,
+    # whose block prints that rendered value in full). krikri used to
+    # keep a per-message whitelist of "messages that cannot carry a
+    # secret" (added by issues #271, #578, #597, #623, #644, #645, #1024,
+    # #1131, #1575, #1678, #1863, #1992, #2080 and #2369, one entry per
+    # round that hit it): every other no_log failure printed no block at
+    # all, so each new module wording that echoed task data became its
+    # own parity bug - issue #2414's podman_image pull failure is the one
+    # that ended the list. One rule for every message instead: print what
+    # real prints, and let the censored result dump carry the secrecy.
     private def self.emit_task_error_block(source_task : Task?, result : JSON::Any, msg : String, loop_item : JSON::Any? = nil) : Nil
       return unless source_task
-      # no_log's block suppression is lifted only for the messages
-      # no_log_error_block_allowed? clears (copy's fixed controller-side
-      # required-argument texts, issue #271, and its controller-side src
-      # miss, issue #2369; debconf's get_bin_path miss, issue #578;
-      # command/shell's non-zero return code, issue #623) -
-      # ansible's own block here carries the raw msg, which would
-      # otherwise echo the data no_log exists to hide. The no_log
-      # display branch calls this method only for those messages already;
-      # the same gate here keeps every other caller (helpers) equally
-      # blocked.
-      if source_task.no_log?
-        return unless no_log_error_block_allowed?(source_task.module_name, msg, source_task)
-      end
       # A loop-source typing/lookup failure ("The `loop` value must
       # resolve to a 'list', not 'X'." / a lookup plugin's type refusal)
       # gets its own block from the executor's
