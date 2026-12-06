@@ -6041,6 +6041,10 @@ module Krikri
       # assert:'s non-bool that: failure rides its raw item text for the
       # fatal msg's lineage clause - inert for every other result shape.
       result = decorate_assert_that_origin(task, result, host)
+      # An undefined-name that: failure's chain pins its bare missing-name
+      # record at the failing value's defining site; only the executor has
+      # the var layers to resolve it (see attach_assert_that_cause_origin).
+      result = attach_assert_that_cause_origin(task, result)
       # A templated action's resolved module name only exists on the
       # shallow copy resolve_templated_action made inside execute_task_once,
       # but the display runs later against the shared original task (whose

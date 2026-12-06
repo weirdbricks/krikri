@@ -2002,7 +2002,13 @@ module Krikri
     # which render message-only.
     property render : String?
 
-    def initialize(message : String, @render : String? = nil)
+    # The declaring role's own dir, set only when this raise came from a
+    # meta/main.yml DEPENDENCY load. #load_meta_dependencies reads it back to
+    # tell a raise about the entry it is processing from a nested
+    # dependency's own, already rendered one, instead of parsing the wording.
+    property dependency_declaring_dir : String?
+
+    def initialize(message : String, @render : String? = nil, @dependency_declaring_dir : String? = nil)
       super(message)
     end
   end
@@ -4758,7 +4764,7 @@ module Krikri
               # <playbook>/roles:...:<playbook>, not .../tasks/sub/roles).
               # Resolution itself (role_exists?) keeps its wider
               # role-relative search, which is a superset.
-              message = "The role '#{role_name_raw}' was not found in: #{RoleLoader.role_search_display(playbook_dir || file_dir, role_task_collections(play))}"
+              message = RoleLoader.role_not_found_message(role_name_raw, playbook_dir || file_dir, role_task_collections(play))
               # Ansible's Origin for this raise points at the `name:` VALUE
               # (not the task's first key), live-verified vs 2.19.11. The
               # source map only has a `name` entry for the mapping form -

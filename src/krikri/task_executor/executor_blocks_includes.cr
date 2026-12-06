@@ -3659,9 +3659,34 @@ module Krikri
     # item's own YAML position when the name is exactly the loop
     # variable - the failed count and the unconditional halt are the
     # same as the single-role case below.
-    private def fail_include_role_not_found(task : Task, host : Host, message : String, loop_index : Int32? = nil, lineage_origin : {String, Int32, Int32}? = nil) : Nil
+    private def fail_include_role_not_found(task : Task, host : Host, message : String, loop_index : Int32? = nil, lineage_origin : {String, Int32, Int32}? = nil, render : String? = nil) : Nil
       replay_include_statement_readings(host)
       connection_host = host.name
+      if render
+        # The role itself resolved, so the raise came from inside its load -
+        # a missing meta/main.yml dependency or a static import_role: in its
+        # own tasks. Real pins such a raise where it happened (the loader
+        # already rendered it from the declaring file's source map), not at
+        # this include statement (live-verified vs 2.21.6, issue #2417).
+        ErrorBlock.emit_rendered(render)
+      else
+        emit_include_role_not_found_node(task, message, loop_index, lineage_origin)
+      end
+      if Krikri::Oneline.enabled?
+        puts "#{connection_host} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
+      elsif !task_has_loop?(task)
+        delegate_target = delegate_display_target(task, host)
+        fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
+        puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
+      end
+      @results[host.name]["failed"] += 1
+      halt_if_failed(task, host, true, force_halt: true)
+    end
+
+    # The "[ERROR]: The role 'x' was not found in: ..." block at the Origin
+    # this include statement itself pins: the failing loop item, a templated
+    # name's value lineage, or the name value.
+    private def emit_include_role_not_found_node(task : Task, message : String, loop_index : Int32?, lineage_origin : {String, Int32, Int32}?) : Nil
       # Real points the looped case's Origin at the failing ITEM's own
       # position - but only when the role name is exactly the loop
       # variable reference; any other name keeps the name-value Origin.
@@ -3692,15 +3717,6 @@ module Krikri
                ErrorBlock::Node.new(message)
              end
       ErrorBlock.emit(node)
-      if Krikri::Oneline.enabled?
-        puts "#{connection_host} | FAILED! => #{ResultDisplay.dump_oneline_json(JSON.parse({"changed" => false, "msg" => message}.to_json))}".colorize(:red)
-      elsif !task_has_loop?(task)
-        delegate_target = delegate_display_target(task, host)
-        fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
-        puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
-      end
-      @results[host.name]["failed"] += 1
-      halt_if_failed(task, host, true, force_halt: true)
     end
 
     # A DYNAMIC include_role: whose name/role: value is present but not a
@@ -4375,7 +4391,7 @@ module Krikri
         lineage_origin = if loop_index.nil? && (raw_name = task.include_role_name) && raw_name.includes?("{{")
                            templated_value_lineage_origin(task, host, raw_name, role_name, vars_context, substitutor)
                          end
-        fail_include_role_not_found(task, host, ex.message || "role not found", loop_index, lineage_origin)
+        fail_include_role_not_found(task, host, ex.message || "role not found", loop_index, lineage_origin, ex.render)
         return :ok
       rescue ex
         # A whole-run parser refusal from the role's own tasks (a bad

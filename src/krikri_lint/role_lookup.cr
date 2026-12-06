@@ -1,3 +1,5 @@
+require "../krikri/role_not_found_message"
+
 module Krikri
   module Lint
     # Play `roles:` entries ansible cannot resolve when it loads a
@@ -17,15 +19,20 @@ module Krikri
         getter name : String
         getter line : Int32
         getter column : Int32
-        getter search_paths : Array(String)
+        getter playbook_dir : String
+        getter collections : Array(String)
+        getter roles_path : Array(String)
 
-        def initialize(@name, @line, @column, @search_paths)
+        def initialize(@name, @line, @column, @playbook_dir, @collections, @roles_path)
         end
 
-        # ansible's own wording, minus the Origin/offending-line block
-        # ansible-lint parses with it.
+        # ansible-lint takes this line from `ansible-playbook
+        # --syntax-check`, so it is ansible-core's own RoleDefinition
+        # message - built with the one shared builder krikri-playbook uses
+        # (RoleNotFoundMessage), collection prefix included, minus the
+        # Origin/offending-line block ansible-lint drops.
         def message : String
-          "The role '#{name}' was not found in: #{search_paths.join(':')}"
+          RoleNotFoundMessage.text(name, playbook_dir, roles_path, collections)
         end
       end
 
@@ -35,15 +42,18 @@ module Krikri
         root = file.root.as?(YAML::Nodes::Sequence) || return nil
         basedir = File.dirname(File.expand_path(file.path))
         paths = search_paths(basedir)
+        configured_roles_path = roles_path
         root.nodes.each do |play|
           play = play.as?(YAML::Nodes::Mapping) || next
           entry = NodeUtil.entry(play, "roles") || next
           roles = entry[1].as?(YAML::Nodes::Sequence) || next
+          collections = play_collections(play)
           roles.nodes.each do |item|
             name, position = role_entry(item)
             next if name.nil? || skip_name?(name)
             next if found?(name, paths)
-            return Missing.new(name, NodeUtil.line(position), NodeUtil.column(position), paths)
+            return Missing.new(name, NodeUtil.line(position), NodeUtil.column(position),
+              basedir, collections, configured_roles_path)
           end
         end
         nil
@@ -65,6 +75,15 @@ module Krikri
         else
           {nil, item}
         end
+      end
+
+      # The play's `collections:` names: the loading RoleDefinition carries
+      # them, so ansible prefixes the reported search list with them (see
+      # RoleNotFoundMessage.text). Absent, there is no prefix at all.
+      private def play_collections(play : YAML::Nodes::Mapping) : Array(String)
+        entry = NodeUtil.entry(play, "collections") || return [] of String
+        entries = entry[1].as?(YAML::Nodes::Sequence) || return [] of String
+        entries.nodes.compact_map { |node| NodeUtil.scalar_value(node) }
       end
 
       # Names this lookup must not judge: an empty entry, a templated one
@@ -92,7 +111,7 @@ module Krikri
       private def roles_path : Array(String)
         value = ENV["ANSIBLE_ROLES_PATH"]?
         if value && !value.empty?
-          return value.split(':', remove_empty: true)
+          return value.split(':', remove_empty: true).map { |path| File.expand_path(path) }
         end
         home = ENV["HOME"]? || return ["/usr/share/ansible/roles", "/etc/ansible/roles"]
         [

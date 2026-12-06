@@ -5,6 +5,7 @@ require "system/user"
 require "./playbook_parser"
 require "./vault"
 require "./ansible_config"
+require "./role_not_found_message"
 
 module Krikri
   # RoleLoader - resolves and loads roles: entries for a play.
@@ -270,53 +271,32 @@ module Krikri
       end
     end
 
-    # The role search path list exactly as ansible-core's
-    # RoleDefinition._load_role_path builds and REPORTS it
-    # (definition.py: "The role '<name>' was not found in: <paths>"):
-    # the playbook dir's own roles/ subtree first, then the configured
-    # roles paths (ANSIBLE_ROLES_PATH or the ~/.ansible:/usr/share:/
-    # /etc/ansible defaults), then the playbook dir itself. Live-verified
-    # against 2.21.6: a missing role errors as "The role 'x' was not
-    # found in: /work/roles:/root/.ansible/roles:/usr/share/ansible/roles:
-    # /etc/ansible/roles:/work". When the play declares `collections:`,
-    # ansible reports those collection names (plus "ansible.legacy") as a
-    # prefix in front of the paths - live-verified vs 2.21.6 with
-    # `collections: [community.general, ansible.posix]`:
-    #   "community.general:ansible.posix:ansible.legacy:/pb/roles:...:/pb"
-    # Display-only - resolve_role_dir above keeps its own (superset) search
-    # order.
-    def self.role_search_display(playbook_dir : String, collections : Array(String) = [] of String) : String
-      basedir = File.expand_path(playbook_dir)
-      paths = [File.join(basedir, "roles")]
-      paths.concat(roles_paths)
-      paths << basedir
-      prefix = collections.empty? ? "" : collections.join(":") + ":ansible.legacy:"
-      prefix + paths.join(":")
-    end
-
-    # The search-path list a role's OWN meta/main.yml DEPENDENCY reports
-    # when IT names a missing role - ansible-core's RoleDefinition loads
-    # dependencies through the collection-aware loader, which prefixes the
-    # joined list with the "ansible.legacy" collection name and appends the
-    # declaring role's own parent directory as an extra search root before
-    # the playbook dir (live-verified vs 2.21.6:
-    #   play-level `roles: [missing]` ->
-    #     "/pb/roles:/home/.../.ansible/roles:/usr/share/ansible/roles:
-    #      /etc/ansible/roles:/pb"
-    #   meta/main.yml `dependencies: [missing]` ->
-    #     "ansible.legacy:/pb/roles:/home/.../.ansible/roles:
-    #      /usr/share/ansible/roles:/etc/ansible/roles:/pb/roles:/pb"
-    #   with the role installed via ANSIBLE_ROLES_PATH=/rl:
-    #     "ansible.legacy:/pb/roles:/rl:/rl:/pb"
-    # - the inserted entry is the declaring role dir's own parent). Display
-    # only - resolve_role_dir's own (superset) search order is unchanged.
-    def self.role_search_display_dependency(playbook_dir : String, declaring_role_dir : String) : String
-      basedir = File.expand_path(playbook_dir)
-      paths = [File.join(basedir, "roles")]
-      paths.concat(roles_paths)
-      paths << File.dirname(File.expand_path(declaring_role_dir))
-      paths << basedir
-      "ansible.legacy:" + paths.join(":")
+    # The role-not-found message ansible reports, built from THIS binary's
+    # effective roles_path (ANSIBLE_ROLES_PATH / ansible.cfg, else
+    # ansible's own ~/.ansible:/usr/share:/etc/ansible defaults). The
+    # wording, the search roots and the collection prefix live in
+    # RoleNotFoundMessage - the one implementation every emitter shares
+    # (this loader, the parse-time import_role: check and krikri-lint's
+    # syntax-check). Display-only: resolve_role_dir above keeps its own
+    # (superset) search order.
+    #
+    # `collections` is the scope the loading RoleDefinition carries - the
+    # play's `collections:`, or the role's own meta/main.yml ones for a
+    # task inside a role (see PlaybookParser.role_task_collections) - and
+    # `dependency_declaring_dir` is set only when this load IS a
+    # meta/main.yml dependency, whose reported list ansible builds through
+    # the collection-aware loader instead. `effective_roles_paths` lets a
+    # caller whose run has a different roles_path (krikri-lint under
+    # ansible-lint's own environment) report the list ansible would.
+    def self.role_not_found_message(
+      name : String,
+      playbook_dir : String,
+      collections : Array(String) = [] of String,
+      dependency_declaring_dir : String? = nil,
+      effective_roles_paths : Array(String)? = nil,
+    ) : String
+      RoleNotFoundMessage.text(name, playbook_dir, effective_roles_paths || roles_paths,
+        collections, dependency_declaring_dir)
     end
 
     # Loads every entry in a play's `roles:` list (plus their meta/main.yml
@@ -545,8 +525,7 @@ module Krikri
       role_timeout : {Int64?, String?} = {nil, nil},
       # Set only when this load_role call IS a meta/main.yml dependency
       # load - the declaring role's own dir, for the not-found message's
-      # dependency-context search list (see
-      # #role_search_display_dependency).
+      # dependency-context search list (see #role_not_found_message).
       dependency_declaring_dir : String? = nil,
       # vars_from: - loads vars/<name> instead of vars/main.yml as the
       # role's own vars, resolved like tasks_from (issue #128 found
@@ -581,7 +560,8 @@ module Krikri
       # #load_meta_dependencies, which owns that file's source map.
       role_dir = resolve_role_dir(name, playbook_dir)
       unless role_dir
-        raise RoleNotFoundError.new(role_not_found_message(name, playbook_dir, dependency_declaring_dir, play.collections))
+        raise RoleNotFoundError.new(role_not_found_message(name, playbook_dir, play.collections, dependency_declaring_dir),
+          dependency_declaring_dir: dependency_declaring_dir)
       end
 
       # ansible-core has no cycle check at all: Role.load recurses into
@@ -1146,7 +1126,7 @@ module Krikri
           # at hand - only when this raise is really about THIS entry
           # (a nested dependency's own not-found raise already carries its
           # declaring meta's render from the inner rescue).
-          if ex.render.nil? && ex.message.to_s.includes?("The role '#{dep_name}' was not found in: ansible.legacy:") &&
+          if ex.render.nil? && same_dependency_entry?(ex, role_dir) &&
              (pos = dependency_origin_pos(meta_path, dep, dep_index))
             ex.render = PlaybookParser.origin_error_render_at(
               ex.message.to_s, meta_path, cached_source_map(meta_path), pos)
@@ -1180,6 +1160,16 @@ module Krikri
       end
 
       collected
+    end
+
+    # Whether this not-found raise came from loading the very dependency
+    # entry #load_meta_dependencies is processing - its declaring role is
+    # that entry's own role. A deeper dependency's raise names ITS declaring
+    # role instead, and already carries that meta file's render from the
+    # inner rescue.
+    private def self.same_dependency_entry?(ex : RoleNotFoundError, role_dir : String) : Bool
+      declaring = ex.dependency_declaring_dir || return false
+      File.expand_path(declaring) == File.expand_path(role_dir)
     end
 
     # The source position a missing meta/main.yml DEPENDENCY's Origin
@@ -1224,19 +1214,6 @@ module Krikri
       return unless pos
       ex.render = PlaybookParser.origin_error_render_at(
         ex.message.to_s, meta_path, cached_source_map(meta_path), pos)
-    end
-
-    # The not-found message for a role load: the dependency context's own
-    # search list when this load IS a meta/main.yml dependency (see
-    # #role_search_display_dependency), the play-level one otherwise.
-    private def self.role_not_found_message(name : String, playbook_dir : String, dependency_declaring_dir : String?, collections : Array(String) = [] of String) : String
-      if dependency_declaring_dir
-        # A meta/main.yml dependency is loaded collection-independently, so
-        # it never gets the play's collections in its search list.
-        "The role '#{name}' was not found in: #{role_search_display_dependency(playbook_dir, dependency_declaring_dir)}"
-      else
-        "The role '#{name}' was not found in: #{role_search_display(playbook_dir, collections)}"
-      end
     end
 
     # The dedup key for one role invocation: role name + its `version:`
