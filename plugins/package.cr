@@ -908,10 +908,11 @@ module Krikri
     # `dnf remove` resolves from the installed set alone), so check mode
     # ended per-spec failed/ok where ansible failed on the metadata for
     # every item (issue #1031, aaditya2801.k8s_master's loop under
-    # --check). The probe is that metadata load and nothing more
-    # (`makecache`, the one spec-less command that loads every enabled
-    # repo's metadata the way fill_sack does); only its metadata verdict
-    # surfaces, so a host whose repos all load keeps every existing
+    # --check). The probe is that metadata load and nothing more (an
+    # expiry-honouring load, never a forced refresh - fill_sack answers
+    # from a current cache, so a momentarily unreachable mirror only fails
+    # the task once the cache has expired, issue #2393); only its metadata
+    # verdict surfaces, so a host whose repos all load keeps every existing
     # verdict and shape unchanged. Memoized: one probe per plugin process
     # (one task), whatever the verdict sites ask.
     @fill_sack_failure : PluginResult? = nil
@@ -920,7 +921,7 @@ module Krikri
     private def dnf_fill_sack_metadata_failure : PluginResult?
       return @fill_sack_failure if @fill_sack_probed
       @fill_sack_probed = true
-      probe = remote_exec(rpm_family_repo_cache_refresh_command)
+      probe = remote_exec(rpm_family_repo_metadata_load_command)
       msg = repo_metadata_failure_msg(probe[:stdout] + "\n" + probe[:stderr])
       @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
     end
