@@ -919,6 +919,38 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.wont_include(":5:13\n")
   end
 
+  it "attributes a backslash-continued module name: value read to that value, not the task name" do
+    # Issue #2403, transitiv.nodesource: the role's `yum: name:` URL is a
+    # double-quoted scalar escaped across the line break, so its continuation
+    # joins with no space and the escaping backslash stays out of the parsed
+    # value - the key-line scan then saw the first line's text as no prefix of
+    # the rendered value and the task's `name:` above it won the fallback.
+    # Real tagged the read at the argument's own opening quote
+    # (setup-RedHat.yml:11:11), live-verified against 2.21.6; the role's task is
+    # pinned by test/fixtures/divergence/2403-nodesource-continued-name-origin.
+    # set_fact here only because yum cannot run on a non-RHEL capture host: any
+    # module taking a `name:` argument reaches the same scan.
+    stdout, stderr, dir = run_files({"play.yml" => <<-PLAYBOOK})
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          nodesource_version: 13
+        tasks:
+          - name: install the NodeSource repo RPM
+            ansible.builtin.set_fact:
+              name: "https://rpm.nodesource.com/pub_{{ nodesource_version }}.x/el/\
+                     {{ ansible_distribution_major_version }}/{{ ansible_userspace_architecture }}/\
+                     nodesource-release-el{{ ansible_distribution_major_version }}-1.noarch.rpm"
+      PLAYBOOK
+
+    stdout.must_include("TASK [install the NodeSource repo RPM]")
+    stderr.must_include("[DEPRECATION WARNING]: #{FACT_DEPRECATION_TEXT}\n")
+    stderr.must_include("Origin: #{File.join(dir, "play.yml")}:9:15\n")
+    stderr.must_include("                ^ column 15")
+    stderr.wont_include(":7:13\n")
+  end
+
   it "attributes an include_vars path read to that argument's own value" do
     # Issue #974, nycrecords.nginx: `include_vars: "{{ ansible_os_family
     # }}.yml"` reads the fact while the executor templates the path, not
