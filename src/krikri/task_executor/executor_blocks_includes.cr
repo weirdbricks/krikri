@@ -3196,26 +3196,34 @@ module Krikri
 
         unless when_result
           connection_host = host.name
+          # One shared verdict on whether real displays this pre-keyword
+          # skip at all (see ResultDisplay.skip_result_displayed?): it emits
+          # the dispatch warning when the export dies, and everything real
+          # only produces while RENDERING the line hangs off the same
+          # answer - including the label block below.
+          displayed = Krikri::ResultDisplay.skip_result_displayed?(task, item_level: !item_label.nil?, vars_context: vars_context)
           # Real labels the skipped item by resolving the loop variable's
           # name as a fresh template, so an item that IS a deprecated
           # fact's value trips that block again right before its skip line
           # - it prints the when: clause's block first, then this one
           # (live-verified vs 2.21.6; issue #1417, dzangolab.gitlab_runner's
           # looped skipped `include_tasks:`). A RUNNING include never shows
-          # it: real's "included:" path drops the result's warnings.
-          emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context) unless item_tagged_paths.empty?
+          # it: real's "included:" path drops the result's warnings. Nor
+          # does a skip whose own export died, since real resolves the
+          # label from the display it never reaches (issue #2384:
+          # stylers.ansible-gitlab-runner's looped include under a
+          # `no_log:` rendering to omit printed this block where real
+          # printed only the dispatch warnings).
+          if displayed && !item_tagged_paths.empty?
+            emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context)
+          end
           shown = skipped_loop_item_censored_label(task, vars_context) || item_label
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the
           # aggregate line carries them); a plain skip renders the bare
           # `host | SKIPPED` shape. Real's callback prints nothing either
-          # when exporting this skip raises (see
-          # #skipped_result_callback_dropped?): the role's
-          # `no_log: "{{ gitlab_runner_no_log_secrets | default(omit) }}"`
-          # include_tasks: loop is skipped by its when:, and real shows only
-          # the item-level dispatch warning (issue #2378).
-          unless (Krikri::Oneline.enabled? && item_label) ||
-                 skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context)
+          # when exporting this skip raises (issue #2378).
+          unless (Krikri::Oneline.enabled? && item_label) || !displayed
             puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
           end
           # defer_when_stats (the looped caller): the per-item skip must NOT
