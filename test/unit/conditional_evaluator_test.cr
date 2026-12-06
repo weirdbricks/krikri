@@ -904,6 +904,51 @@ describe Krikri::ConditionalEvaluator do
     end
   end
 
+  # Python's `bool()` of an empty container is False, and both engines keep
+  # real Jinja2's types, so a container result has to reach the truthiness
+  # decision AS a container. #evaluate_value's own return union carries a
+  # list only as Array(String) and a Hash not at all (an empty one becomes
+  # the text "{}"), which used to make every empty-container RESULT read
+  # truthy - so ikke_t.podman_container_systemd's `when: not
+  # (container_image_list | selectattr("image", "defined"))` over a list of
+  # image-name strings skipped the task real runs (issue #2409), and the
+  # conversion that task does never happened.
+  describe "empty container results (Python bool() of an empty list/dict)" do
+    it "answers true for `not (list-of-strings | selectattr(...))` (issue #2409)" do
+      v = vars({"container_image_list" => JSON.parse(%(["grafana/grafana:latest"])).raw} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate(
+        "not (container_image_list | selectattr(\"image\", \"defined\"))", v).must_equal(true)
+    end
+
+    it "keeps `not (list-of-dicts | selectattr(...))` false when the selection is non-empty" do
+      v = vars({"container_image_list" => JSON.parse(%([{"image": "grafana/grafana:latest"}])).raw} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate(
+        "not (container_image_list | selectattr(\"image\", \"defined\"))", v).must_equal(false)
+    end
+
+    it "answers true for an empty list literal under not" do
+      Krikri::ConditionalEvaluator.evaluate("not ([])", EMPTY_VARS).must_equal(true)
+    end
+
+    it "answers true for an empty dict literal under not" do
+      Krikri::ConditionalEvaluator.evaluate("not ({})", EMPTY_VARS).must_equal(true)
+    end
+
+    it "answers true for an empty dict from default() under not" do
+      Krikri::ConditionalEvaluator.evaluate("not (missing | default({}))", EMPTY_VARS).must_equal(true)
+    end
+
+    it "keeps a string-producing filter's \"[]\" text truthy" do
+      Krikri::ConditionalEvaluator.evaluate("not ([] | to_json)", EMPTY_VARS).must_equal(false)
+    end
+
+    it "tells an empty-dict result apart from a template rendering the text \"{}\"" do
+      v = vars({"empty_dict" => JSON.parse("{}").raw} of String => JSON::Any::Type)
+      Krikri::ConditionalEvaluator.evaluate("not (empty_dict | to_json)", v).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("not (\"{}\")", EMPTY_VARS).must_equal(false)
+    end
+  end
+
   describe "dotted variable access" do
     # Regression tests for a real, previously-shipped gap: this bare
     # (non-{{ }}) evaluator only ever did a plain vars.has_key?(expr)

@@ -4365,6 +4365,29 @@ module Krikri
         end
       end
 
+      # Python's `bool()` of a CONTAINER is its emptiness, but
+      # #evaluate_value's own return union carries a list only as
+      # Array(String) - with no truthiness arm in the `case` below, so it
+      # fell through to the unconditional `else -> true` - and cannot
+      # carry a Hash at all: an empty one stringifies to the text "{}",
+      # which the String arm reads as truthy. Both shapes therefore
+      # answered "truthy" for an EMPTY result, so `not (x | selectattr(
+      # 'image', 'defined'))` over a list of plain image-name strings (real
+      # Jinja2's selection stays an empty list, and Python's `not []` is
+      # True) skipped the task real runs - issue #2409's
+      # ikke_t.podman_container_systemd "Convert container_image_list to
+      # new form". Sits AFTER the strict boolean-type gate above, which
+      # keeps owning real's container-type error for a bare `when: []`.
+      if value.is_a?(Array)
+        return !value.empty?
+      end
+      # A Hash result needs its TYPE recovered structurally, not guessed
+      # from the text: a string-PRODUCING filter can legitimately render
+      # "{}" (`x | to_json`) and real Jinja keeps that a truthy str.
+      if value == "{}" && (container = structural_container_value(condition, vars))
+        return container_python_truthy?(container)
+      end
+
       case value
       when Bool
         value
@@ -4444,6 +4467,32 @@ module Krikri
         return unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         return if UnsafeValues.unsafe_text?(raw)
         VarSubstitutor.new(vars: vars).substitute(raw, strict: true)
+      end
+    end
+
+    # The STRUCTURED value of *condition*, consulted only where
+    # #evaluate_value's own return union cannot carry a container type -
+    # so an empty-dict result ("{}" as text) can be told apart from a
+    # string-producing filter that merely renders "{}" (see the
+    # container-truthiness note in #evaluate_truthiness). nil when the
+    # chain cannot be resolved structurally or resolves to a scalar.
+    private def self.structural_container_value(condition : String, vars : Hash(String, JSON::Any)) : JSON::Any?
+      value = begin
+        VariableSubstitutor::ExpressionEvaluator.new(vars, true).evaluate_structured(condition)
+      rescue
+        nil
+      end
+      return nil unless value
+      value.raw.is_a?(Hash) || value.raw.is_a?(Array) ? value : nil
+    end
+
+    # Python/Jinja truthiness of a resolved container: emptiness.
+    private def self.container_python_truthy?(container : JSON::Any) : Bool
+      case raw = container.raw
+      when Hash, Array
+        !raw.empty?
+      else
+        true
       end
     end
 
@@ -4731,7 +4780,14 @@ module Krikri
         # the result is a String, the string render's re-typing lost
         # that - recover it. Anything the structured path cannot
         # evaluate keeps the re-typed value, exactly as before.
-        if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64)
+        #
+        # A container-shaped result has the same problem for its TYPE
+        # (`x | to_json` renders the text "[]"/"{}" but real keeps the
+        # str, while `x | list` really is the container), and the
+        # truthiness decided downstream depends on it: a str "[]" is
+        # truthy, an empty list is not (issue #2409).
+        if parsed.raw.is_a?(Int64) || parsed.raw.is_a?(Float64) ||
+           parsed.raw.is_a?(Array) || parsed.raw.is_a?(Hash)
           structured = begin
             evaluator.evaluate_structured(expr)
           rescue

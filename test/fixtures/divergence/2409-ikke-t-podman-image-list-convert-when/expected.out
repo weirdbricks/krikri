@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ensure empty internal variable _container_image_list] ********************
+ok: [localhost]
+
+TASK [Convert container_image_list to new form] ********************************
+ok: [localhost] => (item=(censored due to no_log))
+
+TASK [Always use internal variable for container_image_list] *******************
+skipping: [localhost]
+
+TASK [Show the converted list the role's next task consumes] *******************
+ok: [localhost] => {
+    "_container_image_list": [
+        {
+            "image": "grafana/grafana:latest"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
