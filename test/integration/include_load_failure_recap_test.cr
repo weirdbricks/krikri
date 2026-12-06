@@ -46,6 +46,22 @@ private def broken_instance_file
     YAML
 end
 
+# The real role's failing task verbatim (issue #2386): `warn:` is no longer
+# a task keyword, so ansible-core's ModuleArgsParser takes it as a second
+# action beside command: and refuses the file while parsing it - a whole-run
+# [ERROR] + Origin abort (rc=4, no recap), including when the file only
+# reaches the strategy through a dynamic include.
+private def conflicting_action_file
+  <<-YAML
+    - name: Check the need of Reboot
+      command: "{{ restart_command }}"
+      register: _need_restart_
+      failed_when: false
+      changed_when: _need_restart_.rc == 1
+      warn: false
+    YAML
+end
+
 describe "include_tasks: whose included file fails to load" do
   it "recaps the include task as failed only, never ok+failed (non-looped, batched path)" do
     status, output = run_playbook({
@@ -122,5 +138,81 @@ describe "include_tasks: whose included file fails to load" do
     status.exit_code.must_equal(0)
     output.must_include("included")
     output.must_include("ok=2    changed=0    unreachable=0    failed=0")
+  end
+
+  # A file whose own tasks real refuses while PARSING it is not a load
+  # failure krikri may degrade into a per-task result: ansible-core's
+  # strategy re-raises AnsibleParserError out of _load_included_file
+  # instead of building a result from it (linear.py/free.py), so the whole
+  # run ends with the [ERROR]+Origin block on stderr, no result line and
+  # no PLAY RECAP, rc=4 - exactly as if the same task had been parsed at
+  # load time (issue #2386: Synehan.os_update's `command:` + `warn: false`
+  # task in the update-redhat.yml that include_tasks reaches on Rocky).
+  it "aborts the whole run for a parse refusal inside a runtime-loaded file (batched path)" do
+    status, output = run_playbook({
+      "update-redhat.yml" => conflicting_action_file,
+      "site.yml"          => <<-YAML,
+      - name: target
+        hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: include the update tasks
+            ansible.builtin.include_tasks: update-redhat.yml
+          - name: after
+            ansible.builtin.debug:
+              msg: never reached
+      YAML
+    })
+
+    status.exit_code.must_equal(4)
+    output.must_include("[ERROR]: conflicting action statements: command, warn")
+    output.must_include("update-redhat.yml:1:3")
+    output.wont_include("Failed to load included tasks")
+    output.wont_include("PLAY RECAP")
+    output.wont_include("never reached")
+  end
+
+  it "aborts the whole run for a parse refusal inside a looped runtime-loaded file" do
+    status, output = run_playbook({
+      "update-redhat.yml" => conflicting_action_file,
+      "site.yml"          => <<-YAML,
+      - name: target
+        hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: include the update tasks
+            ansible.builtin.include_tasks: update-redhat.yml
+            loop:
+              - one
+      YAML
+    })
+
+    status.exit_code.must_equal(4)
+    output.must_include("[ERROR]: conflicting action statements: command, warn")
+    output.wont_include("Failed to load included tasks")
+    output.wont_include("PLAY RECAP")
+  end
+
+  it "aborts the whole run for a parse refusal inside a runtime-loaded role" do
+    status, output = run_playbook({
+      "roles/update_os/tasks/main.yml" => conflicting_action_file,
+      "site.yml"                       => <<-YAML,
+      - name: target
+        hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: include the update role
+            ansible.builtin.include_role:
+              name: update_os
+      YAML
+    })
+
+    status.exit_code.must_equal(4)
+    output.must_include("[ERROR]: conflicting action statements: command, warn")
+    output.wont_include("Failed to load role")
+    output.wont_include("PLAY RECAP")
   end
 end

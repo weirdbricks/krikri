@@ -9,6 +9,7 @@
 
 require "./output_banner"
 require "./profile_tasks"
+require "./whole_run_load_refusal"
 require "./task_executor/executor"
 require "./task_executor/executor_run_loop"
 require "./task_executor/executor_task_exec"

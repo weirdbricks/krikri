@@ -1063,16 +1063,7 @@ rescue ex : Krikri::UnresolvedModuleError
   # parser-error rescues below merely by
   # accident - 4 is here because that's what Ansible exits with
   # for exactly this error. See UnresolvedModuleError's own comment.
-  # When the raise site had a source position it also built the
-  # [ERROR] + Origin render (ansible-core prints the Origin block for
-  # its own load refusal, live-verified vs 2.19.11) - print that
-  # verbatim on stderr like the RemovedModuleError render.
-  if render = ex.render
-    STDERR.print render
-  else
-    puts "[ERROR]: #{ex.message}".colorize(:red)
-  end
-  exit 4
+  Krikri::WholeRunLoadRefusal.exit_with(ex)
 rescue ex : Krikri::RemovedActionError
   # A removed action plugin (`include:`) is Ansible's own rc=1
   # (verified against ansible-core 2.19.4: same "[ERROR]: The 'ansible.
@@ -1090,59 +1081,6 @@ rescue ex : Krikri::RemovedActionError
     STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
   end
   exit 1
-rescue ex : Krikri::ConflictingActionStatementsError
-  # A legacy top-level task attribute (sudo/su/always_run/etc.) beside a
-  # real module key is Ansible's own ModuleArgsParser PARSER error -
-  # rc=4, not RemovedActionError's rc=1 (verified against ansible-core
-  # 2.19.4: jdauphant.ssh-config's own `shell: ... always_run:` task).
-  # Ansible prints the "[ERROR]:" line on STDERR with the task's Origin
-  # block (live-verified vs 2.19.11), not a bare line on stdout.
-  if render = ex.render
-    STDERR.print render
-  else
-    STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-  end
-  exit 4
-rescue ex : Krikri::InvalidTaskAttributeError
-  # `static:` beside a non-include action is Ansible's own attribute-
-  # validation refusal - the same rc=4 stderr [ERROR]+Origin shape as
-  # the conflict above (live-verified vs 2.19.11: `- debug:` +
-  # `static: no`).
-  if render = ex.render
-    STDERR.print render
-  else
-    STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-  end
-  exit 4
-rescue ex : Krikri::PlaybookParser::NonDictVarsError
-  # A non-mapping `vars:` on a task, handler, block, play, roles: entry
-  # or include/import line is ansible-core's own Base._load_vars
-  # whole-run load refusal (rc=4, no play banner - live-verified vs
-  # 2.19.11 for every one of those classes). The [ERROR] + Origin block
-  # was rendered at the raise site, where the source map lives
-  # (issue #815, lullis.certbot_nginx).
-  STDERR.print ex.render
-  exit 4
-rescue ex : Krikri::PlaybookParser::LoopControlError
-  # A `loop_control:` real ansible refuses at task load - a non-mapping
-  # value, an unknown key, or a list/dict where LoopControl expects a
-  # string (loop_var/index_var/label) - is its whole-run load refusal
-  # (rc=4, no play banner, live-verified vs 2.21.6, issue #1768). The
-  # [ERROR] + Origin block was rendered at the raise site.
-  STDERR.print ex.render
-  exit 4
-rescue ex : Krikri::RoleVarsNotDictError
-  # A role's vars/main.yml or defaults/main.yml whose parsed top level
-  # is not a mapping is ansible-core's own role-load AnsibleParserError:
-  # the single [ERROR] line on STDERR, NO Origin block, rc=4 before any
-  # play output for a play-level roles: entry (live-verified vs 2.21.6,
-  # issue #1129 - CSCfi.sssd's INI-shaped defaults/main.yml). For an
-  # include_role: real still prints banners up to the include task, then
-  # dies with this same line and no result line or recap; the raise site
-  # (the include executor or the role loader during parse) re-raises
-  # past its own per-host failure handling for exactly this.
-  STDERR.print ex.render
-  exit 4
 rescue ex : Krikri::RoleNotFoundError
   # A `roles:` entry (play-level or a role's own meta/main.yml
   # dependency) naming a role not found on disk is Ansible's own
@@ -1216,27 +1154,11 @@ rescue ex : Krikri::VarsFilesUnreadableError
   # (live-verified vs 2.21.6, issue #1941).
   STDERR.print ex.render
   exit 4
-rescue ex : Krikri::YamlSyntaxError
-  # Rendered the way ansible-playbook renders a YAML syntax error -
-  # [ERROR]: line, Origin: path:line:col, then the offending source line
-  # with a caret. See YamlSyntaxError#render. Ansible prints it on STDERR
-  # (live-verified vs 2.19.11).
-  STDERR.print ex.render
-  exit 4
 rescue ex : Krikri::PlaybookNotListError
   # A playbook document that is not a list of plays (a bare string, a
   # mapping) is Ansible's own playbook-load refusal - rendered at
   # the raise site with the document's 1:1 Origin block; on STDERR,
   # parser-error rc=4 (live-verified vs 2.19.11).
-  STDERR.print ex.render
-  exit 4
-rescue ex : Krikri::MetaActionTypeError
-  # A non-string free-form meta: value (`meta: 5`, `meta: [a]`) is
-  # Ansible's own playbook-load refusal - mod_args.py's AnsibleParserError,
-  # "[ERROR]: unexpected parameter type in action: <class ...>" with the
-  # task's Origin block, parser-error rc=4 on STDERR (live-verified vs
-  # 2.19.11). The render was built at the raise site (it needs the source
-  # map); print it verbatim.
   STDERR.print ex.render
   exit 4
 rescue ex : Krikri::IncludeDirectiveError
@@ -1249,18 +1171,6 @@ rescue ex : Krikri::IncludeDirectiveError
   # play banner. The render was built at the raise site; print it
   # verbatim.
   STDERR.print ex.render
-  exit 4
-rescue ex : Krikri::PlaybookParser::InvalidIncludeAttributeError
-  # A key not on TaskInclude/IncludeRole's attribute allowlist (e.g.
-  # `static: no` beside an import_tasks:) is ansible-core's whole-
-  # playbook-load refusal: the [ERROR] + suppression + Origin block on
-  # STDERR, rc=4 (live-verified vs 2.19.11). The render was built at
-  # the raise site; print it verbatim.
-  if render = ex.render
-    STDERR.print render
-  else
-    STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-  end
   exit 4
 rescue ex : Krikri::InvalidRegisterError
   # A non-identifier register: value (`register: '{{var}}'`) is Ansible's
@@ -1290,6 +1200,12 @@ rescue ex : Krikri::StaticImportUndefinedError
   end
   exit 4
 rescue ex
+  # The parse-time half of real's parser-error refusals - a task-key
+  # conflict, an invalid attribute, a bad vars:/loop_control:, an
+  # unresolvable module, invalid YAML - print their [ERROR]+Origin block
+  # and exit 4 through the one list the runtime include-load paths read
+  # too (see Krikri::WholeRunLoadRefusal).
+  Krikri::WholeRunLoadRefusal.exit_with(ex) if Krikri::WholeRunLoadRefusal.handles?(ex)
   puts "Error parsing playbook:".colorize(:red).bold
   puts "  #{ex.message}".colorize(:red)
   # rc=4 is Ansible's dedicated PARSER-ERROR exit code, distinct
@@ -1897,70 +1813,13 @@ playbook.plays.each_with_index do |play, _play_index|
         STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
       end
       exit 1
-    rescue ex : Krikri::UnresolvedModuleError
-      # Same whole-run abort for a module name Ansible can't
-      # resolve anywhere, discovered while loading a role pulled in by
-      # a runtime include_role:/include_tasks: (parse-time raises for
-      # statically-present tasks never get this far - they exit in the
-      # parse rescue above). Ansible's playbook-load check gives
-      # the identical message and rc=4 - see UnresolvedModuleError's
-      # own comment. A render attached at the raise site prints verbatim
-      # on stderr, same as the parse-time rescue above.
-      if render = ex.render
-        STDERR.print render
-      else
-        puts "[ERROR]: #{ex.message}".colorize(:red)
-      end
-      exit 4
-    rescue ex : Krikri::YamlSyntaxError
-      # Same whole-run abort for a runtime-loaded include_tasks:/import_tasks:
-      # file that is not valid YAML: ansible-core's loader refuses the whole
-      # run with the [ERROR] YAML parsing failed block on STDERR and rc=4,
-      # no recap (live-verified vs 2.19.11: jbertozzi.cis_rhel8's
-      # section_1.yml:75 bare-key-under-scalar, issue #534) - not the
-      # per-task "Failed to load included tasks" failure the generic rescue
-      # in the executor would otherwise produce. The render was built at the
-      # raise site.
-      STDERR.print ex.render
-      exit 4
-    rescue ex : Krikri::PlaybookParser::InvalidIncludeAttributeError
-      # Same whole-run abort discovered by a runtime-loaded file's own
-      # include-family directive (include_tasks:-loaded file with
-      # `static: no` beside an import_tasks:): ansible-core 2.19's
-      # TaskInclude/IncludeRole attribute validation refuses the run
-      # with the [ERROR] + Origin block on STDERR and rc=4, NO recap
-      # (live-verified vs 2.19.11: ovirt.image-template's
-      # qcow2_image.yml:173). The render was built at the raise site.
-      if render = ex.render
-        STDERR.print render
-      else
-        STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-      end
-      exit 4
-    rescue ex : Krikri::PlaybookParser::NonDictVarsError
-      # Same whole-run abort discovered by a runtime-loaded file's own
-      # non-mapping `vars:` - ansible-core's Base._load_vars refusal
-      # (rc=4, no recap, live-verified vs 2.19.11 for an
-      # include_tasks:-loaded file's bad vars). The render was built at
-      # the raise site (issue #815).
-      STDERR.print ex.render
-      exit 4
-    rescue ex : Krikri::PlaybookParser::LoopControlError
-      # Same whole-run abort discovered by a runtime-loaded file's own
-      # invalid `loop_control:` - ansible-core's LoopControl load/validate
-      # refusal (rc=4, no recap). The render was built at the raise site
-      # (issue #1768).
-      STDERR.print ex.render
-      exit 4
-    rescue ex : Krikri::RoleVarsNotDictError
-      # Same whole-run abort discovered by a runtime include_role:'s
-      # role load: the vars//defaults/ entry point not being a mapping
-      # is ansible-core's role-load AnsibleParserError (rc=4, issue
-      # #1129 - live-verified vs 2.21.6: the [ERROR] line on stderr,
-      # banners up to the include task, no result line, no recap). The
-      # render was built at the raise site.
-      STDERR.print ex.render
-      exit 4
+    rescue ex
+      # Whatever a runtime-load chain let through that IS one of real's
+      # parser refusals (see Krikri::WholeRunLoadRefusal) ends the run
+      # here; anything else keeps propagating to the parse-time rescues
+      # above.
+      raise ex unless Krikri::WholeRunLoadRefusal.handles?(ex)
+      Krikri::WholeRunLoadRefusal.exit_with(ex)
     end
     unavailable_modules_found.concat(executor.reachable_unavailable_module_tasks)
 

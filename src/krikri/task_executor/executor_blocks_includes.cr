@@ -438,51 +438,8 @@ module Krikri
           # changed+msg fatal: line, live-verified vs 2.21.6) - not a
           # "Failed to load included tasks" degradation.
           fail_include_not_found(task, group_hosts, ex)
-        rescue ex : UnresolvedModuleError
-          # Same bypass, same reason: an included file's task naming a
-          # module Ansible can't resolve anywhere aborts the whole
-          # run (Ansible's playbook-load check), it must not
-          # degrade to a per-task "Failed to load included tasks"
-          # failure. See UnresolvedModuleError's own comment.
-          raise ex
-        rescue ex : YamlSyntaxError
-          # A runtime-loaded file that is not valid YAML is ansible-core's
-          # whole-run parser refusal (rc=4, [ERROR] YAML parsing failed
-          # block, no recap), not a per-task include failure.
-          raise ex
-        rescue ex : PlaybookParser::InvalidIncludeAttributeError
-          # Same bypass: a runtime-loaded file's own import_tasks:/
-          # include_tasks:/include_role: with a disallowed attribute
-          # (`static: no`, `become:`) is ansible-core's whole-run
-          # attribute-validation refusal (rc=4, no recap) - not a
-          # per-task failure. The exception carries the [ERROR]
-          # render; the play-loop rescue in krikri-playbook.cr prints
-          # it. Round 2100407, oVirt.image-template's
-          # qcow2_image.yml:173.
-          raise ex
-        rescue ex : PlaybookParser::NonDictVarsError
-          # Same bypass - a runtime-loaded file's own non-mapping
-          # `vars:` is ansible-core's whole-run Base._load_vars
-          # refusal (rc=4, no recap, live-verified vs 2.19.11 for an
-          # include_tasks:-loaded file), not a per-task failure. The
-          # exception carries the [ERROR] render; the play-loop rescue
-          # in krikri-playbook.cr prints it (issue #815).
-          raise ex
-        rescue ex : PlaybookParser::LoopControlError
-          # Same bypass - a runtime-loaded file's own invalid
-          # `loop_control:` is ansible-core's LoopControl load/validate
-          # refusal (rc=4, no recap), not a per-task failure. The
-          # exception carries the [ERROR] render; the play-loop rescue
-          # in krikri-playbook.cr prints it (issue #1768).
-          raise ex
-        rescue ex : RoleVarsNotDictError
-          # Same bypass - a runtime-loaded role's own non-mapping
-          # vars//defaults/ entry point is ansible-core's role-load
-          # refusal (rc=4, issue #1129), not a per-task failure. The
-          # exception carries the [ERROR] render; the play-loop rescue
-          # in krikri-playbook.cr prints it.
-          raise ex
         rescue ex
+          WholeRunLoadRefusal.rethrow(ex)
           group_hosts.each do |host|
             fail_include(task, host, "Failed to load included tasks: #{ex.message}")
           end
@@ -3558,34 +3515,13 @@ module Krikri
       # load included tasks" degradation.
       fail_include_not_found(task, [host], ex)
       :ok
-    rescue ex : YamlSyntaxError
-      # Same whole-run parser refusal as the batched include path above.
-      raise ex
-    rescue ex : PlaybookParser::InvalidIncludeAttributeError
-      # Same bypass as the batched include path above - see there.
-      raise ex
-    rescue ex : PlaybookParser::NonDictVarsError
-      # Same bypass as the batched include path above - a runtime-loaded
-      # file's own non-mapping `vars:` is the whole-run rc=4 refusal
-      # (issue #815), not a per-task failure.
-      raise ex
-    rescue ex : PlaybookParser::LoopControlError
-      # Same bypass as the batched include path above - a runtime-loaded
-      # file's own invalid `loop_control:` is the whole-run rc=4 refusal
-      # (issue #1768), not a per-task failure.
-      raise ex
-    rescue ex : RoleVarsNotDictError
-      # Same bypass as the batched include path above - a runtime-loaded
-      # role's own non-mapping vars//defaults/ entry point is the
-      # whole-run role-load refusal (rc=4, issue #1129), not a per-task
-      # failure.
-      raise ex
     rescue ex : IncludeTasksNonStringFileError
       # Same whole-run abort bypass: real's uncaught strategy-side
       # TypeError takes the run down from a looped include too, never a
       # per-item degradation.
       raise ex
     rescue ex
+      WholeRunLoadRefusal.rethrow(ex)
       fail_include(task, host, "Failed to load included tasks: #{ex.message}")
       :ok
     end
@@ -4397,14 +4333,6 @@ module Krikri
         # include_tasks path above prints (live-verified vs 2.21.6).
         fail_include_removed_module(task, [host], ex)
         return :ok
-      rescue ex : UnresolvedModuleError
-        # Same bypass as HandlerNotFoundError's - an include_role:'d
-        # role whose own tasks name a module Ansible can't resolve
-        # anywhere aborts the whole run (Ansible's playbook-load
-        # check), rather than degrading to a per-task
-        # "Failed to load role" failure. See UnresolvedModuleError's
-        # own comment for the graceful/hard-stop boundary.
-        raise ex
       rescue ex : RoleNotFoundError
         # include_role: naming a role that resolves nowhere is
         # Ansible's own fatal include failure shape (live-verified vs
@@ -4426,32 +4354,13 @@ module Krikri
                          end
         fail_include_role_not_found(task, host, ex.message || "role not found", loop_index, lineage_origin)
         return :ok
-      rescue ex : PlaybookParser::NonDictVarsError
-        # Same bypass as UnresolvedModuleError's above: an include_role:'d
-        # role whose own tasks carry a non-mapping `vars:` aborts the
-        # whole run in Ansible (Base._load_vars load refusal, rc=4, no
-        # recap, live-verified vs 2.19.11), not a per-task "Failed to
-        # load role" failure. The exception carries the [ERROR] render;
-        # the play-loop rescue in krikri-playbook.cr prints it (issue
-        # #815).
-        raise ex
-      rescue ex : PlaybookParser::LoopControlError
-        # Same bypass as NonDictVarsError's above: an include_role:'d
-        # role whose own tasks carry an invalid `loop_control:` aborts
-        # the whole run in Ansible (LoopControl load/validate refusal,
-        # rc=4, no recap), not a per-task "Failed to load role" failure.
-        # The exception carries the [ERROR] render; the play-loop rescue
-        # in krikri-playbook.cr prints it (issue #1768).
-        raise ex
-      rescue ex : RoleVarsNotDictError
-        # Same bypass as NonDictVarsError's above: an include_role:'d
-        # role whose vars//defaults/ entry point is not a mapping aborts
-        # the whole run in Ansible (the role-load AnsibleParserError,
-        # rc=4, issue #1129 - live-verified vs 2.21.6: the [ERROR] line
-        # on stderr, banners up to the include task, no result line, no
-        # recap), not a per-task "Failed to load role" failure.
-        raise ex
       rescue ex
+        # A whole-run parser refusal from the role's own tasks (a bad
+        # `vars:`/`loop_control:`, a conflicting action statement, invalid
+        # YAML) is real's rc=4 abort even when include_role: reaches the
+        # role at run time - see WholeRunLoadRefusal.rethrow; the
+        # play-loop rescue in krikri-playbook.cr prints the [ERROR] render.
+        WholeRunLoadRefusal.rethrow(ex)
         fail_include(task, host, "Failed to load role '#{role_name}': #{ex.message}")
         return :ok
       end
