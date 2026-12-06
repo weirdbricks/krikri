@@ -2758,11 +2758,15 @@ module Krikri
     # parser recorded one (import-merged clauses: imported_when_origins /
     # inherited_when_origin); 0 falls back to scanning the task's own file
     # for the "when:" key, the same locate param_value_origin performs.
-    record WhenOriginSite, source_file : String?, source_line : Int32, exact_col : Int32, text : String? = nil
+    # uncompilable marks a clause jinja2 rejects while COMPILING it (an
+    # unresolvable filter or test name), which real never renders - see
+    # #current_when_clause_uncompilable?.
+    record WhenOriginSite, source_file : String?, source_line : Int32, exact_col : Int32, text : String? = nil,
+      uncompilable : Bool = false
     @@current_when_site = {} of Fiber => Array(WhenOriginSite)
 
-    def self.set_current_when_site(source_file : String?, source_line : Int32, exact_col : Int32, text : String? = nil) : Nil
-      (@@current_when_site[Fiber.current] ||= Array(WhenOriginSite).new).push(WhenOriginSite.new(source_file, source_line, exact_col, text))
+    def self.set_current_when_site(source_file : String?, source_line : Int32, exact_col : Int32, text : String? = nil, uncompilable : Bool = false) : Nil
+      (@@current_when_site[Fiber.current] ||= Array(WhenOriginSite).new).push(WhenOriginSite.new(source_file, source_line, exact_col, text, uncompilable))
     end
 
     def self.pop_current_when_site : Nil
@@ -2774,6 +2778,16 @@ module Krikri
 
     def self.current_when_site : WhenOriginSite?
       @@current_when_site[Fiber.current]?.try(&.last?)
+    end
+
+    # True while the conditional clause this fiber is evaluating names a
+    # filter or test nothing implements, so jinja2 rejects it while
+    # COMPILING and real never resolves a single name in it. Real therefore
+    # prints nothing for any fact or `vars`-dict read the clause's render,
+    # its short-circuit pre-pass or a lookup inside it would have made (see
+    # #without_uncompilable_clause_reads, the one gate that decides).
+    def self.current_when_clause_uncompilable? : Bool
+      current_when_site.try(&.uncompilable) || false
     end
 
     # Fiber-scoped stack of the template FILE a render is currently
@@ -4454,6 +4468,29 @@ module Krikri
       nil
     end
 
+    # Runs *block* with the top-level fact and internal-`vars`-dict reads it
+    # makes SILENCED when *condition* cannot compile at all. jinja2 resolves
+    # filter and test NAMES while it compiles a template, so a clause naming
+    # one nothing implements fails before a single variable is resolved:
+    # real prints no INJECT_FACTS_AS_VARS block for any fact the clause, or a
+    # value its render would have reached, would have read (issue #1967's
+    # dotstrap.sensible `when: ansible_user_shell | match(...)`; issue
+    # #2399's azavea.scala dependency clause `| version_compare(...)`, whose
+    # block krikri printed at the entry while real printed none).
+    #
+    # ConditionalEvaluator.compile_time_name_error? is the one place that
+    # decision is made. A `when:` clause records it on the when site pushed
+    # for its evaluation, so every read its render, short-circuit pre-pass or
+    # a lookup inside it makes is silenced at the emission chokepoints (see
+    # #current_when_clause_uncompilable?); a caller with no such site -
+    # assert:'s `that:` items - wraps its own emissions in this block, which
+    # routes them through the same "real never makes this read" counter the
+    # eager-scope guard uses.
+    def self.without_uncompilable_clause_reads(condition : String, vars : Hash(String, JSON::Any), & : -> T) : T forall T
+      return yield unless ConditionalEvaluator.compile_time_name_error?(condition, vars)
+      suppress_eager_scope_deprecations { yield }
+    end
+
     # Emits the INJECT_FACTS_AS_VARS deprecation for a placeable Origin while
     # keeping ansible's one-block-per-templating-operation record. A read
     # whose Origin krikri cannot place (nil) stays silent and does not spend
@@ -4465,6 +4502,10 @@ module Krikri
       # reaches is one real ansible never makes (issue #2144).
       return if current_leaf_unreached?
       return if suppress_eager_scope_deprecations?
+      # A read inside a conditional clause jinja2 cannot compile is one real
+      # never makes either (issue #2399) - the gate every emitter inherits,
+      # see #current_when_clause_uncompilable?.
+      return if current_when_clause_uncompilable?
       # A capture is open (a task `vars:` value rendering eagerly at
       # vars-context build): the reading belongs to whichever render
       # CONSUMES the value, so it is recorded against the value's name
@@ -4795,6 +4836,10 @@ module Krikri
     def self.emit_vars_dict_deprecation(origin : String?) : Nil
       return unless origin
       return if suppress_eager_scope_deprecations?
+      # A `vars`-dict read inside a conditional clause jinja2 cannot compile
+      # is one real never makes (issue #2399), the same gate as the fact
+      # read above.
+      return if current_when_clause_uncompilable?
       # A capture is open (a task `vars:` value rendering eagerly at
       # vars-context build): the reading belongs to whichever render
       # CONSUMES the value - the block Origin's the value's own

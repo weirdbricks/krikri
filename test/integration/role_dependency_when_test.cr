@@ -138,6 +138,114 @@ describe "when: on a role entry propagates onto every task the role expands to" 
   end
 end
 
+# A role entry's `when:` is merged onto every task the role expands to, so the
+# clause exists nowhere in the task's own file - and real evaluates it as a
+# SEPARATE conditional, in front of the task's own, compiling and rendering
+# each on its own. Both halves matter for what a failing gate prints:
+#
+#   - the failing clause is labelled at the ENTRY that wrote it, not at
+#     whichever `when:` the task's own file happens to carry (issue #2399:
+#     azavea.scala's `| version_compare(...)` dependency gate reported at
+#     azavea.java's openjdk.yml task when:);
+#   - a clause jinja2 cannot compile never renders, so none of the facts it
+#     names warn - while a clause in front of it that DOES compile keeps the
+#     INJECT_FACTS_AS_VARS block its own read draws (issue #1251's dependency
+#     `when: ansible_os_family == ...`, which the merged-string form lost as
+#     soon as a later part of the chain named a filter nothing implements).
+#
+# Live-verified against ansible-core 2.21.6 for both shapes.
+describe "a role entry's when: and a task's own when: are separate conditionals" do
+  it "labels a dependency clause that cannot compile at the entry that wrote it" do
+    src_dir = File.tempname("role-dep-when-origin-role")
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "meta"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "dep", "tasks"))
+    File.write(File.join(src_dir, "roles", "myrole", "meta", "main.yml"), <<-YAML)
+      ---
+      dependencies:
+        - role: dep
+          when: "ansible_distribution_version | version_compare('16.04','<')"
+      YAML
+    File.write(File.join(src_dir, "roles", "dep", "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: dep task
+        debug:
+          msg: hi
+        when: ansible_distribution_version is version('16.04', '<')
+      YAML
+
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    process = Process.new(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+    process.wait
+    text = output.to_s
+
+    text.must_include("Syntax error in expression: No filter named 'version_compare'.")
+    # The chain's caused-by Origin: the entry's clause value token, with the
+    # entry's own two context lines.
+    text.must_include("Origin: #{src_dir}/roles/myrole/meta/main.yml:4:11\n")
+    text.must_include("3   - role: dep\n")
+    text.must_include("4     when: \"ansible_distribution_version | version_compare('16.04','<')\"\n")
+    # The clause never compiled, so real reads nothing of it.
+    text.wont_include("INJECT_FACTS_AS_VARS")
+    text.wont_include("roles/dep/tasks/main.yml:5:")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+
+  it "keeps the block a compiling dependency clause reads when the task's own clause fails" do
+    src_dir = File.tempname("role-dep-when-first-clause-block-role")
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "myrole", "meta"))
+    Dir.mkdir_p(File.join(src_dir, "roles", "dep", "tasks"))
+    File.write(File.join(src_dir, "roles", "myrole", "meta", "main.yml"), <<-YAML)
+      ---
+      dependencies:
+        - role: dep
+          when: "ansible_distribution_version is version('16.04','<')"
+      YAML
+    File.write(File.join(src_dir, "roles", "dep", "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: dep task
+        debug:
+          msg: hi
+        when: ansible_distribution_version | nogone('16.04', '<')
+      YAML
+
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - myrole
+      YAML
+
+    output = IO::Memory.new
+    process = Process.new(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
+    process.wait
+    text = output.to_s
+
+    # The entry's own clause compiled and rendered first, so its read warns at
+    # the entry...
+    text.scan("INJECT_FACTS_AS_VARS default").size.must_equal(1)
+    text.must_include("Origin: #{src_dir}/roles/myrole/meta/main.yml:4:11\n")
+    # ...and the chain that fails afterwards belongs to the TASK's clause.
+    text.must_include("Syntax error in expression: No filter named 'nogone'.")
+    text.must_include("Origin: #{src_dir}/roles/dep/tasks/main.yml:5:9\n")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
+end
+
 # Regression spec for brunobenchimol.certbot_dns's 0.9.828 regression: a
 # meta/main.yml dependency's own inline var override (`- role: dep,
 # some_var: false`) is scoped to that ONE dependency invocation only -

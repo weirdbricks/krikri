@@ -1335,15 +1335,31 @@ module Krikri
       return unless role_when
       (before_count...tasks.size).each do |i|
         task = tasks[i]
+        # Captured BEFORE the join below overwrites when_condition: the list
+        # rebuild needs the task's un-merged clauses as its own suffix.
+        own_items = task.when_condition_list ||
+                    (task.when_condition ? [task.when_condition.as(String)] : [] of String)
         task.when_condition = task.when_condition ? "(#{role_when}) and (#{task.when_condition})" : role_when
         # Ansible evaluates the dependency's when: before any of the task's
         # own items, so a false role when: must short-circuit before a later
         # item reads a registered-but-skipped result (e.g. `pkg.rc`). The
         # strict per-item path only looks at the list, so it needs the
         # role condition as its first item too.
-        if items = task.when_condition_list
-          task.when_condition_list = [role_when] + items
-        end
+        #
+        # The list is rebuilt for a SCALAR-against-SCALAR merge as well, not
+        # just when one side already is a list: real keeps the entry's
+        # `when:` and the task's own as two SEPARATE conditionals, each one
+        # compiled and rendered on its own in that order. Eliding the
+        # boundary into one "(entry) and (own)" string let a clause that
+        # cannot compile swallow the rest of the chain (issue #2399:
+        # azavea.scala's dependency clause `| version_compare(...)` merged
+        # onto a task with a valid own when: reported the TASK's when: token
+        # as the failing clause and printed a deprecation block real never
+        # made), and it hid the block real DOES print for a compiling first
+        # clause (issue #1251) - a per-clause compile gate needs the boundary
+        # to survive. Exactly the model playbook_parser's import_tasks: merge
+        # builds (round 5210000, clouddrove.ansible_role_common).
+        task.when_condition_list = [role_when] + own_items
         # The clause's declaring position rides along so a fact read while
         # it evaluates reports that entry (see Task#role_when_origins).
         if role_when_origin
