@@ -1,0 +1,36 @@
+---
+# ikke_t.podman_container_systemd's tasks/main.yml:92-110, verbatim (reached
+# from ikke_t.grafana_podman, whose container_image_list default is a list of
+# image-name STRINGS) except for running against localhost and the closing
+# debug - the role's own next task, containers.podman.podman_image, needs a
+# real host (issue #2409).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    container_image_list:
+      - grafana/grafana:latest
+  tasks:
+    - name: Ensure empty internal variable _container_image_list
+      set_fact:
+        _container_image_list: []
+      changed_when: false
+
+    - name: Convert container_image_list to new form
+      set_fact:
+        _container_image_list: "{{ _container_image_list + [{'image': item}] }}"
+      with_items: "{{ container_image_list }}"
+      when: not (container_image_list | selectattr("image", "defined"))
+      changed_when: false
+      no_log: true
+
+    - name: Always use internal variable for container_image_list
+      set_fact:
+        _container_image_list: "{{ container_image_list }}"
+      when: _container_image_list | length == 0
+      changed_when: false
+      no_log: true
+
+    - name: Show the converted list the role's next task consumes
+      debug:
+        var: _container_image_list
