@@ -1,0 +1,43 @@
+# simoncaron.traefik's tasks/main.yml lines 52-85 ("Check if traefik is
+# installed", "Gather currently installed traefik version (if any)" and
+# "Download binary to local folder"), copied from the role apart from the
+# adaptations this corpus needs: `become: true` and the task tags are
+# dropped (the case must run as the invoking user), a stub `traefik` binary
+# under opt/traefik makes the stat report an installed binary the way the
+# round host had one from an earlier phase, `proxy_env` is the role's own
+# empty default, and the inventory pins localhost.
+#
+# Run with --check (flags.txt): the command task is skipped there, and its
+# registered result's stdout_lines is an EMPTY list - which is what makes
+# the `when:` index it at 0.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    traefik_binary_install_dir: "{{ playbook_dir }}/opt/traefik"
+    traefik_version: "2.6.1"
+    proxy_env: {}
+  tasks:
+    - name: Check if traefik is installed
+      ansible.builtin.stat:
+        path: "{{ traefik_binary_install_dir }}/traefik"
+      register: __traefik_is_installed
+
+    - name: Gather currently installed traefik version (if any)
+      ansible.builtin.command: "{{ traefik_binary_install_dir }}/traefik version"
+      changed_when: false
+      register: __traefik_current_version_output
+      when: __traefik_is_installed.stat.exists
+
+    - name: Download binary to local folder
+      ansible.builtin.get_url:
+        url: "https://github.com/traefik/traefik/releases/download/v{{ traefik_version }}/traefik_v{{ traefik_version }}_linux_{{ go_arch }}.tar.gz"
+        dest: "/tmp/traefik-{{ traefik_version }}.linux-{{ go_arch }}.tar.gz"
+        mode: "0644"
+      environment: "{{ proxy_env }}"
+      register: _download_archive
+      until: _download_archive is succeeded
+      retries: 5
+      delay: 2
+      check_mode: false
+      when: (not __traefik_is_installed.stat.exists) or (__traefik_current_version_output.stdout_lines[0].split(" ")[1] != traefik_version)

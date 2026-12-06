@@ -1813,6 +1813,34 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  it "raises the lazy-list wording for an index-0 miss a chain's method call trips over" do
+    # Issue #2397 (simoncaron.traefik, --check): a check-mode-skipped
+    # command's registered result carries an EMPTY stdout_lines, and the
+    # chain that reads it runs a Python-style method call after the
+    # subscript (`x.stdout_lines[0].split(" ")[1]`). The engine hands the
+    # subscript miss to a chainable Undefined, so the METHOD call is what
+    # raises ("is not callable") - not a bracket miss, which left the whole
+    # chain degrading to the lenient "undefined" sentinel. Real's lazy list
+    # raises on the subscript itself, before the method can run, so the
+    # miss keeps bracket_index_failure_message's wording.
+    v = Hash(String, JSON::Any).new
+    v["cmd_result"] = JSON.parse(%({"stdout_lines": [], "stdout": ""}))
+    v["traefik_version"] = JSON::Any.new("2.6.1")
+    evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /#{Regex.escape(Krikri::LAZY_TEMPLATE_LIST_TYPE)} object has no element 0/) do
+      evaluator.evaluate(%(cmd_result.stdout_lines[0].split(" ")[1]))
+    end
+    # The when: clause around it fails with the same miss instead of
+    # evaluating to a truthy comparison against the sentinel.
+    assert_raises_message(Krikri::UndefinedVariableError,
+      /#{Regex.escape(Krikri::LAZY_TEMPLATE_LIST_TYPE)} object has no element 0/) do
+      Krikri::ConditionalEvaluator.evaluate(
+        %(cmd_result.stdout_lines[0].split(" ")[1] != traefik_version), v, raise_undefined: true)
+    end
+  end
+
   it "coerces Bool operands to their Python int values in + arithmetic" do
     # Real bug found benchmarking galaxyproject.galaxy: its very first
     # task is `assert: that: "(galaxy_manage_clone + galaxy_manage_
