@@ -59,4 +59,73 @@ describe "nested mandatory-chain var read through the vars lookup" do
     sub.substitute("[{{ lookup('ansible.builtin.vars', '_x') }}]", strict: true)
       .must_equal("[fb]")
   end
+
+  # Issue #2411 (thystips.gh_assets): jinja's undefined carries the name of
+  # the chain STEP that missed, so ansible quotes just "owner" for a dotted
+  # miss - krikri quoted the whole source text ("gh_assets_src.owner"),
+  # live-verified vs 2.21.6.
+  it "quotes the chain step that missed, not the whole reference" do
+    vars = {
+      "src" => JSON::Any.new({} of String => JSON::Any),
+      "ep"  => JSON::Any.new("https://api.example/repos/{{ src.owner | mandatory }}/releases"),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+    message = assert_raises(Krikri::FilterPluginError) do
+      sub.substitute("[{{ ep }}]", strict: true)
+    end.message.to_s
+    message.must_equal(
+      "The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined."
+    )
+  end
+
+  # The same variable read through a filter the lenient pipeline CAN
+  # evaluate: the strict probe's engine evaluation re-raises the mandatory
+  # failure as a runtime TemplateError, and demoting that to "no verdict"
+  # rendered the lenient "undefined" sentinel where real fails the task.
+  it "fails a nested mandatory miss reached through another filter" do
+    vars = {
+      "src" => JSON::Any.new({} of String => JSON::Any),
+      "ep"  => JSON::Any.new("https://api.example/repos/{{ src.owner | mandatory }}/releases"),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+    assert_raises_message(
+      Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined.",
+    ) do
+      sub.substitute("[{{ ep | upper }}]", strict: true)
+    end
+  end
+
+  # The issue's own shape: the failing variable is only reached as a
+  # default() fallback's operand, where krikri passed the value's RAW
+  # template text on to the module.
+  it "fails a nested mandatory miss reached through a default fallback" do
+    vars = {
+      "src" => JSON::Any.new({} of String => JSON::Any),
+      "ep"  => JSON::Any.new("https://api.example/repos/{{ src.owner | mandatory }}/releases"),
+    }
+    sub = Krikri::VarSubstitutor.new(vars: vars, host_name: "h1")
+    assert_raises_message(
+      Krikri::FilterPluginError,
+      "The filter plugin 'ansible.builtin.mandatory' failed: Mandatory variable 'owner' not defined.",
+    ) do
+      sub.substitute("[{{ _url | default(ep + '/latest') }}]", strict: true)
+    end
+  end
+end
+
+describe "Krikri.failing_chain_step_name" do
+  it "names the chain step that missed the way jinja's undefined does" do
+    vars = {
+      "d"      => JSON::Any.new({} of String => JSON::Any),
+      "lst"    => JSON::Any.new([] of JSON::Any),
+      "nested" => JSON::Any.new({"inner" => JSON::Any.new({} of String => JSON::Any)}),
+    }
+    Krikri.failing_chain_step_name("d.owner", vars).must_equal("owner")
+    Krikri.failing_chain_step_name("d['owner']", vars).must_equal("owner")
+    Krikri.failing_chain_step_name("lst[3]", vars).must_equal("3")
+    Krikri.failing_chain_step_name("nested.inner.owner", vars).must_equal("owner")
+    Krikri.failing_chain_step_name("nothere.owner", vars).must_equal("nothere")
+    Krikri.failing_chain_step_name("nested.inner", vars).must_be_nil
+  end
 end
