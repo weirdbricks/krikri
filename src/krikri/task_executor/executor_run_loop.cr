@@ -2682,8 +2682,18 @@ module Krikri
       # password/args differences would silently run later members over
       # the FIRST member's connection).
       first_step_conn : ConnectionSettings? = nil
+      # Registers this run's earlier members define. A member whose own YAML
+      # text never names one can still depend on it - see
+      # TaskBatcher.reaches_register_through_vars? - so the boundary
+      # `plan` drew is re-measured here, where the member's variables are in
+      # hand.
+      group_registers = Set(String).new
+      # Index of the first member that cannot share this round trip: its
+      # args (or one of its keywords) would be finalized against variables a
+      # member of this run has not written yet.
+      deferred_at : Int32? = nil
 
-      group.each do |task|
+      group.each_with_index do |task, group_index|
         break if halted
 
         # Initialised so the capture block below can fill them in and an
@@ -2733,6 +2743,14 @@ module Krikri
           # Same sharing as the solo path: when: and the step preparation
           # both read this member's identical vars_context.
           member_substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
+
+          # Checked before the when: and the arg finalization below, since
+          # BOTH of them would render against vars this member's own run
+          # has not produced yet.
+          if TaskBatcher.reaches_register_through_vars?(task, vars_context, group_registers)
+            deferred_at = group_index
+            next
+          end
 
           # ansible post-validates the play context - which carries this
           # member's own or its parent block's become_user: - BEFORE it
@@ -2802,7 +2820,18 @@ module Krikri
               pre_become_user_error: pre_become_user_error)
           end
         end
+        # The deferred member leaves this run unprepared: its captured text
+        # belongs to the round trip that will really prepare it, and
+        # nothing may be cached for it here.
+        break if deferred_at
+
         (@batch_captured_warnings[host.name] ||= Hash(Task, ResultDisplay::CapturedStderr).new)[task] = captured unless captured.empty?
+
+        # Registered before the member's own result is judged: ansible
+        # defines the name even for a when:-skipped or failed task.
+        if (registered = task.register) && !registered.empty?
+          group_registers << registered
+        end
 
         if member_state == :when_raised
           next
@@ -2847,6 +2876,22 @@ module Krikri
           steps << step_outcome
           step_tasks << task
           step_vars << vars_context
+        end
+      end
+
+      # The deferred member and everything after it get their own grouping,
+      # which the task-major loop then runs when it reaches them - by then
+      # the members above have been consumed, so their registers are in the
+      # host's vars and the deferred member renders exactly as ansible
+      # renders it. A one-member tail is left ungrouped so it takes the
+      # ordinary one-at-a-time path (a size-1 batch run is not a shape the
+      # planner ever produces).
+      if (deferred = deferred_at) && !halted
+        tail = group[deferred..]
+        if tail.size < 2
+          @task_group.delete(tail.first)
+        else
+          tail.each { |member| @task_group[member] = tail }
         end
       end
 

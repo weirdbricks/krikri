@@ -487,5 +487,79 @@ module Krikri
         haystacks.any?(&.matches?(pattern))
       end
     end
+
+    # The identifiers a variable's value can name another variable through -
+    # only used to walk that value's own text below.
+    private BATCH_VAR_IDENT = /[A-Za-z_][A-Za-z0-9_]*/
+
+    # How many variable-to-variable hops a dependency may hide behind
+    # before the walk gives up. A role's vars/main.yml spelling one name in
+    # terms of another, that one in terms of a register, is already
+    # unusual; anything longer is a cycle or a dead end.
+    private BATCH_VAR_HOPS = 8
+
+    # Every text batch-build renders for *task* before ANY member of its run
+    # executes: the module args, plus each keyword execute_batch_group's own
+    # pre-pass and prepare_batch_step post-validate (become:/become_user:/
+    # become_flags:, no_log:, notify:, remote_user:, environment: and the
+    # block name chain), since one of those keywords strict-failing on an
+    # undefined name fails the task exactly like an arg would.
+    private def self.batch_build_texts(task : Task) : Array(String)
+      texts = task.params.values
+
+      [task.when_condition, task.changed_when, task.templated_action,
+       task.become_expr, task.become_user, task.become_flags,
+       task.no_log_expr, task.environment_raw].each do |text|
+        texts << text if text
+      end
+      task.notify.try(&.each { |name| texts << name })
+      task.environment.try(&.each_value { |value| texts << value })
+      task.inherited_environment.each do |layer|
+        if layer.is_a?(String)
+          texts << layer
+        else
+          layer.each_value { |value| texts << value }
+        end
+      end
+
+      texts
+    end
+
+    # Whether *task* reaches a name in *earlier* - the registers a batch run
+    # already produced - through a variable whose own value is still
+    # unrendered. `references_register?` above scans only the task's own
+    # YAML fields, so this one dependency shape is invisible to `plan`:
+    # andrewrothstein.luajit's `creates: '{{ luajit_target_exe }}'`, whose
+    # role vars/main.yml spells luajit_target_exe in terms of the preceding
+    # slurp's `register: luajit_relver` (issue #2387). Ansible has no
+    # batching, so it runs that task `changed`; a batch pre-rendered its
+    # args before the slurp had run and failed it with "'luajit_relver' is
+    # undefined".
+    #
+    # Unlike the rest of this module this needs the member's variables, so
+    # it is answered at run time (TaskExecutor#execute_batch_group) rather
+    # than in `plan`. Over-inclusive on purpose - every identifier in the
+    # text is a candidate, filter and attribute names included, and a
+    # container value is walked as its JSON text so a nested template counts
+    # too - because a false positive only costs that run an extra round
+    # trip: the member and everything after it still batch among themselves.
+    def self.reaches_register_through_vars?(task : Task, vars : Hash(String, JSON::Any), earlier : Enumerable(String)) : Bool
+      return false if earlier.empty?
+
+      pending = batch_build_texts(task).map { |text| {text, 0} }
+      visited = Set(String).new
+      until pending.empty?
+        text, hops = pending.pop
+        text.scan(BATCH_VAR_IDENT) do |match|
+          name = match[0]
+          return true if earlier.includes?(name)
+          next if hops >= BATCH_VAR_HOPS || !visited.add?(name)
+          raw = vars[name]?.try { |value| value.as_s? || value.to_json }
+          next unless raw && (raw.includes?("{{") || raw.includes?("{%"))
+          pending << {raw, hops + 1}
+        end
+      end
+      false
+    end
   end
 end
