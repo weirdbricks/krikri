@@ -1,27 +1,23 @@
 require "../minitest_helper"
 require "file_utils"
 
-# A loop_control.label that fails to template fails the ITEM (and through
-# the aggregation, the task) - ansible-core templats the label for the
-# item's result line and surfaces the failure there. The old silent
-# fallback rendered the label as the "undefined" sentinel text and let
-# the task sail through as ok where real fails it (round 5250000,
-# veselahouba.openvpn's `label: "{{ openvpn_client.name }}"` over a dict
-# item). Verified against ansible-playbook 2.19.11 before being encoded
-# here. The block-skip half: real STILL templates the label per item when
-# a task is skipped by an enclosing block's False when:, so a bad label
-# converts the skip into a task failure carrying the enclosing chain's
-# false_condition (round 5280000, same role's `label:
-# "{{ openvpn_client.name }}"` over `openvpn_clients: {}` inside a
-# `when: openvpn_ca_master` block) - krikri used to skip the block's
-# children before their loops ran and just skip instead (rc=0 where real
-# exits rc=2).
+# A loop_control.label that cannot template only WARNS: ansible-core 2.21's
+# TaskExecutor._populate_item_label catches the failure there, warns with
+# the label VALUE token's Origin, and keeps the raw loop value as that
+# item's label, so the task itself still runs and fails (or skips) on its
+# own merits. ansible-core 2.19 failed the ITEM instead, which these tests
+# used to encode; every shape below was re-probed against 2.21.6 - the
+# plain running loop, an item-level and a block-level when: False, mixed
+# working/broken labels, and the arg-finalization failure that follows a
+# label warning (issue #2413: veselahouba.docker_container's
+# `label: "{{ instance.name }}"` over the {} that with_items: of the empty
+# `docker_containers: {}` produces).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
 describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
-  it "fails the item and the task when the label cannot template" do
+  it "warns and falls back to the raw item label instead of failing the item" do
     playbook = File.tempname("loop-label", ".yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
@@ -42,16 +38,20 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
-    status.success?.must_equal(false)
-    text.must_include("failed: [localhost] (item=None) =>")
-    text.must_include("Failed to template loop_control.label: object of type 'dict' has no attribute 'name'")
-    text.must_include("One or more items failed")
-    text.must_match(/failed=1\b/)
+    # The item runs and the task succeeds: 2.21 only warns, so the item's
+    # label falls back to the raw loop value's Python repr.
+    status.success?.must_equal(true)
+    text.must_include("[WARNING]: Failed to template loop_control label: object of type 'dict' has no attribute 'name'")
+    text.must_include("Origin: #{File.expand_path(playbook)}:13:16")
+    text.must_include("^ column 16")
+    text.must_include("ok: [localhost] => (item={'a': 1, 'b': 2}) => {")
+    text.includes?("failed:").must_equal(false)
+    text.must_match(/ok=1\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "fails a block-skipped looped task whose label cannot template (round 5280000)" do
+  it "keeps a block-skipped looped task skipped when the label cannot template" do
     playbook = File.tempname("blockskip-label", ".yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
@@ -76,21 +76,21 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
-    status.success?.must_equal(false)
-    # Real's exact failed line (the block's False when: rides along as
-    # skip_reason/false_condition on the failed result, and the loop var
-    # is bound to the item - the dict itself, shown as {} for the
-    # item=None display label).
-    text.must_include(%q{failed: [localhost] (item=None) => {"ansible_loop_var": "openvpn_client", "changed": false, "false_condition": "openvpn_ca_master", "msg": "Failed to template loop_control.label: object of type 'dict' has no attribute 'name'", "openvpn_client": {}, "skip_reason": "Conditional result was False"}})
-    # No skipping lines at all: the one item became the failure.
-    text.includes?("skipping:").must_equal(false)
-    text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
+    # The block's False when: still skips every item - the label failure is
+    # only a warning now, so the item keeps {} as its label and the usual
+    # per-item + aggregate skipping pair prints.
+    status.success?.must_equal(true)
+    text.must_include("[WARNING]: Failed to template loop_control label: object of type 'dict' has no attribute 'name'")
+    text.must_include("skipping: [localhost] => (item={}) ")
+    text.must_include("skipping: [localhost]\n")
+    text.includes?("failed:").must_equal(false)
+    text.includes?("fatal:").must_equal(false)
+    text.must_match(/skipped=1\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "fails each label-broken item of a block-skipped multi-item loop once in the recap" do
+  it "warns once for a multi-item loop whose labels all fail the same way" do
     playbook = File.tempname("blockskip-label-multi", ".yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
@@ -117,20 +117,17 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
-    status.success?.must_equal(false)
-    text.must_include(%q{"openvpn_client": {"common_name": "alice"}, "skip_reason": "Conditional result was False"})
-    text.must_include(%q{"openvpn_client": {"common_name": "bob"}, "skip_reason": "Conditional result was False"})
-    # The recap counts the TASK failed once, not per item (live-verified
-    # vs 2.19.11), and there is no all-items-skipped aggregate when every
-    # item failed.
-    text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
-    text.includes?("All items skipped").must_equal(false)
+    status.success?.must_equal(true)
+    text.scan("[WARNING]: Failed to template loop_control label").size.must_equal(1)
+    text.must_include("skipping: [localhost] => (item={'common_name': 'alice'}) ")
+    text.must_include("skipping: [localhost] => (item={'common_name': 'bob'}) ")
+    text.must_match(/skipped=1\b/)
+    text.must_match(/failed=0\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "keeps plain skips alongside a failed item and prints the All items skipped fatal (mixed)" do
+  it "keeps a working label on one item and warns for the broken one (mixed)" do
     playbook = File.tempname("blockskip-label-mixed", ".yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
@@ -143,8 +140,10 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
           openvpn_ca_master: false
         tasks:
           - block:
-              - debug:
-                  msg: "x"
+              - name: Register clients
+                file:
+                  dest: /tmp/should-not-run-krikri-test
+                  state: touch
                 with_items: "{{ openvpn_clients }}"
                 loop_control:
                   loop_var: openvpn_client
@@ -155,123 +154,49 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
-    status.success?.must_equal(false)
-    # The label that renders keeps its skipping line (with the rendered
-    # item), the broken one fails msg-only single-line (debug: strips
-    # the skip context, and the skip result carries no
-    # _ansible_verbose_always, so the dump follows normal verbosity),
-    # and the aggregation still says All items skipped - exactly real's
-    # mixed shape (live-verified vs 2.19.11).
-    text.must_include("skipping: [localhost] => (item=alice)")
-    text.must_include(%q{failed: [localhost] (item=None) => {"msg": "Failed to template loop_control.label: object of type 'dict' has no attribute 'name'"}})
-    text.must_include(%q{fatal: [localhost]: FAILED! => {"msg": "All items skipped"}})
-    text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
+    status.success?.must_equal(true)
+    # The label that renders keeps its own item label, the broken one falls
+    # back to its raw value, and the warning prints once.
+    text.must_include("skipping: [localhost] => (item=alice) ")
+    text.must_include("skipping: [localhost] => (item={'common_name': 'bob'}) ")
+    text.scan("[WARNING]: Failed to template loop_control label").size.must_equal(1)
+    text.must_match(/skipped=1\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "keeps a non-debug block-skipped mixed loop free of the All items skipped fatal" do
-    playbook = File.tempname("blockskip-label-file-mixed", ".yml")
-    File.write(playbook, <<-YAML
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        tasks:
-          - block:
-              - file:
-                  dest: /tmp/should-not-run-krikri-test
-                  state: touch
-                with_items:
-                  - name: alice
-                  - common_name: bob
-                loop_control:
-                  loop_var: oc
-                  label: "{{ oc.name }}"
-            when: false
-      YAML
-    )
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
-    text = output.to_s
-    status.success?.must_equal(false)
-    # A literal `when: false` stays a boolean in false_condition (not the
-    # string "false"), the rendered label keeps its skipping line, and a
-    # non-debug module prints no All items skipped aggregate (all shapes
-    # live-verified vs 2.19.11).
-    text.must_include("skipping: [localhost] => (item=alice)")
-    text.must_include(%q{"false_condition": false, "msg": "Failed to template loop_control.label: object of type 'dict' has no attribute 'name'", "oc": {"common_name": "bob"}, "skip_reason": "Conditional result was False"})
-    text.includes?("All items skipped").must_equal(false)
-    text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
-  ensure
-    File.delete(playbook) if playbook && File.exists?(playbook)
-  end
-
-  it "says All items skipped in the task fatal when the label-failed item's when was False" do
-    playbook = File.tempname("loop-label-when-false", ".yml")
+  it "still fails the item on its own arg finalization after a label warning" do
+    playbook = File.tempname("loop-label-finalization", ".yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
         connection: local
         gather_facts: false
         vars:
-          is_suse: false
+          containers: {}
         tasks:
-          - debug:
-              msg: hi
-            with_items:
-              - common_name: bob
+          - name: Deploy
+            file:
+              path: "{{ instance.path }}"
+              state: "{{ instance.state | default('file') }}"
+              owner: "{{ instance.owner }}"
+            with_items: "{{ containers }}"
             loop_control:
-              loop_var: oc
-              label: "{{ oc.name }}"
-            when: is_suse
+              loop_var: instance
+              label: "{{ instance.name }}"
       YAML
     )
     output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    status = Process.run(BINARY, ["-i", INVENTORY, "--check", playbook], output: output, error: output)
     text = output.to_s
+    # The issue's shape: the label only warns, then the task fails where it
+    # really does - finalizing the args against the {} item, naming the LAST
+    # failing arg the way real's 2.21 finalization does.
     status.success?.must_equal(false)
-    # The label-failed item carries the when:-False skip context on its
-    # result, so real's task-level fatal reports the aggregate as
-    # all-items-skipped rather than "One or more items failed"
-    # (live-verified vs 2.19.11).
-    text.must_include("Failed to template loop_control.label: object of type 'dict' has no attribute 'name'")
-    text.must_include(%q{fatal: [localhost]: FAILED! => {"msg": "All items skipped"}})
+    text.must_include("[WARNING]: Failed to template loop_control label: object of type 'dict' has no attribute 'name'")
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'owner': object of type 'dict' has no attribute 'owner'")
+    text.must_include(%q{failed: [localhost] (item={}) => {"ansible_loop_var": "instance", "changed": false, "instance": {}, "msg": "Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'owner': object of type 'dict' has no attribute 'owner'"}})
+    text.includes?("One or more items failed").must_equal(false)
     text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
-  ensure
-    File.delete(playbook) if playbook && File.exists?(playbook)
-  end
-
-  it "keeps One or more items failed in the task fatal when the label-failed item's when was True" do
-    playbook = File.tempname("loop-label-when-true", ".yml")
-    File.write(playbook, <<-YAML
-      - hosts: localhost
-        connection: local
-        gather_facts: false
-        tasks:
-          - debug:
-              msg: hi
-            with_items:
-              - common_name: bob
-            loop_control:
-              loop_var: oc
-              label: "{{ oc.name }}"
-            when: true
-      YAML
-    )
-    output = IO::Memory.new
-    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
-    text = output.to_s
-    status.success?.must_equal(false)
-    # A passing when: means the label-failed result carries no skip
-    # context, so real's task-level fatal stays "One or more items failed"
-    # (live-verified vs 2.19.11).
-    text.must_include("Failed to template loop_control.label: object of type 'dict' has no attribute 'name'")
-    text.must_include(%q{fatal: [localhost]: FAILED! => {"msg": "One or more items failed"}})
-    text.includes?("All items skipped").must_equal(false)
-    text.must_match(/failed=1\b/)
-    text.must_match(/skipped=0\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
@@ -299,44 +224,44 @@ describe "loop_control.label templating failure (loop_label_failure_test.cr)" do
     text = output.to_s
     text.must_include("(item=one)")
     text.must_include("(item=two)")
+    text.includes?("[WARNING]: Failed to template loop_control label").must_equal(false)
     text.must_match(/ok=1\b/)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  # Live-verified against ansible-playbook 2.19.11: a non-debug module
-  # with a label-failed item whose when: was False prints the failed
-  # item line and no trailing fatal at all.
-  it "prints no trailing fatal for a non-debug label-failed item whose when was False" do
-    playbook = File.tempname("loop-label-nodebug-fatal", ".yml")
+  it "falls back to the raw item on a RUNNING include_tasks loop without warning" do
+    dir = File.tempname("loop-label-include")
+    Dir.mkdir(dir)
+    included = File.join(dir, "included.yml")
+    File.write(included, "- debug:\n    msg: included\n")
+    playbook = File.join(dir, "playbook.yml")
     File.write(playbook, <<-YAML
       - hosts: localhost
         connection: local
         gather_facts: false
         vars:
-          is_suse: false
+          files:
+            - name: alice
         tasks:
-          - name: Touch suse marker
-            file:
-              dest: /tmp/krikri-issue-571-test
-              state: touch
-            with_items:
-              - common_name: bob
+          - include_tasks: included.yml
+            with_items: "{{ files }}"
             loop_control:
-              loop_var: oc
-              label: "{{ oc.name }}"
-            when: is_suse
+              label: "{{ item.nope }}"
       YAML
     )
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
-    status.success?.must_equal(false)
-    text.must_include(%q{failed: [localhost] (item=None) => })
-    text.must_include("Failed to template loop_control.label")
-    text.includes?("fatal:").must_equal(false)
-    text.must_match(/failed=1\b/)
+    # Real's include processing drops the running include's result together
+    # with its captured warnings, so only the `included:` line's raw-item
+    # fallback shows (live-verified vs 2.21.6) - the same loop skipped by a
+    # when: DOES warn, which run_include_tasks_once emits.
+    status.success?.must_equal(true)
+    text.must_include("included: #{File.expand_path(included)} for localhost => (item={'name': 'alice'})")
+    text.includes?("[WARNING]: Failed to template loop_control label").must_equal(false)
+    text.must_match(/ok=2\b/)
   ensure
-    File.delete(playbook) if playbook && File.exists?(playbook)
+    FileUtils.rm_rf(dir) if dir && File.exists?(dir)
   end
 end

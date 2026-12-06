@@ -2437,22 +2437,12 @@ module Krikri
             fact_hosts[idx] = item_exec_host if task.delegate_facts? && task.delegate_to
             delegate_hosts[idx] = item_exec_host if task.delegate_to
 
-            # A label that fails to template turns the item into
-            # a FAILED result (ansible-core templats the label
-            # for the item's result line and surfaces the
-            # failure there); the when: still evaluates first,
-            # and a False conditional's skip context rides
-            # along in the failed result (observed real shape:
-            # `failed: [h] (item=None) => {..., skip_reason,
-            # false_condition}`; round 5250000,
-            # veselahouba.openvpn).
-            label_error = nil.as(Krikri::TaskExecutor::LoopLabelError?)
-            item_label = begin
-              item_label_for(task, item, vars_context, host)
-            rescue ex : Krikri::TaskExecutor::LoopLabelError
-              label_error = ex
-              "None"
-            end
+            # A label that cannot template only WARNS (ansible-core 2.21's
+            # _populate_item_label, see item_label_for) and keeps the raw
+            # loop value as this item's label - the item then runs (or
+            # skips) exactly as it would with a working label (issue
+            # #2413).
+            item_label = item_label_for(task, item, vars_context, host)
             # A when:-false item defers its "skipping:" line to
             # finish_looped_task like the batched path does: the
             # executed items are displayed there too, so printing the
@@ -2481,16 +2471,10 @@ module Krikri
                 true # execute_task_once re-evaluates and turns the raise into a real failed result
               end
               unless passes
-                if label_error
-                  next loop_label_failure_result(task, item, label_error, skip_condition: @last_false_condition)
-                end
                 skipped_items[idx] = SkippedLoopItem.new(item_label, @last_false_condition,
                   ResultDisplay.result_deprecations_since(item_deprecation_start))
                 next nil
               end
-            end
-            if label_error
-              next loop_label_failure_result(task, item, label_error)
             end
             # No check-mode gate here: real's per-item attempt
             # loop runs under --check too (issue #1175,
@@ -2734,15 +2718,7 @@ module Krikri
         end
 
         begin
-          item_lbl = begin
-            item_label_for(task, item, vars_context, host)
-          rescue ex : Krikri::TaskExecutor::LoopLabelError
-            # Same label-failure-to-failed-item conversion as the
-            # one-at-a-time path above; the batched path's when: runs
-            # after the label, so the skip context never merges here.
-            item_results[idx] = loop_label_failure_result(task, item, ex)
-            next
-          end
+          item_lbl = item_label_for(task, item, vars_context, host)
           unless when_passes?(task, vars_context, host, item_label: item_lbl, shared: item_substitutor, defer_stats: true, defer_display: true, item: item)
             # Defer the "skipping:" print to finish_looped_task so it lands
             # in iteration order with the executed items (Ansible's ordering);
@@ -2924,14 +2900,16 @@ module Krikri
     # *label_base_context* is nil when the task has no loop_control.label
     # (and then no context is built at all - the common case).
     private def loop_item_display_label(task : Task, item : JSON::Any, idx : Int32, loop_items : Array(JSON::Any), label_base_context : Hash(String, JSON::Any)?, host : Host) : String
+      return item_display(item) unless base = label_base_context
+      label_context = loop_item_bound_context(task, item, idx, loop_items, base, host)
+      # The vars: themselves already got
+      # their real per-item verdict during execution.
       begin
-        loop_item_strict_label(task, item, idx, loop_items, label_base_context, host)
-      rescue Krikri::TaskExecutor::LoopLabelError
-        # Re-raised label failures after execution fall back to real's
-        # own display label for a label that couldn't render: the item
-        # shows as `(item=None)` (round 5250000, veselahouba.openvpn).
-        "None"
+        render_task_vars(task, label_context, host.name)
+      rescue VariableSubstitutor::FilterEngine::UnknownFilterError | WhenEvaluationError
+        nil
       end
+      item_label_for(task, item, label_context, host)
     end
 
     # One loop ITEM's view of the task's vars: the base context with this
@@ -2979,26 +2957,6 @@ module Krikri
       item_context
     end
 
-    # The same rendering WITHOUT the LoopLabelError swallow: the
-    # skipped-block path needs the failure itself, because real still
-    # templates the label per item under a False block when: and the
-    # failure there converts the skip into that item's FAILED result
-    # (round 5280000, veselahouba.openvpn) - the executed paths keep the
-    # swallow because their items already executed and losing the results
-    # would be worse than a wrong label.
-    private def loop_item_strict_label(task : Task, item : JSON::Any, idx : Int32, loop_items : Array(JSON::Any), label_base_context : Hash(String, JSON::Any)?, host : Host) : String
-      return item_display(item) unless base = label_base_context
-      label_context = loop_item_bound_context(task, item, idx, loop_items, base, host)
-      # The vars: themselves already got
-      # their real per-item verdict during execution.
-      begin
-        render_task_vars(task, label_context, host.name)
-      rescue VariableSubstitutor::FilterEngine::UnknownFilterError | WhenEvaluationError
-        nil
-      end
-      item_label_for(task, item, label_context, host)
-    end
-
     # ansible post-validates every task keyword per loop ITEM
     # (TaskExecutor._run_loop copies the task and re-templates no_log
     # against that item's own vars), so a role's `no_log: "{{ item.vtype ==
@@ -3019,52 +2977,6 @@ module Krikri
         nil
       end
       resolve_task_no_log(task, item_context)
-    end
-
-    # The failed result a loop_control.label templating failure becomes:
-    # `{"changed": false, "msg": "Failed to template loop_control.label:
-    # ..."}` plus the loop-var binding, and - when the item's own when:
-    # was False (real evaluates it before the label surfaces) - the skip
-    # context keys real's failed result carries. Keys in real's own
-    # sorted-dict order.
-    private def loop_label_failure_result(task : Task, item : JSON::Any, ex : Krikri::TaskExecutor::LoopLabelError, skip_condition : String? = nil) : JSON::Any
-      # Two observed real shapes: with the item's own when: False (real
-      # evaluates it before the label surfaces) the failed result carries
-      # the skip context and the loop-var binding, dumped single-line
-      # sorted; otherwise the result is just the msg (dumped pretty).
-      # "failed" and the marker ride along for the bookkeeping/display
-      # conventions and are stripped on display/registration like every
-      # _ansible_*/failed key.
-      hash = {
-        "failed" => JSON::Any.new(true),
-        # Label-failure marker: the failure happens before any module ran,
-        # so the aggregate fatal `{"msg": "One or more items failed"}`
-        # prints (finish_looped_task), but real's per-item line carries
-        # NO [ERROR] block - a different display shape from the when:-
-        # error marker this would otherwise share.
-        "_ansible_loop_label_failed" => JSON::Any.new(true),
-        "msg"                        => JSON::Any.new(ex.message || "Failed to template loop_control.label"),
-      } of String => JSON::Any
-      if skip_condition
-        loop_var = task.loop_var || "item"
-        hash["ansible_loop_var"] = JSON::Any.new(loop_var)
-        hash["changed"] = JSON::Any.new(false)
-        # Same raw-text convention as every other false_condition dump: a
-        # literal YAML false/true stays a bool, anything written as an
-        # expression keeps its string form (live-verified vs 2.19.11 on
-        # the block-skip path: `when: false` shows `"false_condition":
-        # false`, not "false").
-        hash["false_condition"] = case skip_condition
-                                  when "false" then JSON::Any.new(false)
-                                  when "true"  then JSON::Any.new(true)
-                                  else              JSON::Any.new(skip_condition)
-                                  end
-        hash["skip_reason"] = JSON::Any.new("Conditional result was False")
-        # A null item is dropped by real's result export, leaving
-        # ansible_loop_var without the loop-var key.
-        hash[loop_var] = item unless item.raw.nil?
-      end
-      JSON::Any.new(hash.keys.sort!.map { |key| {key, hash[key]} }.to_h)
     end
 
     # Shared aggregation for a completed loop's per-item results (used by
@@ -3096,14 +3008,6 @@ module Krikri
       # form (see Task#ignore_errors_before_keyword_templating?).
       any_pre_keyword_failure = false
       any_post_templating_failure = false
-      # True while every executed item so far is a loop_control.label
-      # failure that carries the skip context (see
-      # loop_label_failure_result) - real's underlying per-item verdict for
-      # such an item was a when:-skip (the label templating happens on the
-      # skip result and converts it into a failure), so when no other
-      # verdict shows up the task-level fatal's msg is "All items skipped",
-      # not "One or more items failed" (live-verified vs 2.19.11).
-      all_items_label_skips = true
 
       executed_count = 0
       # The base context (everything except the per-item bindings) is
@@ -3242,8 +3146,7 @@ module Krikri
           any_changed ||= changed
           any_failed ||= failed
           any_unreachable ||= unreachable_task_result?(result)
-          any_when_failed ||= failed && (result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true ||
-                                         result["_ansible_loop_label_failed"]?.try(&.as_bool) == true)
+          any_when_failed ||= failed && result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true
           if failed
             if pre_keyword_failure_result?(result)
               any_pre_keyword_failure = true
@@ -3251,9 +3154,6 @@ module Krikri
               any_post_templating_failure = true
             end
           end
-          all_items_label_skips = all_items_label_skips &&
-                                  (result["_ansible_loop_label_failed"]?.try(&.as_bool) == true &&
-                                   !result["skip_reason"]?.nil? && !result["false_condition"]?.nil?)
 
           item_delegate = delegate_hosts.try(&.[idx])
           delegate_target = item_delegate && item_delegate != host ? item_delegate.name : nil
@@ -3554,24 +3454,14 @@ module Krikri
           # with the task-level fatal (see any_when_failed) BEFORE the
           # ...ignoring line. Both are default-callback output - the
           # oneline callback's aggregate line below already carries the
-          # failure. A label-failed item whose when: was False counts as
-          # a skip verdict to ansible, and a non-debug module's skip
-          # verdict prints no trailing fatal at all (live-verified vs
-          # 2.19.11 on file, command, script; one and two items).
-          skip_verdict_only = all_items_label_skips && !debug_module?(task)
-          if any_when_failed && !Krikri::Oneline.enabled? && !skip_verdict_only
+          # failure.
+          if any_when_failed && !Krikri::Oneline.enabled?
             # The task-level fatal closing a loop with a when:-failed
             # item carries the delegated label too (CallbackBase.
             # host_label reads the task keyword).
             delegate_target = delegate_display_target(task, host, base_vars_context)
             fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
-            # The msg-only fatal is the debug-family shape (see
-            # ResultDisplay) - only there does real swap the msg for "All
-            # items skipped" when every executed item was a label failure
-            # over a False when:; the plain skip verdicts such items were
-            # converted from are why (live-verified vs 2.19.11).
-            fatal_msg = (all_items_label_skips && debug_module?(task)) ? "All items skipped" : "One or more items failed"
-            puts "fatal: [#{fatal_host_label}]: FAILED! => {\"msg\": \"#{fatal_msg}\"}".colorize(:red)
+            puts "fatal: [#{fatal_host_label}]: FAILED! => {\"msg\": \"One or more items failed\"}".colorize(:red)
           end
           # A looped task with ignore_errors: that had at least one item
           # fail prints a single bare `...ignoring` after the per-item

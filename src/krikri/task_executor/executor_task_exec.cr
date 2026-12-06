@@ -2140,84 +2140,23 @@ module Krikri
       is_debug = debug_module?(task)
       # Real templates each item's loop_control.label even on this block-
       # skip path (the inherited when: is evaluated per item, then the
-      # label for that item's result line), and a label that fails
-      # converts the skip into that item's FAILED result carrying the
-      # enclosing chain's false_condition (round 5280000,
-      # veselahouba.openvpn's `label: "{{ openvpn_client.name }}"` over a
-      # dict item inside a `when: openvpn_ca_master` block) - skipping
-      # the block's children before their loops run would otherwise mask
-      # the failure entirely (krikri printed plain skipping lines, rc=0,
-      # where real failed the task, rc=2). Skipped under no_log: the
-      # label never renders there at all (an unrendered label could echo
-      # the secret it hides), so there is no failure to detect either. A
-      # raw-truthy no_log that resolves false censors the item result too
-      # (see #skipped_loop_item_censored_label), which likewise loses the
-      # label before real can render it.
-      any_label_failed = false
+      # label for that item's result line), so a label that cannot render
+      # warns here exactly as it does on the executed path and the item
+      # keeps its raw value as its label. Skipped under no_log: the label
+      # never renders there at all (an unrendered label could echo the
+      # secret it hides). A raw-truthy no_log that resolves false censors
+      # the item result too (see #skipped_loop_item_censored_label), which
+      # likewise skips the label.
       rendered_items.each_with_index do |item, idx|
-        label_error = nil.as(Krikri::TaskExecutor::LoopLabelError?)
         shown = if censored = skipped_loop_item_censored_label(task, vars_context)
                   censored
                 else
-                  begin
-                    loop_item_strict_label(task, item, idx, rendered_items, label_base_context, host)
-                  rescue ex : Krikri::TaskExecutor::LoopLabelError
-                    label_error = ex
-                    "None"
-                  end
+                  loop_item_display_label(task, item, idx, rendered_items, label_base_context, host)
                 end
-        if label_error
-          any_label_failed = true
-          # The failed line's item label follows real's callback fallback:
-          # with `_ansible_item_label` unset by the failure it reads
-          # result['item'] - so a default loop_var shows the item's repr,
-          # while a custom loop_var (no 'item' key) and a debug: result
-          # (whose clean strips 'item' before the label lookup) show
-          # "None" (live-verified vs 2.19.11).
-          failed_label = if is_debug || (task.loop_var && task.loop_var != "item")
-                           "None"
-                         else
-                           item_display(item)
-                         end
-          # Same failed-result shape as the executed loop's label-failure
-          # path, with the enclosing chain's condition as the skip
-          # context; display_result's label-failure branch prints real's
-          # exact line shapes (full skip-context dump for a normal
-          # module, msg-only pretty for a debug: one).
-          result = loop_label_failure_result(task, item, label_error, skip_condition: inherited_when)
-          Krikri::ResultDisplay.display_result(host, result, false, item_label: failed_label, module_name: task.module_name, delegate_target: delegate_display_target(task, host, vars_context), source_task: task)
-          next
-        end
         suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx)
         unless Krikri::Oneline.enabled?
           puts "skipping: [#{connection_host}] => (item=#{shown}) #{suffix}".colorize(:cyan)
         end
-      end
-      if any_label_failed
-        # One task-level failure entry for the whole loop (real's recap
-        # counts failed=1 even with several failed items - the per-item
-        # lines above are display only), and the host halts for every
-        # later task unless ignore_errors: opts out - real's failed
-        # block-skip child suppresses later tasks for the host entirely,
-        # with no banner at all (live-verified vs 2.19.11).
-        ignore_errors = resolve_task_ignore_errors(task, vars_context)
-        Krikri::ResultDisplay.update_stats(@results[host.name], JSON::Any.new({
-          "changed" => JSON::Any.new(false),
-          "failed"  => JSON::Any.new(true),
-        } of String => JSON::Any), ignore_errors)
-        book_failure_halt(host) unless ignore_errors
-        # Real's loop aggregation still reports All items skipped as a
-        # task-level FATAL for a debug: task (its failed item results
-        # stay "skipped" to the aggregation), and only for one - a
-        # non-debug module's failed items suppress the aggregate entirely
-        # (live-verified vs 2.19.11, all-failed and mixed).
-        if is_debug
-          dump = JSON::Any.new({"msg" => JSON::Any.new("All items skipped")} of String => JSON::Any)
-          delegate_target = delegate_display_target(task, host, vars_context)
-          debug_fatal_host = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
-          puts "fatal: [#{debug_fatal_host}]: FAILED! => #{Krikri::ResultDisplay.dump_suffix(dump)}".colorize(:red)
-        end
-        return SkippedLoopedOutcome::Failed
       end
       # Every item is condition-skipped here, so the trailing line is the
       # all-items-skipped aggregate, same as the executed loop path's

@@ -327,6 +327,27 @@ module Krikri
       end
     end
 
+    # A loop_control.label that cannot template: ansible-core 2.21's
+    # TaskExecutor._populate_item_label catches every template error there
+    # and only WARNS, keeping the raw loop value as that item's label, so
+    # the task itself still runs and fails or not on its own merits (2.19
+    # failed the item instead). The block is the message plus the label
+    # VALUE token's Origin - live-verified against 2.21.6, where the
+    # message dedups across items while each distinct error still prints
+    # (issue #2413: veselahouba.docker_container's
+    # `label: "{{ instance.name }}"` over the {} that with_items: of the
+    # empty `docker_containers: {}` produces).
+    def self.emit_loop_label_failure_warning(path : String?, source_line : Int32, label : String, detail : String) : Nil
+      line = "[WARNING]: Failed to template loop_control label: #{detail}"
+      claim_dedupe(@@warned_texts, line) do
+        emit_warning_stderr(line.colorize(:light_magenta).to_s)
+        if origin = param_value_origin(path, source_line, "label", text: label)
+          origin.each_line { |origin_line| emit_warning_stderr(origin_line.chomp) }
+        end
+        emit_warning_stderr("")
+      end
+    end
+
     # One deprecation block a capture held back instead of printing it: the
     # dedupe set its key belongs to, that key, and the exact lines it would
     # have written. The dedupe claim is applied at REPLAY time, never at
@@ -1682,34 +1703,7 @@ module Krikri
         # Ansible's default callback runs its exception handling (the error
         # block) once per failed ITEM result, before that item's line;
         # ErrorBlock's Display-level dedup collapses identical repeats.
-        # A loop_control.label failure's failed item is the exception:
-        # real prints only the failed line (full result JSON) - no error
-        # block (round 5250000, veselahouba.openvpn).
-        unless result["_ansible_loop_label_failed"]?.try(&.as_bool) == true
-          emit_task_error_block(source_task, result, msg, loop_item)
-        end
-        if result["_ansible_loop_label_failed"]?.try(&.as_bool) == true
-          # Real's label-failure shapes, keyed like every other dump on
-          # the module plus whether the skip context rode along (the
-          # underlying result is a skip result there, so debug's
-          # _ansible_verbose_always is NOT present and the dump follows
-          # the normal verbosity; the plain running-loop case's result
-          # came from the module and real's debug: result keeps
-          # verbose_always, dumping msg-only pretty at every verbosity):
-          # a normal module with skip context dumps the full result,
-          # a debug: one strips it to msg alone (live-verified, round
-          # 5250000 veselahouba.openvpn + round 5280000 block-skip
-          # repros).
-          if result["skip_reason"]? && !(module_name.try { |name| name.ends_with?("debug") } == true)
-            puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.dump_suffix(clean_for_display(result))}".colorize(:red)
-          elsif result["skip_reason"]?
-            dump = JSON::Any.new({"msg" => result["msg"]? || JSON::Any.new(nil)} of String => JSON::Any)
-            puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.dump_suffix(dump)}".colorize(:red)
-          else
-            puts "failed: [#{host_label}] (item=#{item_label}) => #{dump_pretty(JSON::Any.new({"msg" => result["msg"]? || JSON::Any.new(nil)} of String => JSON::Any))}".colorize(:red)
-          end
-          return
-        end
+        emit_task_error_block(source_task, result, msg, loop_item)
         if result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true
           # A when:-failed LOOP item on a DEBUG task is a task-level
           # failure: real dumps the msg alone, with no changed key and no

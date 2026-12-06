@@ -1640,49 +1640,57 @@ module Krikri
       end
     end
 
-    # Raised when a loop_control.label fails to template: ansible-core
-    # fails the ITEM with "Failed to template loop_control.label: <err>"
-    # (round 5250000, veselahouba.openvpn's label `{{ openvpn_client.name
-    # }}` over a dict item) - the old silent fallback rendered the label
-    # as the "undefined" sentinel text and let the task sail through as
-    # ok/skipped where real fails it.
-    class LoopLabelError < Exception
-    end
-
-    private def item_label_for(task : Task, item : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host) : String
+    # *warn* is false for the label a RUNNING include-family iteration
+    # shows: real collects the failure as a warning on that iteration's
+    # result and IncludedFile's own processing drops the result (with its
+    # warnings) instead of handing it to the callback, so only a skipped
+    # include iteration ever prints it (see warn_include_item_label_failure).
+    private def item_label_for(task : Task, item : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host, warn : Bool = true) : String
       if label = task.loop_label
-        # Strict, like real's templar: a missing attribute on the item
+        # Strict, like real's templar, so a missing attribute on the item
         # ("object of type 'dict' has no attribute 'name'") or an
-        # undefined reference fails the label (and through the callers,
-        # the item) instead of silently rendering the sentinel text.
+        # undefined reference is DETECTED before falling back: ansible-core
+        # 2.21 catches the failure in _populate_item_label, only WARNS and
+        # keeps the raw loop value as that item's label, so the task still
+        # runs and fails (or not) on its own merits (issue #2413; 2.19
+        # failed the item instead).
         # output: true - a label yielding a dict/list is stringified as
         # Python repr (`{'a': True}`), as Jinja does, not compact JSON.
         begin
           rendered = VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(label, strict: true, output: true)
+          return rendered if rendered
         rescue ex : UndefinedVariableError | VariableSubstitutor::TemplateSyntaxError
-          raise LoopLabelError.new("Failed to template loop_control.label: #{ex.message}")
+          if warn
+            ResultDisplay.emit_loop_label_failure_warning(task.source_file, task.source_line, label, ex.message || label)
+          end
         end
-        return rendered if rendered
       end
       item_display(item)
     end
 
+    # The skipped iteration of an include-family loop DOES show the label
+    # warning: its skip result reaches the callback, which prints the
+    # result's warnings with the item's line, while a RUNNING include's
+    # result never does (live-verified vs 2.21.6: a when:-false looped
+    # include_tasks warns, its running sibling prints no block at all).
+    private def warn_include_item_label_failure(task : Task, vars_context : Hash(String, JSON::Any), host : Host) : Nil
+      return unless task.loop_label
+      return unless item = vars_context[task.loop_var || "item"]?
+      item_label_for(task, item, vars_context, host)
+    end
+
     # Display-only label for the include-style per-iteration lines
     # (`included:` and the handler include's skip suffix) and for the
-    # looped-handler item lines (the per-item ok/skipping suffixes):
-    # unlike the executed-loop paths (whose label failure FAILS the item,
-    # see loop_item_display_label), these iterations have already been
-    # booked by the time the line prints, so a label failure here can
-    # only cost the display - ansible's callback then finds no
-    # _ansible_item_label and shows "None" rather than crashing.
-    private def include_item_display_label(task : Task, item : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host) : String
+    # looped-handler item lines (the per-item ok/skipping suffixes).
+    # *warn* is false for the RUNNING include's own `included:` line (see
+    # item_label_for); a looped handler's item lines keep warning, as real's
+    # handler results do reach the callback.
+    private def include_item_display_label(task : Task, item : JSON::Any, vars_context : Hash(String, JSON::Any), host : Host, warn : Bool = true) : String
       # Ansible censors the loop item on the include-style per-iteration
       # lines (`included:`/`skipping:`) when the include's own no_log
       # resolves true - the item can itself be the secret (issue #613).
       return "(censored due to no_log)" if resolve_task_no_log(task, vars_context)
-      item_label_for(task, item, vars_context, host)
-    rescue Krikri::TaskExecutor::LoopLabelError
-      "None"
+      item_label_for(task, item, vars_context, host, warn: warn)
     end
 
     private def included_line_item_label(task : Task, item_label : String?, label_value : JSON::Any? = nil, vars_context : Hash(String, JSON::Any)? = nil) : String?
