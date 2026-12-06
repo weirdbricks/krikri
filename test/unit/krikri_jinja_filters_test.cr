@@ -226,6 +226,24 @@ describe Krikri::KrikriJinjaFilters do
     render("{{ [{'k': 1, 'v': 'x'}] | items2dict('k', 'v') | tojson }}", vars, host_context: context)
       .must_equal(%({"1": "x"}))
   end
+
+  it "round-trips a regex pattern that contains a double quote through the FilterEngine delegate" do
+    # This bridge hands each resolved argument back to FilterEngine as JSON,
+    # so a pattern holding a double quote arrives escaped (`"...\"..."`).
+    # The evaluator used to end the literal at that escaped quote, swallow
+    # the comma after it into the pattern, and match nothing - so
+    # jenstimmerman.vaultwarden's own `regex_replace('.*"([^"]+)".*',
+    # '\1')` left the printed webvault version as
+    # `vault_version: "v2026.10.1"` instead of real's `v2026.10.1`
+    # (issue #2400). Live-verified against ansible-core 2.21.6.
+    vars = Hash(String, JSON::Any).new
+    context = Krikri::JinjaHostContext.new(vars)
+
+    render(%({{ 'foo "bar" baz' | regex_replace('"', 'Q') }}), vars, host_context: context)
+      .must_equal("foo QbarQ baz")
+    render(%({{ 'vault_version: "v2026.10.1"' | regex_replace('.*"([^"]+)".*', '\\1') }}), vars, host_context: context)
+      .must_equal("v2026.10.1")
+  end
 end
 
 # Expected values below were live-verified against ansible-core 2.19.

@@ -443,6 +443,27 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     chain.must_equal([%(replace('a|b', 'c')), "upper"])
   end
 
+  it "keeps a filter argument whose quoted text holds an escaped quote and a comma" do
+    # The jinja-side bridge re-serializes every resolved argument with
+    # JSON's own escaping, so a pattern that merely CONTAINS a double
+    # quote comes back as `"...\"..."`. The argument splitter must honour
+    # that in-literal escape; without it the closing quote it mistook for
+    # the end of the literal let the following comma be swallowed into the
+    # pattern, which then matched nothing (issue #2400,
+    # jenstimmerman.vaultwarden's own `regex_replace('.*"([^"]+)".*',
+    # '\1')` printed `vault_version: "v2026.10.1"` instead of
+    # `v2026.10.1`). Live-verified against ansible-core 2.21.6.
+    engine.apply(s(%(foo "bar" baz)), %(regex_replace("\\"", "Q")))
+      .as_s.must_equal("foo QbarQ baz")
+    engine.apply(s(%(vault_version: "v2026.10.1")), %(regex_replace(".*\\"([^\\"]+)\\".*", "\\1")))
+      .as_s.must_equal("v2026.10.1")
+  end
+
+  it "does not split a | that follows an escaped quote inside a quoted literal" do
+    chain = Krikri::VariableSubstitutor::FilterEngine.split_chain(%("a\\"|b" | regex_replace('"', '-')))
+    chain.must_equal([%("a\\"|b"), %(regex_replace('"', '-'))])
+  end
+
   # A `|` inside a list literal belongs to that element's own chain, never
   # to the outer one - claranet.mariadb's
   # `[users, patch | d([])] | lists_mergeby(...)` split on the inner pipe
