@@ -369,6 +369,31 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
       result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
       result[:crash].must_equal("E:Syntax error /etc/apt/apt.conf.d/99ansible:21: Extra junk after value")
     end
+
+    # Issue #2395 (ecgalaxy.php, round round29942275): the source list holds
+    # one repo's Signed-By as an INLINE armored key, so apt's conflict
+    # diagnostic quotes the key block - python prints the exception text's
+    # remaining lines raw, and real reports all of them in the task's msg.
+    # Taking only the summary line dropped everything from the key's first
+    # line on, which is what krikri's fatal: line and [ERROR] block showed.
+    it "keeps every line of an exception whose text spans lines" do
+      key = "-----BEGIN PGP PUBLIC KEY BLOCK-----\n" \
+            "\n" \
+            "mQINBGYo0vEBEAC0Semxy5I2b8exRUxJfTKkHR4f5uyS0dTd9vYgMI5T3gsa7ypH\n" \
+            "-----END PGP PUBLIC KEY BLOCK-----"
+      text = "E:Conflicting values set for option Signed-By regarding source " \
+             "https://ppa.launchpadcontent.net/ondrej/php/ubuntu/ noble: #{key} != " \
+             "/etc/apt/keyrings/a.gpg, E:The list of sources could not be read."
+      stderr = "Traceback (most recent call last):\n" \
+               "  File \"<string>\", line 1, in <module>\n" \
+               "    import apt; apt.Cache()\n" \
+               "apt_pkg.Error: #{text}\n"
+      stub = StubExec.new([{exit_code: 1, stdout: "", stderr: stderr}])
+      result = HostClass.new.apt_python_apt_import(->(c : String) { stub.call(c) })
+      result[:present].must_equal(false)
+      result[:crash].must_equal(text)
+      result[:crash].not_nil!.lines.size.must_equal(4)
+    end
   end
 
   describe "#apt_cache_mtime" do
