@@ -1725,10 +1725,7 @@ module Krikri
         # site and popped in an ensure so nested evaluations (a lookup inside
         # the condition rendering its own template) restore the outer one.
         inherited_clause_pos = task.block_inherited_when.try { |inherited| inherited.origins.try { |origins| origins[when_condition]? } }
-        exact_pos = task.imported_when_origins.try { |origins| origins[when_condition]? } ||
-                    role_when_origin_for(task, when_condition) ||
-                    inherited_clause_pos ||
-                    task.inherited_when_origin
+        exact_pos = inherited_clause_position(task, when_condition) || task.inherited_when_origin
         delimiters_text = conditional_delimiters_deprecation_text(task, when_condition, "when", vars_context,
           origin_pos: task.block? ? nil : inherited_clause_pos)
         if task.block?
@@ -1746,10 +1743,17 @@ module Krikri
         # prints it - the block's skip path emits it separately, after
         # the first child's banner (print_skipped_tasks).
         site_text = task.block? ? nil : when_condition
+        # The one compile decision for this clause (see
+        # VarSubstitutor#current_when_clause_uncompilable?): a name nothing
+        # implements fails the template before real resolves a variable, so
+        # neither this clause's short-circuit pre-pass below nor a fact the
+        # doomed render touches may print an INJECT_FACTS_AS_VARS block
+        # (issue #1967, issue #2399).
+        uncompilable_clause = ConditionalEvaluator.compile_time_name_error?(when_condition, vars_context)
         if exact_pos
-          VarSubstitutor.set_current_when_site(exact_pos[0], exact_pos[1], exact_pos[2], site_text)
+          VarSubstitutor.set_current_when_site(exact_pos[0], exact_pos[1], exact_pos[2], site_text, uncompilable_clause)
         else
-          VarSubstitutor.set_current_when_site(task.source_file, task.source_line, 0, site_text)
+          VarSubstitutor.set_current_when_site(task.source_file, task.source_line, 0, site_text, uncompilable_clause)
         end
       end
       begin
@@ -1830,19 +1834,18 @@ module Krikri
         # test is already covered by maybe_fact_alias_defined_deprecation,
         # whose Origin must win.
         #
-        # Those reads happen only once the clause COMPILES: jinja2 resolves
-        # filter/test names while compiling the expression, so a clause
-        # naming one nothing implements fails with the Syntax error before a
-        # single name is resolved, and real prints no INJECT_FACTS_AS_VARS
-        # block for it (dotstrap.sensible's
-        # `when: ansible_user_shell | match(...)`; no `match` filter exists
-        # in ansible-core 2.21.6, issue #1967, live-verified: only the
-        # error, no deprecation).
+        # Those reads happen only once the clause COMPILES, which the when
+        # site pushed above already records: emit_fact_deprecation silences
+        # every read of an uncompilable clause through that one gate
+        # (VarSubstitutor#current_when_clause_uncompilable? - jinja2 resolves
+        # filter/test names while compiling, so a clause naming one nothing
+        # implements, dotstrap.sensible's `when: ansible_user_shell |
+        # match(...)` or azavea.scala's `| version_compare(...)`, fails with
+        # the Syntax error before a single name is resolved and real prints
+        # no block; issues #1967, #2399, live-verified on 2.21.6).
         unless ConditionalEvaluator.whole_condition_is_defined_test?(when_condition)
-          unless ConditionalEvaluator.compile_time_name_error?(substituted_condition, vars_context)
-            VarSubstitutor.emit_condition_fact_deprecations(substituted_condition, vars_context,
-              VariableSubstitutor::JinjaVarResolver.new(vars_context, sub))
-          end
+          VarSubstitutor.emit_condition_fact_deprecations(substituted_condition, vars_context,
+            VariableSubstitutor::JinjaVarResolver.new(vars_context, sub))
         end
         emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
 

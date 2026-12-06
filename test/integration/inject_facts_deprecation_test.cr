@@ -187,6 +187,68 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
   end
 
+  # The same compile-first rule covers the WHOLE-TEMPLATE spelling of a
+  # clause: `when: "{{ x | nogone }}"` renders the span, and the render
+  # resolves `x` before it reaches the filter - the one fact read real never
+  # makes, because jinja2 rejects the name while COMPILING. azavea.scala's
+  # meta/main.yml dependency gate is exactly this shape, and krikri printed
+  # the block where ansible-core 2.21.6 prints the [ERROR] chain alone (issue
+  # #2399, live-verified: 838 vs 783 bytes in the round's cold and warm runs).
+  it "prints no block for a fact the doomed render of a braced clause would read" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: gated by a whole-template clause reading a fact
+            debug:
+              msg: hi
+            when: "{{ ansible_os_family | nogone('Debian') }}"
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    stdout.to_s.must_include("Syntax error in template: No filter named 'nogone'.")
+    stdout.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+    stderr.to_s.includes?("INJECT_FACTS_AS_VARS").must_equal(false)
+  end
+
+  # assert: evaluates each `that:` item as its own expression, so an item
+  # naming a filter nothing implements fails before its own names resolve
+  # while the items it already rendered keep the block real prints for them -
+  # the per-item form of the same gate, on the call site whose reads ride no
+  # when: site at all (issue #2399, live-verified vs 2.21.6: one block, for
+  # the first item only, and the chain's Origin on the failing item).
+  it "prints the block for evaluated that: items only up to an uncompilable one" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: assert with an uncompilable that item
+            assert:
+              that:
+                - ansible_os_family == 'Debian'
+                - ansible_distribution_version | nogone('16.04', '<')
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    stdout.to_s.must_include("Syntax error in expression: No filter named 'nogone'.")
+    stderr.to_s.scan("INJECT_FACTS_AS_VARS default").size.must_equal(1)
+    stderr.to_s.must_include(":8:13")
+  end
+
   # Real evaluates the task's conditional BEFORE it re-raises an undefined
   # loop source, so the clause's fact read still warns - and does so as its
   # OWN templating operation, not as part of the loop source. brentwg.docker's

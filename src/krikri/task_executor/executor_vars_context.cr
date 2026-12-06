@@ -7311,11 +7311,21 @@ module Krikri
       conditions = Array(String).from_json(raw) rescue return
       evaluated = action_result.final_result.try(&.as_h["_ansible_that_evaluated"]?.try(&.as_i?)) || conditions.size
       (0...Math.min(evaluated, conditions.size)).each do |idx|
-        # Real templates the item first (its fact read deprecates there) and
-        # deprecates the delimiters only afterwards (issue #1800).
-        pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, conditions[idx], "that", vars_context, idx)
-        emit_assert_that_fact_deprecation(task, conditions[idx], vars_context, idx)
-        emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
+        # Same compile gate as a when: clause's (see
+        # VarSubstitutor#without_uncompilable_clause_reads): assert: evaluates
+        # each item as its own expression, so an item naming a filter nothing
+        # implements fails before its names resolve and real prints no block
+        # for it, while the EARLIER items it already rendered keep theirs
+        # (issue #2399, live-verified vs 2.21.6: `that:` = ['ansible_os_family
+        # == "Debian"', 'ansible_distribution_version | nogone(...)'] prints
+        # the first item's block only).
+        VarSubstitutor.without_uncompilable_clause_reads(conditions[idx], vars_context) do
+          # Real templates the item first (its fact read deprecates there) and
+          # deprecates the delimiters only afterwards (issue #1800).
+          pending_delimiters_deprecation = conditional_delimiters_deprecation_text(task, conditions[idx], "that", vars_context, idx)
+          emit_assert_that_fact_deprecation(task, conditions[idx], vars_context, idx)
+          emit_conditional_delimiters_deprecation(pending_delimiters_deprecation)
+        end
       end
     end
 
@@ -7390,10 +7400,7 @@ module Krikri
     # none printed nothing at all. Same chain evaluate_when pushes as the
     # rendering site (see its exact_pos), so the two agree on one Origin.
     private def inherited_clause_origin(task : Task, clause : String) : String?
-      pos = task.imported_when_origins.try { |origins| origins[clause]? } ||
-            role_when_origin_for(task, clause) ||
-            task.block_inherited_when.try { |inherited| inherited.origins.try { |origins| origins[clause]? } } ||
-            task.inherited_when_origin
+      pos = inherited_clause_position(task, clause) || task.inherited_when_origin
       return nil unless pos
       ErrorBlock.origin_context(pos[0], pos[1], pos[2])
     end
@@ -8467,6 +8474,25 @@ module Krikri
       task.block_inherited_when.try(&.origins).try(&.[clause]?)
     end
 
+    # The recorded position of a `when:` clause *task* INHERITED rather than
+    # wrote itself - from an import_tasks: line, an enclosing `block:`, or a
+    # roles:/meta/main.yml entry's `when:` - or nil for a clause of its own.
+    # Real labels such a clause at the site that WROTE it, while the task's
+    # own file holds no such text, so every locator that falls back to
+    # scanning that file pins whichever `when:` the task happens to have
+    # (oatakan.rhn's imported children, issue #2236; azavea.scala's
+    # dependency clause reported at azavea.java's own task when:, issue
+    # #2399) or finds nothing at all.
+    #
+    # One chain for the rendering site evaluate_when pushes and for the
+    # deprecation Origin; the failure chain's caused-by lookup asks the same
+    # role_when_origin_for, so all three name the same line.
+    private def inherited_clause_position(task : Task, clause : String) : {String, Int32, Int32}?
+      task.imported_when_origins.try { |origins| origins[clause]? } ||
+        role_when_origin_for(task, clause) ||
+        block_inherited_clause_origin(task, "when", clause)
+    end
+
     # The failing loop item's `<key>:` value token position in the task's
     # own literal inline loop: list - the position ansible 2.19's data
     # lineage reports for a `when: item.<key>` strict-conditional failure
@@ -8727,6 +8753,18 @@ module Krikri
         # block_inherited_clause_origin).
         {raw: raw, path: inherited_clause[0], lines: File.read_lines(inherited_clause[0]),
          idx: inherited_clause[1] - 1, col: inherited_clause[2]}
+      elsif (role_clause = role_when_origin_for(task, raw)) && File.file?(role_clause[0])
+        # A roles:/meta/main.yml entry's `when:` (a dependency's own, or a
+        # play's roles: entry) is merged onto every task the role expands to,
+        # so the clause that failed is written THERE and the task's own file
+        # holds no such text: real labels the failure at the declaring entry,
+        # while the own-file scan below pins the task's unrelated own when:
+        # instead (issue #2399: azavea.scala's dependency clause
+        # `| version_compare(...)` reported at azavea.java's openjdk.yml
+        # when: token). Same recorded position evaluate_when pushes as the
+        # rendering site, so the chain agrees with the reads.
+        {raw: raw, path: role_clause[0], lines: File.read_lines(role_clause[0]),
+         idx: role_clause[1] - 1, col: role_clause[2]}
       else
         key_line = locate_conditional_origin(task_pos[:lines], task_pos[:idx], clause_key, raw)
         # A statically-imported task's failing `when:` lives on the
