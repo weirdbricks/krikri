@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Check if traefik is installed] *******************************************
+ok: [localhost]
+
+TASK [Gather currently installed traefik version (if any)] *********************
+skipping: [localhost]
+
+TASK [Download binary to local folder] *****************************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       when: __traefik_is_installed.stat.exists
+31
+32     - name: Download binary to local folder
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0
+Origin: <WORK>/playbook.yml:43:13
+
+41       delay: 2
+42       check_mode: false
+43       when: (not __traefik_is_installed.stat.exists) or (__traefik_current_version_output.stdout_lines[0].split(" ...
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList object has no element 0"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

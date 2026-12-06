@@ -1484,6 +1484,19 @@ module Krikri
           if e.message.try(&.includes?("has no element"))
             raise UndefinedVariableError.new(bracket_index_failure(expr) || e.message.not_nil!)
           end
+          # A chain's `.method(...)` step reaching an index-0 miss on an
+          # empty list fails as "is not callable", not as the lazy list's
+          # own element error: the lenient engine hands the miss to a
+          # chainable Undefined, and the method call is the first step that
+          # cannot consume it. Real's lazy list raises on the SUBSCRIPT
+          # itself, before any later step runs (issue #2397: a
+          # `--check`-skipped command's empty `stdout_lines[0].split(" ")[1]`
+          # read by a when: clause), so the miss keeps the wording
+          # bracket_index_failure_message already owns instead of degrading
+          # to the lenient "undefined" sentinel.
+          if failure = bracket_index_failure(expr)
+            raise UndefinedVariableError.new(failure)
+          end
           return @lookup.indexed(expr)
         end
 
