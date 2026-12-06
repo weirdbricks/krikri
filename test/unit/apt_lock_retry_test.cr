@@ -473,6 +473,7 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
     end
 
     it "returns the failed install result" do
+      commands = [] of String
       stub = StubExec.new([
         {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
         {exit_code: 1, stdout: "", stderr: ""},
@@ -480,10 +481,47 @@ describe "apt lock-contention retry helpers (round 153 follow-up, 0.9.502)" do
         {exit_code: 0, stdout: "", stderr: ""},
         {exit_code: 100, stdout: "", stderr: "E: Unable to locate package python3-apt\n"},
       ])
-      result = HostClass.new.apt_auto_install_python_apt(false, ->(c : String) { stub.call(c) })
+      result = HostClass.new.apt_auto_install_python_apt(false, ->(c : String) {
+        commands << c
+        stub.call(c)
+      })
       result.wont_be_nil
       result.not_nil![:result][:stderr].must_include("Unable to locate package python3-apt")
-      result.not_nil![:cmd].must_equal("/usr/bin/apt-get install --no-install-recommends python3-apt -y -q")
+      # apt.py's auto-install argv: `[APT_GET_CMD, 'install', apt_pkg_name,
+      # '-y', '-q', dpkg_options]`, where dpkg_options is ONE element and
+      # run_command reports it shlex-quoted as one word. The reported cmd
+      # spells APT_GET_CMD as resolved (/usr/bin/apt-get) while the executed
+      # command keeps the bare name on PATH, so a spec can shim it.
+      dpkg_bundle = "'-o \"Dpkg::Options::=--force-confdef\" -o " \
+                    "\"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60'"
+      result.not_nil![:cmd].must_equal("/usr/bin/apt-get install python3-apt -y -q #{dpkg_bundle}")
+      commands.last.must_equal("apt-get install python3-apt -y -q #{dpkg_bundle}")
+    end
+
+    it "appends apt.py's Install-Recommends pair only when the task set it" do
+      default_cmd = "/usr/bin/apt-get install python3-apt -y -q " \
+                    "'-o \"Dpkg::Options::=--force-confdef\" -o " \
+                    "\"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60'"
+
+      HostClass.new.apt_auto_install_install_cmd.must_equal(default_cmd)
+      HostClass.new.apt_auto_install_install_cmd(install_recommends: false)
+        .must_equal("#{default_cmd} -o APT::Install-Recommends=no")
+      HostClass.new.apt_auto_install_install_cmd(install_recommends: true)
+        .must_equal("#{default_cmd} -o APT::Install-Recommends=yes")
+    end
+
+    it "spells the task's own dpkg_options and lock_timeout like apt.py" do
+      stub = StubExec.new([
+        {exit_code: 1, stdout: "", stderr: "No module named 'apt'"},
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 1, stdout: "", stderr: ""},
+        {exit_code: 0, stdout: "", stderr: ""},
+        {exit_code: 100, stdout: "", stderr: "E: Unable to locate package python3-apt\n"},
+      ])
+      result = HostClass.new.apt_auto_install_python_apt(false, ->(c : String) { stub.call(c) },
+        dpkg_options: "force-confold", lock_timeout: 30)
+      result.not_nil![:cmd].must_equal("/usr/bin/apt-get install python3-apt -y -q " \
+                                       "'-o \"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=30'")
     end
   end
 
@@ -780,5 +818,66 @@ describe "apt cache open (get_cache) crash (issue #2365)" do
 
     HostClass.new.apt_cache_open_crash(->(c : String) { stub.call(c) }, APT_PROBE_VARS).must_be_nil
     stub.commands.size.must_equal(3)
+  end
+end
+
+# Issue #2395 (ecgalaxy.php, round round29942275, warm run): the same
+# unreadable source list reported two DIFFERENT texts depending on which
+# reader produced it. apt-get's CLI renders python-apt's exception with every
+# continuation line indented by three spaces, which drops a blank line inside
+# the text and re-flows where its lines break - the role's repo quotes an
+# armored Signed-By key, so the CLI's rendering lost the blank line after the
+# BEGIN header and split its trailing ` != <other>, E:...` in two. Real's msg
+# is python-apt's own exception text, so the cache-open probe's answer must
+# win over anything scraped off the CLI.
+private APT_CACHE_SIGNED_BY_KEY_CONFLICT = "Traceback (most recent call last):\n" \
+                                           "  File \"<string>\", line 1, in <module>\n" \
+                                           "    import apt; apt.Cache()\n" \
+                                           "apt_pkg.Error: E:Conflicting values set for option Signed-By regarding source https://ppa.launchpadcontent.net/ondrej/php/ubuntu/ noble: -----BEGIN PGP PUBLIC KEY BLOCK-----\n" \
+                                           "\n" \
+                                           "mQINBGYo0vEBEAC0Semxy5I2b8exRUxJfTKkHR4f5uyS0dTd9vYgMI5T3gsa7ypH\n" \
+                                           "-----END PGP PUBLIC KEY BLOCK-----\n" \
+                                           " != , E:The list of sources could not be read.\n"
+
+# The same failure as `apt-get update` prints it, and the shape this engine
+# reported from it (the ecgalaxy.php warm run's krikri side): apt's CLI
+# indenting drops the blank line that the key block opens with.
+private APT_CLI_SIGNED_BY_KEY_CONFLICT = "E:Conflicting values set for option Signed-By regarding source https://ppa.launchpadcontent.net/ondrej/php/ubuntu/ noble: -----BEGIN PGP PUBLIC KEY BLOCK-----\n" \
+                                         "   mQINBGYo0vEBEAC0Semxy5I2b8exRUxJfTKkHR4f5uyS0dTd9vYgMI5T3gsa7ypH\n" \
+                                         "   -----END PGP PUBLIC KEY BLOCK-----\n" \
+                                         "    != \n" \
+                                         "E: The list of sources could not be read.\n"
+
+describe "apt unreadable source list reason (issue #2395)" do
+  it "prefers python-apt's own exception text over the CLI's rendering of it" do
+    stub = AptProbeStub.new([{exit_code: 1, stdout: APT_CACHE_SIGNED_BY_KEY_CONFLICT, stderr: ""}])
+    cli_reason = HostClass.new.apt_fetch_failure_reason({exit_code: 100, stdout: "",
+                                                         stderr: APT_CLI_SIGNED_BY_KEY_CONFLICT})
+
+    reason = HostClass.new.apt_unreadable_sources_reason(cli_reason, ->(c : String) { stub.call(c) },
+      APT_PROBE_VARS)
+
+    reason.must_equal("E:Conflicting values set for option Signed-By regarding source " \
+                      "https://ppa.launchpadcontent.net/ondrej/php/ubuntu/ noble: " \
+                      "-----BEGIN PGP PUBLIC KEY BLOCK-----\n" \
+                      "\n" \
+                      "mQINBGYo0vEBEAC0Semxy5I2b8exRUxJfTKkHR4f5uyS0dTd9vYgMI5T3gsa7ypH\n" \
+                      "-----END PGP PUBLIC KEY BLOCK-----\n" \
+                      " != , E:The list of sources could not be read.")
+    # What the CLI scrape alone produces - the round's krikri side.
+    cli_reason.must_equal("E:Conflicting values set for option Signed-By regarding source " \
+                          "https://ppa.launchpadcontent.net/ondrej/php/ubuntu/ noble: " \
+                          "-----BEGIN PGP PUBLIC KEY BLOCK-----\n" \
+                          "mQINBGYo0vEBEAC0Semxy5I2b8exRUxJfTKkHR4f5uyS0dTd9vYgMI5T3gsa7ypH\n" \
+                          "-----END PGP PUBLIC KEY BLOCK-----\n" \
+                          " != \n, E:The list of sources could not be read.")
+  end
+
+  it "falls back to the CLI reason when no interpreter can open a cache" do
+    stub = AptProbeStub.new([APT_PROBE_MODULE_FAILED])
+
+    HostClass.new.apt_unreadable_sources_reason("E:The list of sources could not be read.",
+      ->(c : String) { stub.call(c) }, APT_PROBE_VARS)
+      .must_equal("E:The list of sources could not be read.")
   end
 end

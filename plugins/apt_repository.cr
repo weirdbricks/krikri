@@ -628,7 +628,8 @@ module Krikri
       while attempt < retries
         cache_result = remote_exec("apt-get update")
         if apt_source_list_unreadable?(cache_result)
-          return {failed: true, unreadable: true, last_reason: apt_fetch_failure_reason(cache_result)}
+          reason = apt_unreadable_sources_reason(apt_fetch_failure_reason(cache_result), ->remote_exec(String), @vars)
+          return {failed: true, unreadable: true, last_reason: reason}
         end
         if cache_result[:exit_code] == 0 && !apt_fetch_failed?(cache_result)
           return {failed: false, unreadable: false, last_reason: ""}
