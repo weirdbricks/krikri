@@ -1,4 +1,5 @@
 require "../minitest_helper"
+require "file_utils"
 
 # Ansible's --tags/--skip-tags selection. Every expectation here was
 # captured from a ansible-core 2.19.4 run of the same playbook.
@@ -311,5 +312,98 @@ describe "tag selection for runtime-loaded tasks" do
 
   it "sees a roles: entry's tags when selecting --tags untagged" do
     ran_markers_runtime("p_roles_entrytags.yml", ["--tags", "untagged"]).must_equal(["A"])
+  end
+end
+
+# A role entry's tags reach every task of the ENTIRE dependency subtree
+# below it, not just the tagged role's own: Ansible's
+# Block#_get_parent_attribute extends a block's tags with each role in its
+# Role#get_dep_chain, so `tags: [never]` on amtega.python's
+# `- role: amtega.proxy_client` dependency also keeps proxy_client's OWN
+# meta dependency (amtega.check_platform) out of a plain run. krikri handed
+# an entry's tags to that one role's tasks only, so amtega.check_platform's
+# `_check_platform` action plugin ran and failed the play with "<dist>
+# distribution is not supported" where real answered the dependency with
+# nothing at all and ran on into amtega.python's own tasks (issue #2416;
+# live-verified against ansible-core 2.21.6 with this chain).
+private ROLE_DEP_TAG_FILES = {
+  "roles/parent/meta/main.yml" => <<-YAML,
+  ---
+  dependencies:
+    - role: mid
+      tags:
+        - never
+  YAML
+  "roles/parent/tasks/main.yml" => <<-YAML,
+  ---
+  - name: parent task
+    ansible.builtin.debug:
+      msg: "P"
+  YAML
+  "roles/mid/meta/main.yml" => <<-YAML,
+  ---
+  dependencies:
+    - role: leaf
+  YAML
+  "roles/mid/tasks/main.yml" => <<-YAML,
+  ---
+  - name: mid task
+    ansible.builtin.debug:
+      msg: "M"
+  YAML
+  "roles/leaf/tasks/main.yml" => <<-YAML,
+  ---
+  - name: leaf task
+    ansible.builtin.debug:
+      msg: "L"
+  YAML
+  "p_play_entry.yml" => <<-YAML,
+  - hosts: localhost
+    connection: local
+    gather_facts: false
+    roles:
+      - role: parent
+        tags:
+          - never
+  YAML
+  "p_dep_entry.yml" => <<-YAML
+  - hosts: localhost
+    connection: local
+    gather_facts: false
+    roles:
+      - parent
+  YAML
+}
+
+# Writes the role chain into one scratch dir (role lookup keys off the
+# playbook's own directory) and returns the msg markers that ran, in order.
+private def ran_markers_role_deps(playbook : String, args : Array(String)) : Array(String)
+  dir = PluginSpecHelper.tmp_path("tag-role-deps-#{Random::Secure.hex(4)}")
+  ROLE_DEP_TAG_FILES.each do |rel, content|
+    path = File.join(dir, rel)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
+
+  stdout_io = IO::Memory.new
+  Process.run(BINARY, ["-i", INVENTORY] + args + [File.join(dir, playbook)], output: stdout_io, error: stdout_io)
+  stdout_io.to_s.scan(/^\s{4}"msg": "([A-Z]+)"$/m).map { |mat| mat[1] }
+end
+
+describe "role entry tags inherit down the meta dependency chain" do
+  it "keeps a whole subtree out of a plain run when the play's roles: entry is never-tagged" do
+    ran_markers_role_deps("p_play_entry.yml", [] of String).must_equal([] of String)
+  end
+
+  it "runs that subtree when 'never' itself is requested" do
+    ran_markers_role_deps("p_play_entry.yml", ["--tags", "never"]).must_equal(["L", "M", "P"])
+  end
+
+  it "keeps a dependency's OWN dependency out of a plain run when the dependency entry is never-tagged" do
+    ran_markers_role_deps("p_dep_entry.yml", [] of String).must_equal(["P"])
+  end
+
+  it "runs the never-tagged dependency subtree when 'never' itself is requested" do
+    ran_markers_role_deps("p_dep_entry.yml", ["--tags", "never"]).must_equal(["L", "M"])
   end
 end

@@ -2677,6 +2677,14 @@ module Krikri
       target == raw ? nil : target
     end
 
+    # Whether *name* is one of the spellings of ansible's raw: action. Raw's
+    # args handling differs from the module it is aliased onto here (it is a
+    # bare action plugin that reads only `_raw_params`/`executable`) - see
+    # the parse_task filter that uses this.
+    private def self.raw_action_name?(name : String) : Bool
+      name == "raw" || name == "ansible.builtin.raw" || name == "ansible.legacy.raw"
+    end
+
     # The canonical `ns.coll.resource` real's loader actually runs for an
     # FQCR whose extra segments are plugintype SUBDIRS
     # (`community.general.locale_gen.locale_gen`, issue #1253), or nil
@@ -5495,6 +5503,31 @@ module Krikri
         if typed_args = literal_param_values(YAML::Any.new(args_yaml), args_params)
           (task.literal_params ||= Hash(String, LiteralParam).new).merge!(typed_args)
         end
+      end
+
+      # raw: is an ACTION plugin (ansible/plugins/action/raw.py) that reads
+      # only `_raw_params` and `executable` out of the task's args and
+      # silently ignores every other key - which is why the legacy
+      # `args: {warn: no}` idiom (from before command/shell/raw lost their
+      # `warn` parameter in 2.11) still appears on raw: tasks in published
+      # roles and costs real ansible nothing. This engine dispatches raw:
+      # through the shell plugin, whose argspec REFUSES `warn`, so
+      # amtega.python's own gather raw task failed with "Unsupported
+      # parameters for (ansible.legacy.command) module: warn" and no
+      # stdout - and the set_fact reading `python_os_result.stdout` then
+      # died on the missing key where real failed much later at the
+      # version test (issue #2416, live-verified vs 2.21.6: raw with
+      # `args: {warn: no}` runs and registers stdout normally).
+      if raw_action_name?(as_written_module_name)
+        # `cmd` is this engine's own wire name for a BARE-STRING raw's
+        # command text (parse_module_params' RAW_COMMAND_MODULES branch),
+        # which real parses into `_raw_params` and runs - so it survives.
+        # The MAPPING form's `cmd:` is a param real ignores like every
+        # other non-`_raw_params` key (see
+        # raw_missing_raw_params_failure), so it falls out here with them.
+        kept_params = task.module_args_string_form? ? {"_raw_params", "cmd", "executable"} : {"_raw_params", "executable"}
+        task.params.select! { |key, _| kept_params.includes?(key) }
+        task.literal_params.try(&.select! { |key, _| kept_params.includes?(key) })
       end
 
       # The legacy k=v merge deprecation (issue #792): keyed off the

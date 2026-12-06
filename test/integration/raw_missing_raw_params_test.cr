@@ -131,3 +131,37 @@ describe "raw: without _raw_params" do
     output.wont_include("...ignoring")
   end
 end
+
+# command/shell/raw lost their `warn` parameter in ansible-core 2.11, but
+# the `args: {warn: no}` idiom that predates it stayed in published roles
+# (amtega.python's own gather.yml raw tasks, issue #2416). Real's raw is an
+# action plugin that reads only `_raw_params`/`executable` and ignores every
+# other key, so `warn` costs it nothing; krikri aliases raw: onto the shell
+# plugin, whose argspec rejected the leftover key and failed the task with
+# "Unsupported parameters for (ansible.legacy.command) module: warn" - no
+# stdout registered, so the role's next set_fact died on the missing key
+# where real ran on (live-verified vs ansible-core 2.21.6).
+describe "raw: ignores the args its action plugin never reads" do
+  it "runs a raw task carrying the legacy args: {warn: no} idiom" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: raw with warn
+            ansible.builtin.raw: echo hi
+            args:
+              warn: no
+            changed_when: no
+            failed_when: no
+            register: r
+          - name: show registered shape
+            ansible.builtin.debug:
+              msg: "stdout={{ r.stdout | trim }} rc={{ r.rc }}"
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("stdout=hi rc=0")
+    output.wont_include("Unsupported parameters")
+  end
+end
