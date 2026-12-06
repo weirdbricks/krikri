@@ -732,6 +732,54 @@ describe "INJECT_FACTS_AS_VARS deprecation" do
     stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(1)
   end
 
+  it "attributes a DOTTED loop source's leaf read to the leaf's own declaration" do
+    # Issue #2419, godleon.docker: `loop: '{{ docker.users }}'` subscripts a
+    # role default whose list holds `- "{{ ansible_user_id }}"`. Real hands
+    # the loop the accessed SUBTREE, so that leaf keeps its own declaring
+    # position - one block at defaults/main.yml:5:7, printed before the
+    # item's own reads - while krikri knew only the loop keyword's value
+    # token, which names `docker.users` rather than the fact, and dropped
+    # the block. Live-verified against 2.21.6: three blocks, the first at
+    # the list item's declaration, then the msg's own read of the tagged
+    # item, then its `While processing 'item'` entry.
+    stdout, stderr, dir = run_files({
+      "play.yml" => <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - gd
+      PLAYBOOK
+      "roles/gd/defaults/main.yml" => <<-YAML,
+        ---
+        docker:
+          version: "latest"
+          users:
+            - "{{ ansible_user_id }}"
+        YAML
+      "roles/gd/tasks/main.yml" => <<-YAML,
+        ---
+        - name: "Add specific users into Docker group"
+          ansible.builtin.debug:
+            msg: '{{ item }}'
+          loop: '{{ docker.users }}'
+          when:
+          - docker.users is defined
+        YAML
+    })
+
+    defaults = File.join(dir, "roles", "gd", "defaults", "main.yml")
+    tasks = File.join(dir, "roles", "gd", "tasks", "main.yml")
+    stdout.must_include("TASK [gd : Add specific users into Docker group]")
+    stderr.must_include("Origin: #{defaults}:5:7\n")
+    stderr.must_include("5     - \"{{ ansible_user_id }}\"\n")
+    stderr.must_include("Origin: #{tasks}:4:10\n")
+    stderr.must_include("[DEPRECATION WARNING]: While processing 'item': #{FACT_DEPRECATION_TEXT}\n")
+    # Order matters: the loop source's leaf renders before the item's args.
+    (stderr.index!("Origin: #{defaults}:5:7") < stderr.index!("Origin: #{tasks}:4:10")).must_equal(true)
+    stderr.scan(/DEPRECATION WARNING\]: #{Regex.escape(FACT_DEPRECATION_TEXT)}/).size.must_equal(2)
+  end
+
   it "attributes a one-element loop source's read to the value it references" do
     # Issue #1391, azmodude.pycharm: `with_items:` holding one bare
     # `{{ desktopicon_location }}` element makes real template that role
