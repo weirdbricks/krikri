@@ -2728,6 +2728,13 @@ module Krikri
       nil
     end
 
+    # The name a dotted/indexed reference STARTS from - `SYS_AUTH` for
+    # `SYS_AUTH.groups`, `hostvars` for `hostvars[host]['x']`. nil when
+    # the reference does not start with a bare name at all.
+    private def self.base_variable_name(var_name : String) : String?
+      var_name[/\A[^.\[]+/]?
+    end
+
     # Whether *var_name* (a bare OR dotted/indexed variable reference,
     # e.g. `grafana_security.admin_user`) actually resolves to a real
     # value - `vars.has_key?(var_name)` (the previous, and still correct
@@ -2738,6 +2745,21 @@ module Krikri
     # found via cloudalchemy.grafana's own "Fail when grafana admin user
     # isn't set" task.
     private def self.defined?(vars : Hash(String, JSON::Any), var_name : String) : Bool
+      # A dotted/indexed access is only defined if what it STARTS from
+      # is: ansible defers the whole reference onto the base variable's
+      # own value, so a base whose stored `{{ }}` bottoms out at a name
+      # set nowhere answers the test undefined. Without this the dotted
+      # resolution below walks a LENIENT render of that value and finds
+      # the member anyway - ansibleguy.linux_users' own
+      # `when: SYS_AUTH.groups is defined`, over a role default built
+      # from an unset `system_auth` (issue #2394), where real skips the
+      # task: the lenient render drops the failing
+      # `combine(system_auth, ...)` argument, so `SYS_AUTH` still renders
+      # and `.groups` still hits.
+      if (base = base_variable_name(var_name)) && base != var_name && !defined?(vars, base)
+        return false
+      end
+
       resolved =
         if var_name.includes?(".") || var_name.includes?("[")
           VariableSubstitutor::VariableLookup.new(vars).resolve(var_name)

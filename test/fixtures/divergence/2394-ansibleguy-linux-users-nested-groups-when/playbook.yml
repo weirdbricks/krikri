@@ -1,0 +1,10 @@
+---
+# The round's own play (site.yml: role ansibleguy.linux_users on the
+# target host), adapted to run against localhost: `become` dropped (every
+# task of the role skips, so nothing needs root) and the host renamed to
+# the inventory's [local] entry. The role's tasks/ and defaults/ are its
+# own files, verbatim.
+- hosts: local
+  gather_facts: true
+  roles:
+    - ansibleguy.linux_users

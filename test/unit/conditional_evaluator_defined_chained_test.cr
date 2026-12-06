@@ -177,4 +177,41 @@ describe "Krikri::ConditionalEvaluator (conditional_evaluator_defined_chained_te
       end
     end
   end
+
+  # Issue #2394, ansibleguy.linux_users: a dotted definedness test over a
+  # variable whose own stored template cannot materialize. The role's
+  # `SYS_AUTH: "{{ defaults_sa | combine(system_auth, recursive=true) }}"`
+  # names a `system_auth` nothing sets, so `when: SYS_AUTH.groups is
+  # defined` has no value to read `.groups` off and real skips the task.
+  # The dotted resolution answered True instead, because the LENIENT
+  # render of that value drops the failing combine argument and hands back
+  # a perfectly good defaults dict - the task then ran, and the follow-up
+  # `SYS_AUTH.groups|length > 0` clause failed the play.
+  describe "dotted definedness over a base whose template bottoms out (issue #2394)" do
+    def sys_auth_vars(system_auth : JSON::Any?) : Hash(String, JSON::Any)
+      vars = {
+        "defaults_sa" => JSON::Any.new({"groups" => JSON::Any.new({} of String => JSON::Any)} of String => JSON::Any),
+        "SYS_AUTH"    => JSON::Any.new("{{ defaults_sa | combine(system_auth, recursive=true) }}"),
+      } of String => JSON::Any
+      vars["system_auth"] = system_auth if system_auth
+      vars
+    end
+
+    it "answers the member undefined when the base cannot materialize" do
+      vars = sys_auth_vars(nil)
+      Krikri::ConditionalEvaluator.evaluate("SYS_AUTH.groups is defined", vars, raise_undefined: true).must_equal(false)
+      Krikri::ConditionalEvaluator.evaluate("SYS_AUTH.groups is not defined", vars, raise_undefined: true).must_equal(true)
+      Krikri::ConditionalEvaluator.evaluate("SYS_AUTH.groups is undefined", vars, raise_undefined: true).must_equal(true)
+    end
+
+    it "answers the member defined once the base resolves" do
+      vars = sys_auth_vars(JSON::Any.new({"groups" => JSON::Any.new({"web" => JSON::Any.new({"members" => JSON::Any.new([JSON::Any.new("u1")] of JSON::Any)})} of String => JSON::Any)}))
+      Krikri::ConditionalEvaluator.evaluate("SYS_AUTH.groups is defined", vars, raise_undefined: true).must_equal(true)
+    end
+
+    it "answers an absent member undefined on a resolving base" do
+      vars = sys_auth_vars(JSON::Any.new({"groups" => JSON::Any.new({} of String => JSON::Any)}))
+      Krikri::ConditionalEvaluator.evaluate("SYS_AUTH.users is defined", vars, raise_undefined: true).must_equal(false)
+    end
+  end
 end
