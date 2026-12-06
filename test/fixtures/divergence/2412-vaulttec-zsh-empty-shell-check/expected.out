@@ -1,0 +1,12 @@
+
+PLAY [vaulttec.zsh Switch to zsh] **********************************************
+
+TASK [Get zsh path] ************************************************************
+skipping: [localhost]
+
+TASK [Switch to zsh] ***********************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

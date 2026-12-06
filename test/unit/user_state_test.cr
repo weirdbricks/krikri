@@ -138,6 +138,15 @@ describe UserState do
         skeleton: "/etc/skel.custom", inactive: "30", local: true)
       args.must_equal(["-d '/home/loc'", "-k '/etc/skel.custom'", "-f '30'", "'loc'"])
     end
+
+    it "passes an empty-string shell/home/comment through as a real flag value (Ansible's `is not None`)" do
+      # Ansible's create_user_useradd appends `-s ''`/`-d ''`/`-c ''` for
+      # a param given as the empty string - a template rendering to ""
+      # is a requested value there, not an absent one (issue #2412's
+      # sibling case on the create path).
+      args = UserState.useradd_args("blank", nil, nil, nil, "", "", "", false, false)
+      args.must_equal(["-s ''", "-d ''", "-c ''", "-M", "'blank'"])
+    end
   end
 
   describe ".usermod_flags" do
@@ -163,9 +172,21 @@ describe UserState do
       flags.must_equal(["-u '2002'", "-d '/home/alice2'"])
     end
 
-    it "does not flag an empty-string desired value as a change, matching useradd_args' same fix" do
+    it "flags an empty-string shell/home/comment as a real change (Ansible compares `is not None`)" do
+      # Issue #2412: vaulttec.zsh's `shell: "{{ zsh_path.stdout }}"`
+      # renders to "" in check mode (a check-mode `command:` task is
+      # skipped but still registers stdout: ""), and Ansible's own
+      # modify_user_usermod compares `self.shell is not None and info[6]
+      # != self.shell` - so it emits `usermod -s ''` and reports changed.
+      # Live-verified vs ansible-playbook 2.21.6 for all three params.
       current = SAMPLE_USER
-      UserState.usermod_flags(current, "", "", "", "", "").must_equal([] of String)
+      UserState.usermod_flags(current, nil, nil, "", nil, nil).must_equal(["-s ''"])
+      UserState.usermod_flags(current, nil, nil, nil, "", nil).must_equal(["-d ''"])
+      UserState.usermod_flags(current, nil, nil, nil, nil, "").must_equal(["-c ''"])
+    end
+
+    it "still ignores empty-string uid/gid (type='int', so Ansible fails them at argspec before the module runs)" do
+      UserState.usermod_flags(SAMPLE_USER, "", "", nil, nil, nil).must_equal([] of String)
     end
 
     it "emits -o after a changing uid when non_unique is set (live-verified: `usermod -u 60001 -o ...`)" do

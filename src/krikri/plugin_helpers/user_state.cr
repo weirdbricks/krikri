@@ -116,13 +116,18 @@ module Krikri
         end
         groups_val = groups.presence
         append_group_args(args, groups_val, local)
-        if sh = shell.presence
+        # shell/home/comment are compared with `is not None` by Ansible's
+        # own create_user_useradd, so a value rendering to the empty string
+        # still becomes `-s ''`/`-d ''`/`-c ''` there (see .given_flag).
+        # uid/inactive keep .presence: their argspec is type='int', where an
+        # empty string is an argument-spec failure before useradd runs.
+        if sh = shell
           args << "-s #{Shell.single_quote(sh)}"
         end
-        if h = home.presence
+        if h = home
           args << "-d #{Shell.single_quote(h)}"
         end
-        if com = comment.presence
+        if com = comment
           args << "-c #{Shell.single_quote(com)}"
         end
         args << "-r" if system
@@ -177,17 +182,18 @@ module Krikri
         flags = [
           changed_flag("-u", uid, current.uid),
           changed_flag("-g", gid, current.gid),
-          changed_flag("-s", shell, current.shell),
-          changed_flag("-d", home, current.home),
+          given_flag("-s", shell, current.shell),
+          given_flag("-d", home, current.home),
         ].compact
         # -o only ever rides along with a uid that's actually changing,
         # and -m only with an actual -d change - Ansible nests both
         # inside its own diff branches, never on their own.
         flags << "-o" if non_unique && uid.presence && uid != current.uid
-        flags << "-m" if move_home && home.presence && home != current.home
-        com = comment.presence
-        if com && com != current.comment
-          flags << "-c #{Shell.single_quote(com)}"
+        flags << "-m" if move_home && !home.nil? && home != current.home
+        if com = comment
+          if com != current.comment
+            flags << "-c #{Shell.single_quote(com)}"
+          end
         end
         # password_expire_account_disable (usermod's -f INACTIVE) has NO
         # idempotency comparison in Ansible's modify_user_usermod -
@@ -402,6 +408,21 @@ module Krikri
 
       private def self.changed_flag(flag : String, desired : String?, current : String) : String?
         return nil if desired.nil? || desired.empty? || desired == current
+        "#{flag} #{Shell.single_quote(desired)}"
+      end
+
+      # Ansible's own modify_user_usermod compares shell/home/comment as
+      # `self.<param> is not None and info[N] != self.<param>`, so a param
+      # that arrives as the EMPTY STRING is a real requested value there:
+      # `shell: ""` runs `usermod -s ''` and reports changed. Issue #2412:
+      # vaulttec.zsh's `shell: "{{ zsh_path.stdout }}"` renders to "" in
+      # check mode (a check-mode `command:` task is skipped yet still
+      # registers stdout: ""), where Ansible reported changed and krikri
+      # reported ok. uid/gid keep .changed_flag's blank-is-absent rule -
+      # their argspec is type='int', where an empty string is an
+      # argument-spec failure before the module body runs.
+      private def self.given_flag(flag : String, desired : String?, current : String) : String?
+        return nil if desired.nil? || desired == current
         "#{flag} #{Shell.single_quote(desired)}"
       end
     end
