@@ -3747,7 +3747,7 @@ module Krikri
     # ansible-core 2.21 labels an until:/retries: condition failure with the
     # clause that raised it, exactly like `when:` ("Task failed: An 'until'
     # expression failed: <detail>", live-captured vs 2.21.6).
-    UNTIL_EXPRESSION_FAILED_PREFIX = "An 'until' expression failed: "
+    UNTIL_EXPRESSION_FAILED_PREFIX = ConditionalEvaluator.conditional_clause_label("until") + ": "
 
     # The clause-labelled detail for an until: condition that raised - the
     # same wording classes the when: evaluator distinguishes (an

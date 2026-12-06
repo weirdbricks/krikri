@@ -796,6 +796,60 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
     FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
   end
 
+  # Issue #2418: a parenthesized and-chain whose DECIDING operand is a
+  # `default`-pass-through variable tests that variable's own value, so real
+  # labels the strict failure with its defining site. The outer parens used
+  # to land on the chain's first/last operand, hiding the middle one, and a
+  # `NAME | d()` operand was not recognized as carrying a variable at all -
+  # so the whole clause fell back to the when: token. Live-verified vs 2.21.6
+  # on debops-contrib.etckeeper's `(etckeeper__vcs == 'git' and
+  # etckeeper__vcs_user|d() and etckeeper__vcs_email|d())` over empty role
+  # defaults.
+  it "labels a parenthesized and-chain with its deciding default-pass-through variable's role-default position" do
+    dir = File.tempname("when-paren-chain-default-origin", ".d")
+    Dir.mkdir(dir)
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "tasks"))
+    File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
+      vcs: 'git'
+
+      vcs_user: ''
+
+      vcs_email: ''
+      YAML
+    File.write(File.join(dir, "roles", "testrole", "tasks", "main.yml"), <<-YAML)
+      - name: Set user, email for the git repository
+        ansible.builtin.debug:
+          msg: never runs
+        with_dict:
+          name: '{{ vcs_user }}'
+          email: '{{ vcs_email }}'
+        when: (vcs == 'git' and vcs_user|d() and vcs_email|d())
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - testrole
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    # vcs_user's empty-string value token sits at column 11 of line 3.
+    origin = "#{File.join(dir, "roles", "testrole", "defaults", "main.yml")}:3:11"
+    output.to_s.must_include("was derived from value of type 'str' at '#{origin}'", output.to_s)
+    output.to_s.must_include(%({"msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '#{origin}'. Conditionals must have a boolean result."}), output.to_s)
+    # The when: value token is the pre-fix mislabel.
+    output.to_s.wont_include("was derived from value of type 'str' at '#{File.join(dir, "roles", "testrole", "tasks", "main.yml")}:7:9'", output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
   # An assert:'s folded that: list whose EARLIER items are wrapped YAML
   # scalars (a multi-line `in [...]` membership test) used to end the
   # Origin locator's item scan at the first continuation line, so a
