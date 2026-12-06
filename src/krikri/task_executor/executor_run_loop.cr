@@ -4229,7 +4229,7 @@ module Krikri
       # module is the 2.19.11-observed exception (module resolved before
       # arg templating) handled by the guard above. Same bookkeeping
       # when_passes? would have performed.
-      if task.unavailable_module && python_module_source_for(task).nil? && import_gate_source_for(task).nil?
+      if task.unavailable_module && python_module_source_for(task).nil? && import_gate_source_for(task, vars_context).nil?
         # The exit-4 accounting for an unported module registers HERE,
         # after arg finalization succeeded (and only for a module that will
         # NOT run - a role-private library/ source dispatches below and is
@@ -4768,22 +4768,23 @@ module Krikri
 
       # An unported module family that imports a client library at MODULE
       # level (`k8s`/kubernetes.core.k8s, issue #1155;
-      # community.libvirt.virt, issue #1742) runs its synthesized import
-      # gate on the target instead of taking the unavailable-module skip
-      # above: on a target without that library real ansible fails the
-      # task with the module's own missing-library text before touching
-      # anything - a failed task, never a skip. When the gate reports the
-      # libraries importable, the module would go on to talk to a cluster
-      # this engine cannot reach either, so the designed unavailable-module
+      # community.libvirt.virt, issue #1742; openstack.cloud's `os_*`
+      # spellings, issue #2401) runs its synthesized import gate on the
+      # target instead of taking the unavailable-module skip above: on a
+      # target without that library real ansible fails the task with the
+      # module's own missing-library text before touching anything - a
+      # failed task, never a skip. When the gate reports the libraries
+      # importable, the module would go on to talk to a cluster/cloud this
+      # engine cannot reach either, so the designed unavailable-module
       # skip applies from here - registration included, exactly where the
       # skip above would have done it.
-      if task.unavailable_module && (gate_source = import_gate_source_for(task))
+      if task.unavailable_module && (gate_source = import_gate_source_for(task, vars_context))
         result = execute_python_module(task, gate_source, substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
         result = InvocationInjection.strip(result) unless InvocationInjection.enabled?(vars_context)
-        if result.as_h?.try { |gate_result| gate_result.has_key?("_krikri_k8s_lib_present") || gate_result.has_key?("_krikri_libvirt_libs_present") }
+        if import_gate_passed?(result)
           register_unavailable_module(task, vars_context)
           # A LOOPED caller (defer_loop_stats) must not print or book-keep
           # here: like the skip above, its "skipping:" line prints from
@@ -5621,43 +5622,25 @@ module Krikri
       ) || action_plugin_source_for(task)
     end
 
-    # The spellings of the kubernetes.core.k8s module an unported task can
-    # carry (the bare short name real roles overwhelmingly write, plus the
-    # collection's own and pre-rename FQCNs). Each dispatches the
-    # synthesized k8s import gate (PythonModuleRunner.k8s_import_gate_source)
-    # instead of the unavailable-module skip, because the family fails at
-    # MODULE level on a target without the `kubernetes` client library - a
-    # failed task in real, never a skip (issue #1155).
-    K8S_IMPORT_GATE_MODULES = Set{"k8s", "kubernetes.core.k8s", "community.kubernetes.k8s"}
-
-    # community.libvirt's `virt` (domain management) is unported - unlike
-    # its virt_net/virt_pool siblings, which this engine implements over
-    # the virsh CLI - and real runs it: virt.py imports libvirt/lxml at
-    # MODULE level and fails the task with its own "<library> module is
-    # not importable" text before any domain work, under --check too
-    # because it declares supports_check_mode=True. Both spellings a task
-    # can carry route to the same gate
-    # (PythonModuleRunner.libvirt_import_gate_source), the
-    # MODULE-level-library class of k8s above (issue #1742:
-    # siavashoutadi.virt_guest's define task, exit 4 against real's 2).
-    # Only `virt` is listed: virt_install reaches the same libvirt/lxml
-    # gate through the collection's module_utils but makes none of
-    # virt.py's deprecated `_text` imports, and virt_volume does not
-    # support check mode at all, so neither shares this gate's exact
-    # output.
-    LIBVIRT_IMPORT_GATE_MODULES = Set{"virt", "community.libvirt.virt"}
-
-    # The import-gate source an unported task dispatches, or nil when no
+    # The import-gate module an unported task dispatches, or nil when no
     # gate applies (nil also means the unavailable-module skip keeps its
-    # usual behavior). A role-private `library/<name>.py` or
-    # `action_plugins/<name>.py` source still wins for every name here:
+    # usual behavior). The families, their gate sources and whether real
+    # reaches them under --check all live in ONE place,
+    # PythonModuleRunner.import_gate_for; a role-private `library/<name>.py`
+    # or `action_plugins/<name>.py` source still wins for every name here:
     # the gate only fires when no source for the name resolves.
-    private def import_gate_source_for(task : Task) : String?
+    private def import_gate_source_for(task : Task, vars_context : Hash(String, JSON::Any)) : String?
       name = task.unavailable_module || return nil
       return nil unless python_module_source_for(task).nil?
-      return PythonModuleRunner.k8s_import_gate_source if K8S_IMPORT_GATE_MODULES.includes?(name)
-      return PythonModuleRunner.libvirt_import_gate_source if LIBVIRT_IMPORT_GATE_MODULES.includes?(name)
-      nil
+      gate = PythonModuleRunner.import_gate_for(name, resolve_task_check_mode(task, vars_context)) || return nil
+      gate.source
+    end
+
+    # True when a gate ran and reported that its libraries DO import: real's
+    # module would then have gone on to do work this engine does not
+    # implement, so the designed unavailable-module skip applies instead.
+    private def import_gate_passed?(result : JSON::Any) : Bool
+      result.as_h?.try(&.has_key?(PythonModuleRunner::GATE_LIBS_PRESENT)) || false
     end
 
     # An unported module whose Ansible implementation declares no check-mode
@@ -5679,38 +5662,25 @@ module Krikri
       "community.general.consul",
     }
 
-    # The same no-check-mode behaviour, keyed on the name real's loader ENDS
-    # its redirect chain at instead of on the name the task wrote.
-    # openstack.cloud builds every module on OpenStackModule, which passes
-    # supports_check_mode=True, except `config` - a plain AnsibleModule, so
-    # real answers a --check run of it with the "remote module (...) does not
-    # support check mode" skip and does no work. Ansible-core's own builtin
-    # runtime sends the legacy bare `os_client_config` spelling there, which is
-    # what oasis_roles.molecule_openstack_ci's create.yml writes: krikri's
-    # unported-module skip printed the same "skipping:" line but then added an
-    # exit-4 "uses unimplemented plugin: os_client_config" report for work real
-    # never did (issue #2268, a --check round where the role's own later
-    # set_fact failed on both engines and real exited with the failed host's
-    # 2). Keying on the chain end covers the FQCN spelling too, since
-    # module_redirect_chain leaves an already-final name unchanged.
-    UNAVAILABLE_MODULE_TARGETS_WITHOUT_CHECK_MODE = Set{
-      "openstack.cloud.config",
-    }
-
     # Whole families whose unported modules real never runs under --check.
     # google.cloud generates every module from GcpModule, which passes no
     # supports_check_mode, and only the read-only `_info` readers opt in with
     # `GcpModule(..., supports_check_mode=True)` - so a mutating `gcp_*`
     # module is skipped by real before its body does anything, exactly like
-    # the explicit names above. Keyed on the name the task wrote (bare short
-    # form or the FQCN): listing single modules leaves the next GCP role to
-    # diverge the same way (issue #1744: tansudasli.gcp_instances'
+    # the openstack.cloud modules PythonModuleRunner.check_mode_skipped?
+    # lists. Keyed on the name the task wrote (bare short form or the FQCN):
+    # listing single modules leaves the next GCP role to diverge the same way
+    # (issue #1744: tansudasli.gcp_instances'
     # gcp_compute_disk/gcp_compute_address/gcp_compute_instance tasks on
     # rocky, where real's --check run skipped them all and exited 0 while
     # krikri reported all three modules and exited 4).
     private def unavailable_module_without_check_mode?(name : String) : Bool
       return true if UNAVAILABLE_MODULES_WITHOUT_CHECK_MODE.includes?(name)
-      return true if UNAVAILABLE_MODULE_TARGETS_WITHOUT_CHECK_MODE.includes?(CollectionIndex.module_redirect_chain(name))
+      # openstack.cloud's no-check-mode modules, keyed on the name real's
+      # redirect chain ENDS at: the legacy bare `os_*` spellings land there
+      # (issue #2268's os_client_config, issue #2401's os_keypair). Same
+      # question the import gate asks, so the two cannot disagree.
+      return true if PythonModuleRunner.check_mode_skipped?(name)
       short = name.starts_with?("google.cloud.") ? name.lchop("google.cloud.") : name
       return false unless short.starts_with?("gcp_")
       # `_info` readers run a real --check query against GCP (the deprecated
