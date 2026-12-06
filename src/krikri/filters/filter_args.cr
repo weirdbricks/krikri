@@ -444,16 +444,36 @@ module Krikri
         false
       end
 
+      # A backslash INSIDE a quoted literal escapes the character after it
+      # (Jinja/Python lexing), so `"a\""` is one literal holding `a"` and
+      # its middle quote does NOT end it. The `""`-quoted form is how the
+      # jinja-side bridge hands already-resolved arguments back to this
+      # evaluator (krikri_jinja_filters.cr re-serializes each one with
+      # JSON's own escaping), so without the escape rule a pattern that
+      # merely CONTAINS a double quote swallowed the comma after it:
+      # jenstimmerman.vaultwarden's `regex_replace('.*"([^"]+)".*',
+      # '\1')` reached regex_replace as the single pattern `"", "\1`,
+      # matched nothing, and the printed webvault version stayed
+      # `vault_version: "v2026.10.1"` instead of `v2026.10.1`
+      # (issue #2400).
       private def split_top_level_args(args : String) : Array(String)
         parts = [] of String
         current = String::Builder.new
         depth = 0
         quote : Char? = nil
+        escaped = false
 
         args.each_char do |char|
-          if q = quote
+          if escaped
+            escaped = false
             current << char
-            quote = nil if char == q
+          elsif q = quote
+            current << char
+            if char == '\\'
+              escaped = true
+            elsif char == q
+              quote = nil
+            end
           elsif char == '\'' || char == '"'
             quote = char
             current << char
@@ -621,8 +641,14 @@ module Krikri
         current = String::Builder.new
         in_quotes = false
         quote_char = ' '
+        escaped = false
 
         args.each_char do |char|
+          if escaped
+            escaped = false
+            current << char
+            next
+          end
           case char
           when '\'', '"'
             if in_quotes && char == quote_char
@@ -641,6 +667,8 @@ module Krikri
               current = String::Builder.new
             end
           else
+            # Same in-literal escape rule as #split_top_level_args.
+            escaped = true if in_quotes && char == '\\'
             current << char
           end
         end

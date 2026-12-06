@@ -225,11 +225,23 @@ module Krikri
         current = String::Builder.new
         depth = 0
         quote : Char? = nil
+        escaped = false
 
         expr.each_char do |char|
-          if q = quote
+          if escaped
+            escaped = false
             current << char
-            quote = nil if char == q
+          elsif q = quote
+            current << char
+            # A backslash inside a quoted literal escapes the character
+            # after it (Jinja/Python lexing), so `"a\"|b"` is ONE literal
+            # whose `|` must not split the chain - the same rule
+            # #split_top_level_args applies to filter arguments.
+            if char == '\\'
+              escaped = true
+            elsif char == q
+              quote = nil
+            end
           elsif char == '\'' || char == '"'
             quote = char
             current << char
