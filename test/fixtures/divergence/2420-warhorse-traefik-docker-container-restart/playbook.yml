@@ -1,0 +1,28 @@
+---
+# warhorse.traefik_docker's `restart traefik container` handler
+# (handlers/main.yml), reached when `setup : create traefik configuration`
+# changes the container's config file. The role's own default for
+# traefik_container_name ('traefik') is inlined in place of the `{{ }}`
+# variable, and the task is pointed at the Docker-API stub beside this
+# playbook: the restart is what is being pinned, so the role's apt/docker
+# prep tasks (which need a real host) are left out.
+#
+# The stub reports the running container that the role's own
+# `setup : start traefik container` task left behind. It listens on a
+# loopback port rather than a unix socket because the suite replays the
+# case from a deep scratch path, longer than AF_UNIX allows.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Serve the Docker-API stub
+      ansible.builtin.shell: |
+        python3 {{ playbook_dir }}/fake-docker-api.py 23780 30 >/dev/null 2>&1 &
+        sleep 1
+      changed_when: false
+
+    - name: restart traefik container
+      community.docker.docker_container:
+        name: 'traefik'
+        restart: true
+        docker_host: 'tcp://127.0.0.1:23780'

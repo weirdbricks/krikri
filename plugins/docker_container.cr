@@ -109,6 +109,12 @@ module Krikri
   # - pull: bool, default true - pull image: if not already present locally
   # - recreate: bool, default false - force recreate even if image/command
   #   already match
+  # - restart: bool, default false - with state: started/healthy, restart a
+  #   matching RUNNING container (always `changed`, since the restart is
+  #   never idempotent). A matching container that is not running is just
+  #   started (real's own `not container.running` branch wins over its
+  #   restart branch), and state: present/stopped ignore the option
+  #   entirely - matches real's if/elif chain in present().
   # - networks: JSON array of `{"name": ..., "aliases": [...], "links":
   #   [...], "ipv4_address": ..., "ipv6_address": ...}` - additional
   #   networks to connect the container to, beyond whatever
@@ -227,14 +233,16 @@ module Krikri
     # Ansible's own wrapper for a DockerException escaping the module body.
     API_ERROR_PREFIX = "An unexpected Docker error occurred: "
 
-    # Raised by the start paths below with the already-formatted failure
-    # message. Real's container_start (module_utils/module_container/
-    # module.py) catches ANY exception from the start call and fails with
-    # "Error starting container <id>: <SDK text>" - for a fresh
-    # create-and-start exactly as much as for starting an existing
-    # stopped container - so the SDK's APIError rendering must NOT get
-    # the generic "An unexpected Docker error occurred:" prefix here.
-    class StartFailure < Exception
+    # Raised by the start/restart paths below with the already-formatted
+    # failure message. Real's container_start and container_restart
+    # (module_utils/module_container/module.py) each catch ANY exception
+    # from their own call and fail with "Error starting container <id>:
+    # <SDK text>" / "Error restarting container <id>: <SDK text>" - the
+    # former for a fresh create-and-start exactly as much as for starting
+    # an existing stopped container - so the SDK's APIError rendering must
+    # NOT get the generic "An unexpected Docker error occurred:" prefix
+    # here.
+    class ContainerOperationFailure < Exception
     end
 
     def execute : PluginResult
@@ -275,7 +283,7 @@ module Krikri
         needs_recreate, parsed_networks, healthy_max_wait, check_mode)
     rescue ex : PluginHelpers::DockerSdkError::ImagePullError
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")
-    rescue ex : StartFailure
+    rescue ex : ContainerOperationFailure
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")
     rescue ex : KrikriDocker::Errors::DockerAPIError
       PluginResult.new(changed: false, failed: true, msg: "#{API_ERROR_PREFIX}#{PluginHelpers::DockerSdkError.api_error_text(client, @params, ex)}")
@@ -378,6 +386,8 @@ module Krikri
         actions << created_action(name)
       elsif msg.includes?("would be stopped")
         actions << stopped_action(previous_id)
+      elsif msg.includes?("would be restarted")
+        actions << restarted_action(previous_id)
       elsif msg.includes?("would be started")
         actions << started_action(previous_id)
       elsif msg.includes?("would be removed")
@@ -400,13 +410,32 @@ module Krikri
       JSON::Any.new({"started" => JSON::Any.new(container_id || "")})
     end
 
+    # Same shape as stopped_action: real's container_restart records the
+    # raw stop_timeout: option (null when the task never set it), not the
+    # defaulted timeout it hands the daemon.
+    private def restarted_action(container_id : String?) : JSON::Any
+      JSON::Any.new({
+        "restarted" => JSON::Any.new(container_id || ""),
+        "timeout"   => stop_timeout_action_value,
+      })
+    end
+
     # Ansible's own `timeout` is the stop_timeout: option, which has no
     # default - a task that never set it records an explicit null.
     private def stopped_action(container_id : String?) : JSON::Any
       JSON::Any.new({
         "stopped" => JSON::Any.new(container_id || ""),
-        "timeout" => JSON::Any.new(@params["stop_timeout"]?),
+        "timeout" => stop_timeout_action_value,
       })
+    end
+
+    # stop_timeout: is an int option, so real's action dict carries a
+    # JSON number (live-verified: `"timeout": 7`, not `"7"`); params
+    # reach a plugin as strings, hence the conversion here rather than in
+    # both action builders.
+    private def stop_timeout_action_value : JSON::Any
+      raw = @params["stop_timeout"]?
+      raw ? JSON::Any.new(raw.to_i64) : JSON::Any.new(nil)
     end
 
     private def created_action(name : String) : JSON::Any
@@ -603,6 +632,10 @@ module Krikri
         return start_existing(api, name, existing, requested_networks, check_mode)
       end
 
+      if start && true?(@params["restart"]?)
+        return restart_existing(api, name, existing, requested_networks, check_mode)
+      end
+
       no_op_networks_result(api, existing.id, requested_networks, check_mode, "Container #{name} already #{start ? "started" : "present"}")
     end
 
@@ -732,11 +765,11 @@ module Krikri
 
     # The one start call every state=started flow funnels through, so the
     # failure wording matches real's container_start exactly (see
-    # StartFailure above).
+    # ContainerOperationFailure above).
     private def start_container!(api : KrikriDocker::API, container_id : String) : Nil
       api.containers.start(container_id)
     rescue ex : KrikriDocker::Errors::DockerAPIError
-      raise StartFailure.new("Error starting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      raise ContainerOperationFailure.new("Error starting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
     end
 
     private def start_existing(
@@ -756,13 +789,46 @@ module Krikri
         # error: Code: 304 Message: No response body" failed the task
         # where ansible-playbook's warm run reported ok).
         unless ex.message.try(&.includes?("Code: 304"))
-          raise StartFailure.new("Error starting container #{existing.id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+          raise ContainerOperationFailure.new("Error starting container #{existing.id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
         end
         connected, disconnected = sync_networks!(api, existing.id, requested_networks)
         return PluginResult.new(changed: false, failed: false, msg: "Container #{name} already started#{network_suffix(connected, disconnected)}")
       end
       connected, disconnected = sync_networks!(api, existing.id, requested_networks)
       PluginResult.new(changed: true, failed: false, msg: "Started container #{name}#{network_suffix(connected, disconnected)}")
+    end
+
+    # restart: true on a matching running container. Ansible's present()
+    # reaches this only from its own `elif state in ("started",
+    # "healthy") and self.param_restart` branch - i.e. never for a
+    # container that is not running (the start branch above wins, which
+    # is why that check comes first here too), and never for
+    # state: present/stopped (ensure_present is only called with
+    # start: true for the started/healthy states). Real reports the
+    # restart through container_restart, which always sets
+    # results["changed"] = True, restart being non-idempotent by
+    # definition.
+    private def restart_existing(
+      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary,
+      requested_networks : Array(RequestedNetwork), check_mode : Bool,
+    ) : PluginResult
+      return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be restarted") if check_mode
+
+      connected, disconnected = sync_networks!(api, existing.id, requested_networks)
+      restart_container!(api, existing.id)
+      PluginResult.new(changed: true, failed: false, msg: "Restarted container #{name}#{network_suffix(connected, disconnected)}")
+    end
+
+    # Docker's restart endpoint is a stop followed by a start (with the
+    # daemon's own default stop timeout, which is what real's
+    # `stop_timeout or 10` resolves to as well), so the two typed
+    # endpoint calls reproduce it without reaching under the
+    # krikri-docker shard's API.
+    private def restart_container!(api : KrikriDocker::API, container_id : String) : Nil
+      api.containers.stop(container_id)
+      api.containers.start(container_id)
+    rescue ex : KrikriDocker::Errors::DockerAPIError
+      raise ContainerOperationFailure.new("Error restarting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
     end
 
     # Shared tail for the "nothing about image/command/run-state needs to

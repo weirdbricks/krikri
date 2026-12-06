@@ -1,0 +1,12 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Serve the Docker-API stub] ***********************************************
+ok: [localhost]
+
+TASK [restart traefik container] ***********************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
