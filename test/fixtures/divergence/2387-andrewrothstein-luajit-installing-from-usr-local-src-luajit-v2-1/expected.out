@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Installing from << error 1 - 'luajit_src_root_dir' is undefined >>...] ***
+[ERROR]: Task failed: Error processing keyword 'become': 'luajit_escalate' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Installing from {{ luajit_src_root_dir }}...
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'become': 'luajit_escalate' is undefined
+Origin: <WORK>/playbook.yml:9:15
+
+7   tasks:
+8     - name: Installing from {{ luajit_src_root_dir }}...
+9       become: '{{ luajit_escalate }}'
+                ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'become': 'luajit_escalate' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'luajit_src_root_dir' is undefined
+Origin: <WORK>/playbook.yml:8:13
+
+6   gather_facts: true
+7   tasks:
+8     - name: Installing from {{ luajit_src_root_dir }}...
+              ^ column 13
+

@@ -1,0 +1,14 @@
+---
+# The task krikri-role-tester extracted from andrewrothstein.luajit; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Installing from {{ luajit_src_root_dir }}...
+      become: '{{ luajit_escalate }}'
+      become_user: root
+      ansible.builtin.command: make install
+      args:
+        chdir: '{{ luajit_src_root_dir }}'
+        creates: '{{ luajit_target_exe }}'

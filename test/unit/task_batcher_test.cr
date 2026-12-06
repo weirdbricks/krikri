@@ -19,6 +19,16 @@ private def plan_play(plays_yaml : String) : Array(Array(String))
   Krikri::TaskBatcher.plan(playbook.plays[0].tasks).map { |group| group.map(&.name) }
 end
 
+private def indirect_task(param : String, value : String) : Krikri::Task
+  t = Krikri::Task.new("member", "ansible.builtin.command")
+  t.params[param] = value
+  t
+end
+
+private def indirect_vars(**entries : String) : Hash(String, JSON::Any)
+  entries.to_h.transform_keys(&.to_s).transform_values { |value| JSON::Any.new(value) }
+end
+
 describe Krikri::TaskBatcher do
   it "groups a run of fully independent tasks into a single batch" do
     tasks = [task("a"), task("b"), task("c")]
@@ -620,5 +630,72 @@ describe Krikri::TaskBatcher do
       YAML
 
     groups.must_equal([["update lists"], ["install python"]])
+  end
+
+  # Issue #2387: the register name was invisible to `plan` because it only
+  # appears inside a VARIABLE's own unrendered value, which batch-build then
+  # rendered before the task producing that register had run.
+  describe "reaches_register_through_vars?" do
+    it "reaches a register one variable away from the task's own text" do
+      t = indirect_task("creates", "{{ target_exe }}")
+      context = indirect_vars(target_exe: "/usr/local/bin/luajit-{{ luajit_relver.content | b64decode }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, ["luajit_relver"]).must_equal(true)
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, ["another_register"]).must_equal(false)
+    end
+
+    it "walks more than one variable hop" do
+      t = indirect_task("creates", "{{ target_exe }}")
+      context = indirect_vars(target_exe: "{{ install_root }}/luajit", install_root: "/opt/{{ relver.out }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, ["relver"]).must_equal(true)
+    end
+
+    it "does not match a longer identifier that merely starts with the register name" do
+      t = indirect_task("creates", "{{ target_exe }}")
+      context = indirect_vars(target_exe: "/opt/{{ relver_txt }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, ["relver"]).must_equal(false)
+    end
+
+    it "sees the dependency through a when: and a changed_when: as well" do
+      guarded = Krikri::Task.new("guarded", "ansible.builtin.command")
+      guarded.when_condition = "slurped_txt | length > 0"
+      changed = Krikri::Task.new("changed", "ansible.builtin.command")
+      changed.changed_when = "slurped_txt != ''"
+      context = indirect_vars(slurped_txt: "{{ slurped.content | b64decode | trim }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(guarded, context, ["slurped"]).must_equal(true)
+      Krikri::TaskBatcher.reaches_register_through_vars?(changed, context, ["slurped"]).must_equal(true)
+    end
+
+    # Batch-build post-validates the keywords too, so a keyword templating an
+    # indirect register fails the task exactly like an arg does.
+    it "sees the dependency through a keyword batch-build post-validates" do
+      user = Krikri::Task.new("user", "ansible.builtin.command")
+      user.become_user = "{{ service_user }}"
+      env = Krikri::Task.new("env", "ansible.builtin.command")
+      env.environment = {"PATH" => "{{ install_root }}/bin"}
+      context = indirect_vars(service_user: "{{ account.out | trim }}", install_root: "/opt/{{ account.out | trim }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(user, context, ["account"]).must_equal(true)
+      Krikri::TaskBatcher.reaches_register_through_vars?(env, context, ["account"]).must_equal(true)
+    end
+
+    it "walks a container variable as its JSON text" do
+      t = indirect_task("creates", "{{ paths.exe }}")
+      context = Hash(String, JSON::Any){
+        "paths" => JSON.parse(%({"exe": "/opt/{{ relver.out }}", "link": "/usr/bin/x"})),
+      }
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, ["relver"]).must_equal(true)
+    end
+
+    it "answers false when the run has produced no register yet" do
+      t = indirect_task("creates", "{{ target_exe }}")
+      context = indirect_vars(target_exe: "/opt/{{ relver.out }}")
+
+      Krikri::TaskBatcher.reaches_register_through_vars?(t, context, [] of String).must_equal(false)
+    end
   end
 end

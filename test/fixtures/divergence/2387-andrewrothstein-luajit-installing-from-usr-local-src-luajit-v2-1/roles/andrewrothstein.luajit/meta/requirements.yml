@@ -1,0 +1,5 @@
+---
+- name: andrewrothstein.git
+  version: v3.2.11
+- name: andrewrothstein.gcc_toolbox
+  version: 2.1.0
