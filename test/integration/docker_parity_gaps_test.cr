@@ -206,3 +206,82 @@ describe "docker compose CLI-client prefix (--host)" do
     cleanup_docker_local_objects
   end
 end
+
+# warhorse.traefik_docker's `restart traefik container` handler (issue
+# #2420): `docker_container: name: ... restart: true` over a container the
+# role's previous task already started. Real's present() reaches its
+# restart branch for a matching RUNNING container and reports changed
+# through container_restart, which always sets results["changed"] = True -
+# restart is non-idempotent by definition. krikri ignored the option
+# entirely and reported ok, so the handler's result and the recap's
+# changed counter differed.
+describe "docker_container restart" do
+  serial!
+
+  it "restarts a matching running container and reports changed every time", tags: :docker do
+    skip_unless_live_docker
+    skip("no podman socket at #{PODMANN_SOCKET_PATH}") unless podman_socket?
+    name = "krikri-spec___#{Process.pid}-restart"
+    begin
+      created = PluginSpecHelper.run("docker_container", {
+        "name"        => name,
+        "image"       => "docker.io/library/alpine:latest",
+        "command"     => "sleep 30",
+        "docker_host" => PODMANN_SOCKET,
+      })
+      falsey?(created["failed"]?.try(&.as_bool)).must_equal(true, created.to_json)
+      first_start = created["container"].as_h["State"].as_h["StartedAt"].as_s
+
+      result = PluginSpecHelper.run("docker_container", {
+        "name"        => name,
+        "restart"     => "true",
+        "docker_host" => PODMANN_SOCKET,
+      })
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true, result.to_json)
+      result["changed"].as_bool.must_equal(true)
+      # The daemon really restarted it, not just reported changed.
+      result["container"].as_h["State"].as_h["StartedAt"].as_s.wont_equal(first_start)
+
+      # A second identical run is changed again: this is the one
+      # documented non-idempotent option (real warns about exactly that).
+      again = PluginSpecHelper.run("docker_container", {
+        "name"        => name,
+        "restart"     => "true",
+        "docker_host" => PODMANN_SOCKET,
+      })
+      again["changed"].as_bool.must_equal(true)
+    ensure
+      PluginSpecHelper.run("docker_container", {"name" => name, "state" => "absent", "docker_host" => PODMANN_SOCKET})
+    end
+  end
+
+  it "ignores restart: true outside the started/healthy states (real's if/elif order)", tags: :docker do
+    skip_unless_live_docker
+    skip("no podman socket at #{PODMANN_SOCKET_PATH}") unless podman_socket?
+    name = "krikri-spec___#{Process.pid}-restart-present"
+    begin
+      created = PluginSpecHelper.run("docker_container", {
+        "name"        => name,
+        "image"       => "docker.io/library/alpine:latest",
+        "command"     => "sleep 30",
+        "docker_host" => PODMANN_SOCKET,
+      })
+      falsey?(created["failed"]?.try(&.as_bool)).must_equal(true, created.to_json)
+      first_start = created["container"].as_h["State"].as_h["StartedAt"].as_s
+
+      result = PluginSpecHelper.run("docker_container", {
+        "name"        => name,
+        "image"       => "docker.io/library/alpine:latest",
+        "command"     => "sleep 30",
+        "state"       => "present",
+        "restart"     => "true",
+        "docker_host" => PODMANN_SOCKET,
+      })
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true, result.to_json)
+      result["changed"].as_bool.must_equal(false)
+      result["container"].as_h["State"].as_h["StartedAt"].as_s.must_equal(first_start)
+    ensure
+      PluginSpecHelper.run("docker_container", {"name" => name, "state" => "absent", "docker_host" => PODMANN_SOCKET})
+    end
+  end
+end
