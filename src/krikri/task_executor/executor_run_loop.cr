@@ -1796,6 +1796,21 @@ module Krikri
                      "Error while evaluating conditional: #{ex.message}"
                    end
           raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{detail}")
+        rescue ex : Krikri::TestPluginError
+          # A TEST plugin's runtime failure while RENDERING an all-template
+          # clause is the same conditional-evaluation failure class as the
+          # unbraced form's (the twin rescue around the evaluate call below
+          # already covers that one): real runs the whole `{{ ... }}` when:
+          # through its template engine, so the version test's own
+          # validation error comes back worded exactly as there
+          # (live-verified vs 2.21.6 on `when: "{{ reg.stdout is
+          # version('8.0', '<') }}"` over a check-mode-skipped register,
+          # whose stdout is empty). Unrescued, the raise escaped substitute
+          # and crashed the whole run when the task was at the top level,
+          # and inside an include_tasks: file it degraded into a per-task
+          # "Failed to load included tasks: ..." failure (ctorgalson.vim,
+          # issue #2392).
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}", ex.cause_text)
         end
 
         # Real re-runs the empty check on an all-template clause's render

@@ -1,0 +1,15 @@
+---
+# The role's own tasks/setup.yml:3-14, verbatim. Under --check the shell task
+# never runs, so real registers stdout as an empty string and the version test
+# on it raises - the failure this case pins.
+- name: Get Vim version.
+  ansible.builtin.shell: "set -o pipefail && (vim --version | head -n1 | awk '{ print $5 }') || test $? -eq 141"
+  args:
+    executable: "/bin/bash"
+  register: vim_version_string
+  changed_when: false
+
+- name: Make sure it even makes sense to continue.
+  ansible.builtin.fail:
+    msg: "Vim does not support native package management in versions lower than 8.0."
+  when: "{{ vim_version_string.stdout is version('8.0', '<') }}"
