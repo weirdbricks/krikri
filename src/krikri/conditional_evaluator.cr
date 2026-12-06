@@ -197,6 +197,36 @@ module Krikri
     # (...) was derived from value of type 'NoneType'. Conditionals must
     # have a boolean result." rather than being silently treated as false.
     class ConditionalBooleanError < Exception
+      # The canonical non-boolean conditional failure. Every emitter builds
+      # it here so the sentence, the reported Python truthiness and the
+      # native type name can never drift apart: ansible-core type-checks the
+      # condition's own VALUE and prints
+      #
+      #   Conditional result (<python truthiness>) was derived from value of
+      #   type '<python type name>'. Conditionals must have a boolean result.
+      #
+      # *origin_clause* is the already-quoted ` at '...'` lineage clause the
+      # engine can resolve at evaluation time (empty otherwise).
+      def self.for_result(python_truthy : Bool, native_type : String, origin_clause : String = "") : ConditionalBooleanError
+        new("Conditional result (#{python_truthy ? "True" : "False"}) was derived from value of type '#{native_type}'#{origin_clause}. " \
+            "Conditionals must have a boolean result.")
+      end
+
+      # The other way a conditional fails its type requirements: the result
+      # is the omit sentinel, which real rejects before any type check.
+      def self.omit_scalar : ConditionalBooleanError
+        new("A template was resolved to an Omit scalar.")
+      end
+    end
+
+    # ansible-core 2.21's label for a conditional-evaluation failure, naming
+    # the clause that raised it: "A 'when' expression failed", "A
+    # 'changed_when' expression failed", "An 'until' expression failed".
+    # Every when:/until:/changed_when:/failed_when: emitter prefixes its
+    # detail with this one label, so the block, the caused-by stanza and the
+    # fatal msg can never disagree about which clause failed.
+    def self.conditional_clause_label(clause_key : String) : String
+      "#{clause_key == "until" ? "An" : "A"} '#{clause_key}' expression failed"
     end
 
     # Raised only when *raise_undefined* is true (currently: task-level
@@ -1935,9 +1965,7 @@ module Krikri
       # source itself.
       if content = quoted_string_literal(deciding)
         if strict && !allow_broken_conditionals?
-          raise ConditionalBooleanError.new(
-            "Conditional result (#{content.empty? ? "False" : "True"}) was derived from value of type 'str'. " \
-            "Conditionals must have a boolean result.")
+          raise ConditionalBooleanError.for_result(!content.empty?, "str")
         end
         return !content.empty?
       end
@@ -2025,17 +2053,15 @@ module Krikri
         # Same Omit treatment #evaluate_truthiness gives a String result
         # (live-verified vs 2.19.11 there): the Omit wording, not a
         # generic type error, is what the task reports.
-        raise ConditionalBooleanError.new("A template was resolved to an Omit scalar.")
+        raise ConditionalBooleanError.omit_scalar
       end
       # "undefined" is the unresolved-lookup sentinel and "True"/"False"
       # a preserved-boolean-template's rendering - the same carve-outs
       # the bare variable's String gate keeps, never typing them as the
       # call's own non-boolean result.
       unless value == "undefined" || value == "True" || value == "False"
-        raise ConditionalBooleanError.new(
-          "Conditional result (#{value.empty? ? "False" : "True"}) was derived from value of type 'str'" +
-          strict_boolean_origin_clause(expr, vars, raise_undefined) +
-          ". Conditionals must have a boolean result.")
+        raise ConditionalBooleanError.for_result(!value.empty?, "str",
+          strict_boolean_origin_clause(expr, vars, raise_undefined))
       end
     end
 
@@ -4280,17 +4306,13 @@ module Krikri
         when Hash
           render_container_leaves_strictly(resolved, vars)
           if strict && !allow_broken_conditionals?
-            raise ConditionalBooleanError.new(
-              "Conditional result (#{raw.empty? ? "False" : "True"}) was derived from value of type 'dict'. " \
-              "Conditionals must have a boolean result.")
+            raise ConditionalBooleanError.for_result(!raw.empty?, "dict")
           end
           return !raw.empty?
         when Array
           render_container_leaves_strictly(resolved, vars)
           if strict && !allow_broken_conditionals?
-            raise ConditionalBooleanError.new(
-              "Conditional result (#{raw.empty? ? "False" : "True"}) was derived from value of type 'list'. " \
-              "Conditionals must have a boolean result.")
+            raise ConditionalBooleanError.for_result(!raw.empty?, "list")
           end
           return !raw.empty?
         end
@@ -4346,22 +4368,14 @@ module Krikri
           # through here (issue #73).
           unless raw_value == "undefined" || raw_value == "True" || raw_value == "False" ||
                  raw_value == Krikri::OMIT_SENTINEL
-            raise ConditionalBooleanError.new(
-              "Conditional result (#{raw_value.empty? ? "False" : "True"}) was derived from value of type 'str'. " \
-              "Conditionals must have a boolean result.")
+            raise ConditionalBooleanError.for_result(!raw_value.empty?, "str")
           end
         when Int32, Int64
-          raise ConditionalBooleanError.new(
-            "Conditional result (#{raw_value == 0 ? "False" : "True"}) was derived from value of type 'int'. " \
-            "Conditionals must have a boolean result.")
+          raise ConditionalBooleanError.for_result(raw_value != 0, "int")
         when Float64
-          raise ConditionalBooleanError.new(
-            "Conditional result (#{raw_value == 0 ? "False" : "True"}) was derived from value of type 'float'. " \
-            "Conditionals must have a boolean result.")
+          raise ConditionalBooleanError.for_result(raw_value != 0.0, "float")
         when Array
-          raise ConditionalBooleanError.new(
-            "Conditional result (#{raw_value.empty? ? "False" : "True"}) was derived from value of type 'list'. " \
-            "Conditionals must have a boolean result.")
+          raise ConditionalBooleanError.for_result(!raw_value.empty?, "list")
         end
       end
 
@@ -4400,7 +4414,7 @@ module Krikri
         # Checked before the strict boolean-type gate so the Omit error -
         # not a generic type error - is what the task reports.
         if value == Krikri::OMIT_SENTINEL
-          raise ConditionalBooleanError.new("A template was resolved to an Omit scalar.")
+          raise ConditionalBooleanError.omit_scalar
         end
         # "undefined" - this codebase's own sentinel for an unresolved
         # lookup/filter result (e.g. `regex_search()`'s own "no match"
@@ -4414,9 +4428,7 @@ module Krikri
         # by the general rule, so the handler fired unconditionally
         # regardless of whether `mount_requests` actually mentioned swap.
         if strict && value == "undefined"
-          raise ConditionalBooleanError.new(
-            "Conditional result (False) was derived from value of type 'NoneType'. " \
-            "Conditionals must have a boolean result.")
+          raise ConditionalBooleanError.for_result(false, "NoneType")
         end
         if python_truthiness
           # Real Python/Jinja truthiness: EVERY non-empty string is
@@ -4436,9 +4448,7 @@ module Krikri
       when Float64
         value != 0.0
       when Nil
-        raise ConditionalBooleanError.new(
-          "Conditional result (False) was derived from value of type 'NoneType'. " \
-          "Conditionals must have a boolean result.") if strict
+        raise ConditionalBooleanError.for_result(false, "NoneType") if strict
         false
       else
         true
@@ -4826,9 +4836,7 @@ module Krikri
             nil
           end
           if structured_dict
-            raise ConditionalBooleanError.new(
-              "Conditional result (#{structured_dict.empty? ? "False" : "True"}) was derived from value of type 'dict'. " \
-              "Conditionals must have a boolean result.")
+            raise ConditionalBooleanError.for_result(!structured_dict.empty?, "dict")
           end
         end
         return json_any_to_value(parsed)
@@ -4983,9 +4991,7 @@ module Krikri
               # would otherwise be exempted as if it were a preserved
               # bool. The sentinels keep their own handling further down.
               unless typed_raw == "undefined" || typed_raw == Krikri::OMIT_SENTINEL
-                raise ConditionalBooleanError.new(
-                  "Conditional result (#{typed_raw.empty? ? "False" : "True"}) was derived from value of type 'str'. " \
-                  "Conditionals must have a boolean result.")
+                raise ConditionalBooleanError.for_result(!typed_raw.empty?, "str")
               end
             end
           end
@@ -5018,9 +5024,7 @@ module Krikri
           if strict && !allow_broken_conditionals? &&
              (raw_str = value.raw.as?(String)) && (raw_str == "True" || raw_str == "False") &&
              !raw_str.includes?("{{") && !raw_str.includes?("{%")
-            raise ConditionalBooleanError.new(
-              "Conditional result (True) was derived from value of type 'str'. " \
-              "Conditionals must have a boolean result.")
+            raise ConditionalBooleanError.for_result(true, "str")
           end
           json_any_to_value(value)
         end

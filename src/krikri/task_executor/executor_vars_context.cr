@@ -7934,14 +7934,11 @@ module Krikri
         # undefined variable, or a fresh fallback value, has no lineage to
         # follow, and when even a pass-through value's origin can't be
         # found, the compound when:-token labeling below stays in charge
-        # rather than guessing.
-        if (h = host) && (m = raw.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*d(?:efault)?\s*\((.*)\)\s*\z/))
-          ident = m[1]
-          value = build_vars_context(task, h)[ident]?
-          if value && (default_arg_count(m[2]) == 1 || value.raw.is_a?(String)) &&
-             var_origin_for(task, h, ident, runtime_marker: true)
-            return decorate_conditional_value_origin(task, msg, h, ident, clause_key, clause_raw)
-          end
+        # rather than guessing. The chain walk below reaches the same
+        # helper for a `NAME | d(...)` operand that DECIDES an and/or
+        # chain, so both spellings resolve one way only.
+        if (h = host) && (ident = default_pass_through_variable(task, h, raw))
+          return decorate_conditional_value_origin(task, msg, h, ident, clause_key, clause_raw)
         end
         # The same pass-through rule reaches a subscripted/dotted operand
         # (`repositories['ubuntu'] | default(false)`): the tested value is
@@ -8201,6 +8198,30 @@ module Krikri
       value.try(&.as_s?)
     end
 
+    # The variable whose own stored value a `default`-pass-through operand
+    # tests, or nil when *operand* is not that shape.
+    #
+    # ansible's `default`/`d` filter hands a DEFINED value back unchanged, so
+    # an operand spelled `NAME | d(...)` tests NAME's own value and real
+    # labels the strict non-boolean failure with NAME's DEFINING site, exactly
+    # as a bare `NAME` would (issue #2418, debops-contrib.etckeeper: the
+    # deciding operand of `(vcs == 'git' and vcs_user|d() and vcs_email|d())`
+    # is the empty role-default string, which real labels
+    # defaults/main.yml:98:22 and we labelled with the when: token). Both the
+    # whole-expression spelling and the and/or chain's deciding operand
+    # resolve through this one helper, so the two can never disagree.
+    #
+    # An undefined variable, or the boolean `d(fallback, true)` form over a
+    # falsy non-string, yields the FILTER's fresh fallback value - no lineage
+    # to follow - so those stay nil.
+    private def default_pass_through_variable(task : Task, host : Host, operand : String) : String?
+      return nil unless (m = operand.strip.match(/\A([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*d(?:efault)?\s*\((.*)\)\s*\z/m))
+      ident = m[1]
+      value = build_vars_context(task, host)[ident]? || return nil
+      return nil unless default_arg_count(m[2]) == 1 || value.raw.is_a?(String)
+      var_origin_for(task, host, ident, runtime_marker: true) ? ident : nil
+    end
+
     # The number of top-level (quote/bracket aware) arguments in a
     # `default(...)` filter's text - 0 for an empty text, 1 for the plain
     # `default(fallback)` spelling this decoration follows as a pass-through.
@@ -8297,8 +8318,8 @@ module Krikri
          (leaf = dotted_leaf_origin(task, host, [m[1], m[2]])) &&
          leaf.is_a?(FileVarOrigin) && leaf.column > 0
         decorated = with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
-      elsif (m = item.match(/\A\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*d(?:efault)?\s*\(.*\)\s*\z/)) &&
-            (origin = var_origin_for(task, host, m[1], runtime_marker: true)) &&
+      elsif (name = default_pass_through_variable(task, host, item)) &&
+            (origin = var_origin_for(task, host, name, runtime_marker: true)) &&
             (clause_body = assert_that_origin_clause(task, origin, item))
         decorated = with_origin_clause(msg, clause_body)
       elsif (deciding = deciding_bare_operand(task, host, item)) &&
@@ -8343,19 +8364,22 @@ module Krikri
       end
     end
 
-    # The bare-variable operand whose own value an `a and b` / `a or b`
-    # chain returned (first falsy for `and`, first truthy for `or`), or nil
-    # when the chain mixes operators, reaches a non-variable operand first
-    # (`not x` and comparisons yield bools, filters/calls create fresh
-    # values) or the variable is unresolvable. A `NAME is defined` operand
-    # is transparent to the chain's result value (it evaluates to a real
-    # boolean that `and`/`or` passes through), so real attributes the
-    # non-boolean result to the next deciding operand's own value.
+    # The variable operand whose own value an `a and b` / `a or b` chain
+    # returned (first falsy for `and`, first truthy for `or`), or nil when the
+    # chain mixes operators, the deciding operand is a fresh value of its own
+    # (a comparison's bool, a filter/call result) or the variable is
+    # unresolvable. A `NAME is defined` operand is transparent to the chain's
+    # result value (it evaluates to a real boolean that `and`/`or` passes
+    # through), so real attributes the non-boolean result to the next deciding
+    # operand's own value.
     private def deciding_bare_operand(task : Task, host : Host, expr : String) : String?
+      # A `when:` clause spelled `(a and b and c)` wraps the whole chain, so
+      # the outer pair has to come off before the split - otherwise it lands
+      # on the first/last operand and hides every operand in between.
+      expr = strip_chain_operand(expr)
       # Operands after the deciding one are never evaluated (short-circuit),
       # so they may be comparisons (`nvm_dir and nvm_profile == '.bashrc'`
-      # with nvm_dir "" is labeled by nvm_dir); any non-bare operand BEFORE
-      # the deciding one bails out below.
+      # with nvm_dir "" is labeled by nvm_dir).
       is_or = expr.matches?(/\sor\s/)
       return nil if is_or && expr.matches?(/\sand\s/)
       operands = expr.split(is_or ? /\s+or\s+/ : /\s+and\s+/)
@@ -8387,16 +8411,49 @@ module Krikri
           return nil if (!python_truthy_value?(value.raw)) == is_or
           next
         end
-        return nil unless operand.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-        value = vars[operand]? || (return nil)
-        return operand if python_truthy_value?(value.raw) == is_or
+        # A bare variable, or a `NAME | d(...)` pass-through operand whose
+        # own stored value is exactly what the chain returns: that value is
+        # the one real labels, so report the NAME whose origin the caller
+        # resolves.
+        if (name = operand_variable(task, host, operand))
+          value = vars[name]? || (return nil)
+          return name if python_truthy_value?(value.raw) == is_or
+          next
+        end
+        # Any other operand (a comparison, an `is` test, a filter call) has
+        # no variable of its own to attribute: judge its truthiness exactly
+        # as Jinja would and keep walking while it agrees with the operator.
+        # When it DECIDES the chain its own value is the result - a fresh
+        # value real labels with the clause token - and when it cannot be
+        # judged at all, the caller's clause-token labeling stays in charge.
+        truthy = chain_operand_truthy?(operand, vars)
+        return nil if truthy.nil? || truthy == is_or
       end
       # No operand decided the chain, so every operand's truthiness matched
       # the operator: Jinja keeps evaluating and the chain returns the LAST
       # operand's own value (`True and "x"` is "x"), which is exactly the
       # non-boolean result the strict check rejected.
       last = strip_chain_operand(operands.last)
-      return last if last.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      operand_variable(task, host, last)
+    end
+
+    # The variable whose own stored value *operand* tests: a bare name, or
+    # the `NAME | d(...)` spelling whose default filter passes a defined
+    # value through untouched. nil for every other shape (a comparison, a
+    # filter call, a literal).
+    private def operand_variable(task : Task, host : Host, operand : String) : String?
+      return operand if operand.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      default_pass_through_variable(task, host, operand)
+    end
+
+    # Python/Jinja truthiness of a chain operand that is neither a bare
+    # variable nor a `default(...)` pass-through, judged by the same lenient
+    # evaluator the condition itself went through. nil when the shape cannot
+    # be evaluated, which keeps the caller's clause-token labeling rather
+    # than guessing which operand decided.
+    private def chain_operand_truthy?(operand : String, vars : Hash(String, JSON::Any)) : Bool?
+      ConditionalEvaluator.evaluate(operand, vars, python_truthiness: true)
+    rescue
       nil
     end
 
@@ -8623,6 +8680,18 @@ module Krikri
       nil
     end
 
+    # Split ansible-core 2.21's clause label ("A 'when' expression failed: ")
+    # off a conditional failure's detail text. The wording-class matchers
+    # below key on the bare detail and re-attach the label when printing, so
+    # they all strip it through this one helper: the label set (when:/until:)
+    # and its wording live in ConditionalEvaluator.conditional_clause_label.
+    private def split_conditional_clause_label(text : String) : {String, String}
+      [WHEN_EXPRESSION_FAILED_PREFIX, UNTIL_EXPRESSION_FAILED_PREFIX].each do |prefix|
+        return {prefix, text[prefix.size..]} if text.starts_with?(prefix)
+      end
+      {"", text}
+    end
+
     # Whether a WhenEvaluationError message is a conditional-EVALUATION
     # failure (the only shape ansible-core 2.19.11 decorates with
     # the two-level [ERROR] chain block and the "Task failed: "-prefixed
@@ -8630,8 +8699,7 @@ module Krikri
     # task vars") keep their pre-existing display shape.
     private def conditional_evaluation_failure?(msg : String) : Bool
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
-      inner = inner[WHEN_EXPRESSION_FAILED_PREFIX.size..] if inner.starts_with?(WHEN_EXPRESSION_FAILED_PREFIX)
-      inner = inner[UNTIL_EXPRESSION_FAILED_PREFIX.size..] if inner.starts_with?(UNTIL_EXPRESSION_FAILED_PREFIX)
+      inner = split_conditional_clause_label(inner)[1]
       inner.starts_with?("Error while evaluating conditional:") || inner.starts_with?("Conditional result (") ||
         inner.starts_with?("Syntax error in expression:") ||
         # The delimiter class composes its message with the PERIOD form
@@ -8686,8 +8754,7 @@ module Krikri
     # failure's block for every wording class EXCEPT the compile/runtime
     # ones that end the block at the Origin (live-verified vs 2.19.11).
     private def conditional_hint_suppressed?(inner : String) : Bool
-      inner = inner[WHEN_EXPRESSION_FAILED_PREFIX.size..] if inner.starts_with?(WHEN_EXPRESSION_FAILED_PREFIX)
-      inner = inner[UNTIL_EXPRESSION_FAILED_PREFIX.size..] if inner.starts_with?(UNTIL_EXPRESSION_FAILED_PREFIX)
+      inner = split_conditional_clause_label(inner)[1]
       inner.starts_with?("Error while evaluating conditional:") ||
         inner.starts_with?("Syntax error in expression:") ||
         inner.starts_with?("Syntax error in expression.") ||
@@ -8851,13 +8918,7 @@ module Krikri
       # expression failed: ") prefixes every stanza of the block, but the
       # wording-class pattern matches below key on the bare detail - so
       # split the label off here and re-attach it when printing.
-      clause_label = ""
-      [WHEN_EXPRESSION_FAILED_PREFIX, UNTIL_EXPRESSION_FAILED_PREFIX].each do |prefix|
-        next unless inner.starts_with?(prefix)
-        clause_label = prefix
-        inner = inner[prefix.size..]
-        break
-      end
+      clause_label, inner = split_conditional_clause_label(inner)
       return unless conditional_evaluation_failure?(msg)
       return unless (task_pos = task_origin_position(task))
       path = task_pos[:path]
@@ -9018,7 +9079,7 @@ module Krikri
       # wrapper, which a meta: task's condition never passes through - and
       # "Task failed: " is that wrapper's own result prefix.
       inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
-      inner = inner[WHEN_EXPRESSION_FAILED_PREFIX.size..] if inner.starts_with?(WHEN_EXPRESSION_FAILED_PREFIX)
+      inner = split_conditional_clause_label(inner)[1]
 
       source_context = nil
       if (task_pos = task_origin_position(task)) &&
@@ -9044,7 +9105,7 @@ module Krikri
     # failed (that case's registered msg keeps the MODULE's own text - only
     # this display text carries the clause).
     private def conditional_clause_failure_text(clause_key : String, segment : String, detail : String) : String
-      "Task failed: #{segment} failed: A '#{clause_key}' expression failed: #{detail}"
+      "Task failed: #{segment} failed: #{ConditionalEvaluator.conditional_clause_label(clause_key)}: #{detail}"
     end
 
     # The matching [ERROR] block: "Task failed:" + the Action/Module
@@ -9087,7 +9148,7 @@ module Krikri
         clause_origin = ErrorBlock.origin_context(tok[0], tok[1], tok[2])
       end
 
-      label = "A '#{clause_key}' expression failed"
+      label = ConditionalEvaluator.conditional_clause_label(clause_key)
       short = detail.starts_with?("Conditional result (")
       cause = ErrorBlock::Node.new(short ? "#{label}." : "#{label}: #{detail}", source_context: clause_origin)
       if short

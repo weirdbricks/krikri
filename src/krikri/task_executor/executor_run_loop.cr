@@ -1650,7 +1650,7 @@ module Krikri
     # clause that raised it ("Task failed: A 'when' expression failed: <detail>",
     # live-captured vs 2.21.6; the same clause label rides the [ERROR] chain's
     # "caused by" stanza). 2.19 printed the detail alone.
-    WHEN_EXPRESSION_FAILED_PREFIX = "A 'when' expression failed: "
+    WHEN_EXPRESSION_FAILED_PREFIX = ConditionalEvaluator.conditional_clause_label("when") + ": "
 
     # The declaring position of a roles:/meta/main.yml `when:` clause this
     # task carries (Task#role_when_origins) - matched as the exact clause

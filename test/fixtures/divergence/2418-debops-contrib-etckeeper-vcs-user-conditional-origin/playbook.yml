@@ -1,0 +1,12 @@
+---
+# The "Set user, email for the git repository" task from
+# debops-contrib.etckeeper's tasks/main.yml, verbatim, and the role's own
+# defaults/main.yml (also verbatim, so its empty `etckeeper__vcs_user: ''` keeps
+# the line/column real's lineage names). The task's conditional fails before the
+# ini_file module could touch /etc, so the rest of the role - which needs a real
+# host - is not shipped.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - debops-contrib.etckeeper
