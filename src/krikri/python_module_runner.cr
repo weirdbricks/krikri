@@ -559,6 +559,18 @@ module Krikri
       source.includes?(MODULE_COMMON_MARKER) ? source.gsub(MODULE_COMMON_MARKER, "from ansible.module_utils.basic import *") : source
     end
 
+    # One synthesized gate module for an unported module family. `source` is
+    # Python this engine runs on the TARGET in place of the family's own
+    # module, to reproduce the failure the family's Python dependency causes.
+    record ImportGate, source : String
+
+    # The key every gate reports when its libraries DO import: nothing is
+    # missing, so real's module would have gone on to do work this engine does
+    # not implement, and the caller falls back to the designed
+    # unavailable-module skip. One key for every family keeps that test in one
+    # place (Krikri::TaskExecutor#import_gate_passed?).
+    GATE_LIBS_PRESENT = "_krikri_gate_libs_present"
+
     # The synthesized gate module for an unported `k8s` reference
     # (kubernetes.core.k8s and its renames - real roles overwhelmingly write
     # the bare short name). The module family imports the `kubernetes`
@@ -601,7 +613,7 @@ module Krikri
             module = AnsibleModule(argument_spec={}, supports_check_mode=True)
             if not KUBERNETES_IMPORTABLE:
                 module.fail_json(msg=missing_required_lib("kubernetes"))
-            module.exit_json(changed=False, _krikri_k8s_lib_present=True)
+            module.exit_json(changed=False, #{GATE_LIBS_PRESENT}=True)
 
 
         main()
@@ -656,11 +668,126 @@ module Krikri
                 module.fail_json(
                     msg='The `lxml` module is not importable. Check the requirements.'
                 )
-            module.exit_json(changed=False, _krikri_libvirt_libs_present=True)
+            module.exit_json(changed=False, #{GATE_LIBS_PRESENT}=True)
 
 
         main()
         PYTHON
+    end
+
+    # The gate for the openstack.cloud family, which ansible-core's builtin
+    # runtime reaches from the legacy bare `os_*` spellings roles still write
+    # (`os_keypair:`, `os_server:`, ...). Every module in the collection
+    # builds on the collection's OpenStackModule (config.py on a plain
+    # AnsibleModule), whose __init__ asks the module_utils for the sdk and
+    # fails the task with this same text when `openstack` does not import -
+    # before any OpenStack work, so the failure decides the task even on a
+    # role that only wanted a keypair. krikri ports none of those modules, so
+    # the task took the unavailable-module skip and the run went on to
+    # `skipping:` the rest of the block and exit 4 where real failed the task
+    # and halted the host with 2 (opentelekomcloud.keypair, issue #2401).
+    #
+    # Only the sdk's import is reproduced: the collection's own argument
+    # validation, its sdk-version floor and the OpenStack API work behind
+    # them are the module's, and this engine has no spec for them.
+    def self.openstack_cloud_import_gate_source : String
+      <<-PYTHON
+        #!/usr/bin/python3
+        from ansible.module_utils.basic import AnsibleModule
+
+        try:
+            import openstack
+            OPENSTACKSDK_IMPORTABLE = True
+        except ImportError:
+            OPENSTACKSDK_IMPORTABLE = False
+
+
+        def main():
+            # An openstack.cloud module declares supports_check_mode=True
+            # through its own module_kwargs, and the gate only runs where
+            # real's module body does, so the shim must not skip it.
+            module = AnsibleModule(argument_spec={}, supports_check_mode=True)
+            if not OPENSTACKSDK_IMPORTABLE:
+                module.fail_json(msg='openstacksdk is required for this module')
+            module.exit_json(changed=False, #{GATE_LIBS_PRESENT}=True)
+
+
+        main()
+        PYTHON
+    end
+
+    # The spellings of `kubernetes.core.k8s` an unported task can carry: the
+    # bare short name real roles overwhelmingly write, plus the collection's
+    # own and pre-rename FQCNs.
+    K8S_IMPORT_GATE_MODULES = Set{"k8s", "kubernetes.core.k8s", "community.kubernetes.k8s"}
+
+    # The same for `community.libvirt.virt`. Only `virt` is listed:
+    # virt_install reaches the same libvirt/lxml gate through the collection's
+    # module_utils but makes none of virt.py's deprecated `_text` imports, and
+    # virt_volume does not support check mode at all, so neither shares this
+    # gate's exact output.
+    LIBVIRT_IMPORT_GATE_MODULES = Set{"virt", "community.libvirt.virt"}
+
+    OPENSTACK_CLOUD_PREFIX = "openstack.cloud."
+
+    # The openstack.cloud modules that declare NO check-mode support in the
+    # pinned release (2.4.1) - real's basic.py answers a --check run of one
+    # with its plain "remote module (...) does not support check mode" skip,
+    # so the module body never runs and there is no sdk import to reproduce.
+    # Every other module in the collection passes
+    # `supports_check_mode=True` through its own module_kwargs, which is why
+    # this is a list of exceptions rather than a family-wide rule. Keyed on
+    # the name real's redirect chain ENDS at: the legacy bare spellings roles
+    # write (`os_keypair`, `os_client_config`, ...) all land on one of these.
+    OPENSTACK_CLOUD_WITHOUT_CHECK_MODE = Set{
+      "address_scope",
+      "application_credential",
+      "auth",
+      "baremetal_deploy_template",
+      "baremetal_inspect",
+      "baremetal_node_action",
+      "baremetal_port",
+      "config",
+      "dns_zone",
+      "floating_ip",
+      "identity_user",
+      "image",
+      "keypair",
+      "network",
+      "router",
+      "server_volume",
+      "subnet_pool",
+    }
+
+    # True when a --check run of `module_name` does no work at all because the
+    # module's loader chain ends at an openstack.cloud module that declares no
+    # check-mode support. Both the import-gate decision above and the
+    # exit-4 "uses unimplemented plugin" accounting (the executor's
+    # unavailable_module_without_check_mode?) ask this one question.
+    def self.check_mode_skipped?(module_name : String) : Bool
+      chain = CollectionIndex.module_redirect_chain(module_name)
+      return false unless chain.starts_with?(OPENSTACK_CLOUD_PREFIX)
+      OPENSTACK_CLOUD_WITHOUT_CHECK_MODE.includes?(chain.lchop(OPENSTACK_CLOUD_PREFIX))
+    end
+
+    # The one place a task's unported module becomes an import gate instead of
+    # the unavailable-module skip. Keyed on the name the task wrote, except
+    # for openstack.cloud: its own spellings are mostly the legacy bare
+    # `os_*` ones, so that family is keyed on the name real's redirect chain
+    # ends at (an already-final FQCN is left unchanged by it). `check_mode` is
+    # the mode the task actually runs under: a family whose module declares no
+    # check-mode support is answered by real with a plain skip there, before
+    # the import the gate reproduces.
+    def self.import_gate_for(module_name : String, check_mode : Bool) : ImportGate?
+      if K8S_IMPORT_GATE_MODULES.includes?(module_name)
+        return ImportGate.new(k8s_import_gate_source)
+      end
+      if LIBVIRT_IMPORT_GATE_MODULES.includes?(module_name)
+        return ImportGate.new(libvirt_import_gate_source)
+      end
+      return nil unless CollectionIndex.module_redirect_chain(module_name).starts_with?(OPENSTACK_CLOUD_PREFIX)
+      return nil if check_mode && check_mode_skipped?(module_name)
+      ImportGate.new(openstack_cloud_import_gate_source)
     end
 
     # The interpreter real launches a module source with, as the ONE text
