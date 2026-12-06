@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Disable idle screen lock] ************************************************
+changed: [localhost] => (item={'key': '/org/gnome/desktop/screensaver/lock-enabled', 'value': 'false'})
+changed: [localhost] => (item={'key': '/org/gnome/desktop/screensaver/lock-delay', 'value': 0})
+changed: [localhost] => (item={'key': '/org/gnome/desktop/session/idle-delay', 'value': 0})
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
