@@ -1,0 +1,87 @@
+module Krikri
+  # ansible-core's strategy re-raises AnsibleParserError straight out of
+  # _load_included_file/_load_included_role instead of turning it into a
+  # host result (linear.py and free.py both build per-host results for
+  # the `except AnsibleError` arm and end with `except AnsibleParserError:
+  # raise`), so a file a dynamic include_tasks:/include_role: reaches at
+  # RUN time takes the whole run down exactly like the same file parsed at
+  # load time: the [ERROR] + Origin block, no result line, no PLAY RECAP,
+  # rc=4.
+  #
+  # Every krikri error class modelling one of those refusals is listed
+  # HERE, once, and both decisions read that one list: the executor's
+  # runtime-load rescue chains let such an exception through instead of
+  # degrading it to a per-task "Failed to load included tasks"/"Failed to
+  # load role" (rethrow), and the play loop prints it and exits (exit_with)
+  # - at load time or from that same runtime raise. Keeping both on one
+  # list is what stops a modelled refusal from being handled on the load
+  # path and swallowed on a runtime one: ConflictingActionStatementsError
+  # was, for Synehan.os_update's `command:` + `warn:` task in the
+  # update-redhat.yml that include_tasks reaches on Rocky (issue #2386:
+  # real printed only the [ERROR] block and exited 4 where krikri failed
+  # the include, printed a recap and exited 2).
+  module WholeRunLoadRefusal
+    # True for the exceptions real refuses the whole run for. The set is
+    # ansible-core's own AnsibleParserError family: the module-args
+    # conflicts and type errors, the attribute validations, the
+    # vars/loop_control loads, an unresolvable module name, and a file
+    # that is not valid YAML.
+    def self.handles?(ex : Exception) : Bool
+      case ex
+      when ConflictingActionStatementsError,
+           InvalidTaskAttributeError,
+           MetaActionTypeError,
+           PlaybookParser::InvalidIncludeAttributeError,
+           PlaybookParser::NonDictVarsError,
+           PlaybookParser::LoopControlError,
+           RoleVarsNotDictError,
+           UnresolvedModuleError,
+           YamlSyntaxError
+        true
+      else
+        false
+      end
+    end
+
+    # A runtime-load rescue chain's side: raise the refusal out of the
+    # include statement so exit_with decides the whole run's fate, rather
+    # than the chain's own per-host failure display.
+    def self.rethrow(ex : Exception) : Nil
+      raise ex if handles?(ex)
+    end
+
+    # The play loop's side: print what real prints and exit with its
+    # parser-error code. Each class carries the [ERROR] + Origin render
+    # built at its raise site, where the source map lives; the classes
+    # without one for a particular raise fall back to the bare [ERROR]
+    # line real writes when it has no source position.
+    def self.exit_with(ex : Exception) : NoReturn
+      if render = refusal_render(ex)
+        STDERR.print render
+      elsif ex.is_a?(UnresolvedModuleError)
+        # A module name that resolves nowhere can be raised with no
+        # source position at all, and real writes that bare line to
+        # stdout rather than stderr (see UnresolvedModuleError's own
+        # comment).
+        puts "[ERROR]: #{ex.message}".colorize(:red)
+      else
+        STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
+      end
+      exit 4
+    end
+
+    private def self.refusal_render(ex : Exception) : String?
+      case ex
+      when ConflictingActionStatementsError             then ex.render
+      when InvalidTaskAttributeError                    then ex.render
+      when MetaActionTypeError                          then ex.render
+      when PlaybookParser::InvalidIncludeAttributeError then ex.render
+      when PlaybookParser::NonDictVarsError             then ex.render
+      when PlaybookParser::LoopControlError             then ex.render
+      when RoleVarsNotDictError                         then ex.render
+      when UnresolvedModuleError                        then ex.render
+      when YamlSyntaxError                              then ex.render
+      end
+    end
+  end
+end
