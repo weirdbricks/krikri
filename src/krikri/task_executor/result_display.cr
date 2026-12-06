@@ -3432,8 +3432,19 @@ module Krikri
     # spaces, so the first line's own text is a prefix of it.
     private def self.scalar_continues?(rest : String, want : String) : Bool
       head = rest.strip
-      head = head.size > 1 ? head[1..] : "" if head.starts_with?('"') || head.starts_with?('\'')
+      double_quoted = head.starts_with?('"')
+      head = head.size > 1 ? head[1..] : "" if double_quoted || head.starts_with?('\'')
       head = head.strip
+      # A double-quoted scalar escaped across the line break
+      # (`"https://.../el/\` newline `{{ fact }}/..."`) joins its
+      # continuation with NO space and keeps the escaping backslash out of
+      # the parsed value, so the first line's text only prefixes *want*
+      # once that backslash is dropped - real tags
+      # transitiv.nodesource's `yum: name:` URL at the argument's own
+      # opening quote, not at the task's `name:` token above it (issue
+      # #2403). A single-quoted or plain scalar takes the backslash
+      # literally and has no such continuation.
+      head = head.chomp("\\") if double_quoted
       !head.empty? && want.size > head.size && want.starts_with?(head)
     end
 

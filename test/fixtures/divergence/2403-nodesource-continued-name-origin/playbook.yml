@@ -1,0 +1,21 @@
+---
+# transitiv.nodesource's tasks/setup-RedHat.yml "Install NodeSource repo RPM"
+# task (lines 9-19 of the role): `yum: name:` holds a double-quoted URL escaped
+# across the line break, reading ansible_distribution_major_version and
+# ansible_userspace_architecture. yum cannot run on a non-RHEL capture host, so
+# the module is set_fact (it takes arbitrary argument keys) and the task's
+# retry/register/when machinery is dropped; the argument that reads the facts,
+# its key and its continuation are verbatim. `nodesource_version` is the role's
+# own default.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    nodesource_version: 13
+  tasks:
+    - name: Install NodeSource repo RPM
+      ansible.builtin.set_fact:
+        name: "https://rpm.nodesource.com/pub_{{ nodesource_version }}.x/el/\
+               {{ ansible_distribution_major_version }}/{{ ansible_userspace_architecture }}/\
+               nodesource-release-el{{ ansible_distribution_major_version }}-1.noarch.rpm"
+        state: installed
