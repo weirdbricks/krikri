@@ -2477,8 +2477,7 @@ module Krikri
             # whose block has no Origin - and it is filed on the result all
             # the same (issue #2376: galaxyproject.pulsar's first loop, whose
             # registered `results` carry it, live-verified vs 2.21.6).
-            item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
-            emit_loop_item_label_fact_deprecation(task, item_tagged, vars_context) unless item_tagged.empty?
+            file_loop_item_label_deprecation(task, host, idx, tagged_item_paths, vars_context)
             item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
             # A nil from a looped execute_task_once call on an
             # unported module is the arg-finalized unavailable
@@ -2749,6 +2748,12 @@ module Krikri
             outcome.module_name, outcome.become_user, outcome.params)
           step_indices << idx
         end
+        # Same per-item label read the one-at-a-time path files after its own
+        # item ran: real's _populate_item_label runs when the item's result is
+        # recorded, so the read belongs to that item's deprecations (issue
+        # #2376: the batched loop left the item's list one entry short, while
+        # its console block still printed from the display point).
+        file_loop_item_label_deprecation(task, host, idx, tagged_item_paths, vars_context)
         item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
       end
 
@@ -2855,6 +2860,20 @@ module Krikri
       else
         ResultDisplay.emit_unplaced_top_level_fact_deprecation(loop_var)
       end
+    end
+
+    # Files one iteration's label read inside THAT iteration's deprecation
+    # range, right before the range is recorded: real records the label while
+    # it records the item's result, so the read rides the item's own
+    # deprecations as well as its display point. Both loop paths call this,
+    # so the batched one no longer leaves the entry off a registered result
+    # (issue #2376).
+    private def file_loop_item_label_deprecation(task : Task, host : Host, idx : Int32,
+                                                 tagged_item_paths : Array(Array(Array(String))),
+                                                 vars_context : Hash(String, JSON::Any)) : Nil
+      item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
+      return if item_tagged.empty?
+      emit_loop_item_label_fact_deprecation(task, item_tagged, vars_context)
     end
 
     # One loop item's display label: the loop_control.label rendered

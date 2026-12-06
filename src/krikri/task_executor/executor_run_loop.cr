@@ -3275,6 +3275,11 @@ module Krikri
 
       begin
         substitute_block_name_chain(task, substitutor)
+        # The task post-validate's own pass, for a host whose connection user
+        # is a magic variable (see #render_task_remote_user's late paragraph):
+        # the keyword's template renders here, after the become family and
+        # immediately ahead of the args, exactly as real's does.
+        render_task_remote_user(task, host, substitutor, late: true)
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
         substituted_env = substitute_task_environment(task, substitutor)
       rescue ex : BlockNameKeywordError
@@ -4083,6 +4088,9 @@ module Krikri
       begin
         substitute_block_name_chain(task, substitutor)
         task = resolve_templated_action(task, substitutor)
+        # The task post-validate's own pass, for a host whose connection user
+        # is a magic variable (see #render_task_remote_user's late paragraph).
+        render_task_remote_user(task, host, substitutor, late: true)
         substituted_params = expand_templated_args(substitute_task_params(task.params, substitutor, native_containers: task.module_name.ends_with?("set_fact"), module_name: task.module_name, task: task), substitutor, task)
         substituted_env = substitute_task_environment(task, substitutor)
       rescue ex : BlockNameKeywordError

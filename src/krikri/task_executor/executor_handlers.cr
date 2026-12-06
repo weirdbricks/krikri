@@ -1276,7 +1276,7 @@ module Krikri
       # and a task naming a fact in both prints the blocks in that order.
       # remote_user: renders ahead of both (see
       # TaskExecutor#render_task_remote_user).
-      render_task_remote_user(handler, substitutor)
+      render_task_remote_user(handler, host, substitutor)
       if handler.become_expr
         begin
           resolve_task_become_flag(handler, host, vars_context, substitutor)
@@ -1338,6 +1338,7 @@ module Krikri
       # not, so a notified handler with `copy: "{{ d }}"` silently diverged
       # from Ansible's stderr.
       begin
+        render_task_remote_user(handler, host, substitutor, late: true)
         substituted_params = expand_templated_args(substitute_task_params(handler.params, substitutor, native_containers: handler.module_name.ends_with?("set_fact"), module_name: handler.module_name, task: handler), substitutor, handler)
         substituted_env = substitute_task_environment(handler, substitutor)
       rescue ex

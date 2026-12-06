@@ -3499,6 +3499,60 @@ describe "INJECT_FACTS_AS_VARS deprecation from a registered loop result" do
     # seed's three and the `with_items:` source's unplaced one.
     err.scan(/^Origin: /m).size.must_equal(SEED_BLOCKS + 2)
   end
+
+  # The same label read, over the BATCHED loop path. Real records the label
+  # while it records the item's result, so the read lands in that item's own
+  # `deprecations` list and not only on the console - krikri's batched path
+  # ran the whole loop in one round trip and filed the read nowhere, leaving
+  # a registered result's list empty where real's carried the entry (issue
+  # #2376: galaxyproject.pulsar's `Get group names` loop over the registered
+  # aggregate, whose failed items showed one deprecation fewer than real's on
+  # the SSH round). A task-level `connection: ssh` is what reaches the batched
+  # path from a localhost play (loop_batch_eligible? excludes local
+  # connections) - debug: is an action plugin, so no connection is opened -
+  # and the play still gathers real facts locally, which is what tags the
+  # item in the first place.
+  it "files a batched loop item's label read on its own result" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-batched-label-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Seed
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            register: seed
+            loop:
+              - "{{ ansible_user_id }}"
+            connection: ssh
+
+          - name: Label reaches the echoed item
+            ansible.builtin.debug:
+              msg: reaching
+            with_items: "{{ seed.results }}"
+            loop_control:
+              label: "{{ item.item }}"
+            register: lab
+            connection: ssh
+
+          - name: Show the item's deprecations
+            ansible.builtin.debug:
+              msg: "{{ lab.results | map(attribute='deprecations', default='NONE') | list }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+
+    out = stdout.to_s
+    out.wont_include("\"NONE\"")
+    err = stderr.to_s
+    err.must_include("label: \"{{ item.item }}\"\n                  ^ column 16")
+    # Real's shape for that item: exactly the label's own block.
+    out.scan(/"msg": "INJECT_FACTS_AS_VARS default/).size.must_equal(1)
+  end
 end
 
 # PlayContext templates the remote_user: keyword as its own operation, ahead
@@ -3542,6 +3596,47 @@ describe "INJECT_FACTS_AS_VARS deprecation from the remote_user: keyword" do
     # leads the become_user: one for a task naming a value in both.
     (err.index!("Origin: #{playbook}:14:20\n") <
       err.index!("Origin: #{playbook}:15:20\n")).must_equal(true)
+  end
+
+  # A host VARIABLE naming the connection user is the one case where real
+  # does not render the keyword in PlayContext's early pass: its
+  # magic-variable mapping overwrites remote_user with that variable's value
+  # first, so the keyword's own template is only rendered by the task's
+  # post-validate - after become:/become_user: and directly ahead of the
+  # args (issue #2376's SSH round, whose inventory carried
+  # `ansible_user=root`: galaxyproject.pulsar's block-level keyword printed
+  # its block after become_user:'s, live-verified against 2.21.6).
+  it "prints it after the become_user: one when the inventory names the user" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-remote-user-var-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    playbook = File.join(dir, "play.yml")
+    inventory = File.join(dir, "inventory.ini")
+    File.write(inventory, "[target]\ntesthost ansible_connection=local ansible_user=root\n")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: testhost
+        gather_facts: true
+        tasks:
+          - name: Store the fact values
+            ansible.builtin.set_fact:
+              remote: "{{ ansible_user_id | default(omit) }}"
+              becomes: "{{ ansible_user_id | default(omit) }}"
+
+          - block:
+              - name: Inner task
+                ansible.builtin.debug:
+                  msg: inner
+            remote_user: "{{ nobody_here.root | default(remote) }}"
+            become_user: "{{ nobody_here.root | default(becomes) }}"
+      PLAYBOOK
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", inventory, playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    err.must_include("Origin: #{playbook}:13:20\n")
+    err.must_include("Origin: #{playbook}:14:20\n")
+    (err.index!("Origin: #{playbook}:14:20\n") <
+      err.index!("Origin: #{playbook}:13:20\n")).must_equal(true)
   end
 end
 
