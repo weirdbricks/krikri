@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Perform setup tasks for Vim and Vim plugin install.] *********************
+included: <WORK>/setup.yml for localhost
+
+TASK [Get Vim version.] ********************************************************
+skipping: [localhost]
+
+TASK [Make sure it even makes sense to continue.] ******************************
+[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+
+Task failed.
+Origin: <WORK>/setup.yml:12:3
+
+10   changed_when: false
+11
+12 - name: Make sure it even makes sense to continue.
+     ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty
+Origin: <WORK>/setup.yml:15:9
+
+13   ansible.builtin.fail:
+14     msg: "Vim does not support native package management in versions lower than 8.0."
+15   when: "{{ vim_version_string.stdout is version('8.0', '<') }}"
+           ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

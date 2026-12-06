@@ -108,6 +108,69 @@ describe "when: filter-plugin runtime failure chain" do
     output.wont_include("<<< caused by >>>\n\nInput version value cannot be empty\n")
   end
 
+  # The same test-plugin failure reached through the ALL-TEMPLATE form of
+  # the clause: real renders `{{ ... }}` through its template engine, so the
+  # wording and chain are identical to the unbraced twin above
+  # (live-verified vs 2.21.6). krikri raised it while rendering and let the
+  # error escape the conditional funnel, so it crashed the whole run with an
+  # unhandled exception instead of failing the task (issue #2392,
+  # ctorgalson.vim's
+  # `when: "{{ vim_version_string.stdout is version('8.0', '<') }}"`).
+  it "prints real's chain for a test-plugin failure inside an all-template when:" do
+    status, output, _ = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Make sure it even makes sense to continue.
+            ansible.builtin.fail:
+              msg: "Vim does not support native package management in versions lower than 8.0."
+            when: "{{ '' is version('8.0', '<') }}"
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("[ERROR]: Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty\n\nTask failed.\nOrigin: ")
+    output.must_include("<<< caused by >>>\n\nA 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty\nOrigin: ")
+    output.must_include("when: \"{{ '' is version('8.0', '<') }}\"\n              ^ column 13")
+    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty\"}")
+    output.wont_include("Unhandled exception")
+  end
+
+  # The issue's real shape: the failing task comes from an include_tasks:
+  # file, whose loader wraps anything that escapes a task in a per-task
+  # "Failed to load included tasks: ..." line. A when: failure is the
+  # TASK's failure, so it keeps the chain instead (issue #2392).
+  it "prints real's chain, not an include load failure, for a when: failure from an included file" do
+    tempdir = File.tempname("when-chain-include").tap { |dir| Dir.mkdir(dir) }
+    File.write(File.join(tempdir, "setup.yml"), <<-YAML)
+      ---
+      - name: Make sure it even makes sense to continue.
+        ansible.builtin.fail:
+          msg: "Vim does not support native package management in versions lower than 8.0."
+        when: "{{ '' is version('8.0', '<') }}"
+      YAML
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: Perform setup tasks for Vim and Vim plugin install.
+            ansible.builtin.include_tasks: "setup.yml"
+      YAML
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    status.exit_code.must_equal(2)
+    text.must_include("<<< caused by >>>\n\nA 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty\nOrigin: #{File.join(tempdir, "setup.yml")}:5:9")
+    text.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: A 'when' expression failed: The test plugin 'ansible.builtin.version' failed: Input version value cannot be empty\"}")
+    text.wont_include("Failed to load included tasks")
+    text.wont_include("Unhandled exception")
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
+
   # The same filter-plugin wording raised from a TASK ARG (not a when:)
   # keeps its own finalization-chain display - the when:-failure marker
   # on the result must not suppress that path.
