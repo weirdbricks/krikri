@@ -5,7 +5,8 @@
 # unavailable -> rc=4 "unavailable modules").
 #
 # Supported here: name (image reference with optional registry/tag),
-# tag (appended when name carries none), state (present/absent), force
+# tag (appended when name carries none, defaulting to `latest` exactly as
+# the module's argument spec does), state (present/absent), force
 # (re-pull even when the image exists; changed when the image ID moved),
 # username/password (passed as --creds to pull), executable (default
 # podman), pull_extra_args, check mode (--check reports the pull/removal
@@ -72,9 +73,12 @@ module Krikri
         return err
       end
 
-      name = @params["name"]?.to_s
-      tag = @params["tag"]?
-      reference = PluginHelpers::PodmanImage.build_reference(name, tag)
+      # The module's own name/tag split: the reference every podman call and
+      # message carries (with the argument spec's `latest` default filled in),
+      # and the repository name absent()'s action prints.
+      reference_parts = PluginHelpers::PodmanImage.split_reference(@params["name"]?.to_s, @params["tag"]?)
+      name = reference_parts[:name]
+      reference = reference_parts[:image_name]
       state = @params["state"]? || "present"
       force = true?(@params["force"]?)
       executable = @params["executable"]?.presence || "podman"

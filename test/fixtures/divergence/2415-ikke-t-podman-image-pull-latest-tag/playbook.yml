@@ -1,0 +1,29 @@
+# ikke_t.podman_container_systemd tasks/main.yml:112-127 (issue #2415), the
+# failing task copied verbatim. Only the play around it is added: the role's
+# own defaults supply container_run_as_user, and the appellee role's
+# container_image_list arrives here in the {'image': ...} form the role's
+# preceding conversion tasks produce. become/become_user are dropped (the case
+# runs on localhost as a normal user; the divergence is complete before the
+# module's own privileges matter) and the image names no tag, so the module's
+# own `latest` default is what the failure message must carry and the pull
+# fails everywhere rather than depending on a registry.
+- name: ikke_t.podman_container_systemd image pull
+  hosts: localhost
+  gather_facts: false
+  vars:
+    container_run_as_user: root
+    _container_image_list:
+      - image: quay.io/krikri-2415/no-such-image
+  tasks:
+    - name: running single container, ensure we have up to date container image
+      containers.podman.podman_image:
+        name: "{{ item.image }}"
+        force: true
+        username: "{{ item.user | default(container_image_user) | default(omit) }}"
+        password: "{{ item.password | default(container_image_password) | default(omit) }}"
+      when:
+        - _container_image_list | length == 1
+        - container_run_as_user == 'root'
+        - not (item.image | regex_search ('^localhost/.*'))
+      loop: "{{ _container_image_list }}"
+      no_log: true
