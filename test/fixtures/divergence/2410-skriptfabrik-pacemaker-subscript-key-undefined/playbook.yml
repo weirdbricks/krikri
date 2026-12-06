@@ -1,0 +1,10 @@
+# skriptfabrik.pacemaker's own entry point: its FIRST import is the task
+# file that fails (`cluster/determine_primary_node.yml`), so nothing that
+# needs a real host runs before the divergence. `pcs` is absent, which real
+# ansible reports as a harmless rc=127 (failed_when: false) and which
+# skips the block that follows.
+---
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - skriptfabrik.pacemaker

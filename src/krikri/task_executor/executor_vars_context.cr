@@ -6155,7 +6155,17 @@ module Krikri
       # var: `groups` is always defined in real ansible (2.19.11), so
       # injecting it only lets the exactly-one-match scan below see the
       # actual dict-miss failure rather than a spurious undefined.
-      merged["groups"] ||= JSON::Any.new(build_groups) if message.starts_with?("'#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object'") || message.starts_with?("object of type '")
+      # A plain "'x' is undefined" needs it for the same reason: a
+      # definition that subscripts `groups` with an unset key fails on that
+      # KEY's own variable (`groups[pacemaker_cluster_group]`,
+      # skriptfabrik.pacemaker's vars/main.yml, issue #2410), and without
+      # `groups` the re-render blames the magic var instead, matching no
+      # definition and hiding the chain link real ansible prints.
+      if message.starts_with?("'#{Krikri::LAZY_TEMPLATE_DICT_TYPE} object'") ||
+         message.starts_with?("object of type '") ||
+         message.matches?(/\A'[A-Za-z_][A-Za-z0-9_]*' is undefined\z/)
+        merged["groups"] ||= JSON::Any.new(build_groups)
+      end
 
       # A dict-attribute miss can bottom out in a FACT rather than any
       # var layer (issue #587: `ansible_env.TEMP` on a Linux host) -

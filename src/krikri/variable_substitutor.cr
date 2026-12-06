@@ -1209,6 +1209,16 @@ module Krikri
   # dict-subscript miss on a resolvable chain gets Ansible's
   # attribute-error wording, everything else the classic "'x' is undefined".
   def self.strict_undefined_message(expr : String, vars : Hash(String, JSON::Any)) : String
+    # A subscript whose KEY names an unset variable fails while that key
+    # sub-expression renders, before the subscript itself happens, so real
+    # names the KEY's variable rather than the chain's root (which resolved
+    # fine) - issue #2410, live-verified vs ansible-core 2.21.6. Probed
+    # before the plain-chain walk below because that walk resolves keys
+    # leniently: `d[undef_idx ~ 'x']` renders the key to "x" and reports a
+    # dict miss on 'x' that never happened.
+    if key_root = undefined_subscript_key_name(expr, vars)
+      return "'#{key_root}' is undefined"
+    end
     if missing_key = dict_attribute_miss_name(expr, vars)
       return dict_attribute_miss_message(missing_key, @@miss_type)
     end
@@ -1251,6 +1261,51 @@ module Krikri
     # ("'missing' is undefined", not "'missing['key']' is undefined" -
     # live-verified vs 2.19.11 for both dotted and bracket chains).
     "'#{expr.split(/[\.\[]/, 2)[0]}' is undefined"
+  end
+
+  # The unset variable a subscript KEY names, when that is what fails the
+  # expression; nil when no key names one, or when something ansible
+  # evaluates EARLIER owns the failure. Ansible renders a bracket's key as
+  # its own strict sub-expression before the subscript happens, so
+  # `groups[pacemaker_cluster_group]` fails with "'pacemaker_cluster_group'
+  # is undefined" - not with 'groups', which resolved, and not with the dict
+  # miss the lenient key rendering invents (issue #2410, live-verified vs
+  # ansible-core 2.21.6 across `d[k]`, `d[k.attr]`, `d[k ~ 'x']`,
+  # `d['a'][k]` and `d[k][0]`).
+  #
+  # The chain the key subscripts renders first, and every key before it, so
+  # those keep their own wording: an undefined base root, or a miss on an
+  # earlier key, returns nil here for the callers' own scans to name
+  # (`nosuch_base[undef_idx]` is "'nosuch_base' is undefined",
+  # `d.nosuch[k]` is the dict miss on 'nosuch').
+  private def self.undefined_subscript_key_name(expr : String, vars : Hash(String, JSON::Any)) : String?
+    top_level_bracket_spans(expr).each do |(open, close)|
+      key_root = undefined_name_in_key(expr[(open + 1)...close], vars)
+      next unless key_root
+      prefix = expr[0...open].strip
+      next unless prefix.matches?(/\A[A-Za-z_]/)
+      return nil unless vars.has_key?(prefix.split(/[\.\[]/, 2)[0])
+      return nil if dict_attribute_miss_name(prefix, vars)
+      return key_root
+    end
+    nil
+  end
+
+  # The first unset variable named by one bracket key's own operand pieces,
+  # left to right as ansible renders them (`d[undef_a ~ undef_b]` names
+  # `undef_a`); nil when every piece is a literal or a defined name, or is
+  # shaped beyond what this can walk. Jinja's own literals and globals are
+  # never a lookup (`d[none]` is Python's None-key miss, not an unset
+  # variable named "none").
+  private def self.undefined_name_in_key(content : String, vars : Hash(String, JSON::Any)) : String?
+    top_level_operand_pieces(content).each do |piece|
+      piece = piece.strip
+      next unless piece.matches?(PLAIN_CHAIN_SHAPE)
+      root = piece.split(/[\.\[]/, 2)[0]
+      next if JINJA_LITERAL_BAREWORDS.includes?(root) || NON_VAR_ROOT_NAMES.includes?(root)
+      return root unless vars.has_key?(root)
+    end
+    nil
   end
 
   # The error real ansible raises when the undefined reference inside
