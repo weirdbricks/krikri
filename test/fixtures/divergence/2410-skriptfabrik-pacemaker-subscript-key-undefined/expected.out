@@ -1,0 +1,61 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [skriptfabrik.pacemaker : Try to fetch pcs version] ***********************
+ok: [localhost]
+
+TASK [skriptfabrik.pacemaker : Fetch node name from resource status] ***********
+skipping: [localhost]
+
+TASK [skriptfabrik.pacemaker : Debug extracted node] ***************************
+skipping: [localhost]
+
+TASK [skriptfabrik.pacemaker : Update primary server variabel] *****************
+skipping: [localhost]
+
+TASK [skriptfabrik.pacemaker : Show primary node value] ************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'pacemaker_cluster_group' is undefined
+
+Task failed.
+Origin: <WORK>/roles/skriptfabrik.pacemaker/tasks/cluster/determine_primary_node.yml:35:3
+
+33         pacemaker_primary_server: "{{ _resource_node.stdout }}"
+34
+35 - name: Show primary node value
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/roles/skriptfabrik.pacemaker/tasks/cluster/determine_primary_node.yml:36:3
+
+34
+35 - name: Show primary node value
+36   ansible.builtin.debug:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'msg'.
+Origin: <WORK>/roles/skriptfabrik.pacemaker/tasks/cluster/determine_primary_node.yml:37:10
+
+35 - name: Show primary node value
+36   ansible.builtin.debug:
+37     msg: "{{ pacemaker_primary_server }}"
+            ^ column 10
+
+<<< caused by >>>
+
+'pacemaker_cluster_group' is undefined
+Origin: <WORK>/roles/skriptfabrik.pacemaker/vars/main.yml:6:27
+
+4 corosync_expected_votes: "{{ (groups[pacemaker_cluster_group] | count / 2) | round(0, 'ceil') | int }}"
+5 # Defines if host is considered to be primary
+6 pacemaker_primary_server: "{{ groups[pacemaker_cluster_group][0] }}"
+                            ^ column 27
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'pacemaker_cluster_group' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=3    rescued=0    ignored=0   
+
