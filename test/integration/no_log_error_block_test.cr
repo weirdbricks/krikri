@@ -2,19 +2,22 @@ require "file_utils"
 require "../minitest_helper"
 require "../../src/krikri/plugin_helpers/python_lib_gate"
 
-# Ansible 2.19 prints its [ERROR]: Task failed: block for a failed no_log
-# task too - with the raw, uncensored msg (an upstream leak), before the
-# censored fatal dump. This engine replicates that block only where the
-# msg is one of copy's fixed controller-side required-argument texts,
-# which ansible composes itself and so can never carry the secret a
-# no_log task is protecting (issue #271), command/shell's fixed
-# "non-zero return code" exit text (issue #623), fetch_file's "Failure
-# downloading <url>, <detail>" wording (issue #1863), and copy's
-# missing-parent message when dest is a literal (issue #644); every other
-# failure keeps the censored-only fatal line. Shapes captured from
-# ansible-playbook 2.19.11 (live-verified there: no_log copy with no
-# src/content prints the block and the censored fatal, a no_log fail with a
-# data-carrying msg prints neither the msg nor any block).
+# Ansible prints its [ERROR]: Task failed: block for a failed no_log task
+# too - with the raw, uncensored msg, before the censored fatal dump.
+# no_log censors the RESULT, never the error summary, so this engine
+# prints the block for every failed task and the specs below pin each
+# distinct message shape: copy's fixed controller-side required-argument
+# texts (issue #271), include_vars' generic refusal (issue #645), debconf's
+# and cron's get_bin_path misses (issues #578, #1992), missing_required_lib
+# and package_facts' and mysql's import gates (issues #557, #597, #2080),
+# command/shell's non-zero exit (issue #623), fetch_file's download failure
+# (issue #1863), copy's controller-side src miss and missing-parent texts
+# (issues #2369, #644), user's missing group (issue #1024), the owner/group
+# lookup failures (issue #1678), assert's fail_msg (issue #1131), a
+# failed_when: raise, and podman_image's failed pull (issue #2414).
+# Shapes live-verified against ansible-playbook 2.21.6, including the ones
+# whose msg echoes a RENDERED value (a templated dest, group or fail_msg -
+# real prints those rendered, so these specs assert it does).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
@@ -42,7 +45,7 @@ private def block_precedes_fatal?(output : String) : Bool
   !!(block_at && fatal_at && block_at < fatal_at)
 end
 
-describe "failed no_log copy's [ERROR] block" do
+describe "failed no_log task's [ERROR] block" do
   it "prints the block above the censored fatal for copy with no src/content" do
     output = run_playbook(<<-YAML)
           - copy:
@@ -76,7 +79,11 @@ describe "failed no_log copy's [ERROR] block" do
     output.scan(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false})).size.must_equal(2)
   end
 
-  it "keeps the block suppressed for a no_log failure with a non-copy message" do
+  # A failed_when: that raises is displayed from the CONDITIONAL's own
+  # text, so a no_log task's block names the expression's verdict and never
+  # the task's censored result (live-verified vs 2.21.6: the debug result's
+  # msg is absent from the block even though the block prints).
+  it "prints the block for a no_log failure the failed_when: verdict caused" do
     output = run_playbook(<<-YAML)
           - name: secret fail
             ansible.builtin.debug:
@@ -86,10 +93,10 @@ describe "failed no_log copy's [ERROR] block" do
             ignore_errors: true
     YAML
 
+    output.must_include("[ERROR]: Task failed: Action failed: A 'failed_when' expression evaluated to 'True'.")
     output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
-    output.wont_include("[ERROR]: Task failed:")
     output.wont_include("DANGER_SENTINEL")
-    block_precedes_fatal?(output).must_equal(false)
+    block_precedes_fatal?(output).must_equal(true, output)
   end
 
   # A failed no_log include_vars: (issue #645) prints the block in real
@@ -164,7 +171,7 @@ describe "failed no_log copy's [ERROR] block" do
   # wording ansible composes from only the library name, the hostname
   # and the interpreter path - before the censored fatal line. The
   # scratch module reproduces that message shape directly (no
-  # ansible-core import needed to exercise the display gate) and embeds
+  # ansible-core import needed to exercise the display) and embeds
   # the interpreter it runs under at runtime, since the value real's
   # message carries is the invoking interpreter's sys.executable - so
   # py_module must run the module under the same discovery Ansible uses
@@ -188,11 +195,6 @@ describe "failed no_log copy's [ERROR] block" do
           - needs_lib:
             no_log: true
             ignore_errors: true
-          - name: unrelated data-carrying failure
-            ansible.builtin.fail:
-              msg: SECRET_FAIL_SENTINEL
-            no_log: true
-            ignore_errors: true
       YAML
 
     block = "[ERROR]: Task failed: Module failed: Failed to import the required Python library (krikri_no_such_lib)"
@@ -202,7 +204,6 @@ describe "failed no_log copy's [ERROR] block" do
     flunk output if interp.nil?
     interp.must_equal(Krikri.discovered_target_python)
     output.scan("[ERROR]: Task failed:").size.must_equal(1)
-    output.wont_include("SECRET_FAIL_SENTINEL")
   end
 
   # package_facts's not-detectable failure (issue #597, observed on
@@ -372,10 +373,9 @@ describe "failed no_log copy's [ERROR] block" do
   end
 
   # copy's missing-parent check (issue #644): real echoes the destination
-  # directory in its block. With a literal dest the text is already in the
-  # playbook source the Origin excerpt shows, so the block prints above the
-  # censored fatal line. A templated dest can carry a secret, so its block
-  # stays suppressed (only the censored fatal line remains).
+  # directory in its block, literal or templated - the block is built from
+  # the RENDERED dest, so the rendered parent directory is what appears
+  # under the censored fatal line.
   it "prints the block above the censored fatal for a no_log copy with a literal dest whose parent is missing" do
     scratch = PluginSpecHelper.tmp_path("no-log-literal-missing-dest")
     FileUtils.mkdir_p(scratch)
@@ -394,7 +394,7 @@ describe "failed no_log copy's [ERROR] block" do
     output.must_include("...ignoring")
   end
 
-  it "keeps the block suppressed for a no_log copy whose dest is templated" do
+  it "prints the block for a no_log copy whose dest is templated" do
     scratch = PluginSpecHelper.tmp_path("no-log-templated-missing-dest")
     FileUtils.mkdir_p(scratch)
     missing_parent = File.join(scratch, "no-such-parent")
@@ -406,8 +406,8 @@ describe "failed no_log copy's [ERROR] block" do
             ignore_errors: true
     YAML
 
-    output.wont_include("[ERROR]: Task failed:")
-    output.wont_include("Destination directory")
+    output.must_include("[ERROR]: Task failed: Module failed: Destination directory #{missing_parent} does not exist")
+    block_precedes_fatal?(output).must_equal(true, output)
     output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
   end
 
@@ -416,10 +416,8 @@ describe "failed no_log copy's [ERROR] block" do
   # names a group that does not exist there): real prints the block -
   # user.py's own "Group <g> does not exist" wording, echoing the group
   # name from the task's group:/groups: param - above the censored fatal
-  # line (live-verified vs 2.21.6). With a literal value that name is
-  # already in the playbook source, so the block prints like real's; a
-  # templated value may carry a secret, so its block stays suppressed
-  # (only the censored fatal line remains).
+  # line (live-verified vs 2.21.6). The block is built from the RENDERED
+  # group name, so a templated group: prints its rendered value too.
   it "prints the block above the censored fatal for a no_log user failing on a literal missing group" do
     output = run_playbook(<<-YAML)
           - name: Create rstudio user and set rstudio password
@@ -437,8 +435,7 @@ describe "failed no_log copy's [ERROR] block" do
     output.must_include("...ignoring")
   end
 
-  # The primary-group `group:` param fails with the same user.py wording
-  # and gets the same literal-only gate.
+  # The primary-group `group:` param fails with the same user.py wording.
   it "prints the block above the censored fatal for a no_log user failing on a literal missing primary group" do
     output = run_playbook(<<-YAML)
           - name: Create rstudio user in a missing primary group
@@ -456,7 +453,7 @@ describe "failed no_log copy's [ERROR] block" do
     output.must_include("...ignoring")
   end
 
-  it "keeps the block suppressed for a no_log user whose group is templated" do
+  it "prints the block for a no_log user whose group is templated" do
     output = run_playbook(<<-YAML)
           - name: Create rstudio user and set rstudio password
             user:
@@ -467,8 +464,8 @@ describe "failed no_log copy's [ERROR] block" do
             ignore_errors: true
     YAML
 
-    output.wont_include("[ERROR]: Task failed:")
-    output.wont_include("krikri1024nosuchgroup")
+    output.must_include("[ERROR]: Task failed: Module failed: Group krikri1024nosuchgroup does not exist")
+    block_precedes_fatal?(output).must_equal(true, output)
     output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
     output.must_include("...ignoring")
   end
@@ -477,10 +474,8 @@ describe "failed no_log copy's [ERROR] block" do
   # "Validate required variables" task): real prints the block - the
   # assert action's own "Action failed: <fail_msg>" wording - above the
   # censored fatal line (live-verified vs 2.21.6, including the default
-  # "Assertion failed"). With a literal fail_msg that text is already in
-  # the playbook source, so the block prints like real's; a templated
-  # fail_msg may carry a secret (real leaks the rendered value), so its
-  # block stays suppressed (only the censored fatal line remains).
+  # "Assertion failed"). The block carries the RENDERED fail_msg, so a
+  # templated one prints its rendered value - real's own behaviour.
   it "prints the block above the censored fatal for a no_log assert with a literal fail_msg" do
     output = run_playbook(<<-YAML)
           - name: Validate required variables
@@ -531,7 +526,7 @@ describe "failed no_log copy's [ERROR] block" do
     block_precedes_fatal?(output).must_equal(true, output)
   end
 
-  it "keeps the block suppressed for a no_log assert whose fail_msg is templated" do
+  it "prints the block for a no_log assert whose fail_msg is templated" do
     output = run_playbook(<<-YAML)
           - name: assert with templated fail_msg
             ansible.builtin.assert:
@@ -543,8 +538,8 @@ describe "failed no_log copy's [ERROR] block" do
             ignore_errors: true
     YAML
 
-    output.wont_include("[ERROR]: Task failed:")
-    output.wont_include("krikri1131secret")
+    output.must_include("[ERROR]: Task failed: Action failed: pw is krikri1131secret")
+    block_precedes_fatal?(output).must_equal(true, output)
     output.must_include(%(fatal: [localhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
     output.must_include("...ignoring")
   end
@@ -637,5 +632,32 @@ describe "failed no_log copy's [ERROR] block" do
     else
       flunk output
     end
+  end
+
+  # podman_image's failed pull (issue #2414, ikke_t.grafana_podman ->
+  # ikke_t.podman_container_systemd's no_log image task): the block's msg is
+  # the module's own fail_json, echoing the image reference the loop item
+  # carries, and real prints it above the censored per-item line. The tag
+  # cannot exist, so the pull fails everywhere instead of depending on a
+  # registry.
+  it "prints the block above the censored loop-item line for a no_log podman_image pull failure" do
+    reference = "quay.io/krikri-2414/no-such-image:krikri-2414-no-such-tag"
+    output = run_playbook(<<-YAML)
+          - name: running single container, ensure we have up to date container image
+            containers.podman.podman_image:
+              name: "{{ item.image }}"
+              force: true
+            loop:
+              - image: #{reference}
+            no_log: true
+            ignore_errors: true
+    YAML
+
+    output.must_include("[ERROR]: Task failed: Module failed: Failed to pull image #{reference}")
+    output.must_include(%(failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}))
+    output.must_include("...ignoring")
+    error_at = output.index("[ERROR]: Task failed:")
+    item_at = output.index("failed: [localhost] (item=(censored due to no_log))")
+    !!(error_at && item_at && error_at < item_at).must_equal(true, output)
   end
 end

@@ -1,0 +1,19 @@
+
+PLAY [ikke_t.podman_container_systemd image pull] ******************************
+
+TASK [running single container, ensure we have up to date container image] *****
+[ERROR]: Task failed: Module failed: Failed to pull image quay.io/krikri-2414/no-such-image:krikri-2414-no-such-tag
+Origin: <WORK>/playbook.yml:17:7
+
+15       - image: quay.io/krikri-2414/no-such-image:krikri-2414-no-such-tag
+16   tasks:
+17     - name: running single container, ensure we have up to date container image
+         ^ column 7
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
