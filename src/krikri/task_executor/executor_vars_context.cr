@@ -3166,10 +3166,22 @@ module Krikri
     # render itself stays lenient - only its deprecation side effect is
     # observable here, the value reaches the connection through the
     # `ansible_user` variable exactly as before.
-    private def render_task_remote_user(task : Task, substitutor : VarSubstitutor) : Nil
+    #
+    # *late* is the OTHER position real renders this keyword in, for a host
+    # whose connection user comes from a magic variable: PlayContext's
+    # magic-variable pass then sets remote_user to that variable's value,
+    # overwriting the keyword's raw template, so the template is only
+    # rendered by the task's own post-validate - after become:/become_user:
+    # (PlayContext's pass) and immediately before the args (issue #2376,
+    # live-verified vs 2.21.6: with `ansible_user` in the inventory,
+    # galaxyproject.pulsar's block-level keyword printed its block after
+    # become_user:'s and directly ahead of the getent key's, while the same
+    # playbook under `-i localhost,` prints it ahead of become_user:'s).
+    private def render_task_remote_user(task : Task, host : Host, substitutor : VarSubstitutor, late : Bool = false) : Nil
       raw = task.remote_user
       return unless raw
       return unless raw.includes?("{{") || raw.includes?("{%")
+      return if late != remote_user_from_connection_var?(host)
       begin
         VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "remote_user", raw,
           origin: keyword_value_origin(task, "remote_user"))
@@ -3179,6 +3191,26 @@ module Krikri
         VarSubstitutor.pop_current_task_param
       end
     end
+
+    # Whether the host's own VARIABLES - ansible's MAGIC_VARIABLE_MAPPING
+    # source for remote_user - supply the connection user, which is what
+    # moves the keyword's own template from PlayContext's pass to the task
+    # post-validate (see #render_task_remote_user's late paragraph). The
+    # task's rendered context cannot answer this: build_vars_context
+    # surfaces the keyword itself (and the config/env setting) under
+    # `ansible_user` so `{{ ansible_user }}` renders inside the task, and
+    # that seed would read as a variable real never had. So the layers are
+    # read directly - the host's (inventory, group_vars/host_vars, add_host)
+    # plus the play's and extra-vars'.
+    private def remote_user_from_connection_var?(host : Host) : Bool
+      CONNECTION_USER_VAR_KEYS.any? do |key|
+        host.vars.has_key?(key) || @play_vars.has_key?(key) || @extra_vars.has_key?(key)
+      end
+    end
+
+    # ansible's MAGIC_VARIABLE_MAPPING entry for remote_user, in its own
+    # order (the deprecated alias first).
+    CONNECTION_USER_VAR_KEYS = ["ansible_ssh_user", "ansible_user"]
 
     # Real resolves the become PLUGIN for every task whose become is on
     # (TaskExecutor._set_become_plugin), reading `ansible_become_method`
@@ -3295,7 +3327,7 @@ module Krikri
     end
 
     private def resolve_task_become_flag(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : Bool
-      render_task_remote_user(task, substitutor)
+      render_task_remote_user(task, host, substitutor)
       if raw = substitutor.vars["ansible_become"]?
         decided = ansible_become_var_boolean(raw, substitutor)
         return decided unless decided.nil?
@@ -3352,7 +3384,7 @@ module Krikri
     # the task's vars context outranks a task-level `become_user:`
     # keyword, which falls back to nil (the caller defaults to "root").
     private def resolve_task_become_user(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
-      render_task_remote_user(task, substitutor)
+      render_task_remote_user(task, host, substitutor)
       if raw = vars_context["ansible_become_user"]?
         if user = ansible_become_var_string(raw, substitutor)
           return user
@@ -5027,7 +5059,21 @@ module Krikri
     # makes the text task-unique).
     def self.flush_deferred_finalization_error_block(result : JSON::Any) : Nil
       return unless text = result.as_h?.try(&.["_ansible_finalization_error_block"]?).try(&.as_s?)
+      emit_finalization_error_chain(text)
+    end
+
+    # The one place a finalization chain's text reaches the console, for
+    # the inline and the stashed (deferred-display) paths alike. Real's
+    # callback shows a failed result's captured deprecations BEFORE the
+    # exception detail the result carries, so a task-arg template that also
+    # read a top-level fact prints its INJECT_FACTS_AS_VARS block ahead of
+    # this chain - the block is still held in the task's window when the
+    # display site asks for the stashed chain (issue #2376:
+    # galaxyproject.pulsar's loop_control.label block came out after the
+    # chain, in the looped and the solo shape both).
+    def self.emit_finalization_error_chain(text : String) : Nil
       return unless @@finalization_error_chain_seen.add?(text)
+      ResultDisplay.replay_open_task_deprecation_capture
       puts text
     end
 
@@ -5104,8 +5150,7 @@ module Krikri
     # when the task can't be located there, no block is printed.
     private def emit_finalization_error_block(task : Task, ex : UndefinedVariableError, host : Host) : Nil
       if text = finalization_error_block_text(task, ex, host)
-        return unless @@finalization_error_chain_seen.add?(text)
-        puts text
+        TaskExecutor.emit_finalization_error_chain(text)
       end
     end
 
