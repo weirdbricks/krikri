@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [singleplatform-eng.users : Creating groups] ******************************
+[ERROR]: A template was resolved to an Omit scalar.
+Origin: <WORK>/roles/singleplatform-eng.users/tasks/main.yml:4:15
+
+2 - name: Creating groups
+3   group: name="{{item.name}}" gid="{{item.gid | default(omit)}}"
+4   with_items: "{{groups_to_create}}"
+                ^ column 15
+
+Callers must be prepared to handle this value. This is most likely a bug in the code requesting templating.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "A template was resolved to an Omit scalar."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
