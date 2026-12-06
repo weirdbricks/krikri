@@ -3575,19 +3575,15 @@ module Krikri
 
     # Whether real's callback dies exporting this task's skipped result, so
     # that its result line (and the deprecations riding it) never reach the
-    # console. The mechanism is
-    # ResultDisplay.emit_callback_dispatch_failure's: a `no_log:` that
-    # is a template resolving to `omit` is the trigger, while any other shape
-    # leaves the result's `no_log` a real bool. The RAW expression is
-    # re-rendered against live vars, like resolve_task_no_log above - with no
-    # vars context it behaves exactly like that helper's minimal fallback, so
+    # console. The rule itself is ResultDisplay.skip_result_displayed?'s -
+    # this is the executor's spelling of it, adding the check-mode fallback
+    # for the callers that reach a skip without a live vars context. The RAW
+    # `no_log:` expression is re-rendered against live vars, so
     # `{{ item.no_log | default(omit) }}` reaches `omit` through the undefined
     # item it is given on a when:-false skip.
     private def skipped_result_callback_dropped?(task : Task, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
       vars = vars_context || {"ansible_check_mode" => JSON::Any.new(@check_mode)} of String => JSON::Any
-      return false unless Krikri::ResultDisplay.no_log_renders_omit?(task, vars)
-      Krikri::ResultDisplay.emit_callback_dispatch_failure(item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped")
-      true
+      !Krikri::ResultDisplay.skip_result_displayed?(task, item_level, vars)
     end
 
     # ── issue #317: a templated no_log: whose variable is UNDEFINED ──

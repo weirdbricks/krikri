@@ -3675,3 +3675,60 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
     (label_block < chain).must_equal(true)
   end
 end
+
+# Issue #2384, stylers.ansible-gitlab-runner: real resolves a loop item's
+# label while it DISPLAYS that item's result, so a pre-keyword skip whose
+# own export crashes (a `no_log:` copying the omit sentinel, see
+# ResultDisplay.skip_result_displayed?) never gets labelled - and the
+# INJECT_FACTS_AS_VARS block the label read would have tripped does not
+# appear either. The role's looped include iterates a default runner list
+# whose `name:` is `{{ ansible_hostname }}` under exactly that no_log.
+# Live-verified against 2.21.6: without the omit no_log the label block
+# prints, with it only the dispatch warnings do.
+describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item label" do
+  it "drops the item-label block when the skip's export dies" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: skipped loop under an omitted no_log
+            debug:
+              msg: "{{ item }}"
+            loop:
+              - "{{ ansible_user_id }}"
+            no_log: "{{ secret_flag | default(omit) }}"
+            when: false
+      PLAYBOOK
+
+    # Only the loop source's own render warns; the label's block rides a
+    # display real never reaches.
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    stderr.must_include("Callback dispatch 'v2_runner_item_on_skipped' failed")
+    stderr.includes?("While processing 'item'").must_equal(false)
+  end
+
+  it "keeps the item-label block when the same no_log resolves false" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          secret_flag: false
+        tasks:
+          - name: skipped loop under a falsy no_log
+            debug:
+              msg: "{{ item }}"
+            loop:
+              - "{{ ansible_user_id }}"
+            no_log: "{{ secret_flag }}"
+            when: false
+      PLAYBOOK
+
+    # The loop source's block and the label's - a displayed skip is
+    # labelled, so its block prints (as the no-no_log cases above show).
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    stderr.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
+    stderr.wont_include("Callback dispatch")
+  end
+end

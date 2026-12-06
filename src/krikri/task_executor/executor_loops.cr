@@ -3094,20 +3094,27 @@ module Krikri
       ResultDisplay.defer_captured_deprecations_for_display(item_deprecations)
       item_deprecations = [] of ResultDisplay::PendingDeprecation
       loop_items.each_with_index do |item, idx|
+        skipped = skipped_items[idx]?
         # ansible labels the item AFTER it ran, by templating the loop
         # variable's own NAME (or loop_control.label) as a fresh template -
         # reading an item that IS a deprecated fact's own value trips the
         # deprecation there, so this block lands after the item's when:/args
         # blocks and before its line. See #emit_loop_item_label_fact_deprecation.
+        # A when:-skipped item is labelled only while real DISPLAYS its
+        # result, so a skip whose export died (see
+        # ResultDisplay.skip_result_displayed?) never gets this block - the
+        # shared verdict is asked once here and reused by the line below
+        # (issue #2384). An executed item always displays.
+        item_displayed = skipped.nil? || Krikri::ResultDisplay.skip_result_displayed?(task, item_level: true, vars_context: base_vars_context)
         item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
-        unless item_tagged.empty?
+        if item_displayed && !item_tagged.empty?
           emit_loop_item_label_fact_deprecation(task, item_tagged, label_base_context || base_vars_context || {} of String => JSON::Any)
         end
         # A per-item `when:`-false iteration (batched path only - the
         # one-at-a-time path prints its own skips inline in execute_task_
         # once): print it here, in iteration order, so the "skipping:" line
         # interleaves with the executed items exactly as Ansible does.
-        if (skipped = skipped_items[idx]?)
+        if skipped
           # Real shows the held blocks ahead of the skip line (see
           # perform_skip's own replay for the solo path).
           ResultDisplay.flush_task_deprecation_capture_for_display
@@ -3120,9 +3127,9 @@ module Krikri
           # Under the oneline stdout callback the per-item skip lines are
           # not rendered at all - the loop's single aggregate line carries
           # the skipped items in its results array. Real's callback also
-          # prints nothing when exporting the item result raises (see
-          # #skipped_result_callback_dropped?).
-          unless Krikri::Oneline.enabled? || skipped_result_callback_dropped?(task, item_level: true, vars_context: base_vars_context)
+          # prints nothing when exporting the item result raises (the
+          # `displayed` verdict above, issue #2378).
+          unless Krikri::Oneline.enabled? || !item_displayed
             puts "skipping: [#{connection_host}] => (item=#{shown}) #{skipped_loop_item_suffix_for(task, skipped.false_condition || task.when_condition, item, idx)}".colorize(:cyan)
           end
           # Real records EVERY iterated item in the registered `results`,

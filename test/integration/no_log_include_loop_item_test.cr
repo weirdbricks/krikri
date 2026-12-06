@@ -286,3 +286,61 @@ describe "include skips under a no_log that renders to omit" do
     output.wont_include("Callback dispatch")
   end
 end
+
+# Issue #2384: the loop item's LABEL rides the same display the crashing
+# export kills. Real resolves it from the "skipping:" line it never renders,
+# so an item carrying a deprecated-fact value does not trip the loop_var
+# INJECT_FACTS_AS_VARS block either - stylers.ansible-gitlab-runner's looped
+# include iterates a role default whose runner name is `{{ ansible_hostname }}`
+# under a `no_log: "{{ x | default(omit) }}"`.
+describe "include skip labels under a no_log that renders to omit" do
+  it "prints no loop_var block for a fact-bearing item's skipped looped include" do
+    _status, output = run_include_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          runners:
+            - name: "{{ ansible_hostname }}"
+        tasks:
+          - name: omitted no_log include loop
+            include_tasks: "{{ INCLUDE_PATH }}"
+            no_log: "{{ secret_flag | default(omit) }}"
+            when: false
+            loop: "{{ runners }}"
+            loop_control:
+              loop_var: runner
+      YAML
+
+    # Only the loop source's own render warns.
+    output.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    output.wont_include("loop_var: runner")
+    output.must_include("Callback dispatch 'v2_runner_item_on_skipped' failed")
+    output.must_include("Callback dispatch 'v2_runner_on_skipped' failed")
+  end
+
+  it "keeps the loop_var block when the same no_log resolves false" do
+    _status, output = run_include_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          secret_flag: false
+          runners:
+            - name: "{{ ansible_hostname }}"
+        tasks:
+          - name: defined-false no_log include loop
+            include_tasks: "{{ INCLUDE_PATH }}"
+            no_log: "{{ secret_flag }}"
+            when: false
+            loop: "{{ runners }}"
+            loop_control:
+              loop_var: runner
+      YAML
+
+    output.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    output.must_include("loop_var: runner")
+    output.must_include("skipping:")
+    output.wont_include("Callback dispatch")
+  end
+end

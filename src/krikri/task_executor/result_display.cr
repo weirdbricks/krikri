@@ -166,6 +166,26 @@ module Krikri
       VarSubstitutor.new(vars: vars).substitute(expr) == OMIT_SENTINEL
     end
 
+    # Whether real's default callback displays a PRE-KEYWORD skipped result
+    # at all - the one decision every emitter of such a result asks, so the
+    # rule lives here and nowhere else. False means the export died (see
+    # emit_callback_dispatch_failure): the console gets the dispatch warning
+    # in the line's place and NOTHING else that real only produces while
+    # rendering that line, which is why callers must ask before emitting
+    # what rides it (the item-label INJECT_FACTS_AS_VARS block, issue
+    # #2384) as well as before printing the "skipping:" line itself.
+    #
+    # *item_level* selects the callback hook real reports - per loop item
+    # versus the task's own aggregate - and only the pre-keyword shapes may
+    # ask: a result raised after ansible post-validated the keyword carries
+    # a real bool there instead (see no_log_renders_omit?), so a module's
+    # own failure keeps its normal display.
+    def self.skip_result_displayed?(task : Task?, item_level : Bool, vars_context : Hash(String, JSON::Any)? = nil) : Bool
+      return true unless no_log_renders_omit?(task, vars_context)
+      emit_callback_dispatch_failure(item_level ? "v2_runner_item_on_skipped" : "v2_runner_on_skipped")
+      false
+    end
+
     # Result marker recording whether real's callback dies exporting this
     # failure, decided where the task's live vars are available (the raise
     # sites) so a display reached later, without them, cannot fall back to
