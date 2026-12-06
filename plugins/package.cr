@@ -2129,10 +2129,7 @@ module Krikri
     # exact text is quoted verbatim inside Ansible's "'cmd' failed" failure
     # msg, so the quoting is load-bearing (mirrors apt.cr's own helper).
     private def real_dpkg_options(lock_timeout : Int32) : String
-      opts = (@params["dpkg_options"]? || "force-confdef,force-confold").split(",")
-        .map(&.strip).reject(&.empty?)
-        .map { |opt| "-o \"Dpkg::Options::=--#{opt}\"" }.join(" ")
-      "#{opts} -o DPkg::Lock::Timeout=#{lock_timeout}"
+      apt_dpkg_options_bundle(@params["dpkg_options"]? || DPKG_OPTIONS_DEFAULT, lock_timeout)
     end
 
     # Real install()'s spec construction for one package: a pinned spec

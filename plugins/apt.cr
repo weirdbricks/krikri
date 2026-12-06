@@ -479,7 +479,18 @@ module Krikri
       # above).
       unless @check_mode
         explicitly_no_cache = @params["update_cache"]? ? !true?(@params["update_cache"]?) : false
-        if failure = apt_auto_install_python_apt(explicitly_no_cache, ->remote_exec(String), force_absent: true?(@params["_python_apt_absent"]?), vars: @vars, present: python_apt[:present])
+        # apt.py builds its auto-install argv from the task's own
+        # dpkg_options/lock_timeout, and appends an Install-Recommends pair
+        # only when install_recommends is set at all.
+        auto_dpkg_options = @params["dpkg_options"]? || AptLockRetry::DPKG_OPTIONS_DEFAULT
+        auto_lock_timeout = @params["lock_timeout"]?.try(&.to_i) || AptLockRetry::APT_LOCK_TIMEOUT_DEFAULT
+        auto_recommends = @params["install_recommends"]?.try { |raw| true?(raw) }
+        if failure = apt_auto_install_python_apt(explicitly_no_cache, ->remote_exec(String),
+             force_absent: true?(@params["_python_apt_absent"]?),
+             vars: @vars, present: python_apt[:present],
+             dpkg_options: auto_dpkg_options,
+             lock_timeout: auto_lock_timeout,
+             install_recommends: auto_recommends)
           # Real ansible's fail_json for the failed auto-install stage
           # carries the RAW command result (msg = stderr.rstrip, no custom
           # prefix) with NO cache_updated key - the module never got to
@@ -2446,9 +2457,7 @@ module Krikri
     # exact text is quoted verbatim inside Ansible's "'cmd' failed" failure
     # msg, so the quoting is load-bearing.
     private def real_dpkg_options(lock_timeout : Int32) : String
-      opts = @dpkg_options.split(",").map(&.strip).reject(&.empty?)
-        .map { |opt| "-o \"Dpkg::Options::=--#{opt}\"" }.join(" ")
-      "#{opts} -o DPkg::Lock::Timeout=#{lock_timeout}"
+      apt_dpkg_options_bundle(@dpkg_options, lock_timeout)
     end
 
     # Real apt.py quotes package specs and -t releases with plain Python

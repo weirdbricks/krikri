@@ -158,6 +158,24 @@ module Krikri
       "#{result[:stdout]}\n#{result[:stderr]}".includes?("The list of sources could not be read")
     end
 
+    # The msg an unreadable source list reports. Real's text is python-apt's
+    # own exception text (`apt.Cache()` construction, see
+    # apt_source_list_unreadable?), so read it from there rather than
+    # reconstructing it from apt-get's CLI output: the CLI renders that same
+    # text with every continuation line indented by three spaces, which both
+    # drops a blank line inside it and re-flows where its lines break. apt's
+    # Signed-By conflict diagnostic quotes an armored key block, so its
+    # blank line after the BEGIN header vanished and its trailing
+    # ` != <other>, E:...` split in two (issue #2395's ecgalaxy.php warm
+    # run). *cli_reason* is what the apt-get scrape produced, kept as the
+    # fallback for a host whose interpreter cannot open a cache at all
+    # (missing bindings), where the traceback carries no text to report.
+    def apt_unreadable_sources_reason(cli_reason : String,
+                                      exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                                      vars : Hash(String, JSON::Any)? = nil) : String
+      apt_cache_open_crash(exec_remote, vars) || cli_reason
+    end
+
     # The SECOND FetchFailedException shape python-apt raises:
     # `raise FetchFailedException(e)` around the SystemError apt_pkg throws
     # for repository-level errors, which the CLI surfaces as a top-level
@@ -718,7 +736,10 @@ module Krikri
                                     exec_remote : Proc(String, AptLockRetry::AptCmdResult),
                                     force_absent : Bool = false,
                                     vars : Hash(String, JSON::Any)? = nil,
-                                    present : Bool? = nil) : NamedTuple(result: AptLockRetry::AptCmdResult, cmd: String)?
+                                    present : Bool? = nil,
+                                    dpkg_options : String = DPKG_OPTIONS_DEFAULT,
+                                    lock_timeout : Int32 = APT_LOCK_TIMEOUT_DEFAULT,
+                                    install_recommends : Bool? = nil) : NamedTuple(result: AptLockRetry::AptCmdResult, cmd: String)?
       bindings_present = present.nil? ? apt_python_apt_present?(exec_remote, vars) : present
       return nil if !force_absent && bindings_present
 
@@ -727,23 +748,83 @@ module Krikri
         return {result: result, cmd: APT_AUTO_INSTALL_UPDATE_CMD} if result[:exit_code] != 0
       end
 
-      result = exec_remote.call("apt-get install -y python3-apt")
-      return {result: result, cmd: APT_AUTO_INSTALL_INSTALL_CMD} if result[:exit_code] != 0
+      install_argv = apt_auto_install_install_argv(dpkg_options, lock_timeout, install_recommends)
+      # apt.py's reported cmd quotes APT_GET_CMD as get_bin_path resolved it
+      # (/usr/bin/apt-get on a stock host); this engine still executes the
+      # bare name through PATH, so a spec can shim the binary.
+      result = exec_remote.call(apt_shell_command(["apt-get"] + install_argv))
+      if result[:exit_code] != 0
+        return {result: result, cmd: apt_shell_command([APT_AUTO_INSTALL_APT_GET_CMD] + install_argv)}
+      end
       nil
+    end
+
+    # apt.py's `apt_pkg_cmd` for that install stage:
+    # `[APT_GET_CMD, 'install', apt_pkg_name, '-y', '-q', dpkg_options]`,
+    # then a `-o APT::Install-Recommends=<yes|no>` pair when the task set
+    # install_recommends. dpkg_options is ONE argv element (the list
+    # literal), expand_dpkg_options' `-o "Dpkg::Options::=--<opt>"` pairs
+    # with `-o DPkg::Lock::Timeout=<n>` appended into that same string, so
+    # run_command reports it shlex-quoted as a single word and the shell
+    # hands apt exactly that one argument. thulium_drake.apt's
+    # cold run (issue #2395) quoted real's `install python3-apt -y -q
+    # '<bundle>'` against this engine's `install --no-install-recommends
+    # python3-apt -y -q`, a shape no ansible-core ever emits.
+    def apt_auto_install_install_cmd(dpkg_options : String = DPKG_OPTIONS_DEFAULT,
+                                     lock_timeout : Int32 = APT_LOCK_TIMEOUT_DEFAULT,
+                                     install_recommends : Bool? = nil) : String
+      apt_shell_command([APT_AUTO_INSTALL_APT_GET_CMD] +
+                        apt_auto_install_install_argv(dpkg_options, lock_timeout, install_recommends))
+    end
+
+    private def apt_auto_install_install_argv(dpkg_options : String, lock_timeout : Int32,
+                                              install_recommends : Bool?) : Array(String)
+      argv = ["install", "python3-apt", "-y", "-q", apt_dpkg_options_bundle(dpkg_options, lock_timeout)]
+      unless install_recommends.nil?
+        argv << "-o"
+        argv << (install_recommends ? "APT::Install-Recommends=yes" : "APT::Install-Recommends=no")
+      end
+      argv
+    end
+
+    # run_command's reported form: every argv element shlex-quoted and joined,
+    # so one element carrying spaces and double quotes (the dpkg bundle) stays
+    # a single word the shell hands over intact.
+    private def apt_shell_command(argv : Array(String)) : String
+      argv.map { |word| Shell.quote_arg(word) }.join(' ')
+    end
+
+    # apt.py's expand_dpkg_options() plus the lock-timeout override, i.e.
+    # the single bundle word apt's auto-install argv carries (real's
+    # double-quoted -o values included, since that text is quoted verbatim
+    # wherever the command is reported).
+    private def apt_dpkg_options_bundle(dpkg_options : String, lock_timeout : Int32) : String
+      opts = dpkg_options.split(",").map(&.strip).reject(&.empty?)
+        .map { |opt| "-o \"Dpkg::Options::=--#{opt}\"" }.join(" ")
+      "#{opts} -o DPkg::Lock::Timeout=#{lock_timeout}"
     end
 
     # Raw command-result shape every exec_remote in this module speaks.
     alias AptCmdResult = NamedTuple(exit_code: Int32, stdout: String, stderr: String)
 
-    # The two reported cmd strings above (apt.py resolves the absolute
+    # The update stage's reported cmd (apt.py resolves the absolute
     # /usr/bin/apt-get path for its fail_json, this engine runs the bare
-    # name through PATH), plus the warning apt.py emits BEFORE attempting
-    # the auto-install - module.warn("Updating cache and auto-installing
+    # name through PATH), the resolved path the install stage is spelled
+    # with, plus the warning apt.py emits BEFORE attempting the
+    # auto-install - module.warn("Updating cache and auto-installing
     # missing dependency: python3-apt") - which shows up as the final
     # "[WARNING]: ..." line after the PLAY RECAP when a stage fails.
     APT_AUTO_INSTALL_UPDATE_CMD     = "/usr/bin/apt-get update"
-    APT_AUTO_INSTALL_INSTALL_CMD    = "/usr/bin/apt-get install --no-install-recommends python3-apt -y -q"
+    APT_AUTO_INSTALL_APT_GET_CMD    = "/usr/bin/apt-get"
     PYTHON_APT_AUTO_INSTALL_WARNING = "Updating cache and auto-installing missing dependency: python3-apt"
+
+    # apt.py's argument_spec defaults for the two params its auto-install
+    # argv is built from. A caller that never received them (the
+    # `package:` action has no such parameters at all - real's package:
+    # delegates to apt, so apt's own defaults apply) still has to spell
+    # the command real would.
+    DPKG_OPTIONS_DEFAULT     = "force-confdef,force-confold"
+    APT_LOCK_TIMEOUT_DEFAULT = 60
 
     # Builds the PluginResult a failed auto-install stage reports, shared by
     # apt.cr's and package.cr's three call sites so the shape can't drift.

@@ -185,7 +185,9 @@ describe "package: python3-apt module-start auto-install (issue #433)" do
       result["failed"].as_bool.must_equal(true)
       result["changed"].as_bool.must_equal(false)
       result["msg"].as_s.must_equal("E: Unable to locate package python3-apt")
-      result["cmd"].as_s.must_equal("/usr/bin/apt-get install --no-install-recommends python3-apt -y -q")
+      result["cmd"].as_s.must_equal("/usr/bin/apt-get install python3-apt -y -q " \
+                                    "'-o \"Dpkg::Options::=--force-confdef\" -o " \
+                                    "\"Dpkg::Options::=--force-confold\" -o DPkg::Lock::Timeout=60'")
       result["rc"].as_i.must_equal(100)
       result["stderr"].as_s.must_equal("E: Unable to locate package python3-apt\n")
       result["stderr_lines"].as_a.map(&.as_s).must_equal(["E: Unable to locate package python3-apt"])
