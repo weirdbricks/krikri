@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "../../src/krikri/plugin_helpers/repo_cache_refresh"
 
 # dgibbs64.netdata on a Rocky 9 target (round round29939409, issue #2307).
 #
@@ -74,8 +75,10 @@ describe "dnf repo cache refresh - ansible's silent gpgkey import (issue 2307)" 
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(false)
+      # The fill_sack probe is an expiry-honouring metadata load rather
+      # than a refresh (issue #2393), and needs `-y` for this same import.
       calls = File.read(log).split("\n").reject(&.empty?)
-      calls.count("-y makecache").must_equal(1)
+      calls.count("-y repoquery --whatprovides #{Krikri::PluginHelpers::RepoCacheRefresh::METADATA_PROBE_PATH}").must_equal(1)
       calls.includes?("makecache").must_equal(false)
     end
   end
@@ -88,7 +91,7 @@ describe "dnf repo cache refresh - ansible's silent gpgkey import (issue 2307)" 
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       calls = File.read(log).split("\n").reject(&.empty?)
-      calls.count("-y makecache").must_equal(1)
+      calls.count("-y repoquery --whatprovides #{Krikri::PluginHelpers::RepoCacheRefresh::METADATA_PROBE_PATH}").must_equal(1)
       calls.includes?("makecache").must_equal(false)
     end
   end

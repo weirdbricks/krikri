@@ -653,19 +653,21 @@ module Krikri
       # remove where ansible never gets that far), so the verdicts came
       # out ok/per-spec where ansible failed on the metadata (issue
       # #1031, aaditya2801.k8s_master's `package:` loop under --check).
-      # The probe below is that metadata load and nothing more: `makecache`
-      # is the one spec-less command that loads every enabled repo's
-      # metadata the way fill_sack does, and only its metadata verdict
-      # surfaces - a host whose repos all load keeps every existing
-      # verdict and shape unchanged. Memoized: one probe per plugin
-      # process (one task), whatever the verdict sites below ask.
+      # The probe below is that metadata load and nothing more: an
+      # expiry-honouring load (RepoCacheRefresh#repo_metadata_load_command),
+      # never a forced refresh - fill_sack answers from a current cache, so
+      # a momentarily unreachable mirror only fails the task once the cache
+      # has expired (issue #2393). Only its metadata verdict surfaces - a
+      # host whose repos all load keeps every existing verdict and shape
+      # unchanged. Memoized: one probe per plugin process (one task),
+      # whatever the verdict sites below ask.
       @fill_sack_failure : PluginResult? = nil
       @fill_sack_probed = false
 
       private def fill_sack_metadata_failure : PluginResult?
         return @fill_sack_failure if @fill_sack_probed
         @fill_sack_probed = true
-        probe = remote_exec(repo_cache_refresh_command(pkg_manager_binary))
+        probe = remote_exec(repo_metadata_load_command(pkg_manager_binary))
         msg = repo_metadata_failure_msg(probe[:stdout] + "\n" + probe[:stderr])
         @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
       end
