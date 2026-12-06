@@ -2910,7 +2910,7 @@ module Krikri
             next if key == "item" || key == loop_var || key == index_var
             vars_context[key] = raw_value
           end
-          item_label = include_item_display_label(task, rendered_item, vars_context, host)
+          item_label = include_item_display_label(task, rendered_item, vars_context, host, warn: false)
           begin
             # A looped include's per-item vars: render re-reads the loop
             # item, so a read of an item that IS a deprecated fact's own
@@ -3189,6 +3189,10 @@ module Krikri
           if displayed && !item_tagged_paths.empty?
             emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context)
           end
+          # ...and so does a loop_control.label that cannot template: this
+          # item's skip result reaches the callback, which prints its
+          # warnings (see warn_include_item_label_failure).
+          warn_include_item_label_failure(task, vars_context, host) if displayed
           shown = skipped_include_item_label(task, item_label, vars_context, defer_when_stats)
           suffix = shown ? " => (item=#{shown}) " : ""
           # A looped include's per-item skip lines drop under oneline (the
@@ -4055,10 +4059,10 @@ module Krikri
           rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError
             # Same per-item net as the looped include_tasks path above -
             # one failed iteration, not a process crash.
-            swallow_when_error(task, host, WhenEvaluationError.new(ex.message), item_label: include_item_display_label(task, item, vars_context, host), loop_item: vars_context[loop_var || "item"]?)
+            swallow_when_error(task, host, WhenEvaluationError.new(ex.message), item_label: include_item_display_label(task, item, vars_context, host, warn: false), loop_item: vars_context[loop_var || "item"]?)
             next
           end
-          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host), idx, role_loop_entries, deferred)
+          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host, warn: false), idx, role_loop_entries, deferred)
           role_loop_failed = true if status.in?(:failed, :failed_keyword)
           keyword_loop_failed = true if status == :failed_keyword
           block_vars_context = vars_context
@@ -4129,13 +4133,17 @@ module Krikri
 
         unless when_result
           connection_host = host.name
-          shown = skipped_include_item_label(task, item_label, vars_context, !loop_index.nil?)
-          suffix = shown ? " => (item=#{shown}) " : ""
           # Same export crash as the include_tasks: sibling above - this
           # include_role: line drops with it when the skip cannot be
           # exported (issue #2378's rule, second call site).
-          unless (Krikri::Oneline.enabled? && item_label) ||
-                 skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context)
+          displayed = !((Krikri::Oneline.enabled? && item_label) ||
+                        skipped_result_callback_dropped?(task, item_level: !item_label.nil?, vars_context: vars_context))
+          # The item's skip result is what the callback prints, so its
+          # label failure warns here as it does on the include_tasks path.
+          warn_include_item_label_failure(task, vars_context, host) if displayed
+          shown = skipped_include_item_label(task, item_label, vars_context, !loop_index.nil?)
+          suffix = shown ? " => (item=#{shown}) " : ""
+          if displayed
             puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
           end
           @results[host.name]["skipped"] += 1
