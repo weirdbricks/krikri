@@ -7,20 +7,39 @@ require "../../src/krikri/module_utils_deprecations"
 # Unit-tests the podman_image reference/creds logic; execution needs a
 # real podman host, the command shapes don't.
 describe Krikri::PluginHelpers::PodmanImage do
-  describe ".build_reference" do
+  describe ".split_reference" do
     it "appends the tag to a bare name" do
-      Krikri::PluginHelpers::PodmanImage.build_reference("docker.io/library/nginx", "alpine")
-        .must_equal("docker.io/library/nginx:alpine")
+      Krikri::PluginHelpers::PodmanImage.split_reference("docker.io/library/nginx", "alpine")
+        .must_equal({name: "docker.io/library/nginx", tag: "alpine",
+                     image_name: "docker.io/library/nginx:alpine"})
+    end
+
+    # Issue #2415: the argument spec's `tag` default of "latest" is what real
+    # gives a task that names a bare image, so the failed pull's message, the
+    # "Pulled image" action and every podman call carry `<name>:latest`.
+    it "defaults the tag to latest when the task names none" do
+      Krikri::PluginHelpers::PodmanImage.split_reference("grafana/grafana", nil)
+        .must_equal({name: "grafana/grafana", tag: "latest", image_name: "grafana/grafana:latest"})
     end
 
     it "leaves names with their own tag alone" do
-      Krikri::PluginHelpers::PodmanImage.build_reference("docker.io/library/nginx:1.25", "latest")
-        .must_equal("docker.io/library/nginx:1.25")
+      Krikri::PluginHelpers::PodmanImage.split_reference("docker.io/library/nginx:1.25", "latest")
+        .must_equal({name: "docker.io/library/nginx", tag: "1.25",
+                     image_name: "docker.io/library/nginx:1.25"})
     end
 
     it "leaves digest references alone" do
-      Krikri::PluginHelpers::PodmanImage.build_reference("quay.io/org/img@sha256:abcdef", nil)
-        .must_equal("quay.io/org/img@sha256:abcdef")
+      Krikri::PluginHelpers::PodmanImage.split_reference("quay.io/org/img@sha256:abcdef", nil)
+        .must_equal({name: "quay.io/org/img", tag: "sha256:abcdef",
+                     image_name: "quay.io/org/img@sha256:abcdef"})
+    end
+
+    # parse_repository_tag only splits the last ":" when what follows it is
+    # not a path element, so a registry port stays part of the repository name.
+    it "keeps a registry port in the name" do
+      Krikri::PluginHelpers::PodmanImage.split_reference("localhost:5000/grafana/grafana", nil)
+        .must_equal({name: "localhost:5000/grafana/grafana", tag: "latest",
+                     image_name: "localhost:5000/grafana/grafana:latest"})
     end
   end
 
@@ -127,7 +146,7 @@ describe "podman_image result shape" do
     result.as_h.keys.to_a.must_equal(podman_image_result_keys)
     result["changed"].as_bool.must_equal(false)
     result["image"].as_h.empty?.must_equal(true)
-    result["podman_actions"].as_a.map(&.as_s).first.ends_with?("image exists docker.io/library/krikri-pi-shape-gone-#{Process.pid}").must_equal(true)
+    result["podman_actions"].as_a.map(&.as_s).first.ends_with?("image exists docker.io/library/krikri-pi-shape-gone-#{Process.pid}:latest").must_equal(true)
   end
 
   it "matches Ansible's present key set and order", tags: :docker do
