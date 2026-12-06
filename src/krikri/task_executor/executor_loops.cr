@@ -192,6 +192,21 @@ module Krikri
       end
 
       value = resolve_template_value(template, vars_context)
+      # A loop source resolving to the omit sentinel. The DIRECT form
+      # (`with_items: "{{ var }}"`, var itself `"{{ x | default(omit) }}"`
+      # as a role param - orachide.springboot_service, issue #2402) fails
+      # the task: the sentinel is not a list, and real refuses that
+      # whole-template Omit result at keyword finalization instead of
+      # iterating it as a scalar item (which then died on `{{ item.name }}`
+      # with "object of type 'str' has no attribute 'name'"). The
+      # ARRAY-WRAPPED form templates each element on its own and real's
+      # finalizer OBLITERATES an omit element, so `with_items: ["{{ var }}"]`
+      # iterates NOTHING (task skipped) rather than failing - live-verified
+      # vs 2.21.6 for loop:, with_items: and with_list:.
+      if value.try(&.as_s?) == Krikri::OMIT_SENTINEL
+        return [] of JSON::Any if task.loop_template_array_wrapped?
+        raise LoopOmitError.new("A template was resolved to an Omit scalar.")
+      end
       # A one-element-array source around a bare fact reference resolves to
       # that fact's own (deprecated) value, which the single iteration then
       # re-reads later - ansible tags the value, not the name (issue #1221).
@@ -279,11 +294,17 @@ module Krikri
         end
 
         # A whole-source omit resolution fails the loop before any typing
-        # is considered - ansible-core 2.19: "A template was resolved to
-        # an Omit scalar." (live-verified matrix vs 2.19.11,
-        # `loop: "{{ d.missing | default(omit) }}"`).
+        # is considered - ansible-core: "A template was resolved to an
+        # Omit scalar." (live-verified matrix vs 2.19.11/2.21.6,
+        # `loop: "{{ d.missing | default(omit) }}"`). LoopOmitError keeps
+        # it in the keyword-finalization class instead of the
+        # when:-evaluation chain, whose "Task failed:" prefix and
+        # task-name Origin real never prints for it (issue #2402). An
+        # ARRAY-WRAPPED element that resolves to omit is obliterated
+        # instead (see the direct path's comment), leaving zero items.
         if result == Krikri::OMIT_SENTINEL
-          raise UndefinedVariableError.new("A template was resolved to an Omit scalar.")
+          return [] of JSON::Any if task.loop_template_array_wrapped?
+          raise LoopOmitError.new("A template was resolved to an Omit scalar.")
         end
 
         # A whole-source template whose expression ultimately renders to the
@@ -1486,6 +1507,12 @@ module Krikri
     #     Provide a list of items/templates, or a template resolving to a list.
     #     (blank)
     #
+    #     The tail is the raised error class's own help_text
+    #     (LoopTypeError#help_text): LoopOmitError, the omit-scalar
+    #     subclass, prints AnsibleValueOmittedError's "Callers must be
+    #     prepared to handle this value..." line there instead
+    #     (live-verified vs 2.21.6, issue #2402).
+    #
     #     The Origin's column is the loop keyword's VALUE start (the quote
     #     of `"{{ x }}"`), NOT the task's name key and NOT the `loop:` key
     #     itself - live-verified vs 2.19.11 at several indents/task shapes
@@ -1543,7 +1570,7 @@ module Krikri
                  io << "invoke_lookup()\n"
                  io << "\n"
                end
-             else
+             elsif ex.is_a?(LoopTypeError)
                path = task.source_file || @playbook_file
                return unless path && File.file?(path)
                lines = File.read_lines(path)
@@ -1553,9 +1580,11 @@ module Krikri
                  io << "[ERROR]: " << msg << "\n"
                  io << origin_context_block(path, lines, pos[0] + 1, pos[1])
                  io << "\n"
-                 io << "Provide a list of items/templates, or a template resolving to a list.\n"
+                 io << ex.help_text << "\n"
                  io << "\n"
                end
+             else
+               return
              end
       return unless @@loop_source_error_seen.add?(text)
       puts text

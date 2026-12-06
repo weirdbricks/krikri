@@ -1,0 +1,14 @@
+---
+# singleplatform-eng.users' `Creating groups` task, reached the way
+# orachide.springboot_service reaches it: its role dependency sets
+# `groups_to_create: "{{ sb_user_groups_definitions | default(omit) }}"`, so
+# the loop source's WHOLE template resolves to Ansible's `omit` singleton
+# (issue #2402). The role ships verbatim under roles/ so the Origin block real
+# prints is the role's own tasks/main.yml, as in the round; the failing task is
+# its first one, so nothing after it runs on either engine.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - role: singleplatform-eng.users
+      groups_to_create: "{{ sb_user_groups_definitions | default(omit) }}"

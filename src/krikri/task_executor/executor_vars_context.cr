@@ -2961,9 +2961,33 @@ module Krikri
     # the bare wording ("The `loop` value must resolve to a 'list', not
     # 'NoneType'.") - and gets its own [ERROR] block (
     # emit_loop_source_error_block) whose Origin points at the loop
-    # keyword's VALUE token plus a fixed "Provide a list..." tail line,
+    # keyword's VALUE token plus a help-text tail line (see #help_text),
     # not at the task name like the conditional-evaluation chain.
     class LoopTypeError < WhenEvaluationError
+      # The tail line real appends after the [ERROR] block's excerpt - the
+      # raised AnsibleError subclass's own help_text. A subclass whose raise
+      # carries different help text overrides this.
+      def help_text : String
+        "Provide a list of items/templates, or a template resolving to a list."
+      end
+    end
+
+    # A loop source whose WHOLE template resolved to Ansible's `omit`
+    # singleton - a role param or var written as `"{{ x | default(omit) }}"`
+    # and then fed straight to `with_items:` (issue #2402,
+    # orachide.springboot_service's dependency param `groups_to_create: "{{
+    # sb_user_groups_definitions | default(omit) }}"`). Ansible strips omit
+    # only during module-arg finalization, so everywhere else the value stays
+    # the Omit singleton, and its task executor refuses that while resolving
+    # the loop source: the same task-keyword finalization failure as
+    # LoopTypeError (no when: shields it - live-verified vs 2.21.6: a
+    # `when: false` beside the omit source still fails), the same Origin at
+    # the loop keyword's value token, but with AnsibleValueOmittedError's own
+    # help text instead of "Provide a list...".
+    class LoopOmitError < LoopTypeError
+      def help_text : String
+        "Callers must be prepared to handle this value. This is most likely a bug in the code requesting templating."
+      end
     end
 
     # A `delegate_to:` that renders to an empty string. Ansible raises this
