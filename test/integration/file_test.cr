@@ -150,6 +150,97 @@ describe "file plugin" do
     end
   end
 
+  describe "a path whose parent is a file (issue #2398)" do
+    # Primexz.sp_utm_node_exporter leaves its own `tar --strip-components=1`
+    # output at /root/node_exporter, so the task that follows
+    # (`file: path=/root/node_exporter/node_exporter mode=0755`) has a
+    # regular file as a parent component.
+    it "crashes as ansible's uncaught get_state lstat, not as an absent file" do
+      parent = tmp_path("node_exporter")
+      File.write(parent, "binary")
+      path = File.join(parent, "node_exporter")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0755"})
+
+      result["changed"].as_bool.must_equal(false)
+      result["failed"].as_bool.must_equal(true)
+      # Ansible's get_state catches only ENOENT/EACCES around its os.lstat,
+      # so ENOTDIR escapes and AnsibleModule's top-level handler reports
+      # str(OSError) - never ensure_file's "file (...) is absent".
+      result["msg"].as_s.must_equal("Task failed: Module failed: [Errno 20] Not a directory: b'#{path}'")
+      # A crash carries no module result, so no path/stat block rides along.
+      result["path"]?.must_be_nil
+      result["state"]?.must_be_nil
+    end
+
+    it "fails a state=directory over a file with ansible's already-exists message" do
+      path = tmp_path("dir_over_file")
+      File.write(path, "node exporter binary")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "mode" => "0755", "force" => "true"})
+
+      result["changed"].as_bool.must_equal(false)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("#{path} already exists as a file")
+      # fail_json(path=...) still merges the existing path's stat block.
+      result["path"].as_s.must_equal(path)
+      result["state"].as_s.must_equal("file")
+      result["size"].as_i.must_equal("node exporter binary".bytesize)
+      File.file?(path).must_equal(true)
+    end
+
+    it "fails the same way in check mode, where real only short-circuits an absent path" do
+      path = tmp_path("dir_over_file_check")
+      File.write(path, "binary")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "_ansible_check_mode" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("#{path} already exists as a file")
+    end
+
+    it "names the follow-resolved target when the path is a symlink to a file" do
+      target = tmp_path("link_target_file")
+      File.write(target, "binary")
+      link = tmp_path("link_to_file")
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "directory"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("#{target} already exists as a file")
+      result["path"].as_s.must_equal(target)
+    end
+
+    it "creates the target of a followed dangling symlink, leaving the link in place" do
+      link = tmp_path("dangling_link")
+      target = tmp_path("dangling_link_target")
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "directory", "mode" => "0750"})
+
+      result["changed"].as_bool.must_equal(true)
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      Dir.exists?(target).must_equal(true)
+      (File.info(target, follow_symlinks: false).permissions.value & 0o777).must_equal(0o750)
+      File.symlink?(link).must_equal(true)
+    end
+
+    it "rejects a symlink to a directory that follow: false leaves unresolved" do
+      target = tmp_path("unfollowed_dir_target")
+      Dir.mkdir_p(target)
+      link = tmp_path("unfollowed_dir_link")
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "directory", "follow" => "false", "mode" => "0700"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("#{link} already exists as a link")
+      # The target's own mode is untouched - real never gets that far.
+      (File.info(target, follow_symlinks: false).permissions.value & 0o777).wont_equal(0o700)
+    end
+  end
+
   describe "present-but-empty path (round900912 rolehippie.storage)" do
     # Live-verified against ansible-core 2.19.4: a path param that is
     # present but resolves to '' fails - never a silent create. The
