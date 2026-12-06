@@ -105,6 +105,14 @@ module Krikri
         "[Errno #{errno}] #{strerror}: b'#{path}'"
       end
 
+      # The same str(OSError) from the errno alone, for the emitters that
+      # reproduce an OSError text real ansible produced without krikri
+      # raising one (a probe that answers an errno, not an exception) -
+      # Python's str() does not depend on how the errno was learned.
+      def self.os_error_text(errno : Int32 | UInt16 | UInt32, path : String) : String
+        "[Errno #{errno}] #{String.new(LibC.strerror(errno))}: b'#{path}'"
+      end
+
       # Returns {changed, failure}: failure a failed PluginResult when an
       # owner:/group: could not be applied, nil otherwise.
       def apply_file_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}

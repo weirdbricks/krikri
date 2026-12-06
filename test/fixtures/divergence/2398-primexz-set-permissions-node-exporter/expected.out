@@ -1,0 +1,32 @@
+
+PLAY [Primexz.sp_utm_node_exporter] ********************************************
+
+TASK [Stage the binary where the role's extract task left it] ******************
+changed: [localhost]
+
+TASK [Set permissions on node exporter binary] *********************************
+[ERROR]: Task failed: Module failed: [Errno 20] Not a directory: b'<WORK>/node_exporter/node_exporter'
+Origin: <WORK>/playbook.yml:22:7
+
+20         mode: '0644'
+21
+22     - name: Set permissions on node exporter binary
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 20] Not a directory: b'<WORK>/node_exporter/node_exporter'"}
+...ignoring
+
+TASK [Create node exporter directories] ****************************************
+[ERROR]: Task failed: Module failed: <WORK>/node_exporter already exists as a file
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: Create node exporter directories
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 1000, "group": "labros", "mode": "0644", "msg": "<WORK>/node_exporter already exists as a file", "owner": "labros", "path": "<WORK>/node_exporter", "size": 21, "state": "file", "uid": 1000}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+

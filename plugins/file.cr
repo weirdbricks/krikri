@@ -208,6 +208,14 @@ module Krikri
       validate_bool_params!
       path = expand_tilde(path)
 
+      # file.py's additional_parameter_handling lstats the path before it
+      # looks at state:, and get_state() only catches ENOENT/EACCES - see
+      # stat_crash_result. Real ansible therefore never reaches any state
+      # handler's own fail_json for such a path (issue #2398).
+      if crash = stat_crash_result(path)
+        return crash
+      end
+
       recurse = true?(@params["recurse"]?)
       state = resolve_state(path, recurse)
 
@@ -268,8 +276,13 @@ module Krikri
         return empty_path_failure
       end
 
-      result = dispatch_state_rescued(state, path)
+      decorate_exit_result(dispatch_state_rescued(state, path), state, path)
+    end
 
+    # The decoration AnsibleModule's exit path applies to whatever the
+    # state handler returned: the resolved state: echo, the add_path_info
+    # stat merge, and the warnings collected along the way.
+    private def decorate_exit_result(result : PluginResult, state : String, path : String) : PluginResult
       # Ansible's file module always echoes the resolved state:
       # back in its result (dev-sec os_hardening's own molecule test
       # verifies a `register:`'d file: task's `.state` directly:
@@ -453,6 +466,27 @@ module Krikri
       errno == Errno::ENOENT ? nil : errno
     end
 
+    # file.py's get_state() wraps only its os.lstat call and catches
+    # FileNotFoundError and PermissionError; every OTHER errno escapes as
+    # an uncaught exception, which AnsibleModule's top-level handler turns
+    # into a task-level module crash whose brief is str(OSError) - no
+    # module result, so none of the state handlers' own fail_json wording
+    # (or its path/stat block) can ever be reached. The errno a role
+    # actually hits is ENOTDIR: a parent component is a regular file, like
+    # Primexz.sp_utm_node_exporter's /root/node_exporter, which its own
+    # `tar --strip-components=1` had left holding the binary rather than
+    # the directory the role expects (issue #2398). ENOENT is absent and
+    # EACCES is the warn-as-absent pair resolve_state already answers.
+    #
+    # It crashes before state: is even looked at (additional_parameter_
+    # handling calls get_state unconditionally), so check it in execute
+    # rather than inside one state handler.
+    private def stat_crash_result(path : String) : PluginResult?
+      errno = lstat_errno(path)
+      return nil if errno.nil? || errno == Errno::EACCES
+      PluginResult.module_crash(oserror_text(errno.value, path), include_detail: false)
+    end
+
     private def dispatch_state(state : String, path : String) : PluginResult
       case state
       when "directory" then handle_directory(path)
@@ -541,78 +575,91 @@ module Krikri
       path
     end
 
+    # The same realpath, but nil when there is nothing to resolve to - a
+    # broken symlink, whose target Crystal's realpath refuses to name.
+    # Python's os.path.realpath is lenient there and returns the target
+    # path anyway, which is what a followed dangling link resolves to.
+    private def resolved_link_target(path : String) : String?
+      File.realpath(path)
+    rescue File::Error
+      dangling_link_target(path)
+    end
+
+    # Where a broken symlink points: the readlink chain applied to the
+    # link's own directory, with whatever parent directory does exist
+    # canonicalized. Bounded like the kernel's own symlink limit, so a
+    # cycle answers nil rather than spinning, and only a genuinely missing
+    # target qualifies - a realpath failure from an unreadable ancestor
+    # must not turn into a path this engine then creates.
+    private def dangling_link_target(path : String) : String?
+      current = path
+      hops = 0
+      while File.symlink?(current)
+        hops += 1
+        return nil if hops > 40
+        target = File.readlink(current)
+        current = target.starts_with?('/') ? target : File.join(File.dirname(current), target)
+      end
+      return nil if hops == 0
+      return nil unless missing_path?(current)
+      parent = File.dirname(current)
+      File.join(Dir.exists?(parent) ? File.realpath(parent) : parent, File.basename(current))
+    rescue File::Error
+      nil
+    end
+
+    # An lstat that misses (ENOENT) - not a path hidden behind an
+    # unreadable or non-directory ancestor.
+    private def missing_path?(path : String) : Bool
+      stat = uninitialized LibC::Stat
+      LibC.lstat(path, pointerof(stat)) != 0 && Errno.value == Errno::ENOENT
+    end
+
     # Handle state=directory
     private def handle_directory(path : String) : PluginResult
-      # Check if directory exists
-      exists = Dir.exists?(path)
+      # Check if directory exists. A symlink to a directory counts only
+      # when it is FOLLOWED: ensure_directory resolves such a link and
+      # updates the target, while follow: false leaves the link itself,
+      # which the prev_state check below then rejects.
+      exists = Dir.exists?(path) && (follow_symlinks? || !File.symlink?(path))
 
-      if exists
-        # Directory exists, just update attributes if needed
-        changed = update_attributes_if_needed(path, is_directory: true)
-
-        # `recurse: true` real bug found benchmarking bitintheskud.
-        # ansible-role-ecs-agent's own "Create ecs directory (volume)"
-        # (owner/group/mode: 0755 on /etc/ecs, recurse: yes) - a LATER
-        # task in the same role writes /etc/ecs/ecs.env with its own
-        # (different) mode, so on the very next run the directory
-        # itself already matched (top-level `changed` above stayed
-        # false) but the file inside did not. `changed` here only ever
-        # checked the TOP-level path, never anything nested, so the
-        # recursive apply just below (gated on `changed`) never even
-        # ran - `recurse: true` was effectively a no-op unless the
-        # directory's OWN attributes also happened to be stale, and the
-        # stale file inside was silently left wrong forever while still
-        # reporting `ok`/"Directory attributes updated" every run.
-        # Ansible's own file module walks the whole tree to decide
-        # `changed`, not just the top entry.
-        if !changed && true?(@params["recurse"]?)
-          changed = recursive_attributes_need_update?(path)
-        end
-
-        # file.py's ensure_directory seeds initial_diff() before applying
-        # anything and lets each set_*_if_different setter add its own
-        # before/after pair as it runs, so the diff is built while the
-        # attributes are still stale. A follow:-resolved dest symlink is
-        # what real diffs (its `path` is reassigned to the target).
-        diff_data = changed ? get_attribute_diff(follow_resolved_path(path)) : nil
-
-        if @check_mode
-          result = PluginResult.new(
-            changed: changed,
-            failed: false,
-            diff: diff_data,
-            path: path,
-            key_order: SUCCESS_KEY_ORDER
-          )
-          add_path_info(result, path)
-          return result
-        end
-
-        if changed
-          apply_file_attributes(path, recursive: true?(@params["recurse"]?))
-        end
-
-        # Ansible's file module result carries NO msg at all on an
-        # unchanged directory - just the stat fields (round900902
-        # juju4.adduser: this engine reported "Directory attributes
-        # updated" alongside changed: false on every converged re-run,
-        # where Ansible's result has no msg key). msg: ""
-        # serializes as no msg key - PluginResult omits empty msgs
-        # unless include_empty_msg.
-        return PluginResult.new(
-          changed: changed,
-          failed: false,
-          msg: "",
-          diff: diff_data,
-          path: path,
-          key_order: SUCCESS_KEY_ORDER
-        )
-      end
+      return update_existing_directory(path) if exists
 
       # Ansible's ensure_directory builds initial_diff(path, 'directory',
       # prev_state) before either of its branches, and get_state() is what
       # supplies prev_state.
       prev_state = path_state(path)
+
+      # ensure_directory resolves a FOLLOWED symlink before it decides
+      # anything: real reassigns both `path` and prev_state to the link's
+      # target, and a broken link resolves to its (missing) target rather
+      # than to itself, which is why this engine then CREATES that target.
+      # The Dir.exists? branch above already covers a link whose target is
+      # a directory - real handles it as the attribute update it is.
+      if follow_symlinks? && prev_state == "link"
+        if target = resolved_link_target(path)
+          path = target
+          prev_state = path_state(path)
+        end
+      end
+
+      # ensure_directory's `elif prev_state != 'directory'` branch: a path
+      # that already exists as something else fails BEFORE any mkdir, and
+      # in check mode too (only an ABSENT path earns the check-mode
+      # changed: true). Found in round 29942368 - Primexz's node exporter
+      # role's warm run had the binary where its home directory belonged,
+      # and the uncovered os.mkdir EEXIST leaked Crystal's own "Unable to
+      # create directory" text instead of real's message (issue #2398).
+      # fail_json(path=...) makes add_path_info merge the existing path's
+      # stat block, which execute's central merge does.
+      unless prev_state == "absent"
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "#{path} already exists as a #{prev_state}",
+          path: path
+        )
+      end
 
       if @check_mode
         return PluginResult.new(
@@ -628,6 +675,71 @@ module Krikri
       end
 
       create_directory(path, prev_state)
+    end
+
+    # ensure_directory's `prev_state == 'directory'` branch: update the
+    # directory's own attributes, and its whole tree when recurse: is set.
+    private def update_existing_directory(path : String) : PluginResult
+      # Directory exists, just update attributes if needed
+      changed = update_attributes_if_needed(path, is_directory: true)
+
+      # `recurse: true` real bug found benchmarking bitintheskud.
+      # ansible-role-ecs-agent's own "Create ecs directory (volume)"
+      # (owner/group/mode: 0755 on /etc/ecs, recurse: yes) - a LATER
+      # task in the same role writes /etc/ecs/ecs.env with its own
+      # (different) mode, so on the very next run the directory
+      # itself already matched (top-level `changed` above stayed
+      # false) but the file inside did not. `changed` here only ever
+      # checked the TOP-level path, never anything nested, so the
+      # recursive apply just below (gated on `changed`) never even
+      # ran - `recurse: true` was effectively a no-op unless the
+      # directory's OWN attributes also happened to be stale, and the
+      # stale file inside was silently left wrong forever while still
+      # reporting `ok`/"Directory attributes updated" every run.
+      # Ansible's own file module walks the whole tree to decide
+      # `changed`, not just the top entry.
+      if !changed && true?(@params["recurse"]?)
+        changed = recursive_attributes_need_update?(path)
+      end
+
+      # file.py's ensure_directory seeds initial_diff() before applying
+      # anything and lets each set_*_if_different setter add its own
+      # before/after pair as it runs, so the diff is built while the
+      # attributes are still stale. A follow:-resolved dest symlink is
+      # what real diffs (its `path` is reassigned to the target).
+      diff_data = changed ? get_attribute_diff(follow_resolved_path(path)) : nil
+
+      if @check_mode
+        result = PluginResult.new(
+          changed: changed,
+          failed: false,
+          diff: diff_data,
+          path: path,
+          key_order: SUCCESS_KEY_ORDER
+        )
+        add_path_info(result, path)
+        return result
+      end
+
+      if changed
+        apply_file_attributes(path, recursive: true?(@params["recurse"]?))
+      end
+
+      # Ansible's file module result carries NO msg at all on an
+      # unchanged directory - just the stat fields (round900902
+      # juju4.adduser: this engine reported "Directory attributes
+      # updated" alongside changed: false on every converged re-run,
+      # where Ansible's result has no msg key). msg: ""
+      # serializes as no msg key - PluginResult omits empty msgs
+      # unless include_empty_msg.
+      PluginResult.new(
+        changed: changed,
+        failed: false,
+        msg: "",
+        diff: diff_data,
+        path: path,
+        key_order: SUCCESS_KEY_ORDER
+      )
     end
 
     # file.py's initial_diff(): both sides seeded with the path, plus the
@@ -2080,9 +2192,10 @@ module Krikri
     # The exception-free sibling of oserror_repr, for failure paths that
     # must reproduce Python's OSError string without an actually raised
     # File::Error - the empty-path aborts in execute fail before any
-    # syscall ever runs.
+    # syscall ever runs, and an lstat errno get_state would have raised
+    # on arrives here as a bare number (stat_crash_result).
     private def oserror_text(errno : Int32 | UInt16 | UInt32, path : String) : String
-      "[Errno #{errno}] #{String.new(LibC.strerror(errno))}: b'#{path}'"
+      FileAttrs.os_error_text(errno, path)
     end
 
     # file.py's fail_json(msg=f"Error while linking: {to_native(e)}",
