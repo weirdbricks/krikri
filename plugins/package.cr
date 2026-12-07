@@ -1102,6 +1102,14 @@ module Krikri
            install_result[:stdout] + "\n" + install_result[:stderr], install_result[:exit_code])
         return transaction_failure
       end
+      # A transaction that resolved and then failed while rpm ran it (a
+      # package's scriptlet exiting nonzero) is reported by ansible's dnf
+      # module with the transaction's own output in `failures` and the
+      # resolved install set in `results`, under the canned msg - never
+      # the raw dnf dump this branch used to fall back to (issue #2425).
+      if scriptlet_failure = failed_transaction_result(install_result[:stdout], install_result[:stderr], install_result[:exit_code])
+        return scriptlet_failure
+      end
       if failures = parse_dnf_install_failures(install_result[:stdout], install_result[:stderr])
         # Ansible checks the unresolvable specs off into `failures` and
         # STILL depsolves the survivors, so this failure carries the
@@ -1117,7 +1125,7 @@ module Krikri
         PluginResult.new(
           changed: false,
           failed: true,
-          msg: "Failed to install some of the specified packages",
+          msg: PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
           include_empty_msg: true,
           failures: failures,
           results: dnf_transaction_probe_results(names),
@@ -1485,7 +1493,7 @@ module Krikri
       PluginResult.new(
         changed: false,
         failed: true,
-        msg: "Failed to install some of the specified packages",
+        msg: PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
         include_empty_msg: true,
         failures: missing.map { |pkg| "No package #{pkg} available." },
         # Same `results` computation as the install path's canned shape
