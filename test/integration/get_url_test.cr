@@ -2711,6 +2711,32 @@ describe "get_url plugin" do
     ensure
       File.delete(dest) if dest && File.exists?(dest)
     end
+
+    it "carries elapsed and url on the checksum-skip result" do
+      # get_url.py's two "file already exists" exit_json calls spread its
+      # module-level result dict (**result), so the skip result also
+      # carries elapsed: 0 (the initial value; no download ran) and the
+      # url it was given. Visible whenever another key is read off the
+      # register:ed result, as marverix.chromium's
+      # changed_when: "response.status_code != 200" is on a warm rerun -
+      # ansible printed "elapsed": 0, "url": ... where krikri's dict
+      # stopped after the stat block (issue #2440).
+      dest = PluginSpecHelper.tmp_path("checksum-skip-shape-#{Random::Secure.hex(4)}.txt")
+      File.write(dest, FILE_CONTENT)
+      digest = OpenSSL::Digest.new("SHA256")
+      digest.update(FILE_CONTENT)
+
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "https://example.invalid/chromium.tar.xz", "dest" => dest,
+        "checksum" => "sha256:#{digest.final.hexstring}",
+      })
+
+      result["msg"].as_s.must_equal("file already exists")
+      result["elapsed"].as_i.must_equal(0)
+      result["url"].as_s.must_equal("https://example.invalid/chromium.tar.xz")
+    ensure
+      File.delete(dest) if dest && File.exists?(dest)
+    end
   end
 end
 

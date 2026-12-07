@@ -117,7 +117,7 @@ module Krikri
       # than a stale If-Modified-Since.
       last_mod_time : Time? = nil
       if File.exists?(dest) && !force && !dest_is_dir
-        if skip_result = check_existing_dest(dest, checksum)
+        if skip_result = check_existing_dest(dest, checksum, url)
           return skip_result
         end
         if checksum
@@ -253,7 +253,15 @@ module Krikri
     # runs even when the download is skipped, and a stale attribute flips
     # the result to changed: true with msg "file already exists but file
     # attributes changed".
-    private def check_existing_dest(dest : String, checksum : {String, String}?) : PluginResult?
+    #
+    # Both exit_json calls here spread get_url.py's module-level result
+    # dict (**result), so the skip result carries its elapsed (still the
+    # initial 0 - the download never ran) and the masked url as well as
+    # the stat block (issue #2440: a register:ed skip result whose
+    # changed_when: reads another key prints the whole dict, and ansible
+    # printed "elapsed": 0, "url": ... where krikri stopped at the stat
+    # block).
+    private def check_existing_dest(dest : String, checksum : {String, String}?, url : String) : PluginResult?
       return nil unless checksum
 
       algorithm, expected = checksum
@@ -265,7 +273,7 @@ module Krikri
         return failure if failure
       end
 
-      result = PluginResult.new(changed: attrs_changed || false, failed: false, msg: attrs_changed ? "file already exists but file attributes changed" : "file already exists", dest: dest, checksum_src: nil, checksum_dest: nil, key_order: SUCCESS_KEY_ORDER)
+      result = PluginResult.new(changed: attrs_changed || false, failed: false, msg: attrs_changed ? "file already exists but file attributes changed" : "file already exists", dest: dest, checksum_src: nil, checksum_dest: nil, elapsed: 0, url: url, key_order: SUCCESS_KEY_ORDER)
       add_path_info(result, dest)
       result
     end
