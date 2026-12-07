@@ -2282,19 +2282,18 @@ module Krikri
         # | default('') }}"` resolving empty) is Ansible's own no-op,
         # not a repo named "". Passing it through as `--enablerepo=` instead
         # makes dnf hard-fail with `Error: Unknown repo: ''` - found via
-        # gabops.cron (RHEL-family round 60447).
-        if enablerepo = @params["enablerepo"]?
-          enablerepo.split(",").each do |repo|
-            repo = repo.strip
-            options << "--enablerepo=#{repo}" unless repo.empty?
-          end
+        # gabops.cron (RHEL-family round 60447). Both are list-typed in the
+        # module, so a whole-value `{{ list_var }}` reaches this plugin as
+        # the JSON array the wire serializes it to; comma-splatting that raw
+        # text fused the members with their brackets and quotes and made the
+        # task install without the repos real enables (issue #2426's
+        # adfinis.icinga2_agent).
+        string_list_param("enablerepo").each do |repo|
+          options << "--enablerepo=#{repo}"
         end
 
-        if disablerepo = @params["disablerepo"]?
-          disablerepo.split(",").each do |repo|
-            repo = repo.strip
-            options << "--disablerepo=#{repo}" unless repo.empty?
-          end
+        string_list_param("disablerepo").each do |repo|
+          options << "--disablerepo=#{repo}"
         end
 
         # GPG check - Ansible's dnf module explicitly sets BOTH
@@ -2472,25 +2471,29 @@ module Krikri
         options.join(" ")
       end
 
-      # List-typed params (`exclude:`, `enable_plugin:`, `disable_plugin:`)
-      # arrive either as a JSON array string (the PluginManager serializes
-      # list params with JSON's own .to_s) or as the comma-separated string
-      # Ansible's yumdnf.listify_comma_sep_strings_in_list still
-      # accepts for these same options ("It's possible someone passed a
-      # comma separated string since it used to be a string type"). ONLY
-      # valid JSON, though - never a Python-repr repair pass: a value that
-      # merely LOOKS like a container is a plain STRING in
-      # ansible-core (live-verified vs ansible-playbook 2.19.11, see
-      # apt.cr's parse_package_names), and a whole-value `{{ list_var }}`
-      # container arg arrives as the double-quoted JSON the wire
-      # serialized it to (see substitute_task_params's whole-single-span
-      # comment).
+      # List-typed params (`enablerepo:`, `disablerepo:`, `exclude:`,
+      # `enable_plugin:`, `disable_plugin:`) arrive either as a JSON array
+      # string (the PluginManager serializes list params with JSON's own
+      # .to_s) or as the comma-separated string Ansible's
+      # yumdnf.listify_comma_sep_strings_in_list still accepts for these
+      # same options ("It's possible someone passed a comma separated
+      # string since it used to be a string type"). ONLY valid JSON,
+      # though - never a Python-repr repair pass: a value that merely LOOKS
+      # like a container is a plain STRING in ansible-core (live-verified
+      # vs ansible-playbook 2.19.11, see apt.cr's parse_package_names), and
+      # a whole-value `{{ list_var }}` container arg arrives as the
+      # double-quoted JSON the wire serialized it to (see
+      # substitute_task_params's whole-single-span comment). This is the
+      # ONE decoder for every list-typed option: a blank member is
+      # Ansible's no-op, never an empty repo/plugin name to hand the
+      # command line (see build_dnf_options's enablerepo comment), so both
+      # wire forms drop it.
       private def string_list_param(key : String) : Array(String)
         raw = @params[key]?
         return [] of String if raw.nil? || raw.strip.empty?
 
         parsed = JSON.parse(raw).as_a.map(&.as_s) rescue nil
-        return parsed if parsed
+        return parsed.map(&.strip).reject(&.empty?) if parsed
 
         raw.split(",").map(&.strip).reject(&.empty?)
       end

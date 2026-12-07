@@ -232,6 +232,43 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
     end
   end
 
+  # dnf.py _specify_repositories: `for rid in self.enablerepo:
+  # base.repo.enableRepo(rid)` - dnf's --enablerepo/--disablerepo, one
+  # flag per repo. Both are list-typed, so a task writing
+  # `enablerepo: "{{ list_var }}"` (adfinis.icinga2_agent) reaches the
+  # plugin as the JSON array the wire serializes the rendered list to -
+  # comma-splatting that text fused the members with their brackets and
+  # quotes (`--enablerepo=[epel`), and dnf then read each fused string
+  # as an unknown repo, so the transaction ran without the very repos
+  # real enables (issue #2426).
+  it "expands enablerepo/disablerepo (JSON array form) to one flag per repo" do
+    with_recording_pkg_managers do |log|
+      result = PluginSpecHelper.run("dnf", {
+        "name"        => "fake-pkg",
+        "state"       => "present",
+        "enablerepo"  => %(["epel", "rhel-7-server-optional-rpms"]),
+        "disablerepo" => %(["epel-debuginfo"]),
+      }, vars: {"ansible_pkg_mgr" => "dnf"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      recorded_install_command(log).must_equal(
+        "install -y --enablerepo=epel --enablerepo=rhel-7-server-optional-rpms --disablerepo=epel-debuginfo --setopt=localpkg_gpgcheck=1 --best fake-pkg")
+    end
+  end
+
+  it "expands enablerepo/disablerepo (comma-separated form) to one flag per repo" do
+    with_recording_pkg_managers do |log|
+      result = PluginSpecHelper.run("dnf", {
+        "name"        => "fake-pkg",
+        "state"       => "present",
+        "enablerepo"  => "epel, rhel-7-server-optional-rpms",
+        "disablerepo" => "epel-debuginfo",
+      }, vars: {"ansible_pkg_mgr" => "dnf"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      recorded_install_command(log).must_equal(
+        "install -y --enablerepo=epel --enablerepo=rhel-7-server-optional-rpms --disablerepo=epel-debuginfo --setopt=localpkg_gpgcheck=1 --best fake-pkg")
+    end
+  end
+
   # dnf.py _configure_base: extends conf.exclude - dnf's --exclude.
   # Globs must reach dnf unexpanded, so they're shell-quoted.
   it "expands exclude (JSON array form) to one quoted --exclude per name" do
