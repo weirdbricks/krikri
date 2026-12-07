@@ -6,6 +6,7 @@ require "./distribution_facts"
 require "./service_mgr_fact"
 require "./getfqdn"
 require "./controlling_tty"
+require "../interpreter_not_found"
 require "c/pwd"
 
 # The C bindings stay at TOP level, outside the module below, and have to:
@@ -139,7 +140,7 @@ module Krikri
       {
         "changed" => false,
         "failed"  => true,
-        "msg"     => "The module interpreter '#{interpreter}' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output.",
+        "msg"     => "#{Krikri::InterpreterNotFound.message(interpreter)} #{Krikri::InterpreterNotFound.help_text}",
         "stderr"  => "/bin/sh: 1: #{interpreter}: not found",
         "rc"      => 127,
         # Not an ansible result key - a marker for the executor, which
@@ -310,11 +311,10 @@ module Krikri
     # rather than left to a hash's iteration - the escaped \r\n inside
     # the shell strings is how ansible displays them inside the JSON.
     def interpreter_missing_report(host_name : String, interpreter : String, connection_addr : String, remote : Bool, dash_shell : Bool = false) : String
-      module_stderr = remote ? "Shared connection to #{connection_addr} closed.\r\n" : "/bin/sh: 1: #{interpreter}: not found\n"
-      module_stdout = remote ? (dash_shell ? "/bin/sh: 1: #{interpreter}: not found\r\n" : "/bin/sh: line 1: #{interpreter}: No such file or directory\r\n") : ""
-      not_found_msg = "The module interpreter '#{interpreter}' was not found."
+      module_stderr, module_stdout = Krikri::InterpreterNotFound.capture(interpreter, remote ? connection_addr : nil, dash_shell)
+      not_found_msg = Krikri::InterpreterNotFound.message(interpreter)
       failed_modules_msg = "The following modules failed to execute: ansible.legacy.setup."
-      sub_event_msg = "The module interpreter '#{interpreter}' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output."
+      sub_event_msg = "#{not_found_msg} #{Krikri::InterpreterNotFound.help_text}"
 
       # Ansible's fatal line prints the failed_modules payload with a
       # space after every ':' and ',' - JSON.build emits compact JSON,

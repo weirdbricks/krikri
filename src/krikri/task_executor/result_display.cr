@@ -3,6 +3,7 @@ require "colorize"
 require "../host"
 require "../timing_profile"
 require "../oneline_output"
+require "../interpreter_not_found"
 require "../variable_substitutor/filter_core"
 require "../argspec_validator"
 require "../difflib"
@@ -2161,8 +2162,8 @@ module Krikri
         unless interp.empty?
           mid = ErrorBlock::Node.new("Action failed.")
           mid.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-            ErrorBlock::Node.new("The module interpreter '#{interp}' was not found.",
-              help_text: "Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output."))
+            ErrorBlock::Node.new(Krikri::InterpreterNotFound.message(interp),
+              help_text: Krikri::InterpreterNotFound.help_text))
           ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
             .with_chain(ErrorBlock::DIRECT_CAUSE, true, mid))
           return

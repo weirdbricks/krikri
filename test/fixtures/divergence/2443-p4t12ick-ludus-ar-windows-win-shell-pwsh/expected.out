@@ -1,0 +1,67 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/windows-disable-defender.yml for localhost
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "ansible_distribution": "Rocky"
+}
+
+TASK [Disable Real-Time Protection of Windows Defender for Windows 10] *********
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'NoneType' at '<unknown>'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/windows-disable-defender.yml:7:3
+
+5     var: ansible_distribution
+6
+7 - name: Disable Real-Time Protection of Windows Defender for Windows 10
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/windows-disable-defender.yml:14:9
+
+12     type: dword
+13     data: 1
+14   when: ansible_distribution | regex_search("Microsoft Windows 10") or
+           ^ column 9
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'NoneType' at '<unknown>'. Conditionals must have a boolean result.
+Origin: <WORK>/windows-disable-defender.yml:14:9
+
+12     type: dword
+13     data: 1
+14   when: ansible_distribution | regex_search("Microsoft Windows 10") or
+           ^ column 9
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'NoneType' at '<unknown>'. Conditionals must have a boolean result."}
+...ignoring
+
+TASK [Disable Windows Defender in Windows Server windows_domain_controller] ****
+[ERROR]: Task failed: Action failed: The module interpreter '/usr/bin/pwsh' was not found.
+
+Task failed: Action failed.
+Origin: <WORK>/windows-disable-defender.yml:17:3
+
+15         ansible_distribution | regex_search("Microsoft Windows 11")
+16
+17 - name: Disable Windows Defender in Windows Server windows_domain_controller
+     ^ column 3
+
+<<< caused by >>>
+
+The module interpreter '/usr/bin/pwsh' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output.
+
+fatal: [localhost]: FAILED! => {"changed": false, "module_stderr": "/bin/sh: 1: /usr/bin/pwsh: not found\n", "module_stdout": "", "msg": "The module interpreter '/usr/bin/pwsh' was not found.", "rc": 127}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=1   
+

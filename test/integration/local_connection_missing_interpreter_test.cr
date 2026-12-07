@@ -174,4 +174,132 @@ BODY
   ensure
     FileUtils.rm_rf(root) if root
   end
+
+  # A PowerShell module (`win_*`) is one this engine ships no payload for
+  # (KNOWN_MISSING's no-Windows non-goal) but real RUNS: module_common's
+  # _get_shebang resolves a `#!powershell` payload to ansible_pwsh_interpreter
+  # (default /usr/bin/pwsh on a posix target), so a target without that
+  # interpreter FAILS the task rather than skipping it (issue #2443:
+  # P4T12ICK.ludus_ar_windows' `win_shell: Uninstall-WindowsFeature` on
+  # rocky - real rc=2 with exactly this block, krikri printed `skipping:`,
+  # ran on to a later task and exited 4). The run must HALT at that task
+  # like real's does.
+  it "fails a win_* task on its missing PowerShell interpreter (issue #2443)" do
+    root = File.tempname("powershell-missing-interpreter")
+    Dir.mkdir_p(root)
+    inventory = File.join(root, "inv.ini")
+    interpreter = "/usr/bin/krikri-issue-2443-missing-pwsh"
+    File.write(inventory, "localh ansible_connection=local ansible_pwsh_interpreter=#{interpreter}\n")
+    File.write(File.join(root, "pb.yml"), <<-PLAYBOOK)
+    - hosts: localh
+      gather_facts: false
+      tasks:
+        - name: Disable Windows Defender in Windows Server windows_domain_controller
+          win_shell: 'Uninstall-WindowsFeature -Name Windows-Defender'
+        - name: after
+          ansible.builtin.debug:
+            msg: still running
+    PLAYBOOK
+
+    status, output = run_playbook(root, inventory)
+
+    status.exit_code.must_equal(2, output)
+    output.must_include("[ERROR]: Task failed: Action failed: The module interpreter '#{interpreter}' was not found.", output)
+    output.must_include("Task failed: Action failed.", output)
+    output.must_include("<<< caused by >>>", output)
+    output.must_include("The module interpreter '#{interpreter}' was not found. Consider overriding the configured interpreter path for this host. See stdout/stderr for the returned output.", output)
+    output.must_include(%({"changed": false, "module_stderr": "/bin/sh: 1: #{interpreter}: not found\\n", "module_stdout": "", "msg": "The module interpreter '#{interpreter}' was not found.", "rc": 127}), output)
+    output.must_include("failed=1", output)
+    output.wont_include("TASK [after]", output)
+    # The failure is the task's own, not the engine-limit accounting an
+    # unported module still takes.
+    output.wont_include("uses unimplemented plugin", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  # Without an ansible_pwsh_interpreter override real launches the payload
+  # under the posix platform default, /usr/bin/pwsh.
+  it "defaults a win_* task's interpreter to /usr/bin/pwsh" do
+    skip "/usr/bin/pwsh is installed on this box" if File.exists?("/usr/bin/pwsh")
+    root = File.tempname("powershell-default-interpreter")
+    Dir.mkdir_p(root)
+    inventory = File.join(root, "inv.ini")
+    File.write(inventory, "localh ansible_connection=local\n")
+    File.write(File.join(root, "pb.yml"), <<-PLAYBOOK)
+    - hosts: localh
+      gather_facts: false
+      tasks:
+        - name: read the defender service
+          win_command: sc.exe query WinDefend
+    PLAYBOOK
+
+    status, output = run_playbook(root, inventory)
+
+    status.exit_code.must_equal(2, output)
+    output.must_include("The module interpreter '/usr/bin/pwsh' was not found.", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  # A win_* task whose when: is false never reaches module resolution, so it
+  # skips exactly like any other conditional skip (real included).
+  it "skips a when:-false win_* task instead of failing it" do
+    root = File.tempname("powershell-when-false")
+    Dir.mkdir_p(root)
+    inventory = File.join(root, "inv.ini")
+    File.write(inventory, "localh ansible_connection=local\n")
+    File.write(File.join(root, "pb.yml"), <<-PLAYBOOK)
+    - hosts: localh
+      gather_facts: false
+      tasks:
+        - name: Disable Windows Defender in Windows Server windows_domain_controller
+          win_shell: 'Uninstall-WindowsFeature -Name Windows-Defender'
+          when: false
+    PLAYBOOK
+
+    status, output = run_playbook(root, inventory)
+
+    status.success?.must_equal(true, output)
+    output.must_include("skipping: [localh]", output)
+    output.wont_include("was not found", output)
+    output.must_include("skipped=1", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  # The handler path takes the same resolution (and must fail instead of
+  # skipping, exactly like a task's), through the one shared
+  # interpreter-not-found payload.
+  it "fails a win_* handler on its missing PowerShell interpreter (issue #2443)" do
+    root = File.tempname("powershell-missing-interpreter-handler")
+    Dir.mkdir_p(root)
+    inventory = File.join(root, "inv.ini")
+    interpreter = "/usr/bin/krikri-issue-2443-missing-pwsh"
+    File.write(inventory, "localh ansible_connection=local ansible_pwsh_interpreter=#{interpreter}\n")
+    File.write(File.join(root, "pb.yml"), <<-PLAYBOOK)
+    - hosts: localh
+      gather_facts: false
+      handlers:
+        - name: restart defender
+          win_shell: 'Restart-Service WinDefend'
+      tasks:
+        - name: trigger the handler
+          ansible.builtin.debug:
+            msg: trigger
+          changed_when: true
+          notify: restart defender
+    PLAYBOOK
+
+    status, output = run_playbook(root, inventory)
+
+    status.exit_code.must_equal(2, output)
+    output.must_include("RUNNING HANDLER [restart defender]", output)
+    output.must_include("[ERROR]: Task failed: Action failed: The module interpreter '#{interpreter}' was not found.", output)
+    output.must_include(%({"changed": false, "module_stderr": "/bin/sh: 1: #{interpreter}: not found\\n", "module_stdout": "", "msg": "The module interpreter '#{interpreter}' was not found.", "rc": 127}), output)
+    output.must_include("failed=1", output)
+    output.wont_include("uses unimplemented plugin", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
 end

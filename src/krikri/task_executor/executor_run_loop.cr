@@ -6,6 +6,7 @@ require "../plugin_helpers/module_crash_wording"
 require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
 require "../connection_types"
+require "../interpreter_not_found"
 
 module Krikri
   class TaskExecutor
@@ -3838,48 +3839,99 @@ module Krikri
         return nil unless explicit || shebang_launch
         missing, dash_shell = remote_interpreter_probe(exec_host, vars_context, interpreter)
         return nil unless missing
-        module_stderr, module_stdout = interpreter_missing_capture(interpreter, exec_host.connection_host, dash_shell)
+        module_stderr, module_stdout = InterpreterNotFound.capture(interpreter, exec_host.connection_host, dash_shell)
       else
         return nil unless FactsGatherer.interpreter_missing?(interpreter)
-        module_stderr, module_stdout = interpreter_missing_capture(interpreter, nil, false)
+        module_stderr, module_stdout = InterpreterNotFound.capture(interpreter, nil, false)
       end
 
-      # Real's action raises the deserialization AnsibleError when the
-      # interpreter's output is not module JSON - the fatal payload
-      # below is its exact result_dict (live-captured, issue #374),
-      # with the _ansible_* markers driving the [ERROR] block's
-      # three-link action chain in ResultDisplay.
+      interpreter_not_found_result(interpreter, module_stderr, module_stdout)
+    end
+
+    # Real's action raises the deserialization AnsibleError when the
+    # interpreter's output is not module JSON - the fatal payload below is
+    # its exact result_dict (live-captured, issue #374), with the
+    # _ansible_* markers driving the [ERROR] block's three-link action
+    # chain in ResultDisplay (whose wording comes from the same
+    # InterpreterNotFound helpers).
+    private def interpreter_not_found_result(interpreter : String, module_stderr : String, module_stdout : String) : JSON::Any
       result = JSON.parse({
         "changed"                      => false,
         "failed"                       => true,
         "module_stderr"                => module_stderr,
         "module_stdout"                => module_stdout,
-        "msg"                          => "The module interpreter '#{interpreter}' was not found.",
+        "msg"                          => InterpreterNotFound.message(interpreter),
         "rc"                           => 127,
         "_ansible_action_level"        => true,
-        "_ansible_error_detail"        => "Action failed: The module interpreter '#{interpreter}' was not found.",
+        "_ansible_error_detail"        => InterpreterNotFound.action_failure_detail(interpreter),
         "_ansible_interpreter_missing" => interpreter,
       }.to_json)
       Krikri.mark_failed_key_order(result, FAILED_KEY_ORDER_MSG_FIRST)
       result
     end
 
-    # The module capture real's interpreter-not-found payload carries, as
-    # {module_stderr, module_stdout}. Over ssh the module run is a
-    # non-pipelined session, so its `-tt` pty carries the shell's own
-    # not-found line on stdout and leaves only the client's close notice
-    # on stderr (live-verified vs 2.21.6 - the shape issue #1646's round
-    # captured from t_woerner.ipareplica), worded by the target's own
-    # /bin/sh: dash says "1: X: not found" while bash says
-    # "line 1: X: No such file or directory". A controller-side run has
-    # no ssh session to close, so the shell's line is the stderr and
-    # stdout stays empty.
-    private def interpreter_missing_capture(interpreter : String, remote_addr : String?, dash_shell : Bool) : {String, String}
-      unless remote_addr
-        return {"/bin/sh: 1: #{interpreter}: not found\n", ""}
+    # Whether this task's module is one of Ansible's PowerShell modules
+    # (`#!powershell` payloads) that this engine has no payload for. Every
+    # one of them is a `win_*` name: the bare builtin spellings that
+    # redirect to ansible.windows, the ansible.windows/community.windows
+    # FQCNs, and the legacy short forms. An implemented `win_*` plugin would
+    # have no unavailable_module and keep its own dispatch.
+    private def powershell_module?(task : Task) : Bool
+      name = task.unavailable_module || return false
+      PythonModuleRunner.short_name(name).starts_with?("win_")
+    end
+
+    # The interpreter real launches a PowerShell module payload under, per
+    # module_common's _get_shebang: a `#!powershell` module's interpreter
+    # name is "pwsh", so the ansible_pwsh_interpreter var wins when it is
+    # defined and nothing else does - pwsh has no discovery path, so an
+    # empty (or omit-rendered) value falls through to the posix platform
+    # default /usr/bin/pwsh. Returns nil when this task's module is not a
+    # PowerShell one.
+    private def powershell_interpreter(task : Task, vars_context : Hash(String, JSON::Any), host : Host) : String?
+      return nil unless powershell_module?(task)
+
+      configured = nil
+      if raw = vars_context["ansible_pwsh_interpreter"]?
+        begin
+          configured = render_task_var_value(raw, vars_context, host.name).as_s?
+        rescue UndefinedVariableError
+          # Same as the python branch: an unrenderable interpreter var
+          # fails real's module run through its own templating error, not
+          # through this check.
+          configured = nil
+        end
       end
-      {"Shared connection to #{remote_addr} closed.\r\n",
-       dash_shell ? "/bin/sh: 1: #{interpreter}: not found\r\n" : "/bin/sh: line 1: #{interpreter}: No such file or directory\r\n"}
+      return "/usr/bin/pwsh" if configured.nil? || configured.empty? || configured == Krikri::NONE_SENTINEL
+
+      configured
+    end
+
+    # The interpreter-not-found failure for a module this engine has no
+    # payload for but real DOES run: a PowerShell module. krikri ships no
+    # PowerShell module set (KNOWN_MISSING's no-Windows non-goal), so
+    # without this a `win_shell:` task skipped as an unported module where
+    # real launches the payload through the target's pwsh and, when that
+    # interpreter is absent, FAILS the task (issue #2443:
+    # P4T12ICK.ludus_ar_windows' `win_shell: Uninstall-WindowsFeature` on
+    # rocky - real rc=2, krikri skipped it, ran on to a later task and
+    # exited 4). A target that DOES have the interpreter keeps the
+    # ordinary unavailable-module path: real would then run PowerShell
+    # code this engine cannot.
+    private def powershell_interpreter_missing_result(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      return nil unless exec_host == host
+      interpreter = powershell_interpreter(task, vars_context, host) || return nil
+
+      if PluginManager.remote_execution?(task.module_name, exec_host, vars_context, context_first: exec_host == host)
+        missing, dash_shell = remote_interpreter_probe(exec_host, vars_context, interpreter)
+        return nil unless missing
+        module_stderr, module_stdout = InterpreterNotFound.capture(interpreter, exec_host.connection_host, dash_shell)
+      else
+        return nil unless FactsGatherer.interpreter_missing?(interpreter)
+        module_stderr, module_stdout = InterpreterNotFound.capture(interpreter, nil, false)
+      end
+
+      interpreter_not_found_result(interpreter, module_stderr, module_stdout)
     end
 
     # The interpreter line of the module SOURCE this task would run
@@ -4231,6 +4283,17 @@ module Krikri
       # exit-4 accounting.
       if task.unavailable_import_playbook? && python_module_source_for(task).nil?
         return import_playbook_missing_interpreter_failure(task)
+      end
+
+      # A PowerShell module (`win_*`) whose interpreter the target lacks
+      # fails HERE for the same reason, and before the unavailable-module
+      # skip below: real RESOLVES such a module (this engine just ships no
+      # PowerShell payload for it) and launches it under
+      # ansible_pwsh_interpreter, so a target without pwsh answers with the
+      # module-interpreter-not-found action failure instead of skipping
+      # (issue #2443).
+      if failure = powershell_interpreter_missing_result(task, host, exec_host, vars_context)
+        return apply_changed_failed_when(task, failure, vars_context, host)
       end
 
       # A genuinely-reached unavailable module whose when: passed and whose
