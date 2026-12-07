@@ -589,6 +589,37 @@ describe Krikri::RoleLoader do
     tasks.map(&.name).count("shared task").must_equal(2)
   end
 
+  # Issue #2446 (naftulikay.vagrant-base): real turns every non-keyword key
+  # of a role entry into a role PARAM and dedupes on the params, so
+  # `- src: shared` and `- role: shared` - the same role, one entry
+  # spelling the galaxy key - are two distinct invocations that both run.
+  it "runs a shared dependency twice when one declaration spells it src: and the other role:" do
+    build_role("shared_src") { |role| role.tasks(<<-YAML) }
+      - name: shared task
+        ansible.builtin.debug:
+          msg: shared
+      YAML
+
+    build_role("mid_src1") do |role|
+      role.tasks("- name: mid1 task\n  ansible.builtin.debug:\n    msg: mid1\n")
+      role.meta("dependencies:\n  - src: shared_src\n")
+    end
+
+    build_role("mid_src2") do |role|
+      role.tasks("- name: mid2 task\n  ansible.builtin.debug:\n    msg: mid2\n")
+      role.meta("dependencies:\n  - role: shared_src\n")
+    end
+
+    build_role("top_src") do |role|
+      role.tasks("- name: top task\n  ansible.builtin.debug:\n    msg: top\n")
+      role.meta("dependencies:\n  - mid_src1\n  - mid_src2\n")
+    end
+
+    tasks, _ = Krikri::RoleLoader.load_roles(roles_yaml("- top_src"), fresh_play, roles_root)
+
+    tasks.map(&.name).count("shared task").must_equal(2)
+  end
+
   # Issue #320: the loader no longer collapses an identical re-declared
   # dependency - both occurrences load (tagged with the same dedup
   # identity, distinct occurrence ids) and the "runs once" outcome is

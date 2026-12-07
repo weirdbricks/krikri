@@ -1,0 +1,6 @@
+---
+# naftulikay.vagrant-base's `dependencies:`, verbatim: `src:` spellings,
+# where naftulikay.time reaches the same base role with `role:`.
+dependencies:
+  - src: naftulikay.base
+  - src: naftulikay.time

@@ -127,4 +127,31 @@ describe "identical meta dependency reached again: dedup decided per host at run
   ensure
     FileUtils.rm_rf(src_dir) if src_dir
   end
+
+  it "runs the shared dependency twice when one edge spells it src: and the other role:" do
+    # Issue #2446 (naftulikay.vagrant-base): real turns a role entry's
+    # non-keyword keys into role params, and `src` is one of them - so
+    # `- src: shared` and `- role: shared` are two different invocations of
+    # the same role and both run, even though everything else about them
+    # matches. krikri reserved `src:` out of the entry's vars bag, so the
+    # second edge's task stream was deduped away.
+    src_dir = File.tempname("role-runtime-dedup-src")
+    write_runtime_dedup_role(src_dir, "shared")
+    write_runtime_dedup_role(src_dir, "parent1")
+    write_runtime_dedup_role(src_dir, "parent2")
+    File.write(File.join(src_dir, "roles", "parent1", "meta", "main.yml"), <<-YAML)
+      dependencies:
+        - src: shared
+          when: run_dep
+      YAML
+
+    output = run_runtime_dedup_playbook(src_dir, "true")
+
+    count_lines(output, "TASK [shared : shared task]").must_equal(2)
+    count_lines(output, "ok: [localhost]").must_equal(4)
+    output.must_include("parent1 ran")
+    output.must_include("parent2 ran")
+  ensure
+    FileUtils.rm_rf(src_dir) if src_dir
+  end
 end
