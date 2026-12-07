@@ -221,6 +221,67 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     typo.as(Failure).msg.must_match(/\AUnsupported parameters for \(ansible\.legacy\.unarchive\) module: zz\./)
   end
 
+  it "unarchive: a null src is absent to the action plugin, not a transfer failure (issue #2423)" do
+    vars = Hash(String, JSON::Any).new
+    # cloudtooling.springboot's own `springboot_dist_file:` default is YAML
+    # null, so the whole-span template is Python None - `source is None` in
+    # unarchive.py's action plugin, which fails the task there, before the
+    # module (and its "Source '' failed to transfer" wording) is reached.
+    null_src = Krikri::ArgspecValidator.validate("unarchive", "ansible.builtin.unarchive",
+      {"src" => Krikri::NONE_SENTINEL, "dest" => "/tmp"}, vars)
+    null_src.as(Failure).msg.must_equal("src (or content) and dest are required")
+    null_src.as(Failure).action_level?.must_equal(true)
+    Krikri::ArgspecValidator.failure_kind?("ansible.builtin.unarchive", null_src.as(Failure).msg).must_equal(:action)
+
+    null_dest = Krikri::ArgspecValidator.validate("unarchive", "ansible.builtin.unarchive",
+      {"src" => "a.tar", "dest" => Krikri::NONE_SENTINEL}, vars)
+    null_dest.as(Failure).msg.must_equal("src (or content) and dest are required")
+  end
+
+  it "the action plugins' required src/dest wording is one shared decision" do
+    # copy's check is Python truthiness and reports its src half first;
+    # template skips its src/dest half when a content: was given; every
+    # other plugin's is `source is None or dest is None` (live-verified vs
+    # ansible-core 2.21.6).
+    Krikri.action_required_src_dest_message("ansible.builtin.copy", false, false)
+      .must_equal("src (or content) is required")
+    Krikri.action_required_src_dest_message("ansible.builtin.copy", true, false)
+      .must_equal("dest is required")
+    Krikri.action_required_src_dest_message("ansible.builtin.copy", false, false, content_present: true)
+      .must_equal("dest is required")
+    Krikri.action_required_src_dest_message("ansible.builtin.copy", true, true).must_be_nil
+    Krikri.action_required_src_dest_message("ansible.builtin.assemble", true, false)
+      .must_equal("src and dest are required")
+    Krikri.action_required_src_dest_message("ansible.builtin.fetch", false, true)
+      .must_equal("src and dest are required")
+    Krikri.action_required_src_dest_message("ansible.builtin.fetch", true, true).must_be_nil
+    Krikri.action_required_src_dest_message("ansible.builtin.template", false, false)
+      .must_equal("src and dest are required")
+    Krikri.action_required_src_dest_message("ansible.builtin.template", false, false, content_present: true)
+      .must_be_nil
+    Krikri.action_required_src_dest_message("ansible.builtin.unarchive", true, false)
+      .must_equal("src (or content) and dest are required")
+    Krikri.action_required_src_dest_message("ansible.builtin.unarchive", true, true).must_be_nil
+
+    # The presence answer they all feed is Ansible's None check: a null wire
+    # param (NONE_SENTINEL) is absent, an empty string is not.
+    Krikri.action_arg_given?({"src" => Krikri::NONE_SENTINEL}, "src").must_equal(false)
+    Krikri.action_arg_given?({"src" => ""}, "src").must_equal(true)
+    Krikri.action_arg_given?({} of String => String, "src").must_equal(false)
+  end
+
+  it "unarchive's missing-source wording is one shared decision" do
+    # unarchive.py:1090-1097 picks between the two messages on remote_src;
+    # the staged-download failure reuses the "failed to transfer" half with
+    # its own reason appended (live-verified vs 2.19.11 and 2.21.6).
+    Krikri.unarchive_source_failure_message("a.tar", remote_src: false)
+      .must_equal("Source 'a.tar' failed to transfer")
+    Krikri.unarchive_source_failure_message("a.tar", remote_src: true)
+      .must_equal("Source 'a.tar' does not exist")
+    Krikri.unarchive_source_failure_message("http://example/a.tar", remote_src: false, detail: "unable to create a temporary file")
+      .must_equal("Source 'http://example/a.tar' failed to transfer: unable to create a temporary file")
+  end
+
   it "wait_for: a successful result echoes state/port/search_regex and the path's add_path_info fields" do
     file = File.join(scratch_dir, "wf-file")
     File.write(file, "hello\n")
