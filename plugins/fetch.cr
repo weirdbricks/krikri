@@ -106,8 +106,13 @@ module Krikri
       msg = nil
       msg = "Invalid type supplied for source option, it must be a string" if non_string_param("src")
       msg = "Invalid type supplied for dest option, it must be a string" if non_string_param("dest")
-      if src.nil? || explicit_null_param?("src") || dest.nil? || explicit_null_param?("dest")
-        msg = "src and dest are required"
+      # BasePlugin demotes a null wire param to "" and records it here, so
+      # presence is this plugin's own None answer - the shared wording and
+      # ordering decision stays Krikri.action_required_src_dest_message's.
+      if msg_present = Krikri.action_required_src_dest_message("ansible.builtin.fetch",
+           src_present: !src.nil? && !explicit_null_param?("src"),
+           dest_present: !dest.nil? && !explicit_null_param?("dest"))
+        msg = msg_present
       end
       return action_fail_result(msg) if msg
       nil

@@ -459,19 +459,22 @@ module Krikri
     # an explicitly null param counts as absent, an empty string does
     # not.
     private def action_plugin_required_params(module_name : String, params : Hash(String, String)) : Failure?
-      if module_name == "ansible.builtin.copy"
-        unless provided_param?(params, "content") || Krikri.python_param_truthy?(params["src"]?)
-          return Failure.new("src (or content) is required", true)
-        end
-        return Failure.new("dest is required", true) unless params.has_key?("dest") && Krikri.python_param_truthy?(params["dest"]?)
+      return nil unless module_name == "ansible.builtin.copy" || module_name == "ansible.builtin.assemble"
+      if msg = Krikri.action_required_src_dest_message(module_name,
+           src_present: action_required_arg_present?(module_name, params, "src"),
+           dest_present: action_required_arg_present?(module_name, params, "dest"),
+           content_present: provided_param?(params, "content"))
+        return Failure.new(msg, true)
       end
-
-      if module_name == "ansible.builtin.assemble" &&
-         (!provided_param?(params, "src") || !provided_param?(params, "dest"))
-        return Failure.new("src and dest are required", true)
-      end
-
       nil
+    end
+
+    # This module's action plugin's presence answer for one required arg:
+    # copy tests Python truthiness, every other plugin a None check (see
+    # Krikri.action_required_src_dest_message for the wording that follows).
+    private def action_required_arg_present?(module_name : String, params : Hash(String, String), key : String) : Bool
+      return provided_param?(params, key) unless module_name == "ansible.builtin.copy"
+      Krikri.python_param_truthy?(params[key]?)
     end
 
     # The parser's non-string YAML LIST literals (a comma-joined wire with
@@ -800,9 +803,14 @@ module Krikri
     private def template_action_failure(params : Hash(String, String)) : Failure?
       # `source is None or dest is None` in template.py, so an explicitly
       # null src:/dest: counts as absent (live-verified vs 2.21.6: both
-      # report "src and dest are required", not a not-found/deploy path).
-      if !provided_param?(params, "content") && (!provided_param?(params, "src") || !provided_param?(params, "dest"))
-        return Failure.new("src and dest are required", true)
+      # report "src and dest are required", not a not-found/deploy path) -
+      # the shared required-arg decision (see
+      # Krikri.action_required_src_dest_message).
+      if msg = Krikri.action_required_src_dest_message("ansible.builtin.template",
+           src_present: provided_param?(params, "src"),
+           dest_present: provided_param?(params, "dest"),
+           content_present: provided_param?(params, "content"))
+        return Failure.new(msg, true)
       end
       if provided_param?(params, "state")
         return Failure.new("'state' cannot be specified on a template", true)
@@ -835,12 +843,24 @@ module Krikri
 
     # unarchive's action plugin, in order: copy+remote_src conflict, then
     # src/dest required - all before the module validates anything.
+    #
+    # Its src/dest check is `source is None or dest is None`, not a
+    # key-presence test: a null src: (an explicit YAML null or a
+    # whole-span null template, wired as NONE_SENTINEL) is absent exactly
+    # like a missing key, while an empty string is not (the shared
+    # decision, see Krikri.action_required_src_dest_message). Key
+    # presence alone let cloudtooling.springboot's `src: "{{
+    # springboot_dist_file }}"` with the role's own null default fall
+    # through to the module, which then failed "Source '' failed to
+    # transfer" where real fails at the action plugin (issue #2423).
     private def unarchive_arg_failure(params : Hash(String, String)) : Failure?
       if params.has_key?("copy") && params.has_key?("remote_src")
         return Failure.new("parameters are mutually exclusive: ('copy', 'remote_src')", true)
       end
-      unless params.has_key?("src") && params.has_key?("dest")
-        return Failure.new("src (or content) and dest are required", true)
+      if msg = Krikri.action_required_src_dest_message("ansible.builtin.unarchive",
+           src_present: provided_param?(params, "src"),
+           dest_present: provided_param?(params, "dest"))
+        return Failure.new(msg, true)
       end
       nil
     end
@@ -1141,13 +1161,11 @@ module Krikri
       entry["consumed_by_action"]?.try(&.as_a?.try(&.map(&.as_s))) || [] of String
     end
 
-    # Ansible's action-plugin presence checks are None checks
-    # (self._task.args.get('src', None)): the key must exist AND hold a
-    # non-None value - an explicitly null param counts as absent, an
-    # empty string does not.
+    # Ansible's action-plugin presence checks are None checks - see
+    # Krikri.action_arg_given?, the shared implementation the plugin
+    # binaries reach too.
     private def provided_param?(params : Hash(String, String), key : String) : Bool
-      value = params[key]?
-      !value.nil? && value != Krikri::NONE_SENTINEL
+      Krikri.action_arg_given?(params, key)
     end
 
     # The spec-check chain in Ansible's ArgumentSpecValidator order;

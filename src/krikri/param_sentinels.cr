@@ -271,6 +271,76 @@ module Krikri
     end.join(',')
   end
 
+  # Ansible's action-plugin presence test for one required task argument:
+  # `self._task.args.get(name, None)` compared against None, so the key
+  # must exist and hold a non-None value - an explicitly null param counts
+  # as absent while an empty string does not. The executor's strings-only
+  # param wire carries Python None as NONE_SENTINEL (an explicit YAML null
+  # or a whole-span null template), which is what this compares against.
+  def self.action_arg_given?(params : Hash(String, String), key : String) : Bool
+    value = params[key]?
+    !value.nil? && value != NONE_SENTINEL
+  end
+
+  # The action-plugin required-arg failure text for the modules whose
+  # action plugin checks src/dest itself, before the module's argument spec
+  # ever runs (ansible-core's copy.py, assemble.py, template.py,
+  # unarchive.py and fetch.py all raise their own AnsibleActionFail there).
+  # ONE decision, so the executor-side argspec preflight and the
+  # plugin-side fetch preflight cannot word or order it differently.
+  #
+  # Each caller supplies its own plugin's presence answers, because the
+  # checks differ: copy tests Python TRUTHINESS (so false/0/"" are absent
+  # too) and only reaches its dest half once src/content is given,
+  # template skips its src/dest half entirely when a content: was given
+  # (its own check never reads content), and the rest are
+  # `source is None or dest is None` None checks over both args.
+  def self.action_required_src_dest_message(module_name : String, src_present : Bool, dest_present : Bool, content_present : Bool = false) : String?
+    case module_name
+    when "ansible.builtin.copy"
+      copy_required_args_message(src_present, dest_present, content_present)
+    when "ansible.builtin.unarchive"
+      none_required_args_message("src (or content) and dest are required", src_present, dest_present)
+    when "ansible.builtin.template"
+      template_required_args_message(src_present, dest_present, content_present)
+    when "ansible.builtin.assemble", "ansible.builtin.fetch"
+      none_required_args_message("src and dest are required", src_present, dest_present)
+    end
+  end
+
+  # copy.py's `not source and content is None` / `not dest`, in that order.
+  private def self.copy_required_args_message(src_present : Bool, dest_present : Bool, content_present : Bool) : String?
+    return "src (or content) is required" unless content_present || src_present
+    return "dest is required" unless dest_present
+    nil
+  end
+
+  # template.py checks only `source is None or dest is None` and never
+  # reads content: a given content: skips the check (the delegated copy
+  # action's own check then applies).
+  private def self.template_required_args_message(src_present : Bool, dest_present : Bool, content_present : Bool) : String?
+    return nil if content_present
+    none_required_args_message("src and dest are required", src_present, dest_present)
+  end
+
+  # The `source is None or dest is None` plugins (assemble.py,
+  # unarchive.py, fetch.py), which only differ in wording.
+  private def self.none_required_args_message(msg : String, src_present : Bool, dest_present : Bool) : String?
+    src_present && dest_present ? nil : msg
+  end
+
+  # unarchive's missing-source wording (unarchive.py:1090-1097): a source
+  # that was supposed to be copied over from the controller never arrived,
+  # so it "failed to transfer", while a remote_src source that is not on
+  # the target "does not exist". ONE place, so the module's own src check
+  # and the staging failures that reuse the same wording cannot drift
+  # apart; `detail` appends a caller's own reason after a colon exactly
+  # the way unarchive's "failed to transfer: <reason>" reads.
+  def self.unarchive_source_failure_message(src : String, remote_src : Bool, detail : String? = nil) : String
+    message = remote_src ? "Source '#{src}' does not exist" : "Source '#{src}' failed to transfer"
+    detail ? "#{message}: #{detail}" : message
+  end
+
   # Python truthiness of a task-param value, native-type aware: a marked
   # non-string literal carries its own truthiness (false/0/0.0 are falsy
   # exactly like in Python), a nil/absent param is falsy, and a plain

@@ -305,7 +305,8 @@ module Krikri
       tmp_download_path = create_staged_download(tmpdir, stem, ext)
       unless tmp_download_path
         Dir.delete(tmpdir) rescue nil
-        return PluginResult.new(changed: false, failed: true, msg: "Source '#{src}' failed to transfer: unable to create a temporary file")
+        return PluginResult.new(changed: false, failed: true,
+          msg: Krikri.unarchive_source_failure_message(src, remote_src: false, detail: "unable to create a temporary file"))
       end
 
       begin
@@ -381,13 +382,12 @@ module Krikri
     # be copied over from the controller, so it never made it) is "failed to
     # transfer", a truthy one is "does not exist". smsilva.ansible_oracle_xe
     # hit the second with `remote_src: yes` on an archive its earlier copy:
-    # never placed on the target (issue #997, live-verified vs 2.19.11).
+    # never placed on the target (issue #997, live-verified vs 2.19.11). The
+    # wording itself lives in Krikri.unarchive_source_failure_message, the
+    # one place this module's missing-source outcome is described.
     private def validate_src(src : String) : String?
-      unless remote_file_exists?(src)
-        return "Source '#{src}' does not exist" if remote_src_param?
-        return "Source '#{src}' failed to transfer"
-      end
-      nil
+      return nil if remote_file_exists?(src)
+      Krikri.unarchive_source_failure_message(src, remote_src_param?)
     end
 
     # remote_src as the MODULE sees it, i.e. after Ansible's unarchive action

@@ -1,0 +1,9 @@
+---
+# The role's own tasks/main.yml (Install app -> spring.yml) with only its
+# "Copy dist archive" task left in place, and the role's own
+# defaults/main.yml, so `springboot_dist_file:` keeps its real null default.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - cloudtooling.springboot

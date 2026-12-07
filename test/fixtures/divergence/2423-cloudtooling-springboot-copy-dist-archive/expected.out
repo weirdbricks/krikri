@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [cloudtooling.springboot : Copy dist archive] *****************************
+[ERROR]: Task failed: src (or content) and dest are required
+Origin: <WORK>/roles/cloudtooling.springboot/tasks/main.yml:5:3
+
+3 # tasks before it create a group, a user and a directory, which this case
+4 # must not do), copied verbatim including its notify.
+5 - name: Copy dist archive
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "src (or content) and dest are required"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
