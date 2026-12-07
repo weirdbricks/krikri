@@ -1233,7 +1233,7 @@ describe Krikri::RoleLoader do
       Krikri::RoleLoader.load_roles(roles_yaml("- outer/nope"), fresh_play, roles_root)
     end
     (error.message || "").must_equal(
-      "The role 'outer/nope' was not found in: #{Krikri::RoleLoader.role_search_display(roles_root)}")
+      Krikri::RoleLoader.role_not_found_message("outer/nope", roles_root))
   end
 
   it "prefixes the not-found search list with the play's collections" do
@@ -1247,7 +1247,7 @@ describe Krikri::RoleLoader do
       Krikri::RoleLoader.load_roles(roles_yaml("- nonexistent_role_xyz"), play, roles_root)
     end
     (error.message || "").must_equal(
-      "The role 'nonexistent_role_xyz' was not found in: #{Krikri::RoleLoader.role_search_display(roles_root, play.collections)}")
+      Krikri::RoleLoader.role_not_found_message("nonexistent_role_xyz", roles_root, play.collections))
     (error.message || "").includes?("community.general:ansible.posix:ansible.legacy:").must_equal(true)
   end
 
@@ -1305,7 +1305,7 @@ describe Krikri::RoleLoader do
       Krikri::RoleLoader.load_roles(roles_yaml("- nonexistent_role_xyz"), fresh_play, roles_root)
     end
     (error.message || "").must_equal(
-      "The role 'nonexistent_role_xyz' was not found in: #{Krikri::RoleLoader.role_search_display(roles_root)}")
+      Krikri::RoleLoader.role_not_found_message("nonexistent_role_xyz", roles_root))
     (error.message || "").includes?("ansible.legacy:").must_equal(false)
   end
 
@@ -1321,6 +1321,68 @@ describe Krikri::RoleLoader do
       Krikri::RoleLoader.load_roles(roles_yaml("- declarer"), fresh_play, roles_root)
     end
     (error.message || "").must_equal(
-      "The role 'nope_dep' was not found in: #{Krikri::RoleLoader.role_search_display_dependency(roles_root, File.join(roles_root, "roles", "declarer"))}")
+      Krikri::RoleLoader.role_not_found_message("nope_dep", roles_root,
+        dependency_declaring_dir: File.join(roles_root, "roles", "declarer")))
+  end
+
+  it "builds the same message for a caller whose run has a different roles_path" do
+    # krikri-lint reports ansible-lint's own syntax-check line, which
+    # ansible-playbook produced with ANSIBLE_ROLES_PATH pointing at the
+    # project: the caller hands that list in, and only the search roots,
+    # the collection prefix and the wording come from the shared builder
+    # (live-verified against ansible-lint 25.2.1 + ansible-core 2.21.6 -
+    # "The role 'nosuchrole' was not found in:
+    #  community.general:ansible.legacy:<pb>/roles:<project>/.ansible/roles:
+    #  <home>/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<pb>").
+    Krikri::RoleLoader.role_not_found_message("nosuchrole", "/pb",
+      ["community.general"],
+      effective_roles_paths: ["/project/.ansible/roles", "/home/.ansible/roles"]).must_equal(
+      "The role 'nosuchrole' was not found in: community.general:ansible.legacy:" \
+      "/pb/roles:/project/.ansible/roles:/home/.ansible/roles:/pb")
+  end
+
+  it "prefixes a collection-hosted role's dependency list with its collection" do
+    # ansible-core's RoleMetadata._load_dependencies puts the DECLARING
+    # role's own collection in front of the dependency search list, and
+    # "ansible.legacy" after it; a legacy role's list starts at
+    # "ansible.legacy" instead, and neither the play's collections: nor the
+    # declaring role's own meta/main.yml ones reach it (live-verified vs
+    # 2.21.6 on the same role under ansible_collections/verify/testcol/
+    # roles/ and under roles/, with and without play collections - issue
+    # #2417).
+    collection_role = File.join(roles_root, "collections", "ansible_collections",
+      "verify", "testcol", "roles", "declarer")
+    legacy_role = File.join(roles_root, "roles", "legacy_declarer")
+
+    (Krikri::RoleLoader.role_not_found_message("nope_dep", roles_root,
+      ["community.general"],
+      dependency_declaring_dir: collection_role)).must_include(
+      "The role 'nope_dep' was not found in: verify.testcol:ansible.legacy:")
+    (Krikri::RoleLoader.role_not_found_message("nope_dep", roles_root,
+      ["community.general"],
+      dependency_declaring_dir: legacy_role)).must_include(
+      "The role 'nope_dep' was not found in: ansible.legacy:")
+    # The declaring role's parent dir is still an extra search root, right
+    # before the playbook dir.
+    (Krikri::RoleLoader.role_not_found_message("nope_dep", roles_root,
+      dependency_declaring_dir: collection_role)).must_include(
+      "#{File.join(roles_root, "collections", "ansible_collections", "verify", "testcol", "roles")}:#{roles_root}")
+  end
+
+  it "reports a collection-hosted role's missing dependency with its collection prefix" do
+    # The end-to-end shape the driver's verification caught: the raise comes
+    # from the declaring role's meta/main.yml load, so the prefix is built
+    # from the DECLARING role's dir, not from the play (issue #2417).
+    collection_role_dir = File.join(roles_root, "collections", "ansible_collections",
+      "verify", "testcol", "roles", "declarer")
+    write(File.join(collection_role_dir, "meta", "main.yml"), "dependencies:\n  - nope_dep\n")
+    write(File.join(collection_role_dir, "tasks", "main.yml"), "- ansible.builtin.debug:\n    msg: hi\n")
+
+    error = assert_raises(Krikri::RoleNotFoundError) do
+      Krikri::RoleLoader.load_roles(roles_yaml("- verify.testcol.declarer"), fresh_play, roles_root)
+    end
+    (error.message || "").must_include(
+      "The role 'nope_dep' was not found in: verify.testcol:ansible.legacy:")
+    (error.render || "").must_include("Origin: #{File.join(collection_role_dir, "meta", "main.yml")}:2:5")
   end
 end

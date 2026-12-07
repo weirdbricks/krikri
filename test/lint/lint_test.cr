@@ -546,6 +546,34 @@ module Krikri::Lint
       end
     end
 
+    it "prefixes a missing play role's search list with the play's collections" do
+      # ansible-lint parses this line out of `ansible-playbook
+      # --syntax-check`, so it carries ansible-core's own collection
+      # prefix - the play's `collections:` names plus "ansible.legacy"
+      # ahead of the search roots (live-verified against ansible-lint
+      # 25.2.1 + ansible-core 2.21.6).
+      dir = PluginSpecHelper.tmp_path("lint_missing_role_collections")
+      FileUtils.mkdir_p(dir)
+      path = File.join(dir, "play.yml")
+      File.write(path, <<-YAML)
+        ---
+        - name: Play
+          hosts: localhost
+          collections:
+            - community.general
+          roles:
+            - kop_probe_missing_role
+        YAML
+      begin
+        violations = Runner.new(RuleRegistry.default).run(Imports.expand([path]), [path])
+        violations.map(&.rule_id).must_equal(["syntax-check[specific]"])
+        violations.first.message.must_include(
+          "The role 'kop_probe_missing_role' was not found in: community.general:ansible.legacy:")
+      ensure
+        FileUtils.rm_rf(dir)
+      end
+    end
+
     it "still lints a role a playbook resolves through its roles/ dir" do
       dir = PluginSpecHelper.tmp_path("lint_found_role")
       playbook_dir = File.join(dir, "site")

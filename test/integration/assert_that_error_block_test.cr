@@ -82,4 +82,50 @@ describe "assert that: conditional error block" do
 
     File.delete(playbook) if File.exists?(playbook)
   end
+
+  # A that: item that only meets the missing name INSIDE a var's value - the
+  # role-default merge ansibleguy.sw_nextcloud asserts on (issue #2417) -
+  # collapses the middle link and pins the bare record at that definition,
+  # an Origin only the executor can resolve. Live-verified vs 2.21.6: the
+  # head keeps the full wording, the middle link drops it, and the third
+  # record names the missing var at the definition that reads it.
+  it "pins the bare caused-by record at the definition a that: value reads" do
+    dir = PluginSpecHelper.tmp_path("assert-that-var-cause")
+    role = File.join(dir, "roles", "merge_cfg")
+    FileUtils.mkdir_p(File.join(role, "defaults", "main"))
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    defaults = File.join(role, "defaults", "main", "main.yml")
+    File.write(defaults, <<-YAML)
+    ---
+    cfg: "{{ defaults_cfg | combine(extra_cfg, recursive=true) }}"
+    YAML
+    tasks = File.join(role, "tasks", "main.yml")
+    File.write(tasks, <<-YAML)
+    ---
+
+    - name: checking config
+      ansible.builtin.assert:
+        that:
+          - cfg.hostnames | length > 0
+    YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        defaults_cfg:
+          hostnames: []
+      roles:
+        - merge_cfg
+    YAML
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("[ERROR]: Task failed: Error while evaluating conditional: 'extra_cfg' is undefined")
+    text.must_include("<<< caused by >>>\n\nError while evaluating conditional.\nOrigin: #{tasks}:6:9")
+    text.must_include("<<< caused by >>>\n\n'extra_cfg' is undefined\nOrigin: #{defaults}:2:6")
+  end
 end

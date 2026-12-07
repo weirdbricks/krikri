@@ -19,6 +19,7 @@ require "../module_utils_deprecations"
 require "../plugin_helpers/file_attrs"
 require "../plugin_helpers/module_crash_wording"
 require "./error_block"
+require "../conditional_undefined_cause"
 # The become-failure key-rejection below reads the shared become message
 # constants. They live in a leaf file (plugin_manager.cr re-exports them
 # under its own names) rather than here requiring plugin_manager.cr
@@ -2062,7 +2063,8 @@ module Krikri
          msg.starts_with?("Task failed: The lookup plugin ") ||
          msg == "Task failed: Encountered untrusted template or expression." ||
          msg.starts_with?("Task failed: Conditional result"))
-        if emit_assert_that_chain(source_task, msg["Task failed: ".size..], idx.to_i, loop_item) &&
+        if emit_assert_that_chain(source_task, msg["Task failed: ".size..], idx.to_i, loop_item,
+             result["_ansible_that_cause_origin"]?.try(&.as_s?)) &&
            msg.starts_with?("Task failed: Conditional result")
           puts "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."
           puts ""
@@ -2427,7 +2429,7 @@ module Krikri
         .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
     end
 
-    private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil) : Bool
+    private def self.emit_assert_that_chain(task : Task, inner : String, index : Int32, loop_item : JSON::Any? = nil, value_cause_origin : String? = nil) : Bool
       task_origin = error_origin_context(task)
       item_origin = assert_that_origin(task, index)
       return false unless task_origin && item_origin
@@ -2441,15 +2443,17 @@ module Krikri
       # the same "reached through a var value" shape the when: chain
       # prints. A name the condition itself references keeps the
       # two-record chain (live-verified: `that: "(x|length) > 0"`, looped
-      # or not).
+      # or not). The site is either a literal loop item's own entry
+      # (locatable from the source here) or a variable's definition, which
+      # only the executor can resolve - it renders that Origin into
+      # _ansible_that_cause_origin (issue #2417).
       mid_msg = inner
       leaf = nil
-      if (m = inner.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)) &&
-         (raw_that = assert_that_raw_text(task, index)) &&
-         !raw_that.match(/\b#{Regex.escape(m[1])}\b/) &&
-         (leaf_origin = failing_loop_item_origin(task, m[1], loop_item))
-        mid_msg = "Error while evaluating conditional."
-        leaf = ErrorBlock::Node.new("'#{m[1]}' is undefined", source_context: leaf_origin)
+      if (raw_that = assert_that_raw_text(task, index)) &&
+         (missing = ConditionalUndefinedCause.missing_name(inner, raw_that)) &&
+         (leaf_origin = failing_loop_item_origin(task, missing, loop_item) || value_cause_origin)
+        mid_msg = ConditionalUndefinedCause::BARE_MIDDLE
+        leaf = ErrorBlock::Node.new(ConditionalUndefinedCause.record(missing), source_context: leaf_origin)
       end
 
       root = ErrorBlock::Node.new("Task failed.", source_context: task_origin)
@@ -2464,8 +2468,9 @@ module Krikri
     # third chain record - a missing name spelled out in the condition's
     # own source is a direct reference, one that only arrives through the
     # rendered value (a loop item, `that: "{{item}}"`) is a value-lineage
-    # failure.
-    private def self.assert_that_raw_text(task : Task, index : Int32) : String?
+    # failure. Public because TaskExecutor resolves that record's defining
+    # site against this same text (attach_assert_that_cause_origin).
+    def self.assert_that_raw_text(task : Task, index : Int32) : String?
       path = task.source_file
       return nil unless path && task.source_line > 0 && File.file?(path)
 

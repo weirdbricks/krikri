@@ -7,6 +7,7 @@ require "./executor"
 require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
 require "../needle_lookup"
+require "../conditional_undefined_cause"
 
 module Krikri
   class TaskExecutor
@@ -6085,6 +6086,20 @@ module Krikri
       value_failure_var_origin(task, "'#{missing}' is undefined", skip_key: missing, required_text: missing, reachable_from: reachable_from, first_leaf: first_leaf, host: host)
     end
 
+    # The DEFINING site real pins a conditional failure's bare missing-name
+    # record at (see ConditionalUndefinedCause): a var-layer definition whose
+    # own value fails to render on that name, else the task's own `vars:`
+    # entry that reads it. BOTH conditional emitters - the when:/until: chain
+    # here and assert's that: chain in ResultDisplay - resolve through this
+    # one method, so they agree on the site and on when a third record exists
+    # at all (issue #2417).
+    private def conditional_undefined_cause_origin(task : Task, missing : String, reachable_from : String?) : FileVarOrigin?
+      origin = undef_chain_var_origin(task, missing, reachable_from: reachable_from) ||
+               task_var_reference_origin(task, missing, reachable_from: reachable_from)
+      return nil unless origin && origin.column > 0 && File.file?(origin.path)
+      origin
+    end
+
     # The task's own `vars:` entry whose VALUE reads *missing* as a whole
     # identifier - real labels a chain cause reached through such a value at
     # that value's own source position when no var-layer DEFINITION of the
@@ -8347,6 +8362,26 @@ module Krikri
       JSON.parse(hash.to_json)
     end
 
+    # assert:'s that: chain prints the same bare missing-name record a when:
+    # clause does when the name was reached through a failing variable VALUE
+    # (ConditionalUndefinedCause), pinned at that value's defining site. The
+    # display path is a static class with no var layers, so the resolved
+    # Origin is rendered here and rides the result (a stripped _ansible_ key
+    # the chain builder picks up), resolved through the same
+    # conditional_undefined_cause_origin the when: chain uses (issue #2417).
+    private def attach_assert_that_cause_origin(task : Task, result : JSON::Any) : JSON::Any
+      index = result["_ansible_that_index"]?.try(&.as_i64?) || return result
+      msg = result["msg"]?.try(&.as_s?) || return result
+      inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
+      raw = ResultDisplay.assert_that_raw_text(task, index.to_i) || return result
+      missing = ConditionalUndefinedCause.missing_name(inner, raw) || return result
+      origin = conditional_undefined_cause_origin(task, missing, raw) || return result
+      hash = result.as_h.dup
+      hash["_ansible_that_cause_origin"] = JSON::Any.new(
+        ErrorBlock.origin_context(origin.path, origin.line, origin.column))
+      JSON.parse(hash.to_json)
+    end
+
     # The quoted " at ..." clause body for a resolved VarOrigin on the
     # assert that: path - the same shapes decorate_conditional_value_
     # origin's bare branch renders, with a runtime-sourced value (no
@@ -8988,21 +9023,20 @@ module Krikri
         #   Origin: <clause value>
         mid = "#{clause_label.rstrip(": ")}."
         cause_stanza = inner + "\n" + origin_context_block(cause_path, cause_lines, key_idx + 1, key_col)
-      elsif (m = inner.match(/\AError while evaluating conditional: '([A-Za-z_][A-Za-z0-9_]*)' is undefined\z/)) &&
+      elsif (missing = ConditionalUndefinedCause.missing_name(inner, raw)) &&
             # Real 2.19 only adds the third record when the missing name was
             # reached THROUGH a var value; when the name appears as a whole
             # identifier directly in the when: text (nodejs_version_short's
             # `when: - nodejs_version == _nodejs_version_short`), ansible
-            # fails on that direct reference and keeps the two-record block.
-            !raw.match(/\b#{Regex.escape(m[1])}\b/) &&
-            (origin = undef_chain_var_origin(task, m[1], reachable_from: raw) ||
-                      task_var_reference_origin(task, m[1], reachable_from: raw))
+            # fails on that direct reference and keeps the two-record block
+            # (missing_name's own gate).
+            (origin = conditional_undefined_cause_origin(task, missing, raw))
         # 2.21's clause label rides EVERY stanza of the block, the shortened
         # middle link included (ansible-core 2.21.6 prints "A 'when'
         # expression failed: Error while evaluating conditional." before the
         # bare cause; live-verified, issue #2350).
-        mid = "#{clause_label}Error while evaluating conditional."
-        cause_stanza = "'#{m[1]}' is undefined\n" +
+        mid = "#{clause_label}#{ConditionalUndefinedCause::BARE_MIDDLE}"
+        cause_stanza = ConditionalUndefinedCause.record(missing) + "\n" +
                        origin_context_block(origin.path, File.read_lines(origin.path), origin.line, origin.column)
       elsif (m = inner.match(/\AError while evaluating conditional: ('#{Regex.escape(Krikri::LAZY_TEMPLATE_DICT_TYPE)} object' has no attribute '')\z/)) &&
             (origin = value_failure_var_origin(task, m[1], reachable_from: raw))
