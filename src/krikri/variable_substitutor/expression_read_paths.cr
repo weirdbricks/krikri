@@ -26,6 +26,7 @@ module Krikri
       @paths : Hash(String, Array(Array(String))?)?
       @operand_names : Set(String)?
       @root_chain : Bool? = nil
+      @member_preserving : Bool? = nil
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
       end
@@ -219,7 +220,16 @@ module Krikri
           accesses = map[name] || return true
           return accesses.any? { |access| path.size >= access.size && path[0, access.size] == access }
         end
-        return path.size == 1 if operand_names.try(&.includes?(name))
+        if operand_names.try(&.includes?(name))
+          # A filter whose RESULT still holds the operand's own members hands
+          # them back for the operation's own finalization, which walks them
+          # at any depth - real renders every one, not just the direct members
+          # a consumer itself touches (entercloudsuite.ansible_cfssl's
+          # `{{ certificate_directive | dict2items }}`, issue #2430). Every
+          # other consumer walks only the DIRECT members.
+          return true if member_preserving?
+          return path.size == 1
+        end
         true
       end
 
@@ -236,9 +246,27 @@ module Krikri
           root = KrikriJinja.parse_expression(@expr)
           @root_chain = chain_node?(root)
           @operand_names = operands
+          @member_preserving = member_preserving_filter_node?(root)
           collect(root, [] of String, collected, operands) ? collected : nil
         rescue
           nil
+        end
+      end
+
+      # Whether any filter in *node*'s own chain is one of
+      # MEMBER_PRESERVING_FILTERS - the whole expression's filters, since the
+      # result they build is what the operation finalizes.
+      private def member_preserving_filter_node?(node : KrikriJinja::Nodes::ExprNode) : Bool
+        case node
+        when KrikriJinja::Nodes::FilterNode
+          return true if MEMBER_PRESERVING_FILTERS.includes?(node.name.split('.').last)
+          member_preserving_filter_node?(node.target)
+        when KrikriJinja::Nodes::TestNode
+          member_preserving_filter_node?(node.target)
+        when KrikriJinja::Nodes::CallExprNode
+          member_preserving_filter_node?(node.func)
+        else
+          false
         end
       end
 
@@ -246,6 +274,18 @@ module Krikri
       private def operand_names : Set(String)?
         paths
         @operand_names
+      end
+
+      # Filters that hand the operand's own members back inside their RESULT
+      # (`dict2items` wraps each value unchanged) instead of deriving a fresh
+      # value from them, so the operation's own finalization still walks
+      # every member an access would (see #reached?).
+      MEMBER_PRESERVING_FILTERS = %w[dict2items items2dict]
+
+      # Whether the expression being evaluated applies one of those filters.
+      private def member_preserving? : Bool
+        paths
+        @member_preserving || false
       end
 
       # *outer* is the subscript path applied to this node's value, ordered

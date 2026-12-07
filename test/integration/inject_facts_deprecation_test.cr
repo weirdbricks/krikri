@@ -3794,3 +3794,74 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item label" do
     stderr.wont_include("Callback dispatch")
   end
 end
+
+# A filter chain over a role default (`with_items: "{{ directive |
+# dict2items }}"`) hands real the container's leaves to build the filter's
+# input, so a top-level fact inside one of them warns at THAT leaf's own
+# declaration. krikri's read-path walk only reached a filter's OPERANDS one
+# level deep, and no preparing value covered the container while the filter
+# chain rendered it, so entercloudsuite.ansible_cfssl's
+# `certificate_directive` loop printed no block at all (issue #2430,
+# live-verified against 2.21.6: one block at the `path:` leaf, and none for
+# the same container through `| to_json`/`| combine({})`, whose result no
+# longer holds the members).
+describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role default" do
+  private def run_dict2items_role_playbook(tasks : String) : {String, String}
+    dir = PluginSpecHelper.tmp_path("inject-facts-filter-chain-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "cfsslmini")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+
+    defaults = File.join(role, "defaults", "main.yml")
+    File.write(defaults, <<-YAML)
+      ---
+      directive:
+        ca:
+          path: "/etc/ssl/ca"
+        node_certificate:
+          path: "/etc/ssl/node/{{ ansible_hostname }}"
+      YAML
+
+    File.write(File.join(role, "tasks", "main.yml"), tasks)
+
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - cfsslmini
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: stdout, error: stderr, chdir: dir)
+    {stdout.to_s, stderr.to_s}
+  end
+
+  it "warns at the leaf a dict2items loop source renders" do
+    stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+      ---
+      - name: Show vars directive
+        debug:
+          var: item
+        with_items: "{{ directive | dict2items }}"
+      YAML
+
+    stdout.must_include("ok: [localhost]")
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    stderr.must_include("defaults/main.yml:6:11")
+    stderr.must_include(%(path: "/etc/ssl/node/{{ ansible_hostname }}"))
+  end
+
+  it "stays silent for a chain whose result drops the container's members" do
+    _stdout, stderr = run_dict2items_role_playbook(<<-YAML)
+      ---
+      - name: Serialize the directive
+        debug:
+          msg: "{{ directive | to_json }}"
+      YAML
+
+    stderr.wont_include("INJECT_FACTS_AS_VARS")
+  end
+end
