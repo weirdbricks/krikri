@@ -582,6 +582,37 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No last item, sequence was empty.") { engine.apply(s(""), "last") }
   end
 
+  it "raises Python's TypeError wording for first/last on a non-iterable, like join" do
+    # Issue #2441: a --check run of andrewrothstein.miniconda failed real
+    # ansible on `installed_conda_version.stdout | regex_search(...) |
+    # first`. Check mode skips the `command:` that registers the variable,
+    # but its result still carries `stdout: ""`, so `regex_search` matches
+    # nothing and returns None; `first(None)` is Python's
+    # `list(None)`, i.e. "'NoneType' object is not iterable", which
+    # ansible wraps as a failed task-arg finalization. krikri's lenient
+    # non-array branch returned nil and passed the task instead.
+    #
+    # Same shared coercion `join` uses (issue #1781), verified against
+    # ansible-core 2.21.6 for None and int.
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable") do
+      engine.apply(JSON::Any.new(nil), "first")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.last' failed: 'NoneType' object is not iterable") do
+      engine.apply(JSON::Any.new(nil), "last")
+    end
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError,
+      "The filter plugin 'ansible.builtin.first' failed: 'int' object is not iterable") do
+      engine.apply(JSON::Any.new(5), "first")
+    end
+
+    # Python's list(dict) iterates KEYS, so a dict is a valid sequence.
+    hash = JSON.parse(%({"a": 1, "b": 2}))
+    engine.apply(hash, "first").as_s.must_equal("a")
+    engine.apply(hash, "last").as_s.must_equal("b")
+  end
+
   it "strips the last path component with dirname, and keeps only it with basename" do
     # Real bug found benchmarking geerlingguy.mysql: entirely
     # unimplemented before, so `path | dirname` fell through to the
