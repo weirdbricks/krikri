@@ -349,6 +349,18 @@ module Krikri
       # The port is the argument-validation + probe surface (see
       # plugins/rabbitmq_plugin.cr and KNOWN_MISSING.md).
       "community.rabbitmq.rabbitmq_plugin",
+      # dnf_config_manager (issue #2424, cmusei.silk's cmusei.fixbuf
+      # dependency on rocky): "Ensure the crb repository is enabled on
+      # rockylinux & alma" is a community.general.dnf_config_manager task
+      # and real RUNS it (changed on the cold run, ok on the warm one)
+      # where krikri skipped it as an unimplemented plugin - so the role's
+      # next `package:` task then failed on the packages only crb carries
+      # (doxygen, libpcap-devel, swig) and every later block diverged too.
+      # The module only drives the /usr/bin/dnf CLI (no python-dnf
+      # bindings), so plugins/dnf_config_manager.cr is a full port; the
+      # bare spelling resolves through MODULE_SEARCH_COLLECTIONS'
+      # community.general entry.
+      "community.general.dnf_config_manager",
       # composer (issue #1797, marsante.ansible_role_medshakeehr on
       # ubuntu): composer.py declares check_mode support (it appends
       # --dry-run when the composer command advertises one), so real RUNS
