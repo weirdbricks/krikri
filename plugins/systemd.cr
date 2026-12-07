@@ -107,7 +107,16 @@ module Krikri
       # the "no action" guard below and failed outright every time its
       # notifying task actually changed something, instead of running
       # the reload ansible-playbook performs.
-      name = @params["name"]? || @params["service"]? || @params["unit"]?
+      # AnsibleModule resolves them onto the canonical keys before any
+      # argument check, so a `service:`/`unit:` spelling is a name for
+      # required_by too - and an explicitly-null alias spelling stays
+      # null (see BasePlugin#param_given?).
+      resolve_param_aliases!({
+        "name"          => ["service", "unit"],
+        "daemon_reload" => ["daemon-reload"],
+        "daemon_reexec" => ["daemon-reexec"],
+      })
+      name = @params["name"]?
       state = @params["state"]?
       enabled = @params["enabled"]?
       masked = @params["masked"]?
@@ -158,14 +167,17 @@ module Krikri
       # "nginx" is resolved by systemctl itself, so no normalization is
       # needed. But commands that need a unit require name present
       # (name/service/unit aliases all satisfy Ansible's required_by).
-      {"state", "enabled", "masked"}.each do |key|
-        if @params[key]? && name.nil?
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "missing parameter(s) required by '#{key}': name"
-          )
-        end
+      # A name that is natively None satisfies nothing: chameleon.
+      # docker_service's own defaults leave `service_name:` null, so its
+      # `name: "{{ service_name }}"` is a whole-span null template and
+      # real answers "missing parameter(s) required by 'state': name"
+      # instead of reaching systemctl (issue #2437).
+      if msg = required_by_error({
+           "state"   => ["name"],
+           "enabled" => ["name"],
+           "masked"  => ["name"],
+         })
+        return PluginResult.new(changed: false, failed: true, msg: msg)
       end
 
       changed = false

@@ -89,26 +89,18 @@ module Krikri
       # community.general 12.5.0). The wire distinguishes the two
       # shapes: a null arrives as JSON null or the NONE_SENTINEL (see
       # BasePlugin#explicit_null_param?), an empty string as "".
-      value_provided = @params.has_key?("value") && !explicit_null_param?("value")
-      if @params["attribute"]? && !value_provided
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'attribute': value")
-      end
-      if value_provided && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'value': xpath")
-      end
-      if (content = @params["content"]?) && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'content': xpath")
-      end
-      if @params["add_children"]? && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'add_children': xpath")
-      end
-      if @params["set_children"]? && !xpath
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'set_children': xpath")
+      # The table itself is checked in ONE place now - Krikri.
+      # required_by_error, whose None-is-absent rule every module's
+      # required_by shares (issue #2437).
+      value_provided = param_given?("value")
+      if msg = required_by_error({
+           "add_children" => ["xpath"],
+           "attribute"    => ["value"],
+           "content"      => ["xpath"],
+           "set_children" => ["xpath"],
+           "value"        => ["xpath"],
+         })
+        return PluginResult.new(changed: false, failed: true, msg: msg)
       end
       if count && !xpath
         return PluginResult.new(changed: false, failed: true,

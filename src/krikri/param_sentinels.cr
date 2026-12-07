@@ -282,6 +282,38 @@ module Krikri
     !value.nil? && value != NONE_SENTINEL
   end
 
+  # AnsibleModule's required_by check (module_utils/common/validation.py's
+  # check_required_by) - the ONE place that decides which requirement fails
+  # and how it reads. Each parameter is tested through `given`, because the
+  # two wires carry a natively-None value differently: the executor's
+  # string wire keeps NONE_SENTINEL (#action_arg_given?), a plugin's demoted
+  # params their own null bookkeeping (BasePlugin#param_given?). Unlike
+  # every other argument-spec check (required_one_of/required_together/
+  # required_arguments all count a bare key), this one reads a None value as
+  # ABSENT, so a whole-span null template (`name: "{{ service_name }}"` over
+  # a null default - chameleon.docker_service's own defaults, issue #2437)
+  # satisfies nothing. `context` carries the "found in ..." suffix the
+  # sub-spec callers in arg_spec.py's _validate_sub_spec add.
+  def self.required_by_error(requirements : Enumerable({String, Array(String)}),
+                             given : String -> Bool,
+                             context : String? = nil) : String?
+    requirements.each do |key, required|
+      next unless given.call(key)
+      missing = required.reject { |name| given.call(name) }
+      next if missing.empty?
+      return required_by_message(key, missing, context)
+    end
+    nil
+  end
+
+  # check_required_by's wording, shared with the emitters whose trigger is a
+  # module decision rather than an argument-spec check (docker_compose_v2's
+  # parsed definition:), so the sentence cannot drift apart.
+  def self.required_by_message(trigger : String, missing : Array(String), context : String? = nil) : String
+    message = "missing parameter(s) required by '#{trigger}': #{missing.join(", ")}"
+    context ? "#{message} found in #{context}" : message
+  end
+
   # The action-plugin required-arg failure text for the modules whose
   # action plugin checks src/dest itself, before the module's argument spec
   # ever runs (ansible-core's copy.py, assemble.py, template.py,

@@ -1,0 +1,17 @@
+
+PLAY [Ensure service is started and enabled] ***********************************
+
+TASK [Ensure service is started and enabled] ***********************************
+[ERROR]: Task failed: Module failed: missing parameter(s) required by 'state': name
+Origin: <WORK>/playbook.yml:18:7
+
+16     service_name:
+17   tasks:
+18     - name: Ensure service is started and enabled
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing parameter(s) required by 'state': name"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

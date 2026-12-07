@@ -280,9 +280,13 @@ module Krikri
       project_src = @params["project_src"]?
       project_name = @params["project_name"]?
       if definition
+        # A definition: without a project_name: is the module's own
+        # required_by (definition -> project_name); the trigger is the
+        # parsed definition here, not a spec presence test, so only the
+        # wording comes from the shared emitter.
         unless project_name
           return PluginResult.new(changed: false, failed: true,
-            msg: "missing parameter(s) required by 'definition': project_name")
+            msg: Krikri.required_by_message("definition", ["project_name"]))
         end
         @project_src = write_definition(definition)
       else

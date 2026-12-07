@@ -243,7 +243,11 @@ module Krikri
         "log_level"       => ["0", "1", "2", "3", "4", "5", "6", "7", "emerg", "alert", "crit", "error", "warning", "notice", "info", "debug"],
       }
 
-      def self.validate(params : Hash(String, String)) : String?
+      # `null_params` are the params the task carried as an explicit null
+      # (BasePlugin#explicit_null_param?): the wire demotes those to "",
+      # and only required_by reads a None as absent (see
+      # Krikri.required_by_error), so the caller passes its own bookkeeping.
+      def self.validate(params : Hash(String, String), null_params : Set(String) = Set(String).new) : String?
         if params.has_key?("flush") && params["policy"]?
           return "parameters are mutually exclusive: flush|policy"
         end
@@ -271,11 +275,11 @@ module Krikri
           return "flush is False but all of the following are missing: chain" unless params["chain"]?
         end
 
-        if params["set_dscp_mark"]? && params["jump"]?.nil?
-          return "missing parameter(s) required by 'set_dscp_mark': jump"
-        end
-        if params["set_dscp_mark_class"]? && params["jump"]?.nil?
-          return "missing parameter(s) required by 'set_dscp_mark_class': jump"
+        if msg = Krikri.required_by_error({
+             "set_dscp_mark"       => ["jump"],
+             "set_dscp_mark_class" => ["jump"],
+           }, ->(key : String) { params.has_key?(key) && !null_params.includes?(key) })
+          return msg
         end
 
         nil

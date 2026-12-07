@@ -577,6 +577,24 @@ describe Krikri::PluginHelpers::IptablesCommand do
       }).must_be_nil
     end
 
+    it "reads a natively-null trigger as absent for required_by, like ansible's None" do
+      # The wire demotes an explicit null to ""; only the caller's null
+      # bookkeeping can tell it apart from a real empty string.
+      Krikri::PluginHelpers::IptablesCommand.validate({
+        "chain"         => "OUTPUT",
+        "set_dscp_mark" => "",
+      }, Set{"set_dscp_mark"}).must_be_nil
+    end
+
+    it "still requires jump when jump is a natively-null param" do
+      err = Krikri::PluginHelpers::IptablesCommand.validate({
+        "chain"         => "OUTPUT",
+        "jump"          => "",
+        "set_dscp_mark" => "8",
+      }, Set{"jump"})
+      err.must_equal("missing parameter(s) required by 'set_dscp_mark': jump")
+    end
+
     it "checks mutually_exclusive before required_by (Ansible's order)" do
       err = Krikri::PluginHelpers::IptablesCommand.validate({
         "chain"               => "OUTPUT",

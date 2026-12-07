@@ -54,7 +54,7 @@ module Krikri
 
       # Ansible's argument-spec validation (mutually_exclusive /
       # required_if / required_by), with its own failure messages.
-      if err = PluginHelpers::IptablesCommand.validate(@params)
+      if err = PluginHelpers::IptablesCommand.validate(@params, @null_params)
         return PluginResult.new(changed: false, failed: true, msg: err)
       end
 

@@ -684,6 +684,20 @@ describe "git plugin param coverage" do
     result["msg"].as_s.must_equal("missing parameter(s) required by 'archive_prefix': archive")
   end
 
+  it "reads a natively-null archive_prefix as absent for required_by, like ansible's None" do
+    # validation.py's check_required_by skips a None trigger, so a
+    # whole-span null template over archive_prefix must not demand archive:
+    # - the clone runs as if the option were never given.
+    repo = tmp_path("git-fixture-reqby-null")
+    build_fixture_repo(repo)
+    dest = tmp_path("git-reqby-null-dest")
+
+    result = PluginSpecHelper.run("git", {"repo" => repo, "dest" => dest,
+                                          "archive_prefix" => Krikri::NONE_SENTINEL})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+  end
+
   it "creates a tar archive with archive: and is idempotent on a second run" do
     repo = tmp_path("git-fixture-archive")
     build_fixture_repo(repo)
