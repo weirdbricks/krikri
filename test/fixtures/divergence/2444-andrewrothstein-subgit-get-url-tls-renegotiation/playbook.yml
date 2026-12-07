@@ -1,0 +1,34 @@
+---
+# Issue #2444: andrewrothstein.subgit's "Downloading {{ subgit_zip_url }}"
+# (tasks/main.yml:19), the get_url task real ansible completed while krikri
+# failed.
+#
+# The role's task verbatim, with `become:`/`become_user: root` dropped (the
+# corpus replays unprivileged on the capture host) and subgit_tmp_zip pointed
+# into this case's scratch directory instead of the role's /tmp, so nothing is
+# written outside it. The role's vars/main.yml values are pinned inline.
+#
+# The download itself is the point: subgit.com's Apache/mod_ssl asks for a
+# renegotiation (a HelloRequest) on every connection, and krikri's TLS client
+# used to abort the connection with a fatal alert when it saw one, before any
+# response bytes arrived.
+- name: target
+  hosts: target
+  gather_facts: false
+  vars:
+    subgit_version: 3.3.18
+    subgit_mirror: https://subgit.com/download
+    subgit_timeout_seconds: 600
+    subgit_name: subgit-{{ subgit_version }}
+    subgit_zip: "{{ subgit_name }}.zip"
+    subgit_zip_url: "{{ subgit_mirror }}/{{ subgit_zip }}"
+    subgit_zip_checksum: "sha256:bb89606d7eb66e182fff8d7d89ffa3ca409592e379489e0e061a85d8d97d41ee"
+    subgit_tmp_zip: "{{ playbook_dir }}/{{ subgit_zip }}"
+  tasks:
+    - name: Downloading {{ subgit_zip_url }}
+      ansible.builtin.get_url:
+        url: '{{ subgit_zip_url }}'
+        dest: '{{ subgit_tmp_zip }}'
+        mode: '644'
+        timeout: '{{ subgit_timeout_seconds }}'
+        checksum: '{{ subgit_zip_checksum }}'
