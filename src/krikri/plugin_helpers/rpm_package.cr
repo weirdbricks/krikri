@@ -1018,17 +1018,17 @@ module Krikri
             next
           end
 
-          fields = stripped.split(/ {2,}|\t+/)
-          if fields.size < 2
-            # Fedora's dnf prints a spec query's columns separated by a
-            # SINGLE space (`bash.x86_64 5.2.32-1.fc41 @System`), where
-            # the aligned multi-column listing splits on runs of 2+
-            # spaces. Fall back to a single-space split, which is only
-            # safe because the first column was just validated as
-            # `name.arch` below.
-            single = stripped.split(' ')
-            fields = single if single.size >= 2
-          end
+          # dnf pads each column to the widest value it prints, so the gap
+          # between two columns is 2+ spaces UNLESS the left value fills
+          # its column exactly - then only ONE space is left, as on Rocky
+          # 9's `texlive-collection-fontsrecommended.noarch
+          # 9:20200406-26.el9_2 appstream` row (issue #2436), and a spec
+          # query on Fedora separates every column with one space anyway
+          # (`bash.x86_64 5.2.32-1.fc41 @System`). No column value ever
+          # contains a space, so splitting on any whitespace run reads all
+          # three layouts; splitting on runs of 2+ alone glued a long
+          # name to its version column.
+          fields = stripped.split(/\s+/)
           next unless fields.size >= 2
 
           name_arch = fields[0]
@@ -1051,6 +1051,14 @@ module Krikri
             epoch = version_field[0...colon]
             version_field = version_field[(colon + 1)..]
           end
+
+          # A package row's version column is always version-release. A
+          # line without that dash is not a row at all: dnf wraps an
+          # over-wide row onto a second line whose "version" position
+          # actually holds the repo name, and reading it as one invented
+          # a bogus entry whose destructuring below raised
+          # "Index out of bounds" (issue #2436).
+          next unless version_field.includes?('-')
 
           version, release = version_field.split("-", 2)
 
