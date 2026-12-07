@@ -637,13 +637,23 @@ module Krikri
     # the value token of the leaf key in that file - a bare path for
     # whole-file var sources ("n/a"), or any mapping path ending in
     # "vars/n/a" for vars nested under a play's or task's `vars:` section.
+    #
+    # The base variable is resolved through the same single-variable
+    # template chain the bare `when: n` arm follows (template_chain_origin),
+    # because ansible tags the LEAF with the position of the source the
+    # container was finally rendered FROM: infOpen.rsync-server gates a
+    # `file:` task on `rsync_server_paths.dirs.log.path` while the role's
+    # default is only `rsync_server_paths: "{{ _rsync_server_paths }}"` and
+    # the dict itself comes from an include_vars:-loaded vars file, so real
+    # labels the leaf in that vars file (issue #2445).
     private def dotted_leaf_origin(task : Task, host : Host, parts : Array(String)) : VarOrigin?
-      origin = var_origin_for(task, host, parts[0])
+      chain = template_chain_origin(task, host, parts[0], build_vars_context(task, host))
+      origin = chain[:origin]
       return nil unless origin.is_a?(FileVarOrigin)
       file = origin.path
       return nil unless File.file?(file)
       map = YamlSourceMap.scan(File.read(file))
-      suffix = parts.join("/")
+      suffix = ([chain[:name]] + parts[1..]).join("/")
       pos = map.at?(suffix) || map.suffix_at?("/vars/#{suffix}")
       return nil unless pos
       FileVarOrigin.new(File.expand_path(file), pos[0], pos[1])

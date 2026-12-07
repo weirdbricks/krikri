@@ -128,4 +128,45 @@ describe "assert that: conditional error block" do
     text.must_include("<<< caused by >>>\n\nError while evaluating conditional.\nOrigin: #{tasks}:6:9")
     text.must_include("<<< caused by >>>\n\n'extra_cfg' is undefined\nOrigin: #{defaults}:2:6")
   end
+
+  # Issue #2445's assert: side: a that: item testing a dotted LEAF of a
+  # container reached through a single-variable template default (the
+  # container itself loaded by include_vars:) is labelled by real with that
+  # vars file's leaf value token. The dotted branch used to match only a
+  # two-part `name.key` path, so a deeper leaf fell through to the item's own
+  # token, and the leaf lookup now follows the same template chain the when:
+  # path does. Live-verified vs 2.21.6.
+  it "labels a deeper dotted that: leaf with the included vars file's value" do
+    dir = PluginSpecHelper.tmp_path("assert-that-dotted-chain-leaf")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "vars_os.yml"), <<-YAML)
+    ---
+    _repos:
+      log:
+        path: '/var/log/probe'
+    YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+    - hosts: localhost
+      connection: local
+      gather_facts: false
+      vars:
+        repos: "{{ _repos }}"
+      tasks:
+        - include_vars: "{{ playbook_dir }}/vars_os.yml"
+
+        - name: assert that dotted leaf
+          ansible.builtin.assert:
+            that: 'repos.log.path'
+    YAML
+
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    # The included vars file's `path:` value token: line 4, column 11.
+    origin = "#{File.join(dir, "vars_os.yml")}:4:11"
+    text.must_include("Conditional result (True) was derived from value of type 'str' at '#{origin}'. Conditionals must have a boolean result.", text)
+    text.wont_include("was derived from value of type 'str' at '#{playbook}:11:15'", text)
+  end
 end
