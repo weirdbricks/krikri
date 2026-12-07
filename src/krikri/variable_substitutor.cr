@@ -5368,26 +5368,20 @@ module Krikri
     # variable. A DOTTED reference (`{{ docker.users }}`) hands over the
     # subtree it subscripts, whose leaves keep their own tags too, so it is
     # registered with its access path (godleon.docker's `users:` default
-    # under `loop: '{{ docker.users }}'`, issue #2419). Any other source
-    # text (a literal list, a filter chain, a lookup, a dynamic subscript)
+    # under `loop: '{{ docker.users }}'`, issue #2419). A FILTER CHAIN over
+    # such a reference (`{{ certificate_directive | dict2items }}`) renders
+    # the same leaves to build the chain's input, so its base reference is
+    # registered the same way (entercloudsuite.ansible_cfssl, issue #2430).
+    # Any other source text (a literal list, a lookup, a dynamic subscript)
     # reaches leaves this cannot place, so it keeps the loop-site
     # attribution.
     def self.with_preparing_loop_source_container(
       template : String?, vars : Hash(String, JSON::Any), host_name : String?, & : -> T
     ) : T forall T
-      ref = loop_source_container_ref(template, vars, host_name)
-      return yield unless ref
-      name, access = ref
       # ordered: the caller renders the container's items leaf by leaf from
       # its first element, so a read belongs to the earliest leaf naming it.
-      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-        PreparingVar.new(host_name, name, nil, vars[name], false, true, false, access)
-      )
-      begin
-        yield
-      ensure
-        pop_preparing_var
-      end
+      return with_preparing_container(host_name, loop_source_container_chain(template), vars, ordered: true) { yield } if template
+      yield
     end
 
     # The same registration for the INDEPENDENT sources of a
@@ -5402,33 +5396,35 @@ module Krikri
     def self.with_preparing_loop_source_containers(
       templates : Array(String), vars : Hash(String, JSON::Any), host_name : String?, & : -> T
     ) : T forall T
-      pushed = 0
-      templates.each do |template|
-        ref = loop_source_container_ref(template, vars, host_name)
-        next unless ref
-        name, access = ref
-        (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
-          PreparingVar.new(host_name, name, nil, vars[name], false, true, false, access)
-        )
-        pushed += 1
+      refs = templates.compact_map do |template|
+        loop_source_container_chain(template).try { |chain| container_ref(chain, vars, host_name) }
       end
-      return yield if pushed == 0
+      return yield if refs.empty?
+      refs.each { |ref| push_container(host_name, ref, vars, ordered: true) }
       begin
         yield
       ensure
-        pushed.times { pop_preparing_var }
+        refs.size.times { pop_preparing_var }
       end
     end
 
-    # The container a loop SOURCE names - a bare `{{ name }}` span or a
-    # dotted chain of plain keys into it (`{{ name.sub }}`) - as its base
-    # variable plus the access path below it, or nil (see
-    # #with_preparing_loop_source_container).
-    def self.loop_source_container_ref(template : String?, vars : Hash(String, JSON::Any), host_name : String?) : {String, Array(String)}?
+    # The base-chain part of a loop SOURCE written as one `{{ }}` span, with
+    # any filter applications after it dropped - a bare `{{ name }}`, a
+    # dotted `{{ name.sub }}`, or either of those filtered
+    # (`{{ name | dict2items }}`) - or nil when the source is not such a
+    # span (see #with_preparing_loop_source_container).
+    def self.loop_source_container_chain(template : String?) : String?
       return nil unless template
       text = template.strip
       return nil unless text.starts_with?("{{") && text.ends_with?("}}")
-      chain = text[2..-3].strip
+      unfiltered_loop_source_chain(text[2..-3].strip)
+    end
+
+    # The base variable a bare or dotted plain chain (`name`, `name.sub`)
+    # names, plus the access path below it, when that resolves to a
+    # container - nil when the chain is not a plain reference, names
+    # nothing, or names an execution-resolved value real never re-renders.
+    def self.container_ref(chain : String, vars : Hash(String, JSON::Any), host_name : String?) : {String, Array(String)}?
       components = chain.split('.')
       return nil unless components.all? { |component| component.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) }
       name = components[0]
@@ -5439,6 +5435,71 @@ module Krikri
       return nil unless container && (container.as_a? || container.as_h?)
       return nil if resolved_var_name?(host_name, name)
       {name, access}
+    end
+
+    # Registers a CONTAINER as the value this fiber is templating, for the
+    # duration of its leaves' render, so a top-level fact read inside one of
+    # them is attributed to that leaf's own declaration (see
+    # #fact_read_origin) - real templates the container itself, and every
+    # leaf keeps the position it was declared at. One helper for every site
+    # that renders a resolved container OUTSIDE its own variable's
+    # preparation: a loop source's container
+    # (#with_preparing_loop_source_container) and a filter chain's head
+    # (`{{ certificate_directive | dict2items }}`, issue #2430). A value
+    # whose expression krikri cannot place is not registered at all, so the
+    # read keeps the site attribution rather than mislabel one.
+    def self.with_preparing_container(host_name : String?, expression : String?, vars : Hash(String, JSON::Any), ordered : Bool = false, & : -> T) : T forall T
+      ref = expression.try { |text| container_ref(text.strip, vars, host_name) }
+      return yield unless ref
+      push_container(host_name, ref, vars, ordered: ordered)
+      begin
+        yield
+      ensure
+        pop_preparing_var
+      end
+    end
+
+    # Pushes *ref*'s container as the value being templated on this fiber.
+    # *ordered* marks a loop source, whose items the caller renders leaf by
+    # leaf from the first element, so a read belongs to the earliest leaf
+    # naming it (see #fact_read_origin).
+    def self.push_container(host_name : String?, ref : {String, Array(String)}, vars : Hash(String, JSON::Any), ordered : Bool) : Nil
+      name, access = ref
+      (@@preparing_vars[Fiber.current] ||= Array(PreparingVar).new).push(
+        PreparingVar.new(host_name, name, nil, vars[name], false, ordered, false, access)
+      )
+    end
+
+    # The `<base chain>` part of a loop source expression, with any filter
+    # applications after it dropped, or the expression unchanged when it
+    # applies no filter. A filter receives the container's own leaves and
+    # renders them (real templates the variable to build the chain's input,
+    # `dict2items`' loop over a role default being the common case:
+    # entercloudsuite.ansible_cfssl's
+    # `with_items: "{{ certificate_directive | dict2items }}"`, issue
+    # #2430), so the leaves keep the defining positions their deprecation
+    # blocks report. Only a `|` outside quotes and brackets separates the
+    # chain from the filters - a literal or a nested expression does not.
+    private def self.unfiltered_loop_source_chain(expression : String) : String?
+      depth = 0
+      quote = nil
+      expression.each_char_with_index do |char, index|
+        if quote
+          quote = nil if char == quote
+          next
+        end
+        case char
+        when '\'', '"'
+          quote = char
+        when '(', '[', '{'
+          depth += 1
+        when ')', ']', '}'
+          depth -= 1
+        when '|'
+          return expression[0, index].strip if depth == 0
+        end
+      end
+      expression
     end
 
     # `lookup('first_found', <var>)` renders the candidate and `paths:`

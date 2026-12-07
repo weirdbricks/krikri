@@ -1,0 +1,21 @@
+---
+# The role's own defaults/main.yml, trimmed to the certificate_directive
+# mapping and the two variables its leaves reference.
+certificate_base_path: "/etc/ssl/private/private_cert"
+organizations: private_cert
+certificate_configurations_base_path: /etc/cfssl
+certificate_configurations_base_path_organizations: "{{ certificate_configurations_base_path }}/{{ organizations }}"
+base_domain: example.it
+
+certificate_directive:
+  ca:
+    path: "{{ certificate_base_path }}/ca"
+    configurations_path: "{{ certificate_configurations_base_path_organizations }}/ca.json"
+    certificate_name: ca
+  node_certificate:
+    path: "{{ certificate_base_path }}/node/{{ ansible_hostname }}"
+    configurations_path: "{{ certificate_configurations_base_path_organizations }}/node-{{ansible_hostname}}.json"
+    certificate_name: server
+  certificate_config:
+    path: "{{ certificate_base_path }}/certificate"
+    configurations_path: "{{ certificate_configurations_base_path_organizations }}/certificate.json"

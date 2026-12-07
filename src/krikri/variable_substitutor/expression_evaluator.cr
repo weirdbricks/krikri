@@ -2358,7 +2358,18 @@ module Krikri
           # (FilterEngine's map/selectattr attribute extraction and the
           # to_json-family serializers), so nothing that today hard-fails
           # silently succeeds with different values.
-          return JinjaRenderer.rerender_nested_templates(resolved, VarSubstitutor.new(vars: render_vars), defer_unresolved: true)
+          #
+          # The container is registered as the value this fiber is templating
+          # for the walk's duration: real templates the variable itself, so a
+          # top-level fact read inside one of its leaves warns at THAT leaf's
+          # declaration (entercloudsuite.ansible_cfssl's
+          # `with_items: "{{ certificate_directive | dict2items }}"`, issue
+          # #2430). Without the registration the read reached no preparing
+          # value, so the block vanished.
+          return VarSubstitutor.with_preparing_container(
+            VarSubstitutor.host_from_vars(@vars), source_expr, render_vars) do
+            JinjaRenderer.rerender_nested_templates(resolved, VarSubstitutor.new(vars: render_vars), defer_unresolved: true)
+          end
         end
 
         return nil unless raw.is_a?(String)

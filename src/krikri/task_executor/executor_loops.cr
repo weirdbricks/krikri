@@ -192,7 +192,17 @@ module Krikri
       end
 
       value = begin
-        resolve_template_value(template, vars_context)
+        # Rendering the source reaches the container's own leaves - real
+        # templates the variable to build the filter chain's input, so a
+        # top-level fact inside a leaf warns at THAT leaf's declaration
+        # (entercloudsuite.ansible_cfssl's
+        # `with_items: "{{ certificate_directive | dict2items }}"`, issue
+        # #2430). Registering the container here as well as around the item
+        # render (see #render_loop_items_strict_or_raise) keeps one Origin
+        # resolver for both reads.
+        with_loop_source_container(template, vars_context) do
+          resolve_template_value(template, vars_context)
+        end
       rescue ex : Krikri::FilterPluginError
         # A filter PLUGIN that failed inside the source's own value (a
         # nested `| mandatory` miss, see issue #2411) is the loop keyword's
@@ -278,7 +288,9 @@ module Krikri
 
         signal_before = KrikriJinja.miss_count
         result = begin
-          expression_evaluator_for(vars_context).evaluate(bare)
+          with_loop_source_container(template, vars_context) do
+            expression_evaluator_for(vars_context).evaluate(bare)
+          end
         rescue ex : VariableSubstitutor::FilterEngine::FilterFailureError
           # A filter that raised over a value the lenient chain had already
           # fabricated from a missing attribute is not the failure real
@@ -584,6 +596,17 @@ module Krikri
         list = value.as_a?
         return nil unless list
         LoopResolver.with_indexed_items(list)
+      end
+    end
+
+    # Renders a loop SOURCE with its container registered, so a top-level
+    # fact read inside one of that container's leaves warns at the leaf's
+    # own declaration the way real's templating of the source does (see
+    # VarSubstitutor.with_preparing_loop_source_container).
+    private def with_loop_source_container(template : String, vars_context : Hash(String, JSON::Any), & : -> T) : T forall T
+      VarSubstitutor.with_preparing_loop_source_container(
+        template, vars_context, VarSubstitutor.host_from_vars(vars_context)) do
+        yield
       end
     end
 

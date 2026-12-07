@@ -1,0 +1,51 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [entercloudsuite.ansible_cfssl : Create Certs | Show vars certificate directive] ***
+ok: [localhost] => (item={'key': 'ca', 'value': {'path': '/etc/ssl/private/private_cert/ca', 'configurations_path': '/etc/cfssl/private_cert/ca.json', 'certificate_name': 'ca'}}) => {
+    "item": {
+        "key": "ca",
+        "value": {
+            "certificate_name": "ca",
+            "configurations_path": "/etc/cfssl/private_cert/ca.json",
+            "path": "/etc/ssl/private/private_cert/ca"
+        }
+    }
+}
+ok: [localhost] => (item={'key': 'node_certificate', 'value': {'path': '/etc/ssl/private/private_cert/node/floridian-goat', 'configurations_path': '/etc/cfssl/private_cert/node-floridian-goat.json', 'certificate_name': 'server'}}) => {
+    "item": {
+        "key": "node_certificate",
+        "value": {
+            "certificate_name": "server",
+            "configurations_path": "/etc/cfssl/private_cert/node-floridian-goat.json",
+            "path": "/etc/ssl/private/private_cert/node/floridian-goat"
+        }
+    }
+}
+ok: [localhost] => (item={'key': 'certificate_config', 'value': {'path': '/etc/ssl/private/private_cert/certificate', 'configurations_path': '/etc/cfssl/private_cert/certificate.json'}}) => {
+    "item": {
+        "key": "certificate_config",
+        "value": {
+            "configurations_path": "/etc/cfssl/private_cert/certificate.json",
+            "path": "/etc/ssl/private/private_cert/certificate"
+        }
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/entercloudsuite.ansible_cfssl/defaults/main.yml:16:11
+
+14     certificate_name: ca
+15   node_certificate:
+16     path: "{{ certificate_base_path }}/node/{{ ansible_hostname }}"
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
