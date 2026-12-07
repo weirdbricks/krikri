@@ -705,16 +705,24 @@ module Krikri
       return AnyValue.new(nil) if rendered.empty? && (content.includes?("{%") || content.includes?("{#"))
       AnyValue.new(rendered)
     rescue ex : KrikriJinja::TemplateError
-      # A filter plugin's OWN runtime TypeError is never an AnsibleError
-      # real can attach a source position to, so it escapes the template
-      # lookup as a bare filter-plugin failure instead of the lenient nil
-      # the other render failures degrade to. Anthony25.kubernetes-ampache's
-      # configmap.yml.j2 indents a null role default
+      # A render failure inside the looked-up file that real words itself -
+      # a filter plugin's OWN runtime TypeError, or Python's iteration
+      # TypeError from `{% for %}`/`{% if ... in %}` over a scalar - is
+      # never an AnsibleError real can attach a source position to, so it
+      # escapes the template lookup as a bare failure instead of the
+      # lenient nil the other render failures degrade to. Anthony25.
+      # kubernetes-ampache's configmap.yml.j2 indents a null role default
       # (`kubernetes_ampache_config:` with no value): real stops on the
       # FIRST with_items entry with the filter-plugin wording and no "Task
       # failed:" prefix, while swallowing it here let krikri render the
       # entry as empty text and fail later on an unrelated entry.
-      if msg = Krikri.filter_plugin_type_error_message(ex.raw_message)
+      # andrewrothstein.sshd's sshd_config.j2 tests `'Port' in sshd_config`
+      # over a null default: real fails the task with "Error rendering
+      # template: argument of type 'NoneType' is not iterable"
+      # (live-verified vs 2.21.6, issue #2427) where this arm returned nil
+      # and the task silently succeeded. The shared wording decides which
+      # shapes those are - see Krikri.template_type_error_wording.
+      if msg = Krikri.template_type_error_wording(ex.raw_message)
         raise Krikri::PythonLookupRunner::LookupError.new(msg)
       end
       AnyValue.new(nil)
