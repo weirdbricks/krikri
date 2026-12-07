@@ -92,6 +92,45 @@ describe "dnf/yum list: query mode" do
     end
   end
 
+  # Issue #2436 (ccdc.cpp_required_tools, Rocky 9): dnf pads each column to
+  # the widest value it prints, so a row whose name fills the name column
+  # exactly leaves only ONE space before the version - the row below is that
+  # round's own capture from the role's 24-name install. Reading that single
+  # space as part of the first column glued the version onto the name and put
+  # the repo in the version slot, which raised "Index out of bounds" and
+  # turned the whole task into a plugin crash where real ansible reported its
+  # per-spec failures.
+  it "parses a row whose name fills its column, leaving one space before the version" do
+    # dnf's own column widths for that listing: the name column is 43 wide
+    # (42-character names leave exactly one space), the version column 36.
+    tight_row = "texlive-collection-fontsrecommended.noarch".ljust(43) + "9:20200406-26.el9_2".ljust(36) + "appstream"
+    output = [
+      "Available Packages",
+      tight_row,
+      "zstd.x86_64".ljust(43) + "1.5.5-1.el9".ljust(36) + "baseos",
+    ].join("\n") + "\n"
+
+    with_fake_pkg_manager("dnf", output) do
+      result = PluginSpecHelper.run("dnf", {
+        "list"  => "texlive-collection-fontsrecommended",
+        "state" => "present",
+      }, vars: {"ansible_pkg_mgr" => "dnf"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      results = result["results"].as_a
+      results.size.must_equal(2)
+
+      tight = results[0].as_h
+      tight["name"].as_s.must_equal("texlive-collection-fontsrecommended")
+      tight["arch"].as_s.must_equal("noarch")
+      tight["epoch"].as_s.must_equal("9")
+      tight["version"].as_s.must_equal("20200406")
+      tight["release"].as_s.must_equal("26.el9_2")
+      tight["repo"].as_s.must_equal("appstream")
+      tight["nevra"].as_s.must_equal("texlive-collection-fontsrecommended-20200406-26.el9_2.noarch")
+    end
+  end
+
   it "returns an empty results array when nothing matches" do
     with_fake_pkg_manager("dnf", "Last metadata expiration check: 0:00:32 ago\n") do
       result = PluginSpecHelper.run("dnf", {

@@ -307,6 +307,30 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  # Issue #2436 (ccdc.cpp_required_tools, Rocky 9): the repo-row probe's
+  # `dnf list --available <batch>` answered with a row whose 42-character
+  # name fills dnf's name column exactly, leaving ONE space before the
+  # version. Splitting rows on runs of 2+ spaces glued that name to its
+  # version and left the repo in the version slot, so the parse raised
+  # "Index out of bounds" and the whole task became a plugin crash where
+  # real ansible reported its per-spec failures.
+  it "survives a repo-listing row whose name fills its column (issue 2436)" do
+    # dnf's own column widths: a 42-character name leaves exactly one space
+    # before the version column.
+    tight_row = "texlive-collection-fontsrecommended.noarch".ljust(43) + "9:20200406-26.el9_2".ljust(36) + "appstream"
+    with_failing_dnf_shim("Available Packages\n#{tight_row}\nNo match for argument: p7zip\n",
+      "Error: Unable to find a match: p7zip\n") do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "[\"texlive-latex\", \"p7zip\"]", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal(["No package p7zip available."])
+      result["rc"].as_i.must_equal(1)
+    end
+  end
+
   it "reports the modular-filtering wording with the spec prefix (dnf)" do
     with_failing_dnf_shim(MODULAR_STDOUT, MODULAR_STDERR) do
       result = PluginSpecHelper.run("dnf",
