@@ -1,0 +1,32 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Stage the archive the warm rerun already downloaded] *********************
+ok: [testhost]
+
+TASK [Download the file] *******************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'status_code'
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       changed_when: false
+33
+34     - name: Download the file
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'status_code'
+Origin: <WORK>/playbook.yml:40:21
+
+38         checksum: "sha1:{{ chromium_archive_sha1 }}"
+39       register: response
+40       changed_when: "response.status_code != 200"
+                       ^ column 21
+
+fatal: [testhost]: FAILED! => {"changed": false, "changed_when_result": "Error while evaluating conditional: object of type 'dict' has no attribute 'status_code'", "checksum_dest": null, "checksum_src": null, "dest": "<WORK>/chromium.tar.xz", "elapsed": 0, "gid": 1000, "group": "labros", "mode": "0644", "msg": "file already exists", "owner": "labros", "size": 25, "state": "file", "uid": 1000, "url": "https://github.com/macchrome/linchrome/releases/download/v89.0.4389.114-r843830-portable-ungoogled-Lin64/ungoogled-chromium_89.0.4389.114_1.vaapi_linux.tar.xz"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
