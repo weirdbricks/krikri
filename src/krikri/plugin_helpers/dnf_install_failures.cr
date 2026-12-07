@@ -32,9 +32,22 @@ module Krikri
     # line (repo-metadata/404 class errors), so the caller can keep its
     # pre-existing raw-output failure shape instead of guessing.
     module DnfInstallFailures
+      # The msg ansible's dnf module fails every install-shaped goal with
+      # once its `failures` list is non-empty - spelled once for every
+      # emitter (the per-spec parser, the resolve-time misses and the
+      # failed transaction of issue #2425).
+      INSTALL_FAILURE_MSG = "Failed to install some of the specified packages"
+
       # Ansible's module failure key order for a transaction that failed
       # to install some of the requested packages - no stderr key.
       DNF_INSTALL_FAILURE_ORDER = %w[msg failures results rc failed]
+
+      # The order a transaction that resolved and then FAILED while rpm
+      # ran it registers in (issue #2425, live on Rocky): alphabetical -
+      # changed, failures, msg, rc, results - like every other raise the
+      # embedded script's to_dict() produces, with the
+      # controller-appended `failed` trailing.
+      DNF_FAILED_TRANSACTION_ORDER = %w[changed failures msg rc results failed]
 
       # Ansible's observed depsolve-failure key order (live on Rocky,
       # dnf4 backend): alphabetical - changed, failures, msg, rc,
@@ -282,6 +295,98 @@ module Krikri
           rc: rc,
           key_order: DNF_METADATA_FAILURE_ORDER
         )
+      end
+
+      # The registered result for a transaction the resolved goal turned
+      # into that rpm refused to run to the end - a package whose
+      # %pre/%post scriptlet exited nonzero is the usual cause. Ansible's
+      # module extends its `failures` list with the transaction's own
+      # output (`failures.extend(transaction.output())` after
+      # base.do_transaction, _embed/dnf.py) and then raises
+      # INSTALL_FAILURE_MSG, so the fatal carries the scriptlet's text in
+      # `failures` and the resolved install set - which it had appended
+      # before the transaction ran - in `results`. Issue #2425
+      # (lean_delivery.elasticsearch, Rocky 9): the elasticsearch %prein
+      # scriptlet's "could not find java; set JAVA_HOME" plus rpm's own
+      # "error: %prein(...) scriptlet failed" line, where this engine
+      # dumped the CLI's whole transaction table.
+      #
+      # The CLI interleaves dnf's progress lines with the transaction's
+      # raw output inside its "Running transaction" section, so the
+      # scriptlet text is what in that section is not a progress line; the
+      # CLI's trailing "Failed:" block names the packages for the operator
+      # and is no part of the module's output. nil when no transaction ran
+      # (nothing to extract) or nothing outside the progress lines was
+      # printed, so the caller keeps its raw-dump fallback.
+      def failed_transaction_result(stdout : String, stderr : String, rc : Int32) : PluginResult?
+        combined = stdout + "\n" + stderr
+        return nil unless combined.includes?(TRANSACTION_FAILED_MARKER) || combined.each_line.any? { |line| SCRIPTLET_FAILED_LINE.matches?(line.strip) }
+
+        lines = transaction_region_lines(stdout)
+        failures = lines.reject { |line| TRANSACTION_PROGRESS_LINE.matches?(line) }
+        return nil if failures.empty?
+
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: INSTALL_FAILURE_MSG,
+          include_empty_msg: true,
+          failures: failures,
+          results: transaction_install_nevras(lines),
+          rc: rc,
+          key_order: DNF_FAILED_TRANSACTION_ORDER
+        )
+      end
+
+      # dnf's own wording for a transaction rpm refused to run to the end.
+      TRANSACTION_FAILED_MARKER = "Error: Transaction failed"
+
+      # dnf's "Running transaction" header, the section it prints the
+      # transaction's own output in.
+      TRANSACTION_RUNNING_MARKER = "Running transaction"
+
+      # The CLI's tail block naming the packages the transaction failed on.
+      TRANSACTION_FAILED_BLOCK_MARKER = "Failed:"
+
+      # rpm's diagnostic for a scriptlet that exited nonzero - the line
+      # dnf's transaction log always carries for that failure.
+      SCRIPTLET_FAILED_LINE = /\Aerror: %[a-z]+\(.*\) scriptlet failed, exit status \d+\z/
+
+      # One of dnf's per-package progress lines: "<Action> : <nevra> 1/2".
+      # Only the label is required: a removal's "Cleanup :" loses its
+      # counter in some dnf4 output modes.
+      TRANSACTION_PROGRESS_LINE = /\A(?:Installing|Upgrading|Downgrading|Reinstalling|Obsoleting|Erasing|Removing|Cleanup|Preparing|Running scriptlet|Verifying)\s*:/
+
+      # The same lines for the actions whose package ansible lists in
+      # `results` ("Installed: <nevra>" - install_set, which an upgrade
+      # transaction fills with the versions it moves to as well). dnf
+      # names the package by the same NEVRA string the module's
+      # str(package) produces.
+      TRANSACTION_RESULT_NEVRA = /\A(?:Installing|Upgrading|Downgrading|Reinstalling|Running scriptlet|Verifying)\s*:\s*(\S+) +\d+\/\d+\z/
+
+      private def transaction_region_lines(stdout : String) : Array(String)
+        lines = [] of String
+        in_transaction = false
+        stdout.each_line do |raw|
+          line = raw.strip
+          unless in_transaction
+            in_transaction = true if line == TRANSACTION_RUNNING_MARKER
+            next
+          end
+          break if line == TRANSACTION_FAILED_BLOCK_MARKER
+          lines << line unless line.empty?
+        end
+        lines
+      end
+
+      private def transaction_install_nevras(lines : Array(String)) : Array(String)
+        nevras = [] of String
+        lines.each do |line|
+          next unless m = line.match(TRANSACTION_RESULT_NEVRA)
+          nevra = m[1]
+          nevras << "Installed: #{nevra}" unless nevras.includes?("Installed: #{nevra}")
+        end
+        nevras
       end
 
       # Ansible's dnf module resolves a requested GROUP spec (a leading

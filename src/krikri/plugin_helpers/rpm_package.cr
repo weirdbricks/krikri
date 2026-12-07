@@ -1442,6 +1442,15 @@ module Krikri
              result[:stdout] + "\n" + result[:stderr], result[:exit_code])
           return transaction_failure
         end
+        # A transaction that resolved and then FAILED while rpm ran it (a
+        # package's %pre/%post scriptlet exiting nonzero, issue #2425)
+        # matches none of the parsers above and used to reach the raw-dump
+        # fallback; ansible's module fails it with the same canned msg,
+        # the transaction's own output in `failures` and the resolved
+        # install set in `results`.
+        if scriptlet_failure = failed_transaction_result(result[:stdout], result[:stderr], result[:exit_code])
+          return scriptlet_failure
+        end
         if failures = parse_dnf_install_failures(result[:stdout], result[:stderr], @requested_names)
           # Ansible's module marks the missing specs into `failures`
           # first and then STILL depsolves the survivors (issue #321)
@@ -1457,7 +1466,7 @@ module Krikri
           # #1038 pinning its --check twin) - the same dnf-marking
           # replay every other entry of this shape uses (see
           # DnfTransactionProbe).
-          return failure_result("Failed to install some of the specified packages", failures, result[:exit_code], dnf_transaction_probe_results(all_names))
+          return failure_result(PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG, failures, result[:exit_code], dnf_transaction_probe_results(all_names))
         end
         unknown_error_failure(result)
       end
@@ -1966,6 +1975,12 @@ module Krikri
           if transaction_failure = transaction_test_failure_result(
                result[:stdout] + "\n" + result[:stderr], result[:exit_code])
             return {changed: false, message: nil, output: result[:stdout], failure: transaction_failure}
+          end
+          # The update can also fail INSIDE the transaction - a package's
+          # scriptlet exiting nonzero - which ansible reports through the
+          # identical shape (issue #2425).
+          if scriptlet_failure = failed_transaction_result(result[:stdout], result[:stderr], result[:exit_code])
+            return {changed: false, message: nil, output: result[:stdout], failure: scriptlet_failure}
           end
           if failure = unknown_error_failure(result)
             return {changed: false, message: nil, output: result[:stdout], failure: failure}

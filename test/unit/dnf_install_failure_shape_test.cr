@@ -125,6 +125,78 @@ ensure
   FileUtils.rm_r(shim_dir) if shim_dir
 end
 
+# Issue #2425 (lean_delivery.elasticsearch, round29943886, Rocky 9): the
+# elasticsearch package's %prein scriptlet exits nonzero AFTER the
+# transaction resolved, so dnf's CLI prints its whole resolution and
+# transaction table, then "Failed:" naming the package and "Error:
+# Transaction failed" on stderr. Ansible's dnf module runs that
+# transaction through libdnf and, on the nonzero return code, extends its
+# `failures` list with the transaction's own output
+# (failures.extend(transaction.output())) before raising the canned
+# msg - so real reported the two scriptlet lines under "Failed to
+# install some of the specified packages" with the resolved package in
+# `results`, while this engine dumped the CLI's table under "Failed to
+# install packages". The CLI output below is the round's own capture.
+FAILED_TRANSACTION_STDOUT = <<-OUT
+  Last metadata expiration check: 0:00:58 ago on Mon 07 Dec 2026 07:57:35 AM UTC.
+  Dependencies resolved.
+  ================================================================================
+   Package              Architecture  Version          Repository            Size
+  ================================================================================
+  Installing:
+   elasticsearch        noarch        6.8.23-1         elasticsearch        142 M
+  Transaction Summary
+  ================================================================================
+  Install  1 Package
+  Total download size: 142 M
+  Installed size: 229 M
+  Downloading Packages:
+  elasticsearch-6.8.23.rpm                         13 MB/s | 142 MB     00:11
+  --------------------------------------------------------------------------------
+  Total                                            13 MB/s | 142 MB     00:11
+  Running transaction check
+  Transaction check succeeded.
+  Running transaction test
+  Transaction test succeeded.
+  Running transaction
+    Preparing        :                                                        1/1
+    Running scriptlet: elasticsearch-6.8.23-1.noarch                          1/1
+  could not find java; set JAVA_HOME
+  error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1
+    Verifying        : elasticsearch-6.8.23-1.noarch                          1/1
+  Failed:
+    elasticsearch-6.8.23-1.noarch
+  OUT
+
+FAILED_TRANSACTION_STDERR = "Error in PREIN scriptlet in rpm package elasticsearch\nError: Transaction failed\n"
+
+# The same shim as with_failing_dnf_shim, except that the repo-row probe
+# (`dnf list --available`) answers nothing: the transaction dump above is
+# not a listing, and reading it as one would make the requested spec look
+# carried by a repo and skip the install this case needs.
+private def with_failed_transaction_dnf_shim(stdout : String, stderr : String, &)
+  shim_dir = PluginSpecHelper.tmp_path("fake-dnf-failed-transaction")
+  Dir.mkdir_p(shim_dir)
+  script = "#!/bin/sh\ncase \"$*\" in\n  *--available*) exit 1 ;;\nesac\n"
+  script += "cat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}\nKRIKRI_FAKE_DNF_EOF\n"
+  script += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
+  script += "exit 1\n"
+  File.write("#{shim_dir}/dnf", script)
+  File.write("#{shim_dir}/yum", script)
+  {"dnf", "yum"}.each { |bin| File.chmod("#{shim_dir}/#{bin}", 0o755) }
+  PluginSpecHelper::ENV_MUTEX.synchronize do
+    old_path = ENV["PATH"]?
+    ENV["PATH"] = "#{shim_dir}:#{old_path}"
+    begin
+      yield
+    ensure
+      old_path ? (ENV["PATH"] = old_path) : (ENV.delete("PATH"))
+    end
+  end
+ensure
+  FileUtils.rm_r(shim_dir) if shim_dir
+end
+
 # Issue #1574 (AnwarYagoub.glusterfs, Rocky --check): `glusterfs-libs` is
 # satisfied only through libglusterfs0's Provides: while appstream ALSO
 # carries a package of that exact older name (6.0), so the rpm probe
@@ -307,6 +379,29 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
     end
   end
 
+  it "reports a scriptlet-failed transaction's own output, not the CLI dump (issue 2425)" do
+    with_failed_transaction_dnf_shim(FAILED_TRANSACTION_STDOUT, FAILED_TRANSACTION_STDERR) do
+      result = PluginSpecHelper.run("dnf",
+        {"name" => "elasticsearch-6.8.23", "state" => "present"},
+        vars: {"ansible_pkg_mgr" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      # The transaction's own log (the %prein scriptlet's message and
+      # rpm's diagnostic), never dnf's transaction table.
+      result["failures"].as_a.map(&.as_s).must_equal([
+        "could not find java; set JAVA_HOME",
+        "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1",
+      ])
+      # The resolved install set the module had already appended.
+      result["results"].as_a.map(&.as_s).must_equal(["Installed: elasticsearch-6.8.23-1.noarch"])
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "failures", "msg", "rc", "results"])
+    end
+  end
+
   it "reports a module-level GPG validation failure for an unsigned rpm URL (issue 60)" do
     with_failing_dnf_shim(
       "",
@@ -423,6 +518,25 @@ describe "dnf/yum failed install - Ansible's per-spec failures shape (issue 19)"
       result["rc"].as_i.must_equal(1)
       result.as_h.has_key?("stderr").must_equal(false)
       result.as_h.keys.first(5).must_equal(["msg", "failures", "results", "rc", "failed"])
+    end
+  end
+
+  it "produces the same failed-transaction shape from package: (use: dnf)" do
+    with_failed_transaction_dnf_shim(FAILED_TRANSACTION_STDOUT, FAILED_TRANSACTION_STDERR) do
+      result = PluginSpecHelper.run("package",
+        {"name" => "elasticsearch-6.8.23", "state" => "present", "use" => "dnf"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Failed to install some of the specified packages")
+      result["failures"].as_a.map(&.as_s).must_equal([
+        "could not find java; set JAVA_HOME",
+        "error: %prein(elasticsearch-0:6.8.23-1.noarch) scriptlet failed, exit status 1",
+      ])
+      result["results"].as_a.map(&.as_s).must_equal(["Installed: elasticsearch-6.8.23-1.noarch"])
+      result["rc"].as_i.must_equal(1)
+      result.as_h.has_key?("stderr").must_equal(false)
+      result.as_h.keys.first(5).must_equal(["changed", "failures", "msg", "rc", "results"])
     end
   end
 
