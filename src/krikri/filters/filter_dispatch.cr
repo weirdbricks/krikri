@@ -58,6 +58,30 @@ module Krikri
         "ansible.builtin.#{name}"
       end
 
+      # Python's `list(seq)` as the `join`/`first`/`last` filters do it: a
+      # JSON array stays itself, a dict iterates over its KEYS, a string
+      # per CHARACTER (a bigint-marked string IS the integer, see
+      # Krikri.bigint_sentinel, not text to iterate), and everything else
+      # raises the TypeError wording ansible-core reports - live-verified
+      # against 2.21.6 for None, int, bool and float (issue #1781). The
+      # message is raised bare so #apply wraps it as "The filter plugin
+      # '<fqcn>' failed: ...", exactly like Python's own filter
+      # exceptions.
+      private def python_iterable_items(value : JSON::Any) : Array(JSON::Any)
+        case raw = value.raw
+        when Array then value.as_a
+        when Hash  then raw.keys.map { |key| JSON::Any.new(key) }
+        when String
+          raise "'int' object is not iterable" if Krikri.bigint_digits(raw)
+          raw.chars.map { |char| JSON::Any.new(char.to_s) }
+        when Nil     then raise "'NoneType' object is not iterable"
+        when Bool    then raise "'bool' object is not iterable"
+        when Float64 then raise "'float' object is not iterable"
+        when Int64   then raise "'int' object is not iterable"
+        else              raise "'#{raw.class}' object is not iterable"
+        end
+      end
+
       private def dispatch_filter(value : JSON::Any, filter_expr : String, chain_root : String? = nil) : JSON::Any
         @chain_root = chain_root if chain_root
         # `ansible.builtin.`-prefixed filter names (a real, if uncommon,
@@ -289,41 +313,29 @@ module Krikri
           # #1781). Live-verified against ansible-core 2.21.6 for None,
           # int, bool and float.
           sep = filter_args.strip.empty? ? "" : parse_filter_arg(filter_args)
-          items = case raw = value.raw
-                  when Array then value.as_a
-                  when Hash  then raw.keys.map { |key| JSON::Any.new(key) }
-                  when String
-                    # A bigint-marked string IS the integer (see
-                    # Krikri.bigint_sentinel), not text to iterate.
-                    raise "'int' object is not iterable" if Krikri.bigint_digits(raw)
-                    raw.chars.map { |char| JSON::Any.new(char.to_s) }
-                  when Nil     then raise "'NoneType' object is not iterable"
-                  when Bool    then raise "'bool' object is not iterable"
-                  when Float64 then raise "'float' object is not iterable"
-                  when Int64   then raise "'int' object is not iterable"
-                  else              raise "'#{raw.class}' object is not iterable"
-                  end
+          items = python_iterable_items(value)
           JSON::Any.new(items.map { |v| as_string(v) }.join(sep))
         when "list"
           value
         when "first"
-          # Jinja2's `first`/`last` work on any sequence, including
-          # a plain string (Python treats a str as a sequence of
-          # characters) - `as_array` only ever extracts a real JSON
-          # array, silently returning nil/"" for a String value instead
-          # of its first character. This case still matters for a
-          # genuine plain string (`"hello" | first` -> "h") - regex_
-          # search itself now returns a real one-element LIST for a
-          # group_ref call (see that filter's own case above), so a
-          # `regex_search(...) | first` chain reaches the Array branch
-          # below instead of this one.
+          # Jinja2's `first`/`last` (do_first/do_last) take `list(seq)`
+          # first, so they accept exactly the iterables `join` does: a
+          # plain string per CHARACTER (`"hello" | first` -> "h"), a dict
+          # over its KEYS, and any other operand is Python's TypeError
+          # rather than nil. python_iterable_items carries that wording
+          # ("'NoneType' object is not iterable", issue #1781), which
+          # #apply wraps as "The filter plugin '<fqcn>' failed: ...".
+          # `as_array`'s lenient `[]` used to swallow every
+          # non-array operand, so a --check run of andrewrothstein.
+          # miniconda passed a task real ansible fails: a skipped
+          # `command:` registers a result whose stdout is "", and
+          # `"" | regex_search(version_output, '\1')` is None (no match),
+          # making `| first` raise (issue #2441, live-verified vs
+          # ansible-core 2.21.6).
           #
-          # A genuinely empty sequence (an empty ARRAY specifically, not
-          # merely "not an array at all" - `as_array` also returns `[]`
-          # for an undefined/non-array value, a separate, still-deferred
-          # class of gap this deliberately does NOT touch) raises here,
-          # matching Jinja2's own `do_first`: `next(iter(seq))`
-          # against an empty sequence raises `StopIteration`, which
+          # An empty sequence - the empty ARRAY as well as the empty
+          # STRING - raises the StopIteration wording instead, matching
+          # do_first: `next(iter(seq))` against an empty sequence. That
           # surfaces to a real playbook run as a hard "No first item,
           # sequence was empty." task-arg error the moment anything
           # (`.split`, `.join`, ...) touches the result. Found
@@ -343,25 +355,13 @@ module Krikri
           # Python AnsibleFilterError, so the message carries no "The
           # filter plugin ... failed" wrapper - real words it bare
           # (lean_delivery.jmeter, live-probed vs 2.19.11).
-          if str = value.as_s?
-            raise FilterFailureError.new("No first item, sequence was empty.") if str.empty?
-            JSON::Any.new(str[0].to_s)
-          elsif arr = value.as_a?
-            raise FilterFailureError.new("No first item, sequence was empty.") if arr.empty?
-            arr.first
-          else
-            JSON::Any.new(nil)
-          end
+          items = python_iterable_items(value)
+          raise FilterFailureError.new("No first item, sequence was empty.") if items.empty?
+          items.first
         when "last"
-          if str = value.as_s?
-            raise FilterFailureError.new("No last item, sequence was empty.") if str.empty?
-            JSON::Any.new(str[-1].to_s)
-          elsif arr = value.as_a?
-            raise FilterFailureError.new("No last item, sequence was empty.") if arr.empty?
-            arr.last
-          else
-            JSON::Any.new(nil)
-          end
+          items = python_iterable_items(value)
+          raise FilterFailureError.new("No last item, sequence was empty.") if items.empty?
+          items.last
         when "min"
           jinja_extreme(as_array(value), prefer_less: true) || JSON::Any.new(nil)
         when "max"
