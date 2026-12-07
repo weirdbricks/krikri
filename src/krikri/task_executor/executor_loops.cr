@@ -602,11 +602,16 @@ module Krikri
     # Renders a loop SOURCE with its container registered, so a top-level
     # fact read inside one of that container's leaves warns at the leaf's
     # own declaration the way real's templating of the source does (see
-    # VarSubstitutor.with_preparing_loop_source_container).
+    # VarSubstitutor.with_preparing_loop_source_container). A source that
+    # only COPIES its container's members into the items (dict2items) leaves
+    # those members to the item render instead - see
+    # VarSubstitutor.with_deferred_container_leaves.
     private def with_loop_source_container(template : String, vars_context : Hash(String, JSON::Any), & : -> T) : T forall T
-      VarSubstitutor.with_preparing_loop_source_container(
-        template, vars_context, VarSubstitutor.host_from_vars(vars_context)) do
-        yield
+      VarSubstitutor.with_deferred_container_leaves(template) do
+        VarSubstitutor.with_preparing_loop_source_container(
+          template, vars_context, VarSubstitutor.host_from_vars(vars_context)) do
+          yield
+        end
       end
     end
 
@@ -2560,7 +2565,7 @@ module Krikri
       end
 
       attach_looped_item_result_deprecations(item_results, item_deprecation_ranges, item_deprecations)
-      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations)
+      finish_looped_task(task, host, rendered_items, item_results, fact_hosts, base_vars_context, delegate_hosts, skipped_items, tagged_item_paths, item_deprecations, item_deprecation_ranges)
     end
 
     # Files each iteration's own controller-side deprecation entries on that
@@ -2576,6 +2581,21 @@ module Krikri
         entries = ResultDisplay.result_deprecations_in_range(pending, range[0], range[1])
         ResultDisplay.attach_result_deprecations(result, entries)
       end
+    end
+
+    # The blocks one iteration of a looped task raised, sliced back out of
+    # the pass-wide capture the same way its result's deprecation entries
+    # are (see #attach_looped_item_result_deprecations). nil when that
+    # iteration raised none.
+    private def loop_item_held_deprecations(pending : Array(ResultDisplay::PendingDeprecation),
+                                            ranges : Array(Tuple(Int32, Int32)?),
+                                            idx : Int32) : Array(ResultDisplay::PendingDeprecation)?
+      range = ranges[idx]?
+      return nil unless range
+      upper = Math.min(range[1], pending.size)
+      lower = Math.min(range[0], upper)
+      return nil if lower >= upper
+      pending[lower...upper]
     end
 
     # Whether execute_looped_task can send every surviving item through
@@ -3006,7 +3026,7 @@ module Krikri
     # both the batched and one-at-a-time paths) so register:/notify:/
     # stats/halt bookkeeping stays byte-identical regardless of which
     # transport produced the results.
-    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation) : Nil
+    private def finish_looped_task(task : Task, host : Host, loop_items : Array(JSON::Any), item_results : Array(JSON::Any?), fact_hosts : Array(Host)? = nil, base_vars_context : Hash(String, JSON::Any)? = nil, delegate_hosts : Array(Host)? = nil, skipped_items : Hash(Int32, SkippedLoopItem) = Hash(Int32, SkippedLoopItem).new, tagged_item_paths : Array(Array(Array(String)))? = nil, item_deprecations : Array(ResultDisplay::PendingDeprecation) = [] of ResultDisplay::PendingDeprecation, item_deprecation_ranges : Array(Tuple(Int32, Int32)?) = [] of Tuple(Int32, Int32)?) : Nil
       results = [] of JSON::Any
       any_changed = false
       any_failed = false
@@ -3052,14 +3072,19 @@ module Krikri
       # display-only, and consistent with this file's established "first
       # host" precedent for banner rendering.
       label_base_context = task.loop_label ? (base_vars_context || build_vars_context(task, host)) : nil
-      # The blocks the iterations raised (see execute_looped_task's capture
-      # window) display with the loop's FIRST item result, after that
-      # result's own module warnings - real's callback prints a result's
-      # warnings before its deprecations, so the seed has to be in place
-      # before the first display below and each printing site flushes it.
-      ResultDisplay.defer_captured_deprecations_for_display(item_deprecations)
-      item_deprecations = [] of ResultDisplay::PendingDeprecation
+      # The blocks each iteration raised (see execute_looped_task's capture
+      # window) display with THAT item's own result, after its module
+      # warnings - real runs every iteration in its own
+      # DeferredWarningContext, so the callback prints that item's warnings
+      # and then its deprecations. A loop whose items read different facts
+      # therefore interleaves one block per reading item with the item lines
+      # (issue #2438); the block a later item merely repeats still collapses
+      # into the earlier one through the run-wide dedupe.
+      all_item_deprecations = item_deprecations
       loop_items.each_with_index do |item, idx|
+        if held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx)
+          ResultDisplay.defer_captured_deprecations_for_display(held)
+        end
         skipped = skipped_items[idx]?
         # ansible labels the item AFTER it ran, by templating the loop
         # variable's own NAME (or loop_control.label) as a fresh template -
@@ -3237,6 +3262,15 @@ module Krikri
             display_dump = JSON::Any.new(dump.as_h.reject("exception"))
             puts "failed: [#{host_label}] (item=#{item_label}) => #{ResultDisplay.python_json_dump(display_dump)}".colorize(:red)
             result_hash = unreachable_loop_entry(dump)
+            # The iteration's own DeferredWarningContext rides the aggregate
+            # even though the item line above strips it: real's results array
+            # keeps the blocks the delegate/label reads raised (issue #2438's
+            # `fatal: ... UNREACHABLE!` payload, live-verified against
+            # 2.21.6).
+            if (held = loop_item_held_deprecations(all_item_deprecations, item_deprecation_ranges, idx))
+              ResultDisplay.attach_result_deprecations(
+                result_hash, ResultDisplay.result_deprecations_in_range(held, 0, held.size))
+            end
             results << result_hash
             next
           end
@@ -3286,11 +3320,11 @@ module Krikri
         results << JSON::Any.new(result_hash)
       end
 
-      # A loop whose items were all skipped before any display point took
-      # the seeded window (see above) replayed it already; this is the
-      # guard for anything left, and it never touches an OUTER window (a
-      # nested loop's) the way a flush would.
-      item_deprecations.each { |pending| ResultDisplay.replay_deprecation(pending) }
+      # Guard for anything a display point never reached (an item with no
+      # display at all): replaying claims each block's dedupe, so an entry
+      # that did already print stays a no-op. Never touches an OUTER window
+      # (a nested loop's) the way a flush would.
+      all_item_deprecations.each { |pending| ResultDisplay.replay_deprecation(pending) }
 
       # Ansible's own aggregate rule (task_executor.py): the loop result
       # starts out skipped and any item that did NOT report itself skipped

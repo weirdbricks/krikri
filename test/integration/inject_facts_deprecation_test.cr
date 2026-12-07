@@ -3865,3 +3865,64 @@ describe "INJECT_FACTS_AS_VARS deprecation from a filter chain over a role defau
     stderr.wont_include("INJECT_FACTS_AS_VARS")
   end
 end
+
+# issue #2438: entercloudsuite.ansible_cfssl loops a role default through
+# `dict2items` and reads every item. Real remembers which ITEM read a fact
+# (the deprecated fact's own value rides that item), so the blocks a reading
+# item raises display at THAT item's line - after the earlier, non-reading
+# items printed theirs. The one block the loop SOURCE render made stays
+# pinned at the earliest fact-naming leaf, whichever shape that leaf has.
+describe "INJECT_FACTS_AS_VARS for a dict2items loop whose items carry a fact value" do
+  private def run_tagged_item_role_transcript : String
+    dir = PluginSpecHelper.tmp_path("inject-facts-dict2items-item-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "taggeditem")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+    File.write(File.join(role, "defaults", "main.yml"), <<-YAML)
+      ---
+      directive:
+        plain:
+          name: one
+        tagged:
+          name: two
+          host: "{{ ansible_hostname }}"
+      YAML
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: Show vars directive
+        debug:
+          var: item
+        with_items: "{{ directive | dict2items }}"
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - taggeditem
+      PLAYBOOK
+
+    transcript = File.join(dir, "transcript.txt")
+    File.open(transcript, "w") do |io|
+      Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
+    end
+    File.read(transcript)
+  end
+
+  it "prints the source's block first and the reading item's own at its line" do
+    transcript = run_tagged_item_role_transcript
+    transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(3)
+    transcript.must_include("defaults/main.yml:7:11")
+    transcript.must_include("While processing 'item'")
+    transcript.must_include("tasks/main.yml:4:")
+
+    source_leaf = transcript.index!("defaults/main.yml:7:11")
+    plain_item = transcript.index!("'key': 'plain'")
+    while_processing = transcript.index!("While processing 'item'")
+    tagged_item = transcript.index!("'key': 'tagged'")
+    (source_leaf < plain_item).must_equal(true)
+    (plain_item < while_processing).must_equal(true)
+    (while_processing < tagged_item).must_equal(true)
+  end
+end

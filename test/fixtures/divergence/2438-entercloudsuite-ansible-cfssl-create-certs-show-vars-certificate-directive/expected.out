@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Create Certs | Show vars certificate directive] **************************
+[ERROR]: Task failed: 'certificate_directive' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Create Certs | Show vars certificate directive
+        ^ column 7
+
+<<< caused by >>>
+
+'certificate_directive' is undefined
+Origin: <WORK>/playbook.yml:11:19
+
+ 9       debug:
+10         var: item
+11       with_items: "{{ certificate_directive | dict2items }}"
+                     ^ column 19
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: 'certificate_directive' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

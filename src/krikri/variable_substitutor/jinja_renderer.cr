@@ -848,6 +848,12 @@ module Krikri
       # stays EAGER, exactly as the lenient
       # hand-rolled callers that never deferred have always relied on.
       private def self.prepare_rerender_walk(raw_value : JSON::Any, substitutor : VarSubstitutor) : JSON::Any
+        # A dict2items loop source hands this container's members to the loop
+        # UNRENDERED (see VarSubstitutor#member_copying_loop_source?): real
+        # finalizes them when the items it built are templated, and that item
+        # render is where a bare fact reference records the value the item
+        # then carries.
+        return raw_value if VarSubstitutor.deferring_container_leaves?
         # Hash only: a top-level LIST is consumed whole by its readers
         # (a `msg: "{{ dep_list }}"` arg, selectattr/map over its items),
         # where ansible fails on the undefined leaf at that read; only a
