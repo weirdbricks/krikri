@@ -5477,6 +5477,53 @@ module Krikri
       end
     end
 
+    # Runs *block* with a member-copying loop source's container leaves left
+    # for the loop's ITEM render - see #member_copying_loop_source?.
+    @@deferred_container_leaves = {} of Fiber => Int32
+
+    def self.with_deferred_container_leaves(template : String?, & : -> T) : T forall T
+      return yield unless template && member_copying_loop_source?(template)
+      fiber = Fiber.current
+      depth = @@deferred_container_leaves[fiber]? || 0
+      @@deferred_container_leaves[fiber] = depth + 1
+      begin
+        yield
+      ensure
+        if depth <= 0
+          @@deferred_container_leaves.delete(fiber)
+        else
+          @@deferred_container_leaves[fiber] = depth
+        end
+      end
+    end
+
+    # Whether container members may be left unrendered right now (see
+    # #with_deferred_container_leaves).
+    def self.deferring_container_leaves? : Bool
+      @@deferred_container_leaves[Fiber.current]?.try(&.> 0) || false
+    end
+
+    # Whether a loop source's expression is one `{{ }}` span applying exactly
+    # `dict2items` to a container reference - the one filter that COPIES its
+    # operand's members into its result untouched. Real's dict2items hands
+    # them back still unrendered (the templar finalizes the items it built),
+    # so each leaf's fact read happens while the ITEM renders - which is also
+    # where that read is recorded as the fact's own value riding the item (see
+    # #with_fact_read_probe). Spending those reads on the source render
+    # instead dropped every block the loop's item reads then owed
+    # (entercloudsuite.ansible_cfssl's `with_items: "{{ command_run |
+    # dict2items }}"`, issue #2438). Every other filter CONSUMES what it is
+    # given (sorting it, joining it, counting it), so its operand still
+    # renders at the source.
+    private def self.member_copying_loop_source?(template : String) : Bool
+      text = template.strip
+      return false unless text.starts_with?("{{") && text.ends_with?("}}")
+      expression = text[2..-3].strip
+      chain = unfiltered_loop_source_chain(expression) || return false
+      return false if chain.size >= expression.size
+      expression[chain.size..].strip.matches?(/\A\|\s*dict2items\z/)
+    end
+
     # Pushes *ref*'s container as the value being templated on this fiber.
     # *ordered* marks a loop source, whose items the caller renders leaf by
     # leaf from the first element, so a read belongs to the earliest leaf

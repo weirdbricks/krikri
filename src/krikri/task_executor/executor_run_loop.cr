@@ -1439,7 +1439,20 @@ module Krikri
 
       substitutor = shared || VarSubstitutor.new(vars: vars_context, host_name: host.name)
       target_name = begin
-        substitutor.substitute(delegate_to, strict: strict)
+        # The delegate_to: VALUE is the templating operation in progress, so
+        # anything its render reads reports that value token as its Origin:
+        # real pins a fact read made while templating the delegate at
+        # `delegate_to:`, which is where a looped task's
+        # `{{ item.value.delegate_to }}` reporting a fact-valued item points
+        # (entercloudsuite.ansible_cfssl's tasks/create_cert.yml:40:16,
+        # issue #2438). Every delegate_to: render goes through this one
+        # method, so the site is pushed here.
+        VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "delegate_to", delegate_to)
+        begin
+          substitutor.substitute(delegate_to, strict: strict)
+        ensure
+          VarSubstitutor.pop_current_task_param
+        end
       rescue ex : UndefinedVariableError
         if strict
           # The RAW inner error text - callers add the "Task failed: "

@@ -2366,6 +2366,12 @@ module Krikri
           # `with_items: "{{ certificate_directive | dict2items }}"`, issue
           # #2430). Without the registration the read reached no preparing
           # value, so the block vanished.
+          #
+          # A dict2items loop source is the one exception: it copies these
+          # members into the items it builds, which real renders (and tags)
+          # when each ITEM is templated, so the leaves stay here (see
+          # VarSubstitutor#member_copying_loop_source?).
+          return resolved if VarSubstitutor.deferring_container_leaves?
           return VarSubstitutor.with_preparing_container(
             VarSubstitutor.host_from_vars(@vars), source_expr, render_vars) do
             JinjaRenderer.rerender_nested_templates(resolved, VarSubstitutor.new(vars: render_vars), defer_unresolved: true)

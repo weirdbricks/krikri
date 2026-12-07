@@ -1,0 +1,11 @@
+---
+# The task krikri-role-tester extracted from entercloudsuite.ansible_cfssl; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Create Certs | Show vars certificate directive
+      debug:
+        var: item
+      with_items: "{{ certificate_directive | dict2items }}"

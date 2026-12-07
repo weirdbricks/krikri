@@ -1,0 +1,8 @@
+---
+- name: main | install cfssl in host
+  import_tasks: install_cfssl.yml
+  when: install
+
+- name: main | create certificate
+  import_tasks: create_cert.yml
+  when: configure
