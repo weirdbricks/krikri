@@ -336,5 +336,32 @@ describe Krikri::ResultDisplay do
         "5     ansible_os_family == 'DebianPool' or\n" \
         "      ^ column 5")
     end
+
+    # A module param whose value is a block SCALAR keeps its text on the
+    # indented lines below the indicator, so the key line's own inline text
+    # never equalled the value being rendered and the scan fell back to the
+    # task's own `- name:` line. Real tags the scalar's VALUE NODE, whose
+    # start mark is that indicator (davidalger.repo_ius' `yum: name: |` URL,
+    # issue #2428, live-verified against 2.21.6: 10:11 where krikri said
+    # 8:9).
+    it "places a block scalar param value on its own indicator line" do
+      path = write_conditional_origin_file("block-scalar-param-origin", [
+        "---",
+        "- name: Install IUS repo",
+        "  yum:",
+        "    name: |",
+        "      https://repo.ius.io/ius-release-el{{ ansible_distribution_major_version }}.rpm",
+        "    state: present",
+        "",
+      ])
+      text = "https://repo.ius.io/ius-release-el{{ ansible_distribution_major_version }}.rpm\n"
+      Krikri::ResultDisplay.conditional_value_origin(path, 2, "name", "ansible_distribution_major_version",
+        text, text: text).must_equal(
+        "Origin: #{path}:4:11\n\n" \
+        "2 - name: Install IUS repo\n" \
+        "3   yum:\n" \
+        "4     name: |\n" \
+        "            ^ column 11")
+    end
   end
 end
