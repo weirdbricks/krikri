@@ -92,6 +92,14 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     response.status_code = 200
     response.headers["Content-Type"] = "text/plain"
     response.print("plain text body")
+  elsif request.method == "GET" && request.path == "/dup-headers"
+    # A proxy in front of the app repeats a header: textbelt.com's
+    # Server-Timing arrives once from Cloudflare and once from fly.io.
+    response.status_code = 200
+    response.headers["Content-Type"] = "text/plain"
+    response.headers.add("Server-Timing", %(cfCacheStatus;desc="DYNAMIC"))
+    response.headers.add("Server-Timing", "cfEdge;dur=6,cfOrigin;dur=0,cfWorker;dur=80")
+    response.print("dup")
   elsif request.method == "GET" && request.path.in?("/ims-old", "/ims-new", "/ims-flip")
     file = case request.path
            when "/ims-new"  then IMS_NEW
@@ -633,6 +641,18 @@ describe "uri plugin" do
     result["msg"].as_s.must_equal("OK (#{packed} bytes)")
     # The header names the compressed size, which is not the body's.
     packed.wont_equal("gzip-body-here".bytesize)
+  end
+
+  it "joins a repeated response header with ', ' like fetch_url" do
+    # urls.py's fetch_url is deliberately not lossy about a header a server
+    # sends more than once: it appends every repeat with ', ' in response
+    # order ("Don't be lossy, append header values for duplicate headers").
+    # textbelt.com's Server-Timing arrives as Cloudflare's cfCacheStatus and
+    # fly.io's cfEdge/cfOrigin/cfWorker as two headers, and keeping only one
+    # of them diverged from Ansible (issue #2429).
+    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/dup-headers"})
+    result["server_timing"].as_s.must_equal(
+      %(cfCacheStatus;desc="DYNAMIC", cfEdge;dur=6,cfOrigin;dur=0,cfWorker;dur=80))
   end
 
   it "sends identity encoding by default, whatever decompress says" do

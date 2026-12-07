@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Serve the textbelt stub] *************************************************
+ok: [localhost]
+
+TASK [elreydetoda.textbelt : sending textbelt api call] ************************
+ok: [localhost]
+
+TASK [elreydetoda.textbelt : setting response to register] *********************
+ok: [localhost]
+
+TASK [elreydetoda.textbelt : outputting textbelt response if failed to send] ***
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "content_length": "87",
+        "content_type": "application/json; charset=utf-8",
+        "cookies": {},
+        "cookies_string": "",
+        "date": "Mon, 07 Dec 2026 00:00:00 GMT",
+        "elapsed": 0,
+        "failed": false,
+        "json": {
+            "error": "The hosted Textbelt endpoint now requires a 'key' param.",
+            "success": false
+        },
+        "msg": "OK (87 bytes)",
+        "redirected": false,
+        "server": "stub",
+        "server_timing": "cfCacheStatus;desc=\"DYNAMIC\", cfEdge;dur=6,cfOrigin;dur=0,cfWorker;dur=80",
+        "status": 200,
+        "url": "http://127.0.0.1:24290/text"
+    }
+}
+
+TASK [elreydetoda.textbelt : failing if text didn't send] **********************
+[ERROR]: Task failed: Action failed: The text message didn't send properly, check out response above.
+Origin: <WORK>/roles/elreydetoda.textbelt/tasks/main.yml:24:3
+
+22   when: textbelt_status is false
+23
+24 - name: failing if text didn't send
+     ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The text message didn't send properly, check out response above."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
