@@ -393,6 +393,26 @@ describe "Krikri::VarSubstitutor (undefined_variable_error_test.cr)" do
     end
   end
 
+  # Issue #2432 (amtega.gitlab_mr_fact, live-verified vs ansible-core 2.21.6):
+  # a check-mode-skipped `uri` registers a result with no `link` key, and the
+  # loop source `range(pages | int) | list` reads `pages`, a `vars:` value
+  # whose own template answers that miss with a tolerant filter
+  # (`last | regex_replace(...)`). The lenient evaluation therefore
+  # fabricated an empty string, `int` saw 0 and the task SKIPPED where real
+  # fails it. The shared verdict now resolves the names it reads strictly,
+  # exactly like the use site where real re-renders the value.
+  describe "a lenient evaluation that reads a nested templated value" do
+    it "reports the miss the nested value consumed" do
+      vars = {
+        "r"     => JSON.parse(%({"skipped": true})),
+        "last"  => JSON::Any.new(%({{ r.link.split('<') | list | last }})),
+        "pages" => JSON::Any.new(%({{ last | regex_replace('.*', '\\1') }})),
+      }
+      Krikri.consumed_miss_message("range(pages | int) | list", vars, KrikriJinja.miss_count)
+        .must_equal("object of type 'dict' has no attribute 'link'")
+    end
+  end
+
   # Round 952063 (christiangda.amazon_cloudwatch_agent): the strict
   # undefined probes matched Jinja2's bare boolean/null literal spellings
   # against REGEX_BARE_VAR_REF as if they were variable NAMES, so both a

@@ -826,6 +826,41 @@ describe "undefined loop: source is strict" do
     output.wont_include("SENTINEL-SHOULD-NOT-RUN")
     output.must_include("failed=1")
   end
+
+  # Issue #2432 (amtega.gitlab_mr_fact, live-verified vs ansible-core
+  # 2.21.6). The failing shape: a task `vars:` value that a tolerant filter
+  # answers out of a missing attribute (`pages`, over `last`), consumed by
+  # the loop source behind `| int` - the lenient evaluation fabricated an
+  # empty string, so the loop resolved to zero items and the task SKIPPED.
+  # Real renders a stored value strictly at the use site that reads it, so
+  # the miss fails the task; and when SEVERAL definitions fail with that
+  # same message its `caused by` Origin names the INNERMOST one (templating
+  # `pages` raises inside `last`'s own value).
+  it "fails on the miss a nested tolerant value consumed, naming the innermost definition" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: registers a skipped result
+            ansible.builtin.command: echo hi
+            register: r
+            when: false
+          - name: looped
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            loop: "{{ range(pages | int) | list }}"
+            ignore_errors: true
+            vars:
+              last: "{{ r.link.split('<') | list | last }}"
+              pages: '{{ last | regex_replace(".*", "\\1") }}'
+      YAML
+
+    status.exit_code.must_equal(0)
+    output.must_include("object of type 'dict' has no attribute 'link'")
+    output.must_include(%(last: "{{ r.link.split('<') | list | last }}"))
+    output.wont_include(%(pages: '{{ last | regex_replace))
+  end
 end
 
 # Strict-undefined semantics for the loop-source LIST's own literal
