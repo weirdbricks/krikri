@@ -1,0 +1,21 @@
+---
+naftulikay:
+  base:
+    elementary_os:
+      releases:
+        loki: loki
+        juno: juno
+        hera: hera
+
+    ubuntu:
+      children:
+        - elementary OS
+        - Ubuntu
+
+      releases:
+        bionic: bionic
+        juno:   bionic
+        hera:   bionic
+        loki:   xenial
+        trusty: trusty
+        xenial: xenial
