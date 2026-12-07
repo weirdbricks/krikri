@@ -1131,6 +1131,13 @@ module Krikri
         if reached && handler.unavailable_import_playbook? && python_module_source_for(handler).nil?
           return import_playbook_missing_interpreter_failure(handler)
         end
+        # A PowerShell module handler is the same story (issue #2443): real
+        # resolves it and runs it under ansible_pwsh_interpreter, so a
+        # target without pwsh fails the handler with the
+        # module-interpreter-not-found action error instead of skipping it.
+        if reached && (failure = powershell_interpreter_missing_result(handler, host, exec_host, vars_context))
+          return apply_changed_failed_when(handler, failure, vars_context, host)
+        end
         register_unavailable_module(handler, vars_context) if reached
         connection_host = host.name
         suffix = (item = vars_context["item"]?) ? " => (item=#{include_item_display_label(handler, item, vars_context, host)}) " : ""

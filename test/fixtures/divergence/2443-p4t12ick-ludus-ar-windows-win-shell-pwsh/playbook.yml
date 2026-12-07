@@ -1,0 +1,10 @@
+---
+# P4T12ICK.ludus_ar_windows' tasks/main.yml:3 include, run against localhost
+# (issue #2443). The role's windows-disable-defender.yml sits beside this
+# playbook verbatim; the distribution the rock round gathered (Rocky) is
+# pinned on the inventory host so the transcript stays machine-independent.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - include_tasks: windows-disable-defender.yml
