@@ -1097,4 +1097,100 @@ describe "ignore_errors: on an ordinary (non-when-related) task failure" do
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
+
+  # Issue #2445: the tested value is a LEAF of a container the role only
+  # reaches through a single-variable template default, and the container
+  # itself is loaded from an include_vars: file. ansible's lineage tags the
+  # leaf with the position of the source the container was finally rendered
+  # FROM, so the strict failure names that vars file's own value token; the
+  # dotted leaf lookup read the role default's file, found no such leaf
+  # there and fell back to the when: token (infOpen.rsync-server's
+  # `when: 'rsync_server_paths.dirs.log.path'`, live-verified vs 2.21.6).
+  it "labels a dotted leaf behind a templated role default with the included vars file's value" do
+    dir = File.tempname("when-dotted-leaf-template-chain", ".d")
+    Dir.mkdir(dir)
+    Dir.mkdir_p(File.join(dir, "roles", "testrole", "defaults"))
+    File.write(File.join(dir, "roles", "testrole", "defaults", "main.yml"), <<-YAML)
+      ---
+      paths: "{{ _paths }}"
+      YAML
+    File.write(File.join(dir, "vars_os.yml"), <<-YAML)
+      ---
+      _paths:
+        dirs:
+          log:
+            path: '/var/log/probe'
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars_files:
+          - roles/testrole/defaults/main.yml
+        tasks:
+          - include_vars: "{{ playbook_dir }}/vars_os.yml"
+
+          - name: dotted leaf behind templated default
+            debug:
+              msg: never runs
+            when: 'paths.dirs.log.path'
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    # The included vars file's `path:` value token: line 5, column 13.
+    origin = "#{File.join(dir, "vars_os.yml")}:5:13"
+    output.to_s.must_include("was derived from value of type 'str' at '#{origin}'", output.to_s)
+    # The when: value token is the pre-fix mislabel.
+    output.to_s.wont_include("was derived from value of type 'str' at '#{playbook}:13:13'", output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
+
+  # Issue #2445's other call site: a subscripted `default(...)` operand
+  # reaches the same leaf, and the "is this leaf defined?" probe read the
+  # base name's own stored value - the raw single-variable template here - so
+  # the leaf counted as undefined, the origin lookup was skipped and the
+  # when: token came back. Live-verified vs 2.21.6.
+  it "labels a subscripted default-pass-through leaf through the same template chain" do
+    dir = File.tempname("when-subscripted-chain-leaf", ".d")
+    Dir.mkdir(dir)
+    File.write(File.join(dir, "vars_os.yml"), <<-YAML)
+      ---
+      _repos:
+        log:
+          path: '/var/log/probe'
+      YAML
+    playbook = File.join(dir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          repos: "{{ _repos }}"
+        tasks:
+          - include_vars: "{{ playbook_dir }}/vars_os.yml"
+
+          - name: subscripted default operand
+            debug:
+              msg: never runs
+            when: "repos['log'] | default(false)"
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    status.exit_code.must_equal(2)
+    # The included vars file's `log:` mapping start: line 4, column 5.
+    origin = "#{File.join(dir, "vars_os.yml")}:4:5"
+    output.to_s.must_include("was derived from value of type 'dict' at '#{origin}'", output.to_s)
+    output.to_s.wont_include("was derived from value of type 'dict' at '#{playbook}:13:13'", output.to_s)
+  ensure
+    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+  end
 end

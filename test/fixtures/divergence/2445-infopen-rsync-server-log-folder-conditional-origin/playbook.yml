@@ -1,0 +1,29 @@
+---
+# The "CONFIG | Ensure log folder exists" task from infOpen.rsync-server's
+# tasks/manage_config.yml, verbatim, behind the same two variable layers that
+# give its `when:` its value: the role's own defaults/main.yml (shipped
+# verbatim, so its `rsync_server_paths: "{{ _rsync_server_paths }}"` keeps the
+# line real's lineage follows) and the vars/os_family/debian.yml file the
+# role's manage_variables.yml loads with include_vars: (shipped verbatim too,
+# so the inner dict's `path:` value keeps debian.yml's own line and column).
+# The conditional fails before the file: module could touch /var/log, so the
+# rest of the role - which needs a real host - is not shipped.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - roles/infOpen.rsync-server/defaults/main.yml
+  tasks:
+    - name: 'INIT | VARIABLES | Load OS family vars file'
+      include_vars: "{{ playbook_dir }}/roles/infOpen.rsync-server/vars/os_family/debian.yml"
+
+    - name: 'CONFIG | Ensure log folder exists'
+      become: True
+      file:
+        dest: "{{ rsync_server_paths.dirs.log.path }}"
+        owner: "{{ rsync_server_paths.dirs.log.owner | default('root') }}"
+        group: "{{ rsync_server_paths.dirs.log.group | default('root') }}"
+        mode: "{{ rsync_server_paths.dirs.log.mode | default('0750') }}"
+        state: 'directory'
+      notify: 'HANDLER | Restart Rsync'
+      when: 'rsync_server_paths.dirs.log.path'

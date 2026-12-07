@@ -8067,59 +8067,7 @@ module Krikri
         return msg
       end
       if h = host
-        origin = var_origin_for(task, h, raw, runtime_marker: true)
-        # ansible's data lineage follows a stored value that is itself a
-        # single-variable template: with `gitlab_cond: "{{ gitlab_flag }}"`
-        # and `when: gitlab_cond`, real labels the error with the
-        # INNERMOST source value's defining position (where gitlab_flag's
-        # literal was written), not the templated var's own line -
-        # live-verified vs 2.19.11 (issue #151). The `| default(...)`
-        # spelling chains the same way. An inner var with no defined
-        # origin leaves the outer origin in place rather than guessing.
-        vars = build_vars_context(task, h)
-        name = raw
-        10.times do
-          # A set_fact's stored context value is already rendered, so a
-          # chain rooted at a set_fact (`repo_url: "{{ __repo_url }}"`)
-          # never followed past it through the context value alone -
-          # and real 2.19's lineage for such a value still names the
-          # INNERMOST source, the line the template finally reads
-          # (issue #508: `repo_url | default(false)` behind one set_fact
-          # was labeled with the set_fact value token where real points
-          # at the vars file's own `__repo_url` line). When the current
-          # var's winning origin is its recorded set_fact one, read the
-          # value token's own source text instead: a token that is a
-          # single-variable template continues the chain, anything else
-          # keeps the set_fact origin (an inner var with no origin does
-          # the same). Identity comparison, not value equality: only the
-          # recorded set_fact entry proves the value really came from
-          # the set_fact task, not from a higher-precedence layer
-          # shadowing the same name.
-          sf_origin = @set_fact_origins[h.name]?.try(&.[name]?)
-          set_fact_token : String? = nil
-          if sf_origin.is_a?(FileVarOrigin) && sf_origin.column > 0 &&
-             origin.is_a?(FileVarOrigin) && origin.same?(sf_origin) &&
-             File.file?(sf_origin.path) &&
-             (line_text = File.read_lines(sf_origin.path)[sf_origin.line - 1]?) &&
-             sf_origin.column - 1 < line_text.size
-            token = line_text[sf_origin.column - 1..].strip
-            # a trailing comment is not part of the value token
-            token = token.sub(/\s+#.*\z/, "")
-            # a quoted scalar keeps its quoting out of the template check
-            if token.size >= 2 && (token[0] == '"' || token[0] == '\'') && token[-1] == token[0]
-              token = token[1..-2]
-            end
-            set_fact_token = token
-          end
-          value = set_fact_token || vars[name]?.try(&.raw)
-          break unless value.is_a?(String)
-          m = value.match(/\A\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|\s*default\([^)]*\)\s*)?\}\}\s*\z/)
-          break if m.nil?
-          inner = var_origin_for(task, h, m[1], runtime_marker: true)
-          break if inner.nil?
-          name = m[1]
-          origin = inner
-        end
+        origin = template_chain_origin(task, h, raw, build_vars_context(task, h))[:origin]
         case origin
         when FileVarOrigin
           # Inventory host/group vars are stored line-only (no column), and
@@ -8163,6 +8111,71 @@ module Krikri
       return msg unless (type_match = msg.match(/was derived from value of type '([a-zA-Z]+)'/))
       clause = "was derived from value of type '#{type_match[1]}'"
       msg.sub(clause, "#{clause} at #{location}")
+    end
+
+    # The innermost variable a stored single-variable template chain leads
+    # to, with that variable's own origin. ansible's data lineage follows a
+    # stored value that is itself a single-variable template: with
+    # `gitlab_cond: "{{ gitlab_flag }}"` and `when: gitlab_cond`, real
+    # labels the error with the INNERMOST source value's defining position
+    # (where gitlab_flag's literal was written), not the templated var's
+    # own line - live-verified vs 2.19.11 (issue #151). The `| default(...)`
+    # spelling chains the same way, and a test of a LEAF of such a value
+    # (`rsync_server_paths.dirs.log.path` behind a role default
+    # `rsync_server_paths: "{{ _rsync_server_paths }}"`, issue #2445) lands
+    # on the innermost source's own leaf token too.
+    #
+    # Every origin reader - the bare `when: name` arm and the dotted
+    # `name.leaf` path arm alike - follows the chain through here, so one
+    # value is labelled the same site whichever spelling tested it. When
+    # the chain cannot be followed further the current name keeps its own
+    # origin: an inner var with no defined origin is left in place rather
+    # than guessed at.
+    private def template_chain_origin(task : Task, host : Host, name : String, vars : Hash(String, JSON::Any)) : NamedTuple(name: String, origin: VarOrigin?)
+      origin = var_origin_for(task, host, name, runtime_marker: true)
+      10.times do
+        # A set_fact's stored context value is already rendered, so a
+        # chain rooted at a set_fact (`repo_url: "{{ __repo_url }}"`)
+        # never followed past it through the context value alone -
+        # and real 2.19's lineage for such a value still names the
+        # INNERMOST source, the line the template finally reads
+        # (issue #508: `repo_url | default(false)` behind one set_fact
+        # was labeled with the set_fact value token where real points
+        # at the vars file's own `__repo_url` line). When the current
+        # var's winning origin is its recorded set_fact one, read the
+        # value token's own source text instead: a token that is a
+        # single-variable template continues the chain, anything else
+        # keeps the set_fact origin (an inner var with no origin does
+        # the same). Identity comparison, not value equality: only the
+        # recorded set_fact entry proves the value really came from
+        # the set_fact task, not from a higher-precedence layer
+        # shadowing the same name.
+        sf_origin = @set_fact_origins[host.name]?.try(&.[name]?)
+        set_fact_token : String? = nil
+        if sf_origin.is_a?(FileVarOrigin) && sf_origin.column > 0 &&
+           origin.is_a?(FileVarOrigin) && origin.same?(sf_origin) &&
+           File.file?(sf_origin.path) &&
+           (line_text = File.read_lines(sf_origin.path)[sf_origin.line - 1]?) &&
+           sf_origin.column - 1 < line_text.size
+          token = line_text[sf_origin.column - 1..].strip
+          # a trailing comment is not part of the value token
+          token = token.sub(/\s+#.*\z/, "")
+          # a quoted scalar keeps its quoting out of the template check
+          if token.size >= 2 && (token[0] == '"' || token[0] == '\'') && token[-1] == token[0]
+            token = token[1..-2]
+          end
+          set_fact_token = token
+        end
+        value = set_fact_token || vars[name]?.try(&.raw)
+        break unless value.is_a?(String)
+        m = value.match(/\A\s*\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\|\s*default\([^)]*\)\s*)?\}\}\s*\z/)
+        break if m.nil?
+        inner = var_origin_for(task, host, m[1], runtime_marker: true)
+        break if inner.nil?
+        name = m[1]
+        origin = inner
+      end
+      {name: name, origin: origin}
     end
 
     # The origin real reports for a conditional whose tested value came out
@@ -8340,8 +8353,14 @@ module Krikri
     # Whether the subscripted leaf actually resolves in the host's context:
     # `default(...)` only passes through a DEFINED value, so an unresolvable
     # path means the tested value was the fallback (no lineage to follow).
+    # The base name is resolved through the same single-variable template
+    # chain the leaf's origin lookup follows (template_chain_origin), so a
+    # `repos: "{{ _repos }}"` indirection over an include_vars:-loaded dict
+    # still counts as defined - the caller's origin lookup would otherwise
+    # be skipped and the leaf's file position lost (issue #2445).
     private def defined_subscripted_leaf?(task : Task, host : Host, parts : Array(String)) : Bool
-      node = build_vars_context(task, host)[parts[0]]?
+      context = build_vars_context(task, host)
+      node = context[template_chain_origin(task, host, parts[0], context)[:name]]?
       return false unless node
       parts[1..].each do |key|
         node = node.as_h?.try(&.[key]?)
@@ -8357,9 +8376,11 @@ module Krikri
     # text (_ansible_that_raw) and the executor adds the clause here, on
     # the way through apply_changed_failed_when. A bare identifier goes
     # through the same decoration the when: path applies (play var, role
-    # default, CLI -e, runtime values); a dotted `name.key` reference
-    # points at the nested key's VALUE token in the file that supplies
-    # `name` (dotted_leaf_origin's own rule); a `x | default(...)`
+    # default, CLI -e, runtime values); a dotted/subscripted
+    # `name.key.more` reference points at the nested key's VALUE token in
+    # the file that supplies `name` (dotted_leaf_origin's own rule,
+    # reached through the same single-variable template chain the when:
+    # path follows); a `x | default(...)`
     # pass-through keeps the operand var's own lineage whatever its
     # type. When nothing can be located reliably, the msg is returned
     # undecorated - never guessed at.
@@ -8371,8 +8392,8 @@ module Krikri
 
       item = raw.strip.gsub(/\A["']|["']\z/, "")
       decorated : String? = nil
-      if (m = item.match(/\A([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)\z/)) &&
-         (leaf = dotted_leaf_origin(task, host, [m[1], m[2]])) &&
+      if (parts = plain_path_operand_parts(item)) &&
+         (leaf = dotted_leaf_origin(task, host, parts)) &&
          leaf.is_a?(FileVarOrigin) && leaf.column > 0
         decorated = with_origin_clause(msg, "'#{leaf.path}:#{leaf.line}:#{leaf.column}'")
       elsif (name = default_pass_through_variable(task, host, item)) &&
