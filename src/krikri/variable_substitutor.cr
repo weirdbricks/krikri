@@ -2186,7 +2186,25 @@ module Krikri
     return nil unless KrikriJinja.miss_count > signal_before || strict_probe_candidate?(expr, vars)
     return nil if probe_has_side_effecting_call?(expr)
 
-    strict_undefined_probe_message(expr, vars)
+    # The probe resolves every name *expr* reads, and a variable whose own
+    # stored value is still template text gets re-rendered while it does.
+    # real ansible-core renders that value at this use site, inheriting the
+    # strictness of the templating operation reading it - so the span must
+    # be active here even for callers that never entered one. Without it the
+    # nested render stayed lenient: a chain whose inner miss a tolerant
+    # filter answered (`v | regex_replace(...)` over a missing attribute)
+    # fabricated an empty string, the probe saw a clean evaluation, and the
+    # task skipped where real fails (issue #2432: amtega.gitlab_mr_fact's
+    # `loop: "{{ range(total_pages | int) | list }}"`, total_pages being
+    # `{{ last_link | regex_replace(...) }}` over a skipped uri result whose
+    # dict has no `link`). Emitters that already entered the span just nest
+    # the depth, so owning it here is safe.
+    VarSubstitutor.enter_strict_span
+    begin
+      strict_undefined_probe_message(expr, vars)
+    ensure
+      VarSubstitutor.exit_strict_span
+    end
   end
 
   # The innermost strict-failure message of the templated value owned by

@@ -6218,7 +6218,7 @@ module Krikri
 
       reachable = candidate_reachable_keys(merged, reachable_from)
 
-      matches = [] of FileVarOrigin
+      matches = [] of {String, FileVarOrigin, String?}
       merged.each do |key, value|
         next if skip_key && key == skip_key
         next if reachable && !reachable.includes?(key)
@@ -6242,7 +6242,7 @@ module Krikri
             VarSubstitutor.new(vars: merged).substitute(raw, strict: true)
           rescue e : UndefinedVariableError
             next unless e.message == message
-            matches << origin
+            matches << {key, origin, raw}
           rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
             # A filter NAME the engine cannot resolve is a Jinja compile
             # failure, which every caller words with the "Syntax error in
@@ -6251,10 +6251,10 @@ module Krikri
             # should claim.
             next if e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
             next unless "Syntax error in template: #{e.message}" == message
-            matches << origin
+            matches << {key, origin, raw}
           rescue e : VariableSubstitutor::UnknownTestError
             next unless "Syntax error in template: #{e.message}" == message
-            matches << origin
+            matches << {key, origin, raw}
           rescue
             # A `{%`-bearing value can fail to render in ways no
             # undefined-name report describes (a template syntax error);
@@ -6275,10 +6275,39 @@ module Krikri
           origin = origins[key]?
           next unless origin.is_a?(FileVarOrigin) && origin.column > 0 && File.file?(origin.path)
           next unless leaf_pos = failing_container_leaf_pos(key, value, message, required_text, merged, origin.path, first_leaf: first_leaf)
-          matches << FileVarOrigin.new(origin.path, leaf_pos[0], leaf_pos[1])
+          matches << {key, FileVarOrigin.new(origin.path, leaf_pos[0], leaf_pos[1]), nil}
         end
       end
-      matches.size == 1 ? matches[0] : nil
+      matches = innermost_failing_vars(matches) if matches.size > 1
+      matches.size == 1 ? matches[0][1] : nil
+    end
+
+    # Narrows several definitions whose strict render fails with the SAME
+    # message down to the INNERMOST one, which is the definition real
+    # ansible's chain stanza names: templating a value that reads another
+    # failing definition raises INSIDE that other value, so the failing
+    # templating operation is the one whose own declaration sits deepest
+    # (live-verified vs 2.21.6: `a: "{{ b }}"` / `b: "{{ d.missing }}"`
+    # consumed by `loop: "{{ a }}"` reports b's value token, both for a
+    # bare source and for one behind a filter chain, issue #2432). Only
+    # candidates that statically read another candidate can be ruled out,
+    # so independent definitions failing alike stay ambiguous (no origin
+    # rather than a mislabeled one), and a container leaf carries no text
+    # to inspect and therefore keeps the ambiguity it had.
+    private def innermost_failing_vars(matches : Array({String, FileVarOrigin, String?})) : Array({String, FileVarOrigin, String?})
+      matches.reject do |(key, _, text)|
+        next false unless text
+        matches.any? do |(other_key, _, _)|
+          other_key != key && template_names_var?(text, other_key)
+        end
+      end
+    end
+
+    # Whether *text* is template source that reads *name* - the identifier
+    # scan candidate_reachable_keys uses, with quoted literals stripped so
+    # `select('search', 'rel=.last.')` cannot pass for a reference.
+    private def template_names_var?(text : String, name : String) : Bool
+      text.gsub(/'[^']*'/, " ").gsub(/"[^"]*"/, " ").scan(/[A-Za-z_][A-Za-z0-9_]*/).any? { |match| match[0] == name }
     end
 
     # The source position of the unique string leaf inside a container
