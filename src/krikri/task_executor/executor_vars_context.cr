@@ -4327,6 +4327,19 @@ module Krikri
           if py = PlusMinusOperandError.from_engine_message(e.raw_message)
             raise resolving_value_error(key, py.template_text, e)
           end
+          # A `{% %}` block-tag value that reached a failing TEST plugin
+          # (`{% if x is version(y, 'lt') %}true{% endif %}`) arrives here
+          # with the engine's own wrapper. Real ansible fails the task
+          # through the arg-finalization chain, four stanzas, the last
+          # being the cause alone with no Origin - identical to a `{{ }}`
+          # test failure (issue #2439, hampusstrom.headscale, live-
+          # verified vs 2.21.6). Raising the typed error (not the
+          # TemplateError) keeps resolving_value_error from attaching a
+          # span, so the block stays four stanzas instead of gaining a
+          # container split.
+          if detail = TestPluginError.executed_detail(e.raw_message)
+            raise resolving_value_error(key, detail, TestPluginError.new(detail))
+          end
           raise e
         rescue e : ConditionalEvaluator::OrderingTypeError | VariableSubstitutor::ComparisonTypeError
           # An ordering comparison (`<`, `<=`, `>`, `>=`) between a string

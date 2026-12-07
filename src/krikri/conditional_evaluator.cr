@@ -44,6 +44,21 @@ module Krikri
     def initialize(message : String, @cause_text : String? = nil)
       super(message)
     end
+
+    # The engine re-wraps a test plugin's failure inside a `{% %}` block
+    # tag as a runtime TemplateError ("line 0: The test plugin 'version'
+    # failed: ..."), the same way it re-wraps a lookup plugin's. A module
+    # arg templated that way must recover the plugin's own wording: real
+    # ansible fails the task through the arg-finalization chain exactly as
+    # for a `{{ }}` test failure, never with the engine's "line N:" text
+    # (hampusstrom.headscale's set_fact `{% if x is version(y, 'lt') %}`
+    # arg, issue #2439, live-verified vs 2.21.6).
+    def self.executed_detail(message : String?) : String?
+      text = message.try(&.sub(/\Aline \d+: /, ""))
+      return nil unless text
+      return nil unless text.starts_with?("The test plugin '")
+      text
+    end
   end
 
   module ConditionalEvaluator

@@ -80,6 +80,41 @@ describe "test plugin failure finalization chain" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  # hampusstrom.headscale (issue #2439): the same test-plugin failure inside
+  # a `{% %}` BLOCK TAG rather than a `{{ }}` span. The block tag renders
+  # through krikri-jinja, whose default test re-wraps the plugin's failure as
+  # its own runtime TemplateError ("line 0: ..."), and the arg-finalization
+  # ladder used to re-raise that opaquely - the task failed with the engine's
+  # text and only the task-level Origin block. Real 2.21.6 prints the identical
+  # four-stanza chain a `{{ }}` failure gets (live-captured).
+  it "wraps a failing version test inside a block-tag set_fact arg" do
+    playbook = File.tempname("test-plugin-block-tag", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          installed_version: |-
+            headscale version v0.25.0
+            commit: 8f2a1c4
+          latest_version: "0.26.0"
+        tasks:
+          - name: Mark upgrade required
+            ansible.builtin.set_fact:
+              upgrade_required: "{% if installed_version is version(latest_version, 'lt') %}true{% else %}false{% endif %}"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'upgrade_required': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'")
+    text.must_include("Error while resolving value for 'upgrade_required': The test plugin 'ansible.builtin.version' failed.\nOrigin: #{playbook}:11:27")
+    text.must_include("<<< caused by >>>\n\nVersion comparison failed: '<' not supported between instances of 'str' and 'int'")
+    text.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'upgrade_required': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'\"}")
+    text.wont_include("line 0:")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   it "splits a hashi_vault load failure into its own innermost stanza" do
     hvac_present = Process.run("python3", ["-c", "import hvac"], output: Process::Redirect::Close, error: Process::Redirect::Close).success?
     unless hvac_present
