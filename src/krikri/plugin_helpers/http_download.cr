@@ -190,7 +190,23 @@ module Krikri
         headers = proxied_request_headers(headers, host_header, proxy)
         hop_response(client, uri, request_target, headers, url, dest, options, redirects_left, auth_attempted, jar)
       ensure
+        close_quietly(client)
+      end
+
+      # Closing the connection is not part of the request's outcome: urllib's
+      # response close never fails a fetch that already returned, while
+      # Crystal's IO::Buffered#close propagates whatever SSL_shutdown reports
+      # (a peer that hung up first gives "SSL_shutdown: ... shutdown while in
+      # init"). Raised from here that error does double damage - it fails a
+      # download that already succeeded, and, when the request did fail, it
+      # replaces the error that actually stopped it, since an exception from
+      # an `ensure` wins over the body's. Issue #2444's krikri output is that
+      # second shape: get_url reported the shutdown error and never the TLS
+      # failure behind it.
+      private def self.close_quietly(client : HTTP::Client?) : Nil
         client.try(&.close)
+      rescue
+        nil
       end
 
       # Ansible's HTTPCookieProcessor adds the jar's matching cookies to
@@ -399,6 +415,7 @@ module Krikri
       # same customization build_client applies on a direct connect.
       private def self.tls_context(options : Options) : OpenSSL::SSL::Context::Client
         tls = OpenSSL::SSL::Context::Client.new
+        allow_server_renegotiation(tls)
         tls.verify_mode = OpenSSL::SSL::VerifyMode::NONE unless options.verify_tls
         if cert = options.client_cert
           tls.certificate_chain = cert
@@ -410,6 +427,18 @@ module Krikri
           tls.ciphers = ciphers
         end
         tls
+      end
+
+      # Real fetch_url runs every request through urllib, whose
+      # ssl.create_default_context() leaves server-requested renegotiation
+      # enabled. Crystal's own client context sets SSL_OP_NO_RENEGOTIATION,
+      # which makes the client abort the connection with a fatal alert as
+      # soon as the server asks for one - and subgit.com's Apache/mod_ssl
+      # sends a HelloRequest on every connection (issue #2444: real
+      # ansible's get_url downloaded subgit-3.3.18.zip while krikri's tore
+      # the connection down before the response and failed the task).
+      private def self.allow_server_renegotiation(tls : OpenSSL::SSL::Context::Client) : Nil
+        tls.remove_options(OpenSSL::SSL::Options::NO_RENEGOTIATION)
       end
 
       # The absolute-form request target a plain-http request needs when
@@ -622,7 +651,7 @@ module Krikri
         challenge_relevant = !auth_attempted && !options.force_basic_auth
         if challenge_relevant && response.status_code == 401 &&
            options.username && options.password
-          client.close
+          close_quietly(client)
           return download_with_info(url, dest, options, redirects_left, auth_attempted: true, cookie_jar: cookie_jar)
         end
 
@@ -637,7 +666,7 @@ module Krikri
         # followed set - only the 30x dispatch table decides that.
         if {301, 302, 303, 307}.includes?(response.status_code) &&
            (location = response.headers["Location"]?) && !location.empty?
-          client.close
+          close_quietly(client)
           return download_with_info(resolve_redirect(uri, location), dest, redirect_options(options), redirects_left - 1, cookie_jar: cookie_jar)
         end
 
@@ -838,6 +867,7 @@ module Krikri
         # from the one file) and ciphers (real get_url/uri pass the
         # OpenSSL cipher-list string the same way). No-op on plain HTTP.
         if tls = client.tls?
+          allow_server_renegotiation(tls)
           if cert = options.client_cert
             tls.certificate_chain = cert
           end
