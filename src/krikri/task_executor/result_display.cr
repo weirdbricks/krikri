@@ -3103,6 +3103,7 @@ module Krikri
       fallback = nil
       block_hit = nil
       continuation_hit = nil
+      block_scalar_hit = nil
       # A param belongs to THIS task's own mapping. Without the stop, a
       # free-form directive (`debug: var=x`) finds no `var:` on its own
       # lines and picks a LATER task's keyed `var:` instead, reporting
@@ -3165,10 +3166,22 @@ module Krikri
            (continuation_hit.nil? || line.size - line.lstrip.size > lines[continuation_hit].size - lines[continuation_hit].lstrip.size)
           continuation_hit = idx
         end
+        # A param whose value is a block SCALAR (`name: |`, `cmd: >-`) keeps
+        # its text on the indented lines BELOW the indicator, so its key
+        # line's own inline text never equals *want* and the task's own
+        # `name:` - the first qualifying key line - won the fallback. Real
+        # tags the scalar's VALUE NODE, whose start mark is that indicator
+        # (issue #2428: davidalger.repo_ius' `yum: name: |` URL reported
+        # 8:9, the task name's value token, where real reported 10:11, the
+        # `|`).
+        if want && block_scalar_hit.nil? && block_scalar_holds?(lines, idx, value_start, want)
+          block_scalar_hit = idx
+        end
         fallback ||= idx
       end
       return block_hit if block_hit
       return continuation_hit if continuation_hit
+      return block_scalar_hit if block_scalar_hit
       # With no key line holding the text being rendered, the fallback is
       # just the first key line that looks like one - and a task's own
       # `- name:` opens its mapping, so a free-form module's `name=`
@@ -3201,6 +3214,28 @@ module Krikri
       # literally and has no such continuation.
       head = head.chomp("\\") if double_quoted
       !head.empty? && want.size > head.size && want.starts_with?(head)
+    end
+
+    # Whether the block scalar opened by the `<key>:` line at *key_idx* holds
+    # *want*, the text being rendered for that param. Its content sits on the
+    # indented lines below the indicator, which is where real's value node
+    # starts (see #param_key_line_index's block-scalar branch). A literal
+    # (`|`) keeps its newlines where a folded scalar (`>`) joins lines with
+    # spaces, so the comparison collapses whitespace on both sides.
+    private def self.block_scalar_holds?(lines : Array(String), key_idx : Int32, value_start : Int32, want : String) : Bool
+      return false if want.empty?
+      indicator = lines[key_idx][value_start..].strip.split(/\s+/).first?
+      return false unless indicator && block_scalar_indicator?(indicator)
+      key_indent = lines[key_idx].size - lines[key_idx].lstrip.size
+      content = [] of String
+      ((key_idx + 1)...lines.size).each do |idx|
+        line = lines[idx]
+        next if line.strip.empty?
+        break if (line.size - line.lstrip.size) <= key_indent
+        content << line.strip
+      end
+      return false if content.empty?
+      content.join("\n").gsub(/\s+/, " ") == want.gsub(/\s+/, " ")
     end
 
     # Whether the block sequence opened by the `<key>:` line at *key_idx*
