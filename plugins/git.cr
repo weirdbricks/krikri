@@ -475,7 +475,9 @@ module Krikri
     end
 
     # AnsibleModule argument validation: mutually_exclusive pairs and
-    # required_by (both presence-based, not truthiness-based).
+    # required_by (both presence-based, not truthiness-based - and
+    # required_by alone reads a None value as absent, the shared rule in
+    # Krikri.required_by_error).
     private def validate_param_rules : PluginResult?
       if @params["separate_git_dir"]? && @params["bare"]?
         return PluginResult.new(changed: false, failed: true,
@@ -485,9 +487,8 @@ module Krikri
         return PluginResult.new(changed: false, failed: true,
           msg: "parameters are mutually exclusive: accept_hostkey|accept_newhostkey")
       end
-      if @params["archive_prefix"]? && @params["archive"]?.nil?
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'archive_prefix': archive")
+      if msg = required_by_error({"archive_prefix" => ["archive"]})
+        return PluginResult.new(changed: false, failed: true, msg: msg)
       end
       if params_any = @config["params"]?
         if raw_umask = params_any["umask"]?

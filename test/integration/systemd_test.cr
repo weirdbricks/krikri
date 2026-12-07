@@ -131,6 +131,25 @@ describe "systemd plugin" do
     end
   {% end %}
 
+  it "fails when a whole-span null name is given with state, with Ansible's required_by message" do
+    # chameleon.docker_service's own defaults leave `service_name:` null, so
+    # its `name: "{{ service_name }}"` reaches the module as a natively-None
+    # parameter - absent for required_by exactly like a dropped name
+    # (issue #2437). Real ansible fails the task without ever running
+    # systemctl, instead of reaching "Service is in unknown state".
+    result = systemd_run({"name" => Krikri::NONE_SENTINEL, "state" => "started"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].to_s.must_equal("missing parameter(s) required by 'state': name")
+  end
+
+  it "treats a null name alias (service:) as no name for required_by" do
+    # AnsibleModule resolves the alias onto `name` before the check, so a
+    # null `service:` spelling is just as absent as a null `name:`.
+    result = systemd_run({"service" => Krikri::NONE_SENTINEL, "enabled" => "true"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].to_s.must_equal("missing parameter(s) required by 'enabled': name")
+  end
+
   it "accepts force: with enabled: in check mode (flags only affect the real invocations)" do
     result = systemd_run({
       "name"                => "inactive-krikri-playbook-unit.service",

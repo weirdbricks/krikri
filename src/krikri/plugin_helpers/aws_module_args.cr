@@ -432,12 +432,13 @@ module Krikri
       end
 
       private def self.sub_required_by(param : String, sub : SubSpec, given : Hash(String, JSON::Any)) : Krikri::PluginResult?
-        sub.required_by.each do |name, required|
-          next unless given.has_key?(name)
-          missing = required.reject { |required_key| given.has_key?(required_key) }
-          next if missing.empty?
-          return PluginResult.new(changed: false, failed: true,
-            msg: "missing parameter(s) required by '#{name}': #{missing.join(", ")} found in #{param}")
+        # A nested option that is a JSON null is None here, and required_by
+        # alone reads None as absent (Krikri.required_by_error owns the
+        # decision and the "found in <sub>" wording).
+        if msg = Krikri.required_by_error(sub.required_by,
+             ->(name : String) { (value = given[name]?) ? !value.raw.nil? : false },
+             param)
+          return PluginResult.new(changed: false, failed: true, msg: msg)
         end
         nil
       end

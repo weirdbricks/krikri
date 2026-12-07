@@ -305,9 +305,8 @@ module Krikri
           msg: "one of the following is required: state, default, rule, logging")
       end
 
-      if @params.has_key?("interface") && !@params.has_key?("direction")
-        return PluginResult.new(changed: false, failed: true,
-          msg: "missing parameter(s) required by 'interface': direction")
+      if msg = required_by_error({"interface" => ["direction"]})
+        return PluginResult.new(changed: false, failed: true, msg: msg)
       end
 
       if unsupported = unsupported_param_keys(@params, SPEC)

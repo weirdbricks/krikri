@@ -405,6 +405,20 @@ module Krikri
       @null_params.includes?(key)
     end
 
+    # Whether the task actually GAVE this parameter: on the wire, and not
+    # natively None (see #explicit_null_param?). An empty string IS given -
+    # this is AnsibleModule's `parameters[name] is None` test, which only
+    # required_by applies; the plugin-side twin of Krikri.action_arg_given?.
+    def param_given?(key : String) : Bool
+      @params.has_key?(key) && !explicit_null_param?(key)
+    end
+
+    # AnsibleModule's required_by over the plugin's own demoted params - the
+    # shared decision and wording live in Krikri.required_by_error.
+    protected def required_by_error(requirements : Enumerable({String, Array(String)})) : String?
+      Krikri.required_by_error(requirements, ->(key : String) { param_given?(key) })
+    end
+
     # The native YAML value (JSON::Any) a param carried as a non-string
     # scalar literal, or nil when it is a string/templated value - the
     # plugin-side view of the parser's NON_STRING_PARAM_PREFIX marker, for
@@ -438,7 +452,20 @@ module Krikri
         aliases.each do |alias_name|
           next unless @params.has_key?(alias_name)
           @params[canonical] = @params[alias_name]
-          @params.delete(alias_name) if drop_alias
+          # Real copies the VALUE, so an explicitly-null alias spelling
+          # leaves the canonical key None too - without this the demoted ""
+          # under the canonical name read as a real empty string, and
+          # BasePlugin#param_given? (or any #explicit_null_param? decision)
+          # answered for the wrong value (issue #2437's `service: ~` /
+          # `name: ~` shapes).
+          if explicit_null_param?(alias_name)
+            @null_params << canonical
+          else
+            @null_params.delete(canonical)
+          end
+          next unless drop_alias
+          @params.delete(alias_name)
+          @null_params.delete(alias_name)
         end
       end
     end

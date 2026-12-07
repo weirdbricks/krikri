@@ -140,6 +140,15 @@ describe "ufw plugin argument validation" do
     result["msg"].as_s.must_equal("missing parameter(s) required by 'interface': direction")
   end
 
+  it "reads a natively-null interface as absent for required_by, like ansible's None" do
+    # An explicit null is absent for required_by (validation.py's
+    # `parameters[key] is None`), so this must not fail where a real
+    # interface: would - it gets as far as running ufw (which needs root).
+    result = PluginSpecHelper.run("ufw", {"rule" => "allow", "interface" => Krikri::NONE_SENTINEL})
+
+    (result["msg"]?.try(&.as_s?) || "").includes?("required by 'interface'").must_equal(false)
+  end
+
   it "fails a non-boolean delete with parameters.py wording" do
     result = PluginSpecHelper.run("ufw", {"rule" => "allow", "delete" => "krikri-not-a-bool"})
 

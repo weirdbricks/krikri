@@ -200,6 +200,21 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     Krikri::ArgspecValidator.validate("service", "ansible.builtin.service", {"use" => "auto", "name" => "x", "state" => "started"}, service_vars).must_be_nil
   end
 
+  it "validator: a natively-null name is absent for required_by, like ansible's None" do
+    # An explicit YAML null and a whole-span null template both ride the
+    # wire as NONE_SENTINEL. required_by is the one argument-spec check
+    # that reads None as absent, so chameleon.docker_service's
+    # `name: "{{ service_name }}"` over a null default fails the task
+    # "missing parameter(s) required by 'state': name" (issue #2437).
+    vars = Hash(String, JSON::Any).new
+    systemd = Krikri::ArgspecValidator.validate("systemd", "ansible.builtin.systemd",
+      {"name" => Krikri::NONE_SENTINEL, "state" => "started"}, vars)
+    systemd.as(Failure).msg.must_equal("missing parameter(s) required by 'state': name")
+    # An empty string IS given: the other side of the same rule.
+    Krikri::ArgspecValidator.validate("systemd", "ansible.builtin.systemd",
+      {"name" => "", "enabled" => "true"}, vars).must_be_nil
+  end
+
   it "cron: state=present without job uses cron.py's wording" do
     result = PluginSpecHelper.run("cron", {"name" => "x", "user" => "root", "cron_file" => File.join(scratch_dir, "kpgcron")})
     result["msg"].as_s.must_equal("You must specify 'job' to install a new cron job or variable")
@@ -268,6 +283,23 @@ describe "error-path parity with Ansible (fuzzer findings)" do
     Krikri.action_arg_given?({"src" => Krikri::NONE_SENTINEL}, "src").must_equal(false)
     Krikri.action_arg_given?({"src" => ""}, "src").must_equal(true)
     Krikri.action_arg_given?({} of String => String, "src").must_equal(false)
+  end
+
+  it "required_by is one shared decision and one shared wording" do
+    # validation.py's check_required_by: a None trigger is skipped, a None
+    # required parameter is missing, and the first violating key in spec
+    # order owns the message - every module's required_by routes here.
+    wire = {"state" => "started", "name" => Krikri::NONE_SENTINEL}
+    Krikri.required_by_error({"state" => ["name"], "enabled" => ["name"]},
+      ->(name : String) { Krikri.action_arg_given?(wire, name) })
+      .must_equal("missing parameter(s) required by 'state': name")
+    # A null trigger does not fire its own requirement.
+    Krikri.required_by_error({"state" => ["name"]},
+      ->(name : String) { Krikri.action_arg_given?({"state" => Krikri::NONE_SENTINEL}, name) })
+      .must_be_nil
+    # The sub-spec suffix lives in the shared wording too.
+    Krikri.required_by_message("icmp_code", ["icmp_type"], "rules")
+      .must_equal("missing parameter(s) required by 'icmp_code': icmp_type found in rules")
   end
 
   it "unarchive's missing-source wording is one shared decision" do

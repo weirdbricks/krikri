@@ -2537,17 +2537,29 @@ module Krikri
       end
     end
 
+    # required_by is the ONE argument-spec check that reads a None value as
+    # ABSENT (validation.py: `parameters[key] is None`); required_one_of/
+    # required_together/required_arguments all count a bare key, so
+    # #present? stays untouched for them. An explicit YAML null and a
+    # whole-span null template both arrive here as NONE_SENTINEL, so
+    # chameleon.docker_service's `name: "{{ service_name }}"` over a null
+    # default is absent exactly like a dropped key and real fails the task
+    # "missing parameter(s) required by 'state': name" (issue #2437).
+    private def required_by_given?(name : String, provided : Hash(String, String), defaults : Hash(String, JSON::Any)) : Bool
+      return Krikri.action_arg_given?(provided, name) if provided.has_key?(name)
+      if d = defaults[name]?
+        return !d.raw.nil?
+      end
+      false
+    end
+
     private def check_required_by(entry : JSON::Any, provided : Hash(String, String), defaults : Hash(String, JSON::Any)) : String?
       requirements = entry["required_by"]?.try(&.as_h?) || return nil
+      table = Hash(String, Array(String)).new
       requirements.each do |key, value|
-        next unless present?(key, provided, defaults)
-        needed = value.as_a?.try(&.map(&.as_s)) || [value.as_s]
-        missing = needed.reject { |req| present?(req, provided, defaults) }
-        unless missing.empty?
-          return "missing parameter(s) required by '#{key}': #{missing.join(", ")}"
-        end
+        table[key] = value.as_a?.try(&.map(&.as_s)) || [value.as_s]
       end
-      nil
+      Krikri.required_by_error(table, ->(name : String) { required_by_given?(name, provided, defaults) })
     end
 
     # Ansible's UnsupportedError wording: the offending names sorted, then

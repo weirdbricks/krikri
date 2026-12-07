@@ -334,6 +334,19 @@ describe "community.general.xml plugin" do
       end
     end
 
+    it "skips required_by when the TRIGGER is an explicit null, like ansible's None" do
+      # check_required_by ignores a None trigger (`parameters[key] is
+      # None`), so a null `attribute:` demands no value: - only a given
+      # one does, and the task goes on to run the action.
+      raw_values = [JSON::Any.new(nil), JSON::Any.new("__crystal_ansible_none__")]
+      raw_values.each do |raw_value|
+        params = JSON.parse(%({"xmlstring": "<a><b/></a>", "xpath": "/a/b", "attribute": #{raw_value.to_json}}))
+        result = run_xml(params)
+        falsey?(result["failed"]?).must_equal(true)
+        (result["msg"]?.try(&.as_s?) || "").includes?("required by 'attribute'").must_equal(false)
+      end
+    end
+
     it "fails when value is given without xpath (required_by)" do
       result = run_xml(xml_params({"xmlstring" => "<a/>", "value" => "1"}))
       result["failed"].must_equal(true)
