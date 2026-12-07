@@ -213,7 +213,7 @@ module Krikri
     end
 
     def template_text : String
-      operand_type_failure? ? "Error rendering template: #{message}" : message.to_s
+      operand_type_failure? ? "#{TEMPLATE_RENDER_FAILURE_PREFIX}#{message}" : message.to_s
     end
 
     # A `+`/`-` between mismatched operand types can also surface from
@@ -565,6 +565,91 @@ module Krikri
                         raw.includes?("do_indent() got an unexpected keyword argument")
     return nil unless indent_type_error
     "#{INDENT_FILTER_FAILURE_PREFIX}#{raw}"
+  end
+
+  # ansible-core's wrapper for a failed template RENDER, as opposed to a
+  # failed expression evaluation, which it words "Error rendering
+  # expression: ". The type-error wordings below build their text from it,
+  # so the two families stay distinguishable at a glance.
+  TEMPLATE_RENDER_FAILURE_PREFIX = "Error rendering template: "
+
+  # The ONE answer to "given a krikri-jinja render failure's raw message,
+  # does ansible-core word it as Python's own TypeError, and with what
+  # text?". Python's type rules fire inside the engine in four
+  # live-verified shapes, and real reports every one of them as the
+  # render's failure - the "Error rendering template: " wrapper (the
+  # indent filter's plugin failure carries a different one) around
+  # Python's own message - whether the failing render is a `.j2` FILE or a
+  # value a template read (live-verified vs 2.21.6, issues #435, #274,
+  # #1603 and #2427):
+  #
+  #   - `{{ null | indent(2) }}` - do_indent's "unsupported operand
+  #     type(s) for +=: 'NoneType' and 'str'", which real wraps as "The
+  #     filter plugin 'ansible.builtin.indent' failed: ..." (issue #1603);
+  #   - a str divided by an int - "unsupported operand type(s) for /:
+  #     'str' and 'int'" (issue #435);
+  #   - `{% for x in null %}` - "'NoneType' object is not iterable"
+  #     (issue #274);
+  #   - `{% if 'k' in null %}` - "argument of type 'NoneType' is not
+  #     iterable" (issue #2427).
+  #
+  # nil means this surface cannot state the shape - a Python type name no
+  # parity run has pinned for this path - so the caller keeps its generic
+  # "Failed to render template" wording rather than claiming behaviour
+  # real does not have.
+  def self.template_type_error_wording(raw : String) : String?
+    if msg = filter_plugin_type_error_message(raw)
+      return msg
+    end
+    if raw == "unsupported operand for /"
+      return "#{TEMPLATE_RENDER_FAILURE_PREFIX}unsupported operand type(s) for /: 'str' and 'int'"
+    end
+    iteration_type_error_wording(raw)
+  end
+
+  # Both of Python's iteration TypeErrors in ansible-core's wording and
+  # with the same "Error rendering template: " wrapper: the `for` shape
+  # ("'NoneType' object is not iterable") and the membership shape
+  # ("argument of type 'NoneType' is not iterable"). The engine words them
+  # with Crystal's class names, so the message is matched on the fully
+  # qualified name and mapped by the LAST part.
+  private def self.iteration_type_error_wording(raw : String) : String?
+    if match = raw.match(/\A(?:\w+::)*(?<cls>\w+) is not iterable\z/)
+      if py_type = iteration_type_error_python_name(match["cls"])
+        return "#{TEMPLATE_RENDER_FAILURE_PREFIX}'#{py_type}' object is not iterable"
+      end
+    end
+    if match = raw.match(/\Aargument of type (?:\w+::)*(?<cls>\w+) is not iterable\z/)
+      if py_type = iteration_type_error_python_name(match["cls"])
+        return "#{TEMPLATE_RENDER_FAILURE_PREFIX}argument of type '#{py_type}' is not iterable"
+      end
+    end
+    nil
+  end
+
+  # The Python name of the Crystal class an iteration TypeError names.
+  # Only names whose Python correspondence is live-verified for this path
+  # get a mapping: None cannot carry a datatag (a role var `x:` reports
+  # plain 'NoneType'), bools report plain 'bool', int/float VARS keep their
+  # YAML datatags ('_AnsibleTaggedInt' / '_AnsibleTaggedFloat' - the engine
+  # carries no tag state today, so a template-local untainted `1.5`
+  # iterating is reported as a tagged one too), computed oversized ints
+  # arrive here only through the template's own arithmetic (untagged in
+  # real: 'int'), and the datetime host objects map to their
+  # module-qualified Python names. Everything else (engine-internal
+  # Markup/Callable/Loop* - a Python Markup is a str and would NOT fail
+  # iteration) declines, keeping the caller's generic render
+  # failure wording rather than claiming behavior real does not have.
+  private def self.iteration_type_error_python_name(cls : String) : String?
+    case cls
+    when "Nil"         then "NoneType"
+    when "Bool"        then "bool"
+    when "Int64"       then "_AnsibleTaggedInt"
+    when "Float64"     then "_AnsibleTaggedFloat"
+    when "BigIntValue" then "int"
+    when "DateTime"    then "datetime.datetime"
+    when "TimeDelta"   then "datetime.timedelta"
+    end
   end
 
   def self.undefined_filter_chain_source(expr : String, vars : Hash(String, JSON::Any)) : String?
