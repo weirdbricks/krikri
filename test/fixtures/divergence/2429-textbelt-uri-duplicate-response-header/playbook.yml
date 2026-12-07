@@ -1,0 +1,28 @@
+---
+# elreydetoda.textbelt's tasks/main.yml, verbatim (defaults/vars beside it),
+# with the role's own `textbelt_url` default overridden to the stub in this
+# directory. textbelt.com answers the POST with the app's JSON error and TWO
+# Server-Timing headers - Cloudflare's `cfCacheStatus;desc="DYNAMIC"` and
+# fly.io's `cfEdge;dur=..,cfOrigin;dur=0,cfWorker;dur=..` - and ansible's
+# fetch_url appends the repeat with ', ' while krikri kept only the last one,
+# so `outputting textbelt response if failed to send` printed a server_timing
+# missing its first value (issue #2429).
+#
+# The stub listens on a loopback port rather than textbelt.com so the case
+# needs no internet; it exits on its own, so the backgrounded shell leaves no
+# daemon behind.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    textbelt_url: 'http://127.0.0.1:24290/text'
+  # The stub must be up before the role's uri task, and a play's `tasks:` run
+  # AFTER its `roles:` - hence pre_tasks.
+  pre_tasks:
+    - name: Serve the textbelt stub
+      ansible.builtin.shell: |
+        python3 {{ playbook_dir }}/textbelt-stub.py 24290 30 >/dev/null 2>&1 &
+        sleep 1
+      changed_when: false
+  roles:
+    - elreydetoda.textbelt

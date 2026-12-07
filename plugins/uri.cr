@@ -461,8 +461,12 @@ module Krikri
       # keep their existing, already-correct values below.
       headers.each do |name, values|
         ukey = name.gsub("-", "_").downcase
-        # python's dict-comprehension merge keeps the LAST duplicate header
-        result.extra[ukey] = JSON::Any.new(values.last)
+        # A response can repeat a header (textbelt.com's Server-Timing comes
+        # back as Cloudflare's `cfCacheStatus;desc="DYNAMIC"` and fly.io's
+        # `cfEdge;...` separately). urls.py's fetch_url is deliberately not
+        # lossy about that: it appends each repeat to the key with ', ', so
+        # Ansible's `server_timing` carries both values in response order.
+        result.extra[ukey] = JSON::Any.new(values.join(", "))
       end
 
       # Ansible urljoin()s location against the request URL; this
