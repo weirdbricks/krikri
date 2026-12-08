@@ -1,16 +1,16 @@
 class Krikri < Formula
   desc "Ansible-compatible automation tool, written in Crystal"
   homepage "https://github.com/weirdbricks/krikri"
-  version "0.9.3556"
+  version "0.9.3557"
   license "GPL-3.0-or-later"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3556/krikri-v0.9.3556-darwin-arm64.tar.gz"
-      sha256 "a1a9e21e343dfa4c4337e2e271f118f97470df2ac75d56a8b54b02665cd9ec35"
+      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3557/krikri-v0.9.3557-darwin-arm64.tar.gz"
+      sha256 "30c4738b0cdf30b6501d37021c8e3c69d59861712fbc64dccfb80157204486fe"
     else
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3556/krikri-v0.9.3556-darwin-x86_64.tar.gz"
-      sha256 "17c72732cb1b04a4695ade6bd5e6bc5ef3cc4a89ef745e73bbbaa7b30f27dc7a"
+      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3557/krikri-v0.9.3557-darwin-x86_64.tar.gz"
+      sha256 "2c0e499ca9f8694661f5f9c07b021dffa250f74f89b8ca31a2dbb39011b39349"
     end
 
     # Unlike the Linux binaries (fully static musl builds, zero runtime
@@ -35,11 +35,11 @@ class Krikri < Formula
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3556/krikri-v0.9.3556-linux-arm64.tar.gz"
-      sha256 "893ef4aca15c134df591d1994f5d3ceb1d38687a7ad3110838386efa66af6a06"
+      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3557/krikri-v0.9.3557-linux-arm64.tar.gz"
+      sha256 "afb52dccea555854d8dcc1c078fb3083ff51f42cf192df544270d68f339170ae"
     else
-      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3556/krikri-v0.9.3556-linux-x86_64.tar.gz"
-      sha256 "4c197467bc23b2acd478e504c6db4a40b03108c759b4e098e79a56b92a922763"
+      url "https://github.com/weirdbricks/krikri/releases/download/v0.9.3557/krikri-v0.9.3557-linux-x86_64.tar.gz"
+      sha256 "98290475e222efb0d81e9cb805bcda241922bd0e3d3e824c61d0aec18f7cec49"
     end
   end
 
