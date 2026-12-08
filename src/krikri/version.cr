@@ -1,7 +1,7 @@
 require "yaml"
 
 module Krikri
-  VERSION = "0.9.3558"
+  VERSION = "0.9.3559"
 
   # The ansible-core release krikri's output is verified against, byte for
   # byte (see README "Compatibility target"). Also the value of the
@@ -116,8 +116,10 @@ module Krikri
   # krikri's own libraries, not forks, so they are annotated with their
   # repo and pin but not labeled "fork". `bz2` belongs here too: it is
   # krikri's own original libbz2 binding (modeled on naqvis/xz.cr), not
-  # derived from an existing bz2 shard (issue #1754).
-  OWN_SHARDS = %w[krikri-jinja krikri-xml krikri-aws-signer krikri-aws-ssm bz2]
+  # derived from an existing bz2 shard (issue #1754). `ssm-pipe-bridge` is
+  # krikri's own SSM byte-pipe bridge, extracted from krikri itself (see
+  # OPENRSYNC_PLAN.md's Phase 6), so it is not a fork either.
+  OWN_SHARDS = %w[krikri-jinja krikri-xml krikri-aws-signer krikri-aws-ssm bz2 ssm-pipe-bridge]
 
   RUNTIME_DEPENDENCY_FORK_NOTES = begin
     notes = {} of String => String

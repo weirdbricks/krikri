@@ -2,11 +2,11 @@ require "base64"
 require "compress/gzip"
 require "random/secure"
 require "krikri-aws-ssm"
+require "ssm-pipe-bridge"
 require "./shell"
 require "./connection_settings"
 require "./ssm_settings"
 require "./ssm_registry"
-require "./ssm_pipe_frame"
 require "./ssm_unreachable_msg"
 
 module Krikri
@@ -419,11 +419,16 @@ module Krikri
       # The marker's two halves travel separately so an echoed launch line can
       # never contain the concatenated marker (the same reason Markers prints
       # READY as two quoted words).
+      #
+      # SSM_PIPE_STDERR is the bridge shard's own name for the file the target
+      # command's stderr is written to: it must never share the pty with the
+      # protocol, and the bridge creates that file 0600. The runner's own
+      # variables keep the KRIKRI_ prefix, since they are krikri's script.
       line = String.build do |io|
         io << "KRIKRI_SSM_PIPE_START_A=" << Shell.quote_arg(start_head) << ' '
         io << "KRIKRI_SSM_PIPE_START_B=" << Shell.quote_arg(start_tail) << ' '
         io << "KRIKRI_SSM_PIPE_STATUS=" << Shell.quote_arg(status_path) << ' '
-        io << "KRIKRI_SSM_PIPE_STDERR=" << Shell.quote_arg(stderr_path) << ' '
+        io << "SSM_PIPE_STDERR=" << Shell.quote_arg(stderr_path) << ' '
         io << "exec /bin/bash " << Shell.quote_arg(remote_script)
       end
       if line.bytesize > MAX_COMMAND_BYTES

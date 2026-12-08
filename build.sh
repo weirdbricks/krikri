@@ -754,9 +754,10 @@ fi
 echo ""
 
 # Build krikri-ssm-pipe (the target-side pipe bridge for `synchronize:`
-# over aws_ssm - see src/krikri/ssm_pipe_bridge.cr). Nothing links it into
-# the controller; the hidden __ssm_rsync_rsh mode uploads it to the target
-# once per host, so it must exist next to krikri-playbook in bin/.
+# over aws_ssm - see krikri-ssm-pipe.cr and the published ssm-pipe-bridge
+# shard it wraps). Nothing links it into the controller; the hidden
+# __ssm_rsync_rsh mode uploads it to the target once per host, so it must
+# exist next to krikri-playbook in bin/.
 echo -e "${YELLOW}🔨 Building krikri-ssm-pipe...${NC}"
 
 SSM_PIPE_BINARY="$OUTPUT_DIR/krikri-ssm-pipe"
@@ -771,8 +772,13 @@ elif [ ! -f "$SSM_PIPE_BINARY" ]; then
 elif [ "$SSM_PIPE_SOURCE" -nt "$SSM_PIPE_BINARY" ]; then
     NEEDS_BUILD=true
 elif find src -name '*.cr' -newer "$SSM_PIPE_BINARY" -print -quit | grep -q .; then
-    # It requires src/krikri/ssm_pipe_bridge.cr, so the same all-of-src/ scan
+    # It requires the ssm-pipe-bridge shard, so the same all-of-src/ scan
     # the other binaries use.
+    NEEDS_BUILD=true
+elif [ -d lib ] && find lib -name '*.cr' -newer "$SSM_PIPE_BINARY" -print -quit | grep -q .; then
+    # The bridge's own code lives in lib/ssm-pipe-bridge now: a shard update
+    # changes what this binary does without touching a single src/ file, so
+    # the src/-only scan above would keep serving a pre-switch copy.
     NEEDS_BUILD=true
 fi
 

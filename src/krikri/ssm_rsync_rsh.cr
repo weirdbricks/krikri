@@ -21,9 +21,9 @@ module Krikri
   # script and moves rsync's protocol bytes through the session's (raw) pty.
   #
   # rsync's server needs real pipes: through a raw pty it stalls after its
-  # startup exchange. The uploaded krikri-ssm-pipe bridge (see
-  # SsmPipeBridge) runs on the target, spawns the server with pipes and pumps
-  # both directions, so the protocol is a plain byte stream again.
+  # startup exchange. The uploaded krikri-ssm-pipe bridge (the ssm-pipe-bridge
+  # shard's SsmPipeBridge) runs on the target, spawns the server with pipes
+  # and pumps both directions, so the protocol is a plain byte stream again.
   #
   # Connection options reach the child through {ENV_SETTINGS} because rsync
   # spawns the rsh with no extra arguments of ours; the parent puts the blob
