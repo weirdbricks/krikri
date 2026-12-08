@@ -695,4 +695,113 @@ describe Krikri::InventoryParser do
       Krikri::InventoryParser.validate(inventory).must_include("provided hosts list is empty, only localhost is available. Note that the implicit localhost does not match 'all'")
     end
   end
+
+  describe "inline group var precedence and reach" do
+    it "lets a child group's inline vars beat its parent's" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [prod:children]
+        web
+
+        [web]
+        w1
+
+        [prod:vars]
+        tier=prod
+
+        [web:vars]
+        tier=web
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      inventory.hosts["w1"].vars["tier"].as_s.must_equal("web")
+    end
+
+    it "reaches a grandchild group's hosts with a parent group's inline vars" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [prod:children]
+        web
+
+        [web:children]
+        web8
+
+        [web8]
+        w8
+
+        [prod:vars]
+        region=eu
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      inventory.hosts["w8"].vars["region"].as_s.must_equal("eu")
+    end
+
+    it "applies [all:vars] below every named group" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [all:vars]
+        tier=all
+
+        [web]
+        w1
+
+        [web:vars]
+        tier=web
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      inventory.hosts["w1"].vars["tier"].as_s.must_equal("web")
+    end
+  end
+
+  describe "YAML inventory host merging" do
+    it "keeps one Host object when a host is listed in two groups" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          children:
+            web:
+              hosts:
+                w1:
+                  ansible_user: deploy
+            db:
+              hosts:
+                w1:
+                  ansible_port: 2222
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      host = inventory.hosts["w1"]
+      inventory.hosts.size.must_equal(1)
+      host.user.must_equal("deploy")
+      host.port.must_equal(2222)
+      inventory.get_hosts("web").first.same?(host).must_equal(true)
+      inventory.get_hosts("db").first.same?(host).must_equal(true)
+    end
+
+    it "coerces a string ansible_port and tolerates a non-string ansible_user" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          hosts:
+            w1:
+              ansible_port: "2202"
+              ansible_user:
+            w2:
+              ansible_user: 123
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+      inventory.hosts["w1"].port.must_equal(2202)
+      inventory.hosts["w1"].user.must_be_nil
+      inventory.hosts["w2"].user.must_be_nil
+    end
+
+    it "keeps an earlier file's ansible_port when a later file's host entry has none" do
+      dir = File.join(root, "inventory-dir")
+      Dir.mkdir_p(dir)
+      write(File.join(dir, "01.ini"), "w1 ansible_port=2202 ansible_user=u1\n")
+      write(File.join(dir, "02.ini"), "w1 ansible_user=u2\n")
+
+      inventory = Krikri::InventoryParser.parse(dir)
+      inventory.hosts["w1"].port.must_equal(2202)
+      inventory.hosts["w1"].user.must_equal("u2")
+    end
+  end
 end

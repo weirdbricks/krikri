@@ -1,4 +1,5 @@
 require "json"
+require "big"
 require "../param_sentinels"
 # as_simplerepr_text renders containers through ResultDisplay.python_repr.
 require "../task_executor/result_display"
@@ -157,6 +158,105 @@ module Krikri
         end
       end
 
+      # Jinja2's do_int(value, default=0, base=10): a native int/float/bool
+      # truncates directly (base ignored), a STRING parses in *base* first,
+      # and any failure falls back to int(float(value)) and finally
+      # *default* - so `'ff' | int(base=16)` is 255, `'0x1f' | int(base=16)`
+      # is 31 (Python accepts the radix prefix) and `'x' | int(default=7)`
+      # is 7, matching Python's int(). The default is returned VERBATIM (it
+      # is any value in Python, `int(default='nope')` renders nope), and an
+      # integer too wide for Int64 becomes a BIGINT_SENTINEL_PREFIX-marked
+      # string like every other wide int.
+      private def do_int(value : JSON::Any, default : JSON::Any, base : Int64) : JSON::Any
+        case raw = value.raw
+        when Int64, Int32
+          JSON::Any.new(raw.as(Int64 | Int32).to_i64)
+        when Float64
+          do_int_float(raw) || default
+        when Bool
+          JSON::Any.new(raw ? 1_i64 : 0_i64)
+        when String
+          do_int_string(raw, base) || do_int_float(raw.to_f64?) || default
+        else
+          default
+        end
+      end
+
+      # Python's int(float): an infinity/nan raises OverflowError there, and
+      # jinja's do_int answers the default for it rather than failing.
+      private def do_int_float(value : Float64?) : JSON::Any?
+        return nil unless value
+        return nil if value.nan? || value.infinite?
+        JSON::Any.new(value.to_i64)
+      end
+
+      # Python's int(str, base): optional sign, a radix prefix only when it
+      # matches *base* (or base 0 asks the prefix to decide), underscores
+      # allowed between digits (PEP 515), and arbitrary precision.
+      private def do_int_string(text : String, base : Int64) : JSON::Any?
+        return unless base == 0 || (2..36).includes?(base)
+        body = text.strip
+        return if body.empty?
+        if spelled = do_int_spelling(body, base)
+          return do_int_in_base(spelled[0], spelled[1])
+        end
+        f = body.to_f64?
+        return unless f
+        return if f.nan? || f.infinite?
+        JSON::Any.new(f.to_i64)
+      end
+
+      # The sign-carrying digits and effective radix Python's int() would
+      # parse, or nil when the spelling is not an integer in *base*.
+      private def do_int_spelling(body : String, base : Int64) : Tuple(String, Int32)?
+        text = body
+        negative = false
+        if text.starts_with?('-') || text.starts_with?('+')
+          negative = text.starts_with?('-')
+          text = text[1..]
+        end
+        return if text.empty?
+        radix = base == 0 ? do_int_radix(text) : base.to_i32
+        text = do_int_strip_prefix(text, radix)
+        return if text.empty?
+        return unless text.matches?(/\A[0-9A-Za-z]+(?:_[0-9A-Za-z]+)*\z/)
+        text = text.delete('_')
+        {negative ? "-#{text}" : text, radix}
+      end
+
+      # Drops the radix prefix Python's int() accepts for the matching base.
+      private def do_int_strip_prefix(text : String, radix : Int32) : String
+        if do_int_prefixed?(text, "0x") && radix == 16 ||
+           do_int_prefixed?(text, "0o") && radix == 8 ||
+           do_int_prefixed?(text, "0b") && radix == 2
+          text[2..]
+        else
+          text
+        end
+      end
+
+      # Base 0 means the radix prefix decides; a bare number is decimal.
+      private def do_int_radix(text : String) : Int32
+        do_int_prefixed?(text, "0x") ? 16 : do_int_prefixed?(text, "0o") ? 8 : do_int_prefixed?(text, "0b") ? 2 : 10
+      end
+
+      private def do_int_in_base(digits : String, radix : Int32) : JSON::Any?
+        negative = digits.starts_with?('-')
+        unsigned = negative ? digits[1..] : digits
+        if parsed = unsigned.to_i64?(radix)
+          return JSON::Any.new(negative ? -parsed : parsed)
+        end
+        return unless unsigned.matches?(/\A[0-9A-Za-z]+\z/)
+        big = unsigned.to_big_i(radix).to_s
+        JSON::Any.new(Krikri.bigint_sentinel(negative ? "-#{big}" : big))
+      rescue ArgumentError
+        nil
+      end
+
+      private def do_int_prefixed?(body : String, prefix : String) : Bool
+        body.size > 2 && body.downcase.starts_with?(prefix)
+      end
+
       # The stringification Ansible's regex filters apply to their own input:
       # `to_text(value, errors='surrogate_or_strict', nonstring='simplerepr')`
       # (ansible/plugins/filter/core.py's regex_replace/regex_search/
@@ -266,7 +366,7 @@ module Krikri
         when Bool
           value.as_bool
         when String
-          !value.as_s.empty? && value.as_s != "0" && value.as_s.downcase != "false"
+          !value.as_s.empty?
         when Int64, Int32
           value.as_i64 != 0
         when Float64

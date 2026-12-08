@@ -217,6 +217,21 @@ describe UserState do
     it "is just the username otherwise" do
       UserState.userdel_args("alice", false).must_equal(["'alice'"])
     end
+
+    # user.py's remove_user_userdel appends -f BEFORE -r when force: is set
+    # and the module is not local (`if self.force and not self.local`).
+    it "adds -f before -r when force: is set" do
+      UserState.userdel_args("alice", true, force: true).must_equal(["-f", "-r", "'alice'"])
+    end
+
+    it "adds -f only, without -r, when the home is kept" do
+      UserState.userdel_args("alice", false, force: true).must_equal(["-f", "'alice'"])
+    end
+
+    # luserdel has no -f option, so real never passes it for local: true.
+    it "omits -f for a local removal even with force: set" do
+      UserState.userdel_args("alice", true, force: true, local: true).must_equal(["-r", "'alice'"])
+    end
   end
 
   describe ".shadow_password" do

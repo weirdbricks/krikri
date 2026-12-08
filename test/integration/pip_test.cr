@@ -415,6 +415,44 @@ describe "pip plugin" do
       end
     end
 
+    # pip.py creates the virtualenv (and resolves pip) BEFORE the
+    # empty-name branch, so a task with no packages but a virtualenv:
+    # reports the creation as its change (the `elif venv_created and not
+    # name and not requirements` exit) instead of the "No valid name..."
+    # warning and leaving no venv behind.
+    it "creates the virtualenv and reports changed for an empty name list" do
+      shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
+      Dir.mkdir(shim_dir)
+      python3_shim = File.join(shim_dir, "python3")
+      File.write(python3_shim, <<-SH
+        #!/bin/sh
+        export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+        case "$1" in
+        --help) exec "$(command -v python3)" "$@" ;;
+        esac
+        for last in "$@"; do :; done
+        mkdir -p "$last"
+        cp -a #{pip_venv_skeleton}/. "$last/"
+        SH
+      )
+      File.chmod(python3_shim, 0o755)
+      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"               => "[]",
+          "virtualenv"         => venv,
+          "virtualenv_command" => "python3 -m venv",
+          "_environment"       => {"PATH" => "#{shim_dir}:#{ENV["PATH"]? || "/usr/local/bin:/usr/bin:/bin"}"}.to_json,
+        })
+
+        (result["failed"]?.try(&.as_bool) || false).must_equal(false)
+        result["changed"].as_bool.must_equal(true)
+        File.directory?(venv).must_equal(true)
+      ensure
+        FileUtils.rm_rf(venv)
+      end
+    end
+
     it "fails with Ansible's message when virtualenv_python is used with a venv-style virtualenv_command" do
       # _is_venv_command's own rule: -p is a virtualenv option, not a
       # venv one, so pairing virtualenv_python: with `... -m venv` is a
@@ -1257,6 +1295,159 @@ describe "pip plugin" do
     end
   end
 
+  # pip.py's version= block runs only when `version is not None` (an
+  # explicit null is Python's None and skips it), and its package count
+  # comes from _recover_package_name (which merges bracket-interior and
+  # version-continuation commas). A single package that already carries a
+  # specifier is the separate "conflicts with any version specifier" error.
+  describe "version: ambiguity and conflict checks" do
+    it "does not trip the ambiguity error on an explicit null version (Python's None)" do
+      shim_dir = File.tempname(".krikri-spec-pip-ver-null")
+      Dir.mkdir(shim_dir)
+      pip = write_pip_shim(shim_dir)
+      begin
+        result = PluginSpecHelper.run_raw("pip", {
+          "name"       => JSON::Any.new("alpha,beta"),
+          "version"    => JSON::Any.new(nil),
+          "executable" => JSON::Any.new(pip),
+        })
+
+        (result["failed"]?.try(&.as_bool) || false).must_equal(false)
+        (result["msg"]?.try(&.as_s) || "").includes?("ambiguous").must_equal(false)
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+
+    it "does not miscount a bracketed extras name as several packages" do
+      shim_dir = File.tempname(".krikri-spec-pip-ver-bracket")
+      Dir.mkdir(shim_dir)
+      pip = write_pip_shim(shim_dir)
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"       => "requests[security,socks]",
+          "version"    => "2.0",
+          "executable" => pip,
+        })
+
+        (result["failed"]?.try(&.as_bool) || false).must_equal(false)
+        (result["msg"]?.try(&.as_s) || "").includes?("ambiguous").must_equal(false)
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+
+    it "fails with the version-conflicts-with-specifier message when the package already pins a version" do
+      shim_dir = File.tempname(".krikri-spec-pip-ver-conflict")
+      Dir.mkdir(shim_dir)
+      pip = write_pip_shim(shim_dir)
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"       => "foo>=1.0",
+          "version"    => "1.5",
+          "executable" => pip,
+        })
+
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("The 'version' argument conflicts with any version specifier provided along with a package name. " \
+                                      "Please keep the version specifier, but remove the 'version' argument.")
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+
+    it "still fails with the ambiguity message for two real packages" do
+      shim_dir = File.tempname(".krikri-spec-pip-ver-multi")
+      Dir.mkdir(shim_dir)
+      pip = write_pip_shim(shim_dir)
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"       => "alpha,beta",
+          "version"    => "1.5",
+          "executable" => pip,
+        })
+
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("'version' argument is ambiguous when installing multiple package distributions. " \
+                                      "Please specify version restrictions next to each package in 'name' argument.")
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+  end
+
+  # pip.py builds `pip uninstall -y` from EVERY name the same way install
+  # does (`for p in packages: cmd.append(p)`), and `-r <file>` when only
+  # requirements: is given. A bare multi-name list is one uninstall call
+  # with both packages, not a single comma-glued "a,b" argument, and an
+  # absent task with requirements: no longer crashes building the command.
+  describe "state: absent" do
+    it "uninstalls every name in a multi-name list in one invocation" do
+      shim_dir = File.tempname(".krikri-spec-pip-absent-multi")
+      Dir.mkdir(shim_dir)
+      marker = File.join(shim_dir, "marker")
+      shim = File.join(shim_dir, "multi-pip")
+      File.write(shim, <<-SH
+        #!/bin/sh
+        export PATH=/usr/local/bin:/usr/bin:/bin
+        printf '%s\\n' "$*" >> #{marker}
+        if [ "$1" = "uninstall" ]; then
+          echo "WARNING: Skipping alpha as it is not installed."
+          echo "WARNING: Skipping beta as it is not installed."
+          exit 0
+        fi
+        exit 1
+        SH
+      )
+      File.chmod(shim, 0o755)
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"       => "alpha,beta",
+          "state"      => "absent",
+          "executable" => shim,
+        })
+
+        (result["failed"]?.try(&.as_bool) || false).must_equal(false)
+        logged = File.read(marker)
+        logged.includes?("uninstall -y alpha beta").must_equal(true)
+        logged.includes?("alpha,beta").must_equal(false)
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+
+    it "runs pip uninstall -r for a requirements file instead of crashing" do
+      shim_dir = File.tempname(".krikri-spec-pip-absent-req")
+      Dir.mkdir(shim_dir)
+      marker = File.join(shim_dir, "marker")
+      shim = File.join(shim_dir, "req-pip")
+      File.write(shim, <<-SH
+        #!/bin/sh
+        export PATH=/usr/local/bin:/usr/bin:/bin
+        printf '%s\\n' "$*" >> #{marker}
+        if [ "$1" = "uninstall" ]; then
+          echo "WARNING: Skipping alpha as it is not installed."
+          exit 0
+        fi
+        exit 1
+        SH
+      )
+      File.chmod(shim, 0o755)
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "requirements" => "/tmp/krikri-absent-requirements.txt",
+          "state"        => "absent",
+          "executable"   => shim,
+        })
+
+        (result["failed"]?.try(&.as_bool) || false).must_equal(false)
+        File.read(marker).includes?("uninstall -y -r /tmp/krikri-absent-requirements.txt").must_equal(true)
+      ensure
+        FileUtils.rm_rf(shim_dir)
+      end
+    end
+  end
+
   it "runs forcereinstall as 'install -U --force-reinstall' like Ansible's state_map" do
     # JonasPammer.pip's cold run (issue #380): state: forcereinstall fell
     # through to a bare `pip install pip>=22`, which - the constraint
@@ -1330,6 +1521,47 @@ describe "pip plugin" do
         File.exists?(File.join(venv, "bin", "activate")).must_equal(false)
       ensure
         FileUtils.rm_rf(venv)
+      end
+    end
+
+    # pip.py's check_mode block flips changed only for state=present/absent
+    # (`if (state == 'present' and not is_present) or (state == 'absent' and
+    # is_present)`); state=forcereinstall matches neither, so an installed or
+    # even a missing package reports ok - unlike state=present.
+    it "reports ok for state: forcereinstall even when the package is missing" do
+      shim_dir = File.tempname(".krikri-spec-pip-forcereinstall-check")
+      Dir.mkdir(shim_dir)
+      shim = File.join(shim_dir, "fr-pip")
+      File.write(shim, <<-SH
+        #!/bin/sh
+        export PATH=/usr/local/bin:/usr/bin:/bin
+        case "$1" in
+          show) echo "Name: pip"; echo "Version: 24.1"; exit 0 ;;
+          list|freeze) echo "alpha==1.0"; exit 0 ;;
+        esac
+        exit 0
+        SH
+      )
+      File.chmod(shim, 0o755)
+      begin
+        forced = PluginSpecHelper.run("pip", {
+          "name"                => "beta",
+          "state"               => "forcereinstall",
+          "executable"          => shim,
+          "_ansible_check_mode" => "true",
+        })
+        (forced["failed"]?.try(&.as_bool) || false).must_equal(false)
+        forced["changed"].as_bool.must_equal(false)
+
+        present = PluginSpecHelper.run("pip", {
+          "name"                => "beta",
+          "state"               => "present",
+          "executable"          => shim,
+          "_ansible_check_mode" => "true",
+        })
+        present["changed"].as_bool.must_equal(true)
+      ensure
+        FileUtils.rm_rf(shim_dir)
       end
     end
 

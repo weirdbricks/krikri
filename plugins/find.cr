@@ -20,9 +20,9 @@ module Krikri
   # - file_type: file (default) | directory | link | any
   # - recurse: descend into subdirectories (default: false)
   # - depth: max levels to descend when recurse: true (default: unlimited)
-  # - hidden: include dotfiles/dotdirs (default: false) - a hidden
-  #   directory is skipped entirely (not descended into), matching
-  #   Ansible's os.walk-based behavior
+  # - hidden: include dotfiles (default: false) - only an entry whose own
+  #   basename starts with "." is filtered, so a hidden directory's
+  #   contents are still matched (find.py's os.path.basename check)
   # - size: minimum size in bytes (or negative for "at most"); accepts a
   #   b/k/m/g/t unit suffix
   # - age: minimum age (or negative for "at most"), same sign convention
@@ -191,8 +191,11 @@ module Krikri
       if (size = options.size_filter) && parse_size(size).nil?
         return PluginResult.new(changed: false, failed: true, msg: "failed to process size", size: size)
       end
+      if (limit = options.limit) && limit <= 0
+        return PluginResult.new(changed: false, failed: true, msg: "limit cannot be #{limit} (use None for unlimited)")
+      end
 
-      files, examined, skipped_paths, warnings = collect_matches(paths, options)
+      files, examined, skipped_paths, warnings, limited = collect_matches(paths, options)
 
       # Real find.py warns ONLY for the per-search-path failures (a
       # not-a-directory path, an UnknownEncoding hit, a non-EPERM/EACCES/
@@ -203,7 +206,13 @@ module Krikri
       # recorded by os.walk's onerror handler stays silent: msg unchanged,
       # no warnings key (see walk's rescue).
       extra = warnings.empty? ? nil : warnings
-      msg = extra ? "Not all paths examined, check warnings for details" : "All paths examined"
+      msg = if extra
+              "Not all paths examined, check warnings for details"
+            elsif limited
+              "Limit of matches reached"
+            else
+              "All paths examined"
+            end
 
       if extra
         return PluginResult.new(
@@ -235,11 +244,12 @@ module Krikri
       )
     end
 
-    private def collect_matches(paths : Array(String), options : Options) : {Array(JSON::Any), Int32, Hash(String, JSON::Any), Array(String)}
+    private def collect_matches(paths : Array(String), options : Options) : {Array(JSON::Any), Int32, Hash(String, JSON::Any), Array(String), Bool}
       files = [] of JSON::Any
       examined = 0
       skipped_paths = {} of String => JSON::Any
       warnings = [] of String
+      limited = false
 
       paths.each do |search_path|
         unless Dir.exists?(search_path)
@@ -255,17 +265,25 @@ module Krikri
           # filesystem object of the directories it yielded before the
           # failing one, and a helper-local counter would be unwound
           # with the exception.
-          entries = list_entries(search_path, options, skipped_paths)
-          entries.each do |entry_path, stat_or_errno|
-            examined += 1
-            next if !options.hidden && hidden_path?(entry_path, search_path)
+          reached = false
+          list_entries(search_path, options, skipped_paths).each do |listing|
+            # os.walk's own accounting: every name the root yielded is
+            # examined whether or not the depth/hidden filters keep it.
+            examined += listing.entries.size
+            listing.entries.each do |entry_path, stat_or_errno|
+              next if depth_excluded?(listing.depth, options)
+              next if !options.hidden && hidden_path?(entry_path)
 
-            if stat_hash = match(entry_path, stat_or_errno, options, skipped_paths, warnings)
-              files << JSON::Any.new(stat_hash)
+              if stat_hash = match(entry_path, stat_or_errno, options, skipped_paths, warnings)
+                files << JSON::Any.new(stat_hash)
+              end
+
+              reached = true if (limit = options.limit) && files.size == limit
+              break if reached
             end
-
-            break if (limit = options.limit) && files.size >= limit
+            break if reached
           end
+          limited ||= reached
         rescue ex : UnknownEncoding
           skipped_paths[search_path] = JSON::Any.new(ex.message.to_s)
           warnings << "Skipped '#{search_path}' path due to this access issue: #{ex.message}\n"
@@ -275,10 +293,9 @@ module Krikri
           warnings << "Skipped '#{search_path}' path due to this access issue: #{ex.message}\n"
           next
         end
-        break if (limit = options.limit) && files.size >= limit
       end
 
-      {files, examined, skipped_paths, warnings}
+      {files, examined, skipped_paths, warnings, limited}
     end
 
     # `paths:`/`patterns:`/`excludes:` accept Ansible's comma-
@@ -409,8 +426,36 @@ module Krikri
       ordered
     end
 
+    # One os.walk yield: a root's listing (its files then its dirs, the
+    # order real find iterates), with the depth its entries sit at.
+    private record Listing, depth : Int32, entries : Array(Tuple(String, EntryStat))
+
+    # find's own `if params['depth']:` gate: an unset OR ZERO depth is no
+    # limit at all (Python's falsiness), a negative one excludes every
+    # entry.
+    private def depth_filter(options : Options) : Int32?
+      depth = options.depth
+      return nil if depth.nil? || depth.zero?
+      depth
+    end
+
+    private def depth_excluded?(depth : Int32, options : Options) : Bool
+      limit = depth_filter(options)
+      !limit.nil? && depth > limit
+    end
+
+    # os.walk descends into every subdirectory at or inside the depth
+    # limit, so the one SITTING AT the limit is still listed (its entries
+    # are examined, then dropped by depth_excluded?) - recurse: false stops
+    # after the search path's own listing.
+    private def walk_into?(subdirectory_depth : Int32, options : Options) : Bool
+      return false unless options.recurse
+      limit = depth_filter(options)
+      limit.nil? || subdirectory_depth <= limit
+    end
+
     # Lists every path under search_path (not including search_path
-    # itself) up to the given depth - direct children are depth 1,
+    # itself) as os.walk yields them - direct children are depth 1,
     # matching real `find <path> -mindepth 1 -maxdepth N`'s own
     # numbering, which this replaces. Symlinked directories are descended
     # into only when follow: true, matching Ansible's own
@@ -419,23 +464,13 @@ module Krikri
     # either way), just not walked into. Unreadable directories are
     # skipped silently rather than failing the whole search, matching the
     # previous shell implementation's `2>/dev/null`.
-    private def list_entries(search_path : String, options : Options, skipped_paths : Hash(String, JSON::Any)) : Array(Tuple(String, EntryStat))
-      max_depth = if !options.recurse
-                    1
-                  elsif depth = options.depth
-                    depth
-                  else
-                    Int32::MAX
-                  end
-
-      entries = [] of Tuple(String, EntryStat)
-      walk(search_path, 1, max_depth, options, entries, skipped_paths)
-      entries
+    private def list_entries(search_path : String, options : Options, skipped_paths : Hash(String, JSON::Any)) : Array(Listing)
+      listings = [] of Listing
+      walk(search_path, 1, options, listings, skipped_paths)
+      listings
     end
 
-    private def walk(dir : String, current_depth : Int32, max_depth : Int32, options : Options, entries : Array(Tuple(String, EntryStat)), skipped_paths : Hash(String, JSON::Any)) : Nil
-      return if current_depth > max_depth
-
+    private def walk(dir : String, depth : Int32, options : Options, listings : Array(Listing), skipped_paths : Hash(String, JSON::Any)) : Nil
       files = [] of Tuple(String, EntryStat)
       dirs = [] of Tuple(String, EntryStat)
 
@@ -462,8 +497,7 @@ module Krikri
       # list it there (issue #905), and descending into each directory as
       # soon as it was listed interleaved a subtree's matches with its
       # siblings' instead of emitting the whole level first.
-      entries.concat(files)
-      entries.concat(dirs)
+      listings << Listing.new(depth, files + dirs)
 
       # Descent decision as os.walk makes it: every name in the dirs
       # bucket is walked unless it is a symlink and follow: false - follow
@@ -472,7 +506,8 @@ module Krikri
       dirs.each do |child_path, stat_or_errno|
         stat = stat_or_errno.as?(Hash(String, JSON::Any)) || next
         next unless stat["isdir"].as_bool || options.follow
-        walk(child_path, current_depth + 1, max_depth, options, entries, skipped_paths)
+        next unless walk_into?(depth, options)
+        walk(child_path, depth + 1, options, listings, skipped_paths)
       end
     rescue ex : File::Error
       # Ansible's os.walk(onerror=handle_walk_errors) - live-verified vs
@@ -516,20 +551,19 @@ module Krikri
       end
     end
 
-    # True if any path component between search_path and entry_path starts
-    # with "." - Ansible (os.walk-based) never descends into a hidden
-    # directory, so anything under one is hidden too, not just direct
-    # dotfiles.
-    private def hidden_path?(entry_path : String, search_path : String) : Bool
-      relative = entry_path.sub(/^#{Regex.escape(search_path)}\/?/, "")
-      relative.split("/").any?(&.starts_with?("."))
+    # find.py's own filter is `os.path.basename(fsname).startswith('.')`:
+    # only the entry's OWN name counts, so a hidden directory is dropped as
+    # a match while its contents (/a/.git/config) are still walked and
+    # matched.
+    private def hidden_path?(entry_path : String) : Bool
+      File.basename(entry_path).starts_with?(".")
     end
 
     private def matches_patterns?(basename : String, patterns : Array(String), use_regex : Bool) : Bool
       return true if patterns.empty?
 
       if use_regex
-        patterns.any? { |pattern| basename.matches?(Regex.new(pattern)) }
+        patterns.any? { |pattern| basename.matches?(Regex.new("\\A(?:#{pattern})")) }
       else
         patterns.any? { |pattern| File.match?(pattern, basename) }
       end
@@ -547,7 +581,10 @@ module Krikri
 
     private def matches_size?(stat_hash : Hash(String, JSON::Any), size_filter : String?) : Bool
       return true unless size_filter
-      return true if stat_hash["isdir"]?.try(&.as_bool)
+      # sizefilter only ever runs on a REGULAR file: find.py's file_type=any
+      # branch gates it on S_ISREG, and the directory/link branches never
+      # call it at all.
+      return true unless stat_hash["isreg"].as_bool
 
       threshold = parse_size(size_filter)
       return true unless threshold

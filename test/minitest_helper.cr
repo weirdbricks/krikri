@@ -12,6 +12,18 @@ require "yaml"
 
 Colorize.enabled = false
 
+# The throwaway git repos the suite creates must never sign their commits: a
+# developer's (or a wrapping tool's) `commit.gpgsign = true` makes every fixture
+# commit block on a gpg pinentry prompt, which stalls the shard until the
+# watchdog kills it. Nothing here needs a signature; the caller's own git config
+# entries are appended to, never replaced.
+existing_git_config = ENV["GIT_CONFIG_COUNT"]?.try(&.to_i?) || 0
+ENV["GIT_CONFIG_COUNT"] = (existing_git_config + 2).to_s
+ENV["GIT_CONFIG_KEY_#{existing_git_config}"] = "commit.gpgsign"
+ENV["GIT_CONFIG_VALUE_#{existing_git_config}"] = "false"
+ENV["GIT_CONFIG_KEY_#{existing_git_config + 1}"] = "tag.gpgsign"
+ENV["GIT_CONFIG_VALUE_#{existing_git_config + 1}"] = "false"
+
 # `Process.run/new(..., output: io, error: io)` - the same in-memory IO for
 # both streams, ~870 call sites across the suite - gives the child TWO pipes,
 # each drained by its own fiber into `io`. Under load those fibers interleave

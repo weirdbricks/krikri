@@ -1636,7 +1636,7 @@ module Krikri
       register_name = task.register
       return if register_name.nil? || register_name.empty?
 
-      if value = @registered_vars[@hosts.first.name][register_name]?
+      if value = @registered_vars[@run_once_elected[task]? || @hosts.first.name][register_name]?
         store_registered_var(host, register_name, value)
         @hv_generation += 1
       end
@@ -3108,18 +3108,14 @@ module Krikri
     # three of them is no longer obviously cheaper than the one script
     # the fallback already sends.
     #
-    # On ANY daemon failure this returns nil and the whole group is
-    # re-sent as a script. That re-execution window is now WIDER than the
-    # solo daemon path's, which narrows it to "the request never went
-    # out" and fails the task instead when a dispatched request's
-    # response was lost (SSHManager::DaemonDispatchUnknownError - a
-    # module that ran but reported nothing must not be re-run). The batch
-    # path still re-sends on ANY failure, deliberately: the alternative
-    # is leaving those members with no cache entry at all, which
-    # execute_batch_group's contract reads as "skipped", silently NOT
-    # running tasks the playbook asked for. A wrongly-repeated
-    # idempotent module is a far better failure than a silently dropped
-    # one.
+    # When the daemon request never went out this returns nil and the whole
+    # group is re-sent as a script. A request that WAS dispatched and whose
+    # response was lost (SSHManager::DaemonDispatchUnknownError) is a
+    # different matter: the steps may have run, so re-sending them could
+    # double-apply a non-idempotent module. Those members each get the
+    # daemon-unknown failure result instead - failing the task like the solo
+    # path does, and never leaving a member with no cache entry at all,
+    # which execute_batch_group's contract would read as "skipped".
     private def try_daemon_batch(host : Host, conn : ConnectionSettings, steps : Array(BatchScript::Step), vars : Hash(String, JSON::Any)? = nil) : Hash(Int32, JSON::Any)?
       return nil unless PluginManager.daemon_enabled?
       # SSM sessions are not SSH daemons; the script transport below is
@@ -3147,7 +3143,7 @@ module Krikri
 
       ssh_user = conn.user
       return nil if SSHManager.daemon_unavailable?(conn.conn_host, ssh_user, conn.port, become_user,
-                      SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, Passwords.connection(vars, host)))
+                      SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, SSHManager.password_for(conn.conn_host, ssh_user, conn.port), conn.ssh_executable))
 
       payload = steps.map do |step|
         {
@@ -3193,6 +3189,13 @@ module Krikri
           results[idx] = PluginManager.normalize_module_result(result)
         end
         results
+      rescue ex : SSHManager::DaemonDispatchUnknownError
+        # The batch reached the daemon and its answer did not come back: the
+        # steps may have run, so every member gets the unknown-dispatch
+        # verdict rather than a script re-send that could apply a
+        # non-idempotent module twice.
+        unknown = PluginManager.daemon_dispatch_unknown_result(ex, SSHUnreachableMsg.pipelining_enabled?(vars), conn.conn_host)
+        steps.each_index.each_with_object(Hash(Int32, JSON::Any).new) { |idx, failed| failed[idx] = unknown }
       rescue
         nil
       end

@@ -94,6 +94,34 @@ module Krikri
     #   msg, owner, path, size, state, uid).
     private ATTR_FAIL_KEY_ORDER = %w[changed checksum gid group mode msg owner path size state uid]
 
+    # A refused owner:/group: syscall (EPERM for an unprivileged user,
+    # EACCES, ...). basic.py's set_owner_if_different/set_group_if_different
+    # fail_json(path=..., msg='chown failed'/'chgrp failed',
+    # exception=...) for it, so the task fails instead of the unchanged
+    # ok this plugin used to report.
+    class AttributeSyscallError < Exception
+      getter attr : PluginHelpers::FileAttrs::Attr
+      getter original : File::Error
+      getter path : String
+
+      def initialize(@attr : PluginHelpers::FileAttrs::Attr, @path : String, @original : File::Error)
+        super(original.message || "file syscall failed")
+      end
+    end
+
+    # A chmod OSError basic.py's set_mode_if_different re-raises (only a
+    # broken link's ENOENT/ELOOP is caught): the module dies with an
+    # uncaught exception, so the controller reports the generic
+    # "Task failed: Module failed: <errno text>" brief with no module
+    # result at all.
+    class AttributeSyscallCrash < Exception
+      getter detail : String
+
+      def initialize(@detail : String)
+        super(@detail)
+      end
+    end
+
     property? check_mode : Bool
     property? diff_mode : Bool
 
@@ -249,6 +277,36 @@ module Krikri
         end
       end
 
+      # force: (Ansible's copy-writer default True): when dest
+      # already exists and force: is explicitly false, Ansible leaves
+      # the file untouched and reports plain
+      # ok/changed: false - NOT a failure (live-verified against
+      # ansible-core 2.19.4). force: false only guards an OVERWRITE of an
+      # EXISTING file - it never blocks the initial CREATE of a dest that
+      # doesn't exist yet (Ansible's copy.py only takes this branch
+      # inside its own `if os.path.exists(dest)` check). Missing the
+      # `File.exists?(dest)` guard here (copy.cr's own #handle_file_copy
+      # already has it, at the `unless force` check nested inside `if
+      # File.exists?(dest)`) meant a template: task with force: false
+      # skipped creating a BRAND NEW dest on its very first cold run,
+      # reporting "File already exists" for a file that never existed
+      # (round 811059/812xxx, cchurch.uwsgi's own `uwsgi_conf_force:
+      # false` default) - Ansible creates it fine.
+      if File.exists?(dest) && !true?(@params["force"]?, default: true)
+        # Ansible's result here is ONLY {dest, src, changed} - no msg key at
+        # all (live-verified vs 2.19.11 via a registered result: src is
+        # the rendered-source path, here the action plugin's
+        # _rendered_from_template). The old "File already exists" msg was
+        # an extra success key Ansible does not emit.
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          dest: dest,
+          src: @params["_rendered_from_template"]?.presence || "template",
+          key_order: NOOP_KEY_ORDER
+        )
+      end
+
       # Check if content is identical (idempotency)
       changed = true
       if File.exists?(dest)
@@ -269,36 +327,6 @@ module Krikri
       # reports changed: true and ends up a regular file.
       if !true?(@params["follow"]?) && File.symlink?(dest)
         changed = true
-      end
-
-      # force: (Ansible's copy-writer default True): when dest
-      # already exists with DIFFERENT content and force: is explicitly
-      # false, Ansible leaves the file untouched and reports plain
-      # ok/changed: false - NOT a failure (live-verified against
-      # ansible-core 2.19.4). force: false only guards an OVERWRITE of an
-      # EXISTING file - it never blocks the initial CREATE of a dest that
-      # doesn't exist yet (Ansible's copy.py only takes this branch
-      # inside its own `if os.path.exists(dest)` check). Missing the
-      # `File.exists?(dest)` guard here (copy.cr's own #handle_file_copy
-      # already has it, at the `unless force` check nested inside `if
-      # File.exists?(dest)`) meant a template: task with force: false
-      # skipped creating a BRAND NEW dest on its very first cold run,
-      # reporting "File already exists" for a file that never existed
-      # (round 811059/812xxx, cchurch.uwsgi's own `uwsgi_conf_force:
-      # false` default) - Ansible creates it fine.
-      if changed && File.exists?(dest) && !true?(@params["force"]?, default: true)
-        # Ansible's result here is ONLY {dest, src, changed} - no msg key at
-        # all (live-verified vs 2.19.11 via a registered result: src is
-        # the rendered-source path, here the action plugin's
-        # _rendered_from_template). The old "File already exists" msg was
-        # an extra success key Ansible does not emit.
-        return PluginResult.new(
-          changed: false,
-          failed: false,
-          dest: dest,
-          src: @params["_rendered_from_template"]?.presence || "template",
-          key_order: NOOP_KEY_ORDER
-        )
       end
 
       # Generate diff if in diff mode and content changed
@@ -361,6 +389,10 @@ module Krikri
         attribute_diff = file_attribute_diff(dest)
         begin
           attributes_fixed = apply_file_attributes(dest)
+        rescue ex : AttributeSyscallError
+          return attribute_failure(ex, content_sha1)
+        rescue ex : AttributeSyscallCrash
+          return PluginResult.module_crash(ex.detail, include_detail: false)
         rescue ex : OwnerLookupFailure
           # Real's copy module (template: delegates to it) fails the
           # chown/chgrp lookup with the module's own fail_json result -
@@ -690,6 +722,10 @@ module Krikri
       # file.cr's own handling)
       begin
         apply_file_attributes(dest)
+      rescue ex : AttributeSyscallError
+        return attribute_failure(ex, content_sha1)
+      rescue ex : AttributeSyscallCrash
+        return PluginResult.module_crash(ex.detail, include_detail: false)
       rescue ex : OwnerLookupFailure
         # Same copy-module fail_json shape as the identical-content branch
         # above (live-verified vs ansible 2.19, issue #514).
@@ -877,8 +913,9 @@ module Krikri
 
     # Apply file attributes (owner, group, mode). Returns true if anything
     # actually changed on disk (so the identical-content caller can report
-    # `changed` like Ansible when it reconciles an attribute), false
-    # otherwise - including when nothing was stale or an apply failed.
+    # `changed` like Ansible when it reconciles an attribute), false when
+    # nothing was stale. A refused chown/chgrp/chmod syscall raises the
+    # task failure basic.py's setters produce instead of answering false.
     private def apply_file_attributes(path : String) : Bool
       before = File.info?(path, follow_symlinks: false)
 
@@ -889,20 +926,21 @@ module Krikri
       secontext_will_change = !pending_secontext_change(path).nil?
       apply_secontext(path)
 
-      # owner/group/mode - the shared BasePlugin helper: resolves the
-      # names first (so an unknown user/group raises the same
-      # "chown/chgrp failed: failed to look up ..." text Ansible's
-      # basic.py fails with, live-verified vs 2.19.11) and applies via
-      # File.chown/File.chmod, shelling to chmod only for a symbolic
-      # mode (the octal-vs-symbolic split and the all-digit-is-octal
-      # rule it implements are documented on that helper). The old code
-      # here shelled out to chown/chgrp with stdout, stderr AND the exit
-      # status all discarded, so a template task whose group: named a
-      # nonexistent group silently reported changed where real fails the
-      # task (gokev.motd-splash round 5210000: `group: wheel` on Ubuntu
-      # - ansible "chgrp failed: failed to look up group wheel",
-      # krikri changed=1).
-      apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
+      # owner/group/mode. The names resolve first (so an unknown
+      # user/group raises the same "chown/chgrp failed: failed to look
+      # up ..." text Ansible's basic.py fails with, live-verified vs
+      # 2.19.11); a REFUSED chown/chgrp syscall then raises
+      # AttributeSyscallError instead of being swallowed, because
+      # basic.py's setters fail_json(path=..., msg='chown failed',
+      # exception=...) on it - the old code shelled out to chown/chgrp
+      # with stdout, stderr AND the exit status all discarded, so a
+      # template task whose group: named a nonexistent group silently
+      # reported changed where real fails the task
+      # (gokev.motd-splash round 5210000: `group: wheel` on Ubuntu -
+      # ansible "chgrp failed: failed to look up group wheel", krikri
+      # changed=1).
+      apply_owner_group(path)
+      apply_mode(path, @params["mode"]?)
 
       # attributes: (chattr flags) runs LAST, matching file.cr's own
       # attribute-application order.
@@ -916,6 +954,79 @@ module Krikri
                        before.group_id != after.group_id
       end
       secontext_will_change || attr_will_change
+    end
+
+    # basic.py's set_owner_if_different/set_group_if_different: resolve
+    # the requested name (an unresolvable one raises OwnerLookupFailure
+    # from the resolvers), compare, and only then chown - an
+    # already-correct owner never reaches the syscall, which is exactly
+    # why real doesn't fail on a read-only filesystem or a non-root run
+    # against its own file. A refused syscall raises
+    # AttributeSyscallError - lchown's EPERM for a target owner the
+    # running user may not hand the file to.
+    private def apply_owner_group(path : String) : Nil
+      current = File.info?(path, follow_symlinks: false)
+
+      if owner = @params["owner"]?
+        uid = resolve_owner_uid(owner)
+        if current.nil? || current.owner_id.to_s != uid.to_s
+          begin
+            File.chown(path, uid: uid, gid: -1)
+          rescue ex : File::Error
+            raise AttributeSyscallError.new(PluginHelpers::FileAttrs::Attr::Owner, path, ex)
+          end
+        end
+      end
+
+      return unless group = @params["group"]?
+      gid = resolve_group_gid(group)
+      if current.nil? || current.group_id.to_s != gid.to_s
+        begin
+          File.chown(path, uid: -1, gid: gid)
+        rescue ex : File::Error
+          raise AttributeSyscallError.new(PluginHelpers::FileAttrs::Attr::Group, path, ex)
+        end
+      end
+    end
+
+    # basic.py's set_mode_if_different mode step: all-digit strings parse
+    # as octal (leading zero or not), anything symbolic goes to the real
+    # chmod binary. An OSError other than a broken link's ENOENT/ELOOP is
+    # reraised by basic.py, which kills the module (AttributeSyscallCrash).
+    private def apply_mode(path : String, mode : String?) : Nil
+      return unless mode
+      if mode =~ /\A0?[0-7]{3,4}\z/
+        begin
+          File.chmod(path, mode.to_i(8))
+        rescue ex : File::Error
+          errno = ex.os_error
+          unless errno && errno.in?(Errno::ENOENT, Errno::ELOOP)
+            raise AttributeSyscallCrash.new(PluginHelpers::FileAttrs.os_error_text(ex, path))
+          end
+        end
+      else
+        Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
+      end
+    end
+
+    # fail_json(path=..., msg='chown failed'/'chgrp failed',
+    # exception=...): the bare msg, the OSError text (chown only), the
+    # failing path and its stat block, plus the rendered content's sha1
+    # the template action injects into any result lacking one.
+    private def attribute_failure(ex : AttributeSyscallError, content_sha1 : String) : PluginResult
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(ex.attr),
+        checksum: content_sha1,
+        path: ex.path,
+        key_order: ATTR_FAIL_KEY_ORDER
+      )
+      if exception = PluginHelpers::FileAttrs.syscall_exception(ex.attr, ex.path, ex.original)
+        result.extra["exception"] = JSON::Any.new(exception)
+      end
+      add_path_info(result, ex.path)
+      result
     end
 
     # output_encoding: encodes the rendered content into the requested

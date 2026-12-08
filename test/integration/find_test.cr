@@ -273,6 +273,20 @@ describe "find plugin" do
     result["msg"].as_s.must_include("paths")
   end
 
+  describe "size:" do
+    it "applies only to regular files, so a symlink matches regardless (find.py gates sizefilter on S_ISREG)" do
+      dir = File.join(tmp_dir, "size-links")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "small.txt"), "x")
+      File.write(File.join(dir, "big.txt"), "x" * 5000)
+      File.symlink(File.join(dir, "big.txt"), File.join(dir, "link"))
+
+      result = PluginSpecHelper.run("find", {"paths" => dir, "patterns" => "*", "file_type" => "any", "size" => "1000"})
+
+      paths_of(result).must_equal([File.join(dir, "big.txt"), File.join(dir, "link")])
+    end
+  end
+
   it "never reports changed" do
     result = PluginSpecHelper.run("find", {"paths" => tmp_dir})
 
@@ -422,6 +436,124 @@ describe "find plugin" do
       result = PluginSpecHelper.run("find", {"paths" => limit_dir, "patterns" => "*.txt", "limit" => "10"})
 
       result["matched"].as_i64.must_equal(2)
+    end
+
+    it "reports 'Limit of matches reached' and examines the whole listing it stopped in" do
+      # file.py adds each os.walk root's len(files)+len(dirs) to `looked`
+      # BEFORE iterating it and sets msg='Limit of matches reached' when the
+      # count lands exactly on limit (live-verified vs 2.21.6: three
+      # top-level entries, limit 1 -> examined 3, matched 1, that msg).
+      limit_dir = File.join(tmp_dir, "limit-msg")
+      Dir.mkdir_p(limit_dir)
+      File.write(File.join(limit_dir, "f0.txt"), "x")
+      File.write(File.join(limit_dir, "f1.txt"), "x")
+      File.write(File.join(limit_dir, "f2.txt"), "x")
+
+      result = PluginSpecHelper.run("find", {"paths" => limit_dir, "patterns" => "*.txt", "limit" => "1"})
+
+      result["matched"].as_i64.must_equal(1)
+      result["examined"].as_i64.must_equal(3)
+      result["msg"].as_s.must_equal("Limit of matches reached")
+    end
+
+    it "keeps walking the next search path after reaching the limit, like real's own loop" do
+      first = File.join(tmp_dir, "limit-paths-a")
+      second = File.join(tmp_dir, "limit-paths-b")
+      Dir.mkdir_p(first)
+      Dir.mkdir_p(second)
+      File.write(File.join(first, "a.txt"), "x")
+      File.write(File.join(second, "b.txt"), "x")
+
+      result = PluginSpecHelper.run("find", {"paths" => "#{first},#{second}", "patterns" => "*.txt", "limit" => "1"})
+
+      result["matched"].as_i64.must_equal(2)
+      result["examined"].as_i64.must_equal(2)
+      result["msg"].as_s.must_equal("Limit of matches reached")
+    end
+
+    it "fails a limit: of zero or less with real's own message" do
+      zero = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "*.txt", "limit" => "0"})
+      zero["failed"].as_bool.must_equal(true)
+      zero["msg"].as_s.must_equal("limit cannot be 0 (use None for unlimited)")
+
+      negative = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "*.txt", "limit" => "-2"})
+      negative["failed"].as_bool.must_equal(true)
+      negative["msg"].as_s.must_equal("limit cannot be -2 (use None for unlimited)")
+    end
+  end
+
+  describe "use_regex:" do
+    it "anchors patterns at the start of the basename like re.match" do
+      dir = File.join(tmp_dir, "regex-anchor")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "foo.txt"), "x")
+      File.write(File.join(dir, "xfoo.txt"), "x")
+
+      result = PluginSpecHelper.run("find", {"paths" => dir, "patterns" => "foo", "use_regex" => "true"})
+
+      paths_of(result).must_equal([File.join(dir, "foo.txt")])
+    end
+
+    it "anchors excludes too (re.match is used for both)" do
+      dir = File.join(tmp_dir, "regex-anchor-excludes")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "foo.txt"), "x")
+      File.write(File.join(dir, "xfoo.txt"), "x")
+
+      result = PluginSpecHelper.run("find", {"paths" => dir, "patterns" => ".*", "excludes" => "foo", "use_regex" => "true"})
+
+      paths_of(result).must_equal([File.join(dir, "xfoo.txt")])
+    end
+  end
+
+  describe "hidden:" do
+    it "filters the entry's own basename, so a hidden directory's contents are still matched" do
+      # find.py's filter is `os.path.basename(fsname).startswith('.')`; it
+      # never prunes a hidden directory from the walk (live-verified vs
+      # 2.21.6: /a/.git/config is matched by default, /a/.git is not).
+      dir = File.join(tmp_dir, "hidden-basename")
+      Dir.mkdir_p(File.join(dir, ".git"))
+      File.write(File.join(dir, ".git", "config"), "x")
+      File.write(File.join(dir, "top.txt"), "x")
+
+      result = PluginSpecHelper.run("find", {"paths" => dir, "patterns" => "*", "recurse" => "true", "file_type" => "any"})
+
+      paths_of(result).must_equal([File.join(dir, ".git", "config"), File.join(dir, "top.txt")])
+    end
+  end
+
+  describe "depth:" do
+    it "counts the listing one level past the limit in examined, like os.walk" do
+      # real descends into a directory sitting AT the depth limit and counts
+      # its entries before its depth filter drops them (live-verified vs
+      # 2.21.6: depth 1 over root{a.txt, b.log, sub{a.txt}} -> examined 4).
+      dir = File.join(tmp_dir, "depth-examined")
+      Dir.mkdir_p(File.join(dir, "sub"))
+      File.write(File.join(dir, "a.txt"), "a")
+      File.write(File.join(dir, "b.log"), "b")
+      File.write(File.join(dir, "sub", "c.txt"), "c")
+
+      result = PluginSpecHelper.run("find", {"paths" => dir, "patterns" => "*", "recurse" => "true", "depth" => "1"})
+
+      result["examined"].as_i64.must_equal(4)
+      paths_of(result).must_equal([File.join(dir, "a.txt"), File.join(dir, "b.log")])
+    end
+
+    it "treats depth: 0 as no limit at all (Python's falsy `if params['depth']`)" do
+      result = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "*.txt", "recurse" => "true", "depth" => "0"})
+
+      paths_of(result).must_equal([
+        File.join(tmp_dir, "a.txt"),
+        File.join(tmp_dir, "sub", "c.txt"),
+        File.join(tmp_dir, "sub", "subsub", "d.txt"),
+      ])
+    end
+
+    it "excludes every entry for a negative depth" do
+      result = PluginSpecHelper.run("find", {"paths" => tmp_dir, "patterns" => "*", "recurse" => "true", "depth" => "-1"})
+
+      result["matched"].as_i64.must_equal(0)
+      result["examined"].as_i64.must_equal(3)
     end
   end
 

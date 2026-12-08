@@ -134,6 +134,12 @@ module Krikri
     # warnings) instead of the systemd module's - the action plugin
     # dispatched to `service`, not `systemd`.
     @generic_service_module = false
+    # True when the resolved module is `ansible.legacy.sysvinit` - the
+    # ansible_service_mgr fact value "sysvinit" or an explicit
+    # `use: sysvinit`. That module's result shape (name/changed/status,
+    # never the generic module's name/enabled/state/changed) and its
+    # wording are its own, so #execute routes to #run_sysvinit_module.
+    @sysvinit_module = false
 
     def initialize(config : JSON::Any)
       super(config)
@@ -229,8 +235,11 @@ module Krikri
         return with_systemd_warnings(PluginResult.new(changed: false, failed: true, msg: error))
       end
 
+      if @sysvinit_module
+        return run_sysvinit_module(name, state, enabled)
+      end
+
       changed = false
-      messages = [] of String
 
       # Handle enabled/disabled
       if enabled
@@ -239,7 +248,6 @@ module Krikri
           return with_systemd_warnings(failure)
         end
         changed ||= result[:changed]
-        messages << result[:message] unless result[:message].empty?
         # Ansible's systemd module reports the unit's NEW enabled state in
         # result['enabled'] - which is always the requested value (the
         # unchanged case is exactly the case where the old state already
@@ -254,7 +262,6 @@ module Krikri
           return with_systemd_warnings(failure)
         end
         changed ||= result[:changed]
-        messages << result[:message] unless result[:message].empty?
         # Ansible's systemd module echoes the requested state, except that
         # its restarted/reloaded branch settles result['state'] on
         # "started" (both actions leave the unit running).
@@ -263,29 +270,8 @@ module Krikri
         end
       end
 
-      msg = messages.empty? ? "No changes needed" : messages.join(", ")
-      if @check_mode && !messages.empty?
-        msg += " (check mode)"
-      end
-
-      if @manager == Manager::Systemd && @generic_service_module
-        # `use: service` runs the generic service module even after it
-        # detects systemd, so the registered result is that module's, not
-        # the systemd module's: its exit_json passes only name, [enabled],
-        # [state] and changed on success - no status dict and no msg.
-        # Live-verified against ansible-core 2.19.11 on this systemd host:
-        # `service: {name: systemd-journald, state: started, enabled:
-        # true, use: service}` registers exactly {name, changed, enabled,
-        # state, failed}.
-        result = PluginResult.new(
-          changed: changed,
-          failed: false,
-          name: name,
-          key_order: ["name", "changed", "enabled", "state"],
-        )
-        result.extra["enabled"] = JSON.parse(@result_enabled.to_json) unless @result_enabled.nil?
-        result.extra["state"] = JSON.parse(@result_state.to_json) unless @result_state.nil?
-        return with_systemd_warnings(result)
+      if generic_service_module?
+        return with_systemd_warnings(generic_service_result(name, changed))
       end
 
       if @manager == Manager::Systemd
@@ -314,14 +300,251 @@ module Krikri
         return with_systemd_warnings(result)
       end
 
-      # Non-systemd managers keep the historical shape (Ansible's generic
-      # service module result differs per init system and is not pinned
-      # by any live capture yet).
-      with_systemd_warnings(PluginResult.new(
+      with_systemd_warnings(generic_service_result(name, changed))
+    end
+
+    # Whether the resolved module is the GENERIC `service` module: an
+    # explicit `use: service`, or any manager the fact resolved to
+    # something other than systemd/sysvinit (whose own modules are
+    # handled above). Its exit_json shape is the same whatever init
+    # system its own detection landed on.
+    private def generic_service_module? : Bool
+      return true if @generic_service_module
+      @manager != Manager::Systemd
+    end
+
+    # The generic `service` module's own exit_json: name first, then
+    # [enabled], [state] and changed. No status dict, no msg. `enabled`
+    # is the REQUESTED value (the module echoes module.params['enabled']
+    # on both exits); `state` is the settled one - 'started' for
+    # started/reloaded/restarted, 'stopped' for anything else, and only
+    # when a state: was given at all.
+    private def generic_service_result(name : String, changed : Bool) : PluginResult
+      result = PluginResult.new(
         changed: changed,
         failed: false,
-        msg: msg,
-      ))
+        name: name,
+        key_order: ["name", "changed", "enabled", "state"],
+      )
+      if enabled = @params["enabled"]?
+        result.extra["enabled"] = JSON::Any.new(true?(enabled))
+      end
+      if state = @params["state"]?
+        result.extra["state"] = JSON::Any.new({"reloaded", "restarted", "started"}.includes?(state) ? "started" : "stopped")
+      end
+      result
+    end
+
+    # ------------------------------------------------------------------
+    # modules/sysvinit.py - the result shape the fact `sysvinit` (or an
+    # explicit `use: sysvinit`) resolves to. Same commands and ordering
+    # as #use_sysv's chain, but the module's own status dict, wording and
+    # change accounting: name/changed/status, with a status entry for
+    # `enabled` (always) plus one for the raw state: string, each holding
+    # the changed flag and - once a command actually ran - its
+    # rc/stdout/stderr triple.
+    # ------------------------------------------------------------------
+
+    private def run_sysvinit_module(name : String, state : String?, enabled : String?) : PluginResult
+      warnings = [] of String
+      is_started = sysvinit_started?(name, warnings)
+      status_enabled = sysvinit_status_entry
+      changed = false
+
+      run_enabled = enabled.nil? ? nil : true?(enabled)
+      unless run_enabled.nil?
+        if run_enabled != (@rc_start_links > 0)
+          changed = true
+          status_enabled["changed"] = JSON::Any.new(true)
+        end
+        if !@check_mode && status_enabled["changed"].as_bool
+          command =
+            if run_enabled
+              if updatercd = @tools["update-rc.d"]?
+                "#{updatercd} #{name} defaults"
+              elsif chkconfig = @tools["chkconfig"]?
+                "#{chkconfig} #{name} on"
+              end
+            else
+              if updatercd = @tools["update-rc.d"]?
+                "#{updatercd} #{name} disable"
+              elsif chkconfig = @tools["chkconfig"]?
+                "#{chkconfig} #{name} off"
+              end
+            end
+          if command
+            output = remote_exec(command)
+            status_enabled["rc"] = JSON::Any.new(output[:exit_code].to_i64)
+            status_enabled["stdout"] = JSON::Any.new(output[:stdout].to_s)
+            status_enabled["stderr"] = JSON::Any.new(output[:stderr].to_s)
+            if output[:stderr].to_s.includes?("illegal runlevel specified")
+              result = PluginResult.new(
+                changed: changed,
+                failed: true,
+                msg: "Illegal runlevel specified for enable operation on service #{name}",
+                name: name,
+                key_order: ["msg", "name", "changed", "status", "failed"]
+              )
+              result.extra["status"] = JSON::Any.new({"enabled" => JSON::Any.new(status_enabled)})
+              result.extra["warnings"] = JSON.parse(warnings.to_json) unless warnings.empty?
+              return result
+            end
+          end
+        end
+      end
+
+      status_state = sysvinit_status_entry
+      if state
+        action = state.downcase.sub(/p?ed$/, "")
+        if action == "restart"
+          changed = true
+          status_state["changed"] = JSON::Any.new(true)
+          unless @check_mode
+            {"stop", "start"}.each do |verb|
+              if failure = sysvinit_runme(verb, action, name, warnings)
+                return failure
+              end
+              sleep_for = @params["sleep"]?.try(&.to_i?) || 1
+              remote_exec("sleep #{sleep_for}") if sleep_for > 0
+            end
+            status_state["rc"] = JSON::Any.new(@sysvinit_rc.to_i64)
+            status_state["stdout"] = JSON::Any.new(@sysvinit_stdout)
+            status_state["stderr"] = JSON::Any.new(@sysvinit_stderr)
+          end
+        elsif is_started != (action == "start")
+          changed = true
+          status_state["changed"] = JSON::Any.new(true)
+          unless @check_mode
+            if failure = sysvinit_runme(action, action, name, warnings)
+              return failure
+            end
+            status_state["rc"] = JSON::Any.new(@sysvinit_rc.to_i64)
+            status_state["stdout"] = JSON::Any.new(@sysvinit_stdout)
+            status_state["stderr"] = JSON::Any.new(@sysvinit_stderr)
+          end
+        elsif is_started == (action == "stop")
+          changed = true
+          status_state["changed"] = JSON::Any.new(true)
+          unless @check_mode
+            if failure = sysvinit_runme(action, action, name, warnings)
+              return failure
+            end
+            status_state["rc"] = JSON::Any.new(@sysvinit_rc.to_i64)
+            status_state["stdout"] = JSON::Any.new(@sysvinit_stdout)
+            status_state["stderr"] = JSON::Any.new(@sysvinit_stderr)
+          end
+        end
+      end
+
+      result = PluginResult.new(
+        changed: changed,
+        failed: false,
+        name: name,
+        key_order: ["name", "changed", "status", "warnings"]
+      )
+      result.extra["status"] = sysvinit_status_json(state || "null", status_enabled, status_state)
+      result.extra["warnings"] = JSON.parse(warnings.to_json) unless warnings.empty?
+      result
+    end
+
+    @sysvinit_rc = 0
+    @sysvinit_stdout = ""
+    @sysvinit_stderr = ""
+
+    # sysvinit.py's runme closure: one init-system verb with the task's
+    # arguments, failing the module on a non-zero rc with the triple in
+    # the result. The command itself comes from #run_sysv - the same
+    # `service <name> <verb>` / init-script pair real resolves, so a host
+    # whose `service` binary exists runs exactly what the generic module
+    # runs there too.
+    private def sysvinit_runme(verb : String, action : String, name : String, warnings : Array(String)) : PluginResult?
+      output = run_sysv(name, verb)
+      @sysvinit_rc = output[:exit_code]
+      @sysvinit_stdout = output[:stdout].to_s
+      @sysvinit_stderr = output[:stderr].to_s
+      return nil if @sysvinit_rc == 0
+
+      result = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Failed to #{action} service: #{name}",
+        key_order: ["rc", "stdout", "stderr", "failed", "msg", "stdout_lines", "stderr_lines", "changed", "exception"]
+      )
+      result.extra["rc"] = JSON::Any.new(@sysvinit_rc.to_i64)
+      result.extra["stdout"] = JSON::Any.new(@sysvinit_stdout)
+      result.extra["stderr"] = JSON::Any.new(@sysvinit_stderr)
+      result.extra["warnings"] = JSON.parse(warnings.to_json) unless warnings.empty?
+      result
+    end
+
+    # sysvinit.py's status heuristics, which are NOT the generic
+    # module's: its own stopped/started keyword lists, then the "bad"
+    # LSB return codes, then a rc==0 guess. An undecidable status warns
+    # ("Unable to determine if service is up, assuming it is down") and
+    # counts as stopped.
+    private def sysvinit_started?(name : String, warnings : Array(String)) : Bool
+      is_started = false
+      worked = false
+      output = if service_cmd = @svc_cmd
+                 remote_exec("#{service_cmd} #{name} status")
+               else
+                 remote_exec("#{@svc_initscript} status")
+               end
+      rc = output[:exit_code]
+      out = output[:stdout].to_s
+
+      if name == "iptables" && out.includes?("ACCEPT")
+        worked = true
+        is_started = true
+      end
+
+      if !worked && out.count('\n') <= 1
+        cleanout = out.downcase.gsub(name.downcase, "")
+        {"stop", "is dead ", "dead but ", "could not access pid file", "inactive"}.each do |stopped|
+          if cleanout.includes?(stopped)
+            worked = true
+            break
+          end
+        end
+        unless worked
+          {"run", "start", "active"}.each do |started_status|
+            if cleanout.includes?(started_status) && !cleanout.includes?("not ")
+              is_started = true
+              worked = true
+              break
+            end
+          end
+        end
+      end
+
+      worked = true if !worked && {1, 2, 3, 4, 69}.includes?(rc)
+      if !worked && rc == 0
+        is_started = true
+        worked = true
+      end
+
+      warnings << "Unable to determine if service is up, assuming it is down" unless worked
+      is_started
+    end
+
+    private def sysvinit_status_entry : Hash(String, JSON::Any)
+      entry = Hash(String, JSON::Any).new
+      entry["changed"] = JSON::Any.new(false)
+      entry["rc"] = JSON::Any.new(nil)
+      entry["stdout"] = JSON::Any.new(nil)
+      entry["stderr"] = JSON::Any.new(nil)
+      entry
+    end
+
+    # result['status']: `enabled` first, then the RAW state string as the
+    # key - Python's setdefault(module.params['state'], {}) runs before
+    # the state action is gated on, so a stateless enabled:-only task
+    # carries a `null` entry too.
+    private def sysvinit_status_json(key : String, enabled_entry : Hash(String, JSON::Any), state_entry : Hash(String, JSON::Any)) : JSON::Any
+      outer = Hash(String, JSON::Any).new
+      outer["enabled"] = JSON::Any.new(enabled_entry)
+      outer[key] = JSON::Any.new(state_entry)
+      JSON::Any.new(outer)
     end
 
     # ------------------------------------------------------------------
@@ -370,6 +593,10 @@ module Krikri
       when "systemd"
         return use_systemd(name)
       when "sysvinit"
+        # Ansible's action plugin resolves `use` to a MODULE name, and
+        # sysvinit is one of the builtin service-manager modules - the
+        # sysvinit module runs, with its own result shape (#run_sysvinit_module).
+        @sysvinit_module = true
         return use_sysv(name)
       when "service"
         # `use: service` names Ansible's GENERIC service module, not the
@@ -412,8 +639,25 @@ module Krikri
       if PluginHelpers::ServiceMgrFact.runs_systemd_module?(use_param, fact_mgr)
         return use_systemd(name)
       end
+      # `sysvinit` names a module too (ansible.builtin.sysvinit), so the
+      # fact routes to that module rather than to the generic service
+      # module's own SysV chain. A fact naming no module at all - a
+      # container whose PID 1 is "sleep", "openwrt_init" (whose module
+      # ansible-core no longer ships), "dinit", ... - falls through to
+      # the generic service module below, which is where the action
+      # plugin's has_plugin() check lands.
+      @sysvinit_module = sysvinit_module_fact?(use_param, fact_mgr)
 
       use_detected_service(name, systemd, upstart_conf)
+    end
+
+    # The sysvinit arm of the service action plugin's fact routing: an
+    # absent/auto `use:` plus the fact value "sysvinit" resolves the
+    # module name `sysvinit`, and ServiceMgrFact's own runs_systemd_module?
+    # predicate covers only the systemd module.
+    private def sysvinit_module_fact?(use_param : String?, fact_mgr : String?) : Bool
+      return false unless use_param.nil? || use_param.empty? || use_param.downcase == "auto"
+      fact_mgr == "sysvinit"
     end
 
     # Ansible's generic `service` module's own detection chain
@@ -581,6 +825,18 @@ module Krikri
 
     private def use_sysv(name : String) : String?
       @manager = Manager::SysV
+
+      # modules/sysvinit.py's own tooling: update-rc.d, else chkconfig
+      # (no insserv - that is the generic module's chain), and only
+      # fail_if_missing on the INIT SCRIPT. Its empty extra leaves a
+      # trailing ": " in the message, unlike the generic module's
+      # ": host".
+      if @sysvinit_module
+        @enable_cmd = @svc_initscript.nil? ? nil : (@tools["update-rc.d"]? || @tools["chkconfig"]?)
+        @svc_cmd = @tools["service"]?
+        return nil unless @svc_initscript.nil?
+        return "Could not find the requested service #{name}: "
+      end
 
       # Enable/disable tool, in Ansible's own precedence order - and,
       # as there, ONLY when this service actually has an init script.
@@ -1004,8 +1260,19 @@ module Krikri
         # by side).
         failure("Unable to #{action} service #{name}: #{result[:stderr]}")
       else
-        verb = action == "start" ? "start" : action
-        failure("Failed to #{verb} service: #{result[:stderr].to_s.empty? ? result[:stdout] : result[:stderr]}")
+        # The generic service module's own failure (modules/service.py,
+        # main): the command's stderr is the WHOLE msg when there is any,
+        # else its stdout - no "Failed to <verb> service: " prefix, no
+        # name. Upstart's "Job is already running" is the one exception:
+        # a start whose stderr says so is treated as success (upstart got
+        # confused - a job can be reported missing by initctl and still
+        # be running), and rides the ordinary changed verdict.
+        stderr = result[:stderr].to_s
+        if stderr.includes?("Job is already running")
+          changed(success_message)
+        else
+          failure(stderr.empty? ? result[:stdout].to_s : stderr)
+        end
       end
     end
 

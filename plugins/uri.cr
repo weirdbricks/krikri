@@ -65,6 +65,20 @@ module Krikri
 
     MAX_REDIRECTS = 10
 
+    # urllib's http_error_302 raises an HTTPError when the redirect budget
+    # runs out, carrying the last redirect's status code and the "infinite
+    # loop" wording fetch_url turns into info['msg'] - not a -1 connection
+    # failure. The response headers ride along the way real's HTTPError
+    # (e.info()) does.
+    class RedirectLoopError < Exception
+      getter status_code : Int32
+      getter headers : HTTP::Headers
+
+      def initialize(@status_code : Int32, reason : String, @headers : HTTP::Headers)
+        super("HTTP Error #{@status_code}: The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n#{reason}")
+      end
+    end
+
     def execute : PluginResult
       # uri's own Ansible action plugin opts out of check mode
       # (`_supports_check_mode = False` in plugins/action/uri.py), so
@@ -247,6 +261,13 @@ module Krikri
       begin
         status, headers, body, redirected, final_url, reason = request(url, method, username, password, src_body, last_mod_time: last_mod_time, cookie_acc: cookie_acc)
       rescue ex
+        # urllib's redirect handler raises an HTTPError when the redirect
+        # budget runs out: fetch_url catches it as status=<redirect code>
+        # with its "infinite loop" msg, so uri.py reports a real status
+        # (e.g. 302), not the -1 connection-failure shape.
+        if loop_error = ex.as?(RedirectLoopError)
+          return redirect_loop_failure_result(loop_error, url, status_codes, start)
+        end
         # A scheme Ansible's urllib has no handler for never reaches uri.py's
         # resp assembly - urlopen raises URLError("unknown url type: X")
         # and fetch_url turns it into the status -1 shape. Schemes urllib
@@ -526,8 +547,6 @@ module Krikri
     end
 
     private def request(url : String, method : String, username : String? = nil, password : String = "", src_body : String? = nil, redirects_left : Int32 = MAX_REDIRECTS, redirected : Bool = false, last_mod_time : Time? = nil, cookie_acc : Array(Tuple(String, String))? = nil) : {Int32, HTTP::Headers, String, Bool, String, String}
-      raise "too many redirects" if redirects_left < 0
-
       uri = URI.parse(url)
       # urllib's http.client raises InvalidURL("no host given") for an
       # http(s):// URL with no host, which fetch_url reports as
@@ -591,6 +610,9 @@ module Krikri
       # present and non-empty; otherwise report the status itself (issue #656).
       if response.status.redirection? &&
          (location = response.headers["Location"]?) && !location.empty? && should_follow_redirect?(method)
+        if redirects_left <= 0
+          raise RedirectLoopError.new(response.status_code, http_reason(response.status_code, response.status_message || ""), response.headers)
+        end
         return request(resolve_redirect(uri, location), redirect_method(method, response.status_code), username, password, src_body, redirects_left - 1, true, last_mod_time, cookie_acc)
       end
 
@@ -720,6 +742,28 @@ module Krikri
       order = [] of String
       order << "content" if true?(@params["return_content"]?)
       order += ["redirected", "url", "status", "elapsed", "changed", "failed", "msg", "exception"]
+      result.key_order = order
+      result.extra["content"] = JSON::Any.new("") if true?(@params["return_content"]?)
+      result
+    end
+
+    # urllib's over-limit redirect HTTPError, as uri.py reports it: the last
+    # redirect's own status code (e.g. 302) with the "infinite loop"
+    # message, the response headers e.info() carried, and the same
+    # redirected/elapsed/changed/content keys a failed request always has.
+    private def redirect_loop_failure_result(ex : RedirectLoopError, url : String, status_codes : Array(Int32), start : Time::Instant?) : PluginResult
+      elapsed = start ? (Time.instant - start).total_seconds.to_i : 0
+      msg = "Status code was #{ex.status_code} and not #{status_codes}: #{ex.message}"
+      result = PluginResult.new(changed: false, failed: true, msg: msg, url: url, status: ex.status_code, elapsed: elapsed, redirected: false)
+      order = [] of String
+      order << "content" if true?(@params["return_content"]?)
+      order += ["redirected", "url", "status"]
+      ex.headers.each do |name, values|
+        ukey = name.gsub("-", "_").downcase
+        result.extra[ukey] = JSON::Any.new(values.join(", "))
+        order << ukey
+      end
+      order += ["elapsed", "changed", "failed", "msg", "exception"]
       result.key_order = order
       result.extra["content"] = JSON::Any.new("") if true?(@params["return_content"]?)
       result

@@ -647,6 +647,32 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
+  # get_url.py runs set_fs_attributes_if_different on the checksum-match
+  # skip path even in check mode: it compares owner/group/mode/attributes
+  # without applying, so a stale attribute still flips changed to true
+  # (msg "file already exists but file attributes changed") - krikri used
+  # to skip the probe entirely under --check and report a plain ok.
+  it "reports a pending attribute change in check mode without touching dest" do
+    dest = File.tempname("get-url-spec")
+    File.write(dest, FILE_CONTENT)
+    File.chmod(dest, 0o644)
+
+    result = PluginSpecHelper.run("get_url", {
+      "url"                 => "#{GET_URL_TEST_BASE}/file.txt",
+      "dest"                => dest,
+      "checksum"            => "sha256:#{FILE_CHECKSUM}",
+      "mode"                => "0600",
+      "_ansible_check_mode" => "true",
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("file already exists but file attributes changed")
+    (File.info(dest).permissions.value & 0o777).must_equal(0o644)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
   it "re-fetches an existing dest without force and without checksum, reporting changed when the URL content differs" do
     # Real bug found benchmarking buluma.fish (round952314): its "Add
     # fish repository key" task (get_url, no checksum:, no force:) hits

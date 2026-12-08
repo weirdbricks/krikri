@@ -207,8 +207,15 @@ module Krikri
         flags.compact
       end
 
-      def self.userdel_args(name : String, remove_home : Bool) : Array(String)
-        remove_home ? ["-r", Shell.single_quote(name)] : [Shell.single_quote(name)]
+      # user.py's remove_user_userdel builds `[userdel] (-f when force and
+      # not local) (-r when remove) <name>` in that order - luserdel never
+      # takes -f (its `and not self.local` guard).
+      def self.userdel_args(name : String, remove_home : Bool, force : Bool = false, local : Bool = false) : Array(String)
+        args = [] of String
+        args << "-f" if force && !local
+        args << "-r" if remove_home
+        args << Shell.single_quote(name)
+        args
       end
 
       # `/etc/shadow`'s own password-ageing fields (min/max/warn - the 4th/

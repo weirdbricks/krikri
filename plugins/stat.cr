@@ -184,13 +184,28 @@ module Krikri
         File.realpath(path)
       rescue
         # A dangling symlink has no resolvable realpath - Ansible's
-        # os.path.realpath() doesn't raise for this either, it just
-        # returns the unresolved path; match that instead of failing.
-        raw_target
+        # os.path.realpath() doesn't raise for this either: posixpath's
+        # _joinrealpath resolves the components that DO exist and keeps
+        # the rest lexically, so `link -> target` next to the link
+        # reports <dir>/target. Answering the raw target instead reported
+        # a bare relative name for a relative link (and left "." / ".."
+        # components uncollapsed for an absolute one).
+        dangling_link_source(path, raw_target)
       end
 
       stat_hash["lnk_target"] = JSON::Any.new(raw_target)
       stat_hash["lnk_source"] = JSON::Any.new(resolved_target)
+    end
+
+    # os.path.realpath's lenient answer for a link whose target does not
+    # exist: the target joined onto the link's own directory (a relative
+    # target never resolves against the process cwd), made absolute and
+    # lexically normalized - what Python's abspath/normpath tail does
+    # after _joinrealpath gives up on the missing components.
+    private def dangling_link_source(path : String, target : String) : String
+      File.expand_path(target.starts_with?('/') ? target : File.join(File.dirname(path), target))
+    rescue File::Error
+      target
     end
 
     private def add_checksum(stat_hash : Hash(String, JSON::Any), path : String, algorithm : String) : Nil

@@ -115,6 +115,35 @@ module Krikri
       %w[local_follow]
     end
 
+    # A refused owner:/group: syscall (EPERM for an unprivileged user,
+    # EACCES, ...). basic.py's set_owner_if_different/set_group_if_different
+    # call fail_json(path=..., msg='chown failed'/'chgrp failed',
+    # exception=...) for it - a real task failure, never the unchanged
+    # success this plugin used to report (see #attribute_failure).
+    class AttributeSyscallError < Exception
+      getter attr : PluginHelpers::FileAttrs::Attr
+      getter original : File::Error
+      getter path : String
+
+      def initialize(@attr : PluginHelpers::FileAttrs::Attr, @path : String, @original : File::Error)
+        super(original.message || "file syscall failed")
+      end
+    end
+
+    # A chmod OSError basic.py's set_mode_if_different does NOT swallow
+    # (only a symlink's EACCES/EPERM/EROFS and any path's ENOENT/ELOOP
+    # are caught): it re-raises, so the module dies with an UNCAUGHT
+    # exception and the controller reports the generic
+    # "Task failed: Module failed: <errno text>" brief - no module result
+    # at all, hence no path/stat block.
+    class AttributeSyscallCrash < Exception
+      getter detail : String
+
+      def initialize(@detail : String)
+        super(@detail)
+      end
+    end
+
     property? check_mode : Bool
     property? diff_mode : Bool
 
@@ -1111,10 +1140,18 @@ module Krikri
         if File.symlink?(entry) && local_follow_false
           # Recreate the source symlink verbatim (same link target,
           # relative links stay relative) instead of copying its
-          # target's content.
-          File.delete(dest_path) if File.symlink?(dest_path)
-          File.symlink(File.readlink(entry), dest_path)
-          changed = true
+          # target's content. Ansible runs the file module with
+          # state=link/force=true for each one, and that reports UNCHANGED
+          # for a dest link already pointing at the same target
+          # (ensure_symlink compares readlink(b_path) with the requested
+          # src) - always relinking made every warm directory copy report
+          # changed forever.
+          link_target = File.readlink(entry)
+          unless File.symlink?(dest_path) && File.readlink(dest_path) == link_target
+            File.delete(dest_path) if File.exists?(dest_path) || File.symlink?(dest_path)
+            File.symlink(link_target, dest_path)
+            changed = true
+          end
           next
         end
 
@@ -1154,6 +1191,8 @@ module Krikri
             failure.extra["path"] = JSON::Any.new(dest_path)
             add_path_info(failure, dest_path)
             return failure
+          rescue ex : AttributeSyscallError
+            return attribute_failure(ex, nil)
           end
           next
         end
@@ -1226,6 +1265,8 @@ module Krikri
           failure.extra["path"] = JSON::Any.new(dest_root)
           add_path_info(failure, dest_root)
           return failure
+        rescue ex : AttributeSyscallError
+          return attribute_failure(ex, nil)
         end
 
         result = PluginResult.new(
@@ -1586,8 +1627,10 @@ module Krikri
 
     # Apply file attributes (owner, group, mode). Returns true if anything
     # actually changed on disk (so the identical-content callers can report
-    # `changed` like Ansible when they reconcile an attribute), false
-    # otherwise - including when nothing was stale or an apply failed.
+    # `changed` like Ansible when they reconcile an attribute), false when
+    # nothing was stale. A refused chown/chgrp/chmod syscall is NOT a
+    # false: it raises (AttributeSyscallError/AttributeSyscallCrash), the
+    # task failure basic.py's setters produce.
     private def apply_file_attributes(path : String, recursive : Bool = false, mode_override : String? = nil) : Bool
       before = File.info?(path, follow_symlinks: false)
 
@@ -1613,8 +1656,8 @@ module Krikri
           else
             Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
           end
-        rescue File::Error
-          # Mode setting failed, continue anyway
+        rescue ex : File::Error
+          raise AttributeSyscallCrash.new(PluginHelpers::FileAttrs.os_error_text(ex, path)) unless chmod_error_ignored?(ex)
         end
       end
 
@@ -1638,10 +1681,6 @@ module Krikri
       before.permissions != after.permissions ||
         before.owner_id != after.owner_id ||
         before.group_id != after.group_id
-    rescue File::Error
-      # A chown/chmod failure (e.g. not running as root/owner) shouldn't
-      # fail the whole task - matches file.cr's own identical rescue.
-      false
     end
 
     # set_owner_if_different/set_group_if_different for one path: resolve
@@ -1672,15 +1711,34 @@ module Krikri
           (gid != -1 && before.group_id.to_s != gid.to_s)
       end
 
-      File.chown(path, uid: uid, gid: gid)
+      if uid != -1 && (before.nil? || before.owner_id.to_s != uid.to_s)
+        begin
+          File.chown(path, uid: uid, gid: -1)
+        rescue ex : File::Error
+          raise AttributeSyscallError.new(PluginHelpers::FileAttrs::Attr::Owner, path, ex)
+        end
+      end
+
+      if gid != -1 && (before.nil? || before.group_id.to_s != gid.to_s)
+        begin
+          File.chown(path, uid: -1, gid: gid)
+        rescue ex : File::Error
+          raise AttributeSyscallError.new(PluginHelpers::FileAttrs::Attr::Group, path, ex)
+        end
+      end
 
       after = File.info?(path, follow_symlinks: false)
       return false unless before && after
       before.owner_id != after.owner_id || before.group_id != after.group_id
-    rescue File::Error
-      # A chown failure (not running as root/owner) is swallowed, like
-      # basic.py's setters' own EPERM handling in this engine.
-      false
+    end
+
+    # The chmod OSErrors basic.py's set_mode_if_different quietly ignores:
+    # ENOENT/ELOOP on any path (a broken symlink). Every other errno is
+    # re-raised there, killing the module (see #AttributeSyscallCrash).
+    private def chmod_error_ignored?(ex : File::Error) : Bool
+      errno = ex.os_error
+      return false unless errno
+      errno.in?(Errno::ENOENT, Errno::ELOOP)
     end
 
     # SHA1 of a file's bytes - the algorithm Ansible's `checksum:`
@@ -2014,6 +2072,10 @@ module Krikri
         failure.extra["path"] = JSON::Any.new(path)
         failure.extra["checksum"] = JSON::Any.new(checksum) if checksum
         return {false, failure}
+      rescue ex : AttributeSyscallError
+        return {false, attribute_failure(ex, checksum)}
+      rescue ex : AttributeSyscallCrash
+        return {false, PluginResult.module_crash(ex.detail, include_detail: false)}
       end
 
       attr_changed, failure = apply_attr(path)
@@ -2022,6 +2084,29 @@ module Krikri
       changed = true if secontext_changed
 
       {changed, nil}
+    end
+
+    # basic.py's set_owner_if_different/set_group_if_different fail_json
+    # for a refused chown/chgrp syscall: the bare "chown failed"/"chgrp
+    # failed" msg, the OSError text under `exception` (chown only - see
+    # FileAttrs.syscall_exception), the failing path and, through
+    # fail_json's own _return_formatted -> add_path_info, that path's stat
+    # block. The copy action then injects its local_checksum into any
+    # result lacking one, failed results included - the same shape as the
+    # owner:/group: LOOKUP failures above.
+    private def attribute_failure(ex : AttributeSyscallError, checksum : String?) : PluginResult
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(ex.attr),
+        path: ex.path
+      )
+      if exception = PluginHelpers::FileAttrs.syscall_exception(ex.attr, ex.path, ex.original)
+        failure.extra["exception"] = JSON::Any.new(exception)
+      end
+      add_path_info(failure, ex.path)
+      failure.extra["checksum"] = JSON::Any.new(checksum) if checksum
+      failure
     end
 
     # The exit-time attribute reconciliation a remote_src directory copy

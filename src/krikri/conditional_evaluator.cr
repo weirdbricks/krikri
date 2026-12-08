@@ -2456,6 +2456,9 @@ module Krikri
       dict_result = evaluate_dict_comparison(left_expr, right_expr, operator, vars, raise_undefined)
       return dict_result unless dict_result.nil?
 
+      list_result = evaluate_list_comparison(left_expr, right_expr, operator, vars)
+      return list_result unless list_result.nil?
+
       left = evaluate_value(left_expr, vars, raise_undefined)
       right = evaluate_value(right_expr, vars, raise_undefined)
 
@@ -2575,6 +2578,54 @@ module Krikri
       text = value.strip
       return nil unless text.starts_with?('{') && text.ends_with?('}')
       text
+    end
+
+    private def self.evaluate_list_comparison(left_expr : String, right_expr : String, operator : String, vars : Hash(String, JSON::Any)) : Bool?
+      return nil unless operator == "==" || operator == "!="
+      return nil unless list_shaped?(left_expr) || list_shaped?(right_expr)
+
+      left = structured_list_operand(left_expr, vars)
+      right = structured_list_operand(right_expr, vars)
+      return nil if left.nil? || right.nil?
+
+      equal = left.size == right.size &&
+              left.zip(right).all? { |(l, r)| values_equal?(json_any_to_value(l), json_any_to_value(r)) }
+      operator == "==" ? equal : !equal
+    end
+
+    private def self.list_shaped?(expr : String) : Bool
+      e = expr.strip
+      loop do
+        unwrapped = unwrap_outer_parens(e)
+        break if unwrapped == e
+        e = unwrapped
+      end
+      e.size >= 2 && e.starts_with?('[') && e.ends_with?(']')
+    end
+
+    private def self.structured_list_operand(expr : String, vars : Hash(String, JSON::Any)) : Array(JSON::Any)?
+      e = expr.strip
+      loop do
+        unwrapped = unwrap_outer_parens(e)
+        break if unwrapped == e
+        e = unwrapped
+      end
+      return nil if e.includes?("lookup(") || e.includes?("query(")
+
+      typed = begin
+        VariableSubstitutor::ExpressionEvaluator.new(vars).evaluate_structured(e)
+      rescue
+        nil
+      end
+      return nil unless typed && typed.raw.is_a?(Array)
+
+      elements = typed.raw.as(Array)
+      elements.each do |element|
+        raw = element.raw
+        return nil if raw.is_a?(Array) || raw.is_a?(Hash)
+        return nil if raw.is_a?(String) && (raw.includes?("{{") || raw.includes?("{%"))
+      end
+      elements
     end
 
     # Parses a Jinja dict literal (`{'a': 1, 'b': [1, 2], 'c': {'d': null}}`)
@@ -4891,8 +4942,10 @@ module Krikri
         # element - split(',') alone appends a final empty element that then
         # got looked up as the variable '' and failed the whole conditional
         # (`ansible_distribution in ['Debian', 'Ubuntu', ] and ...`; round
-        # 5250000, cans.package-install).
-        items = inner.split(',').map(&.strip).reject(&.empty?)
+        # 5250000, cans.package-install). The split itself is quote- and
+        # nesting-aware so a comma INSIDE a quoted element
+        # (`['a,b', 'c']`) stays part of that element.
+        items = (split_top_level(inner, ',') || inner.split(',')).map(&.strip).reject(&.empty?)
         return items.map { |item|
           val = evaluate_value(item, vars, raise_undefined)
           val.is_a?(String) ? val : val.to_s

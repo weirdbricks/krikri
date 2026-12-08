@@ -198,13 +198,15 @@ module Krikri
       # Verified against ansible-core 2.19.4: a handler notifying an
       # earlier one runs "H2 H1"; a self-notifying handler runs exactly
       # TWICE; a backward chain C->B->A runs "C B" and never reaches A.
-      # Names that must run again in the second pass: a handler is only
-      # eligible if it was notified AFTER it had already been reached in
-      # pass one. A notification for a handler still AHEAD in definition
+      # Handlers that must run again in the second pass, by index: a
+      # handler is only eligible if it was notified AFTER it had already
+      # been reached in pass one. Keying on the index rather than the
+      # name keeps a duplicated handler name to the single copy pass one
+      # resolves. A notification for a handler still AHEAD in definition
       # order is picked up by pass one itself and must not run twice
       # ("first" notifying "second" runs H1 H2, not H1 H2 H2).
-      second_pass = Hash(String, Set(String)).new
-      @hosts.each { |host| second_pass[host.name] = Set(String).new }
+      second_pass = Hash(String, Set(Int32)).new
+      @hosts.each { |host| second_pass[host.name] = Set(Int32).new }
 
       2.times do |pass|
         @handlers.each_with_index do |handler, handler_index|
@@ -246,7 +248,7 @@ module Krikri
                                     delegate_resolver : Proc(Task, Host, String?)?,
                                     attached : Set(Int32),
                                     already_ran : Set(String),
-                                    second_pass : Set(String),
+                                    second_pass : Set(Int32),
                                     bannered : Set(Int32),
                                     debugger : String? = nil,
                                     debug_strategy : Bool = false) : Bool
@@ -293,18 +295,16 @@ module Krikri
         # obviously itself) changes nothing there and the
         # re-notification would be invisible.
         handler.notify.try &.each do |raised|
-          # Match against each candidate's RENDERED name (same resolver
-          # everything else here matches with), not the raw handler.name:
-          # the whole reason name_resolver exists is that a role-loaded
-          # handler's name is frequently itself a template, so a handler
-          # notifying an earlier handler BY that rendered name (the exact
-          # case this backward-notification pass exists for) never found
-          # its target and silently didn't fire the second pass.
-          index = @handlers.index do |candidate|
-            rendered_candidate = name_resolver.try(&.call(candidate, host)) || candidate.name
-            rendered_candidate == raised || candidate.name == raised
+          # Resolved exactly like a notification from a regular task
+          # (#attachments_for_notification): rendered names, block order,
+          # and listen: TOPICS all take part, so a handler notifying an
+          # earlier one by a topic that handler listens on still fires the
+          # second pass, and a duplicated name resolves to the ONE copy
+          # pass one would have run.
+          attachments_for_notification(host, raised, flushed_rendered_names(host, name_resolver),
+            name_resolver, @flush_unusable_handlers).each do |index|
+            second_pass.add(index) if index <= handler_index
           end
-          second_pass.add(raised) if index && index <= handler_index
         end
       end
 
@@ -391,15 +391,17 @@ module Krikri
     # Whether *handler* runs for *host* on this pass. Pass one is the
     # ordinary definition-order sweep, restricted to the handler copies
     # the pending notifications actually attach to (see
-    # #attachments_for_notification); pass two runs only what a handler
-    # re-notified from BEHIND it, regardless of having already run -
-    # which is how a self-notifying handler ends up running twice.
+    # #attachments_for_notification); pass two runs only the handler
+    # copies a handler re-notified from BEHIND it, regardless of having
+    # already run - which is how a self-notifying handler ends up
+    # running twice. Pass two keys on the copy's index, not its name, so
+    # a duplicated name still runs only the one copy.
     private def eligible_this_pass?(pass : Int32, handler_index : Int32,
                                     rendered_name : String,
                                     attached : Set(Int32),
                                     already_ran : Set(String),
-                                    second_pass : Set(String)) : Bool
-      return second_pass.includes?(rendered_name) unless pass == 0
+                                    second_pass : Set(Int32)) : Bool
+      return second_pass.includes?(handler_index) unless pass == 0
 
       !already_ran.includes?(rendered_name) && attached.includes?(handler_index)
     end
@@ -533,6 +535,12 @@ module Krikri
       end
 
       targets
+    end
+
+    private def flushed_rendered_names(host : Host, name_resolver : Proc(Task, Host, String)?) : Array(String)
+      @flush_rendered_names.try(&.[host.name]?) || @handlers.map do |candidate|
+        name_resolver.try(&.call(candidate, host)) || candidate.name
+      end
     end
 
     # Handler indices in Ansible's resolution order: blocks from last to

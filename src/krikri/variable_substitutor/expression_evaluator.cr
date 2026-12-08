@@ -549,14 +549,14 @@ module Krikri
 
       # Real Python/Jinja2 truthiness of an already-rendered string
       # value (this evaluator's #evaluate always returns String) - only
-      # an empty string, "false"/"False", "none"/"None", "0", "[]", "{}",
-      # or the omit sentinel are falsy; everything else (including "0.0"
-      # rendered forms aren't reachable here since numeric literals
-      # render via VariableLookup#format_value, matching Python) is
-      # truthy.
+      # an empty string and the canonical falsy rendered forms ("False",
+      # "None", "0", "[]", "{}", the omit sentinel) are falsy; a lowercase
+      # "false"/"none" can only be a genuine string (rendered booleans/None
+      # are capitalized, see VariableLookup#format_value), so Python treats
+      # it as truthy. Everything else is truthy.
       private def truthy_string?(value : String) : Bool
         return false if value.empty?
-        !{"false", "False", "none", "None", "0", "[]", "{}", OMIT_SENTINEL}.includes?(value)
+        !{"False", "None", "0", "[]", "{}", OMIT_SENTINEL}.includes?(value)
       end
 
       # Value-selector `or`/`and` (`X or Y` returns X itself when X is
@@ -2104,6 +2104,8 @@ module Krikri
         end
         value = resolve_plus_operand_literal(expr)
         return value if value
+        value = resolve_plus_operand_tilde(expr)
+        return value if value
         value = resolve_plus_operand_mult_div(expr)
         return value if value
         value = resolve_plus_operand_recursive(expr)
@@ -2211,6 +2213,16 @@ module Krikri
         end
 
         nil
+      end
+
+      private def resolve_plus_operand_tilde(expr : String) : JSON::Any?
+        # A `~` sub-expression nested inside a `+`/`-`/`*` operand - Jinja2
+        # binds `~` tighter than `+`/`-` (and looser than `*`/`/`), so
+        # `name ~ '-' + suffix` is `(name ~ '-') + suffix` and its first
+        # operand must resolve as the string concatenation, not fall through
+        # to a plain-name lookup that reports it undefined.
+        return nil unless segments = split_top_level_tilde(expr)
+        JSON::Any.new(evaluate_tilde(segments))
       end
 
       private def resolve_plus_operand_mult_div(expr : String) : JSON::Any?
@@ -2875,10 +2887,11 @@ module Krikri
         end
       end
 
-      # Finds the first top-level binary `-` (see #binary_minus_at? for
+      # Finds the last top-level binary `-` (see #binary_minus_at? for
       # when a raw `-` is one), outside quotes/brackets/parens, and
-      # splits *expr* around it. nil if there's no such split point at
-      # all (not a subtraction expression).
+      # splits *expr* around it - left-associative, so `a - b - c` splits
+      # as `(a - b) - c` (matching Jinja2/Python), never `a - (b - c)`.
+      # nil if there's no such split point at all (not a subtraction).
       private class QuoteDepthTracker
         property depth = 0
         property quote : Char? = nil
@@ -2906,11 +2919,13 @@ module Krikri
 
       private def split_top_level_minus(expr : String) : {String, String}?
         tracker = QuoteDepthTracker.new
+        split_at = nil.as(Int32?)
         expr.each_char.with_index do |char, i|
           tracker.advance(char)
-          return {expr[0...i].strip, expr[(i + 1)..].strip} if tracker.top_level? && binary_minus_at?(expr, i)
+          split_at = i if tracker.top_level? && binary_minus_at?(expr, i)
         end
-        nil
+        return nil unless i = split_at
+        {expr[0...i].strip, expr[(i + 1)..].strip}
       end
 
       # Real ansible (issue #338) settles this the way Jinja's own lexer
@@ -3068,9 +3083,18 @@ module Krikri
       end
 
       private def evaluate_minus(left_expr : String, right_expr : String) : String
-        left = resolve_plus_operand(left_expr, strict: true)
+        left = resolve_minus_operand(left_expr)
         right = resolve_plus_operand(right_expr, strict: true)
         @lookup.format_value(combine_minus(left, right))
+      end
+
+      private def resolve_minus_operand(expr : String) : JSON::Any
+        if minus = split_top_level_minus(expr)
+          sub_left, sub_right = minus
+          combine_minus(resolve_minus_operand(sub_left), resolve_plus_operand(sub_right, strict: true))
+        else
+          resolve_plus_operand(expr, strict: true)
+        end
       end
 
       private def combine_minus(a : JSON::Any, b : JSON::Any) : JSON::Any

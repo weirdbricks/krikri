@@ -843,17 +843,16 @@ module Krikri
     #   story: a stale daemon - e.g. after `ansible.builtin.reboot`
     #   killed the SSH session mid-play - fails exactly once as a broken
     #   pipe on the write, falls back safely for that one task, and a
-    #   fresh daemon gets lazily spawned next time).
-    # - a lost/unusable RESPONSE on a daemon this call spawned itself is
-    #   kept in the same class: a never-proven daemon (refused
-    #   connection, missing remote binary, failed sudo) fails at read
-    #   time exactly like one that died mid-dispatch, and "never came
-    #   up" is the common case - the caller's fallback stays safe.
-    # - a lost/unusable response on an ALREADY-CACHED daemon raises
-    #   DaemonDispatchUnknownError: a successful write proves the remote
-    #   process was alive and reading at that moment, so "it ran and we
-    #   can't tell" is real, and re-executing could double-apply the
-    #   module. The caller fails the task instead.
+    #   fresh daemon gets lazily spawned next time). A daemon that never
+    #   came up at all (refused connection, missing remote binary,
+    #   failed sudo) raises out of #spawn_daemon's handshake check and
+    #   lands in this same class.
+    # - a lost/unusable RESPONSE after a successful write raises
+    #   DaemonDispatchUnknownError, whichever call spawned the daemon:
+    #   the handshake it passed and the accepted request both prove the
+    #   remote process was alive at that moment, so "it ran and we can't
+    #   tell" is real, and re-executing could double-apply the module.
+    #   The caller fails the task instead.
     # *term* rides into the daemon spawn's own environment (see
     # #daemon_remote_command). It is a per-RUN value, not part of the
     # daemon key: ansible's pty TERM is constant for a given controller
@@ -878,9 +877,6 @@ module Krikri
     ) : JSON::Any
       init
       key = {host, user, port, become_user, daemon_key_sig(connection_sig(identity_file, extra_args, password_for(host, user, port), ssh_executable), daemon_scope)}
-      # Provenance of the process used below - it decides how a lost
-      # response is classified (see the read rescue).
-      fresh_spawn = @@daemon_processes[key]?.nil?
       process = @@daemon_processes[key]? ||
                 spawn_daemon(host, user, port, remote_binary_path, identity_file, become_user, become_password, extra_args, key[4], ssh_executable, term, connection)
 
@@ -903,7 +899,6 @@ module Krikri
         rescue ex
           @@daemon_failures[key] += 1
           kill_daemon(host, user, port, become_user, key[4])
-          raise ex if fresh_spawn
           raise DaemonDispatchUnknownError.new("daemon request for '#{module_name}' was sent but its response was lost (#{ex.class.name}: #{ex.message})", ex,
             transport_lost: daemon_response_loss_is_transport?(ex))
         end
@@ -935,9 +930,14 @@ module Krikri
     end
 
     # Perf item 3: send a whole batch of
-    # steps as ONE daemon request. Same connection, same framing and the
-    # same rescue-and-let-the-caller-fall-back contract as #daemon_send
-    # above; only the payload shape differs.
+    # steps as ONE daemon request. Same connection and same framing as
+    # #daemon_send above, and the same failure split: a request that never
+    # went out raises raw (the caller may safely re-send the group as a
+    # script, since nothing ran), while a lost or unparseable RESPONSE after
+    # a successful write raises DaemonDispatchUnknownError - the daemon
+    # passed its handshake and accepted the request, so the steps may have
+    # run and re-sending them as a script could double-apply a
+    # non-idempotent module. Only the payload shape differs.
     #
     # Returns the plugin results keyed by the step's index in *steps*. An
     # index that is ABSENT never ran - the daemon stopped at an earlier
@@ -979,17 +979,35 @@ module Krikri
       request = {"batch" => payload}.to_json
 
       response = TimingProfile.measure("transport.daemon_batch", "transport") do
-        run_io_with_timeout(timeout) do
-          write_daemon_frame(process.input, request)
-          read_daemon_frame(process.output)
+        begin
+          run_io_with_timeout(timeout) { write_daemon_frame(process.input, request) }
+        rescue ex
+          @@daemon_failures[key] += 1
+          kill_daemon(host, user, port, become_user, key[4])
+          raise ex
+        end
+
+        begin
+          run_io_with_timeout(timeout) { read_daemon_frame(process.output) }
+        rescue ex
+          @@daemon_failures[key] += 1
+          kill_daemon(host, user, port, become_user, key[4])
+          raise DaemonDispatchUnknownError.new("daemon batch request (#{steps.size} step(s)) was sent but its response was lost (#{ex.class.name}: #{ex.message})", ex,
+            transport_lost: daemon_response_loss_is_transport?(ex))
         end
       end
 
       @@daemon_failures.delete(key)
 
       results = Hash(Int32, JSON::Any).new
-      BigJson.parse(response)["results"].as_h.each do |index, value|
-        results[index.to_i] = value
+      begin
+        BigJson.parse(response)["results"].as_h.each do |index, value|
+          results[index.to_i] = value
+        end
+      rescue ex
+        @@daemon_failures[key] += 1
+        kill_daemon(host, user, port, become_user, key[4])
+        raise DaemonDispatchUnknownError.new("daemon batch response was not valid JSON (#{ex.message})", ex)
       end
       results
     rescue ex

@@ -373,10 +373,15 @@ module Krikri
     # died with "'deploy_helper' is undefined" even though the module
     # itself had just answered changed.
     private def self.produces_ansible_facts?(task : Task) : Bool
+      # The simple name after any collection prefix, compared exactly: a module
+      # that merely ends in one of these words publishes no facts and must not
+      # cost its group a shared round trip.
+      simple = task.module_name.split('.').last
       %w[
-        current_container_facts deploy_helper ec2_metadata_facts getent
-        hostname mount_facts package_facts service_facts set_fact virt_net
-      ].any? { |name| task.module_name.ends_with?(name) }
+        current_container_facts deploy_helper ec2_metadata_facts gather_facts
+        getent hostname mount_facts package_facts service_facts set_fact setup
+        virt_net virt_pool
+      ].includes?(simple)
     end
 
     private def self.structural_or_dynamic?(task : Task) : Bool

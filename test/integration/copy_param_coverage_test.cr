@@ -286,6 +286,53 @@ describe "copy plugin - parameter coverage (checksum/attributes/SELinux/follow/l
       FileUtils.rm_rf(src_dir) if src_dir
       FileUtils.rm_rf(dest_dir) if dest_dir
     end
+
+    # Ansible runs the FILE module (state=link, force=true) for each of
+    # those entries, and it reports UNCHANGED for a dest link that
+    # already points at the same target (file.py's ensure_symlink
+    # compares readlink(b_path) with the requested src before it touches
+    # anything). Unconditionally deleting and relinking made every warm
+    # run of a local_follow: false tree copy report changed forever.
+    it "reports the same symlink unchanged on a warm local_follow: false run" do
+      src_dir = File.join(Dir.tempdir, "krikri-lf3-src-#{Random.new.hex(8)}")
+      Dir.mkdir_p(src_dir)
+      File.write(File.join(src_dir, "target.txt"), "target body\n")
+      File.symlink("target.txt", File.join(src_dir, "link.txt"))
+
+      dest_dir = File.join(Dir.tempdir, "krikri-lf3-dest-#{Random.new.hex(8)}")
+      cold = PluginSpecHelper.run("copy", {"src" => "#{src_dir}/", "dest" => "#{dest_dir}/", "local_follow" => "false"})
+      warm = PluginSpecHelper.run("copy", {"src" => "#{src_dir}/", "dest" => "#{dest_dir}/", "local_follow" => "false"})
+
+      cold["changed"].as_bool.must_equal(true)
+      falsey?(warm["failed"]?.try(&.as_bool)).must_equal(true)
+      warm["changed"].as_bool.must_equal(false)
+      File.readlink(File.join(dest_dir, "link.txt")).must_equal("target.txt")
+    ensure
+      FileUtils.rm_rf(src_dir) if src_dir
+      FileUtils.rm_rf(dest_dir) if dest_dir
+    end
+
+    # A dest link pointing somewhere ELSE is the change case, and a dest
+    # that is a plain file is replaced by the link (force=true in the
+    # file module's call).
+    it "re-points a dest symlink whose target differs" do
+      src_dir = File.join(Dir.tempdir, "krikri-lf4-src-#{Random.new.hex(8)}")
+      Dir.mkdir_p(src_dir)
+      File.write(File.join(src_dir, "target.txt"), "target body\n")
+      File.write(File.join(src_dir, "other.txt"), "other body\n")
+      File.symlink("target.txt", File.join(src_dir, "link.txt"))
+
+      dest_dir = File.join(Dir.tempdir, "krikri-lf4-dest-#{Random.new.hex(8)}")
+      Dir.mkdir_p(dest_dir)
+      File.symlink("other.txt", File.join(dest_dir, "link.txt"))
+      result = PluginSpecHelper.run("copy", {"src" => "#{src_dir}/", "dest" => "#{dest_dir}/", "local_follow" => "false"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.readlink(File.join(dest_dir, "link.txt")).must_equal("target.txt")
+    ensure
+      FileUtils.rm_rf(src_dir) if src_dir
+      FileUtils.rm_rf(dest_dir) if dest_dir
+    end
   end
 
   describe "remote_src: (source resolved on the target host)" do

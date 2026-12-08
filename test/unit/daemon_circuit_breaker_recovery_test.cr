@@ -75,15 +75,15 @@ end
 # failure and evicts it. Returns the connection sig the key was
 # stamped under (the same one daemon_send computed), so callers can
 # clear or probe exactly that key.
-private def stamp_failures(host : String, user : String, port : Int32?, become_user : String?, identity_file : String? = nil, extra_args : Array(String) = [] of String) : String
-  sig = Krikri::SSHManager.connection_sig(identity_file, extra_args, nil)
+private def stamp_failures(host : String, user : String, port : Int32?, become_user : String?, identity_file : String? = nil, extra_args : Array(String) = [] of String, ssh_executable : String? = nil) : String
+  sig = Krikri::SSHManager.connection_sig(identity_file, extra_args, nil, ssh_executable)
   Krikri::SSHManager::MAX_DAEMON_FAILURES.times do
     Krikri::SSHManager.seed_daemon_process_for_spec(host, user, port, become_user, dead_process, sig)
     raised = false
     begin
       Krikri::SSHManager.daemon_send(host, user, port, "/var/tmp/krikri/command", "command",
         JSON.parse(%({"params": {"_raw_params": "echo hi"}})),
-        identity_file: identity_file, become_user: become_user, extra_args: extra_args)
+        identity_file: identity_file, become_user: become_user, extra_args: extra_args, ssh_executable: ssh_executable)
     rescue
       raised = true
     end
@@ -159,7 +159,7 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
 
   def seed_for(conn : Krikri::ConnectionSettings, become_user : String?, process : Process) : Nil
     Krikri::SSHManager.seed_daemon_process_for_spec(conn.conn_host, conn.user, conn.port, become_user, process,
-      Krikri::SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password))
+      Krikri::SSHManager.connection_sig(conn.identity_file, conn.ssh_extra_options, conn.password, conn.ssh_executable))
   end
 
   it "returns the module's own result from a healthy daemon" do
@@ -235,6 +235,26 @@ describe "PluginManager.try_daemon_dispatch (issue #1158)" do
         "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, 30_i64, conn)
         .must_be_nil
     ensure
+      Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
+    end
+  end
+
+  it "skips the daemon when the tripped breaker belongs to a connection with ansible_ssh_executable" do
+    host = Krikri::Host.new(spec_host, "spec-user", nil)
+    vars = {"ansible_ssh_executable" => JSON::Any.new("/opt/spec/fake-ssh")} of String => JSON::Any
+    conn = Krikri::ConnectionSettings.resolve(host, vars)
+    conn.ssh_executable.must_equal("/opt/spec/fake-ssh")
+    begin
+      stamp_failures(conn.conn_host, conn.user, conn.port, nil,
+        identity_file: conn.identity_file, extra_args: conn.ssh_extra_options,
+        ssh_executable: conn.ssh_executable)
+      seed_for(conn, nil, fake_daemon("echo #{framed_b64(%({"changed": true, "rc": 0}))} | base64 -d; sleep 5"))
+
+      Krikri::PluginManager.try_daemon_dispatch(
+        "command", %({"params": {"_raw_params": "echo hi"}}), host, vars, false, nil, nil, nil, conn)
+        .must_be_nil
+    ensure
+      Krikri::SSHManager.clear_daemon_failures(conn.conn_host, conn.user, conn.port)
       Krikri::SSHManager.clear_daemon_for_spec(conn.conn_host, conn.user, conn.port, nil)
     end
   end

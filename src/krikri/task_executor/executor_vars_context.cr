@@ -294,7 +294,7 @@ module Krikri
       # See the @base_context_a_cache/@base_context_b_cache ivar comments
       # above for why this is 2 caches, not 1, and exactly what real
       # precedence order each preserves. role_defaults < baseA
-      # (play_vars/host.vars/registered_vars) < role_vars < task.vars <
+      # (host.vars < play_vars < registered_vars) < role_vars < task.vars <
       # baseB (included_vars/facts/host-magic) is the SAME order
       # VariableContext.build + the old included_vars/facts/magic-var
       # block always applied - only the "did we just recompute this
@@ -313,28 +313,6 @@ module Krikri
       # from what `VariableContext.build`'s ordering used to guarantee
       # via unconditional overwrite-in-priority-order instead.
       vars_context = base_context_a_for(host).dup
-
-      # Connection vars only: Ansible ranks play vars ABOVE inventory
-      # host vars, but baseA's merge order (an internal performance
-      # layout, not a precedence claim) lets host.vars overwrite
-      # play_vars keys for everything. Re-applying the play's own value
-      # for the SSH connection keys makes a play-level
-      # `vars: {ansible_user: ...}` / `ansible_port: ...` etc. actually
-      # win over the inventory the way ansible-playbook 2.19.11 does
-      # (live-verified), without touching the general play/host
-      # ordering for every other key. A registered var (set_fact:) for
-      # the same key still wins - Ansible's registered tier outranks
-      # play vars - so it is left exactly as baseA stacked it.
-      #
-      # The python interpreter vars ride the same way (issue #1005): a
-      # play-level `ansible_python_interpreter` outranks the inventory's,
-      # exactly as it does for the connection keys, and a delegated task
-      # reads that as "the play's value outranks the delegate's host var"
-      # (see delegated_dispatch_vars).
-      (ConnectionSettings::CONNECTION_VAR_KEYS + INTERPRETER_VAR_KEYS).each do |key|
-        next if @registered_vars[host.name].has_key?(key)
-        vars_context[key] = @play_vars[key] if @play_vars.has_key?(key)
-      end
 
       # A DELEGATED task's connection magic vars come from the DELEGATE's
       # play context, not the origin's: ansible's TaskExecutor resolves
@@ -1453,8 +1431,8 @@ module Krikri
       end
 
       result = Hash(String, JSON::Any).new(initial_capacity: 128)
-      @play_vars.each { |key, value| result[key] = value }
       host.vars.each { |key, value| result[key] = value }
+      @play_vars.each { |key, value| result[key] = value }
       @registered_vars[host.name].each { |key, value| result[key] = value }
 
       # (round168's geerlingguy.phergie) sees the SAME value either way

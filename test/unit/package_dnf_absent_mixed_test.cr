@@ -92,7 +92,15 @@ describe "package:/dnf absent mixed-list removal (installed subset only)" do
 
       result["changed"].as_bool.must_equal(true)
       result.as_h.has_key?("failed").must_equal(false)
-      result["msg"].as_s.must_equal("Package #{SEP_INSTALLED} #{SEP_MISSING} removed")
+      # The dnf module's own response dict: msg is empty on a transaction
+      # it performed, and results carries dnf's "No match for argument:"
+      # lines (arg-parse misses) before the transaction's removals.
+      result["msg"].as_s.must_equal("")
+      result["rc"].as_i.must_equal(0)
+      result["results"].as_a.map(&.as_s).must_equal([
+        "No match for argument: #{SEP_MISSING}",
+        "Removed: #{SEP_INSTALLED}-4.8-2.el10.x86_64",
+      ])
 
       calls = File.read(log)
       # The removal carries dnf's `clean_requirements_on_remove` OFF, the
@@ -114,6 +122,12 @@ describe "package:/dnf absent mixed-list removal (installed subset only)" do
 
       result["changed"].as_bool.must_equal(false)
       result.as_h.has_key?("failed").must_equal(false)
+      result["msg"].as_s.must_equal("Nothing to do")
+      result["rc"].as_i.must_equal(0)
+      result["results"].as_a.map(&.as_s).must_equal([
+        "No match for argument: #{SEP_INSTALLED}",
+        "No match for argument: #{SEP_MISSING}",
+      ])
       calls = File.exists?(log) ? File.read(log) : ""
       calls.includes?("remove").must_equal(false)
     end

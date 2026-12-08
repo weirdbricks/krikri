@@ -2671,7 +2671,7 @@ module Krikri
       extra_args = conn.ssh_extra_options
       daemon_user = become_needed?(become, become_user || "root", conn.become_baseline_user) ? (become_user || "root") : nil
       return nil if SSHManager.daemon_unavailable?(conn.conn_host, conn.user, conn.port, daemon_user,
-                      SSHManager.connection_sig(conn.identity_file, extra_args, conn.password), daemon_scope)
+                      SSHManager.connection_sig(conn.identity_file, extra_args, SSHManager.password_for(conn.conn_host, conn.user, conn.port), conn.ssh_executable), daemon_scope)
 
       begin
         SSHManager.daemon_send(

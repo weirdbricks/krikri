@@ -375,20 +375,137 @@ describe "file plugin" do
       result["failed"].as_bool.must_equal(true)
     end
 
-    it "updates a directory's attributes under its default state: file" do
+    it "updates a directory's attributes under the state it resolves to" do
       # Ansible's file module applies owner/group/mode to whatever type
-      # the path already is - a directory at a state: file task (no explicit
-      # state: directory) is updated, not an error. dev-sec os_hardening
-      # loops such a task over /etc/crontab plus the /etc/cron.* directories.
+      # the path already is, because an ABSENT state: defaults to that type
+      # (additional_parameter_handling's get_state) - dev-sec os_hardening
+      # loops such a task over /etc/crontab plus the /etc/cron.*
+      # directories. An EXPLICIT state: file on a directory is a conflict
+      # instead (see the next test).
       path = tmp_path("adir")
+      Dir.mkdir_p(path)
+      File.chmod(path, 0o755)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0700"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
+    end
+
+    it "fails an explicit state: file on a directory like ensure_file_attributes" do
+      path = tmp_path("file-on-dir")
       Dir.mkdir_p(path)
       File.chmod(path, 0o755)
 
       result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "mode" => "0700"})
 
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("file (#{path}) is directory, cannot continue")
+      result["state"].as_s.must_equal("directory")
+      result["path"].as_s.must_equal(path)
+      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o755)
+    end
+
+    it "fails an explicit state: file on a symlink with follow: false" do
+      target = tmp_path("file-on-link-target.txt")
+      link = tmp_path("file-on-link")
+      File.write(target, "x")
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "file", "follow" => "false"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("file (#{link}) is link, cannot continue")
+      result["state"].as_s.must_equal("link")
+    end
+
+    it "reports the follow-resolved target in the stat block for state: file through a symlink" do
+      target = tmp_path("file-follow-stat-target.txt")
+      link = tmp_path("file-follow-stat-link")
+      File.write(target, "x")
+      File.chmod(target, 0o644)
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "file", "mode" => "0600"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["path"].as_s.must_equal(File.realpath(target))
+      result["mode"].as_s.must_equal("0600")
+      result["state"].as_s.must_equal("file")
+      result["size"].as_i64.must_equal(1)
+    end
+
+    it "follows a symlink to a directory for an explicit state: file and names the target" do
+      target = tmp_path("file-follow-dir-target")
+      link = tmp_path("file-follow-dir-link")
+      Dir.mkdir_p(target)
+      File.symlink(target, link)
+
+      result = PluginSpecHelper.run("file", {"path" => link, "state" => "file"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("file (#{File.realpath(target)}) is directory, cannot continue")
+      result["path"].as_s.must_equal(File.realpath(target))
+    end
+
+    it "applies modification_time:/access_time: to a converged file (update_timestamp_for_file is unconditional)" do
+      path = tmp_path("converged-times.txt")
+      File.write(path, "x")
+      File.chmod(path, 0o644)
+      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "now"})
+
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o700)
+      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+      file_atime(path).must_equal(Time.unix(1_000_000_000))
+    end
+
+    it "is idempotent for a literal timestamp it already applied" do
+      path = tmp_path("converged-literal-times.txt")
+      File.write(path, "x")
+      params = {"path" => path, "modification_time" => "202401011200.00", "access_time" => "202401011200.00"}
+      PluginSpecHelper.run("file", params)
+
+      result = PluginSpecHelper.run("file", params)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+    end
+
+    it "reports a timestamp-only change in check mode without touching the file" do
+      path = tmp_path("check-times.txt")
+      File.write(path, "x")
+      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "now", "_ansible_check_mode" => "true"})
+
+      result["changed"].as_bool.must_equal(true)
+      File.info(path).modification_time.must_equal(Time.unix(1_000_000_000))
+    end
+
+    it "fails a malformed timestamp before the prev_state conflict, with no path key" do
+      path = tmp_path("file-on-dir-bad-ts")
+      Dir.mkdir_p(path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "file", "modification_time" => "banana"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_include("Error while obtaining timestamp for time banana")
+      result.as_h.has_key?("path").must_equal(false)
+      result.as_h.has_key?("owner").must_equal(false)
+    end
+
+    it "rejects an upper-case NOW instead of treating it as the now keyword" do
+      path = tmp_path("file-ts-case.txt")
+      File.write(path, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "modification_time" => "NOW"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_include("time data 'NOW' does not match format")
     end
 
     it "updates group ownership on a Unix socket (Ansible's own default-to-file behavior for any non-directory path)" do
@@ -773,6 +890,287 @@ describe "file plugin" do
 
       result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard"})
       result["changed"].as_bool.must_equal(false)
+    end
+
+    it "applies owner/group/mode to an already-linked dest (ensure_hardlink always runs the setters)" do
+      # Real's ensure_hardlink ends in set_fs_attributes_if_different +
+      # update_timestamp_for_file whether or not the link had to be made, so
+      # a stale mode on an existing hard link is fixed instead of reported ok
+      # forever (live-verified vs 2.21.6).
+      target = tmp_path("hard-attr-target.txt")
+      path = tmp_path("hard-attr-link")
+      File.write(target, "hi")
+      File.chmod(target, 0o644)
+      PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard"})
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "mode" => "0640"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o640)
+
+      again = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "mode" => "0640"})
+      again["changed"].as_bool.must_equal(false)
+    end
+
+    it "applies modification_time: to a hard link" do
+      target = tmp_path("hard-time-target.txt")
+      path = tmp_path("hard-time-link")
+      File.write(target, "hi")
+      PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard"})
+      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard", "modification_time" => "now"})
+
+      result["changed"].as_bool.must_equal(true)
+      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+    end
+
+    it "needs no src: for an already-linked dest and echoes a null src" do
+      # file.py only requires src: when the dest isn't already a hard link
+      # (`if prev_state != 'hard' and src is None`), so this is a plain
+      # attribute run over the existing link (live-verified vs 2.21.6).
+      target = tmp_path("hard-nosrc-target.txt")
+      path = tmp_path("hard-nosrc-link")
+      File.write(target, "hi")
+      PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "hard"})
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "hard"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["src"].raw.must_be_nil
+      result["dest"].as_s.must_equal(path)
+    end
+
+    it "fails an absent dest without src: with real's own wording" do
+      result = PluginSpecHelper.run("file", {"path" => tmp_path("hard-no-src-new"), "state" => "hard"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("src is required for creating new hardlinks")
+    end
+
+    it "reports a nonexistent src with dest and src keys" do
+      own = tmp_path("hard-bad-src-dest.txt")
+      File.write(own, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => own, "src" => tmp_path("hard-bad-src"), "state" => "hard"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("src does not exist")
+      result["dest"].as_s.must_equal(own)
+      result["src"].as_s.must_equal(tmp_path("hard-bad-src"))
+    end
+  end
+
+  describe "state=directory timestamps" do
+    it "applies modification_time: to a converged directory" do
+      path = tmp_path("dir-times")
+      Dir.mkdir_p(path)
+      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "now"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      expect(File.info(path).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+    end
+
+    it "stays idempotent with both timestamps preserved" do
+      path = tmp_path("dir-times-preserve")
+      Dir.mkdir_p(path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "preserve", "access_time" => "preserve"})
+
+      result["changed"].as_bool.must_equal(false)
+    end
+
+    it "applies modification_time: to a freshly created directory" do
+      path = tmp_path("dir-times-created")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "directory", "modification_time" => "202401011200.00"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      File.info(path).modification_time.must_equal(Time.local(2024, 1, 1, 12, 0, 0))
+    end
+  end
+
+  describe "state=link conversion gates" do
+    it "refuses a directory dest without force, naming the directory" do
+      target = tmp_path("link-gate-target.txt")
+      path = tmp_path("link-gate-dir")
+      File.write(target, "x")
+      Dir.mkdir_p(path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("refusing to convert from directory to symlink for #{path}")
+      result["path"].as_s.must_equal(path)
+      Dir.exists?(path).must_equal(true)
+    end
+
+    it "refuses a non-empty directory even with force" do
+      target = tmp_path("link-gate2-target.txt")
+      path = tmp_path("link-gate2-dir")
+      File.write(target, "x")
+      Dir.mkdir_p(path)
+      File.write(File.join(path, "inside.txt"), "x")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "force" => "yes"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("the directory #{path} is not empty, refusing to convert it")
+      File.symlink?(path).must_equal(false)
+    end
+
+    it "converts an empty directory with force" do
+      target = tmp_path("link-gate3-target.txt")
+      path = tmp_path("link-gate3-dir")
+      File.write(target, "x")
+      Dir.mkdir_p(path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "force" => "yes"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.symlink?(path).must_equal(true)
+      File.readlink(path).must_equal(target)
+    end
+
+    it "fails the conversion gate in check mode too" do
+      target = tmp_path("link-gate4-target.txt")
+      path = tmp_path("link-gate4-file")
+      File.write(target, "x")
+      File.write(path, "occupied")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "_ansible_check_mode" => "true"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("refusing to convert from file to symlink for #{path}")
+    end
+
+    it "runs the conversion gates before the missing-src failure" do
+      # ensure_symlink's directory/file force gates precede its
+      # 'src is required for creating new symlinks' branch
+      # (live-verified vs 2.21.6 with follow: false, where real does not
+      # first try to read the link's target).
+      path = tmp_path("link-gate-no-src-dir")
+      Dir.mkdir_p(path)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "link", "follow" => "false"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("refusing to convert from directory to symlink for #{path}")
+    end
+
+    it "refuses an absent dest with no src: using real's own wording" do
+      result = PluginSpecHelper.run("file", {"path" => tmp_path("link-no-src"), "state" => "link"})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("src is required for creating new symlinks")
+    end
+
+    it "diffs a created link as absent -> link" do
+      target = tmp_path("link-diff-target.txt")
+      path = tmp_path("link-diff-new")
+      File.write(target, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target, "state" => "link", "_ansible_diff" => "true"})
+
+      result["diff"]["before"].as_h.must_equal({"path" => JSON::Any.new(path), "state" => JSON::Any.new("absent")})
+      result["diff"]["after"].as_h.must_equal({"path" => JSON::Any.new(path), "state" => JSON::Any.new("link")})
+    end
+
+    it "diffs a re-pointed link as before/after src only" do
+      target_a = tmp_path("link-diff-a.txt")
+      target_b = tmp_path("link-diff-b.txt")
+      path = tmp_path("link-diff-repoint")
+      File.write(target_a, "a")
+      File.write(target_b, "b")
+      PluginSpecHelper.run("file", {"path" => path, "src" => target_a, "state" => "link"})
+
+      result = PluginSpecHelper.run("file", {"path" => path, "src" => target_b, "state" => "link", "_ansible_diff" => "true"})
+
+      result["diff"]["before"].as_h.must_equal({"path" => JSON::Any.new(path), "src" => JSON::Any.new(target_a)})
+      result["diff"]["after"].as_h.must_equal({"path" => JSON::Any.new(path), "src" => JSON::Any.new(target_b)})
+    end
+
+    it "applies modification_time: to a link (following it like real's load_file_common_arguments)" do
+      target = tmp_path("link-time-target.txt")
+      path = tmp_path("link-time")
+      File.write(target, "x")
+      File.symlink(target, path)
+      File.utime(Time.unix(1_000_000_000), Time.unix(1_000_000_000), target)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "state" => "link", "modification_time" => "now"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      expect(File.info(target).modification_time > Time.unix(1_000_000_000)).must_equal(true)
+    end
+  end
+
+  describe "additional_parameter_handling" do
+    it "fails src: outside link/hard, after rewriting a directory path to its member" do
+      dir = tmp_path("param-rewrite-dir")
+      source = tmp_path("param-rewrite-src.txt")
+      Dir.mkdir_p(dir)
+      File.write(source, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => dir, "state" => "file", "src" => source})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("src option requires state to be 'link' or 'hard'")
+      result["path"].as_s.must_equal(File.join(dir, File.basename(source)))
+    end
+
+    it "fails src: with no state: at all, like real's post-default check" do
+      dir = tmp_path("param-rewrite-default-dir")
+      source = tmp_path("param-rewrite-default-src.txt")
+      Dir.mkdir_p(dir)
+      File.write(source, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => dir, "src" => source})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("src option requires state to be 'link' or 'hard'")
+    end
+
+    it "keeps state=link's own directory gate instead of rewriting the path" do
+      dir = tmp_path("param-rewrite-link-dir")
+      source = tmp_path("param-rewrite-link-src.txt")
+      Dir.mkdir_p(dir)
+      File.write(source, "x")
+
+      result = PluginSpecHelper.run("file", {"path" => dir, "state" => "link", "src" => source})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("refusing to convert from directory to symlink for #{dir}")
+    end
+  end
+
+  describe "implicit state resolution" do
+    it "resolves a multi-link file to hard and manages it under dest/src like ensure_hardlink" do
+      # get_state() answers 'hard' for st_nlink > 1, so a bare
+      # `file: path=/x mode=...` over a hard link is an ensure_hardlink run
+      # (live-verified vs 2.21.6: dest + src: null + state: hard).
+      target = tmp_path("implicit-hard-target.txt")
+      path = tmp_path("implicit-hard-link")
+      File.write(target, "hi")
+      File.link(target, path)
+      File.chmod(path, 0o644)
+
+      result = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result["state"].as_s.must_equal("hard")
+      result["src"].raw.must_be_nil
+      (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+
+      again = PluginSpecHelper.run("file", {"path" => path, "mode" => "0600"})
+      again["changed"].as_bool.must_equal(false)
     end
   end
 
@@ -1373,6 +1771,41 @@ describe "file plugin" do
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       file_atime(path).must_equal(Time.local(2024, 1, 1, 12, 0, 0))
+    end
+
+    it "fails a malformed build-time timestamp before creating anything, in check mode too" do
+      # execute_touch parses BOTH timestamps before its own open(), so
+      # --check over an absent path with a bad value FAILS instead of
+      # reporting changed (live-verified vs 2.21.6), and the fail_json
+      # carries no path (so no stat block) even when the path exists.
+      path = tmp_path("touch-bad-ts-check")
+
+      result = PluginSpecHelper.run("file", {
+        "path"                => path,
+        "state"               => "touch",
+        "modification_time"   => "banana",
+        "_ansible_check_mode" => "true",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_include("Error while obtaining timestamp for time banana")
+      result.as_h.has_key?("path").must_equal(false)
+      File.exists?(path).must_equal(false)
+    end
+
+    it "leaves no file behind when a malformed access_time fails a real touch of an absent path" do
+      path = tmp_path("touch-bad-ts-real")
+
+      result = PluginSpecHelper.run("file", {
+        "path"        => path,
+        "state"       => "touch",
+        "access_time" => "banana",
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_include("Error while obtaining timestamp for time banana")
+      File.exists?(path).must_equal(false)
     end
 
     it "fails the task when the value doesn't match its format (Ansible's own fail_json message shape)" do

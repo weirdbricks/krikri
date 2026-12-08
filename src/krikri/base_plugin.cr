@@ -759,7 +759,7 @@ module Krikri
     private def remote_tmp_init_warning : String?
       cwd_accessible = begin
         cwd = Dir.current
-        File.exists?(cwd) && File.readable?(cwd)
+        File.exists?(cwd) && File::Info.readable?(cwd)
       rescue
         false
       end

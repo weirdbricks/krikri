@@ -241,7 +241,8 @@ describe "apt plugin state=latest wildcard pin handling" do
 
       result["failed"]?.try(&.as_bool?).must_be_nil
       result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Package bash=5.* already at latest version")
+      result.as_h.has_key?("msg").must_equal(false)
+      result.as_h.has_key?("stdout").must_equal(false)
       apt_get_calls = File.exists?(log) ? File.read_lines(log) : [] of String
       apt_get_calls.select(&.includes?(" install ")).empty?.must_equal(true)
     end

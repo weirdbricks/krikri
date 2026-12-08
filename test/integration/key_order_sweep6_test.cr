@@ -405,7 +405,7 @@ describe "get_certificate plugin result key order" do
           ready = true
           break
         rescue IO::Error
-          sleep 0.2
+          sleep 200.milliseconds
         end
       end
       ready.must_equal(true)

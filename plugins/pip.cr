@@ -147,9 +147,9 @@ module Krikri
       raw_name = @params["name"]?
       name = normalize_name(raw_name)
 
-      # The umask/pip-binary/name checks pip.py runs before any install,
-      # in that order - see #pip_preflight for what each one covers.
-      if preflight = pip_preflight(raw_name, name, requirements)
+      # The umask/pip-binary checks pip.py runs before any install, in
+      # that order - see #pip_preflight for what each one covers.
+      if preflight = pip_preflight
         return preflight
       end
 
@@ -170,15 +170,19 @@ module Krikri
         return PluginResult.new(changed: true, failed: false)
       end
 
+      # pip.py creates the virtualenv and resolves pip BEFORE the
+      # empty-name branch (see #empty_name_result).
+      if name.nil? && requirements.nil?
+        return empty_name_result
+      end
+
       pip_bin = resolve_pip_binary
       return pip_bin if pip_bin.is_a?(PluginResult)
 
-      # pip.py: version= with more than one package - after the virtualenv/pip
-      # resolution above, before any install (that order is Ansible's)
-      if @params["version"]? && name && name.split(",").count { |spec| !spec.strip.empty? } > 1
-        return PluginResult.new(changed: false, failed: true,
-          msg: "'version' argument is ambiguous when installing multiple package distributions. " \
-               "Please specify version restrictions next to each package in 'name' argument.")
+      # pip.py's version= validation (after the virtualenv/pip resolution,
+      # inside its `if name:` block) - see #version_conflict_result.
+      if conflict = version_conflict_result(name)
+        return conflict
       end
 
       # pip.py's own check_mode block sits after the virtualenv/pip
@@ -188,6 +192,44 @@ module Krikri
 
       result = run_state_action(pip_bin, state, name, requirements)
       overlay_venv_creation_change(result)
+    end
+
+    # pip.py's empty-name branch, run after venv creation: a task that only
+    # asks for a virtualenv reports the creation as its change
+    # (changed=venv_created, the `elif venv_created and not name and not
+    # requirements` exit); with no venv - or one already present - it falls
+    # through to the "No valid name or requirements file found." warning.
+    # The venv is only resolved here when one was requested, so a plain
+    # empty-name task does not pay a second system-pip discovery.
+    private def empty_name_result : PluginResult
+      if virtualenv_path
+        venv_or_failure = resolve_pip_binary
+        return venv_or_failure if venv_or_failure.is_a?(PluginResult)
+      end
+      return PluginResult.new(changed: true, failed: false) if @created_virtualenv
+      no_name_warning_result
+    end
+
+    # pip.py's version= validation: an explicit null version is Python's
+    # None and skips the block, and the package list comes from the same
+    # split _recover_package_name uses (which merges version-continuation
+    # and bracket-interior commas), so a bracketed or comma-continued name
+    # is not miscounted as several packages. A single package that already
+    # carries a specifier is the separate "conflicts" error.
+    private def version_conflict_result(name : String?) : PluginResult?
+      return nil unless name && @params["version"]? && !@null_params.includes?("version")
+      packages = split_requirements(name)
+      if packages.size > 1
+        return PluginResult.new(changed: false, failed: true,
+          msg: "'version' argument is ambiguous when installing multiple package distributions. " \
+               "Please specify version restrictions next to each package in 'name' argument.")
+      end
+      if packages.size == 1 && has_version_specifier?(packages[0])
+        return PluginResult.new(changed: false, failed: true,
+          msg: "The 'version' argument conflicts with any version specifier provided along with a package name. " \
+               "Please keep the version specifier, but remove the 'version' argument.")
+      end
+      nil
     end
 
     # pip.py's module-scope import gate, under the interpreter the module
@@ -235,7 +277,7 @@ module Krikri
     private def run_state_action(pip_bin : String, state : String, name : String?, requirements : String?) : PluginResult
       case state
       when "absent"
-        remove(pip_bin, name || raise "pip: name is required with state=absent")
+        remove(pip_bin, name, requirements)
       when "latest"
         install(pip_bin, target_spec(name, nil), upgrade: true)
       when "forcereinstall"
@@ -246,8 +288,9 @@ module Krikri
       end
     end
 
-    # The three checks pip.py makes before it installs anything, in its
-    # own order, returning the first failure any of them produces.
+    # The umask and pip-binary checks pip.py makes before it installs
+    # anything, in its own order, returning the first failure any of them
+    # produces.
     #
     # Ansible's pip.py converts the umask before any
     # virtualenv/pip resolution, then resolves (and validates the
@@ -258,7 +301,7 @@ module Krikri
     # whether there's actually anything to install. Previously this
     # engine only resolved pip_bin (a bare string, e.g. "pip3") and never
     # checked it actually exists on the target - combined with the
-    # empty-name check just below, a role whose package list happens to
+    # empty-name branch, a role whose package list happens to
     # be empty ON THIS OS (buluma.vagrant's own
     # `vagrant_pip_packages: []` on Debian-family, round 180) never even
     # tried to invoke pip at all, silently reporting `ok:` instead of
@@ -266,16 +309,7 @@ module Krikri
     # for a virtualenv: target - #resolve_pip_binary already creates the
     # venv (and fails there if that itself doesn't work), so its own pip
     # is guaranteed to exist by the time this runs.
-    #
-    # `name` is a list and `if name:` is Python truthiness, so a name:
-    # PARAM THAT IS PRESENT but resolves to an EMPTY list (e.g. a
-    # templated `name: "{{ some_list_var }}"` that rendered to `[]`) is
-    # not an error - it falls straight through to the same "nothing to
-    # do" branch pip.py uses, exiting cleanly with changed: false rather
-    # than trying to pip-install anything. A name: key that's genuinely
-    # absent (not just empty) together with no requirements: is the real
-    # required_one_of failure.
-    private def pip_preflight(raw_name : String?, name : String?, requirements : String?) : PluginResult?
+    private def pip_preflight : PluginResult?
       if bad_umask = umask_error
         return bad_umask
       end
@@ -305,7 +339,7 @@ module Krikri
         return missing_binary
       end
 
-      missing_name_result(raw_name, name, requirements)
+      nil
     end
 
     # A venv this task itself created is a change regardless of what the
@@ -327,8 +361,8 @@ module Krikri
     # to `pip freeze` on old pips) and decides per requirement whether the
     # installed version satisfies it - state=present changes when a
     # requirement is missing or unsatisfied, state=absent when it IS
-    # present. state=forcereinstall has no check-mode special case and
-    # follows the present rule.
+    # present. state=forcereinstall matches neither branch, so - exactly
+    # like pip.py's is_present loop - check mode reports ok for it.
     private def check_mode_result(pip_bin : String, state : String, name : String?, requirements : String?) : PluginResult
       # Python truthiness on both strings: pip.py's `if extra_args or
       # requirements or state == 'latest' or not name` treats an empty
@@ -358,11 +392,7 @@ module Krikri
 
       # pip.py's loop with its early break: state=present changes when ANY
       # requirement is missing/unsatisfied, state=absent when ANY is present.
-      changed = if state == "absent"
-                  probes.any? { |probe| check_requirement_present?(probe, probe_out) }
-                else
-                  probes.any? { |probe| !check_requirement_present?(probe, probe_out) }
-                end
+      changed = check_mode_changed?(state, probes, probe_out)
 
       # exit_json(changed=..., cmd=pkg_cmd, stdout=..., stderr=...): the
       # probe command and its output ride the result like an install's do.
@@ -372,6 +402,21 @@ module Krikri
         result.extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
       end
       result
+    end
+
+    # pip.py's is_present loop with its early break: state=present changes
+    # when ANY requirement is missing/unsatisfied, state=absent when ANY is
+    # present. Any other state (forcereinstall) matches neither branch, so
+    # check mode reports ok for it.
+    private def check_mode_changed?(state : String, probes : Array(CheckRequirement), probe_out : String) : Bool
+      case state
+      when "absent"
+        probes.any? { |probe| check_requirement_present?(probe, probe_out) }
+      when "present"
+        probes.any? { |probe| !check_requirement_present?(probe, probe_out) }
+      else
+        false
+      end
     end
 
     # One requirement pip.py's check_mode block probes. `requirement` is
@@ -537,6 +582,19 @@ module Krikri
       versionspec = rest.split(';', 2)[0].strip
       return true if versionspec.empty?
       versionspec.split(',').all? { |spec| parsable_versionspec?(spec.strip) }
+    end
+
+    # pip.py's Package.has_version_specifier: the requirement parsed AND
+    # carries a non-empty SpecifierSet. A bare name, extras-only and every
+    # unparseable ref (VCS url, path) are False; what remains after the
+    # name/extras with any `; marker` stripped is the specifier.
+    private def has_version_specifier?(package : String) : Bool
+      return false unless parsable_requirement?(package)
+      match = /\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/.match(package.strip)
+      return false unless match
+      rest = match[1]
+      rest = rest.split(';', 2)[0] if rest.includes?(';')
+      !rest.strip.empty?
     end
 
     # One comma-separated specifier as packaging's SpecifierSet grammar
@@ -980,19 +1038,15 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: #{violated.join(", ")}")
     end
 
-    # The name/requirements combination check. Returns the early result
-    # to use, or nil when the arguments are acceptable. (The outright
-    # required_one_of failure is #required_one_of_error, which runs
-    # earlier - this only handles the key-present-but-empty case.)
-    private def missing_name_result(raw_name : String?, name : String?, requirements : String?) : PluginResult?
-      return nil unless name.nil? && requirements.nil?
-
-      # Ansible's pip.py main() calls module.warn with this text and then
-      # exit_json(changed=False): the text rides the result's `warnings`
-      # list (a [WARNING] line before the ok: status) and the wire result
-      # carries NO msg at all - a msg: here printed `ok:` with a message
-      # body where real Ansible prints a bare ok line under the warning.
-      # unarchive.cr#attach_warning is the established single-warning way.
+    # pip.py's empty-name no-op result (reached only when there is no venv
+    # to create, or the venv already existed): module.warn with this text
+    # and then exit_json(changed=False). The text rides the result's
+    # `warnings` list (a [WARNING] line before the ok: status) and the wire
+    # result carries NO msg at all - a msg: here printed `ok:` with a
+    # message body where real Ansible prints a bare ok line under the
+    # warning. unarchive.cr#attach_warning is the established single-warning
+    # way.
+    private def no_name_warning_result : PluginResult
       res = PluginResult.new(changed: false, failed: false)
       res.extra["warnings"] = JSON.parse(["No valid name or requirements file found."].to_json)
       res
@@ -1680,11 +1734,24 @@ module Krikri
       true?(@params["break_system_packages"]?) ? "PIP_BREAK_SYSTEM_PACKAGES=1 " : ""
     end
 
-    private def remove(pip_bin : String, name : String) : PluginResult
-      bare_name = name.split(/[=<>!~]/, 2)[0]
-      argv = pip_bin.split(' ').reject(&.empty?) + ["uninstall", "-y", bare_name]
+    # pip.py's state_map['absent'] = ['uninstall', '-y'], then its shared
+    # name/requirements dispatch: a name list appends every package (the
+    # same _recover_package_name split install uses - uninstall takes no
+    # version, so each package's own specifier is stripped back to its
+    # name), and a requirements file passes through as `-r <file>`. A
+    # bare multi-name name: list is one `pip uninstall -y a b` call, not a
+    # single comma-glued "a,b" arg, and requirements: no longer crashes.
+    private def remove(pip_bin : String, name : String?, requirements : String?) : PluginResult
+      bare_names = name ? split_requirements(name).map { |package| package.split(/[=<>!~]/, 2)[0].strip }.reject(&.empty?) : [] of String
+      target = if requirements
+                 "-r #{Process.quote(requirements)}"
+               else
+                 bare_names.map { |package| Shell.single_quote(package) }.join(" ")
+               end
+      argv = pip_bin.split(' ').reject(&.empty?) + ["uninstall", "-y"] +
+             (requirements ? ["-r", requirements] : bare_names)
 
-      cmd = with_umask(with_chdir("#{break_system_packages_env}#{quoted_command(pip_bin)} uninstall -y #{Shell.single_quote(bare_name)}"))
+      cmd = with_umask(with_chdir("#{break_system_packages_env}#{quoted_command(pip_bin)} uninstall -y #{target}"))
       result = remote_exec(cmd)
 
       # Ansible's pip.py treats rc==1 carrying a "not installed" line as

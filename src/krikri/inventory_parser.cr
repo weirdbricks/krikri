@@ -505,7 +505,7 @@ module Krikri
             end
           end
           existing.user = host.user if host.user
-          existing.port = host.port
+          existing.port = host.port if host.port
         else
           target.add_host(host)
         end
@@ -1006,7 +1006,11 @@ module Krikri
           # Seeded before the key's own vars, which overwrite it - the
           # same last-word rule as the INI form.
           host_pattern, entry_port = split_host_port(hostname.to_s)
-          host = Host.new(host_pattern)
+          host = inventory.hosts[host_pattern]?
+          unless host
+            host = Host.new(host_pattern)
+            inventory.add_host(host)
+          end
           if entry_port
             host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
             host.port = entry_port
@@ -1023,14 +1027,13 @@ module Krikri
               # Handle special ansible vars
               case key.to_s
               when "ansible_user"
-                host.user = value.as_s
+                host.user = value.as_s? || host.user
               when "ansible_port"
-                host.port = value.as_i
+                host.port = value.as_i? || value.as_s?.try(&.to_i?) || host.port
               end
             end
           end
 
-          inventory.add_host(host)
           group.add_host(host)
         end
       end
@@ -1238,55 +1241,42 @@ module Krikri
     # populates its inventory outside this parser: its groups' vars still
     # have to reach the member hosts the way every other format's do.
     def self.apply_group_vars(inventory : Inventory) : Nil
-      inventory.groups.each do |group_name, group|
-        # `[all:vars]` applies to EVERY host in the inventory, not just
-        # to hosts explicitly listed under an `[all]` section - which no
-        # INI inventory ever writes, since membership of `all` is
-        # implicit. The INI parser files each host under its own named
-        # group (or `ungrouped`) and never under `all`, so this group's
-        # own `hosts` is empty and its vars reached nobody: an
-        # `[all:vars]` block - one of the most common things an
-        # inventory contains - was silently ignored in its entirety.
-        # Found while adding directory-inventory support (0.9.610),
-        # where the same block additionally has to reach hosts defined
-        # in a different file.
-        if group_name == "all"
-          inventory.hosts.each_value do |host|
-            group.vars.each do |key, value|
-              was_absent = !host.vars.has_key?(key)
-              host.vars[key] ||= value
-              if was_absent && (origin = group.var_origins[key]?)
-                host.var_origins[key] = origin
-              end
-            end
-          end
-        end
+      declaration_order = Hash(String, Int32).new
+      inventory.groups.keys.each_with_index { |group_name, index| declaration_order[group_name] = index }
 
-        # Apply group vars to all hosts in the group
-        group.hosts.each do |_hostname, host|
-          group.vars.each do |key, value|
-            # Only set if not already set on host
-            was_absent = !host.vars.has_key?(key)
-            host.vars[key] ||= value
-            if was_absent && (origin = group.var_origins[key]?)
-              host.var_origins[key] = origin
-            end
-          end
+      ordered = inventory.groups.keys.reject { |name| name == "all" }
+      ordered = ordered.sort_by { |name| {group_depth(inventory, name), declaration_order[name]} }
+      ordered.each do |group_name|
+        group = inventory.groups[group_name]
+        inventory.hosts_in_group(group_name).each do |host|
+          apply_group_vars_to_host(group, host)
         end
+      end
 
-        # Recursively apply child group vars
-        group.children.each do |child_name|
-          if child_group = inventory.groups[child_name]?
-            child_group.hosts.each do |_hostname, host|
-              group.vars.each do |key, value|
-                was_absent = !host.vars.has_key?(key)
-                host.vars[key] ||= value
-                if was_absent && (origin = group.var_origins[key]?)
-                  host.var_origins[key] = origin
-                end
-              end
-            end
-          end
+      # `[all:vars]` applies to EVERY host in the inventory, not just
+      # to hosts explicitly listed under an `[all]` section - which no
+      # INI inventory ever writes, since membership of `all` is
+      # implicit. The INI parser files each host under its own named
+      # group (or `ungrouped`) and never under `all`, so this group's
+      # own `hosts` is empty and its vars reached nobody: an
+      # `[all:vars]` block - one of the most common things an
+      # inventory contains - was silently ignored in its entirety.
+      # Found while adding directory-inventory support (0.9.610),
+      # where the same block additionally has to reach hosts defined
+      # in a different file.
+      if all_group = inventory.groups["all"]?
+        inventory.hosts.each_value do |host|
+          apply_group_vars_to_host(all_group, host)
+        end
+      end
+    end
+
+    private def self.apply_group_vars_to_host(group : HostGroup, host : Host) : Nil
+      group.vars.each do |key, value|
+        was_absent = !host.vars.has_key?(key)
+        host.vars[key] ||= value
+        if was_absent && (origin = group.var_origins[key]?)
+          host.var_origins[key] = origin
         end
       end
     end

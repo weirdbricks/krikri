@@ -1636,25 +1636,32 @@ module Krikri
         states = installed_states(names.reject { |pkg| package_group?(pkg) })
 
         # Check which packages need to be removed
+        no_match = [] of String
         names.each do |pkg|
           if package_group?(pkg)
             # For groups, always try to remove (dnf handles if not installed)
             to_remove << pkg
           elsif states[pkg]?
             to_remove << pkg
+          elsif transaction_probe_dnf4?
+            # dnf4/yum's absent path calls base.remove() for EVERY spec and
+            # records a MarkingError as a plain "No match for argument:
+            # <spec>" entry before resolve, so an uninstalled name still
+            # lands in `results` (dnf5 does not - see transaction_probe_dnf4?).
+            no_match << "No match for argument: #{pkg}"
           end
         end
 
-        # Nothing to do - Ansible's no-op shape (results [], msg "Nothing to
-        # do", rc 0), which says nothing about which packages were already
-        # absent.
+        # Nothing to do - Ansible's no-op shape (msg "Nothing to do", rc 0)
+        # still carrying the "No match for argument:" entries the specs
+        # marked before resolve found nothing to change.
         if to_remove.empty?
           # With `autoremove: true` Ansible still runs the autoremove
           # transaction when every named package is already absent, so
           # leftover unneeded dependencies make the task `changed`
           # (antmelekhin.docker's cold run on Rocky).
-          return handle_autoremove if true?(@params["autoremove"]?) && !check_mode?
-          return transaction_result(false)
+          return handle_autoremove(no_match) if true?(@params["autoremove"]?) && !check_mode?
+          return transaction_result(false, no_match)
         end
 
         # Ansible's `results` entries name the RPM that was removed, so the
@@ -1680,7 +1687,7 @@ module Krikri
         plan = removal_strands_dependents?(to_remove) ? dnf_removal_transaction(to_remove) : nil
 
         if check_mode?
-          results = plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" }
+          results = no_match + (plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" })
           return check_mode_transaction_result(true, results)
         end
 
@@ -1716,7 +1723,7 @@ module Krikri
             failed: false,
             msg: "",
             include_empty_msg: true,
-            results: plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" },
+            results: no_match + (plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" }),
             rc: 0,
             key_order: transaction_key_order
           )
@@ -2204,7 +2211,7 @@ module Krikri
         end
       end
 
-      private def handle_autoremove : PluginResult
+      private def handle_autoremove(prefix : Array(String) = [] of String) : PluginResult
         options = build_dnf_options
         cmd = "#{pkg_manager_binary} autoremove #{options}"
 
@@ -2217,8 +2224,9 @@ module Krikri
           # Ansible's autoremove has no prose summary of its own: it goes
           # through the very same transaction result as any other dnf
           # call, so a removal reports its `results` entries and a no-op
-          # reports "Nothing to do".
-          transaction_result(changed, autoremove_results(result[:stdout]))
+          # reports "Nothing to do". The "No match for argument:" entries a
+          # no-op removal already marked ride in front of them.
+          transaction_result(changed, prefix + autoremove_results(result[:stdout]))
         else
           # ansible's autoremove path fill_sack()s first, so an unloadable
           # repo reports libdnf's bare metadata msg - present in this
@@ -2226,7 +2234,7 @@ module Krikri
           if metadata_msg = repo_metadata_failure_msg(result[:stdout] + "\n" + result[:stderr])
             return repo_metadata_failure_result(metadata_msg)
           end
-          failure_result("Autoremove failed", error_lines(result), result[:exit_code])
+          failure_result("Autoremove failed", error_lines(result), result[:exit_code], prefix)
         end
       end
 

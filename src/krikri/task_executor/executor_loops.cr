@@ -2372,7 +2372,7 @@ module Krikri
             vars_context["item"] = item unless loop_var
             vars_context[loop_var] = item if loop_var
             vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
-            vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx.to_i) if task.loop_extended?
+            vars_context["ansible_loop"] = ansible_loop_vars(rendered_items, idx.to_i) if task.loop_extended?
 
             # A task-level vars: that references `item`
             # (linux-system-roles/kernel_settings' own
@@ -2418,7 +2418,7 @@ module Krikri
             # must always win over an inherited one for the
             # same key.
             task.vars.each do |key, raw_value|
-              next if key == "item" || key == loop_var || key == index_var
+              next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
               next if loop_set_fact_keys.includes?(key) || set_fact_outranks_task_var?(host.name, key)
               vars_context[key] = raw_value
             end
@@ -2715,7 +2715,7 @@ module Krikri
         # this item bound mirrors executor_loops's non-batched branch
         # (including its inherited-outer-item skip keys) exactly.
         task.vars.each do |key, raw_value|
-          next if key == "item" || key == loop_var || key == index_var
+          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
           next if set_fact_outranks_task_var?(host.name, key)
           vars_context[key] = raw_value
         end
@@ -3634,7 +3634,7 @@ module Krikri
         vars_context[index_var] = JSON::Any.new(idx.to_i64) if index_var
         vars_context["ansible_loop"] = ansible_loop_vars(loop_items, idx) if task.loop_extended?
         task.vars.each do |key, raw_value|
-          next if key == "item" || key == loop_var || key == index_var
+          next if (key == "item" && loop_var.nil?) || key == loop_var || key == index_var
           next if set_fact_outranks_task_var?(host.name, key)
           vars_context[key] = raw_value
         end

@@ -1305,9 +1305,22 @@ module Krikri
     # `dpkg -l` in the is-it-already-installed check always failed to
     # match, reporting "changed" on literally every single run even
     # once the exact pinned version was already installed.
-    private def split_name_version(pkg : String) : {String, String?}
+    private def split_name_version(pkg : String) : {String, String, String?}
       idx = pkg.index('=')
-      idx ? {pkg[0...idx], pkg[(idx + 1)..]} : {pkg, nil}
+      return {pkg, "", nil} unless idx
+      if idx > 0 && pkg[idx - 1] == '>'
+        {pkg[0...(idx - 1)], ">=", pkg[(idx + 1)..]}
+      else
+        {pkg[0...idx], "=", pkg[(idx + 1)..]}
+      end
+    end
+
+    private def pin_satisfied?(cmp : String, pin : String, installed : String) : Bool
+      cmp == ">=" ? apt_version_at_least?(installed, pin) : version_pin_matches?(pin, installed)
+    end
+
+    private def apt_version_at_least?(candidate : String, floor : String) : Bool
+      remote_exec("dpkg --compare-versions #{shell_single_quote(candidate)} ge #{shell_single_quote(floor)}")[:exit_code] == 0
     end
 
     # Real install()'s spec construction for one package: a pinned spec
@@ -1318,8 +1331,8 @@ module Krikri
     # through package_best_match's fnmatch; the raw pin is the same
     # string for the exact-pin common case).
     private def install_spec(pkg : String, candidates : Hash(String, String?)) : String
-      base_name, pinned_version = split_name_version(pkg)
-      version = candidates[pkg]? || pinned_version || candidates[base_name]?
+      base_name, cmp, pinned_version = split_name_version(pkg)
+      version = candidates[pkg]? || (cmp == "=" ? pinned_version : nil) || candidates[base_name]?
       version ? "#{base_name}=#{version}" : base_name
     end
 
@@ -1387,6 +1400,16 @@ module Krikri
     # candidate existed.
     private def pinned_version_installable?(name : String, version : String) : Bool
       !resolve_pinned_version(name, version).nil?
+    end
+
+    # apt.py's package_best_match() for a `>=` pin: the cache candidate
+    # when it is at or above the requested floor, else no installable
+    # version.
+    private def resolve_version_requirement(name : String, cmp : String, version : String) : String?
+      return resolve_pinned_version(name, version) unless cmp == ">="
+      _, candidate = apt_candidate(name)
+      return nil unless candidate
+      apt_version_at_least?(candidate, version) ? candidate : nil
     end
 
     # Ansible hands apt-get the concrete cache version a wildcard pin
@@ -1603,14 +1626,14 @@ module Krikri
       candidates = {} of String => String?
       unless build_dep
         packages.each do |pkg|
-          base_name, pinned_version = split_name_version(pkg)
+          base_name, cmp, pinned_version = split_name_version(pkg)
           installed_probe, installed_ver_probe = installed_status[base_name]?.try { |pair| pair } || {false, nil}
           # installed specs never reach the candidate check (Ansible's
           # installed_version short-circuit)
-          next if installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && version_pin_matches?(pinned_version, iv)))
+          next if installed_probe && (pinned_version.nil? || ((iv = installed_ver_probe) && pin_satisfied?(cmp, pinned_version, iv)))
           next if @only_upgrade && !installed_probe
           if pinned_version
-            if resolved = resolve_pinned_version(base_name, pinned_version)
+            if resolved = resolve_version_requirement(base_name, cmp, pinned_version)
               candidates[pkg] = resolved
             else
               # The pin probe failing means either python-apt's cache does
@@ -1668,11 +1691,11 @@ module Krikri
       # Check which packages need installation.
       packages.each do |pkg|
         next if build_dep
-        base_name, pinned_version = split_name_version(pkg)
+        base_name, cmp, pinned_version = split_name_version(pkg)
         installed, installed_ver = installed_status[base_name]?.try { |pair| pair } || {false, nil}
         # Ansible fnmatches a wildcard pin against the installed version
         # too, so an installed `bash=5.*` is a no-op, not a raw-glob install.
-        if installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv)))
+        if installed && (pinned_version.nil? || ((iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)))
           already_installed << pkg
         elsif !installed && @only_upgrade
           # Ansible's install(): `if not installed and only_upgrade:
@@ -1930,9 +1953,10 @@ module Krikri
 
       to_remove = [] of String
 
-      # Check which packages need removal - state: absent removes by
-      # NAME regardless of any `=version` pin (matching real apt-get
-      # remove semantics), so only the base name is checked here. One
+      # Check which packages need removal - apt.py's remove() gates on
+      # package_status()'s version_is_installed (the installed version
+      # fnmatches the `=version` pin, or is at/above a `>=` floor), so a
+      # pinned spec whose installed version does not match is kept. One
       # batched query for the whole list (see dpkg_installed_status).
       # With purge: true, Ansible's remove() also includes packages
       # that aren't installed but still have files on the filesystem
@@ -1941,9 +1965,10 @@ module Krikri
       # leftover config.
       installed_status = dpkg_installed_status(packages)
       packages.each do |pkg|
-        base_name, _ = split_name_version(pkg)
-        installed, _, abbrev = installed_status[base_name]?.try { |triple| triple } || {false, nil, ""}
-        if installed || (@purge && !installed && abbrev.includes?('c'))
+        base_name, cmp, pinned_version = split_name_version(pkg)
+        installed, installed_ver, abbrev = installed_status[base_name]?.try { |triple| triple } || {false, nil, ""}
+        pin_matches = installed && (pinned_version.nil? || ((iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)))
+        if pin_matches || (@purge && (installed || abbrev.includes?('c')))
           to_remove << pkg
         end
       end
@@ -2088,8 +2113,8 @@ module Krikri
       # python-apt has never had.
       installed_status = dpkg_installed_status(packages)
       packages.each do |pkg|
-        base_name, pinned_version = split_name_version(pkg)
-        installed = installed_status[base_name]?.try(&.[0]) || false
+        base_name, cmp, pinned_version = split_name_version(pkg)
+        installed, installed_ver = installed_status[base_name]?.try { |pair| pair } || {false, nil}
         unknown, candidate = apt_cache_lookup(base_name, installed)
         if unknown
           # A pin doesn't change a missing name's failure: install()
@@ -2102,8 +2127,33 @@ module Krikri
             msg: no_package_msg(base_name)
           )
         end
-        version = pinned_version || candidate
-        unless pinned_version || version
+        if pinned_version
+          # apt.py's package_status() fnmatches the installed version
+          # against a `=` pin (version_compare against a `>=` floor): an
+          # already-satisfied exact pin builds no apt-get spec at all.
+          installed_matches = installed && (iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)
+          next if cmp == "=" && installed_matches
+          # version_installable = package_best_match()'s pin-forced
+          # candidate; None fails install() with "no available
+          # installation candidate" before apt-get ever runs (the
+          # state=present path already validated the same way).
+          if resolved = resolve_version_requirement(base_name, cmp, pinned_version)
+            spec_list << "#{base_name}=#{resolved}"
+          elsif installed_matches
+            next
+          else
+            return PluginResult.new(
+              changed: false,
+              failed: true,
+              msg: no_candidate_msg(pkg),
+              cache_update_time: @cache_update_time,
+              key_order: ["cache_updated", "cache_update_time", "failed", "msg"]
+            )
+          end
+          next
+        end
+        version = candidate
+        unless version
           # A purely virtual name (Candidate: (none)) with state=latest:
           # real package_status() resolves it through its providers - a
           # LONE provider that is already installed contributes its own
@@ -2161,15 +2211,19 @@ module Krikri
       if @only_upgrade
         installed_status = dpkg_installed_status(packages)
         packages = packages.select do |pkg|
-          base_name, _ = split_name_version(pkg)
+          base_name = split_name_version(pkg)[0]
           installed_status[base_name]?.try(&.[0]) || false
         end
         if packages.empty?
           if mark_failure = apt_mark_manual_failure(requested_specs)
             return mark_failure
           end
-          messages << "No packages upgraded (only_upgrade skips packages that are not installed)"
-          return PluginResult.new(changed: false, failed: false, msg: messages.join(", "))
+          return PluginResult.new(
+            changed: false,
+            failed: false,
+            cache_update_time: @cache_update_time,
+            key_order: ["changed", "cache_updated", "cache_update_time"]
+          )
         end
       end
 
@@ -2186,16 +2240,15 @@ module Krikri
       # Handing the glob to apt-get verbatim instead makes apt-get itself
       # reject the spec ("E: Version '5.*' ... was not found") where real
       # Ansible either no-ops or succeeds.
-      wildcard_skipped = [] of String
       active_packages = packages
       any_wildcard_pin = packages.any? do |pkg|
-        pin = split_name_version(pkg)[1]
+        pin = split_name_version(pkg)[2]
         !pin.nil? && pin.matches?(/[*?\[]/)
       end
       if any_wildcard_pin
         wildcard_status = dpkg_installed_status(packages)
         active_packages = packages.compact_map do |pkg|
-          base_name, pinned_version = split_name_version(pkg)
+          base_name, _, pinned_version = split_name_version(pkg)
           next pkg if pinned_version.nil? || !pinned_version.matches?(/[*?\[]/)
 
           installed, installed_ver = wildcard_status[base_name]?.try { |pair| pair } || {false, nil}
@@ -2203,7 +2256,6 @@ module Krikri
           # package_status() no-op - the package never reaches the apt-get
           # command line (or the check-mode simulate run below).
           if installed && (iv = installed_ver) && version_pin_matches?(pinned_version, iv)
-            wildcard_skipped << pkg
             next nil
           end
           if resolved = resolve_pinned_version(base_name, pinned_version)
@@ -2251,190 +2303,177 @@ module Krikri
       spec_list = resolved_specs
 
       # Every wildcard-pinned package was already installed at a version
-      # its glob matches: nothing is left for apt-get (or the check-mode
-      # simulate run) to act on at all - the same "already at latest
-      # version" wording the unchanged path reports, changed: false.
-      if wildcard_skipped.present? && active_packages.empty?
-        messages << "Package#{packages.size > 1 ? "s" : ""} #{packages.join(", ")} already at latest version"
-      else
-        # `--only-upgrade` skips a package that isn't ALREADY installed
-        # entirely ("Skipping grafana, it is not installed and only
-        # upgrades are requested" - exit 0, "0 upgraded, 0 newly
-        # installed") - Ansible's own state: latest installs a
-        # not-yet-present package too (apt-get's plain `install` already
-        # does both: fresh-install when absent, upgrade when present and
-        # outdated), so this plugin's own `--only-upgrade` flag was
-        # simply wrong. Real bug found benchmarking cloudalchemy.
-        # grafana's own "Install Grafana" task (state: "{{ (grafana_
-        # version == 'latest') | ternary('latest', 'present') }}") -
-        # reported "changed: Package grafana upgraded to latest" while
-        # the package was never actually installed at all.
-        # `state: latest` (apt-get install for upgrade-or-install)
-        # contends for the dpkg lock - wrap with lock_timeout retry,
-        # plus the same implicit cache-update retry on corrupt/
-        # unparseable lists that handle_install above gets. The
-        # dpkg_options:/only_upgrade:/force:/fail_on_autoremove: flags,
-        # the -t <default_release> and the -o APT::Install-Recommends=...
-        # / --allow-* flags all mirror Ansible's install() command
-        # construction (state: latest flows through install() there
-        # with upgrade=True), inside the policy-rc.d lifecycle.
-        # Ansible's state=latest routes through the SAME install() as
-        # state=present (apt.py main(): `state_upgrade = True` for
-        # latest, then one install() call), so the command is Ansible's
-        # install() shape verbatim - `-y <dpkg_options> <only_upgrade>
-        # <fixed> <force> <autoremove> <fail_on_autoremove> <check_arg>
-        # install <specs><trailing>` with the lock-timeout-augmented
-        # dpkg_options and the resolved candidate pinned onto each spec
-        # (live-verified: `apt-get -y -o Dpkg::Options::=--force-confdef
-        # -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=60
-        # install tree=2.0.2-1`). The plugin previously built its own
-        # `apt-get install -y <opts> <flags> <name>` line, which no real
-        # capture or apt.py format string produces.
-        pkg_list = spec_list.map { |spec| naive_single_quote(spec) }.join(" ")
-        # Real install()'s EXACT eight-slot format (same construction the
-        # state=present path below mirrors): the `fixed` slot is always
-        # empty here (state=fixed routes through its own handler) and the
-        # `check_arg` slot carries --simulate in check mode, but each
-        # empty slot KEEPS its separators, so a normal-run shape carries
-        # the seven-space run before "install" that Ansible's "'cmd'
-        # failed" msg shows (buluma.handbrake round 29883637: the
-        # five-space run this path used to emit diverged there).
-        flags = [
-          real_dpkg_options(lock_timeout),
-          @only_upgrade ? "--only-upgrade" : "",
-          "",
-          @force ? "--force-yes" : "",
-          true?(@params["autoremove"]?) ? "--auto-remove" : "",
-          @fail_on_autoremove ? "--no-remove" : "",
-          @check_mode ? "--simulate" : "",
-        ]
-        latest_cmd = "#{apt_get_bin} -y #{flags.join(" ")} install #{pkg_list}#{apt_install_trailing_flags}"
-
-        if @check_mode
-          # Real install() RUNS this exact command in check mode and a
-          # non-zero exit is the same "'cmd' failed" task failure a
-          # normal run gets. The old pipeline, `apt-get install
-          # --simulate <name> 2>&1 | grep '^Inst'`, could not tell that
-          # apart from a clean no-op - grep exits 1 both when apt-get
-          # succeeded with nothing to install and when apt-get itself
-          # failed - so the failure surfaced as "already at latest
-          # version"/ok (round 29913645 monsieurbiz.blackfire: the
-          # dotdeb php7.0 packages had candidates but unsatisfiable
-          # dependencies, so ansible's --check failed every loop item
-          # with "you have held broken packages" while this engine
-          # reported ok for each).
-          check_result = with_policy_rc_d do
-            apt_with_lock_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String))
-          end
-          if check_result[:exit_code] != 0
-            return PluginResult.new(
-              changed: changed,
-              failed: true,
-              msg: "'#{latest_cmd}' failed: #{check_result[:stderr]}",
-              stdout: check_result[:stdout],
-              stderr: check_result[:stderr],
-              stdout_lines: PluginHelpers::AnsibleSplitlines.split(check_result[:stdout]),
-              stderr_lines: PluginHelpers::AnsibleSplitlines.split(check_result[:stderr]),
-              rc: check_result[:exit_code],
-              cache_update_time: @cache_update_time,
-              key_order: ["stdout", "stderr", "rc", "cache_updated", "cache_update_time", "failed", "msg", "stdout_lines", "stderr_lines"]
-            )
-          end
-          # `grep -i upgrade` matched the ALWAYS-present "N upgraded, M
-          # newly installed" summary line of simulate output, so check
-          # mode never converged to ok. `^Inst` only matches an actual
-          # install/upgrade action line.
-          if check_result[:stdout].lines.any?(&.starts_with?("Inst"))
-            messages << "Would upgrade #{active_packages.join(", ")} to latest"
-            changed = true
-          else
-            messages << "Package#{packages.size > 1 ? "s" : ""} #{packages.join(", ")} already at latest version"
-          end
-        else
-          # state: latest flows through the same apt.py install() as
-          # state: present, so its command must carry the module-wide
-          # APT_ENV_VARS too (see the AptLocale helper): without
-          # DEBIAN_FRONTEND=noninteractive a new package's maintainer
-          # script runs debconf against the Teletype frontend, and
-          # roundcube-core's dbconfig-common questions abort the install
-          # with "dpkg returned an error code (1)" where Ansible's own
-          # install succeeds (issue #2234, drwahl.roundcube round
-          # 29937152; the check-mode branch above already had it).
-          upgrade_result = with_policy_rc_d { apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String)) }
-
-          # apt-get exits 100 when a package can't be located at all
-          # ("E: Unable to locate package sensu" - e.g. a repo that carries
-          # no candidate for this release). That's a hard failure the way
-          # Ansible's apt module fails with "No package matching X is
-          # available", NOT a clean "already at latest" - the previous code
-          # fell through to success here (found via buluma.sensu-install,
-          # where packagecloud's sensu/stable repo has no jammy candidate).
-          if upgrade_result[:exit_code] != 0
-            # apt.py's install() runs its trailing mark_installed before
-            # returning even the rc!=0 data, and that fail_json preempts it
-            # (see apt_mark_manual_failure).
-            if mark_failure = apt_mark_manual_failure(requested_specs)
-              return mark_failure
-            end
-            # Real install()'s rc!=0 failure msg: "'%s' failed: %s" over the
-            # full apt-get command and stderr - the shape the round-2300027
-            # git-core capture shows ("'/usr/bin/apt-get -y -o ... install
-            # 'git-core=1:2.34.1-1ubuntu1.17'' failed: E: Version ... was not
-            # found"); this path previously said its own "Failed to install
-            # latest: ..." instead.
-            # Real's failure data is dict(msg=..., stdout=out, stderr=err,
-            # rc=rc) with main() appending the cache keys, and _return_formatted
-            # adding the *_lines pair (buluma.handbrake round 29883637: the
-            # bare-msg-only failure this path used to emit diverged there -
-            # same shape the state=present failure below mirrors).
-            return PluginResult.new(
-              changed: changed,
-              failed: true,
-              msg: "'#{latest_cmd}' failed: #{upgrade_result[:stderr]}",
-              stdout: upgrade_result[:stdout],
-              stderr: upgrade_result[:stderr],
-              stdout_lines: PluginHelpers::AnsibleSplitlines.split(upgrade_result[:stdout]),
-              stderr_lines: PluginHelpers::AnsibleSplitlines.split(upgrade_result[:stderr]),
-              rc: upgrade_result[:exit_code],
-              cache_update_time: @cache_update_time,
-              key_order: ["stdout", "stderr", "rc", "cache_updated", "cache_update_time", "failed", "msg", "stdout_lines", "stderr_lines"]
-            )
-          end
-
-          # "N upgraded, M newly installed, ..." is apt's own reliable,
-          # locale-stable summary line - checking for the English phrase
-          # "already the newest version" (the previous approach) missed
-          # the "not installed and only upgrades are requested" case
-          # entirely (a different message, so the check wrongly concluded
-          # something HAD changed).
-          summary = upgrade_result[:stdout][/(\d+) upgraded, (\d+) newly installed/]?
-          was_upgraded = summary ? summary.scan(/\d+/).sum(&.[0].to_i) > 0 : upgrade_result[:exit_code] == 0
-          if was_upgraded
-            messages << "Package#{packages.size > 1 ? "s" : ""} #{active_packages.join(", ")} upgraded to latest"
-            changed = true
-          else
-            messages << "Package#{packages.size > 1 ? "s" : ""} #{packages.join(", ")} already at latest version"
-          end
+      # its glob matches, and an exact pin whose installed version
+      # satisfies it needs no apt-get either: install() builds an empty
+      # command line and exits with the bare changed=False retvals (main()
+      # appends only the cache keys).
+      if spec_list.empty?
+        if mark_failure = apt_mark_manual_failure(requested_specs)
+          return mark_failure
         end
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          cache_update_time: @cache_update_time,
+          key_order: ["changed", "cache_updated", "cache_update_time"]
+        )
       end
 
-      msg = messages.empty? ? "No changes needed" : messages.join(", ")
-      if @check_mode && changed
-        msg += " (check mode)"
+      # `--only-upgrade` skips a package that isn't ALREADY installed
+      # entirely ("Skipping grafana, it is not installed and only
+      # upgrades are requested" - exit 0, "0 upgraded, 0 newly
+      # installed") - Ansible's own state: latest installs a
+      # not-yet-present package too (apt-get's plain `install` already
+      # does both: fresh-install when absent, upgrade when present and
+      # outdated), so this plugin's own `--only-upgrade` flag was
+      # simply wrong. Real bug found benchmarking cloudalchemy.
+      # grafana's own "Install Grafana" task (state: "{{ (grafana_
+      # version == 'latest') | ternary('latest', 'present') }}") -
+      # reported "changed: Package grafana upgraded to latest" while
+      # the package was never actually installed at all.
+      # `state: latest` (apt-get install for upgrade-or-install)
+      # contends for the dpkg lock - wrap with lock_timeout retry,
+      # plus the same implicit cache-update retry on corrupt/
+      # unparseable lists that handle_install above gets. The
+      # dpkg_options:/only_upgrade:/force:/fail_on_autoremove: flags,
+      # the -t <default_release> and the -o APT::Install-Recommends=...
+      # / --allow-* flags all mirror Ansible's install() command
+      # construction (state: latest flows through install() there
+      # with upgrade=True), inside the policy-rc.d lifecycle.
+      pkg_list = spec_list.map { |spec| naive_single_quote(spec) }.join(" ")
+      flags = [
+        real_dpkg_options(lock_timeout),
+        @only_upgrade ? "--only-upgrade" : "",
+        "",
+        @force ? "--force-yes" : "",
+        true?(@params["autoremove"]?) ? "--auto-remove" : "",
+        @fail_on_autoremove ? "--no-remove" : "",
+        @check_mode ? "--simulate" : "",
+      ]
+      latest_cmd = "#{apt_get_bin} -y #{flags.join(" ")} install #{pkg_list}#{apt_install_trailing_flags}"
+
+      if @check_mode
+        # Real install() RUNS this exact command in check mode and a
+        # non-zero exit is the same "'cmd' failed" task failure a
+        # normal run gets. The old pipeline, `apt-get install
+        # --simulate <name> 2>&1 | grep '^Inst'`, could not tell that
+        # apart from a clean no-op - grep exits 1 both when apt-get
+        # succeeded with nothing to install and when apt-get itself
+        # failed - so the failure surfaced as "already at latest
+        # version"/ok (round 29913645 monsieurbiz.blackfire: the
+        # dotdeb php7.0 packages had candidates but unsatisfiable
+        # dependencies, so ansible's --check failed every loop item
+        # with "you have held broken packages" while this engine
+        # reported ok for each).
+        check_result = with_policy_rc_d do
+          apt_with_lock_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String))
+        end
+        if check_result[:exit_code] != 0
+          return PluginResult.new(
+            changed: changed,
+            failed: true,
+            msg: "'#{latest_cmd}' failed: #{check_result[:stderr]}",
+            stdout: check_result[:stdout],
+            stderr: check_result[:stderr],
+            stdout_lines: PluginHelpers::AnsibleSplitlines.split(check_result[:stdout]),
+            stderr_lines: PluginHelpers::AnsibleSplitlines.split(check_result[:stderr]),
+            rc: check_result[:exit_code],
+            cache_update_time: @cache_update_time,
+            key_order: ["stdout", "stderr", "rc", "cache_updated", "cache_update_time", "failed", "msg", "stdout_lines", "stderr_lines"]
+          )
+        end
+        # `grep -i upgrade` matched the ALWAYS-present "N upgraded, M
+        # newly installed" summary line of simulate output, so check
+        # mode never converged to ok. `^Inst` only matches an actual
+        # install/upgrade action line.
+        changed = true if check_result[:stdout].lines.any?(&.starts_with?("Inst"))
+        run_stdout = check_result[:stdout]
+        run_stderr = check_result[:stderr]
+      else
+        # state: latest flows through the same apt.py install() as
+        # state: present, so its command must carry the module-wide
+        # APT_ENV_VARS too (see the AptLocale helper): without
+        # DEBIAN_FRONTEND=noninteractive a new package's maintainer
+        # script runs debconf against the Teletype frontend, and
+        # roundcube-core's dbconfig-common questions abort the install
+        # with "dpkg returned an error code (1)" where Ansible's own
+        # install succeeds (issue #2234, drwahl.roundcube round
+        # 29937152; the check-mode branch above already had it).
+        upgrade_result = with_policy_rc_d { apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{latest_cmd}", lock_timeout, ->remote_exec(String)) }
+
+        # apt-get exits 100 when a package can't be located at all
+        # ("E: Unable to locate package sensu" - e.g. a repo that carries
+        # no candidate for this release). That's a hard failure the way
+        # Ansible's apt module fails with "No package matching X is
+        # available", NOT a clean "already at latest" - the previous code
+        # fell through to success here (found via buluma.sensu-install,
+        # where packagecloud's sensu/stable repo has no jammy candidate).
+        if upgrade_result[:exit_code] != 0
+          # apt.py's install() runs its trailing mark_installed before
+          # returning even the rc!=0 data, and that fail_json preempts it
+          # (see apt_mark_manual_failure).
+          if mark_failure = apt_mark_manual_failure(requested_specs)
+            return mark_failure
+          end
+          # Real install()'s rc!=0 failure msg: "'%s' failed: %s" over the
+          # full apt-get command and stderr - the shape the round-2300027
+          # git-core capture shows ("'/usr/bin/apt-get -y -o ... install
+          # 'git-core=1:2.34.1-1ubuntu1.17'' failed: E: Version ... was not
+          # found"); this path previously said its own "Failed to install
+          # latest: ..." instead.
+          return PluginResult.new(
+            changed: changed,
+            failed: true,
+            msg: "'#{latest_cmd}' failed: #{upgrade_result[:stderr]}",
+            stdout: upgrade_result[:stdout],
+            stderr: upgrade_result[:stderr],
+            stdout_lines: PluginHelpers::AnsibleSplitlines.split(upgrade_result[:stdout]),
+            stderr_lines: PluginHelpers::AnsibleSplitlines.split(upgrade_result[:stderr]),
+            rc: upgrade_result[:exit_code],
+            cache_update_time: @cache_update_time,
+            key_order: ["stdout", "stderr", "rc", "cache_updated", "cache_update_time", "failed", "msg", "stdout_lines", "stderr_lines"]
+          )
+        end
+
+        # "N upgraded, M newly installed, ..." is apt's own reliable,
+        # locale-stable summary line - checking for the English phrase
+        # "already the newest version" (the previous approach) missed
+        # the "not installed and only upgrades are requested" case
+        # entirely (a different message, so the check wrongly concluded
+        # something HAD changed).
+        summary = upgrade_result[:stdout][/(\d+) upgraded, (\d+) newly installed/]?
+        was_upgraded = summary ? summary.scan(/\d+/).sum(&.[0].to_i) > 0 : upgrade_result[:exit_code] == 0
+        changed = true if was_upgraded
+        run_stdout = upgrade_result[:stdout]
+        run_stderr = upgrade_result[:stderr]
       end
 
       if mark_failure = apt_mark_manual_failure(requested_specs)
         return mark_failure
       end
 
-      # Real apt.py's state=latest flows through install() (its retvals
-      # shape - live-verified against Ansible 2.19.11: changed installs
-      # carry stdout/stderr/diff + the cache keys, unchanged reruns the
-      # cache keys only).
+      # Real apt.py's install(): a transaction that ran registers
+      # changed/stdout/stderr/diff with the cache keys and no msg; one
+      # that did nothing is the bare changed=False retvals (main()
+      # appends only the cache keys).
+      unless changed
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          cache_update_time: @cache_update_time,
+          key_order: ["changed", "cache_updated", "cache_update_time"]
+        )
+      end
+
       PluginResult.new(
-        changed: changed,
+        changed: true,
         failed: false,
-        msg: msg,
+        stdout: run_stdout,
+        stderr: run_stderr,
+        diff: @diff_mode ? apt_install_diff(run_stdout) : JSON.parse("{}"),
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(run_stdout),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(run_stderr),
+        cache_update_time: @cache_update_time,
         key_order: ["changed", "stdout", "stderr", "diff", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"]
       )
     end

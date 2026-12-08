@@ -232,7 +232,9 @@ module Krikri
           # SEPARATED WORD ("/path"). Crystal's own no-arg `String#split`
           # overload (not `split("")`) already matches Python's
           # whitespace-run semantics exactly.
-          parts = (filter_args.strip.empty? ? as_string(value).split : as_string(value).split(parse_filter_arg(filter_args))).map { |part| JSON::Any.new(part) }
+          separator = parse_filter_arg(filter_args)
+          raise FilterFailureError.new("empty separator") if !filter_args.strip.empty? && separator.empty?
+          parts = (filter_args.strip.empty? ? as_string(value).split : as_string(value).split(separator)).map { |part| JSON::Any.new(part) }
           JSON::Any.new(parts)
         when "sort"
           JSON::Any.new(sort_json(as_array(value)))
@@ -363,9 +365,13 @@ module Krikri
           raise FilterFailureError.new("No last item, sequence was empty.") if items.empty?
           items.last
         when "min"
-          jinja_extreme(as_array(value), prefer_less: true) || JSON::Any.new(nil)
+          items = python_iterable_items(value)
+          raise FilterFailureError.new("No aggregated item, sequence was empty.") if items.empty?
+          jinja_extreme(items, prefer_less: true) || JSON::Any.new(nil)
         when "max"
-          jinja_extreme(as_array(value), prefer_less: false) || JSON::Any.new(nil)
+          items = python_iterable_items(value)
+          raise FilterFailureError.new("No aggregated item, sequence was empty.") if items.empty?
+          jinja_extreme(items, prefer_less: false) || JSON::Any.new(nil)
         when "int"
           # A BIGINT_SENTINEL_PREFIX-marked string IS an integer too wide
           # for Int64 (see Krikri::BIGINT_SENTINEL_PREFIX) - Python's
@@ -391,17 +397,10 @@ module Krikri
           # itself widened to accept "42.5"-style decimal strings the
           # same way Jinja2 does (int() on the string fails, falls
           # back to int(float(value))).
-          case raw = value.raw
-          when Int64, Int32
-            JSON::Any.new(raw.to_i64)
-          when Float64
-            JSON::Any.new(raw.to_i64)
-          when Bool
-            JSON::Any.new(raw ? 1_i64 : 0_i64)
-          else
-            str = as_string(value)
-            JSON::Any.new(str.to_i64? || str.to_f64?.try(&.to_i64) || 0_i64)
-          end
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["base", "default"])
+          default = kwargs["default"]? || positional[0]? || JSON::Any.new(0_i64)
+          base = kwargs["base"]?.try(&.as_i64?) || positional[1]?.try(&.as_i64?) || 10_i64
+          do_int(value, default, base)
         when "float"
           # A BIGINT_SENTINEL_PREFIX-marked wide integer overflows
           # Float64 more often than not (any RSA modulus). Python's

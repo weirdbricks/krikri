@@ -184,6 +184,13 @@ module Krikri
       end
     end
 
+    # file.py's get_timestamp_for_time fail_json: a modification_time:/
+    # access_time: value its format cannot parse. It carries no path (and so
+    # no stat block) and fires before the state handler touches anything -
+    # check mode and an absent path included.
+    class TimestampError < Exception
+    end
+
     property? check_mode : Bool
     property? diff_mode : Bool
 
@@ -207,6 +214,13 @@ module Krikri
       end
       validate_bool_params!
       path = expand_tilde(path)
+
+      # additional_parameter_handling's directory rewrite: for every state
+      # but link/absent a path that IS a directory names the file inside it
+      # - the action plugin's _original_basename, else src:'s basename.
+      if member = directory_member_path(path)
+        path = member
+      end
 
       # file.py's additional_parameter_handling lstats the path before it
       # looks at state:, and get_state() only catches ENOENT/EACCES - see
@@ -248,6 +262,17 @@ module Krikri
         # owner/group/mode/state/size ride along (live-verified vs 2.19.11)
         add_path_info(result, path)
         return result
+      end
+
+      # additional_parameter_handling's src gate, after the state default
+      # has been applied: src: only ever belongs to a link.
+      if @params["src"]? && !state.in?("link", "hard")
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "src option requires state to be 'link' or 'hard'",
+          path: path
+        )
       end
 
       # A path that is PRESENT but resolves to '' must fail like
@@ -336,10 +361,10 @@ module Krikri
       result.extra["warnings"] = JSON::Any.new(existing + warnings.map { |warning| JSON::Any.new(warning) })
     end
 
-    # A failure may name a different path than the task's (the first
-    # created ancestor, see create_directory) - the stat follows it.
+    # A result may name a different path than the task's - the first created
+    # ancestor (see create_directory) or the target of a follow:ed symlink
+    # (see handle_file) - and the stat follows it.
     private def stat_path_for(result : PluginResult, path : String) : String
-      return path unless result.failed?
       result.extra["path"]?.try(&.as_s?) || path
     end
 
@@ -450,10 +475,28 @@ module Krikri
 
       return explicit_state unless explicit_state.nil? || explicit_state.empty?
 
-      return "link" if File.symlink?(path)
-      return "directory" if Dir.exists?(path)
-      return "file" if File.exists?(path)
+      # get_state()'s own order - link, directory, then nlink > 1 as "hard"
+      # (a hard link's attributes are applied by ensure_hardlink, which needs
+      # no src: for an already-linked dest), and "file" for everything else.
+      resolved = path_state(path)
+      return resolved unless resolved == "absent"
       recurse ? "directory" : "file"
+    end
+
+    # additional_parameter_handling's directory rewrite (see execute): the
+    # file inside *path* this task means, or nil when path isn't a directory
+    # or the state is one that manages the directory itself.
+    private def directory_member_path(path : String) : String?
+      state = @params["state"]?
+      return nil if state == "link" || state == "absent"
+      return nil unless directory_entry?(path)
+
+      basename = @params["_original_basename"]?
+      if basename.nil? || basename.empty?
+        basename = @params["src"]?.try { |src| File.basename(expand_tilde(src)) }
+      end
+      return nil if basename.nil? || basename.empty?
+      File.join(path, basename)
     end
 
     # Raw lstat errno, or nil when the lstat succeeds. Crystal's
@@ -548,6 +591,11 @@ module Krikri
       attribute_crash_result(ex.detail)
     rescue ex : SelinuxContextError
       ex.result
+    rescue ex : TimestampError
+      # fail_json(msg=...) with no path: the result is {changed, msg} only,
+      # even when the task's path exists (add_path_info keys on the
+      # path/dest kwarg).
+      PluginResult.new(changed: false, failed: true, msg: ex.message || "")
     rescue ex
       # The remaining raises are the owner:/group: LOOKUP failures
       # ("chown failed: failed to look up user <name>"), which name the
@@ -617,6 +665,7 @@ module Krikri
 
     # Handle state=directory
     private def handle_directory(path : String) : PluginResult
+      validate_timestamps!
       # Check if directory exists. A symlink to a directory counts only
       # when it is FOLLOWED: ensure_directory resolves such a link and
       # updates the target, while follow: false leaves the link itself,
@@ -701,6 +750,11 @@ module Krikri
       if !changed && true?(@params["recurse"]?)
         changed = recursive_attributes_need_update?(path)
       end
+
+      # ...and then runs update_timestamp_for_file unconditionally, so a
+      # converged directory with modification_time:/access_time: is changed
+      # even when no attribute moved.
+      changed = update_times(path) || changed
 
       # file.py's ensure_directory seeds initial_diff() before applying
       # anything and lets each set_*_if_different setter add its own
@@ -844,6 +898,7 @@ module Krikri
 
       # Apply attributes
       apply_file_attributes(path, recursive: true?(@params["recurse"]?))
+      update_times(path)
 
       PluginResult.new(
         changed: true,
@@ -884,83 +939,50 @@ module Krikri
 
     # Handle state=file
     private def handle_file(path : String) : PluginResult
-      # Check if path exists at all (follows symlinks, matching the
-      # original `test -f`'s own dangling-symlink-is-"missing" behavior)
-      unless File.exists?(path)
+      validate_timestamps!
+
+      # ensure_file_attributes resolves a FOLLOWED symlink first and then
+      # rejects every prev_state but file/hard - which is what makes an
+      # explicit state: file on a directory (or on a link with follow:
+      # false) a hard failure. The implicit state never gets here for those:
+      # resolve_state already answered the path's own type.
+      prev_state = path_state(path)
+      if follow_symlinks? && prev_state == "link"
+        if target = resolved_link_target(path)
+          path = target
+          prev_state = path_state(path)
+        end
+      end
+
+      unless prev_state.in?("file", "hard")
         return PluginResult.new(
           changed: false,
           failed: true,
-          msg: "file (#{path}) is absent, cannot continue",
+          msg: "file (#{path}) is #{prev_state}, cannot continue",
           path: path,
-          state: "absent"
+          state: prev_state
         )
       end
 
-      # Check if it's actually a regular file (not directory or link). A
-      # directory at a path where the task did not set state: directory is
-      # still valid - Ansible's file module updates a directory's
-      # attributes under its default state: file (dev-sec os_hardening
-      # loops a mode:/owner:/group: task over a list that mixes /etc/crontab
-      # and /etc/cron.* directories), so treat that as a directory
-      # attribute update rather than an error. A symlink, on the other
-      # hand, is genuinely not something the default file state manages.
-      if Dir.exists?(path)
-        changed = update_attributes_if_needed(path, is_directory: true)
-
-        if @check_mode
-          result = PluginResult.new(
-            changed: changed,
-            failed: false,
-            path: path,
-            key_order: SUCCESS_KEY_ORDER
-          )
-          add_path_info(result, path)
-          return result
-        end
-
-        if changed
-          apply_file_attributes(path, recursive: true?(@params["recurse"]?))
-        end
-
-        return PluginResult.new(
-          changed: changed,
-          failed: false,
-          # Same no-msg-on-unchanged shape as handle_directory's own
-          # existing-directory branch (round900902 juju4.adduser).
-          msg: "",
-          path: path,
-          key_order: SUCCESS_KEY_ORDER
-        )
-      end
-
-      # Anything that exists and isn't a directory (socket, fifo, device
-      # node, ...) still gets its owner/group/mode managed here -
-      # Ansible's own `get_state()` defaults every non-directory,
-      # non-symlink path to "file" for exactly this reason (its own comment:
-      # "could be many other things, but defaulting to file"), which is why
+      # Anything that exists and isn't a directory or a link (socket, fifo,
+      # device node, ...) still gets its owner/group/mode managed here -
+      # Ansible's own `get_state()` defaults every such path to "file" for
+      # exactly this reason (its own comment: "could be many other things,
+      # but defaulting to file"), which is why
       # `file: path=/var/run/docker.sock group=docker` on a Unix socket
       # works against ansible-playbook.
-
-      # File exists, update attributes if needed
-      changed = update_attributes_if_needed(path, is_directory: false)
+      attrs_changed = update_attributes_if_needed(path, is_directory: false)
 
       # Generate diff for attribute changes
-      diff_data = changed ? get_attribute_diff(path) : nil
+      diff_data = attrs_changed ? get_attribute_diff(path) : nil
 
-      if @check_mode
-        return PluginResult.new(
-          changed: changed,
-          failed: false,
-          msg: "",
-          diff: diff_data,
-          key_order: SUCCESS_KEY_ORDER
-        )
-      end
+      apply_file_attributes(path) if attrs_changed && !@check_mode
 
-      if changed
-        apply_file_attributes(path)
-        update_times(path)
-      end
+      # set_fs_attributes_if_different is followed by
+      # update_timestamp_for_file UNCONDITIONALLY, so a converged file with
+      # modification_time: now is changed even though no attribute moved.
+      times_changed = update_times(path)
+      changed = attrs_changed || times_changed
 
       PluginResult.new(
         changed: changed,
@@ -998,6 +1020,8 @@ module Krikri
 
     # Handle state=link (symbolic link)
     private def handle_link(path : String) : PluginResult
+      validate_timestamps!
+
       # A dest that is ALREADY a symlink needs no src: - real's
       # ensure_symlink reads it off the link ("If src is None that means we
       # are expecting to update an existing link") and only runs the
@@ -1010,12 +1034,17 @@ module Krikri
         return existing_link_result(path, implied_link_src(path))
       end
 
-      src = link_src(path)
+      prev_state = path_state(path)
+      src = link_conversion_gate(path, prev_state)
       return src if src.is_a?(PluginResult)
 
       # Check if link already exists and points to correct target
       current_target = try_readlink(path)
       return existing_link_result(path, src) if current_target == src
+
+      # initial_diff(path, 'link', prev_state): the state pair for a
+      # non-link dest, before/after src for a re-point.
+      diff_data = link_diff(path, prev_state, current_target, src)
 
       # Link doesn't exist or points to wrong target
       if @check_mode
@@ -1031,21 +1060,87 @@ module Krikri
           msg: "",
           dest: path,
           src: src,
+          diff: diff_data,
           key_order: SUCCESS_KEY_ORDER
         )
       end
 
-      result = clear_path_for_link(path)
-      return result if result
-
       # Create symbolic link
-      begin
-        File.symlink(src, path)
-      rescue ex : File::Error
-        return link_creation_failure(path, src, ex)
+      if prev_state == "absent"
+        begin
+          File.symlink(src, path)
+        rescue ex : File::Error
+          return link_creation_failure(path, src, ex)
+        end
+      elsif failure = replace_link(path, src, prev_state)
+        return failure
       end
 
-      created_link_result(path, src)
+      created_link_result(path, src, diff_data)
+    end
+
+    # ensure_symlink's src handling up to and including its force gates, in
+    # real's own order: the src-exists check when src: is given (skipped by
+    # force:), the directory/file/hard conversion gates, and only then the
+    # missing-src failure. Answers the tilde-expanded src or the failure.
+    private def link_conversion_gate(path : String, prev_state : String) : String | PluginResult
+      src = @params["src"]?.try { |value| expand_tilde(value) }
+      if src && !true?(@params["force"]?)
+        return link_src_missing_result(path, src) unless File.exists?(link_absolute_src(path, src))
+      end
+      if failure = link_conversion_failure(path, prev_state)
+        return failure
+      end
+      return PluginResult.new(changed: false, failed: true, msg: "src is required for creating new symlinks") unless src
+      src
+    end
+
+    # ensure_symlink's force gates, which run before its check-mode return
+    # too: a non-link dest converts only with force:, and a directory only
+    # when it is empty.
+    private def link_conversion_failure(path : String, prev_state : String) : PluginResult?
+      force = true?(@params["force"]?)
+      case prev_state
+      when "directory"
+        unless force
+          return link_conversion_failure_result(path, "refusing to convert from directory to symlink for #{path}")
+        end
+        unless dir_entries(path).empty?
+          return link_conversion_failure_result(path, "the directory #{path} is not empty, refusing to convert it")
+        end
+      when "file", "hard"
+        unless force
+          return link_conversion_failure_result(path, "refusing to convert from #{prev_state} to symlink for #{path}")
+        end
+      end
+      nil
+    end
+
+    private def link_conversion_failure_result(path : String, msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg, path: path)
+    end
+
+    private def dir_entries(path : String) : Array(String)
+      Dir.children(path)
+    rescue File::Error
+      [] of String
+    end
+
+    # ensure_symlink's atomic replacement: the new link is created under a
+    # temporary name in the dest's own directory and renamed over it, so the
+    # dest never goes missing (an empty directory converts via rmdir first).
+    # nil on success, the failure result otherwise.
+    private def replace_link(path : String, src : String, prev_state : String) : PluginResult?
+      temporary = File.join(File.dirname(path), ".#{Process.pid}.#{Time.utc.to_unix_f}.tmp")
+      begin
+        Dir.delete(path) if prev_state == "directory"
+        File.symlink(src, temporary)
+        File.rename(temporary, path)
+        nil
+      rescue ex : File::Error
+        File.delete?(temporary)
+        link_replacement_failure(temporary, path, src, ex)
+      end
     end
 
     # The src an existing link implies when the task gave none: file.py's
@@ -1062,25 +1157,16 @@ module Krikri
 
     private def existing_link_result(path : String, src : String?) : PluginResult
       # Link exists and points to correct target
-      changed = update_attributes_if_needed(path, is_directory: false, skip_mode: skip_link_mode_compare?)
-
-      if @check_mode
-        return PluginResult.new(
-          changed: changed,
-          failed: false,
-          msg: "",
-          dest: path,
-          src: src,
-          key_order: SUCCESS_KEY_ORDER
-        )
-      end
+      attrs_changed = update_attributes_if_needed(path, is_directory: false, skip_mode: skip_link_mode_compare?)
+      changed = attrs_changed
 
       # Ansible's file.py skips fs attributes and warns when follow is
       # true and the link's target is missing (update_attributes_if_needed
       # already reports nothing to do for a dangling follow link, since
       # stat_follow comes back nil).
-      if changed && !dangling_follow_link?(path)
-        apply_file_attributes(path)
+      unless dangling_follow_link?(path)
+        apply_file_attributes(path) if attrs_changed && !@check_mode
+        changed = update_times(path) || attrs_changed
       end
 
       result = PluginResult.new(
@@ -1091,7 +1177,7 @@ module Krikri
         src: src,
         key_order: SUCCESS_KEY_ORDER
       )
-      attach_dangling_follow_warning(result, path)
+      attach_dangling_follow_warning(result, path) unless @check_mode
       result
     end
 
@@ -1116,7 +1202,7 @@ module Krikri
       !@check_mode
     end
 
-    private def created_link_result(path : String, src : String) : PluginResult
+    private def created_link_result(path : String, src : String, diff_data : JSON::Any?) : PluginResult
       # Apply attributes - Ansible's file module defaults follow: to
       # true for every state (including state: link), so it follows the
       # dest symlink and chowns the TARGET, not the link itself; a chown
@@ -1127,6 +1213,7 @@ module Krikri
       # through the link and die on ENOENT.
       unless dangling_follow_link?(path)
         apply_file_attributes(path)
+        update_times(path)
       end
 
       # Ansible's link results carry NO msg on any success path - created,
@@ -1138,127 +1225,115 @@ module Krikri
         msg: "",
         dest: path,
         src: src,
+        diff: diff_data,
         key_order: SUCCESS_KEY_ORDER
       )
       attach_dangling_follow_warning(result, path)
       result
     end
 
-    # Resolves state=link's src:, returning either the tilde-expanded
-    # source path or a failure PluginResult. Ansible
-    # (ensure_symlink in its file module) checks that src exists
-    # unconditionally - before any existing-dest handling, so even a
-    # re-run against an already-correct link to a since-deleted src
-    # fails the same way - unless force: is set.
-    private def link_src(path : String) : String | PluginResult
-      raw = @params["src"]?
-      unless raw
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "src parameter required for state=link"
-        )
-      end
-      src = expand_tilde(raw)
-      # Real joins a relative src with the DEST's directory for the
-      # existence check (file.py's absrc = os.path.join(relpath, src),
-      # relpath = dest's dirname unless dest is a non-link directory) -
-      # a symlink's relative target resolves against the link's own
-      # directory, never the module process's cwd. The old
-      # File.exists?(src) checked cwd-relative, so baztian.joplin's
-      # `src: Joplin-<v>.AppImage` + `dest: /opt/Joplin.AppImage` failed
-      # "src file does not exist" on a file that DID exist next to the
-      # dest (round 5250000).
+    # Real joins a relative src with the DEST's directory for the existence
+    # check (file.py's absrc = os.path.join(relpath, src), relpath = dest's
+    # dirname unless dest is a non-link directory) - a symlink's relative
+    # target resolves against the link's own directory, never the module
+    # process's cwd. The old File.exists?(src) checked cwd-relative, so
+    # baztian.joplin's `src: Joplin-<v>.AppImage` + `dest: /opt/Joplin.AppImage`
+    # failed "src file does not exist" on a file that DID exist next to the
+    # dest (round 5250000).
+    private def link_absolute_src(path : String, src : String) : String
+      return src if src.starts_with?('/')
       relpath = !File.symlink?(path) && Dir.exists?(path) ? path : File.dirname(path)
-      absrc = src.starts_with?('/') ? src : File.join(relpath, src)
-      return src if true?(@params["force"]?) || File.exists?(absrc)
+      File.join(relpath, src)
+    end
 
+    private def link_src_missing_result(path : String, src : String) : PluginResult
       PluginResult.new(
         changed: false,
         failed: true,
-        msg: "src file does not exist, use 'force=yes' if you really want to create the link: #{absrc}",
+        msg: "src file does not exist, use 'force=yes' if you really want to create the link: #{link_absolute_src(path, src)}",
         path: path,
         src: src
       )
     end
 
-    # Returns a failure PluginResult if an existing non-symlink path blocks
-    # creating the link without force; nil means it's safe to proceed
-    # (nothing existed, or an existing symlink was removed to be replaced).
-    #
-    # Ansible only requires force when the existing path is NOT itself
-    # a symlink (regular file, dir, etc. -> "refusing to convert from file
-    # to symlink for <path>"); re-pointing an existing symlink to a new src
-    # happens unconditionally (round 813093,
-    # ccdc.build_machine_desktop_environment)
-    private def clear_path_for_link(path : String) : PluginResult?
-      if File.exists?(path) && !File.symlink?(path)
-        force = true?(@params["force"]?)
-        unless force
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "refusing to convert from file to symlink for #{path}"
-          )
-        end
+    # ensure_symlink's initial_diff(path, 'link', prev_state): the state
+    # pair only when the dest was not already a link, else the src change a
+    # re-point records.
+    private def link_diff(path : String, prev_state : String, current_target : String?, src : String) : JSON::Any?
+      return nil unless @diff_mode
+      skeleton = attribute_diff_skeleton(path)
+      before = skeleton[:before]
+      after = skeleton[:after]
+      if prev_state == "link"
+        before["src"] = JSON::Any.new(current_target) if current_target
+        after["src"] = JSON::Any.new(src)
+      else
+        before["state"] = JSON::Any.new(prev_state)
+        after["state"] = JSON::Any.new("link")
+      end
+      generate_attribute_diff(before, after)
+    end
 
-        # Remove existing file/link
-        File.delete?(path)
-      elsif File.symlink?(path)
-        # Existing symlink pointing elsewhere: unlink and relink, no force needed
-        File.delete(path)
+    # ensure_hardlink's src setup checks: src: is only required when the
+    # dest isn't already a hard link, and a given src must exist (before
+    # anything else touches the filesystem, check mode included).
+    private def hard_link_src_failure(path : String, prev_state : String) : PluginResult?
+      raw_src = @params["src"]?
+      if raw_src.nil?
+        return nil if prev_state == "hard"
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "src is required for creating new hardlinks"
+        )
+      end
+
+      src = expand_tilde(raw_src)
+      unless File.exists?(src)
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "src does not exist",
+          dest: path,
+          src: src
+        )
       end
 
       nil
     end
 
-    # state=hard's src setup checks: required-param, then Ansible's
-    # own "src does not exist" hard failure (file.py, before anything
-    # else touches the filesystem, check mode included). Returns the
-    # failure result, or nil when src is present and exists.
-    private def hard_link_src_failure : PluginResult?
-      raw_src = @params["src"]?
-      unless raw_src
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "src parameter required for state=hard"
-        )
+    # ensure_hardlink's own "nothing to do" branch: prev_state hard with
+    # the same inode, or a link already pointing at src. Only the
+    # attribute/timestamp setters run from there.
+    private def hard_link_settled?(path : String, src : String, prev_state : String) : Bool
+      case prev_state
+      when "hard" then same_inode?(path, src)
+      when "link" then try_readlink(path) == src
+      else             false
       end
+    end
 
-      unless File.exists?(expand_tilde(raw_src))
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "src does not exist"
-        )
-      end
-
-      nil
+    private def same_inode?(path : String, src : String) : Bool
+      dest_stat = lstat(path)
+      src_stat = lstat(src)
+      !!(dest_stat && src_stat && dest_stat.st_ino == src_stat.st_ino)
     end
 
     # The already-linked verdict: Ansible's result echoes dest/src in check
     # mode too (same result dict as the run path, live-verified vs
     # 2.19.11 via a registered `debug: msg="{{ h.dest }}"`).
-    private def hard_link_existing_result(path : String, src : String) : PluginResult
-      if @check_mode
-        # Ansible still runs the owner:/group: lookup on the linked dest
-        # and fails it when the name is unknown (its
-        # check_file_absent_if_check_mode only skips paths that don't
-        # exist) - issue #1041's check-mode class.
-        check_mode_owner_group_lookup!(path)
-        return PluginResult.new(
-          changed: false,
-          failed: false,
-          msg: "",
-          dest: path,
-          src: src,
-          key_order: SUCCESS_KEY_ORDER
-        )
-      end
+    private def hard_link_existing_result(path : String, src : String?) : PluginResult
+      # Ansible still runs the owner:/group: lookup on the linked dest
+      # and fails it when the name is unknown (its
+      # check_file_absent_if_check_mode only skips paths that don't
+      # exist) - issue #1041's check-mode class.
+      check_mode_owner_group_lookup!(path) if @check_mode
+      attrs_changed = update_attributes_if_needed(path, is_directory: false)
+      apply_file_attributes(path) if attrs_changed && !@check_mode
+      changed = update_times(path) || attrs_changed
 
       PluginResult.new(
-        changed: false,
+        changed: changed,
         failed: false,
         msg: "",
         dest: path,
@@ -1269,20 +1344,22 @@ module Krikri
 
     # Handle state=hard (hard link)
     private def handle_hard_link(path : String) : PluginResult
-      if failure = hard_link_src_failure
+      validate_timestamps!
+      prev_state = path_state(path)
+      if failure = hard_link_src_failure(path, prev_state)
         return failure
       end
-      src = expand_tilde(@params["src"] || "")
+      # hard_link_src_failure only lets a missing src: through for an
+      # already-hard-linked dest, which then has nothing to link.
+      raw_src = @params["src"]?
+      return hard_link_existing_result(path, nil) if raw_src.nil?
+      src = expand_tilde(raw_src)
 
-      # Check if hard link already exists (same inode)
-      src_stat = lstat(src)
-      dest_stat = lstat(path)
-      if src_stat && dest_stat && src_stat.st_ino == dest_stat.st_ino
-        return hard_link_existing_result(path, src)
-      end
+      return hard_link_existing_result(path, src) if hard_link_settled?(path, src, prev_state)
 
       # Hard link doesn't exist
       if @check_mode
+        check_mode_owner_group_lookup!(path)
         return PluginResult.new(
           changed: true,
           failed: false,
@@ -1313,6 +1390,9 @@ module Krikri
         return link_creation_failure(path, src, ex)
       end
 
+      apply_file_attributes(path)
+      update_times(path)
+
       PluginResult.new(
         changed: true,
         failed: false,
@@ -1325,6 +1405,7 @@ module Krikri
 
     # Handle state=touch
     private def handle_touch(path : String) : PluginResult
+      validate_timestamps!
       exists = File.exists?(path)
       prev_state = path_state(path)
 
@@ -1339,19 +1420,10 @@ module Krikri
         # idempotent on a second run, not unconditionally bump the
         # timestamps to now and report changed regardless.
         attrs_changed = update_attributes_if_needed(path, is_directory: false)
-        times_changed = touch_times_would_change?(path)
-        changed = attrs_changed || times_changed
         diff_data = touch_diff(path, prev_state)
-
-        # Check mode verdict mirrors the non-check path: the real verdict
-        # is attrs_changed || times_changed, not an unconditional
-        # "changed".
-        return touch_existing_result(path, attrs_changed, times_changed, diff_data) if @check_mode
-
-        if changed
-          apply_file_attributes(path) if attrs_changed
-          touch_apply_times(path) if times_changed
-        end
+        apply_file_attributes(path) if attrs_changed && !@check_mode
+        times_changed = update_times(path, default_now: true)
+        changed = attrs_changed || times_changed
 
         # Real file: never carries msg on a success path (its result is
         # changed/dest/gid/... attribute fields only), so the wire result
@@ -1452,7 +1524,7 @@ module Krikri
     # while the file still exists, then removes it.
     private def apply_created_touch_attributes(path : String, prev_state : String) : Nil
       apply_file_attributes(path)
-      update_times(path)
+      update_times(path, default_now: true)
     rescue ex
       @created_touch_path = path if prev_state == "absent"
       raise ex
@@ -1470,25 +1542,6 @@ module Krikri
         File.delete(path)
       rescue File::Error
       end
-    end
-
-    # Check-mode verdict for an existing file under state=touch - shares
-    # the non-check path's own attrs_changed || times_changed computation
-    # (update_attributes_if_needed/touch_times_would_change? are both
-    # read-only, so safe to run in check mode).
-    private def touch_existing_result(path : String, attrs_changed : Bool, times_changed : Bool, diff_data : JSON::Any?) : PluginResult
-      # No msg - Ansible's file module never carries msg on a touch
-      # success path, check mode included (live-verified against
-      # ansible-core 2.19.4: the check-mode result is changed/dest/stat
-      # fields only).
-      PluginResult.new(
-        changed: attrs_changed || times_changed,
-        failed: false,
-        msg: "",
-        diff: diff_data,
-        dest: path,
-        key_order: SUCCESS_KEY_ORDER
-      )
     end
 
     # Handle state=absent
@@ -2214,6 +2267,20 @@ module Krikri
       )
     end
 
+    # ensure_symlink's atomic-replacement failure ("Error while replacing:
+    # <OSError>" - the temp link's own pair, unlike the create path's
+    # "Error while linking").
+    private def link_replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
+      errno = ex.os_error.try(&.value)
+      detail = errno ? "#{oserror_text(errno, src)} -> b'#{temporary}'" : (ex.message || "OSError")
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Error while replacing: #{detail}",
+        path: path
+      )
+    end
+
     # Ansible's check mode still resolves owner:/group: through
     # getpwnam/getgrnam (getpwuid/getgrgid for a raw numeric id) and warns
     # that the name is unknown (a role may create the user later in the
@@ -2363,89 +2430,50 @@ module Krikri
       mode.to_i(8)
     end
 
-    # Update access and modification times
-    private def update_times(path : String) : Nil
-      # Handle modification_time
-      if mod_time = @params["modification_time"]?
-        case mod_time.downcase
-        when "now"
-          set_time(path, mtime: Time.utc)
-        when "preserve"
-          # Don't change
-        else
-          # Specific timestamp in modification_time_format (see
-          # parse_touch_timestamp; defaults to the %Y%m%d%H%M.%S shape
-          # this plugin hard-coded before access_time_format:/
-          # modification_time_format: existed)
-          set_time(path, mtime: parse_touch_timestamp(mod_time, modification_time_format))
-        end
+    # file.py's update_timestamp_for_file for one path, reporting whether it
+    # changed anything: an unset axis ("preserve", the default for every
+    # state but touch) keeps its current value, "now" reads the clock, and a
+    # specific value is strptime'd in local time. Both axes go to one
+    # os.utime, and a check-mode run computes the same verdict without it.
+    # "now"/"preserve" are matched EXACTLY (get_timestamp_for_time's own
+    # comparisons), so "NOW" is a format failure, not a keyword.
+    private def update_times(path : String, default_now : Bool = false) : Bool
+      mtime = timestamp_setting(@params["modification_time"]?, modification_time_format, default_now)
+      atime = timestamp_setting(@params["access_time"]?, access_time_format, default_now)
+      return false if mtime.nil? && atime.nil?
+
+      current = stat(path)
+      return false unless current
+      previous_mtime = Krikri.stat_mtime_f(current)
+      previous_atime = Krikri.stat_atime_f(current)
+
+      # 'now' on both axes is the Sentinel pair: real relies on
+      # utime(path, None) there and reports changed unconditionally.
+      if timestamp_now?(mtime) && timestamp_now?(atime)
+        File.utime(Time.utc, Time.utc, path) unless @check_mode
+        return true
       end
 
-      # Handle access_time
-      if acc_time = @params["access_time"]?
-        case acc_time.downcase
-        when "now"
-          set_time(path, atime: Time.utc)
-        when "preserve"
-          # Don't change
-        else
-          # Specific timestamp in access_time_format
-          set_time(path, atime: parse_touch_timestamp(acc_time, access_time_format))
-        end
-      end
-    end
+      new_mtime = resolved_timestamp(mtime, previous_mtime)
+      new_atime = resolved_timestamp(atime, previous_atime)
+      return false if new_mtime == previous_mtime && new_atime == previous_atime
 
-    private def touch_now(path : String) : Bool
-      File.utime(Time.utc, Time.utc, path)
+      File.utime(unix_time(new_atime), unix_time(new_mtime), path) unless @check_mode
       true
     rescue File::Error
       false
     end
 
-    # Whether touch_apply_times would actually change anything, without
-    # applying it - mirrors its own now(default)/preserve/specific-
-    # timestamp handling for modification_time:/access_time:. Unlike
-    # update_times (used by state=file/link, where no modification_time:/
-    # access_time: means "leave timestamps alone entirely"), state=touch's
-    # own default with neither given is "now" - matching Ansible's
-    # file module docs ("The default when the mtime and/or atime are not
-    # explicitly set is to change these to the current time").
-    private def touch_times_would_change?(path : String) : Bool
-      current = lstat(path)
-      return true unless current
-
-      time_param_would_change?(@params["modification_time"]?, modification_time_format, Time.unix(Krikri.stat_mtime_sec(current))) ||
-        time_param_would_change?(@params["access_time"]?, access_time_format, Time.unix(Krikri.stat_atime_sec(current)))
-    end
-
-    private def time_param_would_change?(param : String?, format : String, current_time : Time) : Bool
+    # get_timestamp_for_time's three answers: nil for "preserve", the :now
+    # sentinel, or the parsed value. An unset param is "now" for state=touch
+    # and "preserve" for every other state
+    # (keep_backward_compatibility_on_timestamps).
+    private def timestamp_setting(param : String?, format : String, default_now : Bool) : Time | Symbol | Nil
       case param
-      when nil, "now"
-        true
-      when "preserve"
-        false
-      else
-        parse_touch_timestamp(param, format) != current_time
-      end
-    end
-
-    # Applies state=touch's own modification_time:/access_time: semantics
-    # (see touch_times_would_change? above for why this differs from
-    # update_times) - "preserve" passes nil through to set_time, which
-    # reads and rewrites that axis' *current* value rather than skipping
-    # it entirely, a true no-op rather than merely "don't pass a new
-    # value" (set_time's normal contract for state=file/link callers,
-    # where the other axis is genuinely never touched at all).
-    private def touch_apply_times(path : String) : Nil
-      new_mtime = touch_target_time(@params["modification_time"]?, modification_time_format)
-      new_atime = touch_target_time(@params["access_time"]?, access_time_format)
-      set_time(path, atime: new_atime, mtime: new_mtime)
-    end
-
-    private def touch_target_time(param : String?, format : String) : Time?
-      case param
-      when nil, "now"
-        Time.utc
+      when nil
+        default_now ? NOW_TIMESTAMP : nil
+      when "now"
+        NOW_TIMESTAMP
       when "preserve"
         nil
       else
@@ -2453,18 +2481,33 @@ module Krikri
       end
     end
 
-    # `File.utime` always takes both atime and mtime, so setting just one
-    # (matching `touch -a`/`touch -m`'s own single-timestamp behavior)
-    # means reading the other one's current value first. `File::Info`
-    # only exposes `modification_time`, not `access_time`, so a raw
-    # (following) `stat` is used instead - same as `native_stat`.
-    private def set_time(path : String, atime : Time? = nil, mtime : Time? = nil) : Nil
-      current = stat(path)
-      return unless current
-      new_atime = atime || Time.unix(Krikri.stat_atime_sec(current))
-      new_mtime = mtime || Time.unix(Krikri.stat_mtime_sec(current))
-      File.utime(new_atime, new_mtime, path)
-    rescue File::Error
+    private NOW_TIMESTAMP = :now
+
+    private def timestamp_now?(setting : Time | Symbol | Nil) : Bool
+      setting.is_a?(Symbol)
+    end
+
+    private def resolved_timestamp(setting : Time | Symbol | Nil, previous : Float64) : Float64
+      return previous if setting.nil?
+      return Time.utc.to_unix_f if setting.is_a?(Symbol)
+      setting.to_unix_f
+    end
+
+    private def unix_time(seconds : Float64) : Time
+      Time.unix(seconds.to_i64) + (seconds - seconds.to_i64).seconds
+    end
+
+    # Every ensure_* handler in file.py parses BOTH timestamps before it
+    # touches the filesystem - check mode and an absent path included - and
+    # fails with a msg that carries no path (so no stat block).
+    private def validate_timestamps! : Nil
+      validate_timestamp(@params["modification_time"]?, modification_time_format)
+      validate_timestamp(@params["access_time"]?, access_time_format)
+    end
+
+    private def validate_timestamp(param : String?, format : String) : Nil
+      return if param.nil? || param == "now" || param == "preserve"
+      parse_touch_timestamp(param, format)
     end
 
     private def stat(path : String) : LibC::Stat?
@@ -2513,9 +2556,8 @@ module Krikri
       end
 
       assemble_touch_timestamp(value, format, fields)
-    rescue ex : ArgumentError
-      raise ex if ex.message.try(&.starts_with?("Error while obtaining timestamp"))
-      raise timestamp_format_error(value, format, ex.message || "invalid timestamp")
+    rescue ex : TimestampError
+      raise ex
     rescue ex
       raise timestamp_format_error(value, format, ex.message || "invalid timestamp")
     end
@@ -2598,8 +2640,8 @@ module Krikri
         1
     end
 
-    private def timestamp_format_error(value : String, format : String, detail : String) : ArgumentError
-      ArgumentError.new("Error while obtaining timestamp for time #{value} using format #{format}: #{detail}")
+    private def timestamp_format_error(value : String, format : String, detail : String) : TimestampError
+      TimestampError.new("Error while obtaining timestamp for time #{value} using format #{format}: #{detail}")
     end
 
     private def year_from_two_digit(two_digit : Int32) : Int32

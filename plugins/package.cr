@@ -488,7 +488,7 @@ module Krikri
       when "dnf", "yum"
         handle_dnf(name, state, names, pkg_tokens)
       when "apt"
-        handle_apt(name, state, names, pkg_tokens)
+        handle_apt(name, state, names)
       else
         # Detected, but this engine ships no backend for it - say which
         # one, rather than claiming none was found. zypper/pacman/apk are
@@ -1444,6 +1444,18 @@ module Krikri
       )
     end
 
+    private def dnf_real_transaction_result(changed : Bool, results : Array(String)) : PluginResult
+      PluginResult.new(
+        changed: changed,
+        failed: false,
+        msg: changed ? "" : "Nothing to do",
+        include_empty_msg: true,
+        results: results,
+        rc: 0,
+        key_order: DNF_RESPONSE_ORDER
+      )
+    end
+
     # The check-mode planning facts the present/latest branches share
     # for rpm-file specs: real's "Installed <filename>" results entries
     # (one per local file spec, in `name:` order, appended whether or
@@ -1673,13 +1685,12 @@ module Krikri
             # changed on every warm rerun. dnf.cr's shared
             # run_install_batch reaches the same verdict from this text.
             if install_result[:stdout].includes?("Nothing to do")
-              return dnf_check_mode_transaction_result(false, [] of String)
+              return dnf_real_transaction_result(false, [] of String)
             end
-            PluginResult.new(
-              changed: true,
-              failed: false,
-              msg: "Package #{name} installed"
-            )
+            plan = dnf_check_mode_file_plan(names)
+            install_entries = plan[:pending_specs].select { |pkg| installed_status[pkg]? == DnfSpecResolution::Available }
+              .map { |pkg| dnf_check_mode_install_entry(pkg, available_nevras) }.sort!
+            dnf_real_transaction_result(true, plan[:file_entries] + install_entries)
           else
             # Same Ansible-shaped failure the "latest" branch reports -
             # see dnf_install_failure_result for why.
@@ -1726,13 +1737,13 @@ module Krikri
           status = installed_status[pkg]?
           status == DnfSpecResolution::Installed || status == DnfSpecResolution::Virtual
         end
+        removed = names.select { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
+          .map { |pkg| "Removed: #{installed_nevras[pkg]? || pkg}" }.sort!
+        no_match = names.reject { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
+          .map { |pkg| "No match for argument: #{pkg}" }
         remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
         if to_remove.empty?
-          PluginResult.new(
-            changed: false,
-            failed: false,
-            msg: "Package #{name} not installed"
-          )
+          dnf_real_transaction_result(false, no_match)
         else
           # Ansible's dnf module sets `conf.clean_requirements_on_remove =
           # autoremove` - False for every plain `state: absent` - so removing
@@ -1744,11 +1755,7 @@ module Krikri
           setopt = true?(@params["autoremove"]?) ? "" : "--setopt=clean_requirements_on_remove=False "
           remove_result = remote_exec("dnf remove -y #{setopt}#{remove_pkg} || yum remove -y #{setopt}#{remove_pkg}")
           if remove_result[:exit_code] == 0
-            PluginResult.new(
-              changed: true,
-              failed: false,
-              msg: "Package #{name} removed"
-            )
+            dnf_real_transaction_result(true, no_match + removed)
           else
             PluginResult.new(
               changed: false,
@@ -1880,11 +1887,20 @@ module Krikri
         # Check if actually updated
         was_updated = !update_result[:stdout].includes?("Nothing to do")
 
-        PluginResult.new(
-          changed: was_updated,
-          failed: false,
-          msg: was_updated ? "Package #{name} updated to latest" : "Package #{name} already at latest version"
-        )
+        latest_installs = [] of String
+        latest_removals = [] of String
+        if was_updated && !wildcard_latest
+          names.each do |pkg|
+            case installed_status[pkg]?
+            when DnfSpecResolution::Available
+              latest_installs << dnf_check_mode_install_entry(pkg, available_nevras)
+            when DnfSpecResolution::Installed
+              latest_installs << "Installed: #{dnf_installed_nevra(pkg)}"
+              latest_removals << "Removed: #{installed_nevras[pkg]? || pkg}"
+            end
+          end
+        end
+        dnf_real_transaction_result(was_updated, latest_installs.sort + latest_removals.sort)
       else
         PluginResult.new(
           changed: false,
@@ -2116,11 +2132,25 @@ module Krikri
       dpkg[:exit_code] == 0 && !dpkg[:stdout].strip.empty?
     end
 
-    # apt.py's spec parsing (`name=version` split on the FIRST '=') - the
-    # raw dpkg-query calls in this file inline the name half only.
-    private def split_name_version(pkg : String) : {String, String?}
+    # apt.py's spec parsing (`package_split`: split on the FIRST '=' or
+    # '>=') - the raw dpkg-query calls in this file inline the name half
+    # only.
+    private def split_name_version(pkg : String) : {String, String, String?}
       idx = pkg.index('=')
-      idx ? {pkg[0...idx], pkg[(idx + 1)..]} : {pkg, nil}
+      return {pkg, "", nil} unless idx
+      if idx > 0 && pkg[idx - 1] == '>'
+        {pkg[0...(idx - 1)], ">=", pkg[(idx + 1)..]}
+      else
+        {pkg[0...idx], "=", pkg[(idx + 1)..]}
+      end
+    end
+
+    private def pin_satisfied?(cmp : String, pin : String, installed : String) : Bool
+      cmp == ">=" ? apt_version_at_least?(installed, pin) : version_pin_matches?(pin, installed)
+    end
+
+    private def apt_version_at_least?(candidate : String, floor : String) : Bool
+      remote_exec("dpkg --compare-versions #{shell_single_quote(candidate)} ge #{shell_single_quote(floor)}")[:exit_code] == 0
     end
 
     # Real apt.py quotes package specs with plain Python "'%s'" formatting
@@ -2145,8 +2175,8 @@ module Krikri
     # pinned on ("sl" -> "sl=5.02-1+b1"), and a purely virtual name
     # (Candidate: (none)) stays bare (mirrors apt.cr's own helper).
     private def install_spec(pkg : String, candidates : Hash(String, String?)) : String
-      base_name, pinned_version = split_name_version(pkg)
-      version = candidates[pkg]? || pinned_version || candidates[base_name]?
+      base_name, cmp, pinned_version = split_name_version(pkg)
+      version = candidates[pkg]? || (cmp == "=" ? pinned_version : nil) || candidates[base_name]?
       version ? "#{base_name}=#{version}" : base_name
     end
 
@@ -2175,6 +2205,13 @@ module Krikri
     # Ansible hands apt-get the concrete cache version a wildcard pin
     # matched first (`unifi=5.6.42*` -> `'unifi=5.6.42-10376-1'`), never
     # the raw pattern (mirrors apt.cr's own helper).
+    private def resolve_version_requirement(name : String, cmp : String, version : String) : String?
+      return resolve_pinned_version(name, version) unless cmp == ">="
+      _, candidate = apt_candidates_batch([name])[name]? || {false, nil}
+      return nil unless candidate
+      apt_version_at_least?(candidate, version) ? candidate : nil
+    end
+
     private def resolve_pinned_version(name : String, version : String) : String?
       probe = remote_exec("apt-cache policy #{shell_single_quote(name)}")
       return nil unless probe[:exit_code] == 0
@@ -2204,25 +2241,40 @@ module Krikri
     # (the seven-space run before "install"). Check mode runs this same
     # command with --simulate in apt.py's own check_arg slot, so a failed
     # simulate quotes the command it actually ran.
-    private def apt_install_command(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32) : String
-      to_install = specs.select do |pkg|
-        base_name, pinned_version = split_name_version(pkg)
-        installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
-        !(installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv))))
-      end
-      to_install = specs if to_install.empty?
+    private def apt_install_command(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, upgrade : Bool = false) : String
       candidates = {} of String => String?
-      plain_names = to_install.reject { |pkg| split_name_version(pkg)[1] }
+      plain_names = specs.reject { |pkg| split_name_version(pkg)[2] }
         .map { |pkg| split_name_version(pkg)[0] }
       plain_candidates = apt_candidates_batch(plain_names)
-      to_install.each do |pkg|
-        base_name, pinned_version = split_name_version(pkg)
+      specs.each do |pkg|
+        base_name, cmp, pinned_version = split_name_version(pkg)
         if pinned_version
-          candidates[pkg] = resolve_pinned_version(base_name, pinned_version) || pinned_version
+          candidates[pkg] = resolve_version_requirement(base_name, cmp, pinned_version) || pinned_version
         else
           candidates[base_name] = plain_candidates[base_name]?.try(&.[1])
         end
       end
+      only_upgrade = true?(@params["only_upgrade"]?)
+      to_install = specs.select do |pkg|
+        base_name, cmp, pinned_version = split_name_version(pkg)
+        installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
+        next false if only_upgrade && !installed
+        if pinned_version
+          installed_matches = installed && (iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)
+          !(cmp == "=" && installed_matches) && !candidates[pkg].nil?
+        elsif upgrade
+          candidate = candidates[base_name]?
+          installed ? (candidate != nil && candidate != installed_ver) : !candidate.nil?
+        else
+          !installed
+        end
+      end
+      # An empty selection is "nothing to do" - real's install() leaves
+      # packages empty and exits changed=False without running apt-get - so
+      # the fallback below must never resurrect the specs only_upgrade just
+      # skipped (state: latest with none of the names installed).
+      to_install = specs if to_install.empty? && !only_upgrade
+      return "" if to_install.empty?
       pkg_list = to_install.map { |pkg| naive_single_quote(install_spec(pkg, candidates)) }.join(" ")
       flags = [
         real_dpkg_options(lock_timeout),
@@ -2252,8 +2304,8 @@ module Krikri
     # "Install jitsi-meet" task: jitsi-meet-prosody's unmet deps failed
     # apt-get with "E: Unable to correct problems, you have held broken
     # packages").
-    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
-      install_cmd = apt_install_command(specs, installed_status, lock_timeout)
+    private def apt_install_failure_result(specs : Array(String), installed_status : Hash(String, {Bool, String?, String}), lock_timeout : Int32, cache_refreshed : Bool, install_result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), upgrade : Bool = false) : PluginResult
+      install_cmd = apt_install_command(specs, installed_status, lock_timeout, upgrade: upgrade)
       # apt.py's install() runs its trailing mark_installed before
       # returning even the rc!=0 data, and that fail_json preempts it
       # (see apt_mark_manual_failure).
@@ -2324,7 +2376,7 @@ module Krikri
       end
     end
 
-    private def handle_apt(name : String, state : String, names : Array(String), pkg_tokens : String) : PluginResult
+    private def handle_apt(name : String, state : String, names : Array(String)) : PluginResult
       # Ansible's apt module fails at module start in check mode when
       # python3-apt is missing (its only recovery is a real host
       # mutation), no matter what the task asked for - `package:`
@@ -2497,15 +2549,14 @@ module Krikri
       # live-verified against ansible-playbook 2.19). Base-name-only here
       # reported the pinned spec ok and skipped that failure entirely.
       needs_install = apt_names.reject do |pkg|
-        base_name, pinned_version = split_name_version(pkg)
+        base_name, cmp, pinned_version = split_name_version(pkg)
         installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
-        installed && (pinned_version.nil? || ((iv = installed_ver) && version_pin_matches?(pinned_version, iv)))
+        (installed && (pinned_version.nil? || ((iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)))) ||
+          (true?(@params["only_upgrade"]?) && !installed)
       end
       is_installed = needs_install.empty?
       # Only the present branch narrows to the missing names: state=latest
       # is apt.py's upgrade=True, which appends every spec.
-      present_pkg = needs_install.map { |pkg| shell_single_quote(pkg) }.join(" ")
-      shell_pkg = pkg_tokens
       # Matches apt.cr's own lock_timeout retry (default 60s, same
       # param name as Ansible's apt module) - this OS-agnostic
       # package: module has its own separate apt-get call sites that
@@ -2604,7 +2655,10 @@ module Krikri
             return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim)
           end
 
-          install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} apt-get install -y #{dpkg_opts} #{present_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
+          install_command = apt_install_command(apt_names, installed_status, lock_timeout)
+          # only_upgrade with none of the names installed: nothing to do.
+          return PluginResult.new(changed: false, failed: false, msg: "Package #{name} already satisfied") if install_command.empty?
+          install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{install_command}", lock_timeout, ->remote_exec(String))
           if install_result[:exit_code] == 0
             # A requested name can be a virtual package already
             # satisfied by something else installed (`php-dom`/
@@ -2697,9 +2751,10 @@ module Krikri
         purge = true?(@params["purge"]?)
         purge_flag = purge ? "--purge " : ""
         to_remove = apt_names.select do |pkg|
-          base_name = pkg.split('=').first
-          installed, _, abbrev = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
-          installed || (purge && abbrev.includes?('c'))
+          base_name, cmp, pinned_version = split_name_version(pkg)
+          installed, installed_ver, abbrev = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
+          pin_matches = installed && (pinned_version.nil? || ((iv = installed_ver) && pin_satisfied?(cmp, pinned_version, iv)))
+          pin_matches || (purge && (installed || abbrev.includes?('c')))
         end
         remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
         if to_remove.empty?
@@ -2785,7 +2840,7 @@ module Krikri
           # --simulate before the operation: apt's boolean options eat a
           # following boolean-looking token, so `install --simulate 1`
           # would simulate nothing and exit 0 (issue #1238, `name: 1`).
-          sim = remote_exec("#{apt_environment_prefix} #{apt_install_command(apt_names, installed_status, lock_timeout)}")
+          sim = remote_exec("#{apt_environment_prefix} #{apt_install_command(apt_names, installed_status, lock_timeout, upgrade: true)}")
           folded = sim[:stdout] + sim[:stderr]
           # ansible's install() resolves every name against the apt cache
           # before apt-get runs, check mode included, so a name the cache
@@ -2805,7 +2860,7 @@ module Krikri
                 msg: no_package_msg(missing)
               )
             end
-            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim)
+            return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim, upgrade: true)
           end
           # Ansible's install() only builds an apt-get command line for a
           # spec whose candidate differs from the installed version, and its
@@ -2852,7 +2907,10 @@ module Krikri
         # /var/lib/apt/lists/, is NOT retried by ansible-playbook
         # either - it fails outright with "No package matching 'w3m' is
         # available").
-        upgrade_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} apt-get install -y #{dpkg_opts} #{shell_pkg}".squeeze(' '), lock_timeout, ->remote_exec(String))
+        upgrade_command = apt_install_command(apt_names, installed_status, lock_timeout, upgrade: true)
+        # only_upgrade with none of the names installed: nothing to do.
+        return PluginResult.new(changed: false, failed: false, msg: "Package #{name} already at latest version") if upgrade_command.empty?
+        upgrade_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{upgrade_command}", lock_timeout, ->remote_exec(String))
 
         # apt-get prints its "N upgraded, M newly installed" summary line
         # during dependency RESOLUTION, before any package is actually
@@ -2884,7 +2942,7 @@ module Krikri
               msg: no_package_msg(missing)
             )
           end
-          return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_refreshed, upgrade_result)
+          return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_refreshed, upgrade_result, upgrade: true)
         end
 
         # "N upgraded, M newly installed, ..." is apt's own reliable,

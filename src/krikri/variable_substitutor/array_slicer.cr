@@ -3,11 +3,10 @@ require "json"
 module Krikri
   module VariableSubstitutor
     # ArraySlicer - Handles Python-style array slicing
-    # Supports: array[:5], array[2:], array[1:3], array[-3:], array[:-2]
-    # NOW SUPPORTS NESTED VARIABLES: result.stdout_lines[:5]
+    # Supports: array[:5], array[2:], array[1:3], array[-3:], array[:-2],
+    # the step form (array[::-1], array[::2]) and a nested base
+    # (array[0][:2], result.stdout_lines[1:3]).
     class ArraySlicer
-      REGEX_SLICE = /^([^\[]+)\[([^:]*):([^\]]*)\]/
-
       @vars : Hash(String, JSON::Any)
 
       def initialize(@vars : Hash(String, JSON::Any))
@@ -16,69 +15,128 @@ module Krikri
       # Evaluate array slicing expression
       # Example: numbers.stdout_lines[:5]
       def slice(expr : String) : String
-        # Match pattern: variable[start:end]
-        if match = expr.match(REGEX_SLICE)
-          var_name = match[1].strip
-          start_str = match[2].strip
-          end_str = match[3].strip
+        expr = expr.strip
+        return "undefined" unless expr.ends_with?(']')
 
-          # Look up the variable (handle nested access like result.stdout_lines)
-          var_value = if var_name.includes?(".")
-                        lookup_nested_variable(var_name)
-                      else
-                        @vars[var_name]?
-                      end
+        open_idx = matching_open_bracket(expr)
+        return "undefined" unless open_idx
 
-          if var_value.nil?
-            return "undefined"
-          end
+        spec = expr[(open_idx + 1)...-1]
+        return "undefined" unless spec.includes?(':')
 
-          # Must be an array
-          unless var_value.as_a?
-            return "undefined"
-          end
+        var_value = resolve_path(expr[0...open_idx])
+        return "undefined" unless var_value
 
-          array = var_value.as_a
-          array_size = array.size
+        start_str, stop_str, step_str = parse_slice_spec(spec)
+        step = step_str.empty? ? 1 : (step_str.to_i? || 1)
+        return "undefined" if step == 0
 
-          # Parse start index (empty means 0)
-          start_idx = if start_str.empty?
-                        0
-                      else
-                        start_str.to_i? || 0
-                      end
-
-          # Handle negative indices
-          start_idx = array_size + start_idx if start_idx < 0
-          start_idx = 0 if start_idx < 0
-
-          # Parse end index (empty means array.size)
-          end_idx = if end_str.empty?
-                      array_size
-                    else
-                      end_str.to_i? || array_size
-                    end
-
-          # Handle negative indices
-          end_idx = array_size + end_idx if end_idx < 0
-          end_idx = array_size if end_idx > array_size
-
-          # Make sure start <= end
-          if start_idx >= end_idx || start_idx >= array_size
-            return "[]"
-          end
-
-          # Slice the array
-          sliced = array[start_idx...end_idx]
-
-          # Return as JSON array - JSON::Any#to_s on a non-String element
-          # used to emit Crystal's own inspect spelling (`{"key" =>
-          # "val"}`) inside what is documented as a JSON array; the
-          # elements are already JSON::Any, so serialize them as JSON.
-          sliced.to_json
+        case raw = var_value.raw
+        when Array
+          indices = python_slice_indices(raw.size, start_str, stop_str, step)
+          indices.map { |i| raw[i] }.to_json
+        when String
+          chars = raw.chars
+          indices = python_slice_indices(chars.size, start_str, stop_str, step)
+          String.build { |io| indices.each { |i| io << chars[i] } }
         else
           "undefined"
         end
+      end
+
+      private def parse_slice_spec(spec : String) : {String, String, String}
+        parts = spec.split(':', 3)
+        start_str = parts[0]?.try(&.strip) || ""
+        stop_str = parts[1]?.try(&.strip) || ""
+        step_str = parts[2]?.try(&.strip) || ""
+        {start_str, stop_str, step_str}
+      end
+
+      # CPython's PySlice_GetIndicesEx, the index list `x[start:stop:step]`
+      # selects over a sequence of *length* items.
+      private def python_slice_indices(length : Int32, start_str : String, stop_str : String, step : Int32) : Array(Int32)
+        lower = step < 0 ? -1 : 0
+        upper = step < 0 ? length - 1 : length
+
+        start = clamp_slice_bound(start_str, length, step < 0 ? upper : lower, lower, upper)
+        stop = clamp_slice_bound(stop_str, length, step < 0 ? lower : upper, lower, upper)
+
+        indices = [] of Int32
+        if step > 0
+          i = start
+          while i < stop
+            indices << i
+            i += step
+          end
+        else
+          i = start
+          while i > stop
+            indices << i
+            i += step
+          end
+        end
+        indices
+      end
+
+      private def clamp_slice_bound(str : String, length : Int32, default : Int32, lower : Int32, upper : Int32) : Int32
+        return default if str.empty?
+        value = str.to_i? || 0
+        value += length if value < 0
+        value < lower ? lower : (value > upper ? upper : value)
+      end
+
+      # The index of the `[` matching the string's final `]` (depth-aware,
+      # quote-aware), or nil when unbalanced.
+      private def matching_open_bracket(expr : String) : Int32?
+        depth = 0
+        quote : Char? = nil
+        open = nil.as(Int32?)
+        expr.each_char_with_index do |char, i|
+          if q = quote
+            quote = nil if char == q
+            next
+          end
+          case char
+          when '\'', '"'
+            quote = char
+          when '['
+            open = i if depth == 0
+            depth += 1
+          when ']'
+            depth -= 1
+            return open if depth == 0 && i == expr.size - 1
+          end
+        end
+        nil
+      end
+
+      # Resolves the operand a slice applies to: a dotted path
+      # (`result.stdout_lines`), an indexed path (`a[0]`, `m['k']`), or the
+      # plain variable name.
+      private def resolve_path(expr : String) : JSON::Any?
+        expr = expr.strip
+        if expr.ends_with?(']')
+          open_idx = matching_open_bracket(expr)
+          return nil unless open_idx
+          base = resolve_path(expr[0...open_idx])
+          return nil unless base
+          key = expr[(open_idx + 1)...-1].strip
+          return nil if key.includes?(':')
+          if index = key.to_i?
+            array = base.as_a?
+            return nil unless array
+            index += array.size if index < 0
+            return array[index]? if index >= 0 && index < array.size
+            return nil
+          end
+          return base.as_h?.try(&.[unquote(key)]?)
+        end
+        lookup_nested_variable(expr)
+      end
+
+      private def unquote(text : String) : String
+        return text[1...-1] if text.size >= 2 && (text[0] == '\'' || text[0] == '"') && text[-1] == text[0]
+        text
       end
 
       # Look up a nested variable (e.g., result.stdout_lines) - the

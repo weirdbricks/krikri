@@ -118,6 +118,38 @@ describe "stat plugin" do
     stat.as_h.has_key?("checksum").must_equal(false)
   end
 
+  # Ansible reports lnk_source as os.path.realpath(b_path), which never
+  # raises for a dangling link: _joinrealpath resolves the components that
+  # exist and keeps the rest lexically, so a RELATIVE target resolves
+  # against the link's own directory (and "." / ".." collapse). Answering
+  # the raw target reported a bare relative name instead.
+  it "resolves a dangling relative link's lnk_source against the link's own directory" do
+    dir = tmp_path("stat-dangling-dir")
+    FileUtils.mkdir_p(dir)
+    link = File.join(dir, "dangling-link")
+    File.delete?(link)
+    File.symlink("missing-target", link)
+
+    stat = PluginSpecHelper.run("stat", {"path" => link})["stat"]
+
+    stat["islnk"].as_bool.must_equal(true)
+    stat["lnk_target"].as_s.must_equal("missing-target")
+    stat["lnk_source"].as_s.must_equal(File.expand_path(File.join(dir, "missing-target")))
+  end
+
+  it "normalizes a dangling link target carrying parent components" do
+    dir = tmp_path("stat-dangling-dotdot")
+    FileUtils.mkdir_p(File.join(dir, "sub"))
+    link = File.join(dir, "sub", "dangling-link")
+    File.delete?(link)
+    File.symlink("../missing-target", link)
+
+    stat = PluginSpecHelper.run("stat", {"path" => link})["stat"]
+
+    stat["lnk_target"].as_s.must_equal("../missing-target")
+    stat["lnk_source"].as_s.must_equal(File.expand_path(File.join(dir, "missing-target")))
+  end
+
   it "follows the symlink to the target when follow: true" do
     target = tmp_path("stat-follow-target.txt")
     link = tmp_path("stat-follow-link.txt")

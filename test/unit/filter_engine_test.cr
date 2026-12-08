@@ -582,6 +582,37 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No last item, sequence was empty.") { engine.apply(s(""), "last") }
   end
 
+  it "raises the empty-aggregate wording for min/max on an empty sequence, like do_min/do_max" do
+    # Jinja2's _min_or_max returns environment.undefined("No aggregated
+    # item, sequence was empty.") for an empty sequence; ansible-core's
+    # strict finalization surfaces it as a hard task failure (live-verified
+    # against 2.21.6), matching first/last one slot above.
+    empty = JSON.parse("[]")
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No aggregated item, sequence was empty.") { engine.apply(empty, "min") }
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "No aggregated item, sequence was empty.") { engine.apply(empty, "max") }
+    engine.apply(s("cba"), "min").as_s.must_equal("a")
+    engine.apply(s("cba"), "max").as_s.must_equal("c")
+  end
+
+  it "int honors base= and default=, like Jinja2's do_int(value, default=0, base=10)" do
+    engine.apply(s("ff"), "int(base=16)").as_i.must_equal(255)
+    engine.apply(s("x"), "int(default=7)").as_i.must_equal(7)
+    engine.apply(s("ff"), "int(16)").as_i.must_equal(16)
+    engine.apply(s("12.7"), "int(base=16)").as_i.must_equal(12)
+    engine.apply(JSON::Any.new(nil), "int(default=5)").as_i.must_equal(5)
+    engine.apply(s("abc"), "int").as_i.must_equal(0)
+  end
+
+  it "default(x, true) keeps a defined non-empty string, like Python bool()" do
+    engine.apply(s("false"), "default('x', true)").as_s.must_equal("false")
+    engine.apply(s("0"), "default('x', true)").as_s.must_equal("0")
+    engine.apply(JSON::Any.new(false), "default('x', true)").as_s.must_equal("x")
+  end
+
+  it "split('') raises Python's empty-separator ValueError, like str.split('')" do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "empty separator") { engine.apply(s("abc"), %(split(''))) }
+  end
+
   it "raises Python's TypeError wording for first/last on a non-iterable, like join" do
     # Issue #2441: a --check run of andrewrothstein.miniconda failed real
     # ansible on `installed_conda_version.stdout | regex_search(...) |

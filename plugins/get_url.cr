@@ -267,8 +267,24 @@ module Krikri
       algorithm, expected = checksum
       return nil unless native_checksum(dest, algorithm) == expected
 
+      # Real runs set_fs_attributes_if_different even on this skip path and
+      # in check mode: it compares owner/group/mode/attributes/secontext
+      # without applying, so a stale attribute still flips the result to
+      # changed (msg "file already exists but file attributes changed") -
+      # and an unresolvable owner/group still fails the task.
       attrs_changed = false
-      unless true?(@params["_ansible_check_mode"]?)
+      if true?(@params["_ansible_check_mode"]?)
+        if info = File.info?(dest, follow_symlinks: false)
+          begin
+            attrs_changed = check_mode_attrs_differ?(dest, info)
+          rescue ex : OwnerLookupFailure
+            failure = PluginResult.new(changed: false, failed: true, msg: ex.message || "owner lookup failed")
+            add_path_info(failure, dest)
+            failure.extra["path"] = JSON::Any.new(dest)
+            return failure
+          end
+        end
+      else
         attrs_changed, failure = apply_extended_attributes(dest)
         return failure if failure
       end

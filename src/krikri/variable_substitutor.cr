@@ -2386,8 +2386,8 @@ module Krikri
       # (Rerender.if_templated, VariableLookup#rerender_if_templated,
       # VarSubstitutor#substitute), so the counter has to be shared.
       def self.with_depth_guard(& : -> T) : T forall T
-        enter_retemplating
         begin
+          enter_retemplating
           yield
         ensure
           exit_retemplating
@@ -2409,10 +2409,10 @@ module Krikri
       # strictly paired, so the depth really accumulates through the
       # nested re-passes and the cap raises exactly once, at the top.
       def self.enter_retemplating : Nil
-        if @@retemplating_depth >= MAX_RETEMPLATING_DEPTH
+        @@retemplating_depth += 1
+        if @@retemplating_depth > MAX_RETEMPLATING_DEPTH
           raise TemplateRecursionError.new(RECURSION_ERROR_MESSAGE)
         end
-        @@retemplating_depth += 1
       end
 
       def self.exit_retemplating : Nil
@@ -6496,28 +6496,34 @@ module Krikri
       # depth guard (same counter Rerender.if_templated and
       # VariableLookup#rerender_if_templated use) turns that into a
       # clean task failure, matching ansible-core's own "Recursive
-      # loop detected in template".
-      VariableSubstitutor::Rerender.enter_retemplating
-      if strict
-        # The strict flag must cover the WHOLE substitution, not just each
-        # span's own evaluation: the span-level recursive re-render of a
-        # resolved variable value (re_template_resolved_value ->
-        # Rerender.if_templated -> render_raw_vars) runs AFTER
-        # evaluate_stripped_span returns, and a `vars:`/defaults value of
-        # `{{ d.missing == 'x' }}` re-rendered there under a strict
-        # module-arg finalization must fail the task like ansible-core
-        # 2.19's lazy render at the same site (live-verified matrix).
-        self.class.enter_strict_span
-        begin
+      # loop detected in template". The enter sits INSIDE the guarded
+      # region so its matching exit always runs - the early return above
+      # and a cap raise from enter itself both leave the counter
+      # untouched, while a real raise pairs with this ensure (enter
+      # increments before its cap check).
+      begin
+        VariableSubstitutor::Rerender.enter_retemplating
+        if strict
+          # The strict flag must cover the WHOLE substitution, not just each
+          # span's own evaluation: the span-level recursive re-render of a
+          # resolved variable value (re_template_resolved_value ->
+          # Rerender.if_templated -> render_raw_vars) runs AFTER
+          # evaluate_stripped_span returns, and a `vars:`/defaults value of
+          # `{{ d.missing == 'x' }}` re-rendered there under a strict
+          # module-arg finalization must fail the task like ansible-core
+          # 2.19's lazy render at the same site (live-verified matrix).
+          self.class.enter_strict_span
+          begin
+            substitute_impl_guarded(text, strict, output, native)
+          ensure
+            self.class.exit_strict_span
+          end
+        else
           substitute_impl_guarded(text, strict, output, native)
-        ensure
-          self.class.exit_strict_span
         end
-      else
-        substitute_impl_guarded(text, strict, output, native)
+      ensure
+        VariableSubstitutor::Rerender.exit_retemplating
       end
-    ensure
-      VariableSubstitutor::Rerender.exit_retemplating
     end
 
     private def substitute_impl_guarded(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String

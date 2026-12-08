@@ -143,6 +143,11 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     when {"GET", "/redirect"}
       response.status_code = 302
       response.headers["Location"] = "/text"
+    when {"GET", "/loop"}
+      # A self-referential redirect: urllib's HTTPRedirectHandler trips its
+      # max_redirections budget and raises an HTTPError carrying this 302.
+      response.status_code = 302
+      response.headers["Location"] = "/loop"
     when {"POST", "/echo"}
       body = request.body.try(&.gets_to_end) || ""
       response.status_code = 201
@@ -479,6 +484,24 @@ describe "uri plugin" do
     result["status"].as_i.must_equal(302)
     result["location"].as_s.must_equal("/text")
     result["failed"].as_bool.must_equal(true)
+  end
+
+  # urllib's HTTPRedirectHandler enforces max_redirections by raising an
+  # HTTPError that fetch_url catches as status=<redirect code> with its
+  # "infinite loop" msg - so uri.py reports a real 302 ("Status code was
+  # 302 and not [200]: HTTP Error 302: The HTTP server returned a redirect
+  # error that would lead to an infinite loop..."), not a -1
+  # "Request failed: too many redirects".
+  it "reports urllib's over-limit redirect HTTPError shape, not a -1 connection failure" do
+    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/loop"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["status"].as_i.must_equal(302)
+    result["redirected"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "Status code was 302 and not [200]: HTTP Error 302: The HTTP server returned a redirect error " \
+      "that would lead to an infinite loop.\nThe last 30x error message was:\nFound"
+    )
   end
 
   it "never reports changed, even for a mutating POST" do

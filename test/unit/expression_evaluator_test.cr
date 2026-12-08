@@ -2576,6 +2576,81 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     end
   end
 
+  # Jinja2 binds `~` tighter than `+`/`-` (parser.parse_math1 -> parse_concat,
+  # parser.py 3.1.6): `a ~ b + c` is `(a ~ b) + c`. The dispatch splits the
+  # `+`/`-` first, so each operand may itself carry a top-level `~` - that
+  # operand has to resolve as the concatenation, not raise a bogus
+  # PlusMinusOperandError from the pre-Crinja strict gate.
+  describe "`~` binds tighter than `+`/`-`" do
+    private def evaluator
+      v = Hash(String, JSON::Any).new
+      v["name"] = JSON::Any.new("foo")
+      v["suffix"] = JSON::Any.new("bar")
+      v["num"] = JSON::Any.new(2_i64)
+      v["list1"] = JSON.parse(%(["a"]))
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    end
+
+    it "concatenates `(a ~ b) + c` where both sides are strings" do
+      evaluator.evaluate("name ~ '-' + '-' ~ suffix").must_equal("foo--bar")
+    end
+
+    it "resolves a `~` operand of `+` without raising the strict operand error" do
+      evaluator.evaluate("name ~ '-' + '_' + suffix").must_equal("foo-_bar")
+    end
+
+    it "raises the str-plus-int TypeError for `(a ~ b) + int`, like Jinja2" do
+      # Real jinja2: (name ~ num) is the str "foo2", + 2 is a TypeError.
+      # The buggy `name ~ (num + 2)` parse would instead have produced
+      # "foo4".
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        %(can only concatenate str (not "int") to str)) do
+        evaluator.evaluate("name ~ num + num")
+      end
+    end
+
+    it "raises the int-plus-str TypeError for `int + (a ~ b)`, like Jinja2" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for +: 'int' and 'str'") do
+        evaluator.evaluate("num + name ~ suffix")
+      end
+    end
+
+    it "raises the str-minus-int TypeError for `(a ~ b) - int`, like Jinja2" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for -: 'str' and 'int'") do
+        evaluator.evaluate("name ~ suffix - num")
+      end
+    end
+  end
+
+  # Jinja2/Python evaluate `a - b - c` left-associatively as `(a - b) - c`.
+  # The Crinja-first attempt handles plain numerics; this pins the hand-rolled
+  # fallback (exercised when Crinja raises), whose split formerly cut at the
+  # FIRST `-`, giving `a - (b - c)` and reporting the wrong operand class.
+  describe "subtraction is left-associative in the fallback" do
+    private def evaluator
+      v = Hash(String, JSON::Any).new
+      v["list1"] = JSON.parse(%([1, 2]))
+      evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    end
+
+    it "reports the leftmost `-` failure's operand class, not the tail's" do
+      assert_raises_message(Krikri::PlusMinusOperandError,
+        "unsupported operand type(s) for -: 'list' and 'int'") do
+        evaluator.evaluate("list1 - 1 - 2")
+      end
+    end
+
+    it "still subtracts two numeric operands" do
+      v = Hash(String, JSON::Any).new
+      v["a"] = JSON::Any.new(10_i64)
+      v["b"] = JSON::Any.new(3_i64)
+      v["c"] = JSON::Any.new(2_i64)
+      Krikri::VariableSubstitutor::ExpressionEvaluator.new(v).evaluate("a - b - c").must_equal("5")
+    end
+  end
+
   describe "unknown fully-qualified lookup collections fail like Ansible (issue #511)" do
     private def evaluator
       Krikri::VariableSubstitutor::ExpressionEvaluator.new(Hash(String, JSON::Any).new)

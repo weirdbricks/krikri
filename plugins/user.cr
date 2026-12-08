@@ -292,7 +292,7 @@ module Krikri
       # failed] (main()'s name/state never make it into the early exit).
       return PluginResult.new(changed: true, failed: false, key_order: USER_CHECK_ONLY_ORDER) if check_mode
 
-      args = PluginHelpers::UserState.userdel_args(name, true?(@params["remove"]?))
+      args = PluginHelpers::UserState.userdel_args(name, true?(@params["remove"]?), true?(@params["force"]?), local?)
       result = remote_exec("#{local? ? "luserdel" : "userdel"} #{args.join(" ")}")
       return command_failure("remove user", result) unless result[:exit_code] == 0
       invalidate_shadow_cache
