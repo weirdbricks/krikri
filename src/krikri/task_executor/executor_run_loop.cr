@@ -19,6 +19,8 @@ module Krikri
         # play while this one unwinds.
         break if @bypass_host_loop_fatal
 
+        warn_free_strategy_run_once(task)
+
         buffer = IO::Memory.new
         OutputRouting.redirect_current_fiber_to(buffer)
         begin
@@ -34,6 +36,21 @@ module Krikri
       strategy = @strategy
       return false unless strategy
       strategy == "free" || strategy == "host_pinned"
+    end
+
+    # Real's free strategy - and host_pinned, which subclasses it - does
+    # not honor run_once: at all: it warns and runs the task for EVERY host
+    # in the inventory list, each host registering its own result
+    # (free.py:167-173, live-verified vs ansible-core 2.21.6, issue #2459).
+    # Display dedupes the identical text, so three run_once tasks in one
+    # play still print this once; emitting it per host lands it in the same
+    # place real does, ahead of the first task's banner.
+    private def warn_free_strategy_run_once(task : Task) : Nil
+      return unless free_strategy?
+      return unless task.run_once?
+      ResultDisplay.emit_display_warning(
+        "Using run_once with the free strategy is not currently supported. " \
+        "This task will still be executed for every host in the inventory list.")
     end
 
     # `strategy: debug` (or ANSIBLE_STRATEGY=debug) runs linearly but with
@@ -1110,7 +1127,12 @@ module Krikri
       # so a `run_once: true` include_tasks:/include_role:/include_vars:
       # is loaded and run for the first host only (live-verified vs
       # 2.21.6, issue #1467: an imported role's tasks ran on every host).
-      if task.run_once?
+      #
+      # The election is LINEAR-only: free/host_pinned refuses run_once:
+      # instead, warning and running the task on every host
+      # (warn_free_strategy_run_once, issue #2459) - there each host keeps
+      # its own result and its own register, like any other task.
+      if task.run_once? && !free_strategy?
         @run_once_elected[task] ||= host.name
         if @run_once_elected[task] != host.name
           copy_run_once_register(task, host)

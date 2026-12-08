@@ -453,6 +453,8 @@ module Krikri
     # every other host copies the winner's registered value instead of
     # executing. Elected on arrival rather than pinned to @hosts.first so
     # an unreachable/halted first host doesn't leave the task unexecuted.
+    # Linear-only: free/host_pinned never elects, running the task on
+    # every host (issue #2459).
     @run_once_elected : Hash(Task, String) = {} of Task => String
 
     # SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #22: message payload
@@ -721,7 +723,12 @@ module Krikri
       # handler aborts the run exactly like a regular task does - before
       # its RUNNING HANDLER banner (live-verified vs ansible-core 2.21.6,
       # issue #1810). The check itself is a no-op outside free/host_pinned.
-      @handler_runner.pre_execute_check = ->(handler : Task) { check_free_strategy_bypass_host_loop!(handler) }
+      # run_once: is refused there too and the handler runs on every host
+      # (issue #2459), with the same once-per-run warning a task gets.
+      @handler_runner.pre_execute_check = ->(handler : Task) do
+        check_free_strategy_bypass_host_loop!(handler)
+        warn_free_strategy_run_once(handler)
+      end
     end
 
     # Main execution loop
