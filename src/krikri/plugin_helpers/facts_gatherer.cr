@@ -1402,74 +1402,303 @@ module Krikri
       candidates.find { |path, _| File.exists?(path) }.try(&.[1]) || "unknown"
     end
 
+    # Ansible's LinuxVirtual result: the type/role pair plus both tech sets,
+    # built from the same signals in the same order as ansible-core 2.21.6's
+    # module_utils/facts/virtual/linux.py. Real never shells out to
+    # systemd-detect-virt; reading the same /proc, /sys and DMI files makes a
+    # bare-metal host with the kvm module loaded report kvm/host where the old
+    # probe answered "None" (issue #2435).
+    class VirtualizationFacts
+      getter type = "NA"
+      getter role = "NA"
+      getter guest_tech = Set(String).new
+      getter host_tech = Set(String).new
+      getter? found = false
+
+      # The first signal that names a type wins, exactly like real's
+      # `if not found_virt` guards; every signal still adds its tech.
+      def claim(kind : String, role_name : String) : Nil
+        return if @found
+        @type = kind
+        @role = role_name
+        @found = true
+      end
+
+      def assume_role(role_name : String) : Nil
+        @role = role_name unless @found
+      end
+    end
+
     def detect_virtualization : String
-      # Container markers first - the cheapest, most unambiguous signals.
-      return "docker" if File.exists?("/.dockerenv") || File.exists?("/.dockerinit")
-      return "lxc" if File.exists?("/var/lib/lxc")
+      detect_virtualization_facts.type
+    end
 
-      begin
-        if File.exists?("/proc/1/cgroup")
-          # systemd containers expose the container type in the cgroup list;
-          # cgroup v1 names each container subsystem after the type (docker,
-          # lxc), cgroup v2 keeps the last component name too. Look for the
-          # well-known ones.
-          cgroup = File.read("/proc/1/cgroup")
-          return "docker" if cgroup.includes?("docker")
-          return "lxc" if cgroup.includes?("lxc")
-          return "openvz" if cgroup.includes?("openvz")
+    def detect_virtualization_facts : VirtualizationFacts
+      facts = VirtualizationFacts.new
+      virtual_cgroup_signals(facts)
+      virtual_environ_signals(facts)
+      virtual_openvz(facts)
+      virtual_systemd_container(facts)
+      virtual_docker_markers(facts)
+      facts.guest_tech << "container" if facts.guest_tech.intersects?(CONTAINER_TECH) || facts.guest_tech.includes?("container")
+      virtual_xen(facts)
+      facts.assume_role("guest")
+      virtual_dmi_signals(facts)
+      facts.assume_role("NA")
+      virtual_vserver(facts)
+      virtual_cpuinfo_signals(facts)
+      virtual_module_signals(facts)
+      virtual_dmidecode_signals(facts)
+      virtual_dev_kvm(facts)
+      facts
+    end
+
+    # The container tags real's `guest_tech` intersection treats as "also a
+    # container".
+    CONTAINER_TECH = Set{"docker", "lxc", "podman", "openvz", "containerd"}
+
+    private def virtual_cgroup_signals(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/1/cgroup")
+      virtual_lines("/proc/1/cgroup") do |line|
+        if line.matches?(%r{/docker(/|-[0-9a-f]+\.scope)})
+          facts.guest_tech << "docker"
+          facts.claim("docker", "guest")
         end
-      rescue
-        # Ignore read failures; fall through to the sysfs/command probes.
-      end
-
-      # PID 1's own `container=` environment variable - Ansible's
-      # `LinuxVirtual#get_virtual_facts` checks this (the Ansible module
-      # virtual/linux.py) BEFORE falling back to `systemd-detect-virt`,
-      # and it is what actually makes podman detection reliable: podman
-      # (and systemd-nspawn, and older LXC) sets this unconditionally,
-      # with no dependency on the `systemd-detect-virt` binary being
-      # installed at all - found live confirming the round-303 dict-
-      # iteration fix via `jtyr.motd`: a minimal podman container with
-      # no systemd package installed has neither `systemd-detect-virt`
-      # nor `/run/systemd/container`, so the two checks below this one
-      # both fell through to "None" while ansible-playbook (whose
-      # primary signal is this env var, not the external binary)
-      # correctly reported "podman"/"guest". `/proc/1/environ` is
-      # NUL-separated, not newline-separated, and reading it needs root
-      # (same requirement Ansible's own comment notes).
-      begin
-        if File.exists?("/proc/1/environ")
-          if virt = parse_container_env(File.read("/proc/1/environ"))
-            return virt
-          end
+        if line.matches?(%r{/lxc/}) || line.includes?("/machine.slice/machine-lxc")
+          facts.guest_tech << "lxc"
+          facts.claim("lxc", "guest")
         end
+        if line.includes?("/system.slice/containerd.service")
+          facts.guest_tech << "containerd"
+          facts.claim("containerd", "guest")
+        end
+      end
+    end
+
+    private def virtual_environ_signals(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/1/environ")
+      content = begin
+        File.read("/proc/1/environ")
       rescue
-        # Permission denied (non-root) or unreadable - fall through to
-        # the systemd/DMI probes below, same as the cgroup check above.
+        return
       end
-
-      # systemd-detect-virt is authoritative for systemd hosts; the alternatives
-      # below cover the non-systemd cases.
-      sv = capture("systemd-detect-virt")
-      case sv
-      when "kvm", "qemu", "xen", "vmware", "oracle", "microsoft", "amazon", "zvm", "powervm", "parallels", "bhyve", "uml", "docker", "lxc", "openvz", "podman", "wsl"
-        return sv
-      when "none"
-        return "None"
+      content.split('\0').each do |line|
+        if line.includes?("container=lxc")
+          facts.guest_tech << "lxc"
+          facts.claim("lxc", "guest")
+        end
+        if line.includes?("container=podman")
+          facts.guest_tech << "podman"
+          facts.claim("podman", "guest")
+        end
+        if line.matches?(/\Acontainer=./)
+          facts.guest_tech << "container"
+          facts.claim("container", "guest")
+        end
       end
+    end
 
-      # Non-systemd fallbacks: the DMI chassis type for VMs, and /proc/self for
-      # a few container runtimes that don't leave the markers above.
-      dmi = read_file_stripped("/sys/class/dmi/id/product_name")
-      if dmi.includes?("KVM") || dmi.includes?("QEMU")
-        return "kvm"
-      elsif dmi.includes?("VMware")
-        return "vmware"
-      elsif dmi.includes?("VirtualBox")
-        return "virtualbox"
+    private def virtual_openvz(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/vz") && !File.exists?("/proc/lve")
+      facts.claim("openvz", "guest")
+      if File.exists?("/proc/bc")
+        facts.host_tech << "openvz"
+        facts.claim("openvz", "host") unless facts.found?
+      else
+        facts.guest_tech << "openvz"
       end
+    end
 
-      "None"
+    private def virtual_systemd_container(facts : VirtualizationFacts) : Nil
+      container = read_trimmed("/run/systemd/container")
+      return unless container
+      facts.guest_tech << container
+      facts.claim(container, "guest")
+    end
+
+    private def virtual_docker_markers(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/.dockerenv") || File.exists?("/.dockerinit")
+      facts.guest_tech << "docker"
+      facts.claim("docker", "guest")
+    end
+
+    private def virtual_xen(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/xen")
+      is_xen_host = File.exists?("/proc/xen/capabilities") &&
+                    (virtual_file_content("/proc/xen/capabilities").includes?("control_d"))
+      if is_xen_host
+        facts.host_tech << "xen"
+        facts.claim("xen", "host")
+      else
+        facts.claim("xen", "guest")
+      end
+    end
+
+    # Real's DMI table: the chassis/product strings a hypervisor exposes.
+    private def virtual_dmi_signals(facts : VirtualizationFacts) : Nil
+      product_name = read_file_stripped("/sys/devices/virtual/dmi/id/product_name")
+      sys_vendor = read_file_stripped("/sys/devices/virtual/dmi/id/sys_vendor")
+      product_family = read_file_stripped("/sys/devices/virtual/dmi/id/product_family")
+      bios_vendor = read_file_stripped("/sys/devices/virtual/dmi/id/bios_vendor")
+      virtual_dmi_product(facts, product_name, sys_vendor, product_family)
+      virtual_dmi_bios(facts, bios_vendor)
+      virtual_dmi_vendor(facts, sys_vendor)
+    end
+
+    private def virtual_dmi_product(facts : VirtualizationFacts, product_name : String,
+                                    sys_vendor : String, product_family : String) : Nil
+      if {"KVM", "KVM Server", "Bochs", "AHV", "CloudStack KVM Hypervisor"}.includes?(product_name)
+        facts.guest_tech << "kvm"
+        facts.claim("kvm", "guest")
+      end
+      if sys_vendor == "oVirt"
+        facts.guest_tech << "oVirt"
+        facts.claim("oVirt", "guest")
+      end
+      if sys_vendor == "Red Hat"
+        if product_family == "RHV"
+          facts.guest_tech << "RHV"
+          facts.claim("RHV", "guest")
+        elsif product_name == "RHEV Hypervisor"
+          facts.guest_tech << "RHEV"
+          facts.claim("RHEV", "guest")
+        end
+      end
+      if product_name.starts_with?("VMware")
+        facts.guest_tech << "VMware"
+        facts.claim("VMware", "guest")
+      end
+      if {"OpenStack Compute", "OpenStack Nova"}.includes?(product_name)
+        facts.guest_tech << "openstack"
+        facts.claim("openstack", "guest")
+      end
+      if product_name == "BHYVE"
+        facts.guest_tech << "bhyve"
+        facts.claim("bhyve", "guest")
+      end
+    end
+
+    private def virtual_dmi_bios(facts : VirtualizationFacts, bios_vendor : String) : Nil
+      case bios_vendor
+      when "Xen"
+        facts.guest_tech << "xen"
+        facts.claim("xen", "guest")
+      when "innotek GmbH"
+        facts.guest_tech << "virtualbox"
+        facts.claim("virtualbox", "guest")
+      when "Amazon EC2", "DigitalOcean", "Hetzner", "Linode"
+        facts.guest_tech << "kvm"
+        facts.claim("kvm", "guest")
+      end
+    end
+
+    private def virtual_dmi_vendor(facts : VirtualizationFacts, sys_vendor : String) : Nil
+      if {"QEMU", "Amazon EC2", "DigitalOcean", "Google", "Scaleway", "Nutanix"}.includes?(sys_vendor)
+        facts.guest_tech << "kvm"
+        facts.claim("kvm", "guest")
+      end
+      case sys_vendor
+      when "KubeVirt"
+        facts.guest_tech << "KubeVirt"
+        facts.claim("KubeVirt", "guest")
+      when "Microsoft Corporation"
+        facts.guest_tech << "VirtualPC"
+        facts.claim("VirtualPC", "guest")
+      when "Parallels Software International Inc."
+        facts.guest_tech << "parallels"
+        facts.claim("parallels", "guest")
+      when "OpenStack Foundation"
+        facts.guest_tech << "openstack"
+        facts.claim("openstack", "guest")
+      end
+    end
+
+    private def virtual_vserver(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/self/status")
+      virtual_lines("/proc/self/status") do |line|
+        next unless line.matches?(/\AVxID:\s+\d+/)
+        facts.claim("linux_vserver", "guest")
+        if line.matches?(/\AVxID:\s+0/)
+          facts.host_tech << "linux_vserver"
+          facts.claim("linux_vserver", "host")
+        else
+          facts.guest_tech << "linux_vserver"
+        end
+      end
+    end
+
+    private def virtual_cpuinfo_signals(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/cpuinfo")
+      virtual_lines("/proc/cpuinfo") do |line|
+        if line.matches?(/^model name.*QEMU Virtual CPU/)
+          facts.guest_tech << "kvm"
+          facts.claim("kvm", "guest")
+        elsif line.matches?(/^vendor_id.*User Mode Linux/) || line.matches?(/^model name.*UML/)
+          facts.guest_tech << "uml"
+          facts.claim("uml", "guest")
+        elsif line.matches?(/^machine.*CHRP IBM pSeries .emulated by qemu./)
+          facts.guest_tech << "kvm"
+          facts.claim("kvm", "guest")
+        elsif line.matches?(/^vendor_id.*PowerVM Lx86/)
+          facts.guest_tech << "powervm_lx86"
+          facts.claim("powervm_lx86", "guest")
+        elsif line.matches?(/^vendor_id.*IBM\/S390/)
+          facts.guest_tech << "PR/SM"
+          facts.claim("PR/SM", "guest")
+        end
+      end
+    end
+
+    private def virtual_module_signals(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/proc/modules")
+      modules = virtual_file_lines("/proc/modules").map { |line| line.split(" ", 2).first }
+      if modules.includes?("kvm")
+        facts.host_tech << "kvm"
+        facts.claim("kvm", "host")
+      end
+      if modules.includes?("vboxdrv")
+        facts.host_tech << "virtualbox"
+        facts.claim("virtualbox", "host")
+      end
+      if modules.includes?("virtio")
+        facts.host_tech << "kvm"
+        facts.claim("kvm", "guest")
+      end
+    end
+
+    private def virtual_dmidecode_signals(facts : VirtualizationFacts) : Nil
+      product = capture("dmidecode", ["-s", "system-product-name"])
+      return if product.empty?
+      if product.starts_with?("VMware")
+        facts.guest_tech << "VMware"
+        facts.claim("VMware", "guest")
+      end
+      if product.includes?("BHYVE")
+        facts.guest_tech << "bhyve"
+        facts.claim("bhyve", "guest")
+      end
+    end
+
+    private def virtual_dev_kvm(facts : VirtualizationFacts) : Nil
+      return unless File.exists?("/dev/kvm")
+      facts.host_tech << "kvm"
+      facts.claim("kvm", "host")
+    end
+
+    private def virtual_file_content(path : String) : String
+      File.read(path)
+    rescue
+      ""
+    end
+
+    private def virtual_file_lines(path : String) : Array(String)
+      File.read_lines(path)
+    rescue
+      [] of String
+    end
+
+    private def virtual_lines(path : String, &) : Nil
+      virtual_file_lines(path).each { |line| yield line }
     end
 
     # Parses PID 1's `/proc/1/environ` content (NUL-separated key=value
@@ -3295,43 +3524,11 @@ module Krikri
     # type maps to "guest", matching the overwhelming common case (a
     # real role's target is virtualized, not the hypervisor itself).
     def gather_virtualization_facts(facts)
-      vtype = detect_virtualization
-      facts["ansible_virtualization_type"] = vtype
-      facts["ansible_virtualization_role"] = vtype == "None" ? "NA" : "guest"
-      # Ansible's VirtualFactCollector reports both lists as SETS: the guest
-      # side also carries the generic "container" tag whenever a container
-      # runtime was detected, and the host side reports "kvm" whenever the
-      # kvm/virtio module is loaded (a podman container on a KVM-enabled
-      # laptop is ["container", "podman"] + ["kvm"], not ["podman"] + []).
-      # Reporting only the type left both lists short in buluma.debug's
-      # transcript (issue #2290).
-      guest_tech = [] of String
-      if vtype != "None"
-        guest_tech << vtype
-        if {"docker", "lxc", "podman", "openvz", "containerd"}.includes?(vtype)
-          guest_tech << "container"
-        end
-      end
-      if (systemd_container = read_trimmed("/run/systemd/container"))
-        guest_tech << systemd_container unless guest_tech.includes?(systemd_container)
-        guest_tech << "container" unless guest_tech.includes?("container")
-      end
-      facts["ansible_virtualization_tech_guest"] = guest_tech.sort
-      facts["ansible_virtualization_tech_host"] = virtualization_host_tech.sort
-    end
-
-    # The host-side half of Ansible's VirtualFactCollector: /proc/modules'
-    # loaded hypervisor modules.
-    private def virtualization_host_tech : Array(String)
-      modules = begin
-        File.read("/proc/modules").each_line.map { |line| line.split(" ", 2).first }
-      rescue
-        [] of String
-      end
-      host_tech = [] of String
-      host_tech << "kvm" if modules.includes?("kvm") || modules.includes?("virtio")
-      host_tech << "virtualbox" if modules.includes?("vboxdrv")
-      host_tech
+      virtual = detect_virtualization_facts
+      facts["ansible_virtualization_type"] = virtual.type
+      facts["ansible_virtualization_role"] = virtual.role
+      facts["ansible_virtualization_tech_guest"] = virtual.guest_tech.to_a.sort
+      facts["ansible_virtualization_tech_host"] = virtual.host_tech.to_a.sort
     end
 
     # ansible_is_chroot - Ansible's IsChrootFactCollector compares

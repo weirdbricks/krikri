@@ -1292,6 +1292,12 @@ module Krikri
           # as zip above.
           positional, kwargs = split_positional_and_kwargs(filter_args)
           delegate_to_jinja_filter("product", value, kwargs, positional)
+        when "escape", "e"
+          # jinja2's escape() (alias e) - Ansible renders its result as HTML
+          # text, so a value passed through it can no longer be read as a
+          # filter NAME by the compile-time scan (issue #2455's
+          # `lookup(...) | escape` on a set_fact value).
+          JSON::Any.new(FilterCore.html_escape(as_simplerepr_text(value)))
         when "regex_escape"
           # regex_escape(re_type='python') - Ansible filter, escapes
           # regex special characters so the value can be embedded

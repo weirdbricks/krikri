@@ -30,6 +30,16 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(JSON::Any.new(nil), "default(0)").as_i.must_equal(0)
   end
 
+  # jinja2's escape()/markupsafe mapping, on the hand-rolled fallback path
+  # (the `lookup(...) | escape` on a set_fact value that reached it failed
+  # with "No filter named 'escape'" - issue #2455).
+  it "escapes HTML entities like jinja2's escape filter" do
+    engine.apply(s(%(a<b"c'd&e)), "escape").as_s.must_equal("a&lt;b&#34;c&#39;d&amp;e")
+    engine.apply(JSON::Any.new(5_i64), "e").as_s.must_equal("5")
+    engine.apply(JSON::Any.new(nil), "escape").as_s.must_equal("None")
+    engine.apply(JSON::Any.new([s("x>")]), "escape").as_s.must_equal("[&#39;x&gt;&#39;]")
+  end
+
   it "default(a ~ b ~ c) evaluates a Jinja2 `~`-concatenation argument, not just `+`/`-`" do
     # Real bug found benchmarking weareinteractive.users' own `user.home
     # | default(users_home ~ '/' ~ user.username)` (building a user's

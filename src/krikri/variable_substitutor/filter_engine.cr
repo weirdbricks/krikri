@@ -125,7 +125,7 @@ module Krikri
         to_uuid symmetric_difference combinations permutations
         rekey_on_member extract from_yaml_all vault unvault ternary
         intersect difference lists_mergeby list_mergeby random map_format
-        strftime format
+        strftime format escape e
         ansible.netcommon.ipaddr ansible.netcommon.ipv4 ansible.netcommon.ipv6
         ansible.utils.ipaddr ansible.utils.ipv4 ansible.utils.ipv6
         ansible.utils.ipsubnet ansible.utils.ipmath

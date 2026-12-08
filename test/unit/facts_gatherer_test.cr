@@ -297,6 +297,28 @@ describe Krikri::FactsGatherer do
       # coverage of the new logic).
       Krikri::FactsGatherer.detect_virtualization.wont_be_empty
     end
+
+    # Real's LinuxVirtual answers "NA" only when NO signal named a type, so
+    # the old bare "None" sentinel (a bare-metal host with the kvm module
+    # loaded) must never come back - issue #2435.
+    it "never reports the old None sentinel" do
+      Krikri::FactsGatherer.detect_virtualization.wont_equal("None")
+      Krikri::FactsGatherer.detect_virtualization_facts.role.wont_equal("None")
+    end
+
+    it "pairs the type and role the way real's found_virt ladder does" do
+      virtual = Krikri::FactsGatherer.detect_virtualization_facts
+      if virtual.type == "NA"
+        virtual.role.must_equal("NA")
+      else
+        {"guest", "host"}.must_include(virtual.role)
+      end
+    end
+
+    it "counts a loaded kvm module as host-side kvm like real's VirtualFactCollector" do
+      skip "no kvm module on this host" unless File.read("/proc/modules").includes?("kvm")
+      Krikri::FactsGatherer.detect_virtualization_facts.host_tech.includes?("kvm").must_equal(true)
+    end
   end
 
   describe "#fqdn_from_getent_hosts" do

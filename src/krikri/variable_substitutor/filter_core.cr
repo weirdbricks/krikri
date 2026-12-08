@@ -149,6 +149,13 @@ module Krikri
         Regex.escape(s)
       end
 
+      # jinja2's escape()/markupsafe: & < > ' " (in that order, so the
+      # escape of `&` is never re-escaped) become HTML entities.
+      def self.html_escape(s : String) : String
+        s.gsub('&', "&amp;").gsub('<', "&lt;").gsub('>', "&gt;")
+          .gsub('\'', "&#39;").gsub('"', "&#34;")
+      end
+
       # regex_search(value, pattern, *group_refs) - Python re.search
       # semantics: the first match of *pattern* anywhere in *value*, or nil
       # (Python None / JSON null - Ansible's own no-match return) when
