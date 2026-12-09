@@ -2460,7 +2460,17 @@ module Krikri
         # filter the way the real int 0 is, so pm.max_requests stayed 0
         # instead of the role's own intended fallback of 500.
         stripped = raw.strip
-        if stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+        # The span must also be the WHOLE value: whitespace beside it is
+        # literal text to real's templar, which then hands back the
+        # rendered TEXT, so the item stays a str even when the referenced
+        # name holds a list (live-verified vs ansible-core 2.21.6, issue
+        # #2493: hspaans.fd's `with_items: - "{{ fd_directories }} "`
+        # over the empty default iterates the str "[] ", and its
+        # `item.path` fails "object of type 'str' has no attribute
+        # 'path'" where the stripped check flattened the loop away).
+        # Rerender.whole_span_exact? is that whole-value rule, including
+        # Jinja's own single trailing-newline drop.
+        if VariableSubstitutor::Rerender.whole_span_exact?(raw)
           # Ansible templates the loop-source list with module-arg
           # strict-undefined semantics (see the substitute call's own
           # comment at the bottom of this method), and that strictness
