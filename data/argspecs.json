@@ -6634,6 +6634,64 @@
   "required_one_of": [],
   "required_together": []
  },
+ "ansible.posix.patch": {
+  "mutually_exclusive": [],
+  "options": {
+   "src": {
+    "aliases": [
+     "patchfile"
+    ],
+    "type": "path",
+    "required": true
+   },
+   "dest": {
+    "aliases": [
+     "originalfile"
+    ],
+    "type": "path"
+   },
+   "basedir": {
+    "type": "path"
+   },
+   "strip": {
+    "type": "int",
+    "default": 0
+   },
+   "remote_src": {
+    "type": "bool",
+    "default": false
+   },
+   "backup": {
+    "type": "bool",
+    "default": false
+   },
+   "binary": {
+    "type": "bool",
+    "default": false
+   },
+   "ignore_whitespace": {
+    "type": "bool",
+    "default": false
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "present"
+    ],
+    "default": "present"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [
+   [
+    "dest",
+    "basedir"
+   ]
+  ],
+  "required_together": []
+ },
  "ansible.posix.seboolean": {
   "mutually_exclusive": [],
   "options": {

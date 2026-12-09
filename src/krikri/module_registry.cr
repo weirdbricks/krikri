@@ -70,6 +70,15 @@ module Krikri
       # so it needs its own registration (see plugins/mount_facts.cr).
       "ansible.builtin.mount_facts",
       "ansible.posix.selinux",
+      # patch (issue #2484): applies a patch file with GNU patch, its src:
+      # looked up in the role's own files/ dir unless remote_src: is true
+      # (the controller-side half is TaskExecutor#stage_patch_src). Without
+      # it every role that patches a source before building it - juju4.
+      # ipsumdump's SIOCGSTAMP fix, ahead of the role's own make - had that
+      # task dropped as an unimplemented plugin, so the build compiled
+      # unpatched source and failed, diverging every later task too. See
+      # plugins/patch.cr.
+      "ansible.posix.patch",
       # synchronize (0.9.916): rsync-wrapper module, Ansible's most
       # common way to move files between hosts. Controller-side by nature
       # (see SynchronizeActionPlugin's own comment) - listed here plus
