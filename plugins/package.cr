@@ -611,37 +611,12 @@ module Krikri
       result[:stdout].split("\n").any? { |line| line.strip.downcase == group_name.downcase }
     end
 
-    # Mirrors dnf.cr's own `url_or_file?` - a URL/local-path package
-    # spec needs different installed-state handling than a bare name
-    # (see handle_dnf's own comment for why `rpm -q` can't be trusted
-    # for these).
-    private def url_or_file?(name : String) : Bool
-      name.starts_with?("http://") ||
-        name.starts_with?("https://") ||
-        name.starts_with?("ftp://") ||
-        name.starts_with?("/")
-    end
-
-    # Every spec real hands the transaction as a FILE - a local path or a
-    # fetched URL (remote_rpm_url?, from the shared RemoteRpmStaging) -
-    # which is what the already-installed no-op verdict below applies to.
-    private def rpm_file_spec?(name : String) : Bool
-      local_rpm_file?(name) || remote_rpm_url?(name)
-    end
-
-    # A LOCAL rpm-file spec - real's dnf.py filename handling keys off
-    # the `.rpm` suffix (with `://` naming a fetched URL instead, whose
-    # results entry is a random fetch temp path this engine never
-    # invents). Every "what would dnf do with this FILE" answer below
-    # applies to these and nothing else, except the already-installed
-    # verdict, which rpm_file_spec? widens to URLs (issue #1973).
-    private def local_rpm_file?(name : String) : Bool
-      stripped = name.strip
-      stripped.ends_with?(".rpm") &&
-        !stripped.starts_with?("http://") &&
-        !stripped.starts_with?("https://") &&
-        !stripped.starts_with?("ftp://")
-    end
+    # The file/URL spec predicates (url_or_file?, rpm_file_spec?,
+    # local_rpm_file?) live in the shared RemoteRpmStaging module, so
+    # package: and the dnf:/yum: plugins classify a name the way real's
+    # _parse_spec_group_file does - by the `.rpm` SUFFIX, never the
+    # leading '/', which is what makes a relative `./foo.rpm` a file
+    # (issue #2485).
 
     # The full NEVRA (epoch where present) the rpm FILE's own header
     # carries, nil when the header cannot be read. Plain `rpm -q <path>`

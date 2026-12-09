@@ -63,6 +63,49 @@ module Krikri
         stripped.starts_with?("http://") || stripped.starts_with?("https://") || stripped.starts_with?("ftp://")
       end
 
+      # Real's _parse_spec_group_file (module_utils/_embed/dnf.py) decides a
+      # name's shape from its SUFFIX: a name with '://' is an rpm ansible
+      # fetches first, and every other name ending in `.rpm` is a LOCAL rpm
+      # FILE - absolute or relative, real never looks at the leading '/'.
+      # That suffix test is what keeps a file spec out of an installed-state
+      # probe: `rpm -q <path>` answers straight from the file's own header
+      # (rc 0 whether or not that package is installed), so a file probed
+      # as a package NAME reads as already installed and no transaction
+      # ever runs. Issue #2485: ngine_io.vernemq's
+      # `name: "./{{ vernemq__package }}"` - a relative path the old
+      # leading-'/' test missed - made its install report ok on a host with
+      # no vernemq at all, and the role's next task then died on the
+      # missing /etc/vernemq/vernemq.conf. `file://` is dnf's own spelling
+      # of a local path (real's fetch_file copies it), so it counts here.
+      private def local_rpm_file?(name : String) : Bool
+        stripped = name.strip
+        return false unless stripped.ends_with?(".rpm")
+        return true unless stripped.includes?("://")
+        stripped.starts_with?("file://")
+      end
+
+      # The local PATH a file-shaped spec names, nil for any other name.
+      private def local_rpm_file_path(name : String) : String?
+        return nil unless local_rpm_file?(name)
+        name.strip.lchop("file://")
+      end
+
+      # Every spec real hands to base.add_remote_rpms as a FILE.
+      private def rpm_file_spec?(name : String) : Bool
+        local_rpm_file?(name) || remote_rpm_url?(name)
+      end
+
+      # A URL or a local FILE - the specs whose installed state a
+      # package-NAME probe (`rpm -q`, `dnf list`) can never answer, so the
+      # RPM-family install paths must run the transaction for them instead
+      # of classifying them by name. An absolute path that is not an .rpm
+      # is real's third _parse_spec_group_file branch, a file the local
+      # system may already own.
+      private def url_or_file?(name : String) : Bool
+        stripped = name.strip
+        rpm_file_spec?(stripped) || stripped.starts_with?("/")
+      end
+
       # Fetch a remote RPM through the same HTTPDownload helper unarchive and
       # the apt deb: path use. The `.rpm` suffix matters: the local-file
       # branches of handle_install_local key off the name ending in `.rpm`.
