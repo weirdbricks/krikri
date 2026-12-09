@@ -127,7 +127,7 @@ module Krikri
         # back to the path and leaks the temp name into "Installed:". Ansible's
         # remote-rpm results name the package from the file's own header, so
         # query the file with `rpm -qp` instead.
-        query = pkg.starts_with?("/") && pkg.ends_with?(".rpm") ? "rpm -qp" : "rpm -q"
+        query = local_rpm_file?(pkg) ? "rpm -qp" : "rpm -q"
         result = remote_exec_tolerating_unknown_repo(
           "#{query} --qf '#{RPM_NEVRA_QUERYFORMAT}' #{quote_package(pkg)}"
         )
@@ -310,7 +310,7 @@ module Krikri
       # that append in real.
       private def with_installed_filename_results(result : PluginResult, names : Array(String)) : PluginResult
         return result if result.failed?
-        filenames = names.select { |name| name.strip.ends_with?(".rpm") && !remote_rpm_url?(name) }
+        filenames = names.select { |name| local_rpm_file?(name) }
         return result if filenames.empty?
         existing = result.extra["results"]?.try(&.as_a?) || [] of JSON::Any
         appended = filenames.map { |name| JSON::Any.new("Installed #{name.strip}") }
@@ -1163,7 +1163,7 @@ module Krikri
         # <e>" with results=[] and rc=1, NOT the failures-list shape
         # (robertdebock.atom, round 5410000; dnf.py:801/854-863). The
         # readability pre-check reproduces the witnessed shape.
-        if rpm_file = names.find { |name| name.strip.ends_with?(".rpm") && !name.strip.starts_with?("http") && !File.exists?(name.strip.lchop("file://")) }
+        if rpm_file = names.find { |name| file_spec_missing?(name) }
           return PluginResult.new(
             changed: false,
             failed: true,
@@ -2007,12 +2007,15 @@ module Krikri
         result
       end
 
-      private def url_or_file?(name : String) : Bool
-        name.starts_with?("http://") ||
-          name.starts_with?("https://") ||
-          name.starts_with?("ftp://") ||
-          name.starts_with?("file://") ||
-          name.starts_with?("/")
+      # A file-shaped spec whose LOCAL path is not there. Real's
+      # base.add_remote_rpms raises dnf's own "Could not open: <path>" for
+      # that, which _install_remote_rpms wraps as "Error occurred
+      # attempting remote rpm operation: <e>" (robertdebock.atom, round
+      # 5410000; dnf.py:801/854-863). A relative path resolves against the
+      # plugin's own cwd, exactly as dnf's own open() would.
+      private def file_spec_missing?(name : String) : Bool
+        path = local_rpm_file_path(name)
+        !path.nil? && !File.exists?(path)
       end
 
       private def quote_package(name : String) : String
@@ -2155,7 +2158,7 @@ module Krikri
       # plain spec, the per-spec query only for a path/glob spec the batch
       # framing cannot carry.
       private def rpm_nevras(names : Array(String)) : Hash(String, String)
-        plain = names.select { |pkg| rpm_probe_batchable?(pkg) && !(pkg.starts_with?("/") && pkg.ends_with?(".rpm")) }.to_set
+        plain = names.select { |pkg| rpm_probe_batchable?(pkg) && !local_rpm_file?(pkg) }.to_set
         probes = rpm_spec_probes(plain.to_a, RPM_NEVRA_QUERYFORMAT)
         names.each_with_object({} of String => String) do |pkg, nevras_out|
           if !plain.includes?(pkg)
