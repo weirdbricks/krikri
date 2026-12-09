@@ -3370,7 +3370,7 @@ module Krikri
         VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "become", expr, origin: keyword_value_origin(task, "become"))
         become_keyword_substitutor(task, host, vars_context, substitutor).substitute(expr, strict: true)
       rescue e : UndefinedVariableError
-        raise UndefinedVariableError.new("Task failed: Error processing keyword 'become': #{e.message}")
+        raise TaskKeywordError.new("become", e.message)
       ensure
         VarSubstitutor.pop_current_task_param
       end
@@ -3417,7 +3417,7 @@ module Krikri
           VarSubstitutor.set_current_task_param(task.source_file, task.source_line, "become_user", raw_user, origin: keyword_value_origin(task, "become_user"))
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_user, strict: true)
         rescue e : UndefinedVariableError
-          raise UndefinedVariableError.new("Task failed: Error processing keyword 'become_user': #{e.message}")
+          raise TaskKeywordError.new("become_user", e.message)
         ensure
           VarSubstitutor.pop_current_task_param
         end
@@ -3441,7 +3441,7 @@ module Krikri
         begin
           become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_flags, strict: true)
         rescue e : UndefinedVariableError
-          raise UndefinedVariableError.new("Task failed: Error processing keyword 'become_flags': #{e.message}")
+          raise TaskKeywordError.new("become_flags", e.message)
         end
       end
     end
@@ -3610,27 +3610,47 @@ module Krikri
     private def no_log_keyword_undefined_error(task : Task, vars_context : Hash(String, JSON::Any)) : String?
       expr = task.no_log_expr
       return nil unless expr
-      substitutor = VarSubstitutor.new(vars: vars_context)
-      begin
-        # strict: is the become: keyword probe's own strictness boundary -
-        # only a whole-value bare/chain reference raises, so a `| default()`
-        # guard (and every operator/filter spelling) stays lenient and the
-        # define-then-render behaviors above are untouched. The explicit nil
-        # return keeps the successful render's VALUE from leaking out of the
-        # probe as if it were an error message.
-        substitutor.substitute(expr, strict: true)
-        nil
-        # Rescuers beyond the undefined class (a mandatory filter's
-        # FilterPluginError, an expression-runtime RenderExpressionError, a
-        # block-tag TemplateSyntaxError) keep the pre-existing lenient
-        # continuation - real's keyword handling for those shapes was never
-        # replicated here, and this fix only claims the plainly-undefined
-        # wording Ansible 2.19 fails on.
-      rescue e : UndefinedVariableError
-        e.message
-      rescue
-        nil
-      end
+      keyword_template_undefined_error("no_log", expr, vars_context).try(&.conversion)
+    end
+
+    # ── issue #2471: a templated ignore_errors: whose variable is
+    # UNDEFINED ──
+    #
+    # The same post-validation no_log above goes through: real fails the
+    # task with "Task failed: Error processing keyword 'ignore_errors':
+    # 'kubernetes_apt_ignore_key_error' is undefined" (tcharl.kubernetes'
+    # setup-Debian.yml, live-verified vs 2.21.6) BEFORE the module runs,
+    # so the task's own apt failure never happens and the host is
+    # counted failed, never ignored. This probe runs at the same
+    # pre-execution sites no_log's does; resolve_task_ignore_errors above
+    # keeps its lenient parse-time fallback for the display-only callers
+    # that run after a result already exists.
+    private def ignore_errors_keyword_undefined_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      expr = task.ignore_errors_expr
+      return nil unless expr
+      keyword_template_undefined_error("ignore_errors", expr, vars_context)
+    end
+
+    # Ansible's keyword post-validation, shared by every templated task
+    # keyword whose undefined name must FAIL the task (no_log, issue
+    # #317; ignore_errors, issue #2471; become/become_user/become_flags
+    # render through their own substitutor for the fact-deprecation
+    # tracking but word the failure through TaskKeywordError the same
+    # way). *strict* is the become: keyword probe's own strictness
+    # boundary - only a whole-value bare/chain reference raises, so a
+    # `| default()` guard (and every operator/filter spelling) stays
+    # lenient. nil means "no undefined keyword"; every OTHER failure
+    # shape (a mandatory filter's FilterPluginError, an expression-runtime
+    # RenderExpressionError, a block-tag TemplateSyntaxError) keeps the
+    # pre-existing lenient continuation - real's wording for those was
+    # never replicated here.
+    private def keyword_template_undefined_error(keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true)
+      nil
+    rescue e : UndefinedVariableError
+      TaskKeywordError.new(keyword, e.message)
+    rescue
+      nil
     end
 
     # The failed result for a templated no_log: whose variable is
@@ -3644,7 +3664,7 @@ module Krikri
       result = JSON.parse({
         "changed" => false,
         "failed"  => true,
-        "msg"     => "Task failed: Error processing keyword 'no_log': #{undefined_msg}",
+        "msg"     => TaskKeywordError.message_for("no_log", undefined_msg),
       }.to_json)
       result.as_h["_ansible_no_log_keyword_failure"] = JSON.parse({
         "undefined" => undefined_msg,
@@ -4857,39 +4877,32 @@ module Krikri
     # the plain finalization shape.
     private def keyword_failure_json(ex : UndefinedVariableError, task : Task) : JSON::Any
       return become_conversion_failure_json(ex, task) if ex.is_a?(KeywordBooleanError)
-      # A connection keyword whose variable's own value fails ansible's
-      # PlayContext post-validation: real's chain is two links - "Task
-      # failed." at the task, then the keyword message Origin'd at the
-      # VARIABLE's defining site (issue #1419). conversion_origin nil
-      # makes the display collapse the bare message into that middle link,
-      # which is exactly real's shape.
-      if ex.is_a?(ConnectionKeywordError)
-        result = finalization_failure_json(ex, task)
-        result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-          "keyword"           => ex.keyword,
-          "conversion"        => ex.conversion,
-          "origin"            => ex.origin,
-          "conversion_origin" => nil,
-        }.to_json)
-        return result
-      end
-      # Any keyword-templating failure shares become:'s chain shapes
+      # Every keyword-templating failure shares become:'s chain shapes
       # (issue #694): a direct undefined reference collapses to real's
       # two-link chain (conversion_origin nil, the display path folds the
       # bare message into the middle link), a keyword whose rendered value
       # int() refuses keeps the three-link conversion chain, and an
       # undefined that resolves to a variable whose OWN value fails points
       # the innermost link at that definition - all three via the same
-      # become_user machinery.
-      if (msg = ex.message) && (m = msg.match(/\ATask failed: Error processing keyword '([A-Za-z_]+)': (.+)\z/))
-        keyword = m[1]
-        conversion = m[2]
+      # become_user machinery. ONE branch for every keyword: the caller
+      # raises a TaskKeywordError instead of spelling the message out, so
+      # a new keyword (ignore_errors, #2471) cannot invent its own chain.
+      #
+      # A connection keyword is the exception that proves it: real
+      # PlayContext-post-validates it and prints a two-link chain whose
+      # middle link is Origin'd at the VARIABLE's defining site (issue
+      # #1419), so its conversion_origin stays nil.
+      if ex.is_a?(TaskKeywordError)
         result = finalization_failure_json(ex, task)
         result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-          "keyword"           => keyword,
-          "conversion"        => conversion,
-          "origin"            => keyword_value_origin(task, keyword),
-          "conversion_origin" => undef_chain_origin_block(task, conversion, reachable_from: keyword_value_text(task, keyword)),
+          "keyword"    => ex.keyword,
+          "conversion" => ex.conversion,
+          "origin"     => if ex.is_a?(ConnectionKeywordError)
+            ex.origin
+          else
+            ex.keyword_origin || keyword_value_origin(task, ex.keyword)
+          end,
+          "conversion_origin" => ex.is_a?(ConnectionKeywordError) ? nil : undef_chain_origin_block(task, ex.conversion, reachable_from: keyword_value_text(task, ex.keyword)),
         }.to_json)
         return result
       end
@@ -9597,7 +9610,7 @@ module Krikri
         # (live-captured), the same wrapping the name:/become: keyword
         # failures above use - finalize_args_failure_message passes an
         # already-prefixed message through unchanged.
-        raise UndefinedVariableError.new("Task failed: Error processing keyword 'environment': #{e.message}")
+        raise TaskKeywordError.new("environment", e.message)
       end
     end
 
@@ -9790,7 +9803,7 @@ module Krikri
           # `name:` value, which no scan of the child task's source can
           # find - the parser carries each entry's position alongside.
           origin = task.block_name_chain_origins.try { |origins| origins[idx]? }
-          raise BlockNameKeywordError.new("Task failed: Error processing keyword 'name': #{e.message}", origin)
+          raise BlockNameKeywordError.new(e.message || "", origin)
         end
       end
     end
@@ -9810,9 +9823,9 @@ module Krikri
     # block.
     private def block_name_keyword_failure_json(ex : BlockNameKeywordError, task : Task) : JSON::Any
       result = finalization_failure_json(ex, task)
-      conversion = (ex.message || "").lchop("Task failed: Error processing keyword 'name': ")
+      conversion = ex.conversion
       result.as_h["_ansible_keyword_conversion"] = JSON.parse({
-        "keyword"           => "name",
+        "keyword"           => ex.keyword,
         "conversion"        => conversion,
         "origin"            => ex.keyword_origin,
         "conversion_origin" => undef_chain_origin_block(task, conversion),

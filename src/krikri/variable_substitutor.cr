@@ -94,32 +94,58 @@ module Krikri
     end
   end
 
+  # A task KEYWORD whose post-validation fails: ansible-core templates
+  # every keyword of a task before its module runs and words the failure
+  # "Task failed: Error processing keyword '<kw>': <conversion>". This is
+  # the ONE builder of that wording, so the keyword call sites
+  # (become/become_user/become_flags, environment, ignore_errors, no_log,
+  # retries/delay, a block name, a connection variable) cannot drift
+  # apart from each other or from ansible - #2471's
+  # `ignore_errors: "{{ kubernetes_apt_ignore_key_error }}"` was the
+  # seventh site to spell it out inline. Carries the pieces so the
+  # failure result can build Ansible's own [ERROR] chain (each link
+  # Origin'd separately) instead of re-parsing them out of the collapsed
+  # brief, where a value containing a quote would make the parse
+  # unreliable.
+  class TaskKeywordError < UndefinedVariableError
+    getter keyword : String
+    getter conversion : String
+    # The [ERROR] chain's middle link Origin for a keyword whose VALUE
+    # does not live in the task's own source - only a block's `name:`
+    # needs it today (see BlockNameKeywordError).
+    getter keyword_origin : String?
+
+    def initialize(@keyword : String, conversion : String? = "", @keyword_origin : String? = nil)
+      @conversion = conversion || ""
+      super(TaskKeywordError.message_for(@keyword, @conversion))
+    end
+
+    def self.message_for(keyword : String, conversion : String?) : String
+      "Task failed: Error processing keyword '#{keyword}': #{conversion}"
+    end
+  end
+
   # A task KEYWORD's rendered value that ansible's boolean() refuses
   # (`become: "{{ ansible_user_id }}"` resolving to a username - issue
-  # #143). Carries the keyword name and the rendered value so the
-  # failure result can build Ansible's own three-link [ERROR] chain
-  # (each link Origin'd separately) instead of re-parsing them out of
-  # the collapsed brief - a value containing a quote would make that
-  # parse unreliable.
-  class KeywordBooleanError < UndefinedVariableError
-    getter keyword : String
+  # #143). Same shape and purpose as TaskKeywordError: carries the
+  # keyword and the rendered value so the failure result can build
+  # Ansible's own three-link [ERROR] chain.
+  class KeywordBooleanError < TaskKeywordError
     getter rendered : String
 
     def initialize(@keyword : String, @rendered : String)
-      super("Task failed: Error processing keyword '#{@keyword}': The value '#{@rendered}' could not be converted to 'bool'.")
+      super(@keyword, "The value '#{@rendered}' could not be converted to 'bool'.")
     end
   end
 
   # A task KEYWORD's rendered value that ansible's int() conversion refuses
   # (`retries: "{{ 'abc' }}"` - issue #694). Same shape and purpose as
-  # KeywordBooleanError: carries the keyword and the rendered value so the
-  # failure result can build Ansible's own three-link [ERROR] chain.
-  class KeywordIntError < UndefinedVariableError
-    getter keyword : String
+  # KeywordBooleanError.
+  class KeywordIntError < TaskKeywordError
     getter rendered : String
 
     def initialize(@keyword : String, @rendered : String)
-      super("Task failed: Error processing keyword '#{@keyword}': The value '#{@rendered}' could not be converted to 'int'.")
+      super(@keyword, "The value '#{@rendered}' could not be converted to 'int'.")
     end
   end
 
@@ -130,11 +156,9 @@ module Krikri
   # keyword chain with the middle link Origin'd at the block's own line -
   # ansible-core 2.19 fails the child at the keyword level, not as a
   # "Finalization of task args" failure.
-  class BlockNameKeywordError < UndefinedVariableError
-    getter keyword_origin : String?
-
-    def initialize(message : String, @keyword_origin : String?)
-      super(message)
+  class BlockNameKeywordError < TaskKeywordError
+    def initialize(conversion : String, keyword_origin : String?)
+      super("name", conversion, keyword_origin)
     end
   end
 
@@ -158,13 +182,11 @@ module Krikri
   # jedimt.authorized_keys' `ansible_password: "{{ vault_ansible_password }}"`
   # in vars/main.yml). Carries the pieces so the failure result can build
   # that two-link chain instead of re-parsing the collapsed brief.
-  class ConnectionKeywordError < UndefinedVariableError
-    getter keyword : String
-    getter conversion : String
+  class ConnectionKeywordError < TaskKeywordError
     getter origin : String?
 
-    def initialize(@keyword : String, @conversion : String, @origin : String?)
-      super("Task failed: Error processing keyword '#{@keyword}': #{@conversion}")
+    def initialize(keyword : String, conversion : String, @origin : String?)
+      super(keyword, conversion)
     end
   end
 
