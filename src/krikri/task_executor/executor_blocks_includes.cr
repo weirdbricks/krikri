@@ -3186,9 +3186,7 @@ module Krikri
           # stylers.ansible-gitlab-runner's looped include under a
           # `no_log:` rendering to omit printed this block where real
           # printed only the dispatch warnings).
-          if displayed && !item_tagged_paths.empty?
-            emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context)
-          end
+          emit_loop_item_label_fact_deprecation(task, item_tagged_paths, vars_context) if displayed
           # ...and so does a loop_control.label that cannot template: this
           # item's skip result reaches the callback, which prints its
           # warnings (see warn_include_item_label_failure).

@@ -2082,8 +2082,12 @@ module Krikri
         return SkippedLoopedOutcome::Registered
       end
 
+      # The item render's fact-read probe, kept so the per-item label block
+      # below can tell which items carry a tagged member: real labels every
+      # skipped item too, and templating that label reads the member again.
+      tagged_item_paths = [] of Array(Array(String))
       rendered_items = begin
-        render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, [] of Array(Array(String)), emit_when_error: false)
+        render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths, emit_when_error: false)
       rescue
         nil
       end
@@ -2099,7 +2103,7 @@ module Krikri
       # #306, live-verified: with_items: ["{{ a | default([]) }}"] under a
       # when:-false block prints ONE bare skipping: line).
       if task.loop_items_needs_flatten?
-        rendered_items = flatten_with_items_one_level(rendered_items)
+        rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
         if rendered_items.empty?
           puts Krikri::Oneline.skip_line(connection_host, Krikri::ResultDisplay.skip_line_suffix_empty_loop).colorize(:cyan)
           register_skipped_loop_aggregate(task, host, [] of JSON::Any, inherited_when)
@@ -2129,11 +2133,15 @@ module Krikri
       # the item result too (see #skipped_loop_item_censored_label), which
       # likewise skips the label.
       rendered_items.each_with_index do |item, idx|
-        shown = if censored = skipped_loop_item_censored_label(task, vars_context)
-                  censored
-                else
-                  loop_item_display_label(task, item, idx, rendered_items, label_base_context, host)
-                end
+        censored = skipped_loop_item_censored_label(task, vars_context)
+        # Real labels the item it is about to display, and that render reads
+        # a member ansible tagged as a deprecated fact's own value - so the
+        # block lands here, between the previous item's line and this one's
+        # (issue #2451: PeterMosmans.apache2's security-config loop sits in
+        # a skipped block, so nothing but the label ever rendered its items,
+        # and real still warned).
+        emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), vars_context) unless censored
+        shown = censored || loop_item_display_label(task, item, idx, rendered_items, label_base_context, host)
         suffix = skipped_loop_item_suffix_for(task, inherited_when, item, idx)
         unless Krikri::Oneline.enabled?
           puts "skipping: [#{connection_host}] => (item=#{shown}) #{suffix}".colorize(:cyan)

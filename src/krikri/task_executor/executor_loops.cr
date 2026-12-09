@@ -1241,6 +1241,26 @@ module Krikri
       items.flat_map { |item| item.as_a? || [item] }
     end
 
+    # The FLATTENED item list together with the per-item fact tags that go
+    # with it: `with_items:` contributes one extra item per element an inner
+    # list holds, so the SOURCE item's tags must be repeated for each of
+    # them - left unaligned, every tag lands on the wrong item and a label
+    # render reads the tag of some other one. Both the executed loop and the
+    # skipped-block printer flatten through here (issue #2451: the skipped
+    # path had no tags at all to align).
+    private def flatten_with_aligned_item_tags(items : Array(JSON::Any), tagged_item_paths : Array(Array(Array(String)))) : Tuple(Array(JSON::Any), Array(Array(Array(String))))
+      aligned = [] of Array(Array(String))
+      items.each_with_index do |item, idx|
+        item_paths = tagged_item_paths[idx]? || [] of Array(String)
+        if inner = item.as_a?
+          inner.size.times { aligned << item_paths }
+        else
+          aligned << item_paths
+        end
+      end
+      {flatten_with_items_one_level(items), aligned}
+    end
+
     # The YAML keyword that carried this task's loop source, for the
     # embedded-template lookup-constant [WARNING]'s Origin (issue #339):
     # ansible's templar inherits the templated value's own position, which
@@ -2256,17 +2276,7 @@ module Krikri
         return
       end
       if task.loop_items_needs_flatten?
-        aligned = [] of Array(Array(String))
-        rendered_items.each_with_index do |item, idx|
-          tagged_paths = tagged_item_paths[idx]? || [] of Array(String)
-          if inner = item.as_a?
-            inner.size.times { aligned << tagged_paths }
-          else
-            aligned << tagged_paths
-          end
-        end
-        rendered_items = flatten_with_items_one_level(rendered_items)
-        tagged_item_paths = aligned
+        rendered_items, tagged_item_paths = flatten_with_aligned_item_tags(rendered_items, tagged_item_paths)
       end
 
       # The loop-source render succeeded and there is something to iterate,
@@ -2904,8 +2914,17 @@ module Krikri
     # when the task spelled out `loop_var:` - otherwise the untagged name
     # prints the "While processing 'item'" form with `Origin: <unknown>` and
     # the name itself as the excerpt.
+    #
+    # Every path that renders a loop item's label calls this - the executed
+    # and batched loops, the looped include, and the skipped-block printer -
+    # so "does this item trip it at all" is decided HERE rather than at each
+    # call site: an item carrying no tag means its label render reaches no
+    # deprecated value, and real prints nothing (issue #2451: the
+    # skipped-block printer was the one path that asked nothing and dropped
+    # the block PeterMosmans.apache2's skipped security-config loop earned).
     private def emit_loop_item_label_fact_deprecation(task : Task, tagged : Array(Array(String)),
                                                       vars_context : Hash(String, JSON::Any)) : Nil
+      return if tagged.empty?
       loop_var = task.loop_var || "item"
       if label = task.loop_label
         return unless label_reads_tagged_path?(label, loop_var, tagged, vars_context)
@@ -2929,9 +2948,7 @@ module Krikri
     private def file_loop_item_label_deprecation(task : Task, host : Host, idx : Int32,
                                                  tagged_item_paths : Array(Array(Array(String))),
                                                  vars_context : Hash(String, JSON::Any)) : Nil
-      item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
-      return if item_tagged.empty?
-      emit_loop_item_label_fact_deprecation(task, item_tagged, vars_context)
+      emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), vars_context)
     end
 
     # One loop item's display label: the loop_control.label rendered
@@ -3097,9 +3114,8 @@ module Krikri
         # shared verdict is asked once here and reused by the line below
         # (issue #2384). An executed item always displays.
         item_displayed = skipped.nil? || Krikri::ResultDisplay.skip_result_displayed?(task, item_level: true, vars_context: base_vars_context)
-        item_tagged = loop_item_tagged_paths(task, host, idx, tagged_item_paths)
-        if item_displayed && !item_tagged.empty?
-          emit_loop_item_label_fact_deprecation(task, item_tagged, label_base_context || base_vars_context || {} of String => JSON::Any)
+        if item_displayed
+          emit_loop_item_label_fact_deprecation(task, loop_item_tagged_paths(task, host, idx, tagged_item_paths), label_base_context || base_vars_context || {} of String => JSON::Any)
         end
         # A per-item `when:`-false iteration (batched path only - the
         # one-at-a-time path prints its own skips inline in execute_task_

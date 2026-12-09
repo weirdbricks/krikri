@@ -3950,3 +3950,71 @@ describe "INJECT_FACTS_AS_VARS for a dict2items loop whose items carry a fact va
     (while_processing < tagged_item).must_equal(true)
   end
 end
+
+# PeterMosmans.apache2's "Harden Apache security configuration" loop sits
+# inside a block whose own `when:` is false, so nothing but the per-item
+# LABEL ever rendered its items - and templating a label re-reads them,
+# which trips the fact one item spells out (issue #2451). The skipped-block
+# printer was the only label renderer that asked nothing; every other one
+# already went through TaskExecutor#emit_loop_item_label_fact_deprecation,
+# which now decides the "does this item carry a tag at all" verdict itself.
+describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item label" do
+  private def run_skipped_block_loop_transcript(item_value : String) : String
+    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-block-label-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "sec")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "defaults"))
+    File.write(File.join(role, "defaults", "main.yml"), <<-YAML)
+      ---
+      sec_conf:
+        - name: "Header set X-Content-Type-Options:"
+          value: "nosniff"
+        - name: "ServerName"
+          value: "#{item_value}"
+        - name: "ServerTokens"
+          value: "Prod"
+      YAML
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      ---
+      - block:
+          - name: Harden Apache security configuration
+            debug:
+              msg: "{{ item.name }} {{ item.value }}"
+            with_items: "{{ sec_conf }}"
+
+        when: false
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - sec
+      PLAYBOOK
+
+    transcript = File.join(dir, "transcript.txt")
+    File.open(transcript, "w") do |io|
+      Process.run(BINARY, ["-i", "localhost,", playbook], output: io, error: io, chdir: dir)
+    end
+    File.read(transcript)
+  end
+
+  it "prints the item-label block between the skipped item lines" do
+    transcript = run_skipped_block_loop_transcript("{{ ansible_hostname }}")
+    transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(2)
+    transcript.must_include("defaults/main.yml:6:")
+    transcript.must_include("While processing 'item'")
+
+    plain_item = transcript.index!("(item={'name': 'Header set X-Content-Type-Options:'").not_nil!
+    while_processing = transcript.index!("While processing 'item'").not_nil!
+    tagged_item = transcript.index!("(item={'name': 'ServerName'").not_nil!
+    (plain_item < while_processing).must_equal(true)
+    (while_processing < tagged_item).must_equal(true)
+  end
+
+  it "stays silent when no item carries a fact-reading member" do
+    transcript = run_skipped_block_loop_transcript("Prod")
+    transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).empty?.must_equal(true)
+  end
+end
