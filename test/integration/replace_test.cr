@@ -355,7 +355,10 @@ describe "replace plugin" do
   it "fails validation and leaves the real file untouched" do
     path = fresh_file("validate-fail.conf", "value=BAD\n")
 
-    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^value=.*", "replace" => "value=STILL_BAD", "validate" => "! grep -q 'BAD' %s"})
+    # NOT `! grep -q 'BAD' %s`: ansible execs `validate:` with no shell (see
+    # PluginHelpers::ValidateCommand), so `!` would be the command name and
+    # the task would fail with "Error executing command." instead.
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^value=.*", "replace" => "value=STILL_BAD", "validate" => "grep -q '^value=2$' %s"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("failed to validate")

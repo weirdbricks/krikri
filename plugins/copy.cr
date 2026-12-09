@@ -6,6 +6,7 @@ require "digest/sha1"
 require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/local_tmp"
+require "../src/krikri/plugin_helpers/validate_command"
 require "../src/krikri/py_dump"
 
 module Krikri
@@ -1525,29 +1526,16 @@ module Krikri
         return {failure: PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}"), staged: nil}
       end
 
-      validation = validate_file(temp_file, validate_cmd)
+      validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
       unless validation[:ok]
         # Real copy.py: fail_json(msg="failed to validate", exit_status=rc,
         # stdout=out, stderr=err) - the raw, unstripped streams and the
         # exit status ride in the result; the Ansible module does NOT keep
         # the staged content around (do_cleanup_files runs on failure).
-        # stdout_lines/stderr_lines come from _return_formatted's own
-        # splitter.
+        # A validator that never started fails inside run_command instead,
+        # before that branch (see PluginHelpers::ValidateCommand).
         File.delete(temp_file) if File.exists?(temp_file)
-        stdout = validation[:stdout]
-        stderr = validation[:stderr]
-        result = PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "failed to validate",
-          checksum: content_sha1,
-          exit_status: validation[:rc],
-          stdout: stdout,
-          stdout_lines: stdout.empty? ? [] of String : stdout.chomp.split("\n"),
-          stderr: stderr,
-          stderr_lines: stderr.empty? ? [] of String : stderr.chomp.split("\n")
-        )
-        return {failure: result, staged: nil}
+        return {failure: PluginHelpers::ValidateCommand.copy_failure(validation, content_sha1), staged: nil}
       end
 
       # atomic_move's keep_dest_attrs half: copy.py hands its staged source
@@ -1581,25 +1569,6 @@ module Krikri
       end
 
       {failure: nil, staged: temp_file}
-    end
-
-    # Validate file with command - like template.cr's own helper, but
-    # returns the raw stdout/stderr streams and exit status separately
-    # (real copy.py's validate failure result carries them unmerged and
-    # unstripped).
-    private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, stdout: String, stderr: String)
-      cmd = ansible_validate_command(validate_cmd, path)
-      out_io = IO::Memory.new
-      err_io = IO::Memory.new
-
-      result = Process.run(
-        "/bin/sh",
-        ["-c", cmd],
-        output: out_io,
-        error: err_io
-      )
-
-      {ok: result.exit_code == 0, rc: result.exit_code, stdout: out_io.to_s, stderr: err_io.to_s}
     end
 
     # Create backup of file

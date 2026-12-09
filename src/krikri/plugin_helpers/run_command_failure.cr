@@ -84,8 +84,11 @@ module Krikri
       # True when *exe* (an executable override param, used VERBATIM like
       # Ansible's `executable.split(" ")` - never a PATH search) would fail
       # execve. Returns the errno/reason pair it fails with, or nil when
-      # a real subprocess would find and exec it.
-      def exec_check(exe : String) : {Int32, String}?
+      # a real subprocess would find and exec it. *search_path* overrides the
+      # PATH a bare name is resolved against, for callers whose child runs
+      # with a task `environment:` PATH (subprocess's execvpe searches the
+      # CHILD's PATH, not this process's).
+      def exec_check(exe : String, search_path : String? = nil) : {Int32, String}?
         if exe.includes?("/")
           return {2, "No such file or directory"} unless File.exists?(exe)
           # execve on a directory fails with EACCES even when the dir bits
@@ -99,11 +102,22 @@ module Krikri
           nil
         else
           # A bare name goes through the execvpe PATH search.
-          path = Process.find_executable(exe)
+          path = search_path ? find_in_path(exe, search_path) : Process.find_executable(exe)
           return {2, "No such file or directory"} unless path
           return {8, "Exec format error"} unless executable_format?(path)
           nil
         end
+      end
+
+      # The first executable regular file named *name* under the
+      # colon-separated *path*, the order execvpe walks it in.
+      private def find_in_path(name : String, path : String) : String?
+        path.split(':').each do |dir|
+          next if dir.empty?
+          candidate = File.join(dir, name)
+          return candidate if File::Info.executable?(candidate) && !File.directory?(candidate)
+        end
+        nil
       end
 
       # Everything either image format needs identified: a "#!" pair, an

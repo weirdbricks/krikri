@@ -6,6 +6,7 @@ require "system/user"
 require "system/group"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/text_file_io"
+require "../src/krikri/plugin_helpers/validate_command"
 require "../src/krikri/plugin_helpers/line_editor"
 require "../src/krikri/plugin_helpers/python_pattern"
 
@@ -507,13 +508,13 @@ module Krikri
       end
 
       if validate_cmd
-        validation = validate_file(temp_file, validate_cmd)
+        validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
         unless validation[:ok]
           # Left in place deliberately, same reasoning as copy.cr's
           # identical choice - the computed content is almost always
           # what's actually wrong, and the real dest was never touched.
           File.delete(temp_file) if File.exists?(temp_file) && temp_file.starts_with?(File.dirname(dest))
-          return PluginResult.new(changed: false, failed: true, msg: "failed to validate: rc:#{validation[:rc]} error:#{validation[:output]}")
+          return PluginHelpers::ValidateCommand.edit_failure(validation)
         end
       end
 
@@ -691,22 +692,6 @@ module Krikri
       base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
       return "#{base}: b'#{from_path}' -> b'#{to_path}'" if to_path
       "#{base}: b'#{from_path}'"
-    end
-
-    # Runs the validate: command (with %s substituted by the staged
-    # temp path) - identical to copy.cr's own helper.
-    private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, output: String)
-      cmd = ansible_validate_command(validate_cmd, path)
-      output = IO::Memory.new
-
-      result = Process.run(
-        "/bin/sh",
-        ["-c", cmd],
-        output: output,
-        error: output
-      )
-
-      {ok: result.exit_code == 0, rc: result.exit_code, output: output.to_s.strip}
     end
 
     private def should_backup?(being_created : Bool, changed : Bool, path : String, check_mode : Bool) : Bool

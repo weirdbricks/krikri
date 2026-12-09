@@ -245,7 +245,11 @@ describe "assemble plugin" do
     File.write(File.join(src, "a"), "value=BAD\n")
     File.write(dest, "original\n")
 
-    result = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest, "validate" => "! grep -q BAD %s"})
+    # A validator that rejects the content by exiting non-zero. NOT
+    # `! grep -q BAD %s`: ansible execs `validate:` with no shell (see
+    # PluginHelpers::ValidateCommand), so `!` would be the command name and
+    # the task would fail with "Error executing command." instead.
+    result = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest, "validate" => "grep -q '^value=1$' %s"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("failed to validate")

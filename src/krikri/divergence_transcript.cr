@@ -69,6 +69,19 @@ module Krikri
     STAGED_CONTENT_TEMPFILE = /ansible-local-[a-z0-9_]+\/\.[a-z0-9_]{8}(?![a-z0-9_])/
     STAGED_CONTENT_RND      = "ansible-local-<RND>/.<RND>"
 
+    # The staged file a `validate:` command is handed (issue #2482): the copy
+    # module's source is staged as
+    # `<home>/.ansible/tmp/ansible-tmp-<time>-<pid>-<rnd>/.source<dest-ext>`,
+    # and whichever file a module actually ran is named in the failure's `cmd`
+    # (run_command echoes the argv it exec'd). Both engines name it randomly
+    # and per run, and krikri stages under its own
+    # `<dir>/.krikri-playbook-<module>-<hex>.tmp` names, so each side's is
+    # replaced by one shared token: the command's words, its quoting and every
+    # result key around it still have to match.
+    STAGED_VALIDATE_ANSIBLE = /[^\s"',]*\/\.ansible\/tmp\/ansible-tmp-[\d.]+-\d+-\d+\/\.source[^\s"',]*/
+    STAGED_VALIDATE_KRIKRI  = /[^\s"',]*\/\.krikri-playbook-[a-z]+-[0-9a-f]+\.tmp/
+    STAGED_VALIDATE_PATH    = "<VALIDATE_TMP>"
+
     # Ansible's per-task staging directory (issue #2314): the shell plugin's own
     # mkdtemp dir is named `ansible-tmp-<time.time()>-<pid>-<rand48>`, so both
     # the name and the staged `source` file inside it are drawn at random on
@@ -102,7 +115,8 @@ module Krikri
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration, blank the command timing values, mask npm's
-    # debug-log stamp, mask apt's package-cache mtime, mask the per-task
+    # debug-log stamp, mask apt's package-cache mtime, mask the file a
+    # `validate:` command was handed, mask the per-task
     # staging directory (and the home it sits under) and hide the recording
     # machine's name. A transcript can name the case directory dozens of times
     # (Origin blocks, `included:` lines, every copied role path) and each run
@@ -120,6 +134,8 @@ module Krikri
       end
       text = text.gsub(APT_CACHE_TIME, APT_CACHE_STAMP)
       text = text.gsub(STAGED_CONTENT_TEMPFILE, STAGED_CONTENT_RND)
+      text = text.gsub(STAGED_VALIDATE_ANSIBLE, STAGED_VALIDATE_PATH)
+      text = text.gsub(STAGED_VALIDATE_KRIKRI, STAGED_VALIDATE_PATH)
       text = text.gsub(STAGED_ANSIBLE_HOME, ANSIBLE_HOME)
       text = text.gsub(STAGED_ANSIBLE_TMP, STAGED_ANSIBLE_RND)
       unless hostname.empty?

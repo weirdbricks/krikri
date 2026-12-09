@@ -6,6 +6,7 @@ require "system/group"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/python_codecs"
 require "../src/krikri/plugin_helpers/python_pattern"
+require "../src/krikri/plugin_helpers/validate_command"
 
 module Krikri
   # Replace Plugin - Replace each regex match in a file with a replacement
@@ -957,10 +958,10 @@ module Krikri
       end
 
       if validate_cmd
-        validation = validate_file(temp_file, validate_cmd)
+        validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
         unless validation[:ok]
           File.delete(temp_file) if File.exists?(temp_file)
-          return PluginResult.new(changed: false, failed: true, msg: "failed to validate: rc:#{validation[:rc]} error:#{validation[:output]}")
+          return PluginHelpers::ValidateCommand.edit_failure(validation)
         end
       end
 
@@ -984,22 +985,6 @@ module Krikri
       end
 
       nil
-    end
-
-    # Runs the validate: command (with %s substituted by the staged
-    # temp path) - identical to lineinfile.cr/copy.cr's own helpers.
-    private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, output: String)
-      cmd = ansible_validate_command(validate_cmd, path)
-      output = IO::Memory.new
-
-      result = Process.run(
-        "/bin/sh",
-        ["-c", cmd],
-        output: output,
-        error: output
-      )
-
-      {ok: result.exit_code == 0, rc: result.exit_code, output: output.to_s.strip}
     end
   end
 end

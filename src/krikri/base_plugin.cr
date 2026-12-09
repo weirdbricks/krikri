@@ -1091,8 +1091,12 @@ module Krikri
     # env and it never touches an argv.
     # One shared implementation so every plugin that shells out via
     # #remote_exec gets `environment:` support automatically rather than
-    # each plugin needing its own wiring.
-    private def task_environment : Hash(String, String)?
+    # each plugin needing its own wiring. Protected because the plugins that
+    # run a CHILD PROCESS DIRECTLY instead of through #remote_exec (the
+    # `validate:` command, see PluginHelpers::ValidateCommand) have to hand
+    # it over as that child's own environment - real ansible puts the dict on
+    # the module process, so a validator sees the task's PATH/HOME.
+    protected def task_environment : Hash(String, String)?
       env_json = @params["_environment"]?
       return (module_locale_fallback? ? with_usable_locale(nil) : nil) unless env_json
 
@@ -1170,19 +1174,6 @@ module Krikri
     # primitive).
     private def shell_single_quote(str : String) : String
       Shell.single_quote(str)
-    end
-
-    # Ansible's own `validate:` substitution is a bare
-    # `validate % tempfile` in every module that has the parameter
-    # (lineinfile.py, copy.py, template.py, blockinfile.py, replace.py,
-    # assemble.py), so the staged path is spliced in RAW and any quoting
-    # is the playbook command's own. Shell-quoting it here made those
-    # quotes part of the filename - `validate: 'visudo -cf "%s"'`
-    # reached visudo as `"'/etc/sudoers.tmp'"`, which it reported as
-    # missing, failing a task real Ansible changed (issue #2215,
-    # devoinc.sudo).
-    protected def ansible_validate_command(validate_cmd : String, path : String) : String
-      validate_cmd.gsub("%s", path)
     end
 
     # SECURITY: a staging temp file that will hold copy/template/

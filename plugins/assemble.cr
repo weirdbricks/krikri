@@ -42,6 +42,7 @@ require "digest/sha1"
 require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/local_tmp"
+require "../src/krikri/plugin_helpers/validate_command"
 
 module Krikri
   class AssemblePlugin < BasePlugin
@@ -269,11 +270,9 @@ module Krikri
         # validation, it never becomes dest, so it never inherits a dest
         # mode. A read-only mode can only be applied after the write.
         write_staging_temp(temp_file, content, staging_temp_mode(dest, 0o644, preserve_dest_mode: false))
-        cmd = ansible_validate_command(validate_cmd, temp_file)
-        output = IO::Memory.new
-        result = Process.run("/bin/sh", ["-c", cmd], output: output, error: output)
-        unless result.exit_code == 0
-          return PluginResult.new(changed: false, failed: true, msg: "failed to validate: rc:#{result.exit_code} error:#{output.to_s.strip}")
+        validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
+        unless validation[:ok]
+          return PluginHelpers::ValidateCommand.edit_failure(validation)
         end
       ensure
         File.delete(temp_file) if File.exists?(temp_file)

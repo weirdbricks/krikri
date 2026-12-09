@@ -48,6 +48,12 @@ describe "copy: with validate:" do
     # lets this test look at it without matching other tests' staging.
     stage = File.join(Dir.tempdir, "copy-validate-stage-#{Random::Secure.hex(4)}")
     FileUtils.mkdir_p(stage)
+    # A validator that keeps the staged bytes and then fails: ansible execs
+    # `validate:` with no shell (see PluginHelpers::ValidateCommand), so this
+    # cannot be `cp %s <seen>; false` - the `;` would be a literal argument.
+    validator = File.join(stage, "keep-then-fail.sh")
+    File.write(validator, "#!/bin/sh\ncp \"$1\" #{stage}/seen\nexit 1\n")
+    File.chmod(validator, 0o755)
     File.write(playbook, <<-YAML)
       - hosts: localhost
         connection: local
@@ -57,7 +63,7 @@ describe "copy: with validate:" do
             ansible.builtin.copy:
               content: "hello world\\n"
               dest: #{dest}
-              validate: "cp %s #{stage}/seen; false"
+              validate: "#{validator} %s"
       YAML
 
     output = IO::Memory.new
@@ -116,10 +122,10 @@ describe "copy: with validate:" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "handles a %s path containing shell metacharacters (spaces)" do
-    dir = File.join(Dir.tempdir, "krikri copy validate dir #{Random::Secure.hex(4)}")
-    FileUtils.mkdir_p(dir)
-    dest = File.join(dir, "dest file")
+  it "runs a validator that quotes the staged path itself, from a spaced TMPDIR" do
+    stage = File.join(Dir.tempdir, "krikri copy validate dir #{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(stage)
+    dest = File.tempname("copy-validate-space-dest")
     playbook = File.tempname("copy-validate-space", ".yml")
     File.write(playbook, <<-YAML)
       - hosts: localhost
@@ -130,17 +136,57 @@ describe "copy: with validate:" do
             ansible.builtin.copy:
               content: "hello world\\n"
               dest: #{dest}
-              validate: "cat %s > /dev/null"
+              validate: 'cat "%s"'
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], env: {"TMPDIR" => stage}, output: output, error: output)
+
+    # shlex keeps the playbook's own quoting as ONE word, so a staged path
+    # with spaces reaches cat whole (real ansible's argv, not a shell's).
+    status.success?.must_equal(true)
+    File.read(dest).must_equal("hello world\n")
+  ensure
+    FileUtils.rm_rf(stage) if stage && Dir.exists?(stage)
+    File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "fails as run_command's exec failure when the validate: binary is missing" do
+    dest = File.tempname("copy-validate-missing-dest")
+    playbook = File.tempname("copy-validate-missing", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: copy
+            ansible.builtin.copy:
+              content: "hello world\\n"
+              dest: #{dest}
+              validate: "/usr/sbin/named-checkzone db.root %s"
       YAML
 
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
 
-    status.success?.must_equal(true)
-    File.read(dest).must_equal("hello world\n")
+    status.success?.must_equal(false)
+    # aalaesar.manage-bind's "Setup default zones" task (issue #2482): the
+    # validator never STARTED, so run_command's own OSError handler fails the
+    # module before copy.py's `if rc != 0` branch is reached - msg "Error
+    # executing command.", rc = the execve errno, empty streams, and the
+    # [Errno 2] exception text the [ERROR] block appends to the msg
+    # (live-verified vs ansible-playbook 2.21.6).
+    output.to_s.must_include("Module failed: Error executing command: [Errno 2] No such file or directory: b'/usr/sbin/named-checkzone'")
+    output.to_s.must_include("\"msg\": \"Error executing command.\"")
+    output.to_s.must_include("\"rc\": 2")
+    output.to_s.must_include("\"cmd\": \"/usr/sbin/named-checkzone db.root ")
+    output.to_s.must_include("\"checksum\": \"#{Digest::SHA1.hexdigest("hello world\n")}\"")
+    output.to_s.includes?("failed to validate").must_equal(false)
+    File.exists?(dest).must_equal(false)
   ensure
-    FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     File.delete(playbook) if playbook && File.exists?(playbook)
+    File.delete(dest) if dest && File.exists?(dest)
   end
 
   it "copies src: successfully when the validate: command passes" do

@@ -6,6 +6,7 @@ require "digest/sha1"
 require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/file_attrs"
+require "../src/krikri/plugin_helpers/validate_command"
 require "../src/krikri/surrogate_escape"
 
 module Krikri
@@ -580,7 +581,7 @@ module Krikri
               key_order: ["diff", "failed", "msg", "checksum"]
             )
           end
-          validation = validate_file(temp_file, validate_cmd)
+          validation = PluginHelpers::ValidateCommand.run(validate_cmd, temp_file, task_environment)
           unless validation[:ok]
             # Real copy.py's validate site (the template module runs
             # through it): fail_json(msg="failed to validate",
@@ -599,19 +600,7 @@ module Krikri
             # outlives the run either way: real's do_cleanup_files
             # removes its own tmpdir even after a failed validate:, and
             # the ensure below mirrors that.
-            stdout = validation[:stdout]
-            stderr = validation[:stderr]
-            return PluginResult.new(
-              changed: false,
-              failed: true,
-              msg: "failed to validate",
-              checksum: content_sha1,
-              exit_status: validation[:rc],
-              stdout: stdout,
-              stdout_lines: stdout.empty? ? [] of String : stdout.chomp.split("\n"),
-              stderr: stderr,
-              stderr_lines: stderr.empty? ? [] of String : stderr.chomp.split("\n")
-            )
+            return PluginHelpers::ValidateCommand.copy_failure(validation, content_sha1)
           end
         end
 
@@ -880,27 +869,6 @@ module Krikri
         # Backup failed, continue anyway
         ""
       end
-    end
-
-    # Validate file with command. Keeps stdout and stderr SEPARATE and
-    # unstripped - real copy.py's run_command result feeds them straight
-    # into fail_json(stdout=out, stderr=err), so a validator that writes
-    # its explanation to stderr (sshd -T, nginx -t, cupsd -t, ...) must
-    # land in the result's stderr key with an empty stdout, not merged
-    # into one blob.
-    private def validate_file(path : String, validate_cmd : String) : NamedTuple(ok: Bool, rc: Int32, stdout: String, stderr: String)
-      cmd = ansible_validate_command(validate_cmd, path)
-      out_io = IO::Memory.new
-      err_io = IO::Memory.new
-
-      result = Process.run(
-        "/bin/sh",
-        ["-c", cmd],
-        output: out_io,
-        error: err_io
-      )
-
-      {ok: result.exit_code == 0, rc: result.exit_code, stdout: out_io.to_s, stderr: err_io.to_s}
     end
 
     # OwnerLookupFailure reaches this plugin with Ansible's basic.py text
