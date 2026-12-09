@@ -13,6 +13,7 @@ require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/repo_cache_refresh"
 require "../src/krikri/plugin_helpers/remote_rpm_staging"
 require "../src/krikri/plugin_helpers/rpm_spec_probe"
+require "../src/krikri/plugin_helpers/yumdnf_name_request"
 
 module Krikri
   # Package Plugin - OS-agnostic package management
@@ -252,14 +253,9 @@ module Krikri
         # unloadable repo fails the task with libdnf's bare metadata msg
         # instead (issue #1031). update_cache-only carries its own
         # makecache (whose failure #update_cache_only reports in the same
-        # bare-msg shape), and the apt backend has no such load.
-        unless update_cache
-          if (requested_package_manager || detect_package_manager()).in?("dnf", "yum", "dnf4", "dnf5", "yum4")
-            if failure = dnf_fill_sack_metadata_failure
-              return failure
-            end
-          end
-        end
+        # bare-msg shape), and the apt backend has no such load; both the
+        # genuinely nameless request and the RPM family's collapsed
+        # `name: ""` share #no_package_request_result.
         # `package: {upgrade: dist}` with no `name:` - Ansible's package
         # action plugin forwards `upgrade:` verbatim to the apt module,
         # whose main() calls upgrade() over the whole pending set
@@ -285,11 +281,7 @@ module Krikri
           end
           return handle_apt_upgrade(upgrade_mode, expand_dpkg_options, @params["lock_timeout"]?.try(&.to_i) || 60)
         end
-        return update_cache ? update_cache_only : PluginResult.new(
-          changed: false,
-          failed: false,
-          msg: "Nothing to do"
-        )
+        return no_package_request_result(update_cache)
       end
 
       # `name: "{{ some_list_var }}"` templates a *list* var through a
@@ -463,20 +455,43 @@ module Krikri
       end
 
       # An empty name that SURVIVED parsing (`name: ""`, or an empty
-      # comma segment) is a hard failure for present/latest -
-      # Ansible treats it as one (invalid) package name and fails with
-      # "No package matching '' is available" (live-verified vs
-      # ansible-playbook 2.19.11 for both the apt and package modules in
-      # check mode). state: absent tolerates one - Ansible's remove
-      # path just reports ok there. The old `names.all?(&.strip.empty?)`
-      # "Nothing to do" collapsed this into a silent success where
-      # Ansible fails the task.
+      # comma segment) is BACKEND-specific. The RPM family's shared
+      # module_utils (yumdnf.py) collapses a request that is EXACTLY one
+      # empty name into no request at all - in the module constructor, so
+      # for every state - and `name: ""` there is the nameless invocation
+      # above: "Nothing to do", or the update-cache path, never a package
+      # operation (issue #2469: sfromm.postgresql's `package: name={{
+      # postgresql_yum_repo_url }}` over its `""` default; live-verified
+      # vs ansible-core 2.21.6 on Rocky 9 for state present AND absent).
+      # A request with an empty segment ALONGSIDE real names is not
+      # collapsed: `dnf: {name: ","}` fails "Failed to install some of
+      # the specified packages" with one ` No match for argument` per
+      # empty spec.
+      # apt's own module has no such helper: it treats an empty segment as
+      # ONE invalid package name and fails the install with "No package
+      # matching '' is available" (live-verified vs ansible-playbook
+      # 2.19.11 for both the apt and package modules in check mode).
+      # state: absent tolerates an empty segment on both backends -
+      # Ansible's remove path just reports ok there.
+      if rpm_family_backend?(package_manager) &&
+         PluginHelpers::YumdnfNameRequest.collapse(names).empty?
+        return no_package_request_result(update_cache)
+      end
+
       if state != "absent" && names.any?(&.empty?)
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "No package matching '' is available"
-        )
+        # Only the managers this plugin actually dispatches to get a
+        # verdict here; a detected-but-unsupported one (dnf5 via
+        # ansible_package_use, zypper, ...) keeps the dispatch below's own
+        # "not supported by this engine" answer.
+        return dnf_empty_segment_failure(names) if package_manager.in?("dnf", "yum")
+
+        if package_manager == "apt"
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "No package matching '' is available"
+          )
+        end
       end
 
       # Delegate to appropriate package manager
@@ -832,6 +847,34 @@ module Krikri
       use = @params["use"]?
       use = nil if use == "auto"
       use || @vars["ansible_package_use"]?.try(&.as_s?)
+    end
+
+    # The managers whose modules share ansible/module_utils/yumdnf.py (and
+    # with it the empty-name collapse and the sack load before any verdict).
+    # A detected-but-unsupported manager (zypper, pacman, apk) is not one of
+    # them.
+    private def rpm_family_backend?(manager : String?) : Bool
+      manager.in?("dnf", "yum", "dnf4", "dnf5", "yum4")
+    end
+
+    # A `package:` request that names no packages at all - no `name:` key,
+    # or the RPM family's collapsed `name: ""` (YumdnfNameRequest). Ansible's
+    # dnf module still fill_sack()s every enabled repo before answering
+    # (issue #1031), then reports the nameless no-op, or refreshes the cache
+    # when that is what the task asked for; apt has no such load.
+    private def no_package_request_result(update_cache : Bool) : PluginResult
+      unless update_cache
+        if rpm_family_backend?(requested_package_manager || detect_package_manager())
+          if failure = dnf_fill_sack_metadata_failure
+            return failure
+          end
+        end
+      end
+      return update_cache ? update_cache_only : PluginResult.new(
+        changed: false,
+        failed: false,
+        msg: "Nothing to do"
+      )
     end
 
     # apt's own argspec choices for `upgrade:` (ansible-doc apt) - the
@@ -1549,6 +1592,30 @@ module Krikri
         # response['results'] holds at its raise, which is the resolved
         # transaction's entries when the survivors resolve to one.
         results: dnf_transaction_probe_results(names),
+        rc: 1,
+        key_order: PluginHelpers::DnfInstallFailures::DNF_INSTALL_FAILURE_ORDER
+      )
+    end
+
+    # An empty name segment the RPM family does NOT collapse (`name: ","`,
+    # `name: "bash,"`, `name: ["", "bash"]`): real's dnf module marks the
+    # empty spec, libdnf answers "No match for argument", and the module
+    # raises with one entry per empty spec before its transaction resolves
+    # anything - so `results` stays empty while a resolvable sibling name
+    # is requested (live-verified vs ansible-core 2.21.6 on Rocky 9:
+    # `{"msg": "Failed to install some of the specified packages",
+    # "failures": [" No match for argument"], "results": [], "rc": 1}`,
+    # the entry keeping the script's own leading space because the
+    # sanitizer only rewrites the "no package matched"/"No match for
+    # argument:" wordings).
+    private def dnf_empty_segment_failure(names : Array(String)) : PluginResult
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::DnfInstallFailures::INSTALL_FAILURE_MSG,
+        include_empty_msg: true,
+        failures: names.select(&.empty?).map { " No match for argument" },
+        results: [] of String,
         rc: 1,
         key_order: PluginHelpers::DnfInstallFailures::DNF_INSTALL_FAILURE_ORDER
       )
