@@ -1,0 +1,31 @@
+---
+# The "Add zones to configuration" task from robertdebock.dns 4.2.0's
+# tasks/main.yml:87, with only the parameters a case cannot honour dropped
+# (the role installs BIND first and owns /etc/named.conf as the named user;
+# the case writes into its own scratch directory instead). Its `validate:`
+# keeps the failing task's shape: a validator that rejects the candidate file
+# exactly when the rendered template still holds an unrendered expression,
+# which is what the round's host saw from named-checkconf -zj
+# ("/root/.ansible/tmp/.../.source.conf:29: expected unquoted string near
+# '{'"). The variable name is the marker: BIND's own output never contains it.
+#
+# The template and the role's defaults/vars are shipped verbatim, so
+# `dns_primary_indicator` keeps the two-level fact lookup whose value the
+# renderer must template at the point the template reads it - inside the
+# `{% for zone in dns_zones %}` body.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - roles/robertdebock.dns/defaults/main.yml
+    - roles/robertdebock.dns/vars/main.yml
+  vars:
+    dns_datadir: /var/named
+    dns_confdir: /etc
+  tasks:
+    - name: Add zones to configuration
+      ansible.builtin.template:
+        src: roles/robertdebock.dns/templates/named.conf.j2
+        dest: "{{ playbook_dir }}/named.conf"
+        validate: "/usr/bin/awk '/_dns_primary_indicator/{exit(1)}' %s"
+        mode: "0640"

@@ -3298,6 +3298,23 @@ module Krikri
       ErrorBlock::Node.new(MODULE_FAILED_SEGMENT)
     end
 
+    # The whole chain a module-side fail_json produces: the "Task failed."
+    # root over "Module failed." over the module's own message. Every branch
+    # of #task_error_chain only decides WHETHER a failure came from the
+    # module rather than from a controller-side action plugin; the chain
+    # itself is built here once, so no branch can drift from real's own
+    # wrapper shape (the divergence corpus compares the block byte for byte).
+    private def self.module_failure_chain(root : ErrorBlock::Node, msg : String) : ErrorBlock::Node
+      module_failure_chain(root, ErrorBlock::Node.new(msg))
+    end
+
+    # Same chain for a caller that already built the module's own segment (a
+    # crash whose message carries a handling link under it).
+    private def self.module_failure_chain(root : ErrorBlock::Node, detail : ErrorBlock::Node) : ErrorBlock::Node
+      root.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+        module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, detail))
+    end
+
     # The cause chain ansible-core 2.19 builds for each failure
     # class, as an ErrorBlock event tree rooted at the task-level
     # AnsibleTaskError ("Task failed."):
@@ -3342,9 +3359,8 @@ module Krikri
       # follow.
       if crash_context
         detail = ModuleCrashWording.detail(msg)
-        return root.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-          module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-            ErrorBlock::Node.new(detail).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))))
+        return module_failure_chain(root,
+          ErrorBlock::Node.new(detail).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new("")))
       end
 
       # A module's uncaught-exception crash reaches the wire with the module
@@ -3357,7 +3373,7 @@ module Krikri
       # prefix twice (issue #949).
       if ModuleCrashWording.crash_msg?(msg)
         detail = ModuleCrashWording.detail(msg)
-        return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(detail)))
+        return module_failure_chain(root, detail)
       end
 
       # A crash with NO message at all (the exception's str() is empty)
@@ -3409,7 +3425,7 @@ module Krikri
         when :action
           return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
         else
-          return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          return module_failure_chain(root, msg)
         end
       end
 
@@ -3428,8 +3444,7 @@ module Krikri
         inner, errno_text = split
         errno_node = ErrorBlock::Node.new(errno_text, events: [] of ErrorBlock::Node)
         detail_node = ErrorBlock::Node.new(inner + ".").with_chain(ErrorBlock::DIRECT_CAUSE, true, errno_node)
-        return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node
-          .with_chain(ErrorBlock::DIRECT_CAUSE, true, detail_node))
+        return module_failure_chain(root, detail_node)
       end
 
       short = module_name.try { |name| name.split(".").last }
@@ -3452,25 +3467,25 @@ module Krikri
           # this bare message - so real renders the generic "Module failed:"
           # middle segment, not a bare action failure (live-verified against
           # 2.19.11 with `validate: cupsd -t -c %s`, issue #615).
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         elsif msg.starts_with?("validate must contain %s: ")
           # The validate gate's "must contain %s" refusal is also a
           # fail_json inside the copy MODULE template's action plugin
           # delegates to, so real renders the same generic "Module failed."
           # chain as the "failed to validate" result (live-verified against
           # ansible-core 2.21.6 with `validate: 68`, issue #939).
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         elsif PluginHelpers::FileAttrs.syscall_failure?(msg)
           # The owner/group application runs inside the copy MODULE that
           # template's action delegates to (live-verified vs ansible 2.19,
           # issue #514), so real renders the generic "Module failed."
           # middle segment, not a bare action failure.
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         elsif msg.starts_with?("Destination directory ") && msg.ends_with?(" does not exist")
           # The missing-parent check runs inside the copy MODULE that
           # template's action plugin delegates to, so real renders the
           # generic "Module failed:" chain, not a bare action failure.
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         elsif msg == "dest is required"
           # An empty dest passes template's own None check but fails in the
           # copy ACTION plugin it delegates to, which RETURNS a failed result
@@ -3496,7 +3511,7 @@ module Krikri
         if msg == "The 'data' option needs to be a dictionary/hash"
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         end
       when "unarchive"
         # Ansible's unarchive action raises a non-contributing AnsibleError
@@ -3529,7 +3544,7 @@ module Krikri
           # module too, so a `chown failed: failed to look up user ...` /
           # `chgrp failed: failed to look up group ...` keeps the same
           # chain (live-verified vs 2.21.6, issue #2061).
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         else
           inner = msg.starts_with?("Task failed: ") ? msg["Task failed: ".size..] : msg
           if inner.starts_with?("Could not find or access '") && inner.ends_with?(" on the Ansible Controller.")
@@ -3545,7 +3560,7 @@ module Krikri
           # handling chain as template's (live-verified against 2.19.11).
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(msg)))
         else
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         end
       when "synchronize"
         # ansible.posix.synchronize's src/dest guard is the ACTION plugin's
@@ -3557,7 +3572,7 @@ module Krikri
         if msg == "synchronize requires both src and dest parameters are set"
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         end
       when "wait_for_connection"
         # Ansible's action plugin does int(self._task.args.get(name)) for
@@ -3574,7 +3589,7 @@ module Krikri
         if msg.starts_with?("Task failed: invalid literal for int() with base 10: ")
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..]))
         else
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         end
       when "fail", "assert", "debug", "reboot"
         # debug's failed_when rejection is an ACTION-level failure in real
@@ -3612,7 +3627,7 @@ module Krikri
           # Ansible's chain is the action-level "Action failed." shape.
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
-          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, module_failed_node.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
+          module_failure_chain(root, msg)
         end
       end
     end

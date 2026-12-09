@@ -1249,7 +1249,9 @@ module Krikri
           return true if template_reads_name?(matcher, test, bound)
           taken_before = any_taken
           branch_live =
-            if !reached || taken_before
+            if @gate_collect_all_frames
+              true
+            elsif !reached || taken_before
               false
             elsif unknown_test
               true
@@ -1271,7 +1273,7 @@ module Krikri
             @gate_live = previous
           end
         end
-        orelse_live = reached && !any_taken
+        orelse_live = @gate_collect_all_frames || (reached && !any_taken)
         (node.orelse.try do |orelse|
           previous = @gate_live
           @gate_live = orelse_live
@@ -1421,6 +1423,14 @@ module Krikri
     @frame_gate_bound = Set(String).new
     @for_entry_memo = {} of KrikriJinja::Nodes::ForNode => {Bool, Bool}
 
+    # True while a walk is collecting the NAME SET a file may read
+    # (see #collect_template_names) rather than answering "does the render
+    # really reach this read". Every frame counts as entered there: a name
+    # bound nowhere but inside a loop or branch is still one this file may
+    # read, and the frame gate's answer at that point describes nobody's
+    # render (no engine or scope is armed yet).
+    @gate_collect_all_frames = false
+
     # Set by the walk when it reaches an include/import/extends: that file's
     # own reads are invisible to this template's AST (see
     # #template_reads_other_files?).
@@ -1566,7 +1576,13 @@ module Krikri
     # early, so it collects the whole set.
     private def collect_template_names(template : KrikriJinja::Nodes::TemplateNode,
                                        names : Set(String)) : Nil
-      probe_walk(->(name : String) { names << name; false }, template)
+      previous_collect = @gate_collect_all_frames
+      @gate_collect_all_frames = true
+      begin
+        probe_walk(->(name : String) { names << name; false }, template)
+      ensure
+        @gate_collect_all_frames = previous_collect
+      end
     end
 
     # Every name a statement in this template binds for the render's own
@@ -1639,6 +1655,8 @@ module Krikri
     # ignored, so a body the filter empties still counts: only provably
     # unentered frames are dropped.
     private def for_frames_entered(node : KrikriJinja::Nodes::ForNode, bound : Set(String)) : {Bool, Bool}
+      return {true, true} if @gate_collect_all_frames
+
       memoized = @for_entry_memo[node]?
       return memoized if memoized
 
