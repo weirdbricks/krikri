@@ -735,8 +735,26 @@ module Krikri
         facts_hash[FACTS_GATHERED_MARKER] = JSON::Any.new(true)
       end
 
+      # WHY: real's TaskExecutor splits its fact merge by action
+      # (task_executor.py's _ACTION_WITH_CLEAN_FACTS): a set_fact/include_vars
+      # result only updates the task VARS, which is why
+      # `ansible_facts.<name> is defined` stays false for a plain set_fact,
+      # while a module's own facts go through namespace_facts into the
+      # `ansible_facts` dict. A `cacheable: yes` set_fact is the exception -
+      # set_fact's action plugin marks its result `_ansible_facts_cacheable`
+      # and TaskExecutor writes those keys through set_host_facts, i.e. into
+      # the FACT CACHE, which IS what `ansible_facts.*` reads
+      # (live-verified vs 2.21.6 in all three shapes). Publishing every
+      # high-precedence key here made amtega.packages' own
+      # `ansible_facts._packages_python_process_required | default(true)`
+      # read the `false` its earlier set_fact had just stored where real
+      # reads the `true` default, so its dnf loop came out empty and the
+      # task skipped where real installed python3-virtualenv and failed
+      # (issue #2466).
+      cacheable_facts = high_precedence && result["_ansible_facts_cacheable"]?.try(&.as_bool?) == true
+
       facts_hash.each do |key, value|
-        @facts[host.name][key] = value
+        @facts[host.name][key] = value if !high_precedence || cacheable_facts
         if high_precedence
           @set_facts[host.name][key] = value
           # set_fact's own result is applied here (real's

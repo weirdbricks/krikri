@@ -24,11 +24,14 @@ module Krikri
       # whole task there. The plain TypeError is not a result-
       # contributing exception, so Ansible's fatal msg is the collapsed
       # chain brief: "Task failed: " + the conversion error.
+      cacheable = false
       if raw = @params["cacheable"]?
-        if error = strict_boolean_error(cacheable_native(raw))
+        native = cacheable_native(raw)
+        if error = strict_boolean_error(native)
           return ActionResult.final(Krikri.mark_failed_key_order(
             ActionResult.plugin_result_json(false, true, "Task failed: #{error}"), FAILED_KEY_ORDER_EXCEPTION_FIRST))
         end
+        cacheable = truthy_native?(native)
       end
 
       facts = Hash(String, JSON::Any).new
@@ -60,10 +63,35 @@ module Krikri
       end
 
       extra = {"ansible_facts" => JSON::Any.new(facts)}
+      # WHY: real's set_fact action plugin stamps `_ansible_facts_cacheable`
+      # on its own result for a `cacheable: yes` task, and TaskExecutor then
+      # writes those facts through set_host_facts - the FACT CACHE, which is
+      # the store `ansible_facts.*` reads. A plain (non-cacheable) set_fact
+      # only updates the task vars, so real never exposes it under
+      # `ansible_facts` (live-verified vs 2.21.6: `ansible_facts.x is
+      # defined` is false for a plain set_fact and true for a cacheable
+      # one). The merge in TaskExecutor#merge_ansible_facts routes on this
+      # marker; it is `_ansible_*`, so both register_result and
+      # clean_for_display strip it and the registered/displayed result
+      # stays byte-identical to real's (which pops it before either).
+      if cacheable
+        extra["_ansible_facts_cacheable"] = JSON::Any.new(true)
+      end
       # Ansible's registered set_fact result runs ansible_facts, failed,
       # changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
       ActionResult.final(ActionResult.plugin_result_json(false, false, "", extra,
         key_order: ["ansible_facts", "failed", "changed"]))
+    end
+
+    # boolean(..., strict=True)'s verdict for a value #strict_boolean_error
+    # accepted: convert_bool's own true spellings plus the numbers 1/1.0.
+    private def truthy_native?(native : JSON::Any) : Bool
+      case raw = native.raw
+      when Bool    then raw
+      when Int64   then raw == 1
+      when Float64 then raw == 1.0
+      else              ArgspecValidator::REAL_TRUE.includes?(native.as_s.strip.downcase)
+      end
     end
 
     # The executor marks every set_fact param value with
