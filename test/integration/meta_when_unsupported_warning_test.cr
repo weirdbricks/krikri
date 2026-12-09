@@ -144,3 +144,139 @@ describe "a meta action that rejects when: conditionals" do
     text.must_include("reached after the block")
   end
 end
+
+# Real's Task.when extends through its PARENT CHAIN, so a static state-
+# ment's `when:` - an import_tasks:/import_role: line or a roles: entry -
+# reaches the tasks it spliced in AND, because a dynamically loaded file's
+# blocks skip only their OWN (dynamic) statement as parent, the files a
+# nested include_tasks: loads from them (issue #2498: mikroways.workstation's
+# geerlingguy.docker include_tasks:'d `meta: reset_connection` under a
+# when-gated import_role: still warned in real). The include statement's own
+# `when:` never travels that way. All live-verified vs ansible-core 2.21.6.
+private def run_meta_tree(files : Hash(String, String)) : {Bool, String}
+  work = PluginSpecHelper.tmp_path("meta-when-tree")
+  FileUtils.rm_rf(work)
+  Dir.mkdir_p(work)
+  files.each do |relative, content|
+    path = File.join(work, relative)
+    Dir.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-i", INVENTORY, "playbook.yml"],
+    output: output, error: output, chdir: work, input: IO::Memory.new)
+  {status.success?, output.to_s}
+end
+
+private ROLE_INCLUDER = <<-YAML
+  ---
+  - name: includer
+    include_tasks: users.yml
+    when: at_least_one_user_to_modify is defined
+  YAML
+
+describe "a meta action under a static statement's when:" do
+  it "warns for an include_tasks: file inside a when-gated import_role:" do
+    success, text = run_meta_tree({
+      "playbook.yml" => <<-YAML,
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: set the gate
+            ansible.builtin.set_fact:
+              docker_enabled: true
+              at_least_one_user_to_modify: true
+          - name: Install docker
+            import_role:
+              name: dock
+            when: docker_enabled
+      YAML
+      "roles/dock/tasks/main.yml"  => ROLE_INCLUDER,
+      "roles/dock/tasks/users.yml" => <<-YAML,
+        ---
+        - name: Reset ssh connection to apply user changes.
+          meta: reset_connection
+        YAML
+    })
+
+    success.must_equal(true)
+    text.must_include("[WARNING]: reset_connection task does not support when conditional")
+  end
+
+  it "warns for an include_tasks: file inside a when-gated import_tasks:" do
+    success, text = run_meta_tree({
+      "playbook.yml" => <<-YAML,
+        - hosts: localhost
+          connection: local
+          gather_facts: false
+          tasks:
+            - name: set the gate
+              ansible.builtin.set_fact:
+                docker_enabled: true
+                at_least_one_user_to_modify: true
+            - name: imported file
+              import_tasks: imported.yml
+              when: docker_enabled
+        YAML
+      "imported.yml" => ROLE_INCLUDER,
+      "users.yml"    => <<-YAML,
+      ---
+      - name: ungated noop in the included file
+        ansible.builtin.meta: noop
+      YAML
+    })
+
+    success.must_equal(true)
+    text.must_include(NOOP_WARNING)
+  end
+
+  it "warns for an include_tasks: file inside a when-gated roles: entry" do
+    success, text = run_meta_tree({
+      "playbook.yml" => <<-YAML,
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          docker_enabled: true
+          at_least_one_user_to_modify: true
+        roles:
+          - role: dock
+            when: docker_enabled
+      YAML
+      "roles/dock/tasks/main.yml"  => ROLE_INCLUDER,
+      "roles/dock/tasks/users.yml" => <<-YAML,
+        ---
+        - name: refresh inside the included file
+          ansible.builtin.meta: refresh_inventory
+        YAML
+    })
+
+    success.must_equal(true)
+    text.must_include("[WARNING]: refresh_inventory task does not support when conditional")
+  end
+
+  it "stays silent when only the include statement itself carries the when:" do
+    success, text = run_meta_tree({
+      "playbook.yml" => <<-YAML,
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: set the gate
+            ansible.builtin.set_fact:
+              at_least_one_user_to_modify: true
+          - include_tasks: users.yml
+            when: at_least_one_user_to_modify is defined
+      YAML
+      "users.yml" => <<-YAML,
+      ---
+      - name: Reset ssh connection to apply user changes.
+        meta: reset_connection
+      YAML
+    })
+
+    success.must_equal(true)
+    text.wont_include("does not support when conditional")
+  end
+end

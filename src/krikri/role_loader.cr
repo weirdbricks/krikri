@@ -1389,6 +1389,13 @@ module Krikri
         # to survive. Exactly the model playbook_parser's import_tasks: merge
         # builds (round 5210000, clouddrove.ansible_role_common).
         task.when_condition_list = [role_when] + own_items
+        # The entry's clause belongs to the task's PARENT CHAIN in real, so
+        # it also reaches the files a nested dynamic include loads - an
+        # include_tasks:'d `meta: reset_connection` under a when-gated role
+        # entry still warns "does not support when conditional" there (issue
+        # #2498). See PlaybookParser.record_parent_chain_when.
+        PlaybookParser.record_parent_chain_when([task], [role_when],
+          role_when_origin ? {role_when => role_when_origin} : nil)
         # The clause's declaring position rides along so a fact read while
         # it evaluates reports that entry (see Task#role_when_origins).
         if role_when_origin

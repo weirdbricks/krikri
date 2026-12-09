@@ -1,0 +1,7 @@
+---
+# The role's own "Reset ssh connection to apply user changes." task, copied
+# verbatim from tasks/docker-users.yml. The `user:` task above it in the role
+# only mutates the host (adds the user to the docker group) and is not part of
+# the divergence - see NOTES.md.
+- name: Reset ssh connection to apply user changes.
+  meta: reset_connection

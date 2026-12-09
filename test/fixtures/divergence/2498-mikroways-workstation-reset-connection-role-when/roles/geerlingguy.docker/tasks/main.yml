@@ -1,0 +1,8 @@
+---
+- name: Check if there are any users to add to the docker group.
+  set_fact:
+    at_least_one_user_to_modify: true
+  when: docker_users | length > 0
+
+- include_tasks: docker-users.yml
+  when: at_least_one_user_to_modify is defined

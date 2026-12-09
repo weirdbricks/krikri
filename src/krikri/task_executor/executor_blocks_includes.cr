@@ -4475,6 +4475,7 @@ module Krikri
           parent_items = import_when_list || [import_when]
           own_items = included_task.when_condition_list || (included_task.when_condition ? [included_task.when_condition.as(String)] : [] of String)
           included_task.when_condition_list = parent_items + own_items
+          PlaybookParser.record_parent_chain_when([included_task], parent_items, import_when_origins)
         end
       end
 
