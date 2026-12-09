@@ -5267,6 +5267,24 @@ module Krikri
         plugin_cause = m[2]
       end
 
+      # A lookup whose RUN failure wrapped an underlying exception splits
+      # like the test-plugin case above: the params stanza keeps only
+      # "Error while resolving value for 'KEY': The lookup plugin 'X'
+      # failed." and the plugin's wrapped-error text becomes the
+      # Origin-less innermost stanza. The amazon.aws lookups' own
+      # ClientError/BotoCoreError handler raises "Failed to retrieve
+      # secret: <botocore text>" from inside its except block, so ansible's
+      # Display walks it as a chained cause (live-captured 2.21.6 on
+      # aws_secret's SSO credential failure, issue #2460); errors a plugin
+      # raises directly (file's "Unable to access the file", first_found's
+      # no-file message) have no chain to walk and stay inline on the
+      # params stanza.
+      if plugin_cause.nil? &&
+         (m = msg.match(/\A(Error while resolving value for '[^']+': The lookup plugin '[^']+' failed): (Failed to retrieve secret: .+)\z/m))
+        l3 = m[1] + "."
+        plugin_cause = m[2]
+      end
+
       # The undecryptable-vault case splits the same way, and its
       # innermost stanza gets its own Origin at the vault variable's
       # DEFINITION (live-captured 2.19.11; see vault_value_failure_origin
