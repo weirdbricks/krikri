@@ -1,0 +1,32 @@
+---
+# amtega.rpmfusion's dependency chain (amtega.packages), the two steps that
+# decided round 29946717's divergence, verbatim: prerequisites.yml's "Setup
+# internal facts" stores its vetted predicate with `set_fact`, and
+# packages_os.yml's own `process:` argument reads it back through the
+# `ansible_facts` namespace with a `default(true)` - a value real cannot see
+# there, so real lands on the default `true` and runs the package loop.
+#
+# The dnf task itself needs a real Rocky target, so this case stops at the
+# gate value the loop was built from: pre-fix krikri printed
+# "python_process_required=False" here and skipped the loop, which is exactly
+# the empty-list skip the round reported.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    packages_python: {}
+    packages_force: no
+    packages_python_force: "{{ packages_force }}"
+  tasks:
+    - name: Setup internal facts
+      ansible.builtin.set_fact:
+        _packages_python_process_required: >-
+          {{ packages_python.keys() | list | length > 0
+             or packages_python_hostvars | default([]) | length > 0
+             or packages_python_force | bool }}
+
+    - name: Determine operating system packages to be managed
+      ansible.builtin.debug:
+        msg: >-
+          python_process_required={{
+            ansible_facts._packages_python_process_required | default(true) }}

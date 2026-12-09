@@ -2666,6 +2666,17 @@ module Krikri
       # the deadline (execute_task_once -> PluginManager.execute_plugin,
       # remote kill included).
       return false if task.timeout || task.timeout_expr
+      # An `async:` item is a DETACHED job the controller then polls, so each
+      # iteration owns an ASYNC POLL/OK/FAILED line and a result carrying
+      # ansible_job_id/results_file/started/finished. A batched loop runs
+      # every item synchronously inside one SSH round trip, which silently
+      # dropped all of it (issue #2466: amtega.packages' looped async dnf
+      # printed a plain failed: line with no ASYNC FAILED above it, where
+      # real printed "ASYNC FAILED on testhost: jid=<jid>" first). Same
+      # exclusion TaskBatcher.needs_controller_control_flow? makes for a
+      # non-looped async: task, including its templated-async_raw case -
+      # async: only resolves to seconds per item inside execute_task_once.
+      return false if task.async_seconds || task.async_raw
       # An unported module with no role-private library/ source can never be
       # dispatched by a batch script (there is no plugin binary to upload),
       # and the batched path's per-item when:-pre-check must not silently

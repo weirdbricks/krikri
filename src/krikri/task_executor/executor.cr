@@ -137,19 +137,19 @@ module Krikri
     # gather_connection_password_failure): the report prints ansible's
     # two-link keyword chain for these instead of the generic failure.
     @facts_connection_keyword_failures = {} of String => ConnectionKeywordError
-    # The subset of @facts[host.name] that came from `set_fact`/
-    # `register`-style high-precedence writes rather than an ordinary
-    # fact-gathering module (setup/package_facts/service_facts/etc).
+    # The set_fact-produced high-precedence vars, kept apart from the
+    # ordinary fact-gathering store @facts (setup/package_facts/
+    # service_facts/etc).
     # Ansible ranks these very differently - "host facts" (#11 in
     # the documented precedence order) sit BELOW play vars (#12), while
     # "set_facts / registered vars" (#19) sit near the very top, above
-    # task vars. merge_ansible_facts writes every key into @facts
-    # unconditionally (so `ansible_facts.*` always reflects the latest
-    # real value regardless of precedence), but only ALSO writes here
-    # when the producing task is set_fact - build_vars_context/
-    # base_context_b_for use this to apply just the set_fact subset at
-    # the high tier, while base_context_a_for fills the rest of @facts
-    # in at the low tier. Found live testing itigoag.packages: a plain
+    # task vars. merge_ansible_facts keeps a set_fact result out of @facts
+    # (only a `cacheable: yes` one also lands there, because real writes
+    # that through the fact cache), and writes it here instead -
+    # build_vars_context/base_context_b_for use this to apply just the
+    # set_fact subset at the high tier, while base_context_a_for fills the
+    # rest of @facts in at the low tier. An ordinary fact-gathering module
+    # (setup/package_facts/service_facts/etc) lands in @facts alone: a plain
     # `package_facts:` task's `ansible_facts.packages` was clobbering a
     # play-level `vars: packages: {...}` of the same bare name, which
     # ansible-playbook never does (a play var always wins over
