@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Install ruby 2.3.1] ******************************************************
+[ERROR]: Task failed: Error processing keyword 'environment': 'rbenv_plugins' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: true
+8   tasks:
+9     - name: Install ruby 2.3.1
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'environment'.
+Origin: <unknown>
+
+[{'CONFIGURE_OPTS': '--disable-install-doc', 'RBENV_ROOT': '{{ rbenv_root }}', 'PATH': '{{ rbenv_root }}/bin:{{ [...]
+
+<<< caused by >>>
+
+'rbenv_plugins' is undefined
+Origin: <WORK>/playbook.yml:19:15
+
+17         CONFIGURE_OPTS: '--disable-install-doc'
+18         RBENV_ROOT: '{{ rbenv_root }}'
+19         PATH: '{{ rbenv_root }}/bin:{{ rbenv_root }}/shims:{{ rbenv_plugins }}/ruby-build/bin:{{ ansible_env.PATH }}'
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'environment': 'rbenv_plugins' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:19:15
+
+17         CONFIGURE_OPTS: '--disable-install-doc'
+18         RBENV_ROOT: '{{ rbenv_root }}'
+19         PATH: '{{ rbenv_root }}/bin:{{ rbenv_root }}/shims:{{ rbenv_plugins }}/ruby-build/bin:{{ ansible_env.PATH }}'
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

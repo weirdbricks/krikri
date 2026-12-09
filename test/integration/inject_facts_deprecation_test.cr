@@ -3736,6 +3736,30 @@ describe "INJECT_FACTS_AS_VARS ahead of a task-arg finalization [ERROR] chain" d
       "[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.getent'")
     (label_block < chain).must_equal(true)
   end
+
+  # jinja2 hoists one `resolve()` per name a template's root frame loads
+  # above every output node, so a value whose render DIES on an undefined
+  # name still read the names after it - the fact read's block prints
+  # ahead of the failure even though no output node reached it (issue
+  # #2452; live-verified vs 2.21.6 on this exact msg:).
+  it "prints the block for a fact read past the undefined name that aborts the render" do
+    transcript = run_playbook_merged(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Fails on an undefined name before a fact read
+            ansible.builtin.debug:
+              msg: "{{ nope_var }}{{ ansible_env.HOME }}"
+      PLAYBOOK
+
+    transcript.must_include("'nope_var' is undefined")
+    transcript.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS")
+    # The read is pinned at the msg: value token, the operation real tags.
+    transcript.must_match(/INJECT_FACTS_AS_VARS.*\nOrigin: .*:7:14\n/)
+    (transcript.index!("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS") <
+      transcript.index!("[ERROR]: Task failed: Finalization of task args")).must_equal(true)
+  end
 end
 
 # Issue #2384, stylers.ansible-gitlab-runner: real resolves a loop item's

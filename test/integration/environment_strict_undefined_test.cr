@@ -93,6 +93,45 @@ describe "environment: keyword strict-undefined" do
     output.to_s.must_match(/\^ column \d+\n\nfatal: /)
   end
 
+  # buluma.passenger (round round29944940, issue #2452): a dict-form
+  # environment whose value names an undefined variable AND, past it, reads
+  # a top-level fact. ansible-core prints two things krikri got wrong: the
+  # Origin-less segment body is textwrap.shorten'd to `.../bin:{{ [...]`
+  # rather than dumped whole, and the `ansible_env` read still trips its
+  # INJECT_FACTS_AS_VARS block because jinja2 resolves every name the
+  # template's root frame loads before any output node runs (live-captured
+  # from 2.21.6).
+  it "truncates the raw value and warns for a fact read past the undefined name" do
+    playbook = File.tempname("environment-undefined-before-fact", ".yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: Install ruby 2.3.1
+            ansible.builtin.command: echo hi
+            vars:
+              rbenv_root: /usr/local/rbenv
+              rbenv_ruby_version: 2.3.1
+            environment:
+              CONFIGURE_OPTS: '--disable-install-doc'
+              RBENV_ROOT: '{{ rbenv_root }}'
+              PATH: '{{ rbenv_root }}/bin:{{ rbenv_root }}/shims:{{ rbenv_plugins }}/ruby-build/bin:{{ ansible_env.PATH }}'
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+
+    status.success?.must_equal(false)
+    output.to_s.must_include("'rbenv_plugins' is undefined")
+    output.to_s.must_include("'PATH': '{{ rbenv_root }}/bin:{{ [...]")
+    output.to_s.wont_include("{{ ansible_env.PATH }}'}]")
+    output.to_s.must_include("INJECT_FACTS_AS_VARS default to `True` is deprecated")
+    # the block names the PATH entry (line 13, its value token at column 15),
+    # the value that reads the fact
+    output.to_s.must_match(/INJECT_FACTS_AS_VARS.*\nOrigin: .*:13:15\n/)
+  end
+
   it "treats a bare environment: key with no value as no environment, not a crash" do
     # lifeofguenter.nginx round 5250092's "Configure" task has a bare
     # `environment:` with no value. ansible-playbook 2.19.11 treats a

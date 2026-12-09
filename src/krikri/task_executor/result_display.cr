@@ -4297,6 +4297,33 @@ module Krikri
       end
     end
 
+    # textwrap.shorten(value, width=120): Ansible's truncation for every
+    # Origin-less segment body - a SourceContext built from a VALUE rather
+    # than a source position (ansible-core's _error_utils.SourceContext.
+    # from_value) prints the value's str() collapsed to single spaces and
+    # cut back to whole words so the ' [...]' placeholder still fits the
+    # 120-column width. Every such segment (a failed task's args, an
+    # environment: keyword's raw value, a filter's non-string input) goes
+    # through this, so a long value truncates identically wherever it
+    # surfaces.
+    def self.shorten_event_source(value : String, width : Int32 = 120, placeholder : String = " [...]") : String
+      words = value.split
+      return "" if words.empty?
+      text = words.join(' ')
+      return text if text.size <= width
+      while !words.empty? && words.join(' ').size + placeholder.size > width
+        words.pop
+      end
+      return placeholder.lstrip if words.empty?
+      "#{words.join(' ')}#{placeholder}"
+    end
+
+    # The same truncation over a value's Python repr, for an Origin-less
+    # segment whose body IS a container/scalar dump.
+    def self.shorten_event_repr(value : JSON::Any, width : Int32 = 120) : String
+      shorten_event_source(python_repr(value), width)
+    end
+
     # Ansible's loop-item label is Python's repr() of the item, so a string
     # item holding terminal color codes (ssh-audit output) prints as
     # `\x1b[0;36m`, never as the raw ESC byte. Python quotes with ' unless
