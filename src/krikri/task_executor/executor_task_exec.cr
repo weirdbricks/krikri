@@ -2085,9 +2085,23 @@ module Krikri
       # The item render's fact-read probe, kept so the per-item label block
       # below can tell which items carry a tagged member: real labels every
       # skipped item too, and templating that label reads the member again.
+      #
+      # This display pass renders the items in the LOOP KEYWORD's own
+      # templating operation, exactly like the executed path's render
+      # (executor_loops' execute_looped_task): real templates the whole item
+      # list in one templar call, whose shared deprecate tag keeps only the
+      # FIRST fact access, so a container item whose several leaves each read
+      # a fact prints ONE block - not one per leaf at each leaf's declaration
+      # (issue #2477: adfinis.bareos_repository's bareos_repository_list holds
+      # a dozen dict leaves reading ansible_distribution/ansible_os_family,
+      # and every one of them printed its own block on the skip path while a
+      # real run printed only the first, at bareos_repository_url's own
+      # declaration).
       tagged_item_paths = [] of Array(Array(String))
       rendered_items = begin
-        render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths, emit_when_error: false)
+        with_loop_source_site(task) do
+          render_loop_items_strict_or_raise(task, loop_items, loop_vars_context, host, tagged_item_paths, emit_when_error: false)
+        end
       rescue
         nil
       end
