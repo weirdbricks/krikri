@@ -6,6 +6,7 @@ require "./python_dnf_probe"
 require "./remote_rpm_staging"
 require "./repo_cache_refresh"
 require "./rpm_spec_probe"
+require "./yumdnf_name_request"
 require "../base_plugin"
 
 module Krikri
@@ -924,8 +925,10 @@ module Krikri
         # "install packages from RPM repos", issue #2090) - has to fall
         # through to the update_cache-only / "Nothing to do" paths instead of
         # running `yum install` with no PACKAGE argument, which real ansible
-        # never does.
-        names == [""] ? [] of String : names
+        # never does. The rule itself is shared with the package action
+        # plugin's dispatcher (YumdnfNameRequest), so both sites can never
+        # disagree about which requests are nameless.
+        YumdnfNameRequest.collapse(names)
       end
 
       # ----- `list:` query mode -----
