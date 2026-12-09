@@ -77,6 +77,44 @@ describe Krikri::ResultDisplay do
     end
   end
 
+  describe ".shorten_event_source" do
+    # ansible-core renders an Origin-less segment body with
+    # textwrap.shorten(str(value), width=120): whitespace collapsed, then
+    # whole words kept only while the joined text plus the ' [...]'
+    # placeholder still fits 120 columns (live-captured from 2.21.6 on
+    # issue #2452's environment: value, which is the long dict below).
+    it "truncates a value to whole words that leave room for the placeholder" do
+      value = "[{'CONFIGURE_OPTS': '--disable-install-doc', 'RBENV_ROOT': '{{ rbenv_root }}', " \
+              "'PATH': '{{ rbenv_root }}/bin:{{ rbenv_root }}/shims:{{ rbenv_plugins }}/ruby-build/bin:" \
+              "{{ ansible_env.PATH }}'}]"
+      Krikri::ResultDisplay.shorten_event_source(value).must_equal(
+        "[{'CONFIGURE_OPTS': '--disable-install-doc', 'RBENV_ROOT': '{{ rbenv_root }}', 'PATH': " \
+        "'{{ rbenv_root }}/bin:{{ [...]")
+    end
+
+    it "collapses whitespace and keeps a value that already fits" do
+      Krikri::ResultDisplay.shorten_event_source("  a   b \n c  ").must_equal("a b c")
+      Krikri::ResultDisplay.shorten_event_source("x" * 120).must_equal("x" * 120)
+    end
+
+    it "prints only the placeholder for a value whose first word overflows" do
+      Krikri::ResultDisplay.shorten_event_source("x" * 121).must_equal("[...]")
+    end
+
+    it "renders an empty value as empty" do
+      Krikri::ResultDisplay.shorten_event_source("   ").must_equal("")
+    end
+
+    # The Origin-less segments whose body is a value DUMP (a failed task's
+    # args, an environment: keyword's value, from_yaml's non-string input)
+    # shorten the python repr, not the raw text - a one-word repr cut back
+    # to nothing but its first token plus the placeholder.
+    it "shortens a container's python repr as one value" do
+      value = JSON.parse(%([{"PATH": "#{"x" * 200}"}]))
+      Krikri::ResultDisplay.shorten_event_repr(value).must_equal("[{'PATH': [...]")
+    end
+  end
+
   describe ".adhoc_state_and_color" do
     # Codes must match ansible.constants' COLOR_CODES byte-for-byte
     # (verified against ansible-core 2.19.4): yellow=0;33, green=0;32,

@@ -914,7 +914,7 @@ module Krikri
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "\nTask failed.\n"
         io << "Origin: <unknown>\n"
-        io << "\n" << shorten_event_text(validate_args_action_repr(task, options)) << "\n"
+        io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
         io << "\n<<< caused by >>>\n\n"
         io << message << "\n"
         if value_origin
@@ -967,7 +967,7 @@ module Krikri
         io << "[ERROR]: Task failed: Finalization of task args for '#{finalization_module_name(task)}' failed: Error while resolving value for 'argument_spec': " << undef_message << "\n"
         io << "\nTask failed.\n"
         io << "Origin: <unknown>\n"
-        io << "\n" << shorten_event_text(validate_args_action_repr(task, options)) << "\n"
+        io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
         io << "\n<<< caused by >>>\n\n"
         io << "Finalization of task args for '#{finalization_module_name(task)}' failed.\n"
         io << "Origin: <unknown>\n"
@@ -1098,7 +1098,7 @@ module Krikri
       text = String.build do |io|
         io << "[ERROR]: Task failed: " << message << "\n"
         io << "Origin: <unknown>\n"
-        io << "\n" << shorten_event_text(validate_args_action_repr(task, options)) << "\n"
+        io << "\n" << Krikri::ResultDisplay.shorten_event_source(validate_args_action_repr(task, options)) << "\n"
         io << "\n"
       end
       return unless @@validate_args_error_blocks_seen.add?(text)
@@ -1131,25 +1131,6 @@ module Krikri
       end
       return unless @@validate_args_error_blocks_seen.add?(text)
       puts text
-    end
-
-    # textwrap.shorten(value, width=120) - Ansible's event-source
-    # truncation for an Origin-less segment body: collapse runs of
-    # whitespace to single spaces, keep the longest word sequence that
-    # leaves room for the " [...]" placeholder, never splitting a word.
-    private def shorten_event_text(value : String, width : Int = 120, placeholder : String = " [...]") : String
-      words = value.split
-      return "" if words.empty?
-      parts = [] of String
-      length = 0
-      words.each do |word|
-        addition = parts.empty? ? word.size : word.size + 1
-        break if length + addition + placeholder.size > width && !parts.empty?
-        parts << word
-        length += addition
-      end
-      text = parts.join(" ")
-      parts.size < words.size ? text + placeholder : text
     end
 
     # Whether *value* is compatible with a declared argument_specs.yml

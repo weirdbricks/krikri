@@ -5542,10 +5542,14 @@ module Krikri
     private def environment_keyword_undefined_block(task : Task, undefined_name : String, path : String, lines : Array(String)) : String?
       return nil unless name_line = locate_name_line(lines, task)
       return nil unless value_pos = environment_value_position(lines, task, undefined_name)
+      # The value this segment dumps carries no Origin of its own, so real
+      # renders it through SourceContext.from_value: python repr, then
+      # textwrap.shorten's 120-column event truncation - a long PATH entry
+      # prints as `.../bin:{{ [...]` and never as the whole string.
       repr = if raw_text = task.environment_raw
-               python_repr(JSON.parse([raw_text].to_json))
+               ResultDisplay.shorten_event_repr(JSON.parse([raw_text].to_json))
              elsif env_hash = task.environment
-               python_repr(JSON.parse([env_hash].to_json))
+               ResultDisplay.shorten_event_repr(JSON.parse([env_hash].to_json))
              else
                return nil
              end

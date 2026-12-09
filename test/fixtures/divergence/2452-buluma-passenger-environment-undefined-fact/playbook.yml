@@ -1,0 +1,19 @@
+---
+# buluma.passenger's `Install ruby 2.3.1` task, verbatim: its environment:
+# PATH entry names an undefined `rbenv_plugins` and ends in an
+# `ansible_env.PATH` top-level fact read.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Install ruby 2.3.1
+      ansible.builtin.command: rbenv install {{ rbenv_ruby_version }}
+      args:
+        creates: '{{ rbenv_root }}/versions/{{ rbenv_ruby_version }}/bin/ruby'
+      vars:
+        rbenv_root: /usr/local/rbenv
+        rbenv_ruby_version: 2.3.1
+      environment:
+        CONFIGURE_OPTS: '--disable-install-doc'
+        RBENV_ROOT: '{{ rbenv_root }}'
+        PATH: '{{ rbenv_root }}/bin:{{ rbenv_root }}/shims:{{ rbenv_plugins }}/ruby-build/bin:{{ ansible_env.PATH }}'

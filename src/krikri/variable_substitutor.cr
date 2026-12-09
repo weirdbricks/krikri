@@ -3687,15 +3687,11 @@ module Krikri
     # textwrap.shorten(str(value), width=120): the collapsed single-line
     # Python repr, with trailing words dropped (and the default ' [...]'
     # placeholder appended) when it does not fit. Real's `Origin: <unknown>`
-    # block prints exactly this.
+    # block prints exactly this - the truncation itself lives in
+    # ResultDisplay.shorten_event_repr, shared by every Origin-less
+    # segment body.
     private def self.shortened_python_repr(value : JSON::Any) : String
-      text = Krikri::ResultDisplay.python_repr(value).gsub(/\s+/, " ")
-      return text if text.size <= 120
-      words = text.split(' ')
-      while !words.empty? && words.join(' ').size > 115
-        words.pop
-      end
-      "#{words.join(' ')} [...]"
+      Krikri::ResultDisplay.shorten_event_repr(value)
     end
 
     # Per-host resolver answering whether *name* is a spelling real
@@ -4885,6 +4881,28 @@ module Krikri
       exprs.each { |expr| names.concat(ConditionalEvaluator.referenced_names_in(expr)) }
       # A name loads once per frame however many expressions mention it.
       names.uniq!.each { |name| emit_frame_open_read(name, vars, resolver) }
+    end
+
+    # The same root-frame reads for a template SOURCE whose render ABORTED
+    # on an undefined name. jinja2 hoists the frame's `resolve()` calls
+    # above every output node, so the names it resolved before the raise
+    # were read for real - a value whose later span reads a top-level fact
+    # still printed that fact's INJECT_FACTS_AS_VARS block even though an
+    # earlier span is undefined (issue #2452: buluma.passenger's
+    # environment: PATH entry ends in `{{ ansible_env.PATH }}` past an
+    # undefined `{{ rbenv_plugins }}`, and real warned for ansible_env
+    # ahead of the task's failure). This engine substitutes span by span
+    # and raises at the first undefined one, so the reads the whole
+    # template would have made are replayed from its own root frame.
+    def self.emit_aborted_template_fact_reads(source : String, vars : Hash(String, JSON::Any)) : Nil
+      return unless source.includes?("{{") || source.includes?("{%")
+      # A source the parser rejects has no reads this can place.
+      template = begin
+        KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
+      rescue
+        return
+      end
+      emit_template_frame_open_reads(template, vars)
     end
 
     private def self.collect_root_frame_exprs(nodes : Array(KrikriJinja::Nodes::Node), exprs : Array(KrikriJinja::Nodes::ExprNode)) : Nil
@@ -6077,6 +6095,13 @@ module Krikri
         TimingProfile.measure("controller.templating", "controller") do
           substitute_measured(text, strict, output, native)
         end
+      rescue e : UndefinedVariableError
+        # The render died on an undefined name, but jinja2 had already
+        # resolved every name its root frame loads - so the top-level facts
+        # this template reads elsewhere still printed their deprecation
+        # ahead of the failure (see #emit_aborted_template_fact_reads).
+        self.class.emit_aborted_template_fact_reads(text, @vars)
+        raise e
       ensure
         self.class.exit_span_memo_scope
         self.class.exit_prepared_value_scope
