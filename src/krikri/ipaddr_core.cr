@@ -1,5 +1,6 @@
 require "json"
 require "./param_sentinels"
+require "./plugin_failure"
 
 # Crystal reimplementation of the `ansible.utils` ipaddr filter family (ipaddr,
 # ipv4, ipv6, ipsubnet, ipmath, next_nth_usable,
@@ -946,7 +947,7 @@ module Krikri
         return FALSE unless target
       else
         raise IpError.new(
-          "The filter plugin 'ansible.utils.nthhost' failed: index out range for address range size!"
+          PluginFailure.message("filter", "ansible.utils.nthhost", "index out range for address range size!")
         ) if sz && nth.to_i128 < -sz.to_i128
         # network + size + nth would overflow for an unbounded (::/0)
         # network; broadcast + nth + 1 is the same address without it

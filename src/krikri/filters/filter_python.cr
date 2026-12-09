@@ -48,16 +48,14 @@ module Krikri
         # failed as "No filter named 'xrt_latest'." where Ansible
         # fails the same task with the filter's actual error ("The
         # filter plugin 'xrt_latest' failed: No XRT version found for
-        # this OS", ansible-core 2.19.4 live-verified) - report the real
-        # cause, in Ansible's wording. Everything else (no python3,
+        # this OS", ansible-core 2.19.4 live-verified). The runner
+        # already words it the way Ansible does - through
+        # PythonPluginWrapper.failure_message, which every caller shares
+        # so the `{{ }}`, template and test paths cannot disagree -
+        # so this only has to report it. Everything else (no python3,
         # no sources, name not defined by any source) still degrades to
         # nil -> the plain UnknownFilterError above, exactly as before.
-        raise FilterFailureError.new(
-          (ex.message || "filter failed").sub(
-            /^custom filter '#{filter_name}' failed: /,
-            "The filter plugin '#{filter_name}' failed: "
-          )
-        )
+        raise FilterFailureError.new(ex.message || "filter failed")
       rescue
         nil
       end

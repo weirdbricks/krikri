@@ -497,6 +497,130 @@ describe "role-local filter_plugins/*.py custom filters" do
     FileUtils.rm_rf(root) if root
   end
 
+  it "passes a real environment to a @pass_environment filter, so jinja2's own unique runs (issue #2483)" do
+    # Jinja2 injects a plugin's declared pass-argument ahead of the piped
+    # value. cchurch.admin-users exposes jinja2's own do_unique as
+    # `admin_users_unique`, and that function is a @pass_environment filter
+    # wrapped by jinja2's async_variant, whose wrapper reads
+    # `args[0].is_async` BEFORE forwarding anything: called with the value
+    # in the environment slot, the role's task failed with
+    # "'_AnsibleLazyTemplateList' object has no attribute 'is_async'" where
+    # real ansible skips its empty loop. The filter here IS that function,
+    # so the wrapper's own decoration is what is exercised; the non-empty
+    # loop also proves the generator do_unique returns is materialized
+    # instead of arriving as a repr.
+    root = File.tempname("filter-plugins-pass-environment")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    File.write(File.join(root, "roles", "myrole", "filter_plugins", "unique.py"), <<-PYTHON)
+      from jinja2.filters import do_unique
+
+      class FilterModule(object):
+          def filters(self):
+              return {"myunique": do_unique}
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: loop over an empty list
+        ansible.builtin.debug:
+          msg: "{{ item.username }}"
+        with_items: "{{ nobody | myunique(attribute='username') | list }}"
+      - name: loop over duplicate usernames
+        ansible.builtin.debug:
+          msg: "{{ item.username }}"
+        with_items: "{{ people | myunique(attribute='username') | list }}"
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          nobody: []
+          people:
+            - username: joe
+            - username: joe
+            - username: amy
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("skipping: [localhost]", output)
+    output.must_include("ok: [localhost] => (item={'username': 'joe'})", output)
+    output.must_include("ok: [localhost] => (item={'username': 'amy'})", output)
+    output.wont_include("is_async", output)
+    output.wont_include("generator object", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  it "passes the environment to a @pass_environment TEST plugin and words a raising filter as ansible does (issue #2483)" do
+    # The test wrapper shares PythonPluginWrapper's pass-argument rules
+    # with the filter one, so a @pass_environment test gets the same
+    # environment rather than the piped value - the bug's second call
+    # site, and the one no earlier fix reached. A plugin that raises must
+    # then report ansible's wording on the .j2 path too ("The filter
+    # plugin '<name>' failed: <cause>", bare name, no Python class
+    # prefix), which used to carry krikri's internal "custom filter
+    # '<name>' failed:" because only one caller re-worded it.
+    root = File.tempname("filter-plugins-pass-environment-test")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "filter_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "test_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "templates"))
+    File.write(File.join(root, "roles", "myrole", "filter_plugins", "boom.py"), <<-PYTHON)
+      from jinja2 import pass_environment
+
+      @pass_environment
+      def boom(environment, value):
+          raise ValueError("kaboom %s" % type(environment).__name__)
+
+      class FilterModule(object):
+          def filters(self):
+              return {"boom": boom}
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "test_plugins", "envtest.py"), <<-PYTHON)
+      from jinja2 import pass_environment
+
+      @pass_environment
+      def env_off(environment, value):
+          return not environment.is_async
+
+      class TestModule(object):
+          def tests(self):
+              return {"env_off": env_off}
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "templates", "boom.j2"), <<-J2)
+      value={{ 1 | boom }}
+      J2
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: gate on the env test plugin
+        ansible.builtin.debug:
+          msg: "env test ok"
+        when: "'x' is env_off"
+      - name: render a template through the raising filter
+        ansible.builtin.template:
+          src: boom.j2
+          dest: #{root}/boom.out
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include("env test ok", output)
+    output.must_include("The filter plugin 'boom' failed: kaboom AnsibleEnvironment", output)
+    output.wont_include("custom filter", output)
+    output.wont_include("ValueError", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
   it "hands an omit argument to a filter as Ansible's _OmitType, so its legacy placeholder check crashes the same way (issue #2282)" do
     # Ansible 2.19+ stopped spelling `omit` as the
     # `__omit_place_holder__<hash>` string and hands Jinja plugins an
