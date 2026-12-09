@@ -1,0 +1,23 @@
+---
+# tasks file for ansible-role-install-ros-ubuntu
+- name: "Install ROS '{{ install_ros_distro }}'"
+  include_role:
+    name: itnok.manage_pkg_ubuntu
+  vars:
+    install_dependency:
+      - "build-essential"
+    manage_pkg_dependency: "{{ __manage_pkg_dependency + install_dependency }}"
+    manage_pkg_key:
+      - { url: "hkp://keyserver.ubuntu.com:80", key: "0xC1CF6E31E6BADE8868B172B4F42ED6FBAB17C654" }
+    manage_pkg_repo:
+      - "deb http://packages.ros.org/ros/ubuntu {{ ansible_distribution_release }} main"
+    manage_pkg_app:
+      - "ros-{{ install_ros_distro }}-{{ install_ros }}"
+      - "{{ item.snake }}-rosdep"
+      - "{{ item.snake }}-rosinstall"
+      - "{{ item.snake }}-rosinstall-generator"
+      - "{{ item.snake }}-wstool"
+  with_items:
+    - { os_release: "bionic", snake: "python" }
+    - { os_release: "focal", snake: "python3" }
+  when: ansible_distribution_release == item.os_release
