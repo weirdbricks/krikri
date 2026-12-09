@@ -71,11 +71,15 @@ private def replay_divergence_case(issue : Int32, slug : String) : String
   name = divergence_case_dir(issue, slug)
   source = File.join(DIVERGENCE_ROOT, name)
   dir = PluginSpecHelper.tmp_path("divergence-#{name}-#{Random::Secure.hex(4)}")
-  FileUtils.mkdir_p(File.join(dir, "home"))
+  FileUtils.mkdir_p(dir)
   # expected.out/NOTES.md are the case's recorded result, not its input.
   # copy_inputs also normalizes the copied tree's directory modes, which is
   # what keeps an external plugin root (issues #1757, #1758) non-writable.
+  # It runs BEFORE the home dir is ensured: a case that ships its own home/
+  # tree (issue #2460's fake ~/.aws) must land as dir/home itself, and
+  # creating dir/home first would nest the copy one level down.
   Krikri::DivergenceCase.copy_inputs(source, dir)
+  FileUtils.mkdir_p(File.join(dir, "home"))
 
   stdout = IO::Memory.new
   stderr = IO::Memory.new

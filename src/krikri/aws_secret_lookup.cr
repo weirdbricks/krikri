@@ -3,6 +3,7 @@ require "base64"
 require "http/client"
 require "uri"
 require "krikri-aws-signer"
+require "./aws_profile_credentials"
 
 module Krikri
   # Native amazon.aws.aws_secret lookup (Secrets Manager GetSecretValue) -
@@ -11,7 +12,8 @@ module Krikri
   # so the main executable cannot require them; this helper carries the
   # same credential/region contract itself: the AWS_* environment
   # variables and the lookup's own region/access_key/secret_key/
-  # session_token/endpoint_url options, without the boto profile machinery).
+  # session_token/endpoint_url options, plus the shared-file profile
+  # machinery in AwsProfileCredentials).
   #
   # Semantics mirror the collection plugin's own run()/get_secret_value
   # (amazon.aws 10.x, GPL, read for parity): one GetSecretValue per term,
@@ -109,9 +111,22 @@ module Krikri
       region = options["region"]? || options["aws_region"]? ||
                ENV["AWS_REGION"]? || ENV["AWS_DEFAULT_REGION"]?
       return region unless region.nil? || region.empty?
+      profile_region = profile_config(options).try(&.["region"]?)
+      return profile_region if profile_region && !profile_region.empty?
       # AWSLookupBase's own pre-flight refusal, before any API call is made.
       raise Error.new("The amazon.aws.secretsmanager_secret plugin requires a region " \
                       "and none was found in configuration, environment variables or module parameters")
+    end
+
+    # The named profile's merged shared-file config (nil when the implicit
+    # default is absent). AwsProfileCredentials raises its own Error class;
+    # the dispatchers rescue AwsSecretLookup::Error, so the lookup keeps one
+    # error type at its boundary.
+    private def self.profile_config(options : Hash(String, String)) : Hash(String, String)?
+      explicit_name = explicit_profile_name(options)
+      AwsProfileCredentials.profile_config(explicit_name || "default", explicit: !explicit_name.nil?)
+    rescue ex : AwsProfileCredentials::Error
+      raise Error.new(ex.message)
     end
 
     private def self.endpoint(options : Hash(String, String), region : String) : URI
@@ -121,6 +136,12 @@ module Krikri
     end
 
     private def self.json_post(target : String, body : String, options : Hash(String, String)) : JSON::Any
+      # An explicitly named profile that is in neither shared file fails the
+      # boto session creation in real ansible (botocore's ProfileNotFound)
+      # even when explicit keys would satisfy the client - the lookup hands
+      # the profile to the session regardless.
+      profile_config(options)
+
       region = region(options)
       credentials = credentials(options)
 
@@ -163,6 +184,16 @@ module Krikri
       nil
     end
 
+    # botocore's chain order for a client without explicit keys: the AWS_*
+    # environment variables, then the shared config/credentials files (the
+    # profile named by aws_profile/AWS_PROFILE, default "default") - issue
+    # #2460: an SSO profile's role credentials live in the token cache plus
+    # the portal federation call, so profile resolution is not optional.
+    private def self.explicit_profile_name(options : Hash(String, String)) : String?
+      first_present(options["aws_profile"]?, options["profile"]?,
+        ENV["AWS_PROFILE"]?, ENV["AWS_DEFAULT_PROFILE"]?)
+    end
+
     private def self.credentials(options : Hash(String, String)) : Credentials
       access_key = first_present(options["access_key"]?, options["aws_access_key"]?,
         options["aws_access_key_id"]?, ENV["AWS_ACCESS_KEY_ID"]?, ENV["AWS_ACCESS_KEY"]?)
@@ -171,9 +202,16 @@ module Krikri
       session_token = first_present(options["session_token"]?, options["aws_session_token"]?,
         ENV["AWS_SESSION_TOKEN"]?, ENV["AWS_SECURITY_TOKEN"]?)
       return Credentials.new(access_key, secret_key, session_token) if access_key && secret_key
+
+      config = profile_config(options)
+      if config && (resolved = AwsProfileCredentials.resolve(config))
+        return Credentials.new(resolved.access_key, resolved.secret_key, resolved.session_token)
+      end
       # botocore's NoCredentialsError text, caught by the plugin's generic
       # ClientError/BotoCoreError handler like every other call failure.
       raise Error.new("Failed to retrieve secret: Unable to locate credentials")
+    rescue ex : AwsProfileCredentials::Error
+      raise Error.new(ex.message)
     end
 
     private def self.list_secrets(term : String, options : Hash(String, String)) : Array(String)
