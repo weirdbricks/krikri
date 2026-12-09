@@ -3,6 +3,7 @@ require "./variable_substitutor/templated_origin_span"
 require "./unsafe_values"
 require "./param_sentinels"
 require "./template_do_scanner"
+require "./template_syntax_error_text"
 require "./variable_substitutor/expression_read_paths"
 require "./variable_substitutor/expression_evaluator"
 require "./variable_substitutor/comparison_evaluator"
@@ -6427,7 +6428,7 @@ module Krikri
       # to Crinja instead.
       scan_strict_block_tags_for_undefined(text) if strict
       if strict && (stray = renderer.stray_end_tag_message(text) || Krikri::TemplateDoTagScanner.do_tag_error(text))
-        raise VariableSubstitutor::TemplateSyntaxError.new("Syntax error in template: #{stray}")
+        raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(stray))
       end
       # The bare-identifier scan above deliberately skips missing-attribute/
       # missing-key references (`groups['mdm']`, `groups.mdm`), so a block-tag
@@ -8289,11 +8290,11 @@ module Krikri
           next
         end
         if text[j] == '}' && state.quote.nil? && state.depth == 0
-          return "Syntax error in template: unexpected '}'"
+          return TemplateSyntaxErrorText.wrap("unexpected '}'")
         end
         j += 1
       end
-      "Syntax error in template: unexpected end of template, expected 'end of print statement'."
+      TemplateSyntaxErrorText.wrap("unexpected end of template, expected 'end of print statement'.")
     end
 
     # Per-character scan state for #find_mustache_close - split out so the

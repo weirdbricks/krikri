@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Install squid.conf] ******************************************************
+[ERROR]: Task failed: Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: Install squid.conf
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>
+Origin: <WORK>/templates/squid.conf.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in template: TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

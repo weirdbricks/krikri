@@ -7,6 +7,7 @@ require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
 require "../connection_types"
 require "../interpreter_not_found"
+require "../template_syntax_error_text"
 
 module Krikri
   class TaskExecutor
@@ -1818,7 +1819,7 @@ module Krikri
           # NOT the "Syntax error in expression" wording the unbraced
           # form's gate produces. Unrescued, the raise escaped substitute
           # itself and crashed the whole run instead of failing one task.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}Syntax error in template: #{ex.message}")
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{TemplateSyntaxErrorText.wrap(ex.message.to_s)}")
         rescue ex : PlusMinusOperandError
           # The `{{ }}`-wrapped form is a TEMPLATE render, and real words an
           # operand TypeError that kills one "Error rendering template:
@@ -5957,7 +5958,7 @@ module Krikri
         # store "Syntax error in template: No test named 'x'."). The
         # unknown-test raise previously escaped every rescue and crashed
         # the binary once the clause render ran strictly.
-        raise ChangedFailedWhenRenderSyntaxError.new("Syntax error in template: #{e.message}")
+        raise ChangedFailedWhenRenderSyntaxError.new(TemplateSyntaxErrorText.wrap(e.message.to_s))
       end
     end
 

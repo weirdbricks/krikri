@@ -1,5 +1,6 @@
 require "./executor"
 require "../unsafe_values"
+require "../template_syntax_error_text"
 
 module Krikri
   class TaskExecutor
@@ -3947,7 +3948,7 @@ module Krikri
           # unresolvable filter NAME gets the syntax-error wording).
           return resolving_value_error(key, e.message.to_s, e)
         rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
-          return resolving_value_error(key, "Syntax error in template: #{e.message}", e)
+          return resolving_value_error(key, TemplateSyntaxErrorText.wrap(e.message.to_s), e)
         rescue e
           # ChainTemplar wraps ANY exception raised while templating an arg
           # as "Error while resolving value for 'key'", so a lookup or

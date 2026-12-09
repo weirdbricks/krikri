@@ -8,6 +8,7 @@ require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
 require "../needle_lookup"
 require "../conditional_undefined_cause"
+require "../template_syntax_error_text"
 
 module Krikri
   class TaskExecutor
@@ -2757,7 +2758,7 @@ module Krikri
       # ansible compiles the variable's value when the loop source reads
       # it, and a `{% do %}` tag there is a hard syntax error (issue #322).
       if (do_error = Krikri::TemplateDoTagScanner.do_tag_error(raw))
-        raise VariableSubstitutor::TemplateSyntaxError.new("Syntax error in template: #{do_error}")
+        raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(do_error))
       end
       # A raw value that's a PURE block-tag expression (`{%- if ... -%}
       # ruby {%- else -%} ruby2.0 {%- endif -%}`, no `{{` at all) needs
@@ -4276,9 +4277,9 @@ module Krikri
           # for this OS", live-verified vs 2.19, Accelize.aws_fpga).
           raise resolving_value_error(key, e.message.to_s, e)
         rescue e : VariableSubstitutor::FilterEngine::UnknownFilterError
-          raise resolving_value_error(key, "Syntax error in template: #{e.message}", e)
+          raise resolving_value_error(key, TemplateSyntaxErrorText.wrap(e.message.to_s), e)
         rescue e : VariableSubstitutor::UnknownTestError
-          raise resolving_value_error(key, "Syntax error in template: #{e.message}", e)
+          raise resolving_value_error(key, TemplateSyntaxErrorText.wrap(e.message.to_s), e)
         rescue e : VariableSubstitutor::TemplateSyntaxError
           raise resolving_value_error(key, e.message.to_s, e)
         rescue e : Krikri::PipeLookupError | Krikri::FirstFoundLookupError | Krikri::PythonLookupRunner::LookupError | FilterPluginError | TestPluginError
@@ -6263,10 +6264,10 @@ module Krikri
             # (FilterFailureError) is a runtime failure no definition scan
             # should claim.
             next if e.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError)
-            next unless "Syntax error in template: #{e.message}" == message
+            next unless TemplateSyntaxErrorText.wrap(e.message.to_s) == message
             matches << {key, origin, raw}
           rescue e : VariableSubstitutor::UnknownTestError
-            next unless "Syntax error in template: #{e.message}" == message
+            next unless TemplateSyntaxErrorText.wrap(e.message.to_s) == message
             matches << {key, origin, raw}
           rescue
             # A `{%`-bearing value can fail to render in ways no
@@ -6486,13 +6487,13 @@ module Krikri
         return nil unless origin
         return ErrorBlock.origin_context(origin.path, origin.line, origin.column)
       end
-      if m = bare_msg.match(/\ASyntax error in template: No filter named '(.+)'\.\z/)
-        origin = unknown_filter_var_origin(task, m[1], template_path)
+      if m = TemplateSyntaxErrorText.unknown_filter_name(bare_msg)
+        origin = unknown_filter_var_origin(task, m, template_path)
         return nil unless origin
         return ErrorBlock.origin_context(origin.path, origin.line, origin.column)
       end
-      if m = bare_msg.match(/\ASyntax error in template: No test named '(.+)'\.\z/)
-        origin = unknown_test_var_origin(task, m[1], template_path)
+      if m = TemplateSyntaxErrorText.unknown_test_name(bare_msg)
+        origin = unknown_test_var_origin(task, m, template_path)
         return nil unless origin
         return ErrorBlock.origin_context(origin.path, origin.line, origin.column)
       end
@@ -6503,7 +6504,7 @@ module Krikri
       ErrorBlock.origin_context(origin.path, origin.line, origin.column)
     end
 
-    DO_TAG_SYNTAX_PREFIX = "Syntax error in template: Encountered unknown tag 'do'"
+    DO_TAG_SYNTAX_PREFIX = TemplateSyntaxErrorText.wrap(Krikri::TemplateDoTagScanner::UNKNOWN_TAG_DO)
 
     # The layered role-var merge every var-definition origin scan here
     # performs: the same order var_origin_for resolves a name's defining
@@ -6534,7 +6535,7 @@ module Krikri
     # *source* mentions win when exactly one does.
     private def do_tag_var_origin(task : Task, message : String, template_path : String? = nil) : FileVarOrigin?
       merged, origins = merged_role_var_layers(task)
-      bare = message.lchop("Syntax error in template: ")
+      bare = TemplateSyntaxErrorText.detail(message)
       source = template_path && File.file?(template_path) ? File.read(template_path) : nil
       matches = [] of FileVarOrigin
       named = [] of FileVarOrigin
@@ -8833,7 +8834,7 @@ module Krikri
         # unrecognized, the failure fell through to the generic
         # module-failure chain: a bogus "Module failed:"/"Action failed:"
         # middle segment and no caused-by block.
-        inner.starts_with?("Syntax error in template:") ||
+        TemplateSyntaxErrorText.prefixed?(inner) ||
         # An operand TypeError that killed a variable's own value is a failed
         # TEMPLATE render in real: the same two-level chain as the classes
         # above, with the caused-by Origin at that value's declaration
@@ -8865,7 +8866,7 @@ module Krikri
         # Same for the braced when:'s rendered-template wording class
         # (live-verified vs 2.19.11, issue #827: the block ends at the
         # when: token's Origin, no hint).
-        inner.starts_with?("Syntax error in template:") ||
+        TemplateSyntaxErrorText.prefixed?(inner) ||
         # A failed variable render ends the block at its Origin too
         # (live-verified vs 2.21.6, issue #1822: no hint after the
         # caused-by chain for the operand TypeError).

@@ -36,6 +36,12 @@
 #   wording rather than risk a wrong suffix.
 module Krikri
   module TemplateDoTagScanner
+    # Jinja's parser wording for the tag itself, before any "Jinja was
+    # looking for" suffix (see #do_message). Shared so the raise sites that
+    # only test for this prefix (executor_vars_context's origin scan,
+    # template_action_plugin's do-tag crash shape) do not respell it.
+    UNKNOWN_TAG_DO = "Encountered unknown tag 'do'"
+
     # End tokens an open block's body waits on - the parser's "Jinja was
     # looking for" list. Branch blocks (`if`/`for`) hand their body that
     # exact list, and their own `{% else %}` clause closes the branch list
@@ -124,7 +130,7 @@ module Krikri
       content = text[tag_open...close_at]
       word = first_tag_word(content)
       return {close_end, nil} unless word
-      return {close_end, frames.empty? ? "Encountered unknown tag 'do'." : do_message(frames.last)} if word == "do"
+      return {close_end, frames.empty? ? "#{UNKNOWN_TAG_DO}." : do_message(frames.last)} if word == "do"
       if word == "raw"
         # Raw bodies are literal text until their endraw tag - a `do`
         # inside one is content, not a statement (verified).
@@ -151,7 +157,7 @@ module Krikri
     # innermost block that needs to be closed is 'for'."
     private def self.do_message(frame : Frame) : String
       looking = frame.end_tokens.map { |token| "'#{token}'" }.join(" or ")
-      "Encountered unknown tag 'do'. Jinja was looking for the following tags: " \
+      "#{UNKNOWN_TAG_DO}. Jinja was looking for the following tags: " \
       "#{looking}. The innermost block that needs to be closed is '#{frame.tag}'."
     end
 
