@@ -215,6 +215,50 @@ describe "handler include_tasks display" do
       OUT
   end
 
+  it "binds a looped handler include's loop_var and index_var in its tasks" do
+    dir = File.tempname("handler-inc-loop-var")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "inner.yml"), <<-YAML)
+      - name: "inner {{ restart_target }} {{ restart_index }}"
+        debug:
+          msg: "on {{ restart_target }} at {{ restart_index }}"
+        delegate_to: "{{ restart_target }}"
+      YAML
+    File.write(File.join(dir, "site.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: trigger
+            command: /bin/true
+            notify: restart on each
+        handlers:
+          - name: restart on each
+            include_tasks: inner.yml
+            loop:
+              - localhost
+              - localhost
+            loop_control:
+              loop_var: restart_target
+              index_var: restart_index
+      YAML
+
+    status, output = run_fixture(dir)
+    # ansible-core 2.21.6: the loaded file's tasks see the include
+    # statement's own loop binding - the custom loop_var as the item's
+    # only name, plus index_var - in their name, their args and their
+    # delegate_to:, for every iteration (pgvillage.keepalived's rolling
+    # restart, issue #2480: none of them bound, so its first included
+    # task failed with "keepalived_restart_host is undefined").
+    status.success?.must_equal(true)
+    output.must_include("RUNNING HANDLER [inner localhost 0]")
+    output.must_include("RUNNING HANDLER [inner localhost 1]")
+    output.must_include("\"msg\": \"on localhost at 0\"")
+    output.must_include("\"msg\": \"on localhost at 1\"")
+    output.wont_include("is undefined")
+    output.wont_include("template error")
+    output.must_include("localhost                  : ok=5    changed=1")
+  end
+
   it "prints the included: line for a comment-only include file" do
     dir = File.tempname("handler-inc-empty")
     Dir.mkdir_p(dir)

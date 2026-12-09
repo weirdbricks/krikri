@@ -833,6 +833,13 @@ module Krikri
       # for this list AND for any further include below it.
       mark_tag_exempt(included_tasks)
       propagate_role_context(handler, included_tasks)
+      # A handler's include_tasks: inherits the handler's own loop binding
+      # exactly like a regular task's include does - through the one shared
+      # binder every run-time include path uses. Missing here, the loaded
+      # file's tasks saw NO item/loop_var at all, so pgvillage.keepalived's
+      # delegated restart failed with "'keepalived_restart_host' is
+      # undefined" (issue #2480).
+      propagate_include_loop_binding(handler, vars_context, included_tasks)
 
       {resolved_path, included_tasks, false}
     end
