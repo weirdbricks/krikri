@@ -26,6 +26,7 @@ module Krikri
       @paths : Hash(String, Array(Array(String))?)?
       @operand_names : Set(String)?
       @root_chain : Bool? = nil
+      @filter_root : Bool? = nil
       @member_preserving : Bool? = nil
 
       def initialize(@expr : String, @vars : Hash(String, JSON::Any))
@@ -88,6 +89,15 @@ module Krikri
           break
         end
         scope.try(&.accesses(name))
+      end
+
+      # Every name the expression reads, with the key/index paths it reads it
+      # through (nil for a whole-value read) - for a reader that has no fiber
+      # scope to ask because the operation never reaches the renderer, such
+      # as an unbraced `when:` clause evaluated as an expression (see
+      # VarSubstitutor#tagged_value_read_in_expression?).
+      def read_accesses : Hash(String, Array(Array(String))?)
+        paths || {} of String => Array(Array(String))?
       end
 
       # The key/index paths the operation in progress subscripts *name*
@@ -188,6 +198,45 @@ module Krikri
         accesses.any? { |access| tagged.any? { |path| ExpressionReadPaths.access_covers?(access, path) } }
       end
 
+      # Whether the operation being evaluated READS THROUGH a test or an
+      # operator to a member of *name* at one of *tagged*: `when:
+      # cfg[item] is not defined` renders the member it subscripts and warns
+      # for it (live-verified against 2.21.6, issue #2451's pure_ftpd warm
+      # phase), while a filter or a call only CONSUMES the container and
+      # builds a fresh value from it (`{{ r.results | length }}` prints
+      # nothing, issue #2296), and an object-only test (`cfg is defined`)
+      # reaches no member at all. A whole-value read is left to
+      # #finalizes_any?: the operation's own finalization decides whether it
+      # walks the members.
+      def self.reads_member_any?(name : String, tagged : Array(Array(String))) : Bool
+        return false if tagged.any?(&.empty?)
+        return false unless stack = @@scopes[Fiber.current]?
+        scope = nil
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          scope = candidate
+          break
+        end
+        return false unless scope
+        scope.reads_member_any?(name, tagged)
+      end
+
+      def reads_member_any?(name : String, tagged : Array(Array(String))) : Bool
+        return false if filter_root?
+        map = paths || return false
+        accesses = map[name]?
+        return false unless accesses
+        return false if accesses.empty?
+        accesses.any? { |access| tagged.any? { |path| ExpressionReadPaths.access_covers?(access, path) } }
+      end
+
+      # Whether the expression's root is a filter or a call, whose result is
+      # a value derived from (not the read subtree of) its operand.
+      private def filter_root? : Bool
+        paths
+        @filter_root || false
+      end
+
       # Whether reading the value at *access* walks the tagged value at
       # *path*: the access either hands back an ancestor of it, whose members
       # the finalization then renders, or lands inside the tagged value
@@ -245,6 +294,7 @@ module Krikri
           operands = Set(String).new
           root = KrikriJinja.parse_expression(@expr)
           @root_chain = chain_node?(root)
+          @filter_root = root.is_a?(KrikriJinja::Nodes::FilterNode) || root.is_a?(KrikriJinja::Nodes::CallExprNode)
           @operand_names = operands
           @member_preserving = member_preserving_filter_node?(root)
           collect(root, [] of String, collected, operands) ? collected : nil

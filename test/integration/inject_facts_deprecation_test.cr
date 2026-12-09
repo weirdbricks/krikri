@@ -4018,3 +4018,82 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item labe
     transcript.scan(/INJECT_FACTS_AS_VARS default to `True`/).empty?.must_equal(true)
   end
 end
+
+# ansible stores the OBJECT a set_fact: value template produced, so a fact read
+# that landed in one of its members stays tagged and EVERY later templating
+# operation reaching that member warns again - a with_<lookup>: source's own
+# invocation (unplaced), a when: clause that subscripts it (at the clause's
+# value token), the template file that renders it, and the per-item label
+# (live-verified against 2.21.6, issue #2451: apham0001.pure_ftpd's
+# `set_fact: pureftpd_config_compiled`, whose MaxClientsPerIP member is a
+# template reading ansible_processor_cores). The one decision lives in
+# VarSubstitutor#stored_tagged_value_paths and the one emitter in
+# VarSubstitutor#emit_stored_tagged_value_read_deprecation; these specs pin the
+# call sites routed through them.
+describe "INJECT_FACTS_AS_VARS deprecation from a set_fact's stored tagged value" do
+  # The set_fact write's own block, at the value it rendered.
+  WRITE_BLOCKS = 1
+
+  it "warns at each read that reaches the stored tagged member" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          cfg:
+            MaxClientsPerIP: "{{ ansible_processor_cores }}"
+            MaxClientsNumber: '10'
+        tasks:
+          - name: Compile
+            ansible.builtin.set_fact:
+              compiled: "{{ cfg }}"
+
+          - name: Read it through a with_dict source
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            with_dict: "{{ compiled }}"
+      PLAYBOOK
+
+    # The write, the lookup invocation, the msg read and the item label.
+    err.scan(/^Origin: /m).size.must_equal(WRITE_BLOCKS + 3)
+    err.must_include("[DEPRECATION WARNING]: While processing 'invoke_lookup()': INJECT_FACTS_AS_VARS")
+    err.must_include("[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS")
+    # The msg's own read is Origin'd at its value token, the label's is not -
+    # the two shapes the shared emitter decides between.
+    err.must_include(%(msg: "{{ item }}"))
+  end
+
+  it "warns at a when: clause subscripting the tagged member only" do
+    err = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          cfg:
+            MaxClientsPerIP: "{{ ansible_processor_cores }}"
+            MaxClientsNumber: '10'
+        tasks:
+          - name: Compile
+            ansible.builtin.set_fact:
+              compiled: "{{ cfg }}"
+
+          - name: Tagged member
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            when: compiled[item] is not defined
+            with_items:
+              - MaxClientsPerIP
+
+          - name: Untagged member
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            when: compiled[item] is not defined
+            with_items:
+              - MaxClientsNumber
+      PLAYBOOK
+
+    err.scan(/^Origin: /m).size.must_equal(WRITE_BLOCKS + 1)
+    err.must_include("when: compiled[item] is not defined")
+    err.must_include("^ column 13")
+  end
+end

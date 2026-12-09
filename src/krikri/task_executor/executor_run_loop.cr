@@ -1771,6 +1771,7 @@ module Krikri
           pending_delimiters_deprecation = delimiters_text
         end
         maybe_fact_alias_defined_deprecation(task, when_condition, vars_context)
+        maybe_tagged_value_read_deprecation(task, when_condition, vars_context)
         # A BLOCK's when: is only ever pre-evaluated here (to decide
         # whether the block runs at all); ansible evaluates it on the
         # block's CHILDREN, so the deprecation a fact-alias read raises

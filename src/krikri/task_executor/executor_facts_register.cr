@@ -819,7 +819,7 @@ module Krikri
       # A fresh write replaces whatever tagged values the previous value
       # carried; the loop register path re-records its own (see
       # VarSubstitutor#record_loop_result_tagged_paths).
-      VarSubstitutor.clear_registered_result_tagged_paths(host.name, name)
+      VarSubstitutor.clear_stored_tagged_value_paths(host.name, name)
     end
 
     # Real (2.19, live-verified) prints, on stderr immediately before the

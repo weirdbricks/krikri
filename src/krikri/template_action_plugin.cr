@@ -1116,6 +1116,14 @@ module Krikri
           elsif VarSubstitutor.top_level_fact_name?(read, template_vars)
             fact_origin = file_origin
             order << :fact
+          elsif VarSubstitutor.tagged_read_at?(read, @current_read_path, template_vars)
+            # The read reaches a value ansible tagged: a loop item holding
+            # one, or a stored variable's tagged member (issue #2451's
+            # pure_ftpd `config.j2` `{{ item.value }}` over the config dict
+            # a `set_fact:` compiled). The render's Origin is this file,
+            # like every other fact read in it.
+            fact_origin = file_origin
+            order << :fact
           end
         end
         if vars_origin.nil?

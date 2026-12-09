@@ -2007,6 +2007,44 @@ module Krikri
       value.size - value.lstrip.size
     end
 
+    # ansible tags the VALUE a deprecated fact read produced, and a loop item
+    # that IS such a value (or holds one) keeps that tag for every read inside
+    # the item's own templating operations. The item render's fact-read probe
+    # only sees the tag while the item's template still holds the fact read; a
+    # source the `set_fact:`/`register:` write already resolved renders
+    # nothing at all, so the stored value's own recorded paths decide where
+    # the tag sits inside each item (issue #2451: apham0001.pure_ftpd's
+    # `with_dict: "{{ pureftpd_config_compiled }}"` iterates
+    # `{'key': ..., 'value': 8}` items whose `value` member IS the
+    # `ansible_processor_cores` read). Placement is by the value's own
+    # identity - the descent real's per-value tags imply - so an untagged
+    # sibling stays silent.
+    private def seed_stored_tagged_item_paths(task : Task, vars_context : Hash(String, JSON::Any), host_name : String,
+                                              items : Array(JSON::Any),
+                                              tagged_item_paths : Array(Array(Array(String)))) : Nil
+      return unless template = task.loop_template
+      return unless name = VarSubstitutor.bare_reference_name(template)
+      paths = VarSubstitutor.stored_tagged_value_paths(host_name, name)
+      return if paths.empty?
+      source = vars_context[name]?
+      return unless source
+      items.each_with_index do |item, index|
+        next unless index < tagged_item_paths.size
+        seeded = [] of Array(String)
+        paths.each do |path|
+          value = VarSubstitutor.access_subtree(source, path) || next
+          if item == value
+            seeded << ([] of String)
+          elsif found = VarSubstitutor.unique_nested_value_path(item, value)
+            seeded << found
+          end
+        end
+        next if seeded.empty?
+        existing = tagged_item_paths[index]
+        tagged_item_paths[index] = existing + seeded.reject { |path| existing.includes?(path) }
+      end
+    end
+
     # Ansible resolves a task's module/action plugin before it ever
     # looks at what the loop would iterate over - an unresolvable module
     # is a fatal error regardless of whether the loop it's attached to
@@ -2112,6 +2150,7 @@ module Krikri
           end
         end
         mark_unsafe_loop_items(rendered_items) if unsafe_items
+        seed_stored_tagged_item_paths(task, vars_context, host_name, rendered_items, tagged_item_paths)
         rendered_items
       rescue ex : UndefinedVariableError
         # Same A/B/C scoping as resolve_loop_items_or_raise above (round
@@ -2523,6 +2562,12 @@ module Krikri
               unless passes
                 skipped_items[idx] = SkippedLoopItem.new(item_label, @last_false_condition,
                   ResultDisplay.result_deprecations_since(item_deprecation_start))
+                # This iteration's own clause reads (a fact, a tagged stored
+                # value) display ahead of its skip line, like every other
+                # item's blocks - real prints them from the item's
+                # DeferredWarningContext, before the line the item's skip
+                # produces (live-verified vs 2.21.6).
+                item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
                 next nil
               end
             end
@@ -2802,6 +2847,10 @@ module Krikri
             # trip) would put skips ahead of the changed/ok lines.
             skipped_items[idx] = SkippedLoopItem.new(item_lbl, @last_false_condition,
               ResultDisplay.result_deprecations_since(item_deprecation_start))
+            # The iteration's own clause reads display ahead of its skip
+            # line, like every other item's blocks (see the one-at-a-time
+            # path's identical record).
+            item_deprecation_ranges[idx] = {item_deprecation_start, ResultDisplay.task_deprecation_capture_size}
             next
           end
         rescue ex : WhenEvaluationError
