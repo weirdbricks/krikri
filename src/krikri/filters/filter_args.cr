@@ -1,4 +1,5 @@
 require "json"
+require "../task_executor/result_display"
 
 module Krikri
   module VariableSubstitutor
@@ -20,14 +21,68 @@ module Krikri
       # value instead of resolving `mountinfo.device` as the variable
       # reference it is.
       # Whether `default(...)`'s optional second (boolean) argument is
-      # present and true - a bare `true` literal, the only spelling real
-      # roles use for this filter's own boolean arg (unlike a general
-      # expression, which could also be a variable reference, but no
-      # real usage seen so far needs that). Python's capital-T `True`
-      # spelling is accepted too - it was previously silently ignored
-      # (treated as false), which Jinja2 would honor.
-      private def default_boolean_arg?(args : String) : Bool
-        split_top_level_args(args)[1]?.try(&.strip).in?("true", "True")
+      # present and true. ansible validates its PYTHON TYPE before anything
+      # else (ansible_default's `validate_arg_type('boolean', boolean,
+      # bool)`), so a role that passes its intended fallback second -
+      # michaelsjp.ansible_role_bootstrap's
+      # `bootstrap_hc_utils_version|default('', '0.0.3-1_all')` in its
+      # hc-utils URL - fails the task instead of rendering the empty-string
+      # fallback and downloading a bogus file name (issue #2487). Python's
+      # capital-T `True` spelling is accepted too - it was previously
+      # silently ignored (treated as false), which Jinja2 would honor.
+      #
+      # Only a value this engine can actually TYPE is judged: an argument
+      # that comes back as its own source text is a name nothing defines or
+      # an expression these resolvers don't parse, and failing a task on
+      # that would turn an engine gap into a false divergence - it keeps
+      # the old lenient read instead.
+      private def default_boolean_arg?(args : String, plugin_name : String) : Bool
+        second = split_top_level_args(args)[1]?.try(&.strip)
+        return false if second.nil? || second.empty?
+        value = resolve_expression(second)
+        return value.as_bool if value.raw.is_a?(Bool)
+        return false if (raw = value.raw).is_a?(String) && raw == second
+
+        cause = "The 'boolean' argument must be of type 'bool', not '#{python_arg_type_name(value)}'."
+        # ansible's validate_arg_type hands the offending value to the
+        # exception as its `obj`, so Display appends an Origin-less record
+        # holding that value's str() - a None carries no context at all and
+        # leaves the cause on the wrapper line (live-verified vs 2.21.6).
+        record = if value.raw.nil?
+                   nil
+                 else
+                   "#{cause}\nOrigin: <unknown>\n\n#{ResultDisplay.shorten_event_source(python_str(value))}"
+                 end
+        raise Krikri::FilterPluginError.new("The filter plugin '#{plugin_name}' failed: #{cause}", cause, record)
+      end
+
+      # Python's native_type_name(), the spelling validate_arg_type quotes
+      # back at the caller.
+      private def python_arg_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil     then "NoneType"
+        when Bool    then "bool"
+        when Int64   then "int"
+        when Float64 then "float"
+        when String  then "str"
+        when Array   then "list"
+        when Hash    then "dict"
+        else              "object"
+        end
+      end
+
+      # Python's str() for the shapes a rejected argument can take: a list
+      # renders as "['a', 'b']" and a mapping as "{'k': v}", never this
+      # engine's JSON text.
+      private def python_str(value : JSON::Any) : String
+        case value.raw
+        when Array, Hash
+          ResultDisplay.python_repr(value)
+        when Nil
+          "None"
+        else
+          as_string(value)
+        end
       end
 
       private def resolve_default_arg(args : String) : JSON::Any

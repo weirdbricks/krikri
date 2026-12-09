@@ -299,6 +299,42 @@ module Krikri
       end
     end
 
+    # jinja2's default()/d() take (value, default_value, boolean): ansible
+    # validates that THIRD parameter as a real bool before doing anything
+    # else (`validate_arg_type('boolean', boolean, bool)` is ansible_default's
+    # first statement), so a role that writes its intended fallback in that
+    # slot fails the task with the argument's own Python type name instead of
+    # rendering the empty-string fallback. Re-registering the engine's own
+    # block on top of itself adds that check while every other call keeps the
+    # builtin's undefined/falsy semantics (issue #2487).
+    private def self.override_default_filter(name : String) : Nil
+      builtin = KrikriJinja.default_engine.filters[name]?
+      return unless builtin
+      KrikriJinja.register_default_filter(name) do |value, args, kwargs, ctx|
+        boolean = kwargs["boolean"]? || args[1]? || KrikriJinja::AnyValue.new(false)
+        unless boolean.raw.is_a?(Bool)
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin '#{default_plugin_name(name)}' failed: " \
+            "#{default_boolean_failure(boolean.raw)}", 0)
+        end
+        builtin.call(value, args, kwargs, ctx)
+      end
+    end
+
+    # ansible names the plugin by the spelling the caller wrote, an alias
+    # included (`| d('', 'x')` reports 'ansible.builtin.d', live-verified vs
+    # 2.21.6).
+    private def self.default_plugin_name(name : String) : String
+      name.includes?('.') ? name : "ansible.builtin.#{name}"
+    end
+
+    # validate_arg_type's two spellings: an Undefined Marker trips before the
+    # type name is ever appended, so that branch has no "not ..." suffix.
+    private def self.default_boolean_failure(raw) : String
+      return "The 'boolean' argument must be of type 'bool'." if raw.is_a?(KrikriJinja::Undefined)
+      "The 'boolean' argument must be of type 'bool', not '#{py_raw_type_name(raw)}'."
+    end
+
     # Python's `str()` of a JSON value, for tests that read their operand as
     # text (path and pattern tests).
     def self.py_str(value : JSON::Any) : String
@@ -976,6 +1012,19 @@ module Krikri
       KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|
         JSON::Any.new(ansible_bool(value))
       end
+
+      # ansible validates default()'s `boolean` flag (jinja2's third parameter)
+      # as a real bool before it does anything else
+      # (`validate_arg_type('boolean', boolean, bool)` in ansible_default), so
+      # a role that puts its intended fallback in that slot -
+      # michaelsjp.ansible_role_bootstrap's
+      # `bootstrap_hc_utils_version|default('', '0.0.3-1_all')` in its
+      # hc-utils URL - fails the task with the argument's own type name
+      # instead of quietly rendering the empty-string fallback (issue #2487).
+      # The engine's builtin still answers every other call, so the
+      # undefined/falsy rules stay the engine's own.
+      override_default_filter("default")
+      override_default_filter("d")
 
       # ternary is a PASS-THROUGH filter in real Jinja2/Ansible: the filter
       # receives its arguments as Python objects and returns one of them
