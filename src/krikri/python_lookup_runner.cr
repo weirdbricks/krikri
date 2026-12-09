@@ -224,13 +224,49 @@ module Krikri
                   else
                     "The lookup plugin '#{name}' failed#{detail.empty? ? "." : ": #{detail}"}"
                   end
-        raise LookupUnavailableError.new(kind, message)
+        raise LookupUnavailableError.new(kind, message,
+          chained: kind == "load" && result["chained"]?.try(&.as_bool?) == true)
       end
       LookupOutcome.new(
         value: result["result"]? || JSON::Any.new(nil),
         sequence: result["sequence"]?.try(&.as_bool?) != false,
         type_repr: result["type"]?.try(&.as_s?) || "<class 'NoneType'>"
       )
+    end
+
+    # The plugin's own LOAD failure for *source* - for a caller to raise -
+    # or nil when it imports cleanly. Ansible's lookup() asks its plugin
+    # loader for the plugin - find plus IMPORT of the file - before it
+    # templates the lookup terms, so a plugin whose imports fail is
+    # reported ahead of an undefined term beside it:
+    # maxrainer.firewall_generic's `lookup('rules', fw_rules_file)` has
+    # `fw_rules_file` undefined, but its `rules` plugin imports pandas, and
+    # ansible-core reports only "The lookup plugin 'rules' failed to load:
+    # No module named 'pandas'" (issue #2496). Only the load half runs here
+    # - a plugin's run() must never see placeholder terms from a caller
+    # that could not resolve them.
+    #
+    # nil for every outcome that is not a load failure: an unavailable
+    # mechanism (no python3, no importable ansible), a file without a
+    # LookupModule (which degrades like any other unavailable plugin), or
+    # a plugin that loads fine - the caller's own term handling decides
+    # those, exactly as before.
+    def load_error(name : String, source : String) : LookupUnavailableError?
+      result = begin
+        run_wrapper({
+          "path"      => source,
+          "name"      => name,
+          "load_only" => true,
+        })
+      rescue SpawnError
+        return nil
+      end
+      return nil unless result
+      return nil if result["ok"]?.try(&.as_bool?)
+      return nil unless result["kind"]?.try(&.as_s?) == "load"
+      LookupUnavailableError.new("load",
+        "The lookup plugin '#{name}' failed to load: #{result["error"]?.try(&.as_s?) || "unknown error"}",
+        chained: result["chained"]?.try(&.as_bool?) == true)
     end
 
     # Distinguishes "the mechanism is not available on this controller"
@@ -241,7 +277,16 @@ module Krikri
     class LookupUnavailableError < LookupError
       getter kind : String
 
-      def initialize(@kind : String, message : String)
+      # Whether the plugin's load failure carried a wrapped cause of its
+      # own (raised from inside an `except` block, or with `raise ... from`),
+      # which ansible's Display walks as one more Origin-less stanza. A
+      # plugin file whose module-level import of a missing package fails
+      # raises the bare ImportError, with no chain - that one stays inline
+      # on the params stanza (live-verified vs 2.21.6, issue #2496 vs
+      # hashi_vault's wrapped hvac import).
+      getter? chained : Bool
+
+      def initialize(@kind : String, message : String, @chained : Bool = false)
         super(message)
       end
 
@@ -335,6 +380,16 @@ module Krikri
           # stand-in below provides.
           name = getattr(exc, "name", None)
           return bool(name) and name.split(".")[0] == "ansible"
+
+
+      def _chained(exc):
+          # ansible's Display walks a load failure's OWN cause only when the
+          # plugin raised from inside an `except` block - the
+          # community.hashi_vault lookup's wrapped "Failed to import the
+          # required Python library (hvac)" is one such record, while a
+          # plugin file whose module-level `import pandas` fails raises the
+          # bare ImportError and has no chain at all.
+          return exc.__cause__ is not None or exc.__context__ is not None
 
 
       def _install_ansible_shim():
@@ -649,7 +704,8 @@ module Krikri
                                 % exc}))
                   return
               sys.stdout.write(json.dumps(
-                  {"ok": False, "kind": "load", "error": str(exc)}))
+                  {"ok": False, "kind": "load", "error": str(exc),
+                   "chained": _chained(exc)}))
               return
           plugin_class = getattr(module, "LookupModule", None)
           if plugin_class is None or not isinstance(plugin_class, type) or \
@@ -658,6 +714,14 @@ module Krikri
                   {"ok": False, "kind": "not_found",
                    "error": "no LookupModule subclass of LookupBase in %s"
                             % payload.get("path")}))
+              return
+          if payload.get("load_only"):
+              # The caller only asks whether ansible's loader could import
+              # the file (it runs before the lookup terms are templated);
+              # there is nothing to instantiate or run.
+              sys.stdout.write(json.dumps({"ok": True, "result": None,
+                                           "sequence": True,
+                                           "type": "<class 'NoneType'>"}))
               return
           instance = _instantiate(module, plugin_class,
                                   os.path.basename(payload.get("path")).rsplit(".", 1)[0])

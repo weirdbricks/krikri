@@ -78,6 +78,13 @@ module Krikri
     # (see Executor#resolving_value_error) so the finalization chain's
     # innermost stanza points there instead of at the calling task param.
     property template_origin : String?
+
+    # Whether the lookup-plugin LOAD failure this carries had a wrapped
+    # cause of its own, which ansible's Display walks as one more
+    # Origin-less stanza. nil when the failure did not come from a
+    # dispatched plugin load at all - the chain display then keeps its
+    # historic split (see Executor#resolving_value_error).
+    property lookup_load_chained : Bool?
   end
 
   # A `lookup('template', ...)` file that READS a variable nothing
