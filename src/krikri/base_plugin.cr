@@ -21,6 +21,7 @@ require "./plugin_helpers/invocation_serial"
 require "./plugin_helpers/controlling_tty"
 require "./plugin_helpers/ansible_splitlines"
 require "./plugin_helpers/module_crash_wording"
+require "./plugin_helpers/get_bin_path"
 
 # Every plugin binary writes its result JSON to stdout once; keep a closed
 # pipe a catchable IO::Error on Crystal 1.22+ (see the file for why).
@@ -495,9 +496,12 @@ module Krikri
 
     # module_utils get_bin_path(required=True) failure text: the module
     # process's PATH plus /sbin, /usr/sbin, /usr/local/sbin when missing from
-    # it and present on disk, with the executable name double-quoted.
+    # it and present on disk, with the executable name double-quoted. The
+    # wording itself lives in PluginHelpers::GetBinPath so the plugins that
+    # probe on the target and the ones that only list a local PATH cannot
+    # drift apart.
     protected def missing_executable_message(name : String) : String
-      %(Failed to find required executable "#{name}" in paths: #{missing_executable_search_paths.join(':')})
+      PluginHelpers::GetBinPath.missing_executable_error(name, missing_executable_search_paths.join(':'))
     end
 
     # The directory list get_bin_path searches, in order, and the list it
@@ -510,16 +514,11 @@ module Krikri
     # own PATH (live-verified vs 2.21.6, issue #1992).
     protected def missing_executable_search_paths : Array(String)
       paths = (task_environment.try(&.["PATH"]?) || ENV["PATH"]? || "").split(':')
-      {"/sbin", "/usr/sbin", "/usr/local/sbin"}.each do |dir|
+      PluginHelpers::GetBinPath::SBIN_DIRS.each do |dir|
         paths << dir if !paths.includes?(dir) && Dir.exists?(dir)
       end
       paths
     end
-
-    # Directories searched beyond $PATH by Ansible's get_bin_path
-    # Observed behavior: PATH first, then /sbin,
-    # /usr/sbin, /usr/local/sbin.
-    private BIN_EXTRA_DIRS = %w[/sbin /usr/sbin /usr/local/sbin]
 
     @bin_searched_paths = ""
 
@@ -530,28 +529,9 @@ module Krikri
     # returns the resolved absolute path (or nil when nothing
     # executable is found anywhere).
     protected def find_required_binary(name : String) : String?
-      dirs = %($(printf '%s' "$PATH" | tr ':' ' ') #{BIN_EXTRA_DIRS.join(' ')})
-      script = <<-SH
-        searched=""
-        found=""
-        for d in #{dirs}; do
-          case ":$searched:" in *":$d:"*) continue ;; esac
-          searched="${searched:+$searched:}$d"
-          if [ -z "$found" ] && [ -x "$d/#{name}" ]; then found="$d/#{name}"; fi
-        done
-        printf 'searched=%s\n' "$searched"
-        printf 'found=%s\n' "$found"
-        SH
-
-      searched = ""
-      found = ""
-      remote_exec(script)[:stdout].to_s.each_line do |line|
-        key, _, value = line.strip.partition("=")
-        searched = value if key == "searched"
-        found = value if key == "found"
-      end
+      found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, name)
       @bin_searched_paths = searched
-      found.empty? ? nil : found
+      found
     end
 
     # Python str(timedelta) for a sub-day span: H:MM:SS.ffffff

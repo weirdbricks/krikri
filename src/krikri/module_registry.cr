@@ -264,18 +264,30 @@ module Krikri
       # the graceful unavailable-module skip diverged - real fails the task
       # with get_bin_path's "Failed to find required executable \"brew\""
       # and stops the play (rc=2) where krikri skipped and moved on (rc=4).
-      # plugins/homebrew.cr ports that module. The community.general.homebrew
-      # FQCN spelling stays deliberately unregistered (KNOWN_MISSING.md's
-      # macOS-first limit for the linuxbrew roles).
+      # plugins/homebrew.cr ports that module; the community.general FQCN is
+      # registered below (issue #2472).
       "ansible.builtin.homebrew",
+      # community.general.homebrew (issue #2472, wayofdev.dock on ubuntu):
+      # the FQCN spelling used to be left unregistered, so a role writing
+      # it explicitly got the unavailable-module skip where real runs the
+      # collection module - "'Dockutil | Install for macOS using brew' uses
+      # unimplemented plugin: community.general.homebrew", skipping:, rc=4
+      # against real's failed brew lookup and rc=2. Whether the task aborts
+      # the host is what the rest of the play hangs on: krikri carried on
+      # into the role's remove.yml and failed there instead. Both spellings
+      # now reach plugins/homebrew.cr.
+      "community.general.homebrew",
       # ansible.builtin.homebrew_cask (issue #1587,
       # rooland-provisioning.atom-editor): the same builtin-runtime redirect
       # (ansible_builtin_runtime.yml sends it to
       # community.general.homebrew_cask) and the same symptom - real runs
       # the module, which fails get_bin_path's brew lookup on a Linux host,
       # while krikri skipped the task ("uses unimplemented plugin") and
-      # exited rc=4. plugins/homebrew_cask.cr ports that module.
+      # exited rc=4. plugins/homebrew_cask.cr ports that module, so the
+      # canonical FQCN is registered beside the builtin one for the same
+      # reason as homebrew above (#2472).
       "ansible.builtin.homebrew_cask",
+      "community.general.homebrew_cask",
       # osx_defaults (issue #2238, ayltai.macos_setup): ansible-core's own
       # runtime redirect sends the bare `osx_defaults:` every macOS role
       # writes to community.general.osx_defaults, and real RUNS it - on a

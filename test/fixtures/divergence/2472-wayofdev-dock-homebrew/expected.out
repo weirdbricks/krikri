@@ -1,0 +1,73 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [wayofdev.dock : Dockutil | Include | General validation tasks] ***********
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=action)
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=display)
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=sort)
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=section)
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=view)
+included: <WORK>/roles/wayofdev.dock/tasks/validate-all.yml for localhost => (item=type)
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "action" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "display" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "sort" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "section" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "view" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "type" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil | Include | Other validation tasks] *************
+included: <WORK>/roles/wayofdev.dock/tasks/validate-pos.yml for localhost
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains valid "position" items] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that dockitems array contains path if action is add] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil - Validation | Make sure that each item contains label] ***
+skipping: [localhost]
+
+TASK [wayofdev.dock : Dockutil | Include | Install dockutil] *******************
+included: <WORK>/roles/wayofdev.dock/tasks/install.yml for localhost
+
+TASK [wayofdev.dock : Dockutil | Check if app is already installed] ************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'dockutil'
+Origin: <WORK>/roles/wayofdev.dock/tasks/install.yml:3:3
+
+1 ---
+2
+3 - name: Dockutil | Check if app is already installed
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": "dockutil -V", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [wayofdev.dock : Dockutil | Should we install] ****************************
+ok: [localhost]
+
+TASK [wayofdev.dock : Dockutil | Install for macOS using brew] *****************
+[ERROR]: Task failed: Module failed: Failed to find required executable "brew" in paths: /usr/local/bin:/usr/local/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/roles/wayofdev.dock/tasks/install.yml:17:3
+
+15     - dock-install
+16
+17 - name: Dockutil | Install for macOS using brew
+     ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"brew\" in paths: /usr/local/bin:/usr/local/sbin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=1    skipped=9    rescued=0    ignored=1   
+

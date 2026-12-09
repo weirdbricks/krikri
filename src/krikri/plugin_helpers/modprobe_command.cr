@@ -44,24 +44,6 @@ module Krikri
         command << "-n" if check_mode
         command.join(' ')
       end
-
-      # Parses the ModprobePlugin binary-resolution probe's output
-      # (`searched=`/`found=` lines): the resolved modprobe path (nil
-      # when the binary is missing - the caller must then fail with
-      # Ansible's get_bin_path(required=True) message BEFORE any
-      # state check, not report "already unloaded" success) and the
-      # colon-joined list of directories actually searched, for that
-      # message's "in paths: ..." tail.
-      def self.parse_bin_probe(stdout : String) : NamedTuple(path: String?, searched_paths: String)
-        path = nil
-        searched = ""
-        stdout.each_line do |line|
-          key, _, value = line.strip.partition('=')
-          path = value.empty? ? nil : value if key == "found"
-          searched = value if key == "searched"
-        end
-        {path: path, searched_paths: searched}
-      end
     end
   end
 end

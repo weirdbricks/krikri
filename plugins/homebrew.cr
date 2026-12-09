@@ -16,9 +16,10 @@ module Krikri
   # (rc=4). Ported from community.general's modules/homebrew.py (11.x,
   # same file on main).
   #
-  # The community.general FQCN spelling stays deliberately unregistered
-  # (KNOWN_MISSING.md's macOS-first limit for the linuxbrew roles) - only
-  # the builtin spelling the core runtime redirects resolves here.
+  # Both spellings resolve here (issue #2472): a role writing
+  # `community.general.homebrew:` explicitly - wayofdev.dock does - gets
+  # the same brew lookup, and the same failed task, as the builtin
+  # spelling instead of the unavailable-module skip.
   class HomebrewPlugin < BasePlugin
     DEFAULT_BREW_PATHS = "/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin"
 
@@ -120,7 +121,7 @@ module Krikri
       # brew is nowhere renders BARE in the result msg (live-verified vs
       # 2.19.11) with the collapsed chain only in the [ERROR] block - the
       # plain fail_json shape, unlike the crash shape above.
-      found, searched = find_brew(path_list)
+      found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, "brew", path_list)
       return PluginResult.new(changed: false, failed: true,
         msg: PluginHelpers::GetBinPath.missing_executable_error("brew", searched)) unless found
 
@@ -178,42 +179,6 @@ module Krikri
 
     private def valid_brew_path?(path : String) : Bool
       !path.matches?(VALID_BREW_PATH_RE)
-    end
-
-    # basic.py get_bin_path's search construction, on the target: existing
-    # opt_dirs, then $PATH entries as-is (empties included in the reported
-    # list, skipped in the search), then the existing sbin dirs basic.py
-    # appends when not already present. Returns the resolved brew path (or
-    # nil) plus the exact colon-joined list the ValueError reports.
-    private def find_brew(opt_dirs : Array(String)) : {String?, String}
-      dirs = opt_dirs.map { |dir| Process.quote(dir) }.join(" ")
-      script = <<-SH
-        found=""
-        searched=""
-        for d in #{dirs}; do
-          [ -n "$d" ] || continue
-          [ -e "$d" ] || continue
-          searched="${searched:+$searched:}$d"
-          if [ -z "$found" ] && [ -f "$d/brew" ] && [ -x "$d/brew" ]; then found="$d/brew"; fi
-        done
-        for d in $(printf '%s' "$PATH" | tr ':' ' '); do
-          searched="${searched:+$searched:}$d"
-          if [ -n "$d" ] && [ -z "$found" ] && [ -f "$d/brew" ] && [ -x "$d/brew" ]; then found="$d/brew"; fi
-        done
-        for d in /sbin /usr/sbin /usr/local/sbin; do
-          case ":$searched:" in *":$d:"*) continue ;; esac
-          [ -e "$d" ] || continue
-          searched="${searched:+$searched:}$d"
-          if [ -z "$found" ] && [ -f "$d/brew" ] && [ -x "$d/brew" ]; then found="$d/brew"; fi
-        done
-        printf '%s\\n%s' "$found" "$searched"
-        SH
-
-      result = remote_exec(script)
-      found, _, searched = result[:stdout].to_s.partition("\n")
-      found = found.strip
-      searched = searched.strip
-      {found.empty? ? nil : found, searched}
     end
 
     # run_command with the module's own environ update: LANGUAGE/LC_ALL

@@ -1,0 +1,26 @@
+---
+# The play krikri-role-tester generates for wayofdev.dock (ubuntu round
+# 1796798781), cut down to the role's own tasks - only the play is adapted to
+# run against localhost (the round ran it against its testhost inventory).
+#
+# The role is macOS-only but nothing in it is gated on the platform, so
+# `install.yml`'s ungated `community.general.homebrew:` task is what decides
+# the rest of the play: real ansible RUNS the collection module, which fails
+# get_bin_path's brew lookup and drops the host, while krikri dropped the task
+# as an unimplemented plugin and ran on into remove.yml.
+#
+# Fact gathering is off because the failing task needs no facts, and
+# ansible-core 2.21.6 gathers them without printing a task (krikri still
+# prints its Gathering Facts block, a separate divergence).
+#
+# PATH is the corpus harness's own (a get_bin_path failure names every
+# directory it searched, so an inherited PATH would differ per host); it is
+# deliberately NOT set through the play's `environment:` keyword, because that
+# keyword is itself a live krikri divergence for tasks inside an
+# include_tasks file - real applies it there, krikri does not - and this case
+# must pin the homebrew lookup, not that bug.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - wayofdev.dock

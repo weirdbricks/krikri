@@ -199,22 +199,10 @@ module Krikri
     # searched directories for the failure message. Returns nil when no
     # executable is found anywhere.
     private def find_modprobe_binary : String?
-      dirs = %($(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')})
-      script = <<-SH
-      searched=""
-      found=""
-      for d in #{dirs}; do
-        case ":$searched:" in *":$d:"*) continue ;; esac
-        searched="${searched:+$searched:}$d"
-        if [ -z "$found" ] && [ -x "$d/modprobe" ]; then found="$d/modprobe"; fi
-      done
-      printf 'searched=%s\n' "$searched"
-      printf 'found=%s\n' "$found"
-      SH
-
-      parsed = PluginHelpers::ModprobeCommand.parse_bin_probe(remote_exec(script)[:stdout].to_s)
-      @modprobe_searched_paths = parsed[:searched_paths]
-      parsed[:path]
+      found, searched = PluginHelpers::GetBinPath.find(
+        ->(cmd : String) { remote_exec(cmd) }, "modprobe", extra_dirs: EXTRA_BIN_DIRS)
+      @modprobe_searched_paths = searched
+      found
     end
 
     # Real modprobe.py's failure exits (load_module/unload_module) are
