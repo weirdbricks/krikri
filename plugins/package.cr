@@ -1176,6 +1176,11 @@ module Krikri
       )
     end
 
+    # A shell glob spec - dnf's own package-argument pattern syntax.
+    private def dnf_glob_spec?(spec : String) : Bool
+      spec.includes?('*') || spec.includes?('?') || spec.includes?('[')
+    end
+
     # Per-name resolution of the requested specs against the host (the
     # probe chain the pre-install "already installed?" check has always
     # run, now captured instead of reduced to one aggregate boolean):
@@ -1248,7 +1253,7 @@ module Krikri
             available[pkg] = pkg
           end
         else
-          has_glob = pkg.includes?('*') || pkg.includes?('?') || pkg.includes?('[')
+          has_glob = dnf_glob_spec?(pkg)
           probe = batchable.includes?(pkg) ? probes[pkg]? : nil
           if probe.nil?
             classify_dnf_name_individually(pkg, has_glob, statuses, installed, available)
@@ -1348,6 +1353,52 @@ module Krikri
       result[:exit_code] == 0 && !out.empty? && !out.includes?('\n') ? out : pkg
     end
 
+    # Every installed NEVRA a glob spec matches, epoch included - the
+    # expansion ansible's dnf module gets from base.remove(), which marks
+    # each installed package whose name the pattern matches (live-verified
+    # on Rocky 9: `name: "nmap*" state: absent` removes and reports both
+    # nmap and nmap-ncat).
+    #
+    # `rpm -q <glob>` cannot answer it: rpm pattern-matches the installed
+    # database only for `rpm -qa`, and `rpm -q 'nmap*'` prints "package
+    # nmap* is not installed" and exits 1 even on a host with nmap
+    # installed - which is why a wildcard removal never reached dnf.
+    private def dnf_installed_glob_nevras(spec : String) : Array(String)
+      result = remote_exec("rpm -qa --qf '#{DNF_NEVRA_QF}\\n' #{shell_single_quote(spec)}")
+      return [] of String if result[:exit_code] != 0
+      result[:stdout].each_line.map(&.strip).reject(&.empty?).to_a
+    end
+
+    # What a `state: absent` request removes and the results entries to
+    # report for it: one "Removed: <nevra>" per installed RPM (every match
+    # for a glob, see dnf_installed_glob_nevras), the spec text itself when
+    # rpm cannot name it, and none for the Virtual specs whose removal the
+    # transaction still attempts. `matched` names the specs that produced a
+    # removal entry, so the caller reports every other spec as "No match
+    # for argument: <spec>".
+    private def dnf_absent_removal_plan(names : Array(String), statuses : Hash(String, DnfSpecResolution), installed : Hash(String, String)) : NamedTuple(targets: Array(String), removed: Array(String), matched: Set(String))
+      targets = [] of String
+      removed = [] of String
+      matched = Set(String).new
+      names.each do |pkg|
+        case statuses[pkg]?
+        when DnfSpecResolution::Installed
+          targets << pkg
+          matched << pkg
+          removed << "Removed: #{installed[pkg]? || pkg}"
+        when DnfSpecResolution::Virtual
+          targets << pkg
+        else
+          matches = dnf_glob_spec?(pkg) ? dnf_installed_glob_nevras(pkg) : [] of String
+          next if matches.empty?
+          targets << pkg
+          matched << pkg
+          matches.each { |nevra| removed << "Removed: #{nevra}" }
+        end
+      end
+      {targets: targets, removed: removed.sort!, matched: matched}
+    end
+
     # A `dnf list`/`dnf check-update` package row ("tar.x86_64
     # 2:1.34-13.el9_8 baseos", aligned columns or single spaces) parsed
     # into {name, nevra} - the NEVRA spelling the dnf module's own
@@ -1413,7 +1464,7 @@ module Krikri
     # package - exact for a plain spec, fnmatch for a glob spec (dnf's
     # own shell-glob semantics for package arguments).
     private def dnf_spec_matches?(spec : String, row_name : String) : Bool
-      if spec.includes?('*') || spec.includes?('?') || spec.includes?('[')
+      if dnf_glob_spec?(spec)
         pattern = Regex.escape(spec).gsub("\\*", ".*").gsub("\\?", ".")
         Regex.new("\\A#{pattern}\\z").matches?(row_name)
       else
@@ -1711,20 +1762,10 @@ module Krikri
         if failure = dnf_fill_sack_metadata_failure
           return failure
         end
-        if @check_mode
-          # Real's check-mode result (issue #753): "Removed: <installed
-          # nevra>" entries for every owned RPM, "No match for argument:
-          # <spec>" lines for everything else - dnf's own arg-parse
-          # misses lead the transaction's removals in the `results` list,
-          # and the msg is the ordinary "Nothing to do" no-op when
-          # nothing was owned.
-          removed = names.select { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
-            .map { |pkg| "Removed: #{installed_nevras[pkg]? || pkg}" }.sort!
-          no_match = names.reject { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
-            .map { |pkg| "No match for argument: #{pkg}" }
-          return dnf_check_mode_transaction_result(!removed.empty?, no_match + removed)
-        end
-        # Real's absent path calls base.remove() for EVERY spec and keeps
+        # What this request removes and how real reports it - see
+        # dnf_absent_removal_plan, which is also where a glob spec's every
+        # installed match ("Removed:" once per RPM) comes from. Real's
+        # absent path calls base.remove() for EVERY spec and keeps
         # going when one is a MarkingError ("No match for argument:
         # <spec>" just lands in results), so only the INSTALLED half of a
         # mixed list reaches the transaction: `name: chrony,ntp` with
@@ -1733,16 +1774,20 @@ module Krikri
         # that task a no-op, so idiv_biodiversity.systemd_timesyncd's
         # purge task reported ok where ansible-playbook reported changed
         # (issue #2173).
-        to_remove = names.select do |pkg|
-          status = installed_status[pkg]?
-          status == DnfSpecResolution::Installed || status == DnfSpecResolution::Virtual
-        end
-        removed = names.select { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
-          .map { |pkg| "Removed: #{installed_nevras[pkg]? || pkg}" }.sort!
-        no_match = names.reject { |pkg| installed_status[pkg]? == DnfSpecResolution::Installed }
+        plan = dnf_absent_removal_plan(names, installed_status, installed_nevras)
+        no_match = names.reject { |pkg| plan[:matched].includes?(pkg) }
           .map { |pkg| "No match for argument: #{pkg}" }
-        remove_pkg = to_remove.map { |pkg| shell_single_quote(pkg) }.join(" ")
-        if to_remove.empty?
+        if @check_mode
+          # Real's check-mode result (issue #753): "Removed: <installed
+          # nevra>" entries for every owned RPM, "No match for argument:
+          # <spec>" lines for everything else - dnf's own arg-parse
+          # misses lead the transaction's removals in the `results` list,
+          # and the msg is the ordinary "Nothing to do" no-op when
+          # nothing was owned.
+          return dnf_check_mode_transaction_result(!plan[:removed].empty?, no_match + plan[:removed])
+        end
+        remove_pkg = plan[:targets].map { |pkg| shell_single_quote(pkg) }.join(" ")
+        if plan[:targets].empty?
           dnf_real_transaction_result(false, no_match)
         else
           # Ansible's dnf module sets `conf.clean_requirements_on_remove =
@@ -1755,7 +1800,7 @@ module Krikri
           setopt = true?(@params["autoremove"]?) ? "" : "--setopt=clean_requirements_on_remove=False "
           remove_result = remote_exec("dnf remove -y #{setopt}#{remove_pkg} || yum remove -y #{setopt}#{remove_pkg}")
           if remove_result[:exit_code] == 0
-            dnf_real_transaction_result(true, no_match + removed)
+            dnf_real_transaction_result(true, no_match + plan[:removed])
           else
             PluginResult.new(
               changed: false,

@@ -136,6 +136,27 @@ module Krikri
         out
       end
 
+      # The dnf module's results entries spell a package with its epoch
+      # ("Removed: nmap-3:7.92-5.el9.x86_64"); RPM_NEVRA_QUERYFORMAT omits
+      # it, so the glob expansion below asks for the epoch-carrying form.
+      RPM_GLOB_NEVRA_QUERYFORMAT = "%{NAME}-%|EPOCH?{%{EPOCH}:}|%{VERSION}-%{RELEASE}.%{ARCH}"
+
+      # Every installed NEVRA a glob spec matches, epoch included - the
+      # expansion ansible's dnf module gets from base.remove(), which marks
+      # each installed package whose name the pattern matches (live-verified
+      # on Rocky 9: `dnf: name: "nmap*" state: absent` removes and reports
+      # both nmap and nmap-ncat).
+      #
+      # `rpm -q <glob>` cannot answer it: rpm pattern-matches the installed
+      # database only for `rpm -qa`, and `rpm -q 'nmap*'` prints "package
+      # nmap* is not installed" and exits 1 even on a host with nmap
+      # installed - which is why a wildcard removal matched nothing before.
+      private def rpm_installed_glob_nevras(spec : String) : Array(String)
+        result = remote_exec("rpm -qa --qf '#{RPM_GLOB_NEVRA_QUERYFORMAT}\\n' #{shell_single_quote(spec)} 2>/dev/null")
+        return [] of String if result[:exit_code] != 0
+        result[:stdout].each_line.map(&.strip).reject(&.empty?).to_a
+      end
+
       # The transaction success shape: results, changed, msg, rc, failed.
       # Real leaves msg EMPTY on a transaction it performed and says
       # "Nothing to do" when the transaction resolved to nothing, so an
@@ -1637,12 +1658,20 @@ module Krikri
 
         # Check which packages need to be removed
         no_match = [] of String
+        # The installed packages a glob spec expands to (see
+        # rpm_installed_glob_nevras) - real's base.remove() patterns the
+        # installed database, so `nmap*` is a removal target even though no
+        # package is named that.
+        glob_removals = Hash(String, Array(String)).new
         names.each do |pkg|
           if package_group?(pkg)
             # For groups, always try to remove (dnf handles if not installed)
             to_remove << pkg
           elsif states[pkg]?
             to_remove << pkg
+          elsif rpm_glob_spec?(pkg) && !(matches = rpm_installed_glob_nevras(pkg)).empty?
+            to_remove << pkg
+            glob_removals[pkg] = matches.sort!
           elsif transaction_probe_dnf4?
             # dnf4/yum's absent path calls base.remove() for EVERY spec and
             # records a MarkingError as a plain "No match for argument:
@@ -1668,6 +1697,13 @@ module Krikri
         # NEVRA has to be read BEFORE the transaction erases it - in one
         # batched lookup for the whole removal list (issue #904).
         nevras = rpm_nevras(to_remove)
+        removals = to_remove.flat_map do |pkg|
+          if matches = glob_removals[pkg]?
+            matches.map { |nevra| "Removed: #{nevra}" }
+          else
+            ["Removed: #{nevras[pkg]? || pkg}"]
+          end
+        end
 
         # A removal can break a requirement of an installed package. ansible's
         # absent goal fills the sack with the available repos and resolves
@@ -1684,10 +1720,16 @@ module Krikri
         # rpm's own database the same question without loading any repo, so
         # the target's python-dnf replay (DnfTransactionProbe) only runs for
         # removals that can actually strand something.
-        plan = removal_strands_dependents?(to_remove) ? dnf_removal_transaction(to_remove) : nil
+        # `rpm -e --test` answers "what would erasing these break?", and like
+        # `rpm -q` it does not pattern-match: a glob spec has to be spelled
+        # as its own matched NEVRAs there. The replay below keeps the spec
+        # itself - python-dnf expands a glob the way real's base.remove()
+        # does.
+        test_names = to_remove.flat_map { |pkg| glob_removals[pkg]? || [pkg] }
+        plan = removal_strands_dependents?(test_names) ? dnf_removal_transaction(to_remove) : nil
 
         if check_mode?
-          results = no_match + (plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" })
+          results = no_match + (plan || removals)
           return check_mode_transaction_result(true, results)
         end
 
@@ -1723,7 +1765,7 @@ module Krikri
             failed: false,
             msg: "",
             include_empty_msg: true,
-            results: no_match + (plan || to_remove.map { |pkg| "Removed: #{nevras[pkg]? || pkg}" }),
+            results: no_match + (plan || removals),
             rc: 0,
             key_order: transaction_key_order
           )
@@ -2073,6 +2115,12 @@ module Krikri
       private def quote_package(name : String) : String
         if name.includes?(" ") || name.includes?(">") || name.includes?("<")
           "'#{name}'"
+        elsif rpm_glob_spec?(name)
+          # A glob has to reach dnf itself (and never the shell, which
+          # would expand it against the target's cwd): real's module hands
+          # the pattern to python-dnf, so `dnf remove 'nmap*'` is the CLI
+          # spelling of the same goal.
+          shell_single_quote(name)
         else
           name
         end
@@ -2080,6 +2128,11 @@ module Krikri
 
       private def package_group?(name : String) : Bool
         name.starts_with?("@")
+      end
+
+      # A shell glob spec - dnf's own package-argument pattern syntax.
+      private def rpm_glob_spec?(spec : String) : Bool
+        spec.includes?('*') || spec.includes?('?') || spec.includes?('[')
       end
 
       private def package_installed?(name : String) : Bool
