@@ -1038,8 +1038,14 @@ build_fat_plugin() {
                 # sed, not grep -oP: -P (PCRE, needed for \K/lookahead) is a
                 # GNU-grep-only extension - BSD grep (macOS) rejects it
                 # outright. This basic-regex capture-group form works
-                # identically on GNU and BSD sed.
-                cls=$(sed -n 's/^[[:space:]]*class \([A-Za-z_][A-Za-z0-9_]*Plugin\) < BasePlugin.*/\1/p' "plugins/$plugin.cr" | head -1)
+                # identically on GNU and BSD sed. The superclass is not
+                # spelled out any more, so a plugin may extend a shared
+                # base: docker_compose_v2 and docker_compose_v2_pull both
+                # subclass PluginHelpers::ComposeV2BasePlugin, itself the
+                # BasePlugin subclass. One class declaration per plugin
+                # file is the existing convention (head -1 keeps it that
+                # way).
+                cls=$(sed -n 's/^[[:space:]]*class \([A-Za-z_][A-Za-z0-9_]*Plugin\) < .*/\1/p' "plugins/$plugin.cr" | head -1)
                 echo "    when \"$plugin\""
                 echo "      Krikri::$cls.new(config).run_and_capture"
             done

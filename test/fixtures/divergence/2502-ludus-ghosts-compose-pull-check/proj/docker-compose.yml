@@ -1,0 +1,7 @@
+# The role's compose file (templated by an earlier task the case does not
+# need); the images are what a real pull would fetch.
+services:
+  ghosts:
+    image: dustinupdyke/ghosts:v8.3.1
+  ghostsdb:
+    image: dustinupdyke/ghosts-shadows:latest

@@ -1,0 +1,4 @@
+---
+- name: Prepare files
+  ansible.builtin.include_tasks:
+    file: 1-prepare-ghosts.yml

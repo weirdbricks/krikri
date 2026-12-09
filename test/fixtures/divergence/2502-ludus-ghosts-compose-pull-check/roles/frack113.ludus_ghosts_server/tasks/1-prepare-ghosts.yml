@@ -1,0 +1,9 @@
+---
+# Trimmed to the one task that diverged: the role's own tasks/main.yml
+# includes this file from its "Prepare files" task, so the Origin lines
+# point where they did in the round.
+- name: Pull images
+  community.docker.docker_compose_v2_pull:
+    project_src: "{{ playbook_dir }}/proj"
+    docker_host: unix:///tmp/krikri-no-such-sock
+    docker_cli: "{{ playbook_dir }}/fake-docker"

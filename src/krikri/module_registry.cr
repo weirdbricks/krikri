@@ -204,6 +204,13 @@ module Krikri
       # (mrlesmithjr.blocky): docker_compose_v2 drives the `docker
       # compose` v2 CLI - see plugins/docker_compose_v2.cr.
       "community.docker.docker_compose_v2",
+      # docker_compose_v2_pull (issue #2502, frack113.ludus_ghosts_server):
+      # the role's "Pull images" task was dropped as an unimplemented
+      # plugin, where real ran `docker compose pull` and failed the task on
+      # the images it could not reach - so the task flipped skipping ->
+      # fatal, and with it the recap and the exit code. See
+      # plugins/docker_compose_v2_pull.cr.
+      "community.docker.docker_compose_v2_pull",
       "community.mysql.mysql_db",
       "community.mysql.mysql_user",
       "community.mysql.mysql_info",

@@ -1,0 +1,38 @@
+#!/bin/sh
+# Stand-in for the docker CLI, so this case pins the pull behaviour with no
+# daemon, no registry and no network: `docker version` answers (the module's
+# CLI probe), `docker compose version` reports the Compose release the
+# round's own hosts ran (2.30, so the module asks for JSON progress events),
+# and `docker compose pull` fails the way a dry-run pull of an unreachable
+# image does - compose's JSON event stream, then its exit status.
+#
+# Both engines exec this same script, so its path, its answers and the pull
+# failure are identical in the recording and in every replay.
+if [ "$1" = "--host" ]; then
+  shift 2
+fi
+
+case "$1" in
+  version)
+    printf '{"Client":{"Version":"24.0.7","ApiVersion":"1.43"},"Server":{"Version":"24.0.7","ApiVersion":"1.43"}}\n'
+    ;;
+  compose)
+    shift
+    case "$1" in
+      version)
+        printf '{"version":"2.30.0"}\n'
+        ;;
+      *)
+        printf '{"id":"Image nginx:1.25.3","status":"Working","text":"Pulling"}\n' >&2
+        printf '{"id":"Image dustinupdyke/ghosts-shadows:latest","status":"Working","text":"Pulling"}\n' >&2
+        printf '{"id":"Image dustinupdyke/ghosts-shadows:latest","status":"Error","text":"Error","details":"errors:\\ndenied: requested access to the resource is denied"}\n' >&2
+        printf '{"id":"Image dustinupdyke/ghosts-shadows:latest","status":"Error","text":"Error","details":"error pulling image: dustinupdyke/ghosts-shadows:latest"}\n' >&2
+        printf '{"id":"Image nginx:1.25.3","status":"Warning","text":"Interrupted"}\n' >&2
+        printf '{"error":true,"message":"Error response from daemon: errors:\\ndenied: requested access to the resource is denied\\nunauthorized: authentication required"}\n' >&2
+        exit 1
+        ;;
+    esac
+    ;;
+esac
+
+exit 0
