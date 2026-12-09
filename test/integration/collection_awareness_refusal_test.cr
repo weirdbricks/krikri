@@ -8,8 +8,11 @@ require "file_utils"
 # name/redirect tables and the captured collections' file trees) and leaves
 # such a name to the executor's unavailable-module flow: a `when:`-gated task
 # skips cleanly (round 811000), a genuinely reached one is reported and the
-# run exit(4)s at the end. Only an FQCN under a collection the capture never
-# saw at all is a load-time refusal, like real's own (issue #1909).
+# run exit(4)s at the end. A load-time refusal is kept only where the miss is
+# decidable from those tables - an FQCN under a collection the capture never
+# saw at all (issue #1909), or a BARE name ansible-core's runtime data
+# redirects into one (issue #2476) - because real's loader cannot import that
+# collection either and refuses the whole playbook.
 #
 # The earlier "controller collection-set awareness" refused the whole run
 # (rc=4, zero tasks) whenever real's installed set would have, which made
@@ -45,7 +48,7 @@ ensure
   File.delete(playbook) if playbook && File.exists?(playbook)
 end
 
-describe "unresolvable module names never refuse the whole playbook" do
+describe "unresolvable module names keep only the decidable load-time refusals" do
   it "runs the other tasks and reports an unimplemented FQCN from a captured collection as unimplemented (exit 4)" do
     # kubernetes.core is one of the collections krikri's capture saw, so the
     # controller real runs on has it installed and the FQCN resolves there;
@@ -88,7 +91,15 @@ describe "unresolvable module names never refuse the whole playbook" do
     stderr.wont_include("couldn't resolve module/action")
   end
 
-  it "does the same for a bare name whose builtin redirect lands in an uncaptured collection" do
+  it "refuses at load for a bare name whose builtin redirect lands in an uncaptured collection" do
+    # community.google (where ansible-core's runtime data sends bare
+    # `gc_storage`) is a collection no capture ever saw, so nothing on real's
+    # search path imports it: real follows the routing entry, fails to import
+    # the collection and refuses the whole playbook at load - live-verified vs
+    # 2.21.6, rc=4 with the couldn't-resolve line plus the task's Origin and
+    # no PLAY. This used to run and report the task as an unimplemented
+    # plugin after a full recap; same shape as issue #2476's bare
+    # `dellos9_config`.
     status, stdout, stderr = run_playbook(<<-YAML, {"ANSIBLE_COLLECTIONS_PATH" => fixture_collections_root})
       - hosts: localhost
         connection: local
@@ -99,9 +110,9 @@ describe "unresolvable module names never refuse the whole playbook" do
               bucket: x
       YAML
     status.exit_code.must_equal(4, "stderr:\n#{stderr}")
-    stdout.must_include("PLAY RECAP")
-    stdout.must_include("uses unimplemented plugin: gc_storage")
-    stderr.wont_include("couldn't resolve module/action")
+    stderr.must_include("couldn't resolve module/action 'gc_storage'")
+    stdout.wont_include("PLAY RECAP")
+    stdout.wont_include("TASK [")
   end
 
   it "keeps a when:-gated unimplemented module on the lazy skip path" do

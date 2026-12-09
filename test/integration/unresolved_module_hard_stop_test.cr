@@ -156,6 +156,32 @@ describe "unresolvable module names hard-stop the run (UnresolvedModuleError)" d
     output.wont_include("Gathering Facts", output)
   end
 
+  it "aborts before any task runs for a bare module ansible-core redirects into an uncaptured collection" do
+    # `dellos9_config` is a name ansible-core moved out of core and routes to
+    # dellemc.os9.os9_config. Real's loader follows that routing entry, cannot
+    # import dellemc.os9 and refuses the whole load - rc=4 and no PLAY output,
+    # even though the task's own `when:` is false on this host (issue #2476,
+    # live-verified vs 2.21.6 on Dell-Networking.dellos-logging, whose role
+    # declares no collections; the round saw the play run and skip instead).
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: provisioning logging configuration for dellos9
+            dellos9_config:
+              src: dellos9_logging.j2
+            when: (ansible_network_os is defined and ansible_network_os == "dellos9")
+            register: output
+      YAML
+    status.success?.must_equal(false, output)
+    status.exit_code.must_equal(4, output)
+    output.must_include("[ERROR]: couldn't resolve module/action 'dellos9_config'", output)
+    output.wont_include("PLAY RECAP", output)
+    output.wont_include("TASK [", output)
+    output.wont_include("Gathering Facts", output)
+  end
+
   it "exits 1 (not 4) for a removed module whose tombstone carries its own removal message" do
     # Ansible raises the custom removal message at RUN time (exit 1),
     # unlike the generic couldn't-resolve playbook-load refusal (exit

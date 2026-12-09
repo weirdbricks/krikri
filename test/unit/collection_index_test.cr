@@ -80,6 +80,16 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("os_flavor_facts")[:resolves].must_equal(false)
   end
 
+  # A bare name ansible-core redirects into a collection the capture never saw
+  # AT ALL is a definitive miss: nothing on real's search path can import that
+  # collection, so real refuses the playbook at load even behind a false
+  # `when:` (issue #2476, live-verified vs 2.21.6 on Dell-Networking's
+  # `dellos9_config:` -> dellemc.os9.os9_config).
+  it "treats a bare redirect into a collection nobody captured as a miss" do
+    Krikri::CollectionIndex.builtin_module_redirect("dellos9_config").must_equal("dellemc.os9.os9_config")
+    Krikri::CollectionIndex.reference_resolves?("dellos9_config")[:resolves].must_equal(false)
+  end
+
   it "keeps the legacy openstack spellings the captured release does ship undecided" do
     Krikri::CollectionIndex.builtin_module_redirect("os_keypair").must_equal("openstack.cloud.keypair")
     Krikri::CollectionIndex.reference_resolves?("os_keypair")[:resolves].must_be_nil
