@@ -365,7 +365,21 @@ module Krikri
             end
 
       changed = false
-      result = PluginResult.new(changed: changed, failed: failed, msg: msg, url: final_url, status: status)
+      # urllib raises HTTPError for every response it cannot hand back as a
+      # success - a 3xx it did not follow (no Location, redirects off, a
+      # non-GET/HEAD method under follow_redirects: safe), a 304, and every
+      # >= 400 - and fetch_url's error leg updates only msg/body/status,
+      # never the `url` its info dict was seeded with. So a task that failed
+      # reports the ORIGINAL request url (never the redirect target), and
+      # redirected: false, because that seeded url is exactly the masked
+      # request url the comparison uses - even when the redirect leading to
+      # the error WAS followed (issue #2495: us.archive.ubuntu.com answers
+      # 301 /ubuntu -> /ubuntu/ and then 403, so real reports the bare
+      # /ubuntu with redirected: false where krikri reported the redirect
+      # target with redirected: true).
+      http_error_leg = status >= 300
+      result = PluginResult.new(changed: changed, failed: failed, msg: msg,
+        url: http_error_leg ? masked_url : final_url, status: status)
 
       if dest_param = @params["dest"]?
         dest = expand_tilde(dest_param)
@@ -404,7 +418,10 @@ module Krikri
       # URL carrying credentials reports redirected: true whether or not a
       # redirect happened - the stripped request URL can never equal the
       # "****" form. Without credentials this is the plain redirect flag.
-      apply_response_extras(result, headers, body, redirected || final_url != masked_url)
+      # The HTTPError leg never leaves redirected: false: its info['url'] IS
+      # the masked request url, so the comparison cannot come out true.
+      apply_response_extras(result, headers, body,
+        http_error_leg ? false : (redirected || final_url != masked_url))
       # Real fetch_url parses the cookie jar into
       # the result on every response urllib returns normally: cookies
       # (name -> value dict) and cookies_string ("name=value; name2=value2"),
@@ -423,28 +440,28 @@ module Krikri
         result.extra["cookies_string"] = JSON::Any.new(cookie_dict.map { |name, value| "#{name}=#{value}" }.join("; "))
         result.extra["cookies"] = JSON::Any.new(cookie_dict)
       end
-      # Ansible's registered uri success order (live-verified vs 2.19.11 via
+      # Ansible's registered uri order (live-verified vs 2.19.11 via
       # `{{ r | to_json }}`): content (only with return_content -
-      # exit_json's leading kwarg), redirected, url, status, then EVERY
-      # response header transmogrified in response order, then msg,
-      # elapsed, changed, path (dest:), json (json body - appended after
-      # path by uresp), then add_path_info's stat block. The response
-      # headers vary per server, so the order list is built per request;
-      # failure results (status not in status_code) keep the historical
-      # order - Ansible's fail_json shape was not pinned here.
-      unless failed
-        order = [] of String
-        order << "content" if result.extra.has_key?("content")
-        order += ["redirected", "url", "status"]
-        headers.each { |name, _| order << name.gsub("-", "_").downcase }
-        order << "cookies_string" if result.extra.has_key?("cookies_string")
-        order << "cookies" if result.extra.has_key?("cookies")
-        order += ["msg", "elapsed", "changed"]
-        order << "path" if result.extra.has_key?("path")
-        order << "json" if result.extra.has_key?("json")
-        order += ["uid", "gid", "owner", "group", "mode", "state", "secontext", "size"]
-        result.key_order = order
-      end
+      # exit_json's/fail_json's leading kwarg), redirected, url, status,
+      # then EVERY response header transmogrified in response order, then
+      # msg, elapsed, changed, path (dest:), json (json body - appended
+      # after path by uresp), then add_path_info's stat block. The response
+      # headers vary per server, so the order list is built per request.
+      # A failing status keeps the same order - uri.py builds `uresp` from
+      # one resp dict whichever branch formats it, so fail_json's kwargs
+      # arrive in exactly the exit_json sequence (live-verified vs 2.21.6,
+      # issue #2495).
+      order = [] of String
+      order << "content" if result.extra.has_key?("content")
+      order += ["redirected", "url", "status"]
+      headers.each { |name, _| order << name.gsub("-", "_").downcase }
+      order << "cookies_string" if result.extra.has_key?("cookies_string")
+      order << "cookies" if result.extra.has_key?("cookies")
+      order += ["msg", "elapsed", "changed"]
+      order << "path" if result.extra.has_key?("path")
+      order << "json" if result.extra.has_key?("json")
+      order += ["uid", "gid", "owner", "group", "mode", "state", "secontext", "size"]
+      result.key_order = order
       result
     end
 

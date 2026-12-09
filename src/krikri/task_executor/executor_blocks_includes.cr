@@ -4041,6 +4041,7 @@ module Krikri
         role_loop_entries = [] of JSON::Any
         role_loop_failed = false
         keyword_loop_failed = false
+        any_iteration_ran = false
         block_vars_context : Hash(String, JSON::Any)? = nil
         loop_items.each_with_index do |item, idx|
           vars_context = base_vars_context.dup
@@ -4065,12 +4066,14 @@ module Krikri
             # Same per-item net as the looped include_tasks path above -
             # one failed iteration, not a process crash.
             swallow_when_error(task, host, WhenEvaluationError.new(ex.message), item_label: include_item_display_label(task, item, vars_context, host, warn: false), loop_item: vars_context[loop_var || "item"]?)
+            any_iteration_ran = true
             next
           end
-          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host, warn: false), idx, role_loop_entries, deferred)
+          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host, warn: false), idx, role_loop_entries, deferred, defer_when_stats: true)
           role_loop_failed = true if status.in?(:failed, :failed_keyword)
           keyword_loop_failed = true if status == :failed_keyword
           block_vars_context = vars_context
+          any_iteration_ran = true unless status == :skipped
         end
         # Same aggregate rule as the looped include_tasks path above: skip
         # it when an iteration's when: raised (swallow_when_error's failed
@@ -4085,6 +4088,19 @@ module Krikri
         # A keyword post-validation failure is booked only now that every
         # item's failed line has printed (issue #1499).
         book_include_loop_keyword_failure(task, host, block_vars_context || base_vars_context) if keyword_loop_failed
+        unless any_iteration_ran
+          # Every iteration's when: was false: real's loop finisher reports
+          # ONE skipped result for the whole task ("All items skipped"
+          # at -v) on top of the per-item lines already printed, and the
+          # recap counts the looped task once - never once per item. Same
+          # shape the looped include_tasks path books above (issue #2495:
+          # itnok.install_ros_ubuntu's looped include_role printed two item
+          # skips and no aggregate, and recapped skipped=2 where real says 1).
+          unless skipped_result_callback_dropped?(task, item_level: false, vars_context: base_vars_context)
+            puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_line_suffix_all_skipped).colorize(:cyan)
+          end
+          @results[host.name]["skipped"] += 1
+        end
       else
         run_include_role_once(task, host, base_vars_context, nil, deferred: deferred)
       end
@@ -4105,7 +4121,7 @@ module Krikri
       flush_deferred_includes(deferred, print_included: !task.is_static_import?, interleave_groups: task.is_static_import?)
     end
 
-    private def run_include_role_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, loop_index : Int32? = nil, loop_entries : Array(JSON::Any)? = nil, deferred : Array(DeferredInclude)? = nil) : Symbol
+    private def run_include_role_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, loop_index : Int32? = nil, loop_entries : Array(JSON::Any)? = nil, deferred : Array(DeferredInclude)? = nil, defer_when_stats : Bool = false) : Symbol
       # A static import_role: (Task#is_static_import) is resolved at
       # parse time in Ansible - the import line itself produces NO
       # task result at all, ever (see the "ok" comment below), and a
@@ -4151,7 +4167,10 @@ module Krikri
           if displayed
             puts Krikri::Oneline.skip_line(connection_host, "#{suffix}#{Krikri::ResultDisplay.skip_line_suffix(task.when_condition)}").colorize(:cyan)
           end
-          @results[host.name]["skipped"] += 1
+          # defer_when_stats (the looped caller): a per-item skip must not
+          # bump the recap - real recaps a looped task ONCE, as skipped only
+          # when EVERY iteration skipped (see the caller's aggregate).
+          @results[host.name]["skipped"] += 1 unless defer_when_stats
           # The skip registers too (issue #888): a looped caller collects
           # the entry for its aggregate instead of registering here.
           if entries = loop_entries

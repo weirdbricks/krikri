@@ -143,6 +143,11 @@ URI_TEST_SERVER = HTTP::Server.new do |context|
     when {"GET", "/redirect"}
       response.status_code = 302
       response.headers["Location"] = "/text"
+    when {"GET", "/redirect-404"}
+      # A redirect that lands on an error status: urllib follows it, then
+      # raises HTTPError for the 404 it ends on.
+      response.status_code = 302
+      response.headers["Location"] = "/notfound"
     when {"GET", "/loop"}
       # A self-referential redirect: urllib's HTTPRedirectHandler trips its
       # max_redirections budget and raises an HTTPError carrying this 302.
@@ -477,6 +482,35 @@ describe "uri plugin" do
     # breaking any role using this idiom to resolve a "latest" download.
     result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/redirect"})
     result["url"].as_s.must_equal("#{URI_BASE}/text")
+  end
+
+  # urllib raises HTTPError for the response it cannot hand back as a
+  # success - the 404 a followed redirect ends on included - and fetch_url's
+  # error leg only ever updates msg/body/status, never the `url` its info
+  # dict was seeded with. So a FAILING uri task reports the original request
+  # url and redirected: false even when a redirect was followed to reach the
+  # error (live-verified vs ansible-core 2.21.6, issue #2495: the round's
+  # url check on us.archive.ubuntu.com answers 301 /ubuntu -> /ubuntu/ and
+  # then 403, where real registers the bare /ubuntu, redirected: false).
+  it "reports the original URL and redirected: false when a redirect lands on an error" do
+    result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/redirect-404", "return_content" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["status"].as_i.must_equal(404)
+    result["url"].as_s.must_equal("#{URI_BASE}/redirect-404")
+    result["redirected"].as_bool.must_equal(false)
+    # uri.py builds one uresp dict and hands it to fail_json in the same
+    # order exit_json gets it: content, redirected, url, status, the
+    # response headers, then elapsed (live-verified vs 2.21.6).
+    keys = result.as_h.keys
+    content_index = keys.index("content")
+    redirected_index = keys.index("redirected")
+    url_index = keys.index("url")
+    status_index = keys.index("status")
+    elapsed_index = keys.index("elapsed")
+    (content_index && redirected_index && url_index && status_index && elapsed_index &&
+      content_index < redirected_index && redirected_index < url_index &&
+      url_index < status_index && status_index < elapsed_index).must_equal(true)
   end
 
   it "does not follow a redirect when follow_redirects: none" do
