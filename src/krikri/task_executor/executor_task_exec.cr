@@ -247,7 +247,12 @@ module Krikri
       when String
         return value unless raw.includes?("{{") || raw.includes?("{%")
         begin
-          Krikri.parse_json_or_python_literal(substitutor.substitute(raw, strict: true))
+          # A leaf of a container option lets a top-level fact read deprecate
+          # at that leaf's own declaration, the way real attributes a read
+          # inside a stored value (issue #2481).
+          VarSubstitutor.with_preparing_leaf(raw) do
+            Krikri.parse_json_or_python_literal(substitutor.substitute(raw, strict: true))
+          end
         rescue ex : UndefinedVariableError
           raise SpecArgValueTemplateError.new(ex.message || "", leaf)
         end

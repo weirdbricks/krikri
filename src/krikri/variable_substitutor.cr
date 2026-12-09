@@ -4339,9 +4339,18 @@ module Krikri
     # (see #fact_read_origin). An unplaceable declaration stays unregistered:
     # real points at the value, so the alternative would be a read this
     # engine cannot attribute at all.
+    #
+    # A CONTAINER value registers as a container frame instead of a text
+    # one: real tags every stored leaf with its own defining position, so a
+    # caller that renders the leaves itself reaches a read at the LEAF's
+    # declaration (validate_argument_spec collects each spec option out of
+    # task_vars, and such an option may well be a list or dict - issue
+    # #2481, where a list option's read belongs to the validation task and
+    # to that element's own line).
     def self.with_value_declaration_origin(host_name : String?, name : String, value : JSON::Any, & : -> T) : T forall T
       text = value.raw.as?(String)
-      return yield unless text && published_var_origin(host_name, name)
+      container = text.nil? && (value.as_a? || value.as_h?)
+      return yield unless (text || container) && published_var_origin(host_name, name)
       push_preparing_var(host_name, name, text, value)
       begin
         yield
