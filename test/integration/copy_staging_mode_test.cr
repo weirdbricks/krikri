@@ -29,17 +29,29 @@ private def with_temp_dir(&)
   end
 end
 
+# The probe has to be a SCRIPT: ansible runs `validate:` through shlex plus a
+# direct execve with no shell (see PluginHelpers::ValidateCommand), so
+# `stat -c %a %s > <probe>` would hand stat a file named `>` instead of
+# redirecting (live-verified against ansible-playbook 2.21.6).
+private def write_probe_script(dir : String, probe : String) : String
+  script = File.join(dir, "mode-probe.sh")
+  File.write(script, "#!/bin/sh\nstat -c %a \"$1\" > #{probe}\n")
+  File.chmod(script, 0o755)
+  script
+end
+
 describe "copy: staging temp never holds content wider than its final mode" do
   it "stages content with mode: 0600 at 0600 while the validate: command runs" do
     with_temp_dir do |dir|
       probe = File.join(dir, "mode-probe")
       dest = File.join(dir, "secret.key")
+      validator = write_probe_script(dir, probe)
 
       result = PluginSpecHelper.run("copy", {
         "content"  => "PRIVATE KEY MATERIAL\n",
         "dest"     => dest,
         "mode"     => "0600",
-        "validate" => "stat -c %a %s > #{probe}",
+        "validate" => "#{validator} %s",
       })
 
       result["changed"].as_bool.must_equal(true)
@@ -52,11 +64,12 @@ describe "copy: staging temp never holds content wider than its final mode" do
     with_temp_dir do |dir|
       probe = File.join(dir, "mode-probe")
       dest = File.join(dir, "plain.conf")
+      validator = write_probe_script(dir, probe)
 
       result = PluginSpecHelper.run("copy", {
         "content"  => "plain config\n",
         "dest"     => dest,
-        "validate" => "stat -c %a %s > #{probe}",
+        "validate" => "#{validator} %s",
       }, umask: 0o022)
 
       result["changed"].as_bool.must_equal(true)
@@ -71,11 +84,12 @@ describe "copy: staging temp never holds content wider than its final mode" do
       dest = File.join(dir, "locked.conf")
       File.write(dest, "kpg locked dest\nsecond line\n")
       File.chmod(dest, 0o440)
+      validator = write_probe_script(dir, probe)
 
       result = PluginSpecHelper.run("copy", {
         "content"  => "inner\n",
         "dest"     => dest,
-        "validate" => "stat -c %a %s > #{probe}",
+        "validate" => "#{validator} %s",
       }, umask: 0o022)
 
       result["changed"].as_bool.must_equal(true)
@@ -166,7 +180,7 @@ describe "copy: validate: across devices (TMPDIR on a different mount)" do
     result = PluginSpecHelper.run("copy", {
       "content"  => "inner\n",
       "dest"     => dest,
-      "validate" => "cat %s > /dev/null",
+      "validate" => "cat %s",
     }, umask: 0o022, env: {"TMPDIR" => shm})
 
     result["changed"].as_bool.must_equal(true)

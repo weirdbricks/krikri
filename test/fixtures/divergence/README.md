@@ -104,6 +104,14 @@ the normalized transcript to `expected.out`. Capture rules:
     `failed to unpack %s to %s`, its `extract_results.cmd`) could otherwise
     only replay where it was recorded. `.ansible/tmp`, the staged basename and
     every message around it are still compared.
+  - the staged file a `validate:` command was handed (issue #2482):
+    `<home>/.ansible/tmp/ansible-tmp-<time>-<pid>-<rnd>/.source<dest-ext>` on
+    real ansible and `<dir>/.krikri-playbook-<module>-<hex>.tmp` on krikri,
+    both to `<VALIDATE_TMP>`. Each engine stages the copy source at a random
+    path of its own naming and then names that path in a failing validator's
+    `cmd` (run_command echoes the argv it exec'd), so such a case could
+    otherwise only replay where it was recorded. The command's words, its
+    quoting and every result key around the path are still compared.
   - the recording machine's own name in `missing_required_lib`'s
     `on <hostname>'s Python <interpreter>` text (issue #2029): both engines
     report the run machine (`platform.node()`/the target's own uname), so a

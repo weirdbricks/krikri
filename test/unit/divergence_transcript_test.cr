@@ -172,6 +172,20 @@ describe "divergence transcript" do
     Krikri::DivergenceTranscript.normalize(untouched, "").must_equal(untouched)
   end
 
+  it "masks the staged file a validate: command was handed, on both engines (issue #2482)" do
+    # Each engine stages the source at a random path and then names THAT path
+    # in the failure's `cmd` (run_command echoes the argv it exec'd), so the two
+    # runs disagree on the path exactly like they do on copy's diff header. A
+    # validator that never starts fails on this result, and nothing else in the
+    # fatal move between runs.
+    ansible = %(failed: {... "cmd": "/usr/sbin/named-checkzone db.root /home/u/.ansible/tmp/ansible-tmp-1796828985.6805012-2385517-237671517607062/.source.root", "msg": "Error executing command.", "rc": 2 ...}\n)
+    krikri = %(failed: {... "cmd": "/usr/sbin/named-checkzone db.root /tmp/krikri-spec/.krikri-playbook-copy-6e19e5bc410ec2ba.tmp", "msg": "Error executing command.", "rc": 2 ...}\n)
+    normalized = Krikri::DivergenceTranscript.normalize(ansible, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(krikri, ""))
+    normalized.must_equal(
+      %(failed: {... "cmd": "/usr/sbin/named-checkzone db.root <VALIDATE_TMP>", "msg": "Error executing command.", "rc": 2 ...}\n))
+  end
+
   it "concatenates stdout then stderr and normalizes both" do
     stdout = "PLAY [/tmp/case/play.yml] ***\nok: [localhost]\n"
     stderr = "[WARNING]: /tmp/case/roles/r/defaults/main.yml:2:22\n"
