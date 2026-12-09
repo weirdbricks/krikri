@@ -2654,23 +2654,23 @@ module Krikri
         # (issue #1221).
         VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(parts[0]))
       end
-      # A REGISTERED result keeps the deprecation tag ansible put on the loop
-      # item it echoes back into every per-item result, and a loop source
-      # reading that aggregate renders the value, so real warns - at the
-      # keyword's value token for `loop:` (issue #2296,
-      # diodonfrost.p10k's `loop: "{{ p10k_users_register.results }}"`),
+      # A STORED value keeps the deprecation tag ansible put on the object a
+      # fact read produced (`register:`'s echoed loop items - issue #2296,
+      # diodonfrost.p10k's `loop: "{{ p10k_users_register.results }}"` - and
+      # `set_fact:`'s stored value), and a loop source reading that value
+      # renders it, so real warns - at the keyword's value token for `loop:`
       # and through the positionless lookup invocation for a
       # `with_<lookup>:` source, whose block loses that Origin (issue #2376:
       # galaxyproject.pulsar's `with_items: "{{ __pulsar_passwd_result
-      # .results }}"`, live-verified vs 2.21.6). The shape is decided by the
-      # shared emitter, see
-      # VarSubstitutor#emit_registered_result_read_deprecation.
+      # .results }}"`; issue #2451's pure_ftpd `with_dict: "{{ ... }}"`,
+      # both live-verified vs 2.21.6). The shape is decided by the shared
+      # emitter, see VarSubstitutor#emit_stored_tagged_value_read_deprecation.
       if current && (site = VarSubstitutor.current_loop_source_site)
         case site.key
         when "loop", "with_list"
-          VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..])
+          VarSubstitutor.emit_stored_tagged_value_read_deprecation(parts[0], vars_context, parts[1..])
         when .starts_with?("with_")
-          VarSubstitutor.emit_registered_result_read_deprecation(parts[0], vars_context, parts[1..], lookup_invocation: true)
+          VarSubstitutor.emit_stored_tagged_value_read_deprecation(parts[0], vars_context, parts[1..], lookup_invocation: true)
         end
       end
       parts[1..].each do |part|
@@ -4564,6 +4564,11 @@ module Krikri
           # VarSubstitutor#set_fact_default_fact_tagged_value?.
           VarSubstitutor.set_set_fact_default_fact_tagged(substitutor.host_name, rendered_key,
             VarSubstitutor.set_fact_default_fact_tagged_value?(value, substitutor.vars))
+          # set_fact stores the OBJECT a deprecated fact read produced, so
+          # where such a value sits inside the stored one decides every later
+          # read that reaches it (VarSubstitutor#set_fact_tagged_paths).
+          VarSubstitutor.record_set_fact_tagged_paths(substitutor.host_name, rendered_key,
+            VarSubstitutor.set_fact_tagged_paths(value, substitutor.vars))
         end
         result[rendered_key] = substituted_value
       end
@@ -7493,6 +7498,30 @@ module Krikri
       return if origin.empty?
       VarSubstitutor.emit_fact_deprecation(origin) if reads_fact
       ResultDisplay.emit_vars_dict_deprecation(origin) if reads_vars_dict
+    end
+
+    # ansible tags the VALUE a deprecated fact read produced, so a `when:`
+    # clause that subscripts a stored value - a `set_fact:`-compiled dict, a
+    # registered result - renders the member it reads and warns for it, the
+    # block Origin'd at the clause's own value token (live-verified against
+    # 2.21.6, issue #2451's pure_ftpd warm phase:
+    # `when: pureftpd_config_compiled[item] is not defined` warns for an item
+    # that subscripts a tagged member and stays silent for one that does
+    # not). An unbraced clause is evaluated as an EXPRESSION and never
+    # reaches the renderer, so no per-read hook fires for it - its reads are
+    # scanned here and decided by the one predicate every other read site
+    # uses (see VarSubstitutor#tagged_read_at?). A `{{ }}`-wrapped clause
+    # does render, and its read is emitted by the resolver at this same
+    # Origin.
+    private def maybe_tagged_value_read_deprecation(task : Task, raw : String, vars_context : Hash(String, JSON::Any)) : Nil
+      return if task.block?
+      return if raw.includes?("{{")
+      return unless VarSubstitutor.stored_tagged_name_in_text?(raw, vars_context)
+      return unless VarSubstitutor.tagged_value_read_in_expression?(raw, vars_context)
+      origin = inherited_clause_origin(task, raw) ||
+               conditional_deprecation_text(task, "when", raw, header: "", footer: "").chomp
+      return if origin.empty?
+      VarSubstitutor.emit_fact_deprecation(origin)
     end
 
     # The recorded position of a `when:` clause *task* INHERITED rather than

@@ -3650,7 +3650,9 @@ module Krikri
     # *target* - the descent real's per-value tags imply. The root itself is
     # not a candidate (the tag belongs to the node, not to the value again),
     # and a duplicate makes the answer ambiguous (see #opaque_value_origin).
-    private def self.unique_nested_value_path(container : JSON::Any, target : JSON::Any) : Array(String)?
+    # The loop executor also uses it to carry a stored value's tag over to
+    # the ITEM that holds that value.
+    def self.unique_nested_value_path(container : JSON::Any, target : JSON::Any) : Array(String)?
       found = [] of Array(String)
       collect_value_paths(container, target, [] of String, found)
       found.size == 1 ? found[0] : nil
@@ -4611,19 +4613,46 @@ module Krikri
       VariableSubstitutor::ExpressionReadPaths.reads_any?(name, tagged)
     end
 
-    # Where inside a REGISTERED loop aggregate a deprecated fact's own value
-    # sits. ansible echoes the loop item back into every per-item result
-    # under the loop variable's name, and the deprecate tag rides that
-    # object, so a later templating operation that renders the container
-    # (or subscripts the tagged member) trips the block again - Origin'd at
-    # the reading value, not at the item's declaration (live-verified
-    # against 2.21.6, issue #2296: diodonfrost.p10k's
+    # Where inside a STORED variable's value a deprecated fact's own resolved
+    # value sits. ansible tags the VALUE a fact read produced, and both
+    # writes that store such an object keep that tag - `register:` (which
+    # echoes each loop item into every per-item result under the loop
+    # variable's name) and `set_fact:` (which stores whatever object its
+    # value template produced) - so every later templating operation that
+    # reaches the tagged member warns again, Origin'd at the reading
+    # operation rather than at the value's declaration (live-verified against
+    # 2.21.6, issue #2296: diodonfrost.p10k's
     # `loop: "{{ p10k_users_register.results }}"`, whose results carry the
     # `ansible_user_id`-tagged item from a `- "{{ ansible_user_id }}"`
-    # default). Keyed per host, cleared by every register: write so a name
-    # reused for an untagged result cannot keep warning.
-    @@registered_result_tagged_paths = {} of String => Hash(String, Array(Array(String)))
+    # default; issue #2451: apham0001.pure_ftpd's
+    # `set_fact: pureftpd_config_compiled: "{{ pureftpd_config }}"`, whose
+    # `MaxClientsPerIP` member is `{{ ansible_processor_cores }}`).
+    #
+    # Paths are relative to the stored value, and an EMPTY path means the
+    # stored value IS the tagged object, so any read of it trips the block
+    # (a bare `{{ ansible_fqdn }}` copy, a loop item that is one tagged
+    # scalar) while a member path only warns for a read that reaches that
+    # member. Keyed per host and replaced by every write of the name, so a
+    # name reused for an untagged value cannot keep warning.
+    @@stored_tagged_value_paths = {} of String => Hash(String, Array(Array(String)))
 
+    def self.add_stored_tagged_value_paths(host_name : String, name : String, paths : Array(Array(String))) : Nil
+      (@@stored_tagged_value_paths[host_name] ||= Hash(String, Array(Array(String))).new)[name] = paths
+    end
+
+    def self.clear_stored_tagged_value_paths(host_name : String?, name : String) : Nil
+      return unless host_name
+      @@stored_tagged_value_paths[host_name]?.try(&.delete(name))
+    end
+
+    def self.stored_tagged_value_paths(host_name : String?, name : String) : Array(Array(String))
+      return [] of Array(String) unless host_name
+      @@stored_tagged_value_paths[host_name]?.try(&.[name]?) || [] of Array(String)
+    end
+
+    # The `register:` write's records: ansible echoes each loop item back
+    # into its per-item result, so an item's tagged paths sit under
+    # `results.<index>.<loop var>`.
     def self.record_loop_result_tagged_paths(host_name : String, register_name : String,
                                              item_key : String,
                                              tagged_item_paths : Array(Array(Array(String)))) : Nil
@@ -4633,29 +4662,33 @@ module Krikri
         item_tagged.each { |item_path| paths << (prefix + item_path) }
       end
       return if paths.empty?
-      (@@registered_result_tagged_paths[host_name] ||= Hash(String, Array(Array(String))).new)[register_name] = paths
+      add_stored_tagged_value_paths(host_name, register_name, paths)
     end
 
-    def self.clear_registered_result_tagged_paths(host_name : String, register_name : String) : Nil
-      @@registered_result_tagged_paths[host_name]?.try(&.delete(register_name))
+    # The `set_fact:` write's records, computed from the value's AS-WRITTEN
+    # text because a later read sees the name already defined by the write
+    # (see #set_fact_tagged_paths). Every write replaces the name's paths,
+    # which also drops a registered result's tags when a set_fact takes the
+    # name over - the two share one precedence tier and the last write wins.
+    def self.record_set_fact_tagged_paths(host_name : String?, name : String, paths : Array(Array(String))) : Nil
+      return unless host_name
+      clear_stored_tagged_value_paths(host_name, name)
+      return if paths.empty?
+      add_stored_tagged_value_paths(host_name, name, paths)
     end
 
-    def self.registered_result_tagged_paths(host_name : String?, register_name : String) : Array(Array(String))
-      return [] of Array(String) unless host_name
-      @@registered_result_tagged_paths[host_name]?.try(&.[register_name]?) || [] of Array(String)
-    end
-
-    # The same registry seen from the ITEMS a later loop iterates: one entry
-    # per `results[<index>]`, holding the paths the tag sits at INSIDE that
-    # item (its `results.<index>.` prefix stripped). A loop over the
-    # aggregate hands those items on still tagged, so a per-item read that
-    # reaches one of these paths warns at its own site - a
-    # loop_control.label naming the echoed member included (issue #2376:
-    # galaxyproject.pulsar's `label: "{{ item.item }}"` over a loop whose
-    # items came from `"{{ ansible_user_id }}"`, live-verified vs 2.21.6).
+    # The same registry seen from the ITEMS a later loop iterates over a
+    # registered aggregate: one entry per `results[<index>]`, holding the
+    # paths the tag sits at INSIDE that item (its `results.<index>.` prefix
+    # stripped). A loop over the aggregate hands those items on still
+    # tagged, so a per-item read that reaches one of these paths warns at
+    # its own site - a loop_control.label naming the echoed member included
+    # (issue #2376: galaxyproject.pulsar's `label: "{{ item.item }}"` over a
+    # loop whose items came from `"{{ ansible_user_id }}"`, live-verified vs
+    # 2.21.6).
     def self.registered_result_item_tagged_paths(host_name : String?, register_name : String) : Array(Array(Array(String)))
       per_index = {} of Int32 => Array(Array(String))
-      registered_result_tagged_paths(host_name, register_name).each do |path|
+      stored_tagged_value_paths(host_name, register_name).each do |path|
         next unless path.size > 2 && path[0] == "results"
         index = path[1].to_i?
         next unless index
@@ -4667,29 +4700,29 @@ module Krikri
       end
     end
 
-    # Emits the INJECT_FACTS_AS_VARS block for a read that reaches a
-    # registered aggregate's tagged value. *access* is the key/index path
-    # the reader knows it subscripts (the bare-variable loop-source fast
-    # path); nil means the expression being evaluated decides (see
-    # ExpressionReadPaths.finalizes_any?). *lookup_invocation* is set by a
-    # `with_<lookup>:` loop source: real renders that value inside the
-    # lookup machinery, which carries no source position, so the block loses
-    # the keyword's Origin and prints its `While processing 'invoke_lookup()'`
-    # headline over a constant `Origin: <unknown>` instead. That constant is
-    # what real's own de-duplication keys on, so the run prints it once no
-    # matter how many `with_items:` sources reach a tagged aggregate
-    # (live-verified vs 2.21.6, issue #2376) - both shapes therefore decide
-    # here, in the one function every registered-aggregate read routes
-    # through.
-    def self.emit_registered_result_read_deprecation(name : String, vars : Hash(String, JSON::Any),
-                                                     access : Array(String)? = nil,
-                                                     lookup_invocation : Bool = false) : Nil
-      tagged = registered_result_tagged_paths(host_from_vars(vars), name)
+    # Emits the INJECT_FACTS_AS_VARS block for a read that reaches a stored
+    # variable's tagged value - the ONE emitter of every such read, whatever
+    # wrote the value. *access* is the key/index path the reader knows it
+    # subscripts (the bare-variable loop-source fast path); nil means the
+    # expression being evaluated decides (see
+    # ExpressionReadPaths.finalizes_any? and #reads_member_any?). A
+    # `with_<lookup>:` loop source passes *lookup_invocation*: real renders
+    # that value inside the lookup machinery, which carries no source
+    # position, so the block loses the keyword's Origin and prints its
+    # `While processing 'invoke_lookup()'` headline over a constant
+    # `Origin: <unknown>` instead. That constant is what real's own
+    # de-duplication keys on, so the run prints it once no matter how many
+    # `with_items:` sources reach a tagged value (live-verified vs 2.21.6,
+    # issue #2376; issue #2451's pure_ftpd `with_dict:` source).
+    def self.emit_stored_tagged_value_read_deprecation(name : String, vars : Hash(String, JSON::Any),
+                                                       access : Array(String)? = nil,
+                                                       lookup_invocation : Bool = false) : Nil
+      tagged = stored_tagged_value_paths(host_from_vars(vars), name)
       return if tagged.empty?
       reached = if access
                   tagged.any? { |path| VariableSubstitutor::ExpressionReadPaths.access_covers?(access, path) }
                 else
-                  VariableSubstitutor::ExpressionReadPaths.finalizes_any?(name, tagged)
+                  reaches_stored_tagged_value?(name, tagged)
                 end
       return unless reached
       if lookup_invocation
@@ -4697,6 +4730,129 @@ module Krikri
       else
         emit_fact_deprecation(current_deprecation_origin(name))
       end
+    end
+
+    # Whether the operation being evaluated reads through to one of *tagged*.
+    # #finalizes_any? covers the plain chain a template ends on, and
+    # #reads_member_any? the access a test or operator makes
+    # (`when: cfg[item] is not defined` renders the member and warns,
+    # live-verified against 2.21.6), while neither warns for a filter or
+    # call that only CONSUMES the container - `{{ cfg | length }}` builds a
+    # fresh value (issue #2296).
+    private def self.reaches_stored_tagged_value?(name : String, tagged : Array(Array(String))) : Bool
+      return true if tagged.any?(&.empty?)
+      VariableSubstitutor::ExpressionReadPaths.finalizes_any?(name, tagged) ||
+        VariableSubstitutor::ExpressionReadPaths.reads_member_any?(name, tagged)
+    end
+
+    # Whether a read of a value whose tag sits at *tagged* warns. An EMPTY
+    # path means the value ITSELF is the tagged object, so any read of it
+    # trips the block. *access* is the key/index path the reader subscripts
+    # the value with: nil is a whole-value read (a container's members stay
+    # unrendered, so only a tag on the value itself counts) and an empty
+    # list an object-only test, which reaches no member at all. The one
+    # reach rule every static read walk shares with the live emitters.
+    def self.tagged_value_reached_by_access?(tagged : Array(Array(String)), access : Array(String)?) : Bool
+      return false if tagged.empty?
+      return true if tagged.any?(&.empty?)
+      return false unless access
+      return false if access.empty?
+      tagged.any? { |path| VariableSubstitutor::ExpressionReadPaths.access_covers?(access, path) }
+    end
+
+    # The template-file walk's read probe (see
+    # TemplateActionPlugin#emit_template_deprecation_probes): whether a read
+    # of *name* through *access* reaches a value ansible tagged - a loop
+    # item bound to it (see #emit_loop_item_fact_deprecation) or a stored
+    # variable's tagged member (see
+    # #emit_stored_tagged_value_read_deprecation). A file render hands the
+    # engine its whole scope up front with no per-read resolver hook, so the
+    # walk asks the same question statically and both stay in step.
+    def self.tagged_read_at?(name : String, access : Array(String)?, vars : Hash(String, JSON::Any)) : Bool
+      if state = @@loop_item_fact_states[Fiber.current]?.try(&.last?)
+        if state.loop_var == name && tagged_value_reached_by_access?(state.tagged_paths, access)
+          return true
+        end
+      end
+      tagged_value_reached_by_access?(stored_tagged_value_paths(host_from_vars(vars), name), access)
+    end
+
+    # Whether *expr* reads through to a tagged value anywhere - the same
+    # question #tagged_read_at? answers for one name, asked of a whole
+    # expression that never reaches the renderer (an unbraced `when:` clause
+    # is evaluated as an expression, so no per-read hook fires for it).
+    def self.tagged_value_read_in_expression?(expr : String, vars : Hash(String, JSON::Any)) : Bool
+      VariableSubstitutor::ExpressionReadPaths.new(expr, vars).read_accesses.any? do |name, accesses|
+        accesses.nil? ? tagged_read_at?(name, nil, vars) : accesses.any? { |access| tagged_read_at?(name, access, vars) }
+      end
+    end
+
+    # Whether *text* names any variable whose stored value carries a tag - the
+    # cheap pre-check a caller makes before parsing the expression, since
+    # almost every `when:` clause names nothing this registry knows.
+    def self.stored_tagged_name_in_text?(text : String, vars : Hash(String, JSON::Any)) : Bool
+      return false unless host_name = host_from_vars(vars)
+      stored = @@stored_tagged_value_paths[host_name]?
+      return false unless stored
+      stored.any? { |name, tagged| !tagged.empty? && text.includes?(name) }
+    end
+
+    # The paths inside the value a `set_fact:` write stores where a
+    # deprecated fact's own resolved value sits, from the write's as-written
+    # text and the PRE-write scope. A container literal keeps the tag on
+    # whichever leaf's own template hands a tagged object back, while a
+    # single bare `{{ name }}` span stores *name*'s own object - the tag then
+    # rides the stored value itself (an empty path) or the member of it
+    # whose template read the fact (issue #2451's
+    # `pureftpd_config_compiled: "{{ pureftpd_config }}"`, whose
+    # `MaxClientsPerIP` default is `{{ ansible_processor_cores }}`).
+    def self.set_fact_tagged_paths(text : String, vars : Hash(String, JSON::Any)) : Array(Array(String))
+      stripped = text.strip
+      found = [] of Array(String)
+      if container = json_container_text(stripped)
+        collect_stored_tagged_value_paths(container, [] of String, vars, 0, found)
+        return found
+      end
+      return found unless single_top_level_span?(stripped)
+      referenced = stripped[2..-3].strip
+      return found unless referenced.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+      return [[] of String] if top_level_fact_name?(referenced, vars)
+      # A bare copy of an untagged name: the tag rides whatever that name's
+      # own container holds, rendered for the first time by this very write.
+      stored = vars[referenced]?
+      return found unless stored && (stored.as_h? || stored.as_a?)
+      collect_stored_tagged_value_paths(stored, [] of String, vars, 1, found)
+      found
+    end
+
+    private def self.collect_stored_tagged_value_paths(node : JSON::Any, path : Array(String),
+                                                       vars : Hash(String, JSON::Any), depth : Int32,
+                                                       found : Array(Array(String))) : Nil
+      return if depth > 8
+      case raw = node.raw
+      when Hash(String, JSON::Any)
+        raw.each { |key, value| collect_stored_tagged_value_paths(value, path + [key], vars, depth, found) }
+      when Array(JSON::Any)
+        raw.each_with_index do |value, index|
+          collect_stored_tagged_value_paths(value, path + [index.to_s], vars, depth, found)
+        end
+      when String
+        stripped = raw.strip
+        return unless stripped.includes?("{{") || stripped.includes?("{%")
+        found << path if tagged_fact_copy_text?(stripped, vars, depth)
+      end
+    end
+
+    # The name a loop source's bare `{{ name }}` spelling reads, or nil - the
+    # loop executor resolves such a source through the variable context
+    # rather than the engine, so the name is what ties its items back to a
+    # stored tagged value (see #stored_tagged_value_paths and the executor's
+    # own item-level seeding).
+    def self.bare_reference_name(text : String) : String?
+      stripped = text.strip
+      return nil unless single_top_level_span?(stripped)
+      referenced = stripped[2..-3].strip
+      referenced.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/) ? referenced : nil
     end
 
     # The template description real's lookup invocation carries into the

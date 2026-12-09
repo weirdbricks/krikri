@@ -143,10 +143,11 @@ module Krikri
         # its deprecation tag, so reading it trips it again (see
         # VarSubstitutor#set_vars_dict_tagged_name).
         VarSubstitutor.emit_vars_dict_tagged_value_deprecation(name, @raw_vars)
-        # A REGISTERED result keeps the tag ansible put on the loop item it
-        # echoes back, so a read that renders or subscripts that value warns
-        # again (see VarSubstitutor#emit_registered_result_read_deprecation).
-        VarSubstitutor.emit_registered_result_read_deprecation(name, @raw_vars)
+        # A STORED value keeps the tag ansible put on the object a fact read
+        # produced (`register:`'s echoed loop items, `set_fact:`'s stored
+        # value), so a read that renders or subscripts it warns again (see
+        # VarSubstitutor#emit_stored_tagged_value_read_deprecation).
+        VarSubstitutor.emit_stored_tagged_value_read_deprecation(name, @raw_vars)
         return unless VarSubstitutor.top_level_fact_name?(name, @raw_vars)
         VarSubstitutor.emit_fact_deprecation(VarSubstitutor.fact_read_origin(name))
       end
