@@ -119,6 +119,44 @@ describe "loop source resolved to an Omit scalar" do
     output.wont_include("Omit scalar")
   end
 
+  it "drops a loop list member that renders to omit (issue #2470)" do
+    success, output, _path = run_play_file(PLAY_HEADER + [
+      "  vars:",
+      "    mpm: event",
+      "    mpm_list:",
+      "      - \"{{ 'mpm_event' if mpm != 'event' else omit }}\"",
+      "      - \"{{ 'mpm_prefork' if mpm != 'prefork' else omit }}\"",
+      "  tasks:",
+      "    - name: Literal with_items list",
+      "      ansible.builtin.debug:",
+      "        msg: \"{{ item }}\"",
+      "      with_items:",
+      "        - \"{{ 'mpm_event' if mpm != 'event' else omit }}\"",
+      "        - \"{{ 'mpm_prefork' if mpm != 'prefork' else omit }}\"",
+      "        - \"{{ 'mpm_worker' if mpm != 'worker' else omit }}\"",
+      "    - name: Nested list member",
+      "      ansible.builtin.debug:",
+      "        msg: \"{{ item }}\"",
+      "      loop:",
+      "        - [\"{{ 'mpm_event' if mpm != 'event' else omit }}\", \"mpm_worker\"]",
+      "    - name: List variable source",
+      "      ansible.builtin.debug:",
+      "        msg: \"{{ item }}\"",
+      "      with_items: \"{{ mpm_list }}\"",
+    ])
+
+    success.must_equal(true)
+    # Real's templar drops an Omit value out of the container holding it
+    # during finalization, so the marker is never an iteration - in the
+    # literal list, in a nested list member, or in a list variable.
+    output.wont_include("__crystal_ansible_omit__")
+    output.wont_include("(item=mpm_event)")
+    output.scan("ok: [localhost]").size.must_equal(4)
+    output.must_include("(item=mpm_prefork)")
+    output.must_include("(item=['mpm_worker'])")
+    output.must_include("failed=0")
+  end
+
   it "fails a filter-chain omit source through the same bare block" do
     success, output, path = run_play_file(PLAY_HEADER + [
       "  tasks:",

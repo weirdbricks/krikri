@@ -1,0 +1,31 @@
+---
+# Issue #2470: systemli.apache24's "Disable unused mpm modules" and "Disable
+# unused mpm module config" tasks, copied verbatim from the role's
+# tasks/main.yml except for the destination directory (the case's own scratch
+# tree, so nothing here needs root). The role's own default `apache24_mpm:
+# event` is inlined, so the first entry of each loop list renders to `omit`.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    apache24_mpm: event
+    apache24_mods: "{{ playbook_dir }}/mods-enabled"
+  tasks:
+    - name: Disable unused mpm modules
+      ansible.builtin.file:
+        path: "{{ apache24_mods }}/{{ item }}.load"
+        state: absent
+      with_items:
+        - "{{ 'mpm_event' if apache24_mpm != 'event' else omit }}"
+        - "{{ 'mpm_prefork' if apache24_mpm != 'prefork' else omit }}"
+        - "{{ 'mpm_worker' if apache24_mpm != 'worker' else omit }}"
+
+    - name: Disable unused mpm module config
+      ansible.builtin.file:
+        path: "{{ apache24_mods }}/{{ item }}.conf"
+        state: absent
+      with_items:
+        - "{{ 'mpm_event' if apache24_mpm != 'event' else omit }}"
+        - "{{ 'mpm_prefork' if apache24_mpm != 'prefork' else omit }}"
+        - "{{ 'mpm_worker' if apache24_mpm != 'worker' else omit }}"

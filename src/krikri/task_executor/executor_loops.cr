@@ -2090,12 +2090,23 @@ module Krikri
                 loop_items.each { tagged_item_paths << (source_tether ? [WHOLE_ITEM_PATH] : [] of Array(String)) }
                 loop_items
               else
-                loop_items.map_with_index do |item, index|
+                # Real's templar drops an Omit value out of the container
+                # holding it during template finalization, so a loop-source
+                # member that renders to `omit` is not an iteration at all -
+                # never labelled, never printed, never counted.
+                # systemli.apache24's `with_items:` builds one
+                # `{{ 'mpm_x' if ... else omit }}` entry per mpm and its real
+                # run iterates only the two that are not the configured one
+                # (issue #2470).
+                collected_items = [] of JSON::Any
+                loop_items.each_with_index do |item, index|
                   failing_item_index = index
                   rendered, tagged_paths = VarSubstitutor.with_fact_read_probe { deep_render_item(item, vars_context, host_name) }
+                  next if rendered.as_s? == OMIT_SENTINEL
                   tagged_item_paths << (source_tether ? tagged_paths + [WHOLE_ITEM_PATH] : tagged_paths)
-                  rendered
+                  collected_items << rendered
                 end
+                collected_items
               end
             end
           end
