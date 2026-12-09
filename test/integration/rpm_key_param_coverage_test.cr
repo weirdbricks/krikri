@@ -185,8 +185,29 @@ describe "rpm_key plugin fingerprint param" do
         })
         result["failed"].as_bool.must_equal(true)
         result["msg"].as_s.must_include("does not match any key fingerprints")
-        result["msg"].as_s.must_include("fingerprint, '{'0000000000000000000000000000000000000000'}', does not match any key fingerprints in '{'")
+        result["msg"].as_s.must_include("fingerprint, '{'0000000000000000000000000000000000000000'}', does not match any key fingerprints in 'frozenset({'")
         (!File.exists?(log) || File.read(log).empty?).must_equal(true)
+      end
+    end
+  end
+
+  it "renders the key material's fingerprints as a Python frozenset like ansible" do
+    # rpm_key.py puts the `fingerprint:` param in a plain `set` but
+    # getfingerprints returns `frozenset(fingerprints)`, and both reach the
+    # message through %s - so only the key material's half carries the
+    # frozenset wrapper (the round transcript in issue #2491 shows real
+    # ansible printing exactly that wrapper on a Rocky host).
+    with_rpm_key_shims do
+      with_key_file do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {
+          "key"         => key_path,
+          "fingerprint" => "0000000000000000000000000000000000000000",
+        })
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal(
+          "The specified fingerprint, '{'0000000000000000000000000000000000000000'}', " \
+          "does not match any key fingerprints in 'frozenset({'#{FPR}'})'"
+        )
       end
     end
   end
