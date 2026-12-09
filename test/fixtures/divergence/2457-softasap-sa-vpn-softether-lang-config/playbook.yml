@@ -1,0 +1,32 @@
+---
+# Issue #2457: softasap.sa-vpn-softether's "SoftEther | configure lang.config"
+# task, copied verbatim from the role's tasks/tasks_softether.yml except for
+# the destination (the case's own scratch tree, so nothing here needs root)
+# and the dropping of `become:`. The two tasks above it are the role's
+# directory step plus the lang.config its "SoftEther | make" leaves behind:
+# the bundled vpnserver/vpncmd write it UTF-8-BOM + CRLF on their own.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    softether_home: "{{ playbook_dir }}/vpnserver"
+    softether_lang: en
+  tasks:
+    - name: SoftEther | Ensure target directory exists
+      file:
+        path: "{{ softether_home }}"
+        state: directory
+        mode: "0755"
+
+    - name: SoftEther | make (writes vpnserver's own BOM+CRLF lang.config)
+      copy:
+        dest: "{{ softether_home }}/lang.config"
+        content: "\uFEFF# PacketiX VPN / SoftEther VPN Language Setting File\r\n#\r\n# Specify your Language ID on this setting file.\r\n# The text messages will be displayed in the specified language.\r\n#\r\n# Please note that you must restart a program to apply the modification of\r\n# this setting-file.\r\n#\r\n# Only one line is acceptable. Any other lines are ignored.\r\n#\r\n# The change of this file will affect after the next execution of a program.\r\n#\r\n# Note for UNIX / Linux Users:\r\n#     You have to set the LANG environment variable if you want to display\r\n#     non-English characters. If no LANG environment is set, any multi-byte\r\n#     characters (i.e. Japanese or Chinese) will not be displayed correctly.\r\n#\r\n# Available Language IDs are:\r\n#     ja: Japanese (\u65e5\u672c\u8a9e)\r\n#     en: English (English)\r\n#     cn: Simplified Chinese (\u7b80\u4f53\u4e2d\u6587)\r\n\r\n\r\n# Specify a Language ID here.\r\nen\r\n\r\n"
+        mode: "0644"
+
+    - name: SoftEther | configure lang.config
+      lineinfile:
+        dest: "{{ softether_home }}/lang.config"
+        regexp: "^(en|ja|cn)$"
+        line: "{{ softether_lang }}"
+        create: yes

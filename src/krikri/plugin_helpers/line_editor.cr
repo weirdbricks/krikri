@@ -8,19 +8,22 @@ module Krikri
     #
     # The lineinfile entry points (ensure_present/remove_matching/split_lines)
     # work on lines WITH their terminator still attached - the same shape
-    # Ansible's own lineinfile uses, because it reads the file in binary
-    # mode (open(b_dest, 'rb') + f.readlines()), so a "\r\n"-terminated
-    # file yields lines like "en\r\n" and the trailing "\r" is part of the
-    # line the regexp and the replacement comparison see. SoftEther's own
-    # lang.config (written BOM + CRLF by the vpnserver/vpncmd binaries on
-    # every startup - found via softasap.sa-vpn-softether round 2600001,
-    # where Ansible reported changed on both cold and warm runs while
-    # crystal reported ok) is the live case: regexp "^(en|ja|cn)$" cannot
-    # match "en\r\n" ($ has nothing to anchor to before the "\r"), and
-    # Ansible then replaces the whole "en\r\n" line with "en\n" - changed
-    # - while a stripped-lines comparison calls it already correct. The
-    # terminator-less view used here previously made lines_equal? strip()
-    # the "\r" away and report ok forever.
+    # Ansible's own lineinfile uses, because it reads the file through
+    # open(dest, 'r', encoding=...) - the `encoding` option arrived in
+    # ansible-core 2.20 - and that open's default newline=None translates
+    # every "\r\n" (and lone "\r") into "\n" on the way in. So a CRLF file's
+    # lines reach the regexp and the replacement comparison LF-terminated,
+    # and only a file that actually changes is rewritten (the whole file
+    # then comes back with LF endings). normalize_newlines is that
+    # translation; the plugin runs it on the read before splitting.
+    #
+    # SoftEther's own lang.config (written BOM + CRLF by the vpnserver/vpncmd
+    # binaries on every startup - softasap.sa-vpn-softether, issue #2457) is
+    # the live case: real Ansible matches its "en\n" against regexp
+    # "^(en|ja|cn)$" and reports ok, leaving the CRLF bytes alone. A reader
+    # that keeps the raw "\r" reports changed on every run instead, because
+    # "$" has nothing to anchor to before the "\r" and the replacement
+    # comparison then sees "en\r\n" where real sees "en\n".
     module LineEditor
       def self.matches_regexp?(line : String, pattern : String?) : Bool
         return false unless pattern
@@ -29,12 +32,20 @@ module Krikri
         !!(line =~ regex)
       end
 
+      # CPython's universal-newlines read (open(..., newline=None)):
+      # "\r\n" and a bare "\r" both become "\n" before any line is formed.
+      # Applied to the decoded destination text, so the diff payload's
+      # "before" content is the same LF text real reports.
+      def self.normalize_newlines(content : String) : String
+        content.gsub("\r\n", "\n").gsub('\r', '\n')
+      end
+
       # --- lineinfile entry points: lines carry their terminator ----------
 
-      # Binary-mode readlines: split on "\n" only, keeping the "\n" on
-      # every line it terminates. A trailing "\r" (CRLF files) stays in
-      # the line body; a final line without a newline stays unterminated;
-      # empty content is zero lines (Python's b"".readlines()).
+      # readlines() over already-normalized text: split on "\n" only,
+      # keeping the "\n" on every line it terminates. A final line without
+      # a newline stays unterminated; empty content is zero lines (Python's
+      # "".readlines()).
       def self.split_lines(content : String) : Array(String)
         return [] of String if content.empty?
         ends_nl = content.ends_with?("\n")
