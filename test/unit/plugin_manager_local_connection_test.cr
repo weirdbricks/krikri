@@ -274,7 +274,17 @@ describe "a local become staging dir wiped mid-run (issue #1109)" do
             become_flags: '--login'
 
           - name: target plugin cache is wiped
+            # Retried because sibling shards are separate OS processes
+            # sharing this same per-user staging dir: one of their local
+            # tasks staging a plugin while this walk runs makes GNU
+            # `rm -rf` exit "Directory not empty" mid-removal, failing the
+            # play. All the test needs is that the cache IS gone before
+            # the next become task.
             shell: rm -rf /var/tmp/.krikri-playbook-#{Krikri::PluginManager.staging_dir_tag(user)}
+            register: wipe
+            until: wipe is success
+            retries: 5
+            delay: 1
 
           - name: become run after the cache is gone
             command: echo again
