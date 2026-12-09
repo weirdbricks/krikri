@@ -22,6 +22,9 @@ the installer took its non-tty path. `ControllingTty` already manufactures a
 pty on the target for remote dispatches (issue #1728/#490's machinery); the
 command plugin now passes that pty's slave as the child's stdin, with VMIN=0 so
 a read returns EOF at once, exactly like ssh's already-closed controller stdin.
+(Issue #2490 later corrected that second half: the slave keeps the pty defaults
+- canonical, VMIN=1 - because sshd's pty does, so a read there waits for input
+instead of seeing EOF.)
 
 **Fixture.** The role's failing task, kept in a trimmed `roles/ableton.nix` so
 the transcript still pins the same `Origin:` block, adapted to run on the

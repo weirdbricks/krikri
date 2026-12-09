@@ -1,0 +1,48 @@
+#!/bin/bash
+# VerneMQ 1.13.0's EULA gate, verbatim from the rpm's
+# /usr/lib64/vernemq/lib/env.sh (sourced by every `vernemq <command>` before
+# the runner does anything else). The rpm is not installed in this corpus, so
+# this stand-in carries the gate the role's `vernemq chkconfig` task trips.
+echoerr() { echo "$@" 1>&2; }
+
+echoerr "Before you can continue, the product license"
+echoerr "must be accepted. The license can be viewed at"
+echoerr ""
+echoerr "    https://vernemq.com/end-user-license-agreement"
+echoerr ""
+echoerr "If you do not accept this license you will"
+echoerr "not be able to use VerneMQ."
+echoerr ""
+echoerr "Accepting the product license will modify the"
+echoerr "VerneMQ config file"
+echoerr ""
+echoerr "    /etc/vernemq/vernemq.conf"
+echoerr ""
+echoerr "setting the \"accept_eula\" config to \"yes\"."
+echoerr ""
+
+read -r -t 10 -p "Do you accept the product license (yes/no)? " input
+if [ "$?" -gt 128 ]; then
+    echoerr ""
+    echoerr "Timed out waiting for an answer."
+    echoerr ""
+    echoerr "Please visit the following website to get more"
+    echoerr "information about how to accept this license."
+    echoerr ""
+    echoerr "    https://docs.vernemq.com/installation/accepting-the-vernemq-eula"
+    echoerr ""
+    exit 1
+fi
+case $input in
+    "yes")
+        sed -i -e 's/^\s*accept_eula\s*=\s*no$/accept_eula = yes/g' /etc/vernemq/vernemq.conf
+        ;;
+    "no")
+        echoerr "Product license not accepted. Stopping."
+        exit 1
+        ;;
+    *)
+        echoerr "Product license not accepted. Stopping."
+        exit 2
+        ;;
+esac

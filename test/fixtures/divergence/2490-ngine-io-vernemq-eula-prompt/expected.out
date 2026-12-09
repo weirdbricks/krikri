@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Check config VerneMQ] ****************************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:15:7
+
+13     PATH: "{{ playbook_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+14   tasks:
+15     - name: Check config VerneMQ
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "changed_when_result": false, "cmd": ["vernemq", "chkconfig"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 2, "start": "<TIME>", "stderr": "Before you can continue, the product license\nmust be accepted. The license can be viewed at\n\n    https://vernemq.com/end-user-license-agreement\n\nIf you do not accept this license you will\nnot be able to use VerneMQ.\n\nAccepting the product license will modify the\nVerneMQ config file\n\n    /etc/vernemq/vernemq.conf\n\nsetting the \"accept_eula\" config to \"yes\".\n\nProduct license not accepted. Stopping.", "stderr_lines": ["Before you can continue, the product license", "must be accepted. The license can be viewed at", "", "    https://vernemq.com/end-user-license-agreement", "", "If you do not accept this license you will", "not be able to use VerneMQ.", "", "Accepting the product license will modify the", "VerneMQ config file", "", "    /etc/vernemq/vernemq.conf", "", "setting the \"accept_eula\" config to \"yes\".", "", "Product license not accepted. Stopping."], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
