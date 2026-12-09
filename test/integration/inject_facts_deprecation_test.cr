@@ -4019,6 +4019,77 @@ describe "INJECT_FACTS_AS_VARS deprecation from a skipped block's loop item labe
   end
 end
 
+# A skipped LOOPED task still renders its items: real labels every item of the
+# skip display, and templating the source's container walks whatever fact reads
+# its leaves hold. That render is part of the loop keyword's own templating
+# operation, whose shared deprecate tag keeps only the FIRST fact access, so a
+# list of dicts whose dozen leaves each read a fact prints ONE block - not one
+# per leaf at each leaf's declaration (issue #2477: adfinis.bareos_repository's
+# bareos_repository_list, whose second skipped loop replayed the reads the
+# first one cached). Live-verified against 2.21.6.
+describe "INJECT_FACTS_AS_VARS deprecation from a skipped loop's item render" do
+  private def run_skipped_loop_item_render_transcript : String
+    dir = PluginSpecHelper.tmp_path("inject-facts-skipped-loop-render-#{Random::Secure.hex(4)}")
+    role = File.join(dir, "roles", "probe")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    FileUtils.mkdir_p(File.join(role, "vars"))
+    File.write(File.join(role, "vars", "main.yml"), <<-YAML)
+      ---
+      _probe_url:
+        default: "https://example.invalid/{{ ansible_distribution }}_{{ ansible_distribution_major_version }}"
+        Other: "https://example.invalid/other/{{ ansible_distribution_version }}"
+      probe_url: "{{ _probe_url[ansible_os_family] | default(_probe_url['default']) }}"
+      probe_list:
+        - name: one
+          baseurl: "{{ probe_url }}"
+      YAML
+    File.write(File.join(role, "tasks", "main.yml"), <<-YAML)
+      ---
+      - name: first
+        ansible.builtin.debug:
+          msg: "{{ item.baseurl }}"
+        loop: "{{ probe_list }}"
+        when:
+          - ansible_pkg_mgr == "no-such-pkg-mgr"
+
+      - name: block
+        when:
+          - ansible_pkg_mgr == "no-such-pkg-mgr"
+        block:
+          - name: second
+            ansible.builtin.debug:
+              msg: "{{ item.baseurl }}"
+            loop: "{{ probe_list }}"
+            when:
+              - ansible_pkg_mgr in [ "apt" ]
+      YAML
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        roles:
+          - probe
+      PLAYBOOK
+
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", playbook], output: Process::Redirect::Close, error: stderr, chdir: dir)
+    stderr.to_s
+  end
+
+  it "keeps one block per templating operation for each skipped loop" do
+    err = run_skipped_loop_item_render_transcript
+    # probe_url's own declaration, then each task's own when: clause. Neither
+    # skipped loop adds a block for the dict leaves its item render walked.
+    err.scan(/^Origin: /m).size.must_equal(3)
+    err.must_include("vars/main.yml:5:12")
+    err.must_include("tasks/main.yml:7:7")
+    err.must_include("tasks/main.yml:11:7")
+    err.wont_include("vars/main.yml:3:")
+    err.wont_include("vars/main.yml:4:")
+  end
+end
+
 # ansible stores the OBJECT a set_fact: value template produced, so a fact read
 # that landed in one of its members stays tagged and EVERY later templating
 # operation reaching that member warns again - a with_<lookup>: source's own

@@ -1,0 +1,51 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [bareos_repository : Validating arguments against arg spec 'main' - Setup the Bareos repositories.] ***
+ok: [localhost]
+
+TASK [bareos_repository : Add repository (rpm)] ********************************
+skipping: [localhost] => (item=(censored due to no_log)) 
+skipping: [localhost]
+
+TASK [bareos_repository : Add repository (apt)] ********************************
+skipping: [localhost] => (item=bareos) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/bareos_repository/vars/main.yml:32:24
+
+30     FreeBSD: "https://{{ bareos_repository_username | replace('@', '_at_') | default(omit) }}:{{ bareos_repository...
+31
+32 bareos_repository_url: "{{ _bareos_repository_url[bareos_repository_type][ansible_distribution] | default(_bareos_...
+                          ^ column 24
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/bareos_repository/tasks/main.yml:26:7
+
+24     label: "{{ item.name }}"
+25   when:
+26     - ansible_pkg_mgr == "no-such-pkg-mgr"
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/bareos_repository/tasks/main.yml:30:7
+
+28 - name: Run tasks on apt based distributions
+29   when:
+30     - ansible_pkg_mgr == "no-such-pkg-mgr"
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
