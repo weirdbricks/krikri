@@ -178,7 +178,14 @@ describe "lineinfile plugin" do
     File.read(path).must_equal("foo\nbar\nbaz\nbar\nbaz\nbar\nbaz\n\n")
   end
 
-  it "reports changed on every run against SoftEther's BOM+CRLF lang.config, rewriting the language line LF (round 2600001 softasap.sa-vpn-softether: vpnserver/vpncmd rewrite lang.config BOM+CRLF on every startup; regexp \"^(en|ja|cn)$\" cannot match \"en\\r\\n\", the exact-line fallback finds it, and the byte comparison replaces it - Ansible reports changed on cold AND warm while the old stripped-lines comparison reported ok forever)" do
+  # Issue #2457, softasap.sa-vpn-softether: vpnserver/vpncmd write
+  # lang.config BOM + CRLF on every startup, and real Ansible reports ok on
+  # both the cold and the warm run without touching a byte of it (live-
+  # verified vs ansible-core 2.21.6). Its 2.20+ text-mode read translates
+  # the CRLF to "\n" first, so "en" matches regexp "^(en|ja|cn)$"; reading
+  # the raw lines reported changed - "line replaced" - on a file real
+  # leaves alone, which is what the round saw.
+  it "reports ok and leaves SoftEther's BOM+CRLF lang.config byte-identical when the language already matches" do
     path = PluginSpecHelper.tmp_path("lineinfile-langconfig-crlf.txt")
     crlf_content = "\xef\xbb\xbf# SoftEther Language Setting\r\nen\r\n\r\n"
     File.write(path, crlf_content)
@@ -189,11 +196,13 @@ describe "lineinfile plugin" do
       "line"   => "en",
       "create" => "yes",
     })
-    first["changed"].as_bool.must_equal(true)
-    first["msg"].as_s.must_equal("line replaced")
-    after_cold = File.read(path)
-    after_cold.must_equal("\xef\xbb\xbf# SoftEther Language Setting\r\nen\n\r\n")
+    first["changed"].as_bool.must_equal(false)
+    first["msg"].as_s.must_equal("")
+    File.read(path).must_equal(crlf_content)
 
+    # What vpnserver's next startup does: rewrites the file BOM+CRLF again,
+    # so the warm run sees the same bytes and is just as much a no-op.
+    File.write(path, crlf_content)
     second = PluginSpecHelper.run("lineinfile", {
       "path"   => path,
       "regexp" => "^(en|ja|cn)$",
@@ -201,17 +210,26 @@ describe "lineinfile plugin" do
       "create" => "yes",
     })
     second["changed"].as_bool.must_equal(false)
-    File.read(path).must_equal(after_cold)
+    File.read(path).must_equal(crlf_content)
+  end
 
-    # What vpnserver's next startup does: rewrites the file BOM+CRLF again.
-    File.write(path, crlf_content)
-    third = PluginSpecHelper.run("lineinfile", {
+  # The other half of the same text-mode read: when the language really does
+  # change, real Ansible rewrites the WHOLE file from its universal-newlines
+  # view, so the CRLF endings go away (live-verified vs 2.21.6: the file
+  # comes back as "\xef\xbb\xbf# SoftEther Language Setting\nja\n\n").
+  it "rewrites a changed SoftEther lang.config with LF endings, dropping the CRLF of untouched lines" do
+    path = PluginSpecHelper.tmp_path("lineinfile-langconfig-crlf-change.txt")
+    File.write(path, "\xef\xbb\xbf# SoftEther Language Setting\r\nen\r\n\r\n")
+
+    result = PluginSpecHelper.run("lineinfile", {
       "path"   => path,
       "regexp" => "^(en|ja|cn)$",
-      "line"   => "en",
+      "line"   => "ja",
       "create" => "yes",
     })
-    third["changed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("line replaced")
+    File.read(path).must_equal("\xef\xbb\xbf# SoftEther Language Setting\nja\n\n")
   end
 
   it "normalizes a matching line that lacks its trailing newline (Ansible reports changed once, then converges)" do

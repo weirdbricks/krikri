@@ -238,11 +238,18 @@ module Krikri
 
     # Reads the file, runs the appropriate LineEditor operation, and writes
     # the result back (unless check_mode). Lines carry their terminators
-    # (Ansible's binary-mode readlines view) - the joined list IS the new
+    # (readlines of real's text-mode read) - the joined list IS the new
     # file content, byte for byte.
     private def apply(path : String, state : String, line : String?, regexp : String?, search_string : String?, firstmatch : Bool, being_created : Bool, check_mode : Bool) : PluginResult
       original_content, read_failure = read_as_text(path)
       return read_failure if read_failure
+      # Real 2.20+ opens the destination as open(dest, 'r', encoding=...),
+      # whose newline=None turns CRLF - and a lone CR - into "\n" before
+      # any line reaches a regexp or a comparison. SoftEther's lang.config
+      # (BOM + CRLF) is the live case (issue #2457): real Ansible matches
+      # its "en\n" against "^(en|ja|cn)$" and reports ok, while reading the
+      # raw CRLF lines reports changed on a file real never touches.
+      original_content = PluginHelpers::LineEditor.normalize_newlines(original_content)
       original_lines = PluginHelpers::LineEditor.split_lines(original_content)
 
       new_lines, changed, msg, found =

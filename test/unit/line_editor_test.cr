@@ -4,14 +4,27 @@ require "../../src/krikri/plugin_helpers/line_editor"
 private alias LineEditor = Krikri::PluginHelpers::LineEditor
 
 describe LineEditor do
+  describe ".normalize_newlines" do
+    it "translates CRLF and a lone CR to LF, CPython's universal-newlines read (open(..., newline=None))" do
+      LineEditor.normalize_newlines("a\r\nb\r\n").must_equal("a\nb\n")
+      LineEditor.normalize_newlines("a\rb\n").must_equal("a\nb\n")
+      LineEditor.normalize_newlines("a\nb").must_equal("a\nb")
+      LineEditor.normalize_newlines("").must_equal("")
+      LineEditor.normalize_newlines("\xef\xbb\xbfen\r\n\r\n").must_equal("\xef\xbb\xbfen\n\n")
+    end
+  end
+
   describe ".split_lines" do
-    it "keeps terminators attached, like Ansible's binary-mode readlines" do
+    it "keeps terminators attached, like Python's readlines over text-mode content" do
       LineEditor.split_lines("a\nb\n").must_equal(["a\n", "b\n"])
-      LineEditor.split_lines("a\r\nb\r\n").must_equal(["a\r\n", "b\r\n"])
       LineEditor.split_lines("a\nb").must_equal(["a\n", "b"])
-      LineEditor.split_lines("a\r").must_equal(["a\r"])
       LineEditor.split_lines("").must_equal([] of String)
       LineEditor.split_lines("\n").must_equal(["\n"])
+    end
+
+    it "leaves no CR on a CRLF file's lines once normalize_newlines ran first (what the plugin does)" do
+      content = LineEditor.normalize_newlines("\xef\xbb\xbf# SoftEther\r\nen\r\n\r\n")
+      LineEditor.split_lines(content).must_equal(["\xef\xbb\xbf# SoftEther\n", "en\n", "\n"])
     end
   end
 
@@ -330,25 +343,27 @@ describe LineEditor do
       changed.must_equal(false)
     end
 
-    # --- SoftEther lang.config regressions (round 2600001,
+    # --- SoftEther lang.config regression (issue #2457,
     # softasap.sa-vpn-softether): vpnserver/vpncmd write lang.config
-    # BOM + CRLF on every startup, and Ansible reported changed on
-    # BOTH the cold and the warm run while crystal reported ok - the
-    # old stripped-lines comparison treated "en\r" as equal to "en". --
+    # BOM + CRLF on every startup. Real Ansible reads it in text mode
+    # (2.20+ opens it as open(dest, 'r', encoding=...), newline=None), so
+    # the language line arrives as "en\n", regexp "^(en|ja|cn)$" matches
+    # it and the task reports ok on cold and warm alike, leaving the file
+    # byte-identical. Feeding the raw CRLF lines instead - what the
+    # plugin did before normalize_newlines - reports "line replaced" on
+    # a file real never touches.
 
-    it "replaces a CRLF-terminated matching line with its LF form and reports changed (regexp cannot match across the \\r)" do
-      lines, changed, msg = LineEditor.ensure_present(["en\r\n"], "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
-      lines.must_equal(["en\n"])
-      changed.must_equal(true)
-      msg.must_equal("line replaced")
+    it "matches the language line of a normalized CRLF lang.config and reports unchanged" do
+      content = LineEditor.normalize_newlines("\xef\xbb\xbf# SoftEther Language Setting\r\nen\r\n\r\n")
+      lines, changed, msg = LineEditor.ensure_present(LineEditor.split_lines(content), "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
+      lines.must_equal(["\xef\xbb\xbf# SoftEther Language Setting\n", "en\n", "\n"])
+      changed.must_equal(false)
+      msg.must_equal("")
     end
 
-    it "finds a CRLF line via the exact-line fallback (rstrip \\r\\n) and still replaces it when the bytes differ" do
-      # The lang.config shape: regexp "^(en|ja|cn)$" does NOT match
-      # "en\r\n", but the exact-line scan (rstrip \r\n) finds it, and
-      # the byte comparison ("en\r\n" vs "en\n") reports changed.
-      lines, changed, msg = LineEditor.ensure_present(["# c\r\n", "en\r\n", "\r\n"], "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
-      lines.must_equal(["# c\r\n", "en\n", "\r\n"])
+    it "reports changed when the raw CRLF lines bypass normalization (the issue #2457 divergence, unreachable through the plugin now)" do
+      lines, changed, msg = LineEditor.ensure_present(["en\r\n"], "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
+      lines.must_equal(["en\n"])
       changed.must_equal(true)
       msg.must_equal("line replaced")
     end
@@ -368,8 +383,8 @@ describe LineEditor do
     end
 
     it "appends the line when a BOM precedes the language token (the regexp is anchored at ^)" do
-      lines, changed, _msg = LineEditor.ensure_present(["\xef\xbb\xbfen\r\n"], "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
-      lines.must_equal(["\xef\xbb\xbfen\r\n", "en\n"])
+      lines, changed, _msg = LineEditor.ensure_present(["\xef\xbb\xbfen\n"], "en", "^(en|ja|cn)$", nil, nil, nil, false, false)
+      lines.must_equal(["\xef\xbb\xbfen\n", "en\n"])
       changed.must_equal(true)
     end
   end
