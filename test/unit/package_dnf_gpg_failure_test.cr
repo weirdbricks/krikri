@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "http/server"
 require "json"
 
 # Issue #329 (Rocky 9, `package: name: <https .rpm URL>` whose GPG key
@@ -19,15 +20,48 @@ require "json"
 # ) fed `package:`'s dnf_install_failure_result into its generic "Failed
 # to install <url>: <stderr>" shape plus a stderr key instead.
 PGDG_TABLE_STDOUT = " Package          Arch     Version     Repository     Size\nInstalling:\n pgdg-redhat-repo     noarch   42.0-70.rhel9PGDG    @commandline   18 k\n"
-PGDG_KEY_STDERR   = "Public key for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch.rpm is not installed\nError: GPG check FAILED\n"
-PGDG_GPG_MSG      = "Failed to validate GPG signature for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch: Public key for pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch.rpm is not installed"
-PGDG_URL          = "https://localhost/pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch.rpm"
+# dnf names the FILE it refused. Ansible's dnf module fetches a `://` name
+# itself (fetch_file), so the file is the staged copy's name - the URL
+# basename's stem around 8 random characters (issue #2468) - which is why
+# the canned text marks it instead of pinning it.
+PGDG_RPM_STEM     = "pgdg-redhat-repo-42.0-70.rhel9PGDG.noarch"
+PGDG_KEY_STDERR   = "Public key for %{file} is not installed\nError: GPG check FAILED\n"
+PGDG_GPG_MSG_HEAD = "Failed to validate GPG signature for #{PGDG_RPM_STEM}: Public key for #{PGDG_RPM_STEM}"
+PGDG_GPG_MSG      = /#{Regex.escape(PGDG_GPG_MSG_HEAD)}[a-z0-9_]{8}\.rpm is not installed\z/
+
+# The staged copy has to be downloadable before dnf (shimmed below) is
+# even reached. The bytes never matter - nothing here is a real rpm.
+private def with_local_rpm_server(status_code : Int32 = 200, &)
+  server = HTTP::Server.new do |context|
+    context.response.status_code = status_code
+    context.response.content_type = "application/x-rpm"
+    context.response.print "krikri-spec-rpm"
+  end
+  address = server.bind_tcp("127.0.0.1", 0)
+  done = Channel(Nil).new
+  spawn do
+    server.listen
+    done.send(nil)
+  end
+  begin
+    yield "http://127.0.0.1:#{address.port}/#{PGDG_RPM_STEM}.rpm"
+  ensure
+    server.close
+    done.receive
+  end
+end
 
 private def with_gpg_failing_dnf_shim(stdout : String, stderr : String, &)
   shim_dir = PluginSpecHelper.tmp_path("fake-dnf-gpg-fail")
   Dir.mkdir_p(shim_dir)
-  script = "#!/bin/sh\ncat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
-  script += stderr.lines.map { |line| "echo '#{line.gsub("'", "'\\''")}' >&2" }.join("\n") + "\n" unless stderr.empty?
+  script = "#!/bin/sh\nlast=\"\"\nfor arg in \"$@\"; do last=\"$arg\"; done\nfile=$(basename \"$last\")\n"
+  script += "cat <<'KRIKRI_FAKE_DNF_EOF'\n#{stdout}KRIKRI_FAKE_DNF_EOF\n"
+  # Unquoted delimiter so the `%{file}` marker can expand to the name of
+  # the rpm dnf was actually handed.
+  unless stderr.empty?
+    text = stderr.ends_with?('\n') ? stderr : "#{stderr}\n"
+    script += "cat >&2 <<KRIKRI_FAKE_DNF_EOF\n#{text.gsub("%{file}", "${file}")}KRIKRI_FAKE_DNF_EOF\n"
+  end
   script += "exit 1\n"
   File.write("#{shim_dir}/dnf", script)
   File.chmod("#{shim_dir}/dnf", 0o755)
@@ -52,30 +86,74 @@ describe "package: unsigned .rpm install - ansible's GPG-validation failure (iss
   exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
 
   it "reports the bare GPG msg, no stderr or failures key (present)" do
-    with_gpg_failing_dnf_shim(PGDG_TABLE_STDOUT, PGDG_KEY_STDERR) do
-      result = PluginSpecHelper.run("package",
-        {"name" => PGDG_URL, "state" => "present", "use" => "dnf"})
+    with_local_rpm_server do |url|
+      with_gpg_failing_dnf_shim(PGDG_TABLE_STDOUT, PGDG_KEY_STDERR) do
+        result = PluginSpecHelper.run("package",
+          {"name" => url, "state" => "present", "use" => "dnf"})
 
-      result["failed"].as_bool.must_equal(true)
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(PGDG_GPG_MSG)
-      result.as_h.has_key?("stderr").must_equal(false)
-      result.as_h.has_key?("failures").must_equal(false)
-      result["rc"].as_i.must_equal(1)
-      result["results"].as_a.must_equal([] of JSON::Any)
+        result["failed"].as_bool.must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_match(PGDG_GPG_MSG)
+        result.as_h.has_key?("stderr").must_equal(false)
+        result.as_h.has_key?("failures").must_equal(false)
+        result["rc"].as_i.must_equal(1)
+        result["results"].as_a.must_equal([] of JSON::Any)
+      end
     end
   end
 
   it "reports the same failure from package: state latest" do
     # The latest branch fails unresolvable/failed transactions through
     # the same dnf_install_failure_result the present branch reports.
-    with_gpg_failing_dnf_shim(PGDG_TABLE_STDOUT, PGDG_KEY_STDERR) do
+    with_local_rpm_server do |url|
+      with_gpg_failing_dnf_shim(PGDG_TABLE_STDOUT, PGDG_KEY_STDERR) do
+        result = PluginSpecHelper.run("package",
+          {"name" => url, "state" => "latest", "use" => "dnf"})
+
+        result["failed"].as_bool.must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_match(PGDG_GPG_MSG)
+        result.as_h.has_key?("stderr").must_equal(false)
+      end
+    end
+  end
+end
+
+# Issue #2468 (ecgalaxy.php, Rocky 9): `package:` with an
+# http(s) rpm name is dispatched to the dnf module, whose ensure() fetches
+# every `://` name through fetch_file BEFORE the transaction, so real's
+# GPG msg names the staged copy (`<basename stem><8 random characters>`,
+# e.g. oracle-instantclient-basic-linuxx64<rand8>.rpm). This engine handed
+# the URL straight to dnf, which names the URL's own basename instead.
+describe "package: dnf GPG error naming the fetched rpm (issue 2468)" do
+  exclusive! # PATH is process-wide: a serial! window leaked it to concurrent tests' children
+
+  it "names the staged fetch tempfile, not the URL's bare basename" do
+    with_local_rpm_server do |url|
+      with_gpg_failing_dnf_shim(PGDG_TABLE_STDOUT, PGDG_KEY_STDERR) do
+        result = PluginSpecHelper.run("package",
+          {"name" => url, "state" => "present", "use" => "dnf"})
+
+        msg = result["msg"].as_s
+        msg.must_match(PGDG_GPG_MSG)
+        msg.includes?("#{PGDG_RPM_STEM}.rpm").must_equal(false)
+      end
+    end
+  end
+
+  # The other half of the shared staging helper's contract, at the same
+  # call site: a name that cannot be fetched at all fails in fetch_file's
+  # wording ("Failure downloading <url>, <msg>"), never dnf's own.
+  it "reports a failed rpm URL download in fetch_file's wording" do
+    with_local_rpm_server(404) do |url|
       result = PluginSpecHelper.run("package",
-        {"name" => PGDG_URL, "state" => "latest", "use" => "dnf"})
+        {"name" => url, "state" => "present", "use" => "dnf"})
 
       result["failed"].as_bool.must_equal(true)
       result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal(PGDG_GPG_MSG)
+      result["msg"].as_s.must_equal("Failure downloading #{url}, HTTP Error 404: Not Found")
+      result.as_h.has_key?("rc").must_equal(false)
+      result.as_h.has_key?("results").must_equal(false)
       result.as_h.has_key?("stderr").must_equal(false)
     end
   end
