@@ -1,0 +1,19 @@
+---
+# The failing task from CSCfi.389-ds' tasks/main.yml (issue #2475), copied
+# verbatim except that `dest=` points into the case's own scratch copy
+# instead of at /etc/hosts (a case may not touch the machine), which makes
+# lineinfile fail its deterministically-same "Destination ... does not
+# exist" on both engines. The trigger is the free-form args string reading
+# the deprecated top-level `ansible_default_ipv4` fact in its second and
+# third params; the role's own defaults for the two vars it interpolates
+# there are templates of their own (of `ansible_fqdn`), so they are pinned
+# to literals here to keep the transcript down to the block under test.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    dirsrv_fqdn: test.example.com
+    dirsrv_hostname: testhost
+  tasks:
+    - lineinfile: dest={{ playbook_dir }}/absent-hosts regexp="^{{ ansible_default_ipv4.address }}" line="{{ ansible_default_ipv4.address }} {{ dirsrv_fqdn }} {{ dirsrv_hostname }}"

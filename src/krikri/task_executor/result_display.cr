@@ -2769,13 +2769,17 @@ module Krikri
     RAW_COMMAND_FREE_FORM_MODULES = {"command", "shell", "script", "raw"}
 
     # A module called in its free-form form (`fail: msg="..."`,
-    # `debug: msg="..."`) writes the param inside the action directive's
-    # own scalar, where the `<key>:` line scan finds nothing. Real anchors
-    # a plain value read at that `<key>=` token, on the directive's own
-    # line (fabiohbarbosa.synapse's failing `fail: msg="... {{ ansible_
-    # distribution }} ..."` reported 9:9 - across the colon, at the
-    # `msg=`; issue #1089, live-verified against 2.21.6).
-    # A command-family directive is the exception: its whole value is
+    # `debug: msg="..."`) writes its params inside the action directive's
+    # own scalar, where the `<key>:` line scan finds nothing. Ansible
+    # templates that scalar as ONE YAML node, so a read inside ANY of its
+    # params carries the NODE's own start mark - the first param's token,
+    # whichever param spells the read (fabiohbarbosa.synapse's failing
+    # `fail: msg="... {{ ansible_distribution }} ..."` reported 9:9, the
+    # `msg=` that opens the scalar; issue #1089, live-verified against
+    # 2.21.6). CSCfi.389-ds' `lineinfile: dest=... regexp="^{{ ... }}"
+    # line="{{ ... }}"` reported that same opening `dest=` column for the
+    # read in the SECOND param (issue #2475, live-verified against 2.21.6).
+    # A command-family directive is the same node: its whole value is
     # Ansible's single `_raw_params` argument, so every read inside it -
     # the `cmd=` spelling included - is tagged at the value's first token
     # (issue #1201: softasap.sa-mailhog's `shell: |` block reading
@@ -2790,9 +2794,11 @@ module Krikri
       ErrorBlock.origin_context(path, token[0] + 1, token[1] + 1)
     end
 
-    # The line and 0-based column of the `<key>=` param a free-form module
+    # The line and 0-based column of the free-form args scalar a module
     # directive of THIS task's block spells, which is where real anchors a
-    # read inside that value. nil when no such directive carries it.
+    # read inside any of that scalar's params. nil when no such directive
+    # spells *key* as `<key>=` (a mapping-form args block has no such
+    # token, and its own `<key>:` line is what places the read).
     private def self.free_form_key_token(lines : Array(String), source_line : Int32, key : String) : Tuple(Int32, Int32)?
       needle = "#{key}="
       task_indent = source_line > 0 && source_line <= lines.size ? lines[source_line - 1].size - lines[source_line - 1].lstrip.size : 0
@@ -2831,7 +2837,11 @@ module Krikri
         end
         at = line.index(needle)
         next unless at && colon < at
-        return {idx, at}
+        # The node's start mark, never the `<key>=` token that spells the
+        # read: real templates the whole `key=value` scalar as one
+        # operation. The two coincide only when the read sits in the FIRST
+        # param, which is every earlier case here (see the comment above).
+        return {idx, value_col}
       end
       nil
     end
@@ -3203,10 +3213,10 @@ module Krikri
       # just the first key line that looks like one - and a task's own
       # `- name:` opens its mapping, so a free-form module's `name=`
       # param sits in the directive's scalar instead and real anchors the
-      # read at that token (issue #1993: anarcher.docker's
+      # read at that scalar (issue #1993: anarcher.docker's
       # `apt: name="linux-image-extra-{{ ansible_kernel }}"` reported
-      # 3:8, the `name=` token, while the task's `name:` above it won the
-      # fallback here).
+      # 3:8, the scalar opened by the first param there, while the task's
+      # `name:` above it won the fallback here).
       return nil if want && free_form_key_token(lines, source_line, key)
       fallback
     end
