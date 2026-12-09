@@ -2407,7 +2407,17 @@ module Krikri
         end
         JSON::Any.new(rendered)
       when Array
-        JSON::Any.new(raw.map_with_index { |value, index| deep_render_item(value, vars_context, host_name, strict: strict, path: path + [index.to_s]) })
+        # Same finalization rule as the Hash branch above: an Omit member
+        # drops out of the list holding it, so a nested list item loses it
+        # too (live-verified vs ansible-core 2.21.6: `loop: [["{{ 'a' if
+        # false else omit }}", "b"]]` iterates `['b']`, issue #2470).
+        rendered_members = [] of JSON::Any
+        raw.each_with_index do |value, index|
+          rendered_member = deep_render_item(value, vars_context, host_name, strict: strict, path: path + [index.to_s])
+          next if rendered_member.as_s? == OMIT_SENTINEL
+          rendered_members << rendered_member
+        end
+        JSON::Any.new(rendered_members)
       when String
         return item if UnsafeValues.unsafe_text?(raw)
         # A block-tag-only item (`"{% if x %}a{% else %}[]{% endif %}"`,

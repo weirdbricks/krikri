@@ -1,0 +1,14 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Disable unused mpm modules] **********************************************
+ok: [localhost] => (item=mpm_prefork)
+ok: [localhost] => (item=mpm_worker)
+
+TASK [Disable unused mpm module config] ****************************************
+ok: [localhost] => (item=mpm_prefork)
+ok: [localhost] => (item=mpm_worker)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
