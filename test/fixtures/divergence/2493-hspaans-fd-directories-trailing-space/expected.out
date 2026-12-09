@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Setting up directories] **************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'path': object of type 'str' has no attribute 'path'
+
+Task failed.
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     fd_directories: []
+10   tasks:
+11     - name: Setting up directories
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.file' failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10   tasks:
+11     - name: Setting up directories
+12       ansible.builtin.file:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'path': object of type 'str' has no attribute 'path'
+Origin: <WORK>/playbook.yml:13:15
+
+11     - name: Setting up directories
+12       ansible.builtin.file:
+13         path: "{{ item.path }}"
+                 ^ column 15
+
+failed: [localhost] (item=[] ) => {"ansible_loop_var": "item", "changed": false, "item": "[] ", "msg": "Task failed: Finalization of task args for 'ansible.builtin.file' failed: Error while resolving value for 'path': object of type 'str' has no attribute 'path'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

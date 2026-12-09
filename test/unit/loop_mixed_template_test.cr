@@ -10,6 +10,13 @@ require "../minitest_helper"
 # expression and a list-wrapped element already worked; this covers the
 # mixed shape. An undefined name inside the mixed text must still fail
 # strictly (strict: true), not silently iterate.
+#
+# Issue #2493 - whitespace BESIDE a single {{ }} entry is literal text too,
+# so real never resolves that entry natively: `with_items: - "{{
+# fd_directories }} "` over an empty list iterates the str "[] " (hspaans.fd),
+# which then fails on `item.path` instead of skipping. Covered for both call
+# sites that used to strip the entry - `find_loop_template`'s array-wrapped
+# branch and `deep_render_item`'s bare-reference branch - and for loop:.
 
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
@@ -90,5 +97,64 @@ describe "loop mixed literal-plus-expression source" do
 
     text.must_include("'nope_undefined' is undefined")
     text.must_include("failed=1")
+  end
+
+  it "iterates a with_items entry carrying a trailing space as one string item" do
+    src_dir = PluginSpecHelper.tmp_path("loop-mixed-template", "trailing-space-item")
+    Dir.mkdir_p(src_dir)
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          fd_directories: []
+        tasks:
+          - name: Setting up directories
+            ansible.builtin.file:
+              path: "{{ item.path }}"
+              state: directory
+            with_items:
+              - "{{ fd_directories }} "
+      YAML
+
+    stdout = IO::Memory.new
+    Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), playbook], output: stdout, error: Process::Redirect::Inherit)
+    text = stdout.to_s
+
+    # The trailing space is literal text, so the one item is the rendered
+    # "[] " string and the module's `path` fails on it - never a skip.
+    text.must_include("(item=[] )")
+    text.must_include("object of type 'str' has no attribute 'path'")
+    text.must_include("skipped=0")
+    text.must_include("failed=1")
+  end
+
+  it "iterates a loop entry with a trailing space as one string item" do
+    src_dir = PluginSpecHelper.tmp_path("loop-mixed-template", "loop-trailing-space")
+    Dir.mkdir_p(src_dir)
+    playbook = File.join(src_dir, "pb.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          one: ['/a']
+        tasks:
+          - name: Show item
+            ansible.builtin.debug:
+              msg: "item=[{{ item }}] type={{ item | type_debug }}"
+            loop:
+              - "{{ one }} "
+      YAML
+
+    stdout = IO::Memory.new
+    Process.run(BINARY, ["-i", File.join(__DIR__, "..", "fixtures", "inventory-localhost-local.ini"), playbook], output: stdout, error: Process::Redirect::Inherit)
+    text = stdout.to_s
+
+    # The list's rendered text, not the list: loop: keeps the source entry
+    # whole and the space stops it resolving to the native value.
+    text.must_include("type=str")
+    text.must_include("ok=1")
   end
 end

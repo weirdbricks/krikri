@@ -4502,7 +4502,6 @@ module Krikri
         if arr = value.as_a?
           if arr.size == 1
             inner = arr.first?.try(&.as_s?)
-            stripped = inner.try(&.strip)
             # Exactly ONE {{ }} span, not just starts/ends with one: a
             # mixed-text element with TWO spans ("{{ a }}/{{ b }}",
             # ngine_io.blocky_dns's with_items entry) also starts with
@@ -4511,7 +4510,21 @@ module Krikri
             # task with "'a }}/{{ b' is undefined", where Ansible
             # treats it as a single literal loop item whose embedded
             # templates render at item time.
-            return {key, inner, true} if inner && stripped && stripped.starts_with?("{{") && stripped.ends_with?("}}") && stripped.scan("{{").size == 1
+            #
+            # The element must be NOTHING but that one expression: any
+            # literal text beside it - a single space included - makes
+            # real's templar return the rendered TEXT, so the entry stays
+            # one scalar loop item and with_items' one-level flatten has
+            # no list to splice. hspaans.fd writes
+            # `with_items: - "{{ fd_directories }} "` over an empty
+            # default, and that trailing space is what real iterates (the
+            # str "[] ", live-verified vs ansible-core 2.21.6, issue
+            # #2493) - stripping the element here resolved the whole loop
+            # to the empty list and the task skipped instead.
+            # Rerender.whole_span_exact? is that whole-value rule,
+            # including Jinja's own single trailing-newline drop (so a
+            # `>`/`|` block-scalar element is still native).
+            return {key, inner, true} if inner && VariableSubstitutor::Rerender.whole_span_exact?(inner)
           end
         end
       end
