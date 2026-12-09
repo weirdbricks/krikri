@@ -182,6 +182,36 @@ describe "unresolvable module names hard-stop the run (UnresolvedModuleError)" d
     output.wont_include("Gathering Facts", output)
   end
 
+  it "aborts for a legacy-core collection name the pinned release ships neither half of" do
+    # ansible.netcommon is one of the legacy-core collections whose names
+    # krikri resolves unconditionally, but the PINNED netcommon 8.1.0 moved
+    # cli_parse to ansible.utils: real's loader finds no module file and no
+    # action plugin, refuses the whole playbook at load - rc=4 and no PLAY
+    # output, even behind a `when:` that would have decided the task first
+    # (issue #2497, live-verified vs 2.21.6 with that release installed on
+    # maxrainer.network_reporting's include_tasks'd inventories.yml). This
+    # engine used to run the tasks - `included:`, then the when:'s own
+    # undefined-variable failure, rc=2.
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: parse inventory
+            ansible.netcommon.cli_parse:
+              command: "show inventory"
+              parser:
+                name: ansible.netcommon.pyats
+            when: ansible_network_os == 'ios'
+      YAML
+    status.success?.must_equal(false, output)
+    status.exit_code.must_equal(4, output)
+    output.must_include("[ERROR]: couldn't resolve module/action 'ansible.netcommon.cli_parse'", output)
+    output.wont_include("PLAY RECAP", output)
+    output.wont_include("TASK [", output)
+    output.wont_include("Gathering Facts", output)
+  end
+
   it "exits 1 (not 4) for a removed module whose tombstone carries its own removal message" do
     # Ansible raises the custom removal message at RUN time (exit 1),
     # unlike the generic couldn't-resolve playbook-load refusal (exit

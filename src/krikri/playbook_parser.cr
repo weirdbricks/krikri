@@ -2504,11 +2504,26 @@ module Krikri
       end
 
       return unless tombstoned
+      raise_unresolved_module_refusal(as_written, source_file, source_map, prefix)
+    end
+
+    # ansible-core's playbook-LOAD refusal for a module/action name its
+    # loader cannot resolve anywhere: "[ERROR]: couldn't resolve
+    # module/action '<name>'. This often indicates a misspelling, missing
+    # collection, or incorrect module path.", the offending task's Origin
+    # block, rc=4, no PLAY RECAP. One emitter for every DEFINITE miss
+    # krikri's baked tables can prove - a tombstoned name, a collection the
+    # capture never saw, an FQCR whose subdir package is absent, a bare
+    # redirect into a collection that ships no such module, a name the
+    # pinned release was probed for - so the wording, the render and the
+    # raise shape cannot drift apart per call site again.
+    #
+    # Real prints the Origin block with it (live-verified vs 2.19.11), so
+    # the render is attached whenever the raise site has a source position;
+    # source-less callers keep the message-only shape.
+    private def self.raise_unresolved_module_refusal(as_written : String, source_file : String?, source_map : YamlSourceMap?, prefix : String) : NoReturn
       message = "couldn't resolve module/action '#{as_written}'. " \
                 "This often indicates a misspelling, missing collection, or incorrect module path."
-      # Real prints the Origin block for this refusal too (live-verified
-      # vs 2.19.11), so attach the render whenever the raise site has a
-      # source position; source-less callers keep the message-only shape.
       render = nil
       if source_file && source_map && source_map.at?(prefix)
         render = origin_error_render(message, source_file, source_map, prefix)
@@ -5417,10 +5432,8 @@ module Krikri
               if fqcn_ns != "ansible" &&
                  !CollectionIndex.known_collection?(fqcn_ns, fqcn_coll) &&
                  !CollectionIndex.playbook_collection?(fqcn_ns, fqcn_coll, playbook_dir)
-                message = "couldn't resolve module/action '#{module_name}'. " \
-                          "This often indicates a misspelling, missing collection, or incorrect module path."
-                raise UnresolvedModuleError.new(message,
-                  origin_error_render(message, source_file, source_map, task_source_prefix(source_prefix, index)))
+                raise_unresolved_module_refusal(module_name, source_file, source_map,
+                  task_source_prefix(source_prefix, index))
               end
             end
           end
@@ -5444,10 +5457,32 @@ module Krikri
             fqcr_parts = module_name.split('.')
             if fqcr_parts.size >= 4 &&
                !CollectionIndex.playbook_collection?(fqcr_parts[0], fqcr_parts[1], playbook_dir)
-              message = "couldn't resolve module/action '#{module_name}'. " \
-                        "This often indicates a misspelling, missing collection, or incorrect module path."
-              raise UnresolvedModuleError.new(message,
-                origin_error_render(message, source_file, source_map, task_source_prefix(source_prefix, index)))
+              raise_unresolved_module_refusal(module_name, source_file, source_map,
+                task_source_prefix(source_prefix, index))
+            end
+          end
+          # A name the PINNED release was probed for and ships neither half
+          # of is a definitive miss of the same kind, and one the legacy-core
+          # collections' unconditional resolve would otherwise wave through.
+          # Real's loader finds nothing, so - unlike the graceful
+          # unavailable-module flow below, which only exit(4)s at the END of a
+          # run - it refuses the WHOLE playbook at load: rc=4, the
+          # couldn't-resolve line plus the task's Origin, no PLAY RECAP, even
+          # behind a `when: false`. Live-verified vs 2.21.6 with the pinned
+          # ansible.netcommon 8.1.0 installed, for maxrainer
+          # .network_reporting's include_tasks'd inventories.yml (issue
+          # #2497: that release moved cli_parse to ansible.utils, so real
+          # printed only the [ERROR] block where krikri printed `included:`
+          # and then failed the included task). The playbook-adjacent
+          # collections tree stays the escape it is everywhere else: a round
+          # that links its own release beside site.yml gets the module real's
+          # loader finds there.
+          if !action_mapping && CollectionIndex.pinned_release_ships_nothing?(module_name)
+            absent_parts = module_name.split('.')
+            if absent_parts.size >= 3 &&
+               !CollectionIndex.playbook_collection?(absent_parts[0], absent_parts[1], playbook_dir)
+              raise_unresolved_module_refusal(module_name, source_file, source_map,
+                task_source_prefix(source_prefix, index))
             end
           end
           if !module_name.includes?('.') && resolution[:resolves] == false &&
@@ -5456,10 +5491,8 @@ module Krikri
             scoped = target_parts.size >= 3 &&
                      (task_collections || [] of String).includes?("#{target_parts[0]}.#{target_parts[1]}")
             unless scoped || CollectionIndex.playbook_collection_provides?(redirect_target, playbook_dir)
-              message = "couldn't resolve module/action '#{module_name}'. " \
-                        "This often indicates a misspelling, missing collection, or incorrect module path."
-              raise UnresolvedModuleError.new(message,
-                origin_error_render(message, source_file, source_map, task_source_prefix(source_prefix, index)))
+              raise_unresolved_module_refusal(module_name, source_file, source_map,
+                task_source_prefix(source_prefix, index))
             end
           end
         end
