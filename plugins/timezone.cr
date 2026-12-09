@@ -408,29 +408,11 @@ module Krikri
     end
 
     private def resolve_binaries : Nil
-      script = <<-SH
-        for name in timedatectl cp hwclock dpkg-reconfigure ln tzdata-update; do
-          found=""
-          for d in $(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')}; do
-            if [ -z "$found" ] && [ -x "$d/$name" ]; then found="$d/$name"; fi
-          done
-          printf 'bin:%s=%s\\n' "$name" "$found"
-        done
-        searched=""
-        for d in $(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')}; do
-          case ":$searched:" in *":$d:"*) ;; *) searched="${searched:+$searched:}$d" ;; esac
-        done
-        printf 'searched=%s\\n' "$searched"
-        SH
-
-      remote_exec(script)[:stdout].to_s.each_line do |line|
-        key, _, value = line.strip.partition('=')
-        if key.starts_with?("bin:")
-          @bins[key.lchop("bin:")] = value
-        elsif key == "searched"
-          @searched_paths = value
-        end
-      end
+      found, searched = PluginHelpers::GetBinPath.find_many(
+        ->(cmd : String) { remote_exec(cmd) },
+        %w[timedatectl cp hwclock dpkg-reconfigure ln tzdata-update], extra_dirs: EXTRA_BIN_DIRS)
+      found.each { |name, path| @bins[name] = path }
+      @searched_paths = searched
     end
   end
 end

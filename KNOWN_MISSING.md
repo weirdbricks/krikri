@@ -1556,10 +1556,12 @@ because anyone intends to fix them.
   `vdo_devices`.
 - `gluster.gluster.gluster_volume` - unimplemented; causes a cosmetic parse-time task-drop vs. Ansible's
   "skipping" recap line, not a runtime crash.
-- `community.general.homebrew`/`homebrew_tap` - unimplemented; reachable in practice via the
-  linuxbrew roles (`ctorgalson.linuxbrew`, `markosamuli.linuxbrew`), which then diverge by design:
-  krikri skips those tasks, ansible runs them (and the Linux brew path fails on this hardware
-  anyway - Homebrew's x86_64 build needs an SSSE3 CPU).
+- `community.general.homebrew_tap` - unimplemented; the module behind `homebrew_tap:` (and the
+  bare spelling under community.general's prefix strip). `homebrew`/`homebrew_cask` themselves are
+  ported (`plugins/homebrew.cr`, `plugins/homebrew_cask.cr`) and registered under both their
+  `ansible.builtin.` and `community.general.` spellings (issue #2472). Everything past the brew
+  lookup needs a real macOS/linuxbrew host, so the linuxbrew roles still diverge there by design
+  (Homebrew's x86_64 build needs an SSSE3 CPU).
 - `community.general.portage` - unimplemented; Gentoo-only, and this engine targets Ubuntu and the
   RHEL family. `fgierlinger.docker` is the role that calls it (issue #1359), and the divergence is
   the documented skip: krikri drops both `portage:` tasks and runs on to the role's `service:` task,
@@ -1588,7 +1590,7 @@ because anyone intends to fix them.
 
 ### Not a gap to close
 
-- `homebrew*`, `ovirt_auth`/`redhat_subscription`/`rhsm_*` (macOS-first, or need a live oVirt engine / Red Hat entitlement; well under 2% of roles).
+- `homebrew_tap`, `ovirt_auth`/`redhat_subscription`/`rhsm_*` (macOS-first, or need a live oVirt engine / Red Hat entitlement; well under 2% of roles).
 - `ec2_*`, `iam_user_info`, `nsupdate` (need an external account neither engine can reach).
 - Host noise (apt/dnf output text, per-host keys/UUIDs, snap revisions, mount/systemd dependency ordering) is not a krikri difference.
 

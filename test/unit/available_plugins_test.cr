@@ -34,6 +34,21 @@ describe "plugin registry consistency" do
     end
     stale.must_equal([] of String, "AVAILABLE_PLUGINS entries with no plugins/*.cr binary and not controller-side")
   end
+
+  # Issue #2472: a role writing the collection FQCN explicitly got the
+  # unavailable-module skip ("uses unimplemented plugin", skipping:, rc=4)
+  # where real ansible runs the module - wayofdev.dock's
+  # `community.general.homebrew:` task failed on a Linux host and dropped the
+  # host, krikri skipped it and diverged into every later task. The ported
+  # plugin already existed under the builtin spelling ansible-core's runtime
+  # redirect resolves.
+  it "registers both the builtin and collection spellings of a ported module" do
+    {"community.general.homebrew"      => "homebrew",
+     "community.general.homebrew_cask" => "homebrew_cask"}.each do |entry, binary|
+      Krikri::PlaybookParser::AVAILABLE_PLUGINS.includes?(entry).must_equal(true, entry)
+      Krikri::PluginManager.simple_plugin_name(entry).must_equal(binary)
+    end
+  end
 end
 
 # The counterpart invariant for the EXTERNAL plugin registry (issue #1755):

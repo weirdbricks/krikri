@@ -55,10 +55,6 @@ module Krikri
     # ahead of $PATH.
     DEFAULT_PATH = "/usr/bin:/usr/local/bin"
 
-    # basic.py's get_bin_path appends these to the search path when they
-    # exist, after $PATH and the module's own opt_dirs.
-    SYS_BIN_DIRS = %w[/sbin /usr/sbin /usr/local/sbin]
-
     protected def bool_params : Array(String)
       %w[check_type array_add]
     end
@@ -142,21 +138,11 @@ module Krikri
     # basic.py get_bin_path(name, required=False, opt_dirs=path): existing
     # opt_dirs first, then $PATH entries, then the existing sbin dirs. The
     # probe runs on the target, not in this process, so the connection's own
-    # PATH is what decides - exactly like find_required_binary.
+    # PATH is what decides - PluginHelpers::GetBinPath is the same probe
+    # every other module's lookup goes through.
     private def find_binary(name : String, opt_dirs : Array(String)) : String?
-      option_dirs = opt_dirs.map { |dir| Process.quote(dir) }.join(" ")
-      script = <<-SH
-        found=""
-        for d in #{option_dirs} $(printf '%s' "$PATH" | tr ':' ' ') #{SYS_BIN_DIRS.join(' ')}; do
-          [ -n "$d" ] || continue
-          [ -d "$d" ] || continue
-          if [ -z "$found" ] && [ -f "$d/#{name}" ] && [ -x "$d/#{name}" ]; then found="$d/#{name}"; fi
-        done
-        printf '%s' "$found"
-        SH
-
-      found = remote_exec(script)[:stdout].to_s.strip
-      found.empty? ? nil : found
+      found, _ = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, name, opt_dirs)
+      found
     end
   end
 end

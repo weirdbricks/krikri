@@ -28,7 +28,6 @@ module Krikri
   # isn't already in the installed set; `state: absent` only uninstalls
   # if it IS.
   class NpmPlugin < BasePlugin
-    EXTRA_BIN_DIRS = %w[/sbin /usr/sbin /usr/local/sbin]
     @searched_paths = ""
     @npm_path = "npm"
 
@@ -40,22 +39,9 @@ module Krikri
     # `not os.path.isdir`): an empty name would otherwise "match" any
     # searchable directory via its own trailing slash.
     private def find_binary(name : String) : String?
-      script = <<-SH
-        found=""
-        searched=""
-        for d in $(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')}; do
-          case ":$searched:" in *":$d:"*) ;; *) searched="${searched:+$searched:}$d" ;; esac
-          if [ -z "$found" ] && [ ! -d "$d/#{name}" ] && [ -x "$d/#{name}" ]; then found="$d/#{name}"; fi
-        done
-        printf '%s\n%s' "$found" "$searched"
-        SH
-
-      result = remote_exec(script)
-      found, _, searched = result[:stdout].to_s.partition("\n")
-      found = found.strip
-      searched = searched.strip
+      found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, name)
       @searched_paths = searched
-      found.empty? ? nil : found
+      found
     end
 
     def execute : PluginResult

@@ -201,7 +201,6 @@ module Krikri
       end
     end
 
-    EXTRA_BIN_DIRS = %w[/sbin /usr/sbin /usr/local/sbin]
     @searched_paths = ""
     @gem_path = "gem"
     @rubygems_version : {Int32, Int32, Int32}?
@@ -236,22 +235,9 @@ module Krikri
     # executable hit (absolute), else nil, and leaves the searched list
     # in @searched_paths for the failure message.
     private def find_binary(name : String) : String?
-      script = <<-SH
-        found=""
-        searched=""
-        for d in $(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')}; do
-          case ":$searched:" in *":$d:"*) ;; *) searched="${searched:+$searched:}$d" ;; esac
-          if [ -z "$found" ] && [ -x "$d/#{name}" ]; then found="$d/#{name}"; fi
-        done
-        printf '%s\n%s' "$found" "$searched"
-        SH
-
-      result = remote_exec(script)
-      found, _, searched = result[:stdout].to_s.partition("\n")
-      found = found.strip
-      searched = searched.strip
+      found, searched = PluginHelpers::GetBinPath.find(->(cmd : String) { remote_exec(cmd) }, name)
       @searched_paths = searched
-      found.empty? ? nil : found
+      found
     end
 
     # Ansible's get_installed_versions: `gem list --norc "^name$"`

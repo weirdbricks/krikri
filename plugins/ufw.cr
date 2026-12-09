@@ -571,29 +571,11 @@ module Krikri
     # either is missing, instead of letting later commands fail with
     # 127 (or, worse, reading an empty status snapshot as success).
     private def resolve_required_binaries : Nil
-      script = <<-SH
-      for name in #{REQUIRED_BINARIES.join(' ')}; do
-        found=""
-        for d in $(printf '%s' "$PATH" | tr ':' ' ') #{EXTRA_BIN_DIRS.join(' ')}; do
-          if [ -z "$found" ] && [ -x "$d/$name" ]; then found="$d/$name"; fi
-        done
-        printf 'bin:%s=%s\n' "$name" "$found"
-      done
-      searched=""
-      for d in $(printf '%s' "$PATH" | tr ':' ' ') #{REPORTED_EXTRA_DIRS.join(' ')}; do
-        case ":$searched:" in *":$d:"*) ;; *) searched="${searched:+$searched:}$d" ;; esac
-      done
-      printf 'searched=%s\n' "$searched"
-      SH
-
-      remote_exec(script)[:stdout].to_s.each_line do |line|
-        key, _, value = line.strip.partition('=')
-        if key.starts_with?("bin:")
-          @bins[key.lchop("bin:")] = value
-        elsif key == "searched"
-          @searched_paths = value
-        end
-      end
+      found, searched = PluginHelpers::GetBinPath.find_many(
+        ->(cmd : String) { remote_exec(cmd) }, REQUIRED_BINARIES,
+        extra_dirs: EXTRA_BIN_DIRS, report_extra_dirs: REPORTED_EXTRA_DIRS)
+      found.each { |name, path| @bins[name] = path }
+      @searched_paths = searched
 
       missing = REQUIRED_BINARIES.find { |name| @bins[name]?.to_s.empty? }
       if missing
