@@ -62,10 +62,6 @@ module Krikri
     # explicit TIOCSCTTY below is allowed to do that).
     O_NOCTTY = 0o400
 
-    # Crystal's own LibC bindings define VMIN but not VTIME
-    # (termios.cr) - Linux's c_cc index for it.
-    VTIME = 5
-
     @@attempted = false
     @@acquired = false
     # Held for the life of the process on purpose. The master keeps the
@@ -104,9 +100,10 @@ module Krikri
     # program's own `[ -t 0 ]` branch therefore takes its interactive
     # path - nix's installer prints one dot per store path only there,
     # and that progress line was the whole `ableton.nix` difference
-    # (issue #2143). configure_slave's VMIN=0/VTIME=0 is what makes the
-    # read side behave like real's already-closed controller stdin: a
-    # read returns 0 at once instead of parking for a line.
+    # (issue #2143). Its line settings stay the pty defaults, because
+    # sshd's pty runs with those too: canonical, ECHO on, VMIN=1, so a
+    # read on fd 0 waits for an answer rather than seeing an immediate
+    # EOF (issue #2490).
     #
     # Only a remote dispatch may ask: this manufactures a tty where none
     # exists, which real's local connection never has (issue #1728).
@@ -180,7 +177,14 @@ module Krikri
         return false
       end
 
-      configure_slave(slave_fd)
+      # The slave keeps the line settings posix_openpt gave it - the very
+      # ones sshd's `-tt` pty runs with: canonical input, ECHO on, VMIN=1.
+      # A program that reads its stdin on that terminal therefore waits
+      # for an answer, which is what real ansible's child does; clearing
+      # ICANON and setting VMIN=0 makes the same read return EOF at once,
+      # and turned VerneMQ's EULA prompt from real's "Timed out waiting for
+      # an answer." (bash's `read -t 10` exiting 142) into an immediate
+      # "Product license not accepted. Stopping." (issue #2490).
 
       # A pty master is a character device, so Crystal's own auto-
       # detection wraps it non-blocking/evented - which is what the
@@ -195,7 +199,7 @@ module Krikri
       # The slave is a character device too, so the wrapper's own
       # auto-detection flips it non-blocking - but real's sshd pty is
       # blocking, and a child inheriting O_NONBLOCK would see EAGAIN
-      # where real sees a terminal that is merely at EOF.
+      # where real sees a terminal that is merely waiting for input.
       slave = IO::FileDescriptor.new(slave_fd)
       IO::FileDescriptor.set_blocking(slave_fd, true)
       @@slave = slave
@@ -219,24 +223,6 @@ module Krikri
       end
     rescue
       # Master closed / EIO at process teardown - nothing to do.
-    end
-
-    # Canonical-mode ICANON with the default VMIN=1 would make a read of
-    # /dev/tty block forever waiting for a line nobody will ever type.
-    # Ansible's remote pty is fed by ssh from a controller stdin
-    # that is closed, so a read there sees EOF rather than hanging;
-    # VMIN=0/VTIME=0 is the closest local equivalent - a read returns 0
-    # immediately instead of blocking. ECHO off for the same reason
-    # `expect` turns it off: nothing should be echoed back into the
-    # stream we are discarding.
-    private def self.configure_slave(slave_fd : LibC::Int) : Nil
-      termios = uninitialized LibC::Termios
-      return unless LibC.tcgetattr(slave_fd, pointerof(termios)) == 0
-
-      termios.c_lflag &= ~((LibC::ICANON | LibC::ECHO).to_u32)
-      termios.c_cc[LibC::VMIN] = 0_u8
-      termios.c_cc[VTIME] = 0_u8
-      LibC.tcsetattr(slave_fd, LibC::TCSANOW, pointerof(termios))
     end
   end
 end

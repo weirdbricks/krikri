@@ -518,8 +518,11 @@ module Krikri
         # /dev/null (see ControllingTty#slave_io), so the manufactured
         # pty's slave takes its place: programs branch on `[ -t 0 ]`
         # (nix's installer's per-store-path dots, issue #2143) and a read
-        # still sees EOF at once (VMIN=0) exactly like ssh's closed
-        # controller stdin. A task's own `stdin:` keeps its pipe - real's
+        # waits for an answer instead of seeing EOF at once - ssh's own
+        # end of the channel is never written to, but it is never closed
+        # either, so a prompt that reads stdin times out under real
+        # ansible (VerneMQ's EULA, issue #2490) rather than failing
+        # immediately. A task's own `stdin:` keeps its pipe - real's
         # run_command switches to subprocess.PIPE for `data:` too.
         remote_tty = @params["__krikri_remote_tty"]? ? ControllingTty.slave_io : nil
         if stdin_data
