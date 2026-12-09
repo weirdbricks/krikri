@@ -3091,6 +3091,7 @@ module Krikri
       # form (see Task#ignore_errors_before_keyword_templating?).
       any_pre_keyword_failure = false
       any_post_templating_failure = false
+      any_unresolved_ignore_errors = false
 
       executed_count = 0
       # The base context (everything except the per-item bindings) is
@@ -3235,6 +3236,7 @@ module Krikri
           any_unreachable ||= unreachable_task_result?(result)
           any_when_failed ||= failed && result["_ansible_task_error_msg_only"]?.try(&.as_bool) == true
           if failed
+            any_unresolved_ignore_errors ||= Krikri.unresolved_ignore_errors_result?(result)
             if pre_keyword_failure_result?(result)
               any_pre_keyword_failure = true
             else
@@ -3373,12 +3375,16 @@ module Krikri
       all_items_skipped = results.all? { |entry| entry.as_h["skipped"]?.try(&.as_bool) == true }
 
       # ignore_errors: for a loop that failed at least one item. A
-      # pre-post-validation failure (when:/loop-source raise) only
-      # contributes its literal boolean form, while a post-templating one
-      # resolves normally; ansible ORs the two across the loop's item
-      # results (UnifiedTaskResult#ignore_errors is `any(...)` over
-      # loop_results).
-      loop_ignore_errors = if any_pre_keyword_failure
+      # post-validation keyword failure (#2471) never became a real
+      # boolean, so the templated form is not honoured at all - the same
+      # rule a pre-post-validation failure follows. A pre-post-validation
+      # failure (when:/loop-source raise) only contributes its literal
+      # boolean form, while a post-templating one resolves normally;
+      # ansible ORs the two across the loop's item results
+      # (UnifiedTaskResult#ignore_errors is `any(...)` over loop_results).
+      loop_ignore_errors = if any_unresolved_ignore_errors
+                             task.ignore_errors_before_keyword_templating?
+                           elsif any_pre_keyword_failure
                              task.ignore_errors_before_keyword_templating? ||
                                (any_post_templating_failure && resolve_task_ignore_errors(task, base_vars_context))
                            else
@@ -4303,7 +4309,7 @@ module Krikri
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
       rescue e : UndefinedVariableError
-        raise UndefinedVariableError.new("Task failed: Error processing keyword '#{keyword}': #{e.message}")
+        raise TaskKeywordError.new(keyword, e.message)
       rescue
         return fallback
       end
@@ -4390,6 +4396,11 @@ module Krikri
       # silently drops the block (issue #587).
       TaskExecutor.flush_deferred_finalization_error_block(result)
 
+      # The same result-aware ignore_errors: decision the plain path books
+      # through: a keyword post-validation failure never became a real
+      # boolean, so a templated ignore_errors: is not honoured for it
+      # (issue #2471).
+      ignore_errors = resolve_failure_ignore_errors(task, result, vars_context)
       if @adhoc
         ResultDisplay.display_adhoc_result(host, result, @diff_mode, module_name: task.module_name)
       else
@@ -4400,9 +4411,9 @@ module Krikri
         # localhost]` (dockpack.base_goss's own "Get goss binary" -
         # delegate_to: localhost plus until: network_access is success,
         # round 1500188).
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, vars_context), ignore_errors: resolve_task_ignore_errors(task, vars_context), no_log: resolve_task_no_log(task, vars_context), source_task: task, module_name: task.module_name, delegate_target: exec_host && exec_host != host ? exec_host.name : nil)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(task, vars_context), ignore_errors: ignore_errors, no_log: resolve_task_no_log(task, vars_context), source_task: task, module_name: task.module_name, delegate_target: exec_host && exec_host != host ? exec_host.name : nil)
       end
-      ResultDisplay.update_stats(@results[host.name], result, resolve_task_ignore_errors(task, vars_context))
+      ResultDisplay.update_stats(@results[host.name], result, ignore_errors)
       # Same run-time-dedup credit as the plain path (issue #320): an
       # until:-retrying task that completed produced a non-skipped result.
       mark_role_dep_ran(task, host)

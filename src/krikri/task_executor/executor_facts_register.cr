@@ -345,7 +345,7 @@ module Krikri
     private def gather_play_become_failure_message : String?
       invalid = @play_become_invalid
       return nil unless invalid
-      "Task failed: Error processing keyword 'become': The value '#{invalid}' could not be converted to 'bool'."
+      TaskKeywordError.message_for("become", "The value '#{invalid}' could not be converted to 'bool'.")
     end
 
     # The fatal message for a Gathering Facts task whose become is

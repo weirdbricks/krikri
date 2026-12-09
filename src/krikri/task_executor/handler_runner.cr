@@ -416,11 +416,12 @@ module Krikri
     # guess; without a resolver the guess stands.
     #
     # A failure raised before the handler's keywords were post-validated
-    # (a raising when:) only honours a literal boolean, exactly like a
-    # regular task's - see Task#ignore_errors_before_keyword_templating?.
+    # (a raising when:) - or BY that post-validation (issue #2471) - only
+    # honours a literal boolean, exactly like a regular task's - see
+    # Task#ignore_errors_before_keyword_templating?.
     private def handler_result_ignore_errors(handler : Task, result : JSON::Any, host : Host,
                                              ignore_errors_resolver : Proc(Task, Host, Bool)?) : Bool
-      return handler.ignore_errors_before_keyword_templating? if Krikri.pre_keyword_failure_result?(result)
+      return handler.ignore_errors_before_keyword_templating? if Krikri.unresolved_ignore_errors_result?(result)
       if resolver = ignore_errors_resolver
         resolver.call(handler, host)
       else

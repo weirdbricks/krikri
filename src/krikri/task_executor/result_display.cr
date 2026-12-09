@@ -67,6 +67,24 @@ module Krikri
     result.as_h?.try(&.["_ansible_pre_keyword_failure"]?).try(&.as_bool?) == true
   end
 
+  # Whether *result* is a failure ansible books WITHOUT honouring a
+  # templated ignore_errors:, because the keyword never became a real
+  # boolean. Two shapes: the failure was raised BEFORE the task's
+  # keywords were post-validated (see pre_keyword_failure_result?), or
+  # the post-validation is what failed - real's TaskContext._record_result
+  # only copies ignore_errors onto a result when it is already a bool,
+  # and a keyword template that failed was never converted, so the recap
+  # books failed=1 ignored=0 even though the parse-time guess was true
+  # (issue #2471: tcharl.kubernetes' `ignore_errors: "{{
+  # kubernetes_apt_ignore_key_error }}"` printed "...ignoring" and
+  # ignored=1 here while real stopped the play).
+  def self.unresolved_ignore_errors_result?(result : JSON::Any) : Bool
+    return true if pre_keyword_failure_result?(result)
+    hash = result.as_h? || return false
+    keyword = hash["_ansible_keyword_conversion"]?.try(&.as_h?).try(&.["keyword"]?).try(&.as_s?)
+    keyword == "ignore_errors"
+  end
+
   # ResultDisplay - Handles displaying task results and diffs
   module ResultDisplay
     # ansible-playbook -v and above append a small JSON dump to every

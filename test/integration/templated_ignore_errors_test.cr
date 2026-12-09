@@ -135,3 +135,88 @@ describe "templated ignore_errors: on a when: evaluation failure" do
     output.must_match(/ignored=0\b/, output)
   end
 end
+
+# ansible post-validates every templated task keyword BEFORE the module
+# runs, so an `ignore_errors:` whose variable is undefined fails the task
+# there - and, because the attribute never became a real boolean, the
+# recap books it failed=1 ignored=0 however that template would have
+# rendered (TaskContext._record_result's isinstance guard, the same rule
+# the when:-failure half above follows). krikri resolved the keyword
+# leniently instead: the module really ran and its failure was
+# "...ignoring"-ed, so tcharl.kubernetes kept executing past a task real
+# ansible stops at (issue #2471, live-verified vs 2.21.6).
+describe "an undefined templated ignore_errors: keyword" do
+  it "fails the task at post-validation instead of running it (issue #2471)" do
+    status, output = run_when_ignore_playbook(<<-YAML, [] of String)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: undefined ignore_errors keyword
+            ansible.builtin.debug:
+              msg: hi
+            ignore_errors: "{{ kubernetes_apt_ignore_key_error }}"
+          - name: after
+            ansible.builtin.debug:
+              msg: still running
+      YAML
+
+    status.exit_code.must_equal(2, output)
+    output.must_include("[ERROR]: Task failed: Error processing keyword 'ignore_errors': 'kubernetes_apt_ignore_key_error' is undefined", output)
+    output.must_include(%({"msg": "Task failed: Error processing keyword 'ignore_errors': 'kubernetes_apt_ignore_key_error' is undefined"}), output)
+    output.wont_include("...ignoring", output)
+    output.wont_include("still running", output)
+    output.must_match(/failed=1\b/, output)
+    output.must_match(/ignored=0\b/, output)
+  end
+
+  it "does the same for a looped task's item" do
+    status, output = run_when_ignore_playbook(<<-YAML, [] of String)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: undefined ignore_errors keyword
+            ansible.builtin.debug:
+              msg: "{{ item }}"
+            loop: [1, 2]
+            ignore_errors: "{{ kubernetes_apt_ignore_key_error }}"
+          - name: after
+            ansible.builtin.debug:
+              msg: still running
+      YAML
+
+    status.exit_code.must_equal(2, output)
+    output.must_include("Error processing keyword 'ignore_errors'", output)
+    output.wont_include("...ignoring", output)
+    output.wont_include("still running", output)
+    output.must_match(/failed=1\b/, output)
+    output.must_match(/ignored=0\b/, output)
+  end
+
+  # Only a whole-value reference is strict: a `| default()` guard
+  # resolves, so the keyword IS a real boolean and a real failure is
+  # ignored as before (live-verified vs 2.21.6) - the probe must not
+  # turn an evaluator gap into a task failure.
+  it "still honours a guarded template" do
+    status, output = run_when_ignore_playbook(<<-YAML, [] of String)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: guarded ignore_errors keyword
+            ansible.builtin.fail:
+              msg: real failure
+            ignore_errors: "{{ ignore_this | default(true) }}"
+          - name: after
+            ansible.builtin.debug:
+              msg: still running
+      YAML
+
+    status.success?.must_equal(true, output)
+    output.must_include("real failure", output)
+    output.must_include("...ignoring", output)
+    output.must_include("still running", output)
+    output.must_match(/ignored=1\b/, output)
+  end
+end

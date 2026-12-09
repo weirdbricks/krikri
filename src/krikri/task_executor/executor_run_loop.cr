@@ -2340,11 +2340,13 @@ module Krikri
     end
 
     # The ignore_errors: decision for a FAILED *result* being booked. A
-    # pre-keyword failure only honours a literal boolean ignore_errors:
-    # (an ansible rule - see Task#ignore_errors_before_keyword_templating?);
+    # failure ansible books without honouring the keyword - raised before
+    # keyword post-validation, or a keyword post-validation that failed
+    # (issue #2471) - only honours a literal boolean ignore_errors: (an
+    # ansible rule - see Task#ignore_errors_before_keyword_templating?);
     # everything else resolves the (possibly templated) keyword as before.
     private def resolve_failure_ignore_errors(task : Task, result : JSON::Any?, vars_context : Hash(String, JSON::Any)? = nil, host : Host? = nil) : Bool
-      return task.ignore_errors_before_keyword_templating? if result && pre_keyword_failure_result?(result)
+      return task.ignore_errors_before_keyword_templating? if result && Krikri.unresolved_ignore_errors_result?(result)
       resolve_task_ignore_errors(task, vars_context, host)
     end
 
@@ -2884,7 +2886,7 @@ module Krikri
         when JSON::Any
           cache[task] = {step_outcome, vars_context}
           failed = step_outcome["failed"]?.try(&.as_bool) || false
-          halted = true if failed && !resolve_task_ignore_errors(task, vars_context)
+          halted = true if failed && !resolve_failure_ignore_errors(task, step_outcome, vars_context)
         when BatchScript::Step
           member_conn = ConnectionSettings.resolve(host, vars_context)
           if first = first_step_conn
@@ -2904,7 +2906,7 @@ module Krikri
                 # ignored) detour member stops later members of the group
                 # exactly as a failed batch step would have.
                 failed = result["failed"]?.try(&.as_bool) || false
-                halted = true if failed && !resolve_task_ignore_errors(task, vars_context)
+                halted = true if failed && !resolve_failure_ignore_errors(task, result, vars_context)
               else
                 cache[task] = {nil, vars_context}
               end
@@ -3369,6 +3371,13 @@ module Krikri
       # instead of sending it to the remote code while masked.
       if undefined = no_log_keyword_undefined_error(task, vars_context)
         return no_log_keyword_failure_json(task, undefined)
+      end
+
+      # ignore_errors: is post-validated with the rest of the keywords and
+      # ahead of the args (issue #2471): an undefined name fails the
+      # member before its module runs rather than being ignored.
+      if error = ignore_errors_keyword_undefined_error(task, vars_context)
+        return keyword_failure_json(error, task)
       end
 
       # Same notify post-validation render as execute_task_once: the
@@ -4214,6 +4223,14 @@ module Krikri
       # through.
       if undefined = no_log_keyword_undefined_error(task, vars_context)
         return no_log_keyword_failure_json(task, undefined)
+      end
+
+      # ignore_errors: is post-validated with the rest of the keywords,
+      # ahead of the args (issue #2471, live-verified vs 2.21.6: an
+      # undefined variable there wins over an undefined module arg, and
+      # loses to an undefined no_log:).
+      if error = ignore_errors_keyword_undefined_error(task, vars_context)
+        return keyword_failure_json(error, task)
       end
 
       # ansible 2.19.11 resolves a mapping-form local_action:/action:'s

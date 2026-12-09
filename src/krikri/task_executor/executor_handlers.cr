@@ -1335,6 +1335,13 @@ module Krikri
         return no_log_keyword_failure_json(handler, undefined)
       end
 
+      # Same ignore_errors: post-validation as execute_task_once (issue
+      # #2471): the handler's keyword fails the handler before its module
+      # runs instead of being read as a boolean.
+      if error = ignore_errors_keyword_undefined_error(handler, vars_context)
+        return keyword_failure_json(error, handler)
+      end
+
       # Substitute variables in handler parameters. Same "finalization of
       # task args failed" rescue as execute_task_once/prepare_batch_step
       # (see there) - a handler has no equivalent before this, so a
