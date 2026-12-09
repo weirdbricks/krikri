@@ -347,6 +347,28 @@ describe "INJECT_FACTS_AS_VARS deprecation from a when: clause" do
     stderr.includes?(":5:13").must_equal(false)
   end
 
+  # The whole free-form args string is ONE YAML scalar to real, so a read
+  # in a LATER param is not anchored at that param's own `<key>=` token:
+  # it carries the scalar's start mark, the first param's token. The
+  # cases above all read the FIRST param, where the two positions
+  # coincide - CSCfi.389-ds' lineinfile (the failing task of issue #2475,
+  # live-verified against 2.21.6) reads `ansible_default_ipv4.address`
+  # in `regexp=` and again in `line=`, and real Origins both reads at the
+  # `dest=` that opens the scalar.
+  it "places a later free-form param's fact read at the args scalar's start" do
+    stderr = run_playbook(<<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - lineinfile: dest=/nonexistent-krikri-2475-hosts regexp="^{{ ansible_default_ipv4.address }}" line="{{ ansible_default_ipv4.address }} x"
+      PLAYBOOK
+
+    stderr.scan(/INJECT_FACTS_AS_VARS default to `True`/).size.must_equal(1)
+    stderr.must_include(":5:19\n")
+    stderr.must_include("                    ^ column 19")
+  end
+
   it "attributes a role task file's filtered when: Origin to the clause value token" do
     # The cockpit shape: the clause lives in the role's own tasks/main.yml
     # and filters the fact before comparing, so the Origin must point into
