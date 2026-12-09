@@ -167,7 +167,13 @@ module Krikri
           # value, not a mistake) is falsy, so Ansible replaces it
           # with 500 here; this filter previously only ever checked
           # undefined?, leaving the real int 0 in place.
-          if undefined?(value) || (default_boolean_arg?(filter_args) && !truthy?(value))
+          #
+          # The argument is read BEFORE the undefined check, because real
+          # validates its type as the filter's first statement - an undefined
+          # value with a bad boolean argument fails on the argument, not on
+          # the fallback (issue #2487).
+          boolean_arg = default_boolean_arg?(filter_args, filter_plugin_display_name(filter_expr))
+          if undefined?(value) || (boolean_arg && !truthy?(value))
             resolve_default_arg(filter_args)
           else
             value

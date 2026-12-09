@@ -1920,10 +1920,10 @@ module Krikri
           # A FILTER plugin's runtime failure (e.g. length on None) - real
           # prints its wrapper message with the plain "Task failed: " prefix
           # and NO "Error while evaluating conditional: " (live-verified
-          # against 2.19.11 for the mandatory twin). Its cause_text rides the
-          # exception so the display can split the wrapper from the cause the
-          # way 2.21 does.
-          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}")
+          # against 2.19.11 for the mandatory twin). A cause whose exception
+          # carried an `obj` rides along as an extra chain record; every
+          # other filter cause ends the chain at the wrapper (issue #2487).
+          raise WhenEvaluationError.new("Task failed: #{WHEN_EXPRESSION_FAILED_PREFIX}#{ex.message}", ex.cause_record)
         rescue ex : TestPluginError
           # A TEST plugin's runtime failure (the version test's own
           # validation errors: unknown kwargs, strict/version_type

@@ -89,6 +89,28 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(JSON::Any.new(0_i64), "default(500)").as_i.must_equal(0)
   end
 
+  it "default(fallback, non-bool) fails with ansible's validate_arg_type text" do
+    # jinja2's default(value, default_value, boolean) is ansible_default, and
+    # its FIRST statement validates `boolean`'s PYTHON TYPE - so the argument
+    # fails the task before the undefined check ever runs, and the record
+    # ansible appends carries the offending value (issue #2487, live-verified
+    # vs 2.21.6 on michaelsjp.ansible_role_bootstrap's hc-utils URL).
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(JSON::Any.new(nil), "default('', '0.0.3-1_all')")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                          "The 'boolean' argument must be of type 'bool', not 'str'.")
+    ex.cause_record.must_equal("The 'boolean' argument must be of type 'bool', not 'str'.\n" \
+                               "Origin: <unknown>\n\n0.0.3-1_all")
+
+    # A DEFINED value is no escape, and the alias reports its own spelling.
+    ex = assert_raises(Krikri::FilterPluginError) do
+      engine.apply(JSON::Any.new("0.0.3-1_all"), "d('', 1)")
+    end
+    ex.message.must_equal("The filter plugin 'ansible.builtin.d' failed: " \
+                          "The 'boolean' argument must be of type 'bool', not 'int'.")
+  end
+
   it "treats the engine's own internal \"undefined\" sentinel text as undefined for default()" do
     # Real bug found benchmarking robertdebock.bootstrap (round 18):
     # `_bootstrap_packages[key] | default(_bootstrap_packages[other_key])

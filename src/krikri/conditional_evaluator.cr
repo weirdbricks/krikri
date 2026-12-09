@@ -25,7 +25,14 @@ module Krikri
   class FilterPluginError < Exception
     getter cause_text : String
 
-    def initialize(message : String, @cause_text : String)
+    # The chain record real prints AFTER its wrapper line, when the plugin's
+    # own Python exception carried the offending value as its `obj`: ansible's
+    # SourceContext then renders an `Origin: <unknown>` block holding that
+    # value's str(), so the failure chains one level deeper than the plain
+    # filter failure every other raise here produces (nil, issue #2487).
+    getter cause_record : String?
+
+    def initialize(message : String, @cause_text : String, @cause_record : String? = nil)
       super(message)
     end
   end

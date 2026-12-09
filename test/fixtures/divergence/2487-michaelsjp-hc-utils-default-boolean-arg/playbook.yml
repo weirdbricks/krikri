@@ -1,0 +1,14 @@
+---
+# michaelsjp.ansible_role_bootstrap 0.1.8 (round 29947147), check phase.
+# ansible_distribution comes from the round host's gathered facts and is
+# supplied as a play var, with gather_facts: false, so the transcript does not
+# depend on the replay machine. The role directory ships its own
+# defaults/main.yml (so bootstrap_hc_utils_version is the role's value) and
+# only the failing tasks file - see NOTES.md.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_distribution: Ubuntu
+  roles:
+    - michaelsjp.ansible_role_bootstrap

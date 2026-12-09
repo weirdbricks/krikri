@@ -119,6 +119,41 @@ describe Krikri::KrikriJinjaFilters do
     ex.raw_message.must_equal("The filter plugin 'ansible.builtin.mandatory' failed: custom message here")
   end
 
+  it "default rejects a non-bool boolean argument with ansible's Type-Error text" do
+    # jinja2's default(value, default_value, boolean) is ansible_default, whose
+    # FIRST statement validates the type of `boolean`
+    # (validate_arg_type('boolean', boolean, bool)). A role that writes its
+    # intended fallback in that slot - michaelsjp.ansible_role_bootstrap's
+    # `bootstrap_hc_utils_version|default('', '0.0.3-1_all')` in its hc-utils
+    # URL - fails the task instead of rendering the empty-string fallback and
+    # fetching a bogus file (issue #2487, live-verified vs 2.21.6).
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ nope | default('', '0.0.3-1_all') }}")
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                              "The 'boolean' argument must be of type 'bool', not 'str'.")
+
+    # The alias reports the spelling the caller wrote, like real's plugin
+    # loader does for ansible_name.
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ nope | d('', '0.0.3-1_all') }}")
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.d' failed: " \
+                              "The 'boolean' argument must be of type 'bool', not 'str'.")
+
+    ex = assert_raises(KrikriJinja::TemplateError) do
+      render("{{ nope | default('x', 1) }}")
+    end
+    ex.raw_message.must_equal("The filter plugin 'ansible.builtin.default' failed: " \
+                              "The 'boolean' argument must be of type 'bool', not 'int'.")
+
+    # The rejected argument is the THIRD parameter, so the plain and the
+    # falsy-coalescing forms keep the engine builtin's behaviour.
+    render("{{ nope | default('fallback') }}").must_equal("fallback")
+    render("{{ 0 | default(500, true) }}").must_equal("500")
+    render("{{ 'kept' | default('x', true) }}").must_equal("kept")
+  end
+
   it "set filters treat a dict operand as its keys" do
     # ansible_facts.packages is a dict keyed by package name; Python's
     # set() over a dict iterates its keys, so a dict operand subtracts

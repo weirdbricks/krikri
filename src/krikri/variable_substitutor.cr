@@ -95,6 +95,20 @@ module Krikri
     end
   end
 
+  # A FILTER plugin's failure whose own Python exception carried the
+  # offending value as its `obj` (ansible's validate_arg_type does), so
+  # real's chain ends with an Origin-less record holding that value instead
+  # of stopping at the plugin wrapper. Carries the rendered record - the
+  # cause line plus its `Origin: <unknown>` block - so the chain display
+  # does not need the value back (issue #2487).
+  class FilterPluginCauseError < UndefinedVariableError
+    getter cause_record : String
+
+    def initialize(message : String, @cause_record : String)
+      super(message)
+    end
+  end
+
   # A task KEYWORD whose post-validation fails: ansible-core templates
   # every keyword of a task before its module runs and words the failure
   # "Task failed: Error processing keyword '<kw>': <conversion>". This is

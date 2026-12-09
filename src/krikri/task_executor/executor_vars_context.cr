@@ -3963,7 +3963,15 @@ module Krikri
     # the span record is what a block container's fourth stanza points
     # its Origin at.
     private def resolving_value_error(key : String, detail : String, cause : Exception) : UndefinedVariableError
-      err = UndefinedVariableError.new("Error while resolving value for '#{key}': #{detail}")
+      message = "Error while resolving value for '#{key}': #{detail}"
+      # A filter plugin whose own exception carried the offending value as
+      # its `obj` chains one record deeper than every other plugin failure -
+      # see FilterPluginCauseError and finalization_error_block_text.
+      err = if cause.is_a?(Krikri::FilterPluginError) && (record = cause.cause_record)
+              FilterPluginCauseError.new(message, record)
+            else
+              UndefinedVariableError.new(message)
+            end
       split = !cause.is_a?(VariableSubstitutor::FilterEngine::FilterFailureError) &&
               (cause.is_a?(TemplatedOriginSpan) || cause.is_a?(KrikriJinja::TemplateError))
       if split
@@ -5274,6 +5282,20 @@ module Krikri
       if (m = msg.match(test_plugin_pattern)) && !m[2].empty? && ConditionalEvaluator.chained_test_plugin_cause?(m[2])
         l3 = m[1] + "."
         plugin_cause = m[2]
+      end
+
+      # A FILTER plugin that failed on an ARGUMENT whose type ansible rejects
+      # splits the same way: the params stanza shortens to "Error while
+      # resolving value for 'KEY': The filter plugin 'F' failed." and the
+      # cause carries the Origin-less record holding the offending value
+      # (michaelsjp.ansible_role_bootstrap's `default('', '0.0.3-1_all')`,
+      # issue #2487, live-verified vs 2.21.6). Every other filter failure
+      # ends the chain at the params stanza - see FilterPluginError's
+      # cause_record.
+      if plugin_cause.nil? && ex.is_a?(FilterPluginCauseError) &&
+         (m = msg.match(/\A(Error while resolving value for '[^']+': The filter plugin '[^']+' failed): /m))
+        l3 = m[1] + "."
+        plugin_cause = ex.cause_record
       end
 
       # A lookup that fails while its plugin loads (a missing Python

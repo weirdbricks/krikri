@@ -171,6 +171,32 @@ describe "when: filter-plugin runtime failure chain" do
     FileUtils.rm_rf(tempdir) if tempdir
   end
 
+  # A filter plugin whose own Python exception carried the offending value as
+  # its `obj` - ansible's validate_arg_type does for default()'s `boolean`
+  # flag - gains one MORE record in real: the cause line stays inline on the
+  # wrapper only when there is no recorded value, and here it moves into an
+  # Origin-less record holding that value (issue #2487, live-verified vs
+  # 2.21.6).
+  it "prints the cause record for a filter-plugin argument-type failure" do
+    status, output, _ = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        vars:
+          v: ""
+        tasks:
+          - name: Arg check
+            debug: msg=ran
+            when: v | default('', '0.0.3-1_all')
+      YAML
+
+    status.exit_code.must_equal(2)
+    output.must_include("<<< caused by >>>\n\nA 'when' expression failed: The filter plugin 'ansible.builtin.default' failed.\nOrigin: ")
+    output.must_include("<<< caused by >>>\n\nThe 'boolean' argument must be of type 'bool', not 'str'.\nOrigin: <unknown>\n\n0.0.3-1_all\n")
+    output.wont_include("ALLOW_BROKEN_CONDITIONALS")
+    output.wont_include("Unhandled exception")
+  end
+
   # The same filter-plugin wording raised from a TASK ARG (not a when:)
   # keeps its own finalization-chain display - the when:-failure marker
   # on the result must not suppress that path.
