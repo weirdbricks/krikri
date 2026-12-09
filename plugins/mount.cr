@@ -163,11 +163,16 @@ module Krikri
       # emulated here the same way apt's python-apt SystemError is.
       unless state == "ephemeral"
         if failure = ensure_fstab_file(fstab)
-          return failure
+          # Only the missing-parent-directory case is an UNCAUGHT module
+          # exception in mount.py, which never reaches exit_json/fail_json
+          # and so drops module.warn's list; the open failures below it
+          # are real fail_json calls and keep it.
+          return failure if failure.extra.has_key?("_ansible_error_detail")
+          return attach_ignored_boot_warning(failure)
         end
       end
 
-      begin
+      result = begin
         case state
         when "present", "mounted" then run_present(path, state, fstab, check_mode)
         when "unmounted"          then run_unmounted(path, check_mode)
@@ -176,8 +181,9 @@ module Krikri
         else                           run_absent(path, state, fstab, check_mode)
         end
       rescue ex : FstabOpenCrash
-        PluginResult.module_crash(ex.detail)
+        return PluginResult.module_crash(ex.detail)
       end
+      attach_ignored_boot_warning(result)
     end
 
     # Real mount.py opens the fstab with a bare `open(...)` - 'w' in
@@ -433,6 +439,24 @@ module Krikri
       parts = opts.split(",")
       parts << "noauto" unless parts.includes?("noauto")
       parts.join(",")
+    end
+
+    # mount.py's own noauto handling on Linux/BSD: an explicit `noauto` in
+    # `opts` already keeps the mount out of boot, so boot=true is ignored
+    # and the caller is told through module.warn instead. rolehippie.storage
+    # mounts a cifs share whose `opts` defaults start with `noauto` and the
+    # round's check-phase recap carries this line; krikri printed none.
+    # It fires before the state dispatch, so every result that reaches
+    # exit_json or fail_json carries it, and the split is not stripped,
+    # exactly like `'noauto' in args['opts'].split(',')`.
+    IGNORED_BOOT_WARNING = "Ignore the 'boot' due to 'opts' contains 'noauto'."
+
+    private def attach_ignored_boot_warning(result : PluginResult) : PluginResult
+      return result unless true?(@params["boot"]?, default: true) && desired_opts.split(",").includes?("noauto")
+
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      result.extra["warnings"] = JSON::Any.new(existing + [JSON::Any.new(IGNORED_BOOT_WARNING)])
+      result
     end
 
     # Reads `fstab`, updates (or appends) the line for `path`, and writes
