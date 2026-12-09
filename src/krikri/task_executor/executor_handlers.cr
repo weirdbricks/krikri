@@ -1424,7 +1424,7 @@ module Krikri
         end
         return result
       end
-      staged = stage_unarchive_remote_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
+      staged = stage_controller_side_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
       if staged.is_a?(JSON::Any)
         result = apply_changed_failed_when(handler, staged, vars_context, host)
         if register_name = handler.register
@@ -1433,24 +1433,6 @@ module Krikri
         return result
       end
       substituted_params = staged
-      staged_script = stage_script_src(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
-      if staged_script.is_a?(JSON::Any)
-        result = apply_changed_failed_when(handler, staged_script, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
-        return result
-      end
-      substituted_params = staged_script
-      staged_assemble = stage_assemble_dir(handler, substituted_params, exec_host, dispatch_vars, context_first: exec_host == host)
-      if staged_assemble.is_a?(JSON::Any)
-        result = apply_changed_failed_when(handler, staged_assemble, vars_context, host)
-        if register_name = handler.register
-          register_result(host, register_name, result) unless register_name.empty?
-        end
-        return result
-      end
-      substituted_params = staged_assemble
 
       # `timeout:` - same resolution and range validation the regular
       # task path runs (see execute_task_once), at the same point: after

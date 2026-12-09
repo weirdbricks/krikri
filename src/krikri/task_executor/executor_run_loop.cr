@@ -3448,21 +3448,11 @@ module Krikri
       if violation = unarchive_assemble_literal_type_failure(task, substituted_params)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
-      staged = stage_unarchive_remote_src(task, substituted_params, host, vars_context, context_first: true)
+      staged = stage_controller_side_src(task, substituted_params, host, vars_context, context_first: true)
       if staged.is_a?(JSON::Any)
         return apply_batch_build_changed_failed_when(task, staged, vars_context, host)
       end
       substituted_params = staged
-      staged_script = stage_script_src(task, substituted_params, host, vars_context, context_first: true)
-      if staged_script.is_a?(JSON::Any)
-        return apply_batch_build_changed_failed_when(task, staged_script, vars_context, host)
-      end
-      substituted_params = staged_script
-      staged_assemble = stage_assemble_dir(task, substituted_params, host, vars_context, context_first: true)
-      if staged_assemble.is_a?(JSON::Any)
-        return apply_batch_build_changed_failed_when(task, staged_assemble, vars_context, host)
-      end
-      substituted_params = staged_assemble
 
       # Action-only directives: pre-action validation gate (see
       # execute_task_once's identical hook).
@@ -4447,21 +4437,11 @@ module Krikri
       if violation = unarchive_assemble_literal_type_failure(task, substituted_params)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
-      staged = stage_unarchive_remote_src(task, substituted_params, exec_host, dispatch_vars)
+      staged = stage_controller_side_src(task, substituted_params, exec_host, dispatch_vars)
       if staged.is_a?(JSON::Any)
         return apply_changed_failed_when(task, staged, vars_context, host)
       end
       substituted_params = staged
-      staged_script = stage_script_src(task, substituted_params, exec_host, dispatch_vars)
-      if staged_script.is_a?(JSON::Any)
-        return apply_changed_failed_when(task, staged_script, vars_context, host)
-      end
-      substituted_params = staged_script
-      staged_assemble = stage_assemble_dir(task, substituted_params, exec_host, dispatch_vars)
-      if staged_assemble.is_a?(JSON::Any)
-        return apply_changed_failed_when(task, staged_assemble, vars_context, host)
-      end
-      substituted_params = staged_assemble
       # Ansible's assemble action expands the destination's user path itself
       # after the fragments are staged and before the copy module ever
       # validates anything - so a non-string literal dest crashes the

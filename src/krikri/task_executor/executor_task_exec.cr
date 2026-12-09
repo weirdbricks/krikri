@@ -3225,6 +3225,76 @@ module Krikri
         File.expand_path(@playbook_dir), "files", src)
     end
 
+    # Every controller-side `src:`/`cmd:` an action plugin has to stage
+    # before its module runs, in one place: unarchive:, script:, patch:
+    # and assemble: each transfer (or resolve) their file here first.
+    # Three call sites - the single-task path, the batched path and a
+    # handler's own dispatch - used to spell this chain out themselves,
+    # so every new staging step had to be added to all three; missing one
+    # is exactly the "task silently skipped on one path" bug class these
+    # plugins were ported to fix. A JSON::Any return is an already
+    # complete task result (a controller-side failure or skip) the caller
+    # must hand back instead of dispatching a module.
+    private def stage_controller_side_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
+      staged_unarchive = stage_unarchive_remote_src(task, params, host, vars_context, context_first: context_first)
+      return staged_unarchive if staged_unarchive.is_a?(JSON::Any)
+      staged_script = stage_script_src(task, staged_unarchive, host, vars_context, context_first: context_first)
+      return staged_script if staged_script.is_a?(JSON::Any)
+      staged_patch = stage_patch_src(task, staged_script, host, vars_context, context_first: context_first)
+      return staged_patch if staged_patch.is_a?(JSON::Any)
+      stage_assemble_dir(task, staged_patch, host, vars_context, context_first: context_first)
+    end
+
+    # ansible.posix.patch's action plugin half: unless `remote_src:` is
+    # truthy, `src:` names a CONTROLLER-side patch file, looked up with
+    # _find_needle('files', src) (the role's files/ dir, else the
+    # playbook's) and transferred into the per-task tmp dir before the
+    # module runs.
+    #
+    # A src: that resolves nowhere does NOT fail the task in real
+    # ansible-core 2.21.6: the action raises AnsibleActionFail, whose
+    # result dict is empty in that series (`as_task_result` carries the
+    # message instead), so the plugin's own `except AnsibleAction:
+    # result.update(e.result)` swallows it and the task reports
+    # `ok: {"changed": false}` with no module run at all - live-verified
+    # against ansible-core 2.21.6 with ansible.posix 2.1.0. Emulated
+    # because a role's later tasks branch on that unchanged result.
+    private def stage_patch_src(task : Task, params : Hash(String, String), host : Host, vars_context : Hash(String, JSON::Any), context_first : Bool = false) : Hash(String, String) | JSON::Any
+      return params unless task.module_name == "ansible.posix.patch"
+      return params if remote_src_param?(params)
+      src = params["src"]?
+      src = "" if src == Krikri::NONE_SENTINEL
+      return params if src.nil? || src.empty?
+
+      resolved_local = resolve_script_path(src, task)
+      return JSON.parse({"changed" => false}.to_json) unless resolved_local
+
+      # A local connection runs the plugin on the controller, so handing
+      # it the resolved absolute path is the same thing real's transfer
+      # into ansible-tmp accomplishes - nothing observable comes back
+      # from the staged path (patch's result is `changed` alone).
+      if PluginManager.local_connection?(host, vars_context, context_first: context_first)
+        resolved = params.dup
+        resolved["src"] = resolved_local
+        return resolved
+      end
+
+      conn = ConnectionSettings.resolve(host, vars_context)
+      remote_tmp = "/tmp/.krikri-playbook-patch-src-#{Random::Secure.hex(8)}-#{File.basename(resolved_local)}"
+      begin
+        upload(conn, resolved_local, remote_tmp)
+      rescue
+        return params
+      end
+
+      resolved = params.dup
+      resolved["src"] = remote_tmp
+      # The plugin deletes the staged copy once it is done - real's action
+      # removes its whole tmp dir in a `finally`, whatever the module did.
+      resolved["__cleanup_after_patch_src"] = remote_tmp
+      resolved
+    end
+
     # script:'s free-form `cmd` (or bare-string `_raw_params`, resolved to
     # `cmd` by RAW_COMMAND_MODULES parsing either way) is "<local path>
     # [args...]" - the path always names a file on the CONTROLLER, same
