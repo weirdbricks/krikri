@@ -1,0 +1,13 @@
+---
+# systemli.apache24 (round 29946934): the role's own defaults and argument
+# spec verbatim. `apache24_packages` is a spec option whose LIST value holds a
+# leaf reading a top-level fact, so ansible's argument-spec validation - which
+# templates every spec option it collects out of task_vars - prints the
+# INJECT_FACTS_AS_VARS block during the "Validating arguments" task. The
+# role's own tasks install packages and configure the service, which is
+# real-host work the round already covers, so they are replaced by one debug
+# task; the divergence was never in them.
+- hosts: local
+  gather_facts: true
+  roles:
+    - systemli.apache24

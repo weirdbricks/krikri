@@ -391,6 +391,32 @@ describe "validate_argument_spec output parity" do
     output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(1)
   end
 
+  it "prints the fact deprecation a spec option's LIST value trips (issue #2481)" do
+    _, output = run_playbook("play.yml", {
+      "roles/r1/meta/argument_specs.yml" => "argument_specs:\n  main:\n    short_description: Reads a fact in a list\n    options:\n      packages:\n        type: list\n        elements: str\n",
+      "roles/r1/defaults/main.yml"       => "---\npackages:\n  - apache2\n  - \"{{ 'python3' if ansible_python.version.major | int == 3 else 'python' }}-passlib\"\n",
+      "roles/r1/tasks/main.yml"          => "---\n- name: Show a plain message\n  ansible.builtin.debug:\n    msg: hi\n",
+      "play.yml"                         => "- hosts: all\n  gather_facts: true\n  roles:\n    - r1\n",
+    })
+
+    # systemli.apache24's `apache24_packages` is a spec option whose value is
+    # a LIST with a fact-reading leaf. Real's action recurses into the
+    # container while templating the collected spec values, so the block
+    # prints - Origin'd at that leaf's own declaration - at the VALIDATING
+    # task, before any role task runs. krikri registered only a STRING
+    # value as the one being re-rendered, so a container's read had no
+    # placeable Origin, stayed silent at the validation task and surfaced
+    # at whichever later task first consumed the value (issue #2481,
+    # live-verified vs 2.21.6).
+    output.must_include("Origin: ")
+    output.must_include("roles/r1/defaults/main.yml:4:5")
+    output.must_include("^ column 5")
+    output.scan("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS").size.must_equal(1)
+    deprecation_at = output.index!("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS")
+    role_task_at = output.index!("TASK [r1 : Show a plain message]")
+    assert deprecation_at < role_task_at
+  end
+
   it "origins a failing spec value at that option's own declaration (issue #2190)" do
     # Rheinwerk.update_postfix_config: every default naming the undefined
     # `SITE` fails with the same "'SITE' is undefined", so a scan for the

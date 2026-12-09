@@ -1,0 +1,28 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [systemli.apache24 : Validating arguments against arg spec 'main' - Install and configure the Apache 2.4 web server on Debian] ***
+ok: [localhost]
+
+TASK [systemli.apache24 : Role task] *******************************************
+ok: [localhost] => {
+    "msg": "installed"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/systemli.apache24/defaults/main.yml:6:5
+
+4   - apache2
+5   - apache2-utils
+6   - "{{ 'python3' if ansible_python.version.major | int == 3 else 'python' }}-passlib"
+      ^ column 5
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
