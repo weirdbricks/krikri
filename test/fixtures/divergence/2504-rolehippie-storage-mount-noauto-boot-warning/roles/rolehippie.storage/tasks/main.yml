@@ -1,0 +1,17 @@
+---
+# rolehippie.storage's tasks/main.yml trimmed to the task the round diverged
+# on (issue #2504); the role's earlier tasks install cifs-utils, create
+# /var/lib/foobar and write /etc/smbpasswd, none of which the warning this
+# case pins depends on. Only the `fstab:` line differs from the original -
+# the real task writes /etc/fstab, which a replay running as the developer
+# cannot do, so it writes `./fstab` in the case's own scratch directory.
+- name: Mount storage volume
+  ansible.posix.mount:
+    path: '{{ storage_path }}'
+    src: '//{{ storage_server }}/{{ storage_share }}'
+    fstype: cifs
+    opts: '{{ storage_options | join(",") }}'
+    fstab: ./fstab
+    state: mounted
+  tags:
+    - storage

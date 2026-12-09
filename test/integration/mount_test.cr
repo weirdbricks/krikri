@@ -72,6 +72,34 @@ describe "mount plugin" do
     File.read(fstab).must_include("defaults,noauto")
   end
 
+  # mount.py warns instead of second-guessing when `opts` already disables
+  # the boot mount: boot keeps its default true, so the module says so
+  # through module.warn, which rides every exit_json - rolehippie.storage's
+  # cifs mount (`opts` defaults start with noauto) is the round that hit it
+  # (issue #2504). boot: false is the other side of that same branch and
+  # warns nothing.
+  it "warns that boot is ignored when opts contains noauto" do
+    fstab = fresh_fstab("noauto-boot.fstab")
+
+    result = PluginSpecHelper.run("mount", {
+      "path" => "/mnt/cifs", "src" => "//server/backup", "fstype" => "cifs",
+      "opts" => "noauto,nofail,vers=3.0", "state" => "present", "fstab" => fstab,
+    })
+
+    result["warnings"].as_a.map(&.as_s).must_equal(["Ignore the 'boot' due to 'opts' contains 'noauto'."])
+  end
+
+  it "does not warn about the ignored boot when boot is false" do
+    fstab = fresh_fstab("noauto-boot-false.fstab")
+
+    result = PluginSpecHelper.run("mount", {
+      "path" => "/mnt/cifs-off", "src" => "//server/backup", "fstype" => "cifs",
+      "opts" => "noauto,nofail", "boot" => "false", "state" => "present", "fstab" => fstab,
+    })
+
+    result["warnings"]?.try(&.as_a?).must_be_nil
+  end
+
   it "removes only the matching entry with state: absent_from_fstab" do
     fstab = fresh_fstab("remove.fstab", "UUID=abc / ext4 errors=remount-ro 0 1\n")
     PluginSpecHelper.run("mount", {"path" => "/mnt/data", "src" => "/dev/sdb1", "fstype" => "ext4", "state" => "present", "fstab" => fstab})

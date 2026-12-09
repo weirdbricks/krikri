@@ -1,0 +1,37 @@
+---
+# rolehippie.storage 2.3.0's var defaults, verbatim - `storage_options` is
+# what makes the mount task's `opts` start with `noauto`.
+storage_server:
+
+storage_username:
+
+storage_password:
+
+storage_share: backup
+
+storage_path:
+
+storage_uid: root
+
+storage_gid: root
+
+storage_dir_mode: "0770"
+
+storage_file_mode: "0660"
+
+storage_credentials: /etc/smbpasswd
+
+storage_options:
+  - noauto
+  - nofail
+  - x-systemd.automount
+  - x-systemd.requires=network-online.target
+  - x-systemd.device-timeout=10
+  - vers=3.0
+  - mfsymlinks
+  - uid={{ storage_uid }}
+  - gid={{ storage_gid }}
+  - dir_mode={{ storage_dir_mode }}
+  - file_mode={{ storage_file_mode }}
+  - workgroup=workgroup
+  - credentials={{ storage_credentials }}
