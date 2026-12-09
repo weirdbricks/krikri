@@ -521,8 +521,22 @@ module Krikri
       # file tree for that target (google.cloud's gcp_compute_disk, issue
       # #1744), and a caller that refuses definitive misses would then
       # abort a run a controller with the collection installed performs.
+      # The one exception is a target collection the capture never saw at
+      # all - real cannot import it either (see below).
       uncertain = false
       if target = baked_redirects("modules")[name]?
+        # A redirect into a collection the capture never saw AT ALL is a
+        # definitive miss, not an undecidable one: real's loader follows the
+        # routing entry, fails to import the collection and refuses the whole
+        # playbook at load (rc=4, the "[ERROR]: couldn't resolve module/action
+        # '<bare spelling>'" line with the task's Origin) - live-verified vs
+        # 2.21.6 (issue #2476: bare `dellos9_config:` -> dellemc.os9's
+        # os9_config, and no captured environment ever held dellemc.os9, so
+        # Dell-Networking.dellos-logging's six when:-gated tasks ran and
+        # skipped here where real refused the load). A target collection the
+        # capture DID see stays undecidable: the collection exists, only its
+        # file tree is missing (google.cloud's gcp_compute_disk, issue #1744).
+        return {resolves: false} if redirect_target_collection_unknown?(target)
         result = chain_resolves?("modules", target, Set(String).new)
         return {resolves: result[:resolves]} unless result[:resolves].nil?
         uncertain = true
@@ -531,6 +545,7 @@ module Krikri
       # Action routing: the module file is gone but an action-plugin redirect
       # still resolves the name (bare `yum:` -> ansible.builtin.dnf).
       if target = baked_redirects("action")[name]?
+        return {resolves: false} if redirect_target_collection_unknown?(target)
         action = action_chain_resolves?(target, Set(String).new)
         return {resolves: action} unless action.nil?
         uncertain = true
@@ -545,6 +560,19 @@ module Krikri
       return {resolves: true} if local_action_plugin?(name, role_path, playbook_dir)
 
       {resolves: uncertain ? nil : false}
+    end
+
+    # Whether the bare-name redirect `target` lands on a collection the
+    # captured environment never saw - the case real's loader cannot import at
+    # all, so the name is absent everywhere it looks. The collection the
+    # capture DID record (even with routing/version data only) is undecidable
+    # instead (see #bare_resolution).
+    private def self.redirect_target_collection_unknown?(target : String) : Bool
+      parts = target.split('.')
+      return false if parts.size < 3
+      # ansible.builtin/legacy targets are core-provided by definition.
+      return false if parts[0] == "ansible" && {"builtin", "legacy"}.includes?(parts[1])
+      !known_collection?(parts[0], parts[1])
     end
 
     # Whether the PLAYBOOK-ADJACENT collection tree - the
