@@ -344,13 +344,17 @@ module Krikri
       return nil if wanted.empty?
       have = pairs.map { |(_, fp)| fp }
       return nil if wanted.any? { |wval| have.includes?(wval) }
-      "The specified fingerprint, '#{python_set_repr(wanted)}', does not match any key fingerprints in '#{python_set_repr(have)}'"
+      "The specified fingerprint, '#{python_set_repr(wanted)}', does not match any key fingerprints in '#{python_set_repr(have, frozenset: true)}'"
     end
 
-    # ansible interpolates Python sets with %s, so the message carries the set
-    # repr `{'A', 'B'}` (its element order is hash-randomized upstream).
-    private def python_set_repr(items : Array(String)) : String
-      "{" + items.uniq.map { |item| "'#{item}'" }.join(", ") + "}"
+    # ansible interpolates both containers with %s, so the message carries each
+    # one's own repr: `fingerprint:` reaches rpm_key.py as a plain set
+    # (`{'A', 'B'}`) while getfingerprints returns the key material's
+    # fingerprints as `frozenset(fingerprints)`, so that half keeps Python's
+    # frozenset wrapper. Element order is hash-randomized upstream either way.
+    private def python_set_repr(items : Array(String), frozenset : Bool = false) : String
+      body = "{" + items.uniq.map { |item| "'#{item}'" }.join(", ") + "}"
+      frozenset ? "frozenset(#{body})" : body
     end
 
     private def remove_key(key : String, check_mode : Bool) : PluginResult
