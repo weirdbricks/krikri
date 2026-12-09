@@ -105,12 +105,14 @@ module Krikri
       # ansible.utils, so a `when:` using the bare spelling hard-fails
       # "No filter named 'x'." like ansible-core does (issues #134, #335
       # and #2064 - bertvv.bind's template only rendered bare ipaddr
-      # because a NEWER netcommon redirects it). The FQCN spellings
-      # (`ansible.utils.ipaddr` etc., ipwrap included, plus the
-      # ansible.netcommon spellings krikri implements directly per
-      # KNOWN_MISSING.md's netcommon note) ARE listed - the dispatch
-      # accepts them, and the pre-pass must not disagree with the
-      # dispatch.
+      # because a NEWER netcommon redirects it). The ansible.netcommon
+      # FQCN spellings of the same three names are absent too: that
+      # release ships no such plugin either, so real fails
+      # "No filter named 'ansible.netcommon.ipaddr'." even inside a
+      # never-executed for loop (issue #2499). The ansible.utils FQCN
+      # spellings (`ansible.utils.ipaddr` etc., ipwrap included) ARE
+      # listed - the dispatch accepts them, and the pre-pass must not
+      # disagree with the dispatch.
       KNOWN_FILTER_NAMES = Set.new(%w[
         fileglob realpath default d upper lower capitalize title trim
         strip dirname basename length count replace split sort unique
@@ -126,7 +128,6 @@ module Krikri
         rekey_on_member extract from_yaml_all vault unvault ternary
         intersect difference lists_mergeby list_mergeby random map_format
         strftime format escape e
-        ansible.netcommon.ipaddr ansible.netcommon.ipv4 ansible.netcommon.ipv6
         ansible.utils.ipaddr ansible.utils.ipv4 ansible.utils.ipv6
         ansible.utils.ipsubnet ansible.utils.ipmath
         ansible.utils.next_nth_usable ansible.utils.previous_nth_usable

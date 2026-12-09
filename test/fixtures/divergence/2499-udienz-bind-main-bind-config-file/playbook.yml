@@ -1,0 +1,11 @@
+# The task udienz.bind ran (roles/udienz.bind/tasks/main.yml:99, verbatim) as
+# a trimmed role; only the play is adapted to run it against localhost.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bind_config: "{{ playbook_dir }}/named.conf"
+    bind_owner: root
+    bind_group: named
+  roles:
+    - udienz.bind

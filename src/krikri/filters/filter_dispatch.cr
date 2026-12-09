@@ -103,8 +103,8 @@ module Krikri
         # ansible.netcommon release krikri pins (8.1.0), which ships no
         # ipaddr plugin and no redirect to ansible.utils - bersace.dockerdns
         # round, issue #335, the same treatment ipwrap gets (#134). The
-        # ansible.netcommon FQCN spellings are implemented directly (see
-        # KNOWN_MISSING.md's netcommon note), so they are NOT stripped.
+        # ansible.netcommon FQCN spellings stay dotted (and therefore
+        # unknown, see the family branch) for that same release, #2499.
         # Deliberately NO "strip to the bare name, like ansible.builtin."
         # carve-out here.
         # Same treatment for community.general's collection-qualified
@@ -1727,10 +1727,10 @@ module Krikri
           # #134 and #335 - bersace.dockerdns rounds run bare
           # `ipaddr`/`ipaddr(1)`, the exact shapes real fails at template
           # compile or finalization). The ansible.netcommon FQCN spellings
-          # of the three redirecting names are implemented directly
-          # (KNOWN_MISSING.md's netcommon note).
-        when "ansible.netcommon.ipaddr", "ansible.netcommon.ipv4", "ansible.netcommon.ipv6",
-             "ansible.utils.ipaddr", "ansible.utils.ipv4", "ansible.utils.ipv6",
+          # of the three redirecting names are unknown for the same reason:
+          # the pinned 8.1.0 ships no ipaddr plugin and no onward redirect
+          # (issues #2064 and #2499).
+        when "ansible.utils.ipaddr", "ansible.utils.ipv4", "ansible.utils.ipv6",
              "ansible.utils.ipsubnet", "ansible.utils.ipmath",
              "ansible.utils.next_nth_usable", "ansible.utils.previous_nth_usable",
              "ansible.utils.network_in_network", "ansible.utils.network_in_usable",
