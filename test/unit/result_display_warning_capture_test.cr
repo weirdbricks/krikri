@@ -184,6 +184,39 @@ describe Krikri::ResultDisplay do
     end
   end
 
+  # Issue #2451: both shapes of the same deprecation - a read placed on a
+  # value token, and one ansible could not place at all - used to be built by
+  # two functions that each spelled out the block body, so a call site could
+  # (and the skipped-block label render did) arrive at only one of them.
+  # They are one emitter now; these two tests pin each shape's own wording
+  # through it.
+  describe ".emit_top_level_fact_deprecation (both shapes of one block)" do
+    it "prints a placed read's block without any While-processing headline" do
+      origin = "Origin: capture-test-placed-#{Random::Secure.hex(4)}.yml"
+      _, stderr = capture_stderr_fd do
+        Krikri::ResultDisplay.emit_top_level_fact_deprecation(origin)
+      end
+
+      stderr.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated")
+      stderr.must_include(origin)
+      stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
+      stderr.includes?("While processing").must_equal(false)
+    end
+
+    it "prints the unplaced read's block with the untagged headline and excerpt" do
+      name = "capture-test-unplaced-#{Random::Secure.hex(4)}"
+      origin = "Origin: <unknown>\n\n#{name}\n"
+      _, stderr = capture_stderr_fd do
+        Krikri::ResultDisplay.emit_unplaced_top_level_fact_deprecation(name)
+      end
+
+      stderr.must_include("[DEPRECATION WARNING]: While processing '#{name}': INJECT_FACTS_AS_VARS")
+      stderr.must_include(origin)
+      stderr.must_include("This feature will be removed from ansible-core version 2.24.")
+      stderr.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
+    end
+  end
+
   # Issue #1631: ansible-core 2.21's callback displays a task result's
   # warnings before its deprecations (_handle_warnings), whatever order the
   # module recorded them in. Live-verified vs 2.21.6 + ansible.posix 2.1.0:

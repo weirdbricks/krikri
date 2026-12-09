@@ -951,49 +951,47 @@ module Krikri
       readings.each(&.call)
     end
 
-    def self.emit_top_level_fact_deprecation(origin : String?) : Nil
+    # The ONE emitter of this message, for both shapes ansible prints it in.
+    # A PLACED read passes the value token it came from as *origin* and gets
+    # the plain block. A read inside a template that carries no Origin at all
+    # - ansible-core's DeprecatedAccessAuditContext says so in the headline
+    # and prints the template itself as the excerpt (issue #1221: the
+    # loop-item label templating resolves the loop variable's NAME as a bare
+    # template, which a default `item` spelling leaves untagged) - passes
+    # *untagged_name* as well. Keeping both shapes in one function is what
+    # stops the block body, its result entry and its per-Origin dedup from
+    # drifting apart as each call site was fixed separately (issue #2451: the
+    # skipped-block printer's label render was the read with no emitter).
+    def self.emit_top_level_fact_deprecation(origin : String?, untagged_name : String? = nil) : Nil
       return unless origin
       if buffers = @@deferred_fact_deprecations[Fiber.current]?
         unless buffers.empty?
-          buffers.last << -> { emit_top_level_fact_deprecation(origin) }
+          buffers.last << -> { emit_top_level_fact_deprecation(origin, untagged_name) }
           return
         end
       end
-      lines = [
-        "[DEPRECATION WARNING]: #{TOP_LEVEL_FACT_DEPRECATION_TEXT}".colorize(:light_magenta).to_s,
-        origin.colorize(:light_magenta).to_s,
-        "",
-        "Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.".colorize(:light_magenta).to_s,
-        "",
-      ]
-      entry = ModuleUtilsDeprecations.deprecation_result_entry(TOP_LEVEL_FACT_DEPRECATION_MSG)
-      return if hold_task_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
-      emit_or_defer_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
-    end
-
-    # The same block when the reading template carries no Origin at all -
-    # ansible-core's DeprecatedAccessAuditContext then says so in the
-    # headline and prints the template itself as the excerpt (issue #1221:
-    # the loop-item label templating resolves the loop variable's NAME as a
-    # bare template, which a default `item` spelling leaves untagged).
-    def self.emit_unplaced_top_level_fact_deprecation(name : String) : Nil
-      origin = "Origin: <unknown>\n\n#{name}\n"
       # The headline's "While processing '<template>': " prefix is part of
       # real's MESSAGE (its _datatag prepends it to the deprecation's own
       # msg), so a result entry filed from this block carries it too - the
       # loop item's deprecations list a later task echoes shows the prefixed
       # wording (issue #2376, live-verified vs 2.21.6).
-      msg = "While processing '#{name}': #{TOP_LEVEL_FACT_DEPRECATION_MSG}"
+      headline = untagged_name ? "While processing '#{untagged_name}': " : ""
       lines = [
-        "[DEPRECATION WARNING]: While processing '#{name}': #{TOP_LEVEL_FACT_DEPRECATION_TEXT}".colorize(:light_magenta).to_s,
+        "[DEPRECATION WARNING]: #{headline}#{TOP_LEVEL_FACT_DEPRECATION_TEXT}".colorize(:light_magenta).to_s,
         origin.colorize(:light_magenta).to_s,
         "",
         "Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.".colorize(:light_magenta).to_s,
         "",
       ]
-      entry = ModuleUtilsDeprecations.deprecation_result_entry(msg)
+      entry = ModuleUtilsDeprecations.deprecation_result_entry("#{headline}#{TOP_LEVEL_FACT_DEPRECATION_MSG}")
       return if hold_task_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
       emit_or_defer_deprecation(@@top_level_fact_deprecation_origins, origin, lines, entry)
+    end
+
+    # The untagged shape's Origin: ansible-core writes its own
+    # `Origin: <unknown>` line and then the template it could not place.
+    def self.emit_unplaced_top_level_fact_deprecation(name : String) : Nil
+      emit_top_level_fact_deprecation("Origin: <unknown>\n\n#{name}\n", name)
     end
 
     # The internal `vars` dictionary deprecation (ansible-core 2.21,
