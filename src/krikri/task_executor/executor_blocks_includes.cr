@@ -528,6 +528,33 @@ module Krikri
       end
     end
 
+    # Threads an include statement's own loop binding into every task
+    # *loaded* from it. Ansible's IncludedFile inherits its parent's
+    # task_vars, so the included tasks template `item` (or the custom
+    # loop_control.loop_var, which REPLACES "item" - see the task-loop
+    # sites in executor_loops.cr) and loop_control.index_var; each loaded
+    # task's own `vars:` still wins. Every path that loads a file or role
+    # at run time has to bind them itself, because run_task_list ->
+    # execute_task rebuilds a fresh vars_context per task from play/host/
+    # registered/task vars, which would not otherwise see this statement's
+    # iteration. pgvillage.keepalived's "Restart keepalived on one host at
+    # a time" handler (a looped include_tasks: with a loop_var) had no
+    # binding at all on the handler path, so its included file's first
+    # task failed with "'keepalived_restart_host' is undefined" where real
+    # ansible restarted keepalived (issue #2480).
+    private def propagate_include_loop_binding(include_task : Task, vars_context : Hash(String, JSON::Any), loaded : Array(Task)) : Nil
+      return if loaded.empty?
+      loop_var = include_task.loop_var || "item"
+      item_value = vars_context[loop_var]?
+      return unless item_value
+      index_var = include_task.index_var
+      index_value = index_var ? vars_context[index_var]? : nil
+      loaded.each do |loaded_task|
+        loaded_task.vars[loop_var] = item_value
+        loaded_task.vars[index_var] = index_value if index_var && index_value
+      end
+    end
+
     # Substitutes each *notify_list* entry against *task*'s own
     # vars_context before handing it to HandlerRunner - `task.notify` is
     # set once at parse time from raw YAML strings and was never
@@ -3330,7 +3357,7 @@ module Krikri
         # even with no loop item at all - included_line_item_label.
         included_label = included_line_item_label(task, item_label, included_line_label_value(task, item_label, vars_context), vars_context)
         if collector = deferred
-          item_discriminator = (item = vars_context[task.loop_var || "item"]?).try(&.to_json) || ""
+          item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
           collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, [] of Task)
         else
           suffix = included_label ? " => (item=#{included_label})" : ""
@@ -3376,47 +3403,10 @@ module Krikri
       # either of these.
       propagate_include_task_vars(task, included_tasks)
 
-      # Thread this iteration's item into each included task's own scope as
-      # `item` - or, when loop_control.loop_var is set, under that custom
-      # name ONLY (loop_var replaces "item", see the task-loop sites in
-      # executor_loops.cr; the include itself no longer binds "item" in
-      # that case, so the propagation must not gate on it either - the
-      # included task's `{{ p }}` still has to resolve).
-      if loop_var = task.loop_var
-        if bound = vars_context[loop_var]?
-          lv = loop_var
-          item_value = bound
-          included_tasks.each do |included_task|
-            included_task.vars[lv] = item_value
-            # loop_control.index_var (e.g. riemers.gitlab-runner's own
-            # `index_var: runner_config_index`) was never propagated here -
-            # only loop_var/item were. The include_tasks: task's own vars:/
-            # name still resolved it fine (both render against vars_context
-            # directly, which DOES have it bound a few lines up), but any
-            # included task referencing it directly (config-runner.yml's own
-            # `prefix: gitlab-runner.{{ runner_config_index }}.`) saw
-            # "'runner_config_index' is undefined" instead.
-            if (index_var = task.index_var) && (bound = vars_context[index_var]?)
-              included_task.vars[index_var] = bound
-            end
-          end
-        end
-      elsif item = vars_context["item"]?
-        included_tasks.each do |included_task|
-          included_task.vars["item"] = item
-          # loop_control.index_var (e.g. riemers.gitlab-runner's own
-          # `index_var: runner_config_index`) was never propagated here -
-          # only loop_var/item were. The include_tasks: task's own vars:/
-          # name still resolved it fine (both render against vars_context
-          # directly, which DOES have it bound a few lines up), but any
-          # included task referencing it directly (config-runner.yml's own
-          # `prefix: gitlab-runner.{{ runner_config_index }}.`) saw
-          # "'runner_config_index' is undefined" instead.
-          if (index_var = task.index_var) && (bound = vars_context[index_var]?)
-            included_task.vars[index_var] = bound
-          end
-        end
-      end
+      # This iteration's item and index reach each included task's own
+      # scope through the one shared binder - the include statement's own
+      # vars:/name still render against vars_context directly.
+      propagate_include_loop_binding(task, vars_context, included_tasks)
       # NOTE: the included tasks' own `name:` strings are deliberately NOT
       # pre-substituted here anymore. The old eager pass baked every name
       # once at include-entry time, against a context that had this
@@ -3468,7 +3458,7 @@ module Krikri
         # vars), so two items that only LOOK alike must stay separate
         # groups - and the item is baked into the loaded tasks, so only
         # hosts with an identical one can share a list.
-        item_discriminator = (item = vars_context[task.loop_var || "item"]?).try(&.to_json) || ""
+        item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
         collector << DeferredInclude.new(host, resolved_path, included_label, item_discriminator, included_tasks)
       else
         suffix = included_label ? " => (item=#{included_label})" : ""
@@ -4562,32 +4552,11 @@ module Krikri
         included_task.role_invocation_id = invocation_id
       end
 
-      # Same loop_var-replaces-item propagation as the include_tasks path
-      # above: with loop_control.loop_var set, the custom name is the only
-      # binding the included tasks/handlers see.
-      if loop_var = task.loop_var
-        if bound = vars_context[loop_var]?
-          lv = loop_var
-          item_value = bound
-          (included_tasks + included_handlers).each do |included_task|
-            included_task.vars[lv] = item_value
-            # Same index_var propagation gap as run_include_tasks_once's
-            # identical fix above.
-            if (index_var = task.index_var) && (bound = vars_context[index_var]?)
-              included_task.vars[index_var] = bound
-            end
-          end
-        end
-      elsif item = vars_context["item"]?
-        (included_tasks + included_handlers).each do |included_task|
-          included_task.vars["item"] = item
-          # Same index_var propagation gap as run_include_tasks_once's
-          # identical fix above.
-          if (index_var = task.index_var) && (bound = vars_context[index_var]?)
-            included_task.vars[index_var] = bound
-          end
-        end
-      end
+      # Same loop binding an include_tasks: statement's file gets: the
+      # custom name (or "item") and index_var reach the loaded role's
+      # tasks AND its handlers.
+      propagate_include_loop_binding(task, vars_context, included_tasks)
+      propagate_include_loop_binding(task, vars_context, included_handlers)
 
       # flatten_handler_blocks: a dynamically include_role:'d role can
       # equally define a block:-wrapped handler in its own
@@ -4621,7 +4590,7 @@ module Krikri
         # list when those agree too - the same identity Ansible's
         # IncludedFile equality compares before it hands two hosts the
         # same blocks.
-        item_discriminator = (item = vars_context[task.loop_var || "item"]?).try(&.to_json) || ""
+        item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
         discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_dir}\u0000#{item_discriminator}"
         collector << DeferredInclude.new(host, role_name, deferred_label, discriminator, included_tasks)
         return :ok

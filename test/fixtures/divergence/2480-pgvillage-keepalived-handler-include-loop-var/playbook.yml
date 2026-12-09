@@ -1,0 +1,38 @@
+---
+# pgvillage.keepalived's handlers/main.yml, verbatim, plus the one play task
+# that notifies it. The role's own tasks/*.yml are not run: the divergence
+# starts in the handler (issue #2480).
+#
+# keepalived_restart_delay is pinned to 0 so the "Wait for VRRP to settle"
+# task's `when:` is false and the case never sleeps; the role's default is
+# 10 seconds.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    keepalived_restart_delay: 0
+  tasks:
+    - name: A role change that wants keepalived restarted
+      ansible.builtin.debug:
+        msg: config changed
+      changed_when: true
+      notify: Restart keepalived
+
+  handlers:
+    - name: Restart keepalived
+      ansible.builtin.set_fact:
+        _keepalived_restart_needed: true
+        _keepalived_restart_delay: "{{ keepalived_restart_delay }}"
+
+    - name: Restart keepalived on one host at a time
+      ansible.builtin.include_tasks: restart_host.yml
+      run_once: true
+      loop: "{{ ansible_play_batch | select('in', _keepalived_restart_hosts) | list }}"
+      loop_control:
+        loop_var: keepalived_restart_host
+      vars:
+        _keepalived_restart_hosts: >-
+          {{ hostvars | dict2items | selectattr('value._keepalived_restart_needed', 'defined')
+             | selectattr('value._keepalived_restart_needed') | map(attribute='key') | list }}
+      when:
+        - not ansible_check_mode | bool
+      listen: Restart keepalived
