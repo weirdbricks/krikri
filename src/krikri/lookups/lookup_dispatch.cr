@@ -246,12 +246,15 @@ module Krikri
         # a bare undefined name fails the task with its own "'x' is undefined"
         # message; left alone it rendered the "undefined" sentinel and the
         # plugin ran on that literal text (`lookup('template', nope)`).
-        parts.skip(1).each do |part|
-          name = part.strip
-          next unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
-          next if name.in?("True", "False", "None", "true", "false", "none")
-          next if @vars.has_key?(name)
-          raise UndefinedVariableError.new("'#{name}' is undefined")
+        if undefined_name = undefined_lookup_term_name(parts)
+          # ...but the plugin itself is resolved FIRST, and ansible's loader
+          # imports the file: an unimportable role-local lookup plugin is
+          # reported ahead of the undefined term beside it (issue #2496),
+          # the same ordering the engine-side dispatch follows.
+          if error = lookup_plugin_load_failure(lookup_type)
+            raise error
+          end
+          raise UndefinedVariableError.new("'#{undefined_name}' is undefined")
         end
 
         evaluate_lookup_scalar(lookup_type, parts, kwargs, query_mode,
@@ -269,6 +272,31 @@ module Krikri
           unknown_fqcn_lookup_failure(original_lookup_type, lookup_type) ||
           unknown_bare_lookup_failure(original_lookup_type, lookup_type) ||
           "undefined"
+      end
+
+      # The first lookup TERM that is a bare name with no variable behind
+      # it, or nil - ansible-core fails the task on it, see the caller.
+      private def undefined_lookup_term_name(parts : Array(String)) : String?
+        parts.skip(1).each do |part|
+          name = part.strip
+          next unless name.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+          next if name.in?("True", "False", "None", "true", "false", "none")
+          next if @vars.has_key?(name)
+          return name
+        end
+        nil
+      end
+
+      # The load failure of the role-local / playbook-adjacent
+      # `lookup_plugins/<name>.py` *name* resolves to, for the caller to
+      # raise - nil when it resolves to nothing (every name implemented
+      # natively here, and every builtin ansible-core itself provides) or
+      # imports cleanly.
+      private def lookup_plugin_load_failure(name : String?) : PythonLookupRunner::LookupUnavailableError?
+        return nil unless name
+        return nil unless source = PythonLookupRunner.find_source(name,
+                            @vars["role_path"]?.try(&.as_s?), @vars["playbook_dir"]?.try(&.as_s?))
+        PythonLookupRunner.load_error(name, source)
       end
 
       private def hashi_vault_lookup_failure(original : String?) : Nil

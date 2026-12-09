@@ -189,6 +189,129 @@ describe "role-local lookup_plugins/*.py custom lookups" do
     FileUtils.rm_rf(root) if root
   end
 
+  # ansible's lookup() resolves the plugin - which IMPORTS the file -
+  # before it templates the lookup terms, so a term that is an undefined
+  # variable never wins over a plugin that cannot load:
+  # maxrainer.firewall_generic's `lookup('rules', fw_rules_file)` has
+  # fw_rules_file undefined and a `rules` plugin that imports pandas, and
+  # ansible-core reports only the load failure (issue #2496). The reason
+  # stays INLINE on the params stanza too - a bare import error gives
+  # ansible's Display no cause to walk - so no fourth stanza follows.
+  it "reports an unloadable plugin ahead of an undefined lookup term" do
+    root = File.tempname("lookup-plugins-load-before-terms")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "lookup_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    File.write(File.join(root, "roles", "myrole", "lookup_plugins", "badimport.py"), <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      import krikri_no_such_module
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: read variable for rules from Excel file
+        ansible.builtin.set_fact:
+          x: "{{ lookup('badimport', missing_var) }}"
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include(
+      "Error while resolving value for 'x': The lookup plugin 'badimport' failed to load: No module named 'krikri_no_such_module'\n",
+      output)
+    output.wont_include("'missing_var' is undefined", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  # ... and on the third dispatch: a real .j2 template file renders through
+  # the krikri-jinja engine's own lookup(), which never reaches the
+  # hand-rolled evaluator at all.
+  it "reports an unloadable plugin ahead of an undefined term inside a .j2 template" do
+    root = File.tempname("lookup-plugins-load-before-terms-template")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "lookup_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "templates"))
+    File.write(File.join(root, "roles", "myrole", "lookup_plugins", "badimport.py"), <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      import krikri_no_such_module
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "templates", "out.conf.j2"), <<-J2)
+      value: {{ lookup('badimport', missing_var) }}
+      J2
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: render the template
+        ansible.builtin.template:
+          src: out.conf.j2
+          dest: #{root}/out.conf
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include(
+      "The lookup plugin 'badimport' failed to load: No module named 'krikri_no_such_module'", output)
+    output.wont_include("'missing_var' is undefined", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
+  # The same ordering on the hand-rolled dispatch: a param that is not one
+  # whole `{{ }}` span renders through the hand-rolled evaluator, whose
+  # undefined-term check sits in front of its own plugin dispatch.
+  it "reports an unloadable plugin ahead of an undefined term on the hand-rolled route" do
+    root = File.tempname("lookup-plugins-load-before-terms-hand-rolled")
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "lookup_plugins"))
+    Dir.mkdir_p(File.join(root, "roles", "myrole", "tasks"))
+    File.write(File.join(root, "roles", "myrole", "lookup_plugins", "badimport.py"), <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      import krikri_no_such_module
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+    File.write(File.join(root, "roles", "myrole", "tasks", "main.yml"), <<-YAML)
+      - name: read variable for rules from Excel file
+        ansible.builtin.set_fact:
+          x: "prefix {{ lookup('badimport', missing_var) }}"
+      YAML
+
+    status, output = run_playbook(root, <<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        roles:
+          - myrole
+      YAML
+
+    status.success?.must_equal(false, output)
+    output.must_include(
+      "Error while resolving value for 'x': The lookup plugin 'badimport' failed to load: No module named 'krikri_no_such_module'\n",
+      output)
+    output.wont_include("'missing_var' is undefined", output)
+  ensure
+    FileUtils.rm_rf(root) if root
+  end
+
   # ansible's lookup()/query() accept only a Sequence from the plugin:
   # one returning a bare str fails the task with "returned <class 'str'>
   # instead of <class 'list'>" (live-verified vs 2.21.6), and the generic

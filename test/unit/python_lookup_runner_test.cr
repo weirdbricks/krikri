@@ -43,6 +43,79 @@ describe Krikri::PythonLookupRunner do
     FileUtils.rm_r(dir)
   end
 
+  # ---- plugin load, ahead of the lookup terms (issue #2496) ----
+
+  # ansible's lookup() asks its plugin loader for the plugin - which
+  # IMPORTS the file - before it templates the terms, so a term that is
+  # an undefined variable never wins over a plugin that cannot load.
+  it "reports a plugin file's bare import failure, unchained" do
+    role = PluginSpecHelper.tmp_path("pylookup-load-bare-import")
+    source = write_lookup_plugin(role, "badimport.py", <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+      import krikri_no_such_module
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+
+    error = Krikri::PythonLookupRunner.load_error("badimport", source)
+    flunk("expected the plugin file to fail loading") unless error
+    error.message
+      .must_equal("The lookup plugin 'badimport' failed to load: No module named 'krikri_no_such_module'")
+    # The bare ImportError has no cause for ansible's Display to walk, so
+    # its reason stays inline on the params stanza - see
+    # Executor#resolving_value_error.
+    error.chained?.must_equal(false)
+  end
+
+  it "marks a plugin's wrapped load failure as chained" do
+    role = PluginSpecHelper.tmp_path("pylookup-load-wrapped")
+    # community.hashi_vault's own idiom: an ImportError subclass carrying
+    # ansible's missing_required_lib text, raised from inside the `except`
+    # ImportError block, which ansible's Display walks as one more stanza.
+    source = write_lookup_plugin(role, "wrapped.py", <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+
+
+      class MissingLib(ImportError):
+          def __init__(self, error, msg):
+              super().__init__(error)
+              self.msg = msg
+              self.error = error
+
+
+      try:
+          import krikri_no_such_module
+      except ImportError as e:
+          raise MissingLib(error=str(e), msg='Failed to import the required Python library (krikri).')
+
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+
+    error = Krikri::PythonLookupRunner.load_error("wrapped", source)
+    flunk("expected the plugin file to fail loading") unless error
+    error.message
+      .must_equal("The lookup plugin 'wrapped' failed to load: Failed to import the required Python library (krikri).")
+    error.chained?.must_equal(true)
+  end
+
+  it "answers nil for a plugin that loads cleanly" do
+    role = PluginSpecHelper.tmp_path("pylookup-load-clean")
+    source = write_lookup_plugin(role, "clean.py", <<-PYTHON)
+      from ansible.plugins.lookup import LookupBase
+
+      class LookupModule(LookupBase):
+          def run(self, terms, variables=None, **kwargs):
+              return []
+      PYTHON
+
+    Krikri::PythonLookupRunner.load_error("clean", source).must_be_nil
+  end
+
   # ---- source resolution ----
 
   it "finds a role-private lookup plugin" do

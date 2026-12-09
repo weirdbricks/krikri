@@ -25,12 +25,24 @@ module Krikri
       {"lookup" => false, "query" => true, "q" => true}.each do |function_name, query_mode|
         KrikriJinja.register_default_function(function_name) do |args, kwargs, ctx|
           raise KrikriJinja::TemplateError.new("#{function_name}() requires a lookup name", 0) if args.empty?
-          # ansible-core fails the lookup argument's undefined name before the
-          # plugin runs; the lenient Undefined would otherwise stringify to ""
-          # and the plugin would run on an empty (then literal "undefined") term.
-          args.each do |arg|
-            next unless (undefined = arg.raw.as?(KrikriJinja::Undefined))
-            raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: KrikriJinja::ErrorKind::Undefined)
+          name = text(args[0]).sub(/^ansible\.(builtin|legacy)\./, "")
+          # ansible-core resolves (finds and IMPORTS) the lookup plugin
+          # before it templates the lookup terms, so a plugin that cannot
+          # load is reported ahead of an undefined term beside it
+          # (maxrainer.firewall_generic: `lookup('rules', fw_rules_file)`
+          # with fw_rules_file undefined still fails with the `rules`
+          # plugin's "failed to load" error - issue #2496).
+          if args.any? { |arg| arg.raw.is_a?(KrikriJinja::Undefined) }
+            if error = lookup_plugin_load_failure(name, ctx)
+              raise error
+            end
+            # ansible-core fails the lookup argument's undefined name before the
+            # plugin runs; the lenient Undefined would otherwise stringify to ""
+            # and the plugin would run on an empty (then literal "undefined") term.
+            args.each do |arg|
+              next unless (undefined = arg.raw.as?(KrikriJinja::Undefined))
+              raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: KrikriJinja::ErrorKind::Undefined)
+            end
           end
           # ansible-core 2.19 poisons the whole lookup when an Undefined
           # marker reaches it as a kwarg (guidugli.postfix's
@@ -41,7 +53,6 @@ module Krikri
           if (poisoned = kwargs.values.find { |kwarg| kwarg.raw.is_a?(KrikriJinja::Undefined) })
             result = poisoned
           else
-            name = text(args[0]).sub(/^ansible\.(builtin|legacy)\./, "")
             result = lookup(name, prepare_lookup_terms(args[1..], ctx), kwargs, ctx, query_mode,
               spelled_name: text(args[0]))
             # ansible-core's _invoke_lookup does ",".join(result) and, on
@@ -818,6 +829,20 @@ module Krikri
       else
         [term]
       end
+    end
+
+    # The load failure of the role-local / playbook-adjacent
+    # `lookup_plugins/<name>.py` *name* resolves to, for a caller to raise -
+    # nil when it resolves to nothing (every name implemented natively
+    # above, and every builtin ansible-core itself provides) or imports
+    # cleanly, since ansible's loader imports those fine and it is their
+    # terms that fail.
+    private def self.lookup_plugin_load_failure(name : String, ctx : KrikriJinja::Context) : PythonLookupRunner::LookupUnavailableError?
+      return nil if name.empty?
+      source = PythonLookupRunner.find_source(name, scope_string(ctx, "role_path"),
+        scope_string(ctx, "playbook_dir"))
+      return nil unless source
+      PythonLookupRunner.load_error(name, source)
     end
 
     private def self.python_lookup(name : String, terms : Array(AnyValue), kwargs : Hash(String, AnyValue),
