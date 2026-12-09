@@ -295,9 +295,14 @@ describe Krikri::IpAddrCore do
   it "resolves through FilterEngine under the FQCN spellings only" do
     engine = Krikri::VariableSubstitutor::FilterEngine.new
     engine.apply(j("192.168.0.1/24"), "ansible.utils.ipaddr('network')").must_equal(j("192.168.0.0"))
-    # krikri implements the ansible.netcommon spelling directly
-    # (KNOWN_MISSING.md's netcommon note).
-    engine.apply(j("192.168.0.1/24"), "ansible.netcommon.ipaddr('network')").must_equal(j("192.168.0.0"))
+    # The ansible.netcommon spelling is unknown for the same reason, so
+    # real fails it under its whole FQCN (issue #2499, udienz.bind).
+    assert_raises_message(
+      Krikri::VariableSubstitutor::FilterEngine::UnknownFilterError,
+      "No filter named 'ansible.netcommon.ipaddr'."
+    ) do
+      engine.apply(j("192.168.0.1/24"), "ansible.netcommon.ipaddr('network')")
+    end
     # The BARE spelling must not resolve. ansible-core's builtin runtime
     # redirects it to ansible.netcommon, and the release krikri pins
     # (8.1.0) ships no ipaddr plugin and no onward redirect to

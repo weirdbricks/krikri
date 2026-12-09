@@ -9,8 +9,10 @@ require "../minitest_helper"
 # bare-name check on an unpinned controller renders. The REST of the
 # family has no redirect hop behind its netcommon spelling either, so bare
 # `ipsubnet`/`ipwrap`/... stay unknown exactly like real (issues
-# #134/#335). The ansible.utils and (by krikri's documented netcommon
-# decision, KNOWN_MISSING.md) ansible.netcommon FQCN spellings resolve.
+# #134/#335). The ansible.utils FQCN spellings resolve; the
+# ansible.netcommon spellings of ipaddr/ipv4/ipv6 stay unknown, since the
+# pinned release ships neither the plugin nor a redirect for them (issue
+# #2499, udienz.bind).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
@@ -126,7 +128,7 @@ describe "bare ipaddr family needs a collection that routes it" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "renders the ansible.netcommon FQCN spelling krikri implements directly" do
+  it "rejects the ansible.netcommon FQCN spelling too" do
     src = File.tempname("ipaddr-netcommon-src", ".j2")
     dest = File.tempname("ipaddr-netcommon-dest")
     playbook = File.tempname("ipaddr-netcommon-template", ".yml")
@@ -146,11 +148,11 @@ describe "bare ipaddr family needs a collection that routes it" do
 
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
 
-    status.success?.must_equal(true)
-    File.read(dest).must_equal(
-      %(zone "0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa." IN {\n)
-    )
+    status.success?.must_equal(false)
+    text.must_include("Syntax error in template: No filter named 'ansible.netcommon.ipaddr'.")
+    File.exists?(dest).must_equal(false)
   ensure
     File.delete(playbook) if playbook && File.exists?(playbook)
     File.delete(src) if src && File.exists?(src)

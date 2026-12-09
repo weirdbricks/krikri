@@ -831,14 +831,6 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   `rejectattr` (deliberately excluded from `KNOWN_FILTER_NAMES`), `groupby`, and the Windows-only
   `win_basename`/`win_dirname`/`win_splitdrive`.
 
-### ansible.netcommon IP filters are implemented even where the Ansible host lacks the collection
-
-- krikri implements the `ansible.netcommon` filter family (`ipaddr`, `network_in_usable`, ...)
-  natively, so a role using one renders fine here while `ansible-playbook` on a host without the
-  `ansible.netcommon` collection installed fatals with `No filter named 'ansible.netcommon.<filter>'`.
-  `jtprogru.hosts` is the precedent: such roles diverge BY DESIGN - the collection gap is on the
-  Ansible side, and krikri having the filter is not a defect.
-
 ### Init systems and package managers
 
 - **`service:` on an upstart host** - detection covers systemd, OpenRC and SysV (Ansible's own branches,

@@ -1662,22 +1662,15 @@ module Krikri
         IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
       end
 
-      # krikri implements the ansible.netcommon spellings of the family
-      # natively even where the collection that would provide them is
-      # absent (KNOWN_MISSING.md's netcommon note), so they are registered
-      # under their own FQCN here rather than reached through a bare name.
-      KrikriJinja.register_default_json_filter("ansible.netcommon.ipaddr") do |value, args, _kwargs|
-        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
-      end
-
-      KrikriJinja.register_default_json_filter("ansible.netcommon.ipv4") do |value, args, _kwargs|
-        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 4, "ipv4")
-      end
-
-      KrikriJinja.register_default_json_filter("ansible.netcommon.ipv6") do |value, args, _kwargs|
-        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
-      end
-
+      # The ansible.netcommon spellings of this family are deliberately NOT
+      # registered: the release krikri pins (8.1.0) ships no ipaddr plugin
+      # and no onward redirect to ansible.utils, so real ansible-core fails
+      # every one of them - including a name its compiler resolves inside a
+      # never-executed for loop, which is how udienz.bind's
+      # etc_named.conf.j2 failed where krikri rendered (issues #2064 and
+      # #2499). A controller carrying a newer netcommon resolves the FQCN
+      # through that release's own redirect; that is a controller-version
+      # difference krikri's baked tables cannot follow either way.
       KrikriJinja.register_default_json_filter("ansible.utils.ipsubnet") do |value, args, kwargs|
         emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
         IpAddrCore.ipsubnet(value, ipaddr_query_text(args[0]?), ipaddr_query_text?(args[1]?))

@@ -200,9 +200,12 @@ describe Krikri::KrikriJinjaFilters do
     # nthhost takes the index as a string in the plugin's argspec, but
     # an int literal works too (live-verified, 2.19.11)
     render("{{ '192.168.1.5/255.255.255.0' | ansible.utils.nthhost(200) }}").must_equal("192.168.1.200")
-    # krikri implements the ansible.netcommon spelling directly
-    # (KNOWN_MISSING.md's netcommon note).
-    render("{{ '192.168.1.0/24' | ansible.netcommon.ipaddr('net') }}").must_equal("192.168.1.0/24")
+    # The ansible.netcommon FQCN spellings of these three names are
+    # unknown for that same pinned release, which ships no ipaddr plugin
+    # and no onward redirect either (issue #2499, udienz.bind).
+    assert_raises(KrikriJinja::TemplateError) do
+      render("{{ '192.168.1.0/24' | ansible.netcommon.ipaddr('net') }}")
+    end
     assert_raises(KrikriJinja::TemplateError) do
       render("{{ '192.168.1.0/24' | ipaddr('net') }}")
     end

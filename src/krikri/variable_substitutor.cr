@@ -458,7 +458,8 @@ module Krikri
     # and no redirect to ansible.utils, so the strict scan reports
     # "No filter named" like ansible-core does (issues #134, #335 and
     # #2064 - bertvv.bind's template only rendered bare ipaddr because a
-    # NEWER netcommon redirects it).
+    # NEWER netcommon redirects it). The ansible.netcommon FQCN spellings
+    # of the three redirecting names are just as absent (issue #2499).
     "bool", "checksum", "shorthash", "hash",
     "mandatory", "match_regex", "search_regex", "ternary",
   }

@@ -3271,8 +3271,9 @@ module Krikri
     # issue #335: the dispatch accepts only its FQCN spellings (bare
     # `ipaddr` etc. are not core filters), so the FQCN is checked whole
     # against KNOWN_FILTER_NAMES and the bare spelling stays unknown.
-    # The ansible.netcommon spellings krikri implements directly
-    # (KNOWN_MISSING.md's netcommon note) are checked whole the same way.
+    # The ansible.netcommon spellings of those same names are unknown
+    # whole for the same pinned release, which ships no such plugin and
+    # no onward redirect either (issues #2064 and #2499).
     private def self.normalize_filter_fqcn(name : String, after : Int32) : {String, Int32}?
       return {name, after} unless name.includes?(".")
 
