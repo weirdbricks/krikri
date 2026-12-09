@@ -230,6 +230,17 @@ describe Krikri::SsmTransport do
     end
   end
 
+  it "sends the target's shell history away before it types anything" do
+    fake = install_fake_ssm_session
+    conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))
+
+    result = Krikri::SsmTransport.exec(conn, "echo hi", 10)
+
+    result[:exit_code].must_equal(0)
+    prepared = fake.writes.find(&.includes?("stty -echo")) || raise "missing prep line"
+    prepared.starts_with?("HISTFILE=/dev/null; ").must_equal(true)
+  end
+
   it "routes a quote-heavy command through the bootstrap instead of the pty line" do
     fake = install_fake_ssm_session
     conn = ssm_test_connection(Krikri::SsmSettings.new("i-0123456789"))

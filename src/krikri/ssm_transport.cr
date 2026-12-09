@@ -650,6 +650,12 @@ module Krikri
       first = "#{marker}-"
       second = "KRIKRI"
       line = String.build do |io|
+        # Every line the session types is a line at an interactive shell, and
+        # the shell would record all of them in ~/.bash_history -- base64
+        # payloads included -- pushing the target user's own commands out. A
+        # variable assignment is understood by every shell, where `set +o
+        # history` is bash's and would print an error into the pty elsewhere.
+        io << "HISTFILE=/dev/null; "
         io << "stty -echo 2>/dev/null; unset PROMPT_COMMAND; PS1=''; export TERM=dumb; "
         io << "stty -onlcr 2>/dev/null; "
         io << "printf '%s%s\\n' " << Shell.quote_arg(first) << ' ' << Shell.quote_arg(second)
