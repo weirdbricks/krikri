@@ -17,19 +17,30 @@ module Krikri
     # version and the raw Status-Abbrev ("ii" installed, "rc" removed
     # with config files still on disk, ...) per requested base name; a
     # name dpkg has never heard of (never installed) simply has no line.
-    # Keys are the bare name with any `:arch` suffix dpkg-query appends
-    # for multi-arch packages stripped.
+    # Keys are the package's own name AND, for a multi-arch package, dpkg's
+    # arch-qualified spelling: a task names either (`sudo`, `libc6:i386`)
+    # and callers look up both a requested spec and a bare provider name.
     private def dpkg_installed_status(packages : Array(String)) : Hash(String, {Bool, String?, String})
       statuses = Hash(String, {Bool, String?, String}).new
       return statuses if packages.empty?
 
       name_list = packages.map { |pkg| shell_single_quote(split_name_version(pkg)[0]) }.join(" ")
-      result = remote_exec("dpkg-query -W -f='${db:Status-Abbrev} ${Version} ${Package}\n' #{name_list} 2>/dev/null")
+      # `${binary:Package}`, not `${Package}`: only the arch-qualified
+      # spelling tells `libc6:i386` apart from `libc6:amd64`, and that is
+      # exactly the key real apt.py's python-apt lookup resolves a
+      # requested name against. Keyed on the bare name alone, a task's
+      # `name: libc6:i386` (delphix.target-host's "Install required
+      # packages") never found its own entry and fell through to apt-get,
+      # which apt.py reports as changed=True on every reached install - so
+      # a --check run real ansible called ok came out changed (issue
+      # #2473).
+      result = remote_exec("dpkg-query -W -f='${db:Status-Abbrev} ${Version} ${binary:Package}\n' #{name_list} 2>/dev/null")
       result[:stdout].each_line do |line|
         parts = line.split(/\s+/, 3)
         next unless parts.size == 3
-        bare = parts[2].strip.split(":").first
-        next if statuses.has_key?(bare)
+        name = parts[2].strip
+        bare = name.split(":").first
+        next if statuses.has_key?(name) && statuses.has_key?(bare)
         # dpkg's Status-Abbrev is the one-letter DESIRED action followed
         # by the one-letter current STATE, and "installed" is what both
         # python-apt (whose `Package.installed` the Ansible modules ask)
@@ -44,7 +55,12 @@ module Krikri
         # task, satisfied a `when: splunk_installed.changed` touch and
         # fired the failing "restart splunk" handler).
         installed = parts[0].ends_with?("i")
-        statuses[bare] = {installed, installed ? parts[1] : nil, parts[0]}
+        status = {installed, installed ? parts[1] : nil, parts[0]}
+        # A plain name (sudo) prints as itself; a co-installable multi-arch
+        # one as `<name>:<arch>`, whose bare form the virtual/provider
+        # lookups still ask for. First line wins for a bare duplicate.
+        statuses[name] = status unless statuses.has_key?(name)
+        statuses[bare] = status unless statuses.has_key?(bare)
       end
       statuses
     end
