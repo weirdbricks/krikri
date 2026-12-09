@@ -32,6 +32,11 @@
 #   - check_mode appends --dry-run to every command and still computes
 #     changed from the parsed dry-run events.
 #
+# The machinery this shares with community.docker.docker_compose_v2_pull
+# (the CLI probe, the version/project gates, the argv wiring, the stderr
+# event parser and the failure wording, all of which real keeps in one
+# BaseComposeManager) lives in plugin_helpers/compose_v2_base.cr.
+#
 # Deliberate simplifications, each equivalent on every supported Compose:
 #   - events are always parsed as TEXT (the Ansible module switches to
 #     --progress json + a JSON parser on Compose >= 2.29; the default
@@ -49,43 +54,11 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_cli_probe"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
+require "../src/krikri/plugin_helpers/compose_v2_base"
 
 module Krikri
-  class DockerComposeV2Plugin < BasePlugin
+  class DockerComposeV2Plugin < PluginHelpers::ComposeV2BasePlugin
     include PluginHelpers::AnsibleArgValidation
-
-    # Resolved in #execute: the project dir (given or the temp dir a
-    # definition: was written to) - compose_base_args/capture_cmd need it
-    # after the definition/proj_src mutual-exclusion logic ran.
-    @project_src = ""
-    # The probed Compose version, kept for the two places real gates
-    # behavior on it (list_containers_raw's --no-trunc on >= 2.23).
-    @compose_version = ""
-
-    # The Ansible module's DOCKER_STATUS_WORKING - the only statuses that
-    # ever flip changed to true (plus image-layer pull progress below).
-    WORKING_STATUSES = %w[Creating Starting Restarting Stopping Killing Removing Recreate Pulling Building]
-    # The Ansible module's DOCKER_STATUS (done + working + pull + error +
-    # waiting) - needed to distinguish `Container x <status>` from
-    # `Container x <msg>` (the real parser swaps them when the third
-    # token isn't a known status).
-    KNOWN_STATUSES = WORKING_STATUSES + %w[Started Healthy Exited Restarted Running Created Stopped Killed Removed Recreated Pulled Built Error Waiting]
-    # Ansible's own registered key order for a successful run
-    # (ComposeManager#run: cmd_up/down/restart/stop fills changed,
-    # actions, stdout, stderr; run then adds containers and images;
-    # cleanup_result drops an empty stdout/stderr). Live-verified
-    # against 2.19.11 + community.docker 5.2.1.
-    SUCCESS_KEY_ORDER = %w[changed actions stdout stderr containers images failed]
-    # update_failed adds these on top of the update_result keys.
-    FAILED_KEY_ORDER       = %w[changed actions stdout stderr failed msg cmd rc]
-    PROBE_FAILED_KEY_ORDER = %w[cmd rc stdout stderr failed msg stdout_lines stderr_lines]
-
-    # The Ansible module's DOCKER_PULL_PROGRESS_WORKING - image-layer
-    # progress lines that count as changes.
-    PULL_PROGRESS_WORKING = %w[Pulling fs layer Waiting Downloading Verifying Checksum Extracting Working]
-
-    # One parsed stderr event - the Ansible module's Event namedtuple.
-    record Event, type : String, id : String, status : String?, msg : String? = nil
 
     def execute : PluginResult
       check_mode = true?(@params["_ansible_check_mode"]?)
@@ -123,6 +96,7 @@ module Krikri
       if failure = probe.failure
         return probe_failure_result(failure)
       end
+      @resolved_cli = probe.cli
 
       if err = validate_compose_version
         return err
@@ -145,15 +119,13 @@ module Krikri
 
       # Ansible's ComposeManager#run finishes every non-failing path with
       # `result["containers"] = self.list_containers()` and
-      # `result["images"] = self.list_images()`, then cleanup_result()
-      # drops an empty stdout/stderr. Live-verified key-for-key against
-      # 2.19.11 + community.docker 5.2.1.
+      # `result["images"] = self.list_images()` (and cleanup_result drops
+      # an empty stdout/stderr, which run_command already did).
+      # Live-verified key-for-key against 2.19.11 + community.docker 5.2.1.
       return result if result.failed?
       result.extra["containers"] = list_containers unless check_mode
       result.extra["images"] = list_images unless check_mode
       result.key_order = SUCCESS_KEY_ORDER
-      result.extra.delete("stdout") if result.extra["stdout"]?.try(&.as_s) == ""
-      result.extra.delete("stderr") if result.extra["stderr"]?.try(&.as_s) == ""
       result
     end
 
@@ -185,25 +157,6 @@ module Krikri
       nil
     end
 
-    # Ansible module's mutually_exclusive: [(definition, project_src),
-    # (definition, files)] - key-presence based (count_terms intersects
-    # parameter names, not values).
-    private def validate_mutually_exclusive : PluginResult?
-      return nil unless @params["definition"]?
-      if @params["project_src"]?
-        return mutually_exclusive_error("definition", "project_src")
-      end
-      if @params["files"]?
-        return mutually_exclusive_error("definition", "files")
-      end
-      nil
-    end
-
-    private def mutually_exclusive_error(a : String, b : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "parameters are mutually exclusive: #{a}|#{b}")
-    end
-
     # Real parameters.py type conversion, which runs before choice
     # validation: timeout/wait_timeout are int, definition/scale are dict.
     private def validate_arg_types : PluginResult?
@@ -217,149 +170,6 @@ module Krikri
         next unless raw = @params[param]?
         if err = convert_dict(param, raw)
           return err
-        end
-      end
-      nil
-    end
-
-    # Incoming YAML type of a param value as it arrives on the wire (a
-    # JSON string) - the real error messages embed Python's type(value).
-    private def json_type_name(raw : String) : String
-      parsed = JSON.parse(raw) rescue return "<class 'str'>"
-      case parsed.raw
-      when Hash    then "<class 'dict'>"
-      when Array   then "<class 'list'>"
-      when Int64   then "<class 'int'>"
-      when Float64 then "<class 'float'>"
-      when Bool    then "<class 'bool'>"
-      else              "<class 'str'>"
-      end
-    end
-
-    private def type_error(param : String, type_name : String, wanted : String, detail : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "argument '#{param}' is of type #{type_name} and we were unable to convert to #{wanted}: #{detail}")
-    end
-
-    # Real check_type_dict: dict passes; list (and other non-dict
-    # containers/scalars) fail with "<class X> cannot be converted to a
-    # dict"; strings try JSON then key=value pairs.
-    private def convert_dict(param : String, raw : String) : PluginResult?
-      parsed = JSON.parse(raw) rescue nil
-      type_name = json_type_name(raw)
-      case parsed.try(&.raw)
-      when Hash
-        nil
-      when Array
-        type_error(param, type_name, "dict", "#{type_name} cannot be converted to a dict")
-      when String
-        convert_dict_string(param, type_name, raw)
-      when Nil
-        # Not valid JSON at all - a plain (unquoted-on-the-wire) string.
-        convert_dict_string(param, type_name, raw)
-      else
-        type_error(param, type_name, "dict", "#{type_name} cannot be converted to a dict")
-      end
-    end
-
-    private def convert_dict_string(param : String, type_name : String, value : String) : PluginResult?
-      stripped = value.strip
-      if stripped.starts_with?("{")
-        begin
-          return nil if JSON.parse(stripped).as_h?
-        rescue
-        end
-        return type_error(param, type_name, "dict", "unable to evaluate string as dictionary")
-      end
-      return nil if value.includes?("=")
-      type_error(param, type_name, "dict", "dictionary requested, could not parse JSON or key=value")
-    end
-
-    private def resolve_project : PluginResult?
-      definition = parse_definition_param
-      project_src = @params["project_src"]?
-      project_name = @params["project_name"]?
-      if definition
-        # A definition: without a project_name: is the module's own
-        # required_by (definition -> project_name); the trigger is the
-        # parsed definition here, not a spec presence test, so only the
-        # wording comes from the shared emitter.
-        unless project_name
-          return PluginResult.new(changed: false, failed: true,
-            msg: Krikri.required_by_message("definition", ["project_name"]))
-        end
-        @project_src = write_definition(definition)
-      else
-        if project_src.nil? || project_src.empty?
-          return PluginResult.new(changed: false, failed: true,
-            msg: "one of the following is required: definition, project_src")
-        end
-        @project_src = expand_tilde(project_src)
-      end
-      nil
-    end
-
-    # definition: arrives on the wire as the stringified JSON of the
-    # YAML dict (BasePlugin flattens every param to a String) - parse it
-    # back out. A JSON null means the param was YAML null, i.e. the real
-    # module's None (treated as not provided).
-    private def parse_definition_param : JSON::Any?
-      raw = @params["definition"]?
-      return nil if raw.nil?
-      parsed = JSON.parse(raw) rescue return nil
-      parsed.as_h? ? parsed : nil
-    end
-
-    # The run_command(check_rc=True) failure shape real's CLI probe fails
-    # with - see DockerCliProbe and docker_image_build.cr's
-    # probe_failure_result for the shape rationale.
-    private def probe_failure_result(failure : PluginHelpers::DockerCliProbe::Failure) : PluginResult
-      cmd = failure.cmd
-      unless cmd
-        return PluginResult.new(changed: false, failed: true, msg: failure.msg)
-      end
-
-      result = PluginResult.new(changed: false, failed: true, msg: failure.msg,
-        cmd: JSON::Any.new(cmd),
-        rc: JSON::Any.new(failure.rc.to_i64),
-        stdout: JSON::Any.new(failure.stdout),
-        stderr: JSON::Any.new(failure.stderr),
-        stdout_lines: PluginHelpers::AnsibleSplitlines.split(failure.stdout),
-        stderr_lines: PluginHelpers::AnsibleSplitlines.split(failure.stderr))
-      result.key_order = PROBE_FAILED_KEY_ORDER
-      result
-    end
-
-    # Ansible module's minimum Compose version gate (same failure message).
-    # A failed version probe is NOT an error - the first real command
-    # surfaces its own failure (rc != 0) in that case, same net result.
-    private def validate_compose_version : PluginResult?
-      result = remote_exec("#{cli_prefix} compose version --format json")
-      return nil if result[:exit_code] != 0
-      parsed = JSON.parse(result[:stdout].strip) rescue nil
-      return nil unless parsed && parsed.as_h?
-      version = parsed["version"]?.try(&.as_s?).try(&.lchop("v"))
-      @compose_version = version.to_s
-      return nil unless version && version != "dev" && compose_version_lt(version, "2.18.0")
-      PluginResult.new(changed: false, failed: true,
-        msg: "Docker CLI #{base_cli} has the compose plugin with version #{version}; need version 2.18.0 or later")
-    end
-
-    private def validate_project_files : PluginResult?
-      return PluginResult.new(changed: false, failed: true, msg: "\"#{@project_src}\" is not a directory") if remote_dir_exists?(@project_src) == false
-
-      files = split_list(@params["files"]?)
-      files.each do |file|
-        if remote_file_exists?("#{@project_src}/#{file.lchop("/")}") == false
-          return PluginResult.new(changed: false, failed: true,
-            msg: "Cannot find Compose file \"#{file}\" relative to project directory \"#{@project_src}\"")
-        end
-      end
-      if files.empty? && false?(@params["check_files_existing"]?) == false
-        default_files = %w[compose.yaml compose.yml docker-compose.yaml docker-compose.yml]
-        if default_files.all? { |fname| remote_file_exists?("#{@project_src}/#{fname}") == false }
-          return PluginResult.new(changed: false, failed: true,
-            msg: "\"#{@project_src}\" does not contain compose.yaml, compose.yml, docker-compose.yaml, or docker-compose.yml")
         end
       end
       nil
@@ -455,80 +265,6 @@ module Krikri
       h.to_a.sort_by(&.[0]).map { |pair| {pair[0], pair[1].to_s} }
     end
 
-    # Runs `<docker> compose <base args> <cmd args>` on the target and
-    # turns the parsed stderr events into changed/failed - the match of
-    # the Ansible module's run-and-then-update_result/update_failed flow.
-    private def run_command(cmd_args : Array(String), ignore_pulls : Bool, ignore_builds : Bool, check_mode : Bool) : PluginResult
-      result = remote_exec(capture_cmd(cmd_args))
-      events = parse_events(result[:stderr])
-
-      # Ansible's update_result sets changed/actions/stdout/stderr on the
-      # result dict (that insertion order is what real registers), and
-      # update_failed then adds failed/msg/cmd/rc on top of it.
-      final = PluginResult.new(changed: has_changes?(events, ignore_pulls, ignore_builds), failed: false, failed_flag: false)
-      final.key_order = SUCCESS_KEY_ORDER
-      final.extra["actions"] = extract_actions(events)
-      final.extra["stdout"] = JSON::Any.new(result[:stdout])
-      final.extra["stderr"] = JSON::Any.new(result[:stderr])
-
-      if result[:exit_code] != 0
-        msg = failure_msg(events, result[:exit_code])
-        failed = PluginResult.new(changed: final.changed?, failed: true, msg: msg)
-        failed.key_order = FAILED_KEY_ORDER
-        failed.extra["actions"] = final.extra["actions"]
-        failed.extra["cmd"] = JSON::Any.new(capture_cmd(cmd_args))
-        failed.extra["stdout"] = JSON::Any.new(result[:stdout])
-        failed.extra["stderr"] = JSON::Any.new(result[:stderr])
-        failed.extra["rc"] = JSON::Any.new(result[:exit_code])
-        return failed
-      end
-
-      final
-    end
-
-    # Ansible's update_failed msg: one "Error when processing <type> <id>: "
-    # line per error event, "General error: " for an unknown event with no
-    # id, or the bare non-zero return code when no error event parsed.
-    private def failure_msg(events : Array(Event), rc : Int32) : String
-      errors = events.select { |e| e.status == "Error" }.map do |event|
-        prefix = if event.type == "Unknown"
-                   event.id.empty? ? "General error: " : "Error when processing #{event.id}: "
-                 else
-                   "Error when processing #{event.type.downcase} #{event.id}: "
-                 end
-        prefix + (event.msg || event.status.to_s)
-      end
-      errors.empty? ? "Return code #{rc} is non-zero" : errors.join("\n")
-    end
-
-    # Ansible's extract_actions: every event whose status is a WORKING one
-    # (plus deduplicated image-layer pull progress) as
-    # {what, id, status}.
-    private def extract_actions(events : Array(Event)) : JSON::Any
-      actions = [] of JSON::Any
-      pull_actions = Set({String, String}).new
-      events.each do |event|
-        if event.type == "ImageLayer" && PULL_PROGRESS_WORKING.includes?(event.status.to_s)
-          key = {event.id, event.status.to_s}
-          unless pull_actions.includes?(key)
-            pull_actions.add(key)
-            actions << action_json(event)
-          end
-        end
-        if event.type != "ImageLayer" && WORKING_STATUSES.includes?(event.status.to_s)
-          actions << action_json(event)
-        end
-      end
-      JSON::Any.new(actions)
-    end
-
-    # Ansible's ResourceType is lowercase ("container", "network",
-    # "image-layer", ...) whatever the text event line capitalized.
-    private def action_json(event : Event) : JSON::Any
-      JSON::Any.new({"what" => JSON::Any.new(event.type.downcase.gsub("imagelayer", "image-layer")), "id" => JSON::Any.new(event.id),
-                     "status" => JSON::Any.new(event.status.to_s)})
-    end
-
     # Ansible's list_containers: `compose ps --format json --all`, with
     # Labels split on commas into a dict and Names/Networks split into
     # lists (Publishers defaulted to a list).
@@ -586,92 +322,6 @@ module Krikri
       end
     end
 
-    private def project_label : String
-      @params["project_name"]? || @params["project_src"]? || ""
-    end
-
-    private def base_cli : String
-      "docker"
-    end
-
-    # Real's DockerCLIClient._cli_base - the CLI binary plus `--host
-    # <docker_host>` (unless a cli_context: is in play) - prepended to
-    # EVERY CLI call (call_cli = self._cli_base + args), compose
-    # invocations included. Shlex-joined for the shell command string;
-    # #base_cli above stays the bare binary for the module's own
-    # messages, which quote get_cli() alone.
-    private def cli_prefix : String
-      PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
-    end
-
-    # Ansible module's get_base_args (text-progress variant): --ansi never
-    # always, then the project/file/env/profile wiring. Paths are
-    # single-quoted - all of them can contain spaces.
-    private def compose_base_args : Array(String)
-      args = ["compose", "--ansi", "never"]
-      args << "--project-directory" << q(project_src!)
-      args << "--project-name" << q(@params["project_name"]) if @params["project_name"]?
-      split_list(@params["files"]?).each { |file| args << "--file" << q(file) }
-      split_list(@params["env_files"]?).each { |env_file| args << "--env-file" << q(env_file) }
-      split_list(@params["profiles"]?).each { |profile| args << "--profile" << q(profile) }
-      args
-    end
-
-    # Runs with cwd=project_src (the Ansible module passes cwd= to every
-    # call, so relative --file/--env-file paths resolve the same way).
-    private def capture_cmd(cmd_args : Array(String)) : String
-      "cd #{q(project_src!)} && #{cli_prefix} #{compose_base_args.join(" ")} #{cmd_args.map { |arg| q(arg) }.join(" ")}"
-    end
-
-    private def project_src! : String
-      @project_src
-    end
-
-    private def q(s : String) : String
-      shell_single_quote(s)
-    end
-
-    # Ansible module's version gate (Docker CLI ... has the compose plugin
-    # with version X; need version 2.18.0 or later). Skipped (nil error)
-    # when the probe itself fails - the real command will surface its own
-    # error in that case.
-    private def compose_version_at_least?(other : String) : Bool
-      return false if @compose_version.empty?
-      !compose_version_lt(@compose_version, other)
-    end
-
-    private def compose_version_lt(a : String, b : String) : Bool
-      a_parts = parse_version(a)
-      b_parts = parse_version(b)
-      return false if a_parts.nil? || b_parts.nil?
-      {a_parts.size, b_parts.size}.max.times do |i|
-        x = a_parts[i]? || 0
-        y = b_parts[i]? || 0
-        return true if x < y
-        return false if x > y
-      end
-      false
-    end
-
-    private def parse_version(s : String) : Array(Int32)?
-      parts = s.split(".").map(&.to_i?)
-      return nil if parts.any?(Nil)
-      parts.map { |part| part || 0 }
-    end
-
-    # Writes definition: to a temp compose.yaml the way the Ansible module
-    # does (mkdtemp + compose.yaml). JSON flow syntax IS valid YAML, so
-    # Compose parses this identically to the Ansible module's safe_dump.
-    private def write_definition(definition : JSON::Any) : String
-      dir = remote_exec("mktemp -d -t ansible.XXXXXX")[:stdout].strip
-      File.write(File.join(dir, "compose.yaml"), definition.to_json)
-      dir
-    end
-
-    private def split_list(value : String?) : Array(String)
-      value.try(&.split(',').map(&.strip).reject(&.empty?)) || [] of String
-    end
-
     # Ansible module's _are_containers_stopped: `compose ps --format json
     # --all` - true when every container's State is in the stopped set
     # (or there are no containers at all).
@@ -686,57 +336,6 @@ module Krikri
         next true unless parsed && parsed.as_h?
         state = parsed["State"]?.try(&.as_s?) || parsed["state"]?.try(&.as_s?) || ""
         stopped_states.includes?(state.downcase)
-      end
-    end
-
-    # Text-mode event parser - the match of the Ansible module's
-    # parse_events/_extract_event text path (its --progress json branch
-    # is deliberately not ported, see the module comment). Events are
-    # {resource_type, resource_id, status, msg}; only status matters for
-    # changed/failed.
-    private def parse_events(stderr : String) : Array(Event)
-      events = [] of Event
-      stderr.each_line do |raw|
-        line = raw.gsub(/\e\[[0-9;]*m/, "").strip
-        next if line.empty?
-        line = line.lchop("DRY-RUN MODE - ").lstrip
-        if m = line.match(/^(Network|Image|Volume|Container)\s+(\S+)\s+(.+)$/)
-          status = m[3].strip
-          known = KNOWN_STATUSES.includes?(status)
-          # The real parser swaps status/msg when the third token isn't a
-          # known status - a message-carrying event never counts as
-          # working either way, so collapsing to status=nil is equivalent
-          # for changed/failed purposes.
-          events << Event.new(m[1], m[2], known ? status : nil)
-        elsif m = line.match(/^(\S+)\s+(Pulling|Pulled)\s*$/)
-          events << Event.new("Service", m[1], m[2])
-        elsif m = line.match(/^(\S+)\s+Error\s*(.*)$/)
-          events << Event.new("Unknown", m[1], "Error", m[2].presence)
-        elsif line.starts_with?("Error ")
-          events << Event.new("Unknown", "", "Error", line)
-        elsif m = line.match(/^build service\s+(\S+)$/)
-          events << Event.new("Service", m[1], "Building")
-        elsif m = line.match(/^(\S+)\s+(Pulling fs layer|Waiting|Downloading|Verifying Checksum|Extracting|Working|Already exists|Download complete|Pull complete)(\s|$)/)
-          events << Event.new("ImageLayer", m[1], m[2])
-        end
-      end
-      events
-    end
-
-    # Ansible module's has_changes.
-    private def has_changes?(events : Array(Event), ignore_pulls : Bool, ignore_builds : Bool) : Bool
-      events.any? do |e|
-        status = e.status
-        next false unless status
-        if WORKING_STATUSES.includes?(status)
-          # ignore_service_pull_events only ignores SERVICE-type pull
-          # events (the Ansible module's has_changes does the same).
-          next false if ignore_pulls && status == "Pulling" && e.type == "Service"
-          next false if ignore_builds && status == "Building"
-          true
-        else
-          e.type == "ImageLayer" && PULL_PROGRESS_WORKING.includes?(status)
-        end
       end
     end
   end
