@@ -5,6 +5,7 @@ require "./yaml_bigint"
 require "./unsafe_values"
 require "./playbook_parser"
 require "./inventory_parser"
+require "./host_pattern_match"
 require "./cli_options"
 require "./extra_vars_parser"
 require "./vault"
@@ -332,6 +333,15 @@ module Krikri::AdhocCli
     hosts = inventory.get_hosts(pattern)
 
     unless limit_hosts.empty?
+      # Real ad-hoc validates the limit subset the same way ansible-playbook
+      # does: one "Could not match supplied host pattern, ignoring: <term>"
+      # warning per token that matched nothing (live-verified vs 2.21.6,
+      # issue #2463), so a typo'd host name in the limit is visible instead
+      # of the host silently dropping out of the run.
+      Krikri::HostPatternMatch.unmatched_terms(inventory, limit_hosts).each do |term|
+        Krikri::ResultDisplay.emit_display_warning("Could not match supplied host pattern, ignoring: #{term}")
+      end
+
       limit_names = inventory.get_hosts(limit_hosts).map(&.name).to_set
       hosts = hosts.select { |host| limit_names.includes?(host.name) }
     end

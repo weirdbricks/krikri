@@ -72,6 +72,20 @@ describe "krikri ad-hoc CLI" do
     output.wont_include("hostone\n")
   end
 
+  # Issue #2463: real ad-hoc validates the --limit subset the same way
+  # ansible-playbook does and warns for each token that matched no
+  # inventory host (live-verified vs 2.21.6), so a typo'd host name is
+  # visible instead of silently dropping out of the run; the tokens that
+  # did match still run and the exit code stays 0.
+  it "warns for --limit tokens that match no inventory host" do
+    status, output = run_adhoc(["all", "-i", TWO_HOSTS, "--limit", "hostone:typo:hosttwo", "-m", "ping"])
+
+    status.success?.must_equal(true)
+    output.must_include("[WARNING]: Could not match supplied host pattern, ignoring: typo")
+    output.must_include("hostone | SUCCESS")
+    output.must_include("hosttwo | SUCCESS")
+  end
+
   it "-c/--connection sets the connection type for the ad-hoc task" do
     status, output = run_adhoc(["localhost", "-i", INVENTORY, "-c", "local", "-m", "debug", "-a", "msg=connflag"])
 
