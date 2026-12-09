@@ -115,6 +115,21 @@ describe Krikri::CollectionIndex do
     Krikri::CollectionIndex.reference_resolves?("foo.bar")[:resolves].must_be_nil
   end
 
+  # ansible.netcommon is one of the legacy-core collections that resolve
+  # unconditionally (ansible-core's runtime data binds their names into
+  # builtin resolution), which is a claim about the COLLECTION, not about
+  # every name inside it. The pinned netcommon 8.1.0 moved cli_parse to
+  # ansible.utils, so real's loader finds neither a module file nor an
+  # action plugin for the name and refuses the whole playbook at load
+  # (issue #2497, live-verified vs 2.21.6 with that release installed).
+  # cli_command is what the legacy-core shortcut is for: it ships.
+  it "reports the legacy-core name the pinned release ships neither half of as a miss" do
+    Krikri::CollectionIndex.pinned_release_ships_nothing?("ansible.netcommon.cli_parse").must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ansible.netcommon.cli_parse")[:resolves].must_equal(false)
+    Krikri::CollectionIndex.reference_resolves?("ansible.netcommon.cli_command")[:resolves].must_equal(true)
+    Krikri::CollectionIndex.reference_resolves?("ansible.netcommon.not_a_real_module_at_all")[:resolves].must_equal(true)
+  end
+
   # ------------------------------------------------------------------
   # The whole point of the redesign: NOTHING here reads the controller's
   # installation, so pointing the collection env at a fixture tree cannot

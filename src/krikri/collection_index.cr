@@ -83,6 +83,28 @@ module Krikri
       "openstack.cloud.project_access",
     }
 
+    # Names the PINNED capture environment was probed for and ships NOTHING
+    # usable for: no module file AND no action plugin, so real's loader has
+    # nothing to hand a task even after its action-plugin lookup, and it
+    # refuses the whole playbook at load (rc=4, the "[ERROR]: couldn't
+    # resolve module/action '<name>'." line plus the task's Origin, even
+    # behind a `when: false`).
+    #
+    # The module-half set above cannot answer for these names:
+    # ansible.netcommon is one of the LEGACY-CORE collections
+    # #chain_resolves? resolves unconditionally, and it is asked before any
+    # probe is consulted. ansible-core 2.21.6 with the pinned netcommon
+    # 8.1.0 installed resolves neither half of `ansible.netcommon.cli_parse`
+    # - that release moved cli_parse to ansible.utils - so
+    # maxrainer.network_reporting's include_tasks'd inventories.yml refused
+    # the whole run where krikri loaded the file and ran its tasks (issue
+    # #2497). A release probed this way is a definitive miss wherever real
+    # searches, so the answer is independent of the controller's installed
+    # collections like every other baked verdict here.
+    PINNED_RELEASE_ABSENT_NAMES = Set{
+      "ansible.netcommon.cli_parse",
+    }
+
     # Collection roots: directories that CONTAIN an `ansible_collections/`
     # tree, in real's own search order. Kept ONLY for python plugin
     # execution: an executed module's `from ansible_collections.ns.coll...`
@@ -462,6 +484,15 @@ module Krikri
     # approved, and it made the whole run depend on the controller's
     # installed collections).
 
+    # Whether the PINNED release was probed for `name` and ships neither a
+    # module file nor an action plugin for it (see
+    # PINNED_RELEASE_ABSENT_NAMES). A true answer is real's playbook-load
+    # refusal: the parser refuses the whole run rather than letting the name
+    # ride the graceful unavailable-module flow.
+    def self.pinned_release_ships_nothing?(name : String) : Bool
+      PINNED_RELEASE_ABSENT_NAMES.includes?(name)
+    end
+
     def self.reference_resolves?(name : String,
                                  task_collections : Array(String) = [] of String,
                                  role_path : String? = nil,
@@ -489,6 +520,11 @@ module Krikri
       unsure : Resolution = {resolves: nil}
       return unsure if ns == "ansible" && (coll == "builtin" || coll == "legacy")
       fq = "#{ns}.#{coll}.#{leaf}"
+      # A name the pinned release was probed for and ships neither half of
+      # settles ahead of everything else - including the legacy-core
+      # collections #chain_resolves? resolves unconditionally, which is why
+      # the probe set cannot be consulted from inside the chain.
+      return {resolves: false} if PINNED_RELEASE_ABSENT_NAMES.includes?(fq)
       result = chain_resolves?("modules", fq, Set(String).new)
       return {resolves: true} if result[:resolves] == true
       # Module routing definitively dead: real still consults the action
