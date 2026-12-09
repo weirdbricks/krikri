@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [geerlingguy.docker : Check if there are any users to add to the docker group.] ***
+ok: [localhost]
+
+TASK [geerlingguy.docker : include_tasks] **************************************
+included: <WORK>/roles/geerlingguy.docker/tasks/docker-users.yml for localhost
+
+TASK [geerlingguy.docker : Reset ssh connection to apply user changes.] ********
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: reset_connection task does not support when conditional

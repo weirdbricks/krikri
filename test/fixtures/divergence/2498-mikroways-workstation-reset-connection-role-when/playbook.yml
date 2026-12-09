@@ -1,0 +1,16 @@
+---
+# mikroways.workstation's "Install docker" entry (import_role:
+# geerlingguy.docker with its own when:), pinned to localhost. The included
+# file's last task is the one that diverged in round29947398 - see NOTES.md.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    workstation_docker_enabled: true
+    docker_users:
+      - testuser
+  tasks:
+    - name: Install docker
+      import_role:
+        name: geerlingguy.docker
+      when: workstation_docker_enabled

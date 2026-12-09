@@ -382,6 +382,10 @@ module Krikri
     # included task's banner, Origin'd at the block's own clause item).
     # The include statement's OWN `when:` stays out of this chain - real
     # evaluates that once, at the include, and never for its children.
+    # A static import's and a `roles:` entry's `when:` are the same kind of
+    # parent-chain contribution (record_parent_chain_when records them
+    # here), which is how a role's include_tasks:-loaded `meta:` still
+    # gets a when: in real (issue #2498).
     # `origins` maps each clause to its own YAML token so the clauses keep
     # the block's Origin instead of the inner task's.
     property block_inherited_when : BlockInheritedWhen?
@@ -4314,6 +4318,7 @@ module Krikri
           parent_items = import_when_list || [import_when]
           own_items = own_when_condition_list || (own_when_condition ? [own_when_condition.as(String)] : [] of String)
           task.when_condition_list = parent_items + own_items
+          PlaybookParser.record_parent_chain_when([task], parent_items, import_when_origins)
           # A block: task's children never got the stamps above - their
           # when: only arrives at RUN time (execute_block's
           # inherit_when_condition), and by then a strict-conditional
@@ -4399,6 +4404,38 @@ module Krikri
         propagate_import_when_origins(child.block_tasks || [] of Task, when_map, inherited_origin)
         propagate_import_when_origins(child.rescue_tasks || [] of Task, when_map, inherited_origin)
         propagate_import_when_origins(child.always_tasks || [] of Task, when_map, inherited_origin)
+      end
+    end
+
+    # Records the `when:` clauses a static import (import_tasks:/
+    # import_role:) or a roles: entry contributes onto the tasks it splices
+    # in as the PARENT CHAIN those tasks carry in ansible, where that
+    # statement sits above them and Task.when extends through it. Kept
+    # alongside the merged when_condition (which stays the evaluation source
+    # for THESE tasks) because the chain also reaches the files a nested
+    # dynamic include loads: those loaded blocks skip only their own
+    # statement's (dynamic) parent, so an imported role's
+    # `meta: reset_connection` inside an include_tasks: file still carries
+    # the role entry's clause - the source of real's "reset_connection task
+    # does not support when conditional" warning there (issue #2498). The
+    # include statement's OWN clause never travels this way: real evaluates
+    # that once, at the include, and never for its children.
+    def self.record_parent_chain_when(tasks : Array(Task), clauses : Array(String), origins : Hash(String, {String, Int32, Int32})? = nil) : Nil
+      return if clauses.empty?
+      tasks.each do |task|
+        outer = task.block_inherited_when
+        # Outermost first: a later (outer) import prepends its clauses in
+        # front of the chain already recorded, the same order
+        # inherit_when_condition merges them into when_condition_list.
+        chain = clauses + (outer.try(&.conditions) || [] of String)
+        merged_origins = outer.try(&.origins)
+        if origins
+          merged = merged_origins ? merged_origins.dup : Hash(String, {String, Int32, Int32}).new
+          origins.each { |clause, origin| merged[clause] = origin }
+          merged_origins = merged
+        end
+        condition = chain.size == 1 ? chain.first : chain.map { |clause| "(#{clause})" }.join(" and ")
+        task.block_inherited_when = BlockInheritedWhen.new(condition, chain, merged_origins)
       end
     end
 
