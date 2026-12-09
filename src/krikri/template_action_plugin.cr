@@ -8,6 +8,7 @@ require "./template_search_path_loader"
 require "./surrogate_escape"
 require "./base_action_plugin"
 require "./local_tmp"
+require "./template_syntax_error_text"
 
 module Krikri
   # Template Action Plugin
@@ -285,7 +286,7 @@ module Krikri
           # itself, unlike an undefined var's layered definition.
           return ActionResult.crash_failure(wording, src)
         end
-        if (msg = @render_error) && msg.starts_with?("Syntax error in template: Encountered unknown tag 'do'")
+        if (msg = @render_error) && msg.starts_with?(TemplateSyntaxErrorText.wrap(TemplateDoTagScanner::UNKNOWN_TAG_DO))
           # A `{% do %}` inside a variable's value is compiled by ansible
           # when the template reads it: an uncaught TemplateSyntaxError
           # with the crash shape, whose inner Origin is the variable's
@@ -592,7 +593,7 @@ module Krikri
           @render_error_unknown_filter = if @template_render_compile_checked
                                            "Error rendering template: No filter named '#{filter_name}' found."
                                          else
-                                           "Syntax error in template: No filter named '#{filter_name}'."
+                                           TemplateSyntaxErrorText.wrap("No filter named '#{filter_name}'.")
                                          end
           raise ex
         elsif test_name = KrikriJinjaFilters.unknown_test_name(ex)
@@ -627,7 +628,7 @@ module Krikri
       # failed) keeps the generic wording - real never calls it an unknown
       # filter it just successfully ran.
       if (msg = ex.message) && msg.starts_with?("No filter named '")
-        @render_error = "Syntax error in template: #{msg}"
+        @render_error = TemplateSyntaxErrorText.wrap(msg)
         @render_error_unknown_var_filter = true
       else
         @render_error = ex.message
@@ -1926,7 +1927,7 @@ module Krikri
       return nil unless match
       name = match[1]
       return nil unless template_token_is_name?(content, options, ex.line, name)
-      "Syntax error in template: expected token ',', got '#{name}'"
+      TemplateSyntaxErrorText.wrap("expected token ',', got '#{name}'")
     end
 
     # Whether the token the parser stopped at is a NAME in the source,
@@ -2112,7 +2113,7 @@ module Krikri
             # #engine_scope_value, which drives the same crash shape and
             # var-definition Origin the eager path used to.
             if (msg = ex.message) && msg.starts_with?("No filter named '")
-              value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + "Syntax error in template: #{msg}" + UNDEFINED_LEAF_MARKER_CLOSE)
+              value = JSON::Any.new(UNDEFINED_LEAF_MARKER_OPEN + TemplateSyntaxErrorText.wrap(msg) + UNDEFINED_LEAF_MARKER_CLOSE)
             else
               raise ex
             end
@@ -2345,38 +2346,70 @@ module Krikri
     # apt's retry-jitter output), so the address here is a stable
     # placeholder and only the wording/class is matched.
     private def extract_jinja2_directive(template : String) : {Hash(String, Bool), String}
-      overrides = Hash(String, Bool).new
       lines = template.split('\n', 2)
       first_line = lines[0]? || ""
 
-      return {overrides, template} unless first_line.strip.starts_with?("#jinja2:")
+      return {Hash(String, Bool).new, template} unless first_line.strip.starts_with?("#jinja2:")
 
-      first_line.strip[8..].split(',').each do |clause|
+      {directive_overrides(first_line.strip[8..]), lines[1]? || ""}
+    end
+
+    # Ansible makes TWO passes over the header, and which pass fails decides
+    # which value a header with several bad ones reports: ast.literal_eval
+    # runs on every pair as the line is read (so an unparseable value in the
+    # FIRST pair dies first), then the whole kwargs set reaches the
+    # TemplateOverrides dataclass, whose post-init validation walks its
+    # FIELDS in declaration order - trim_blocks before lstrip_blocks, no
+    # matter which order the header listed them in (_jinja_bits.py's
+    # dataclass). Validating each value as it parsed instead reported the
+    # header's own order, so billyrayvalentine.squid's
+    # `lstrip_blocks: "True (or False)", trim_blocks: "True (or False)"`
+    # named lstrip_blocks where ansible-playbook names trim_blocks
+    # (issue #2467).
+    JINJA2_DIRECTIVE_BOOL_FIELDS = {"trim_blocks", "lstrip_blocks"}
+
+    private def directive_overrides(clauses : String) : Hash(String, Bool)
+      literals = Hash(String, String).new
+      clauses.split(',').each do |clause|
         key, sep, value = clause.strip.partition(':')
         next if sep.empty?
         key = key.strip
-        next unless key == "trim_blocks" || key == "lstrip_blocks"
-        overrides[key] = directive_bool!(key, value.strip)
+        next unless JINJA2_DIRECTIVE_BOOL_FIELDS.includes?(key)
+        literals[key] = directive_literal!(value.strip)
       end
 
-      {overrides, lines[1]? || ""}
+      overrides = Hash(String, Bool).new
+      JINJA2_DIRECTIVE_BOOL_FIELDS.each do |key|
+        raw = literals[key]?
+        overrides[key] = directive_bool!(key, raw) if raw
+      end
+      overrides
     end
 
-    # literal_eval + the dataclass type check for a bool-typed directive
-    # field: returns the bool for True/False, raises Jinja2DirectiveError
-    # (real's message verbatim) for a parsed-but-wrong-typed value or an
-    # unparseable one.
+    # ast.literal_eval's own failure, raised while the header is still being
+    # read - see #directive_overrides for why that pass comes first.
+    private def directive_literal!(raw : String) : String
+      return raw if python_literal_kind(raw)
+      raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(DIRECTIVE_MALFORMED_LITERAL))
+    end
+
+    # The dataclass type check for one already-parsed bool-typed field:
+    # returns the bool for True/False, raises Jinja2DirectiveError (real's
+    # message verbatim) for a parsed-but-wrong-typed value.
     private def directive_bool!(key : String, raw : String) : Bool
-      kind = python_literal_kind(raw)
-      case kind
+      case kind = python_literal_kind(raw)
       when "bool"
         raw == "True"
       when nil
-        raise Jinja2DirectiveError.new("Syntax error in template: malformed node or string on line 1: <ast.Name object at 0x000000000000>")
+        raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap(DIRECTIVE_MALFORMED_LITERAL))
       else
-        raise Jinja2DirectiveError.new("Syntax error in template: TemplateOverrides.#{key} must be <class 'bool'> instead of <class '#{kind}'>")
+        raise Jinja2DirectiveError.new(TemplateSyntaxErrorText.wrap("TemplateOverrides.#{key} must be <class 'bool'> instead of <class '#{kind}'>"))
       end
     end
+
+    # The literal_eval ValueError's text with the unmatchable address
+    # placeholder (see this method group's comment above).
+    DIRECTIVE_MALFORMED_LITERAL = "malformed node or string on line 1: <ast.Name object at 0x000000000000>"
 
     # ast.literal_eval's accepted scalar shapes, by the Python TYPE NAME
     # the dataclass validator would report (dict/list/tuple included for

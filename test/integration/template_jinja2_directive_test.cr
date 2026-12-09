@@ -68,6 +68,22 @@ describe "template #jinja2: directive value validation" do
     output.must_include("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'int'>")
   end
 
+  it "names trim_blocks before lstrip_blocks whatever order the header lists them in" do
+    status, output = run_directive_playbook(%(#jinja2: lstrip_blocks: "false", trim_blocks: "true"))
+
+    status.exit_code.must_equal(2)
+    output.must_include("TemplateOverrides.trim_blocks must be <class 'bool'> instead of <class 'str'>")
+    output.wont_include("lstrip_blocks")
+  end
+
+  it "fails an unparseable value before any type check, whatever pair precedes it" do
+    status, output = run_directive_playbook(%(#jinja2: trim_blocks: "true", lstrip_blocks: true))
+
+    status.exit_code.must_equal(2)
+    output.must_include("Syntax error in template: malformed node or string on line 1: <ast.Name object at 0x")
+    output.wont_include("TemplateOverrides")
+  end
+
   it "still accepts a real Python bool literal" do
     status, output = run_directive_playbook("#jinja2: trim_blocks: True")
 

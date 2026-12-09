@@ -5,6 +5,7 @@ require "../param_sentinels"
 require "../variable_substitutor"
 require "../task_executor/result_display"
 require "../variable_substitutor/variable_lookup"
+require "../template_syntax_error_text"
 
 module Krikri
   # debug: (ansible.builtin.debug) as a controller-side action plugin -
@@ -211,7 +212,7 @@ module Krikri
         # lookup's runtime failure keeps its bare wording.
         detail = ex.message || "templating var '#{var_name}' failed"
         if detail.starts_with?("No filter named '") || detail.starts_with?("No test named '")
-          detail = "Syntax error in template: #{detail}"
+          detail = TemplateSyntaxErrorText.wrap(detail)
         end
         return ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{detail}")
       end
@@ -277,7 +278,7 @@ module Krikri
         # the text has no `{{ }}` span, so the lazy-render gate below must
         # not let it through.
         if (do_error = Krikri::TemplateDoTagScanner.do_tag_error(raw))
-          raise VariableSubstitutor::TemplateSyntaxError.new("Syntax error in template: #{do_error}")
+          raise VariableSubstitutor::TemplateSyntaxError.new(TemplateSyntaxErrorText.wrap(do_error))
         end
         return value unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
         # A string leaf that is WHOLLY one `{{ expr }}` span keeps the

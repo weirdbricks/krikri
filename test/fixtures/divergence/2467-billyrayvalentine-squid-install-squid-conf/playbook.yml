@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from billyrayvalentine.squid; only
+# the play is adapted to run it against localhost (the round ran it against
+# its testhost inventory), and dest stays inside the case's scratch dir so
+# the replay never needs /etc. The render fails on the directive line before
+# anything is written either way.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Install squid.conf
+      template:
+        src: 'templates/squid.conf.j2'
+        dest: 'squid.conf'
+        mode: '0644'
