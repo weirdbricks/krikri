@@ -11,6 +11,7 @@ require "../src/krikri/plugin_helpers/dnf_install_failures"
 require "../src/krikri/plugin_helpers/dnf_transaction_probe"
 require "../src/krikri/plugin_helpers/python_dnf_probe"
 require "../src/krikri/plugin_helpers/repo_cache_refresh"
+require "../src/krikri/plugin_helpers/remote_rpm_staging"
 require "../src/krikri/plugin_helpers/rpm_spec_probe"
 
 module Krikri
@@ -91,6 +92,7 @@ module Krikri
     include PluginHelpers::DnfInstallFailures
     include PluginHelpers::DnfTransactionProbe
     include PluginHelpers::PythonDnfProbe
+    include PluginHelpers::RemoteRpmStaging
     include PluginHelpers::RepoCacheRefresh
     include PluginHelpers::RpmSpecProbe
     property? check_mode : Bool
@@ -422,12 +424,6 @@ module Krikri
       # the .deb never landed).
       return PluginResult.new(changed: false, failed: false, msg: "Nothing to do") if names.empty? && !@params["deb"]?
 
-      # Per-element shell quoting for the actual package-manager command
-      # line - each element quoted as its own atomic token, since a
-      # legit element can itself contain a space (dnf's
-      # `@Development tools` group syntax).
-      pkg_tokens = names.map { |pkg| shell_single_quote(pkg) }.join(" ")
-
       state = @params["state"]? || "present"
 
       # Resolve the backend BEFORE validating state: Ansible's
@@ -486,7 +482,7 @@ module Krikri
       # Delegate to appropriate package manager
       case package_manager
       when "dnf", "yum"
-        handle_dnf(name, state, names, pkg_tokens)
+        handle_dnf(name, state, names)
       when "apt"
         handle_apt(name, state, names)
       else
@@ -609,20 +605,9 @@ module Krikri
         name.starts_with?("/")
     end
 
-    # A REMOTE rpm-file spec - the same "what would dnf do with this
-    # FILE" question as a local one applies, because real's dnf module
-    # fetch_file()s the URL first and hands the LOCAL file to the
-    # transaction (see dnf_check_mode_file_plan).
-    private def remote_rpm_url?(name : String) : Bool
-      stripped = name.strip
-      stripped.starts_with?("http://") ||
-        stripped.starts_with?("https://") ||
-        stripped.starts_with?("ftp://")
-    end
-
     # Every spec real hands the transaction as a FILE - a local path or a
-    # fetched URL - which is what the already-installed no-op verdict
-    # below applies to.
+    # fetched URL (remote_rpm_url?, from the shared RemoteRpmStaging) -
+    # which is what the already-installed no-op verdict below applies to.
     private def rpm_file_spec?(name : String) : Bool
       local_rpm_file?(name) || remote_rpm_url?(name)
     end
@@ -1570,10 +1555,30 @@ module Krikri
     end
 
     # Handle DNF/YUM package management
-    # See #execute's `names`/`pkg_tokens` comment: commands are built
-    # from the parsed elements (each atomically quoted), messages keep
-    # the joined display form.
-    private def handle_dnf(name : String, state : String, names : Array(String), pkg_tokens : String) : PluginResult
+    #
+    # Ansible's `package:` action plugin dispatches to the dnf module on a
+    # dnf host, so a `://` name reaches the same fetch_file staging every
+    # other dnf entry point performs - the local path it produces is the
+    # file dnf names in "Public key for <file> is not installed" (issue
+    # #2468). The staged copy replaces the URL only on the COMMAND line;
+    # `names` stays the parsed specs, because the classification probes and
+    # the registered `results` entries speak about the specs the playbook
+    # asked for.
+    private def handle_dnf(name : String, state : String, names : Array(String)) : PluginResult
+      with_staged_remote_rpms(names) do |local_names|
+        handle_dnf_staged(name, state, names, dnf_pkg_tokens(local_names))
+      end
+    end
+
+    # Per-element shell quoting for the actual package-manager command
+    # line - each element quoted as its own atomic token, since a
+    # legit element can itself contain a space (dnf's
+    # `@Development tools` group syntax).
+    private def dnf_pkg_tokens(names : Array(String)) : String
+      names.map { |pkg| shell_single_quote(pkg) }.join(" ")
+    end
+
+    private def handle_dnf_staged(name : String, state : String, names : Array(String), pkg_tokens : String) : PluginResult
       # Check if package is installed - each name checked individually
       # (not `rpm -q #{name}` as one combined call) so a multi-package
       # `name:` (this module's own space-joined list, from a templated

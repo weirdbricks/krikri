@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "http/server"
 require "json"
 
 # Issue #1973 (ihmels.rpmfusion_repo, round29930900, rocky, --check): the
@@ -19,10 +20,11 @@ require "json"
 #   fresh host, --check     -> changed: ... "results": ["Installed
 #       <fetch temp path>", "Installed: <nevra>", ...]
 # The rpm shim answers for http(s)/ftp specs the way real rpm does -
-# it reads the header off the URL - so the verdict needs no staged
-# download. dnf/rpm are not on the spec host; everything runs against
-# shimmed binaries on PATH through the plugin's _environment, so no
-# process-wide ENV mutation is involved and no serial! is needed.
+# it reads the header off the URL - and the download itself comes from a
+# local server (with_package1973_url), because the engine stages a `://`
+# name before any transaction. dnf/rpm are not on the spec host; everything
+# runs against shimmed binaries on PATH through the plugin's _environment,
+# so no process-wide ENV mutation is involved and no serial! is needed.
 private def with_package1973_shims(
   installed : Array(String),
   url_nevra : String,
@@ -100,68 +102,94 @@ ensure
   FileUtils.rm_rf(bin_dir) if bin_dir
 end
 
+# `package:` fetches a `://` name itself before any transaction (the dnf
+# module's fetch_file), so the spec serves the rpm it names: the verdict
+# still comes from the shims, the bytes never matter.
+private def with_package1973_url(&)
+  server = HTTP::Server.new do |context|
+    context.response.content_type = "application/x-rpm"
+    context.response.print "krikri-spec-rpm"
+  end
+  address = server.bind_tcp("127.0.0.1", 0)
+  done = Channel(Nil).new
+  spawn do
+    server.listen
+    done.send(nil)
+  end
+  begin
+    yield "http://127.0.0.1:#{address.port}/rpmfusion-free-release-9.noarch.rpm"
+  ensure
+    server.close
+    done.receive
+  end
+end
+
 describe "package plugin - check mode resolves a fetched URL rpm against the installed set (issue 1973)" do
   it "present for an already-installed URL rpm is the no-op ok, not changed" do
-    with_package1973_shims(
-      ["rpmfusion-free-release-9-1.noarch=rpmfusion-free-release-9-1.noarch"],
-      "rpmfusion-free-release-9-1.noarch") do |env, url_log|
-      url = "https://download1.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm"
-      result = PluginSpecHelper.run("package", {
-        "name"                => url,
-        "state"               => "present",
-        "use"                 => "dnf",
-        "_ansible_check_mode" => "true",
-        "_environment"        => env,
-      })
+    with_package1973_url do |url|
+      with_package1973_shims(
+        ["rpmfusion-free-release-9-1.noarch=rpmfusion-free-release-9-1.noarch"],
+        "rpmfusion-free-release-9-1.noarch") do |env, url_log|
+        result = PluginSpecHelper.run("package", {
+          "name"                => url,
+          "state"               => "present",
+          "use"                 => "dnf",
+          "_ansible_check_mode" => "true",
+          "_environment"        => env,
+        })
 
-      result["failed"]?.try(&.as_bool).must_be_nil
-      result.as_h.keys.must_equal(["msg", "changed", "results", "rc"])
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Nothing to do")
-      # Real's results entry for a fetched URL names its random fetch temp
-      # path, which this engine does not invent (see the file plan's own
-      # comment); the verdict and the msg are what the round compares.
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(0)
-      # The verdict came from the URL's own header, not from a name lookup.
-      File.read_lines(url_log).must_equal([url])
+        result["failed"]?.try(&.as_bool).must_be_nil
+        result.as_h.keys.must_equal(["msg", "changed", "results", "rc"])
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_equal("Nothing to do")
+        # Real's results entry for a fetched URL names its random fetch temp
+        # path, which this engine does not invent (see the file plan's own
+        # comment); the verdict and the msg are what the round compares.
+        result["results"].as_a.must_equal([] of JSON::Any)
+        result["rc"].as_i.must_equal(0)
+        # The verdict came from the URL's own header, not from a name lookup.
+        File.read_lines(url_log).must_equal([url])
+      end
     end
   end
 
   it "latest for an already-installed URL rpm is the same no-op ok" do
-    with_package1973_shims(
-      ["rpmfusion-free-release-9-1.noarch=rpmfusion-free-release-9-1.noarch"],
-      "rpmfusion-free-release-9-1.noarch") do |env, _url_log|
-      result = PluginSpecHelper.run("package", {
-        "name"                => "https://download1.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm",
-        "state"               => "latest",
-        "use"                 => "dnf",
-        "_ansible_check_mode" => "true",
-        "_environment"        => env,
-      })
+    with_package1973_url do |url|
+      with_package1973_shims(
+        ["rpmfusion-free-release-9-1.noarch=rpmfusion-free-release-9-1.noarch"],
+        "rpmfusion-free-release-9-1.noarch") do |env, _url_log|
+        result = PluginSpecHelper.run("package", {
+          "name"                => url,
+          "state"               => "latest",
+          "use"                 => "dnf",
+          "_ansible_check_mode" => "true",
+          "_environment"        => env,
+        })
 
-      result["changed"].as_bool.must_equal(false)
-      result["msg"].as_s.must_equal("Nothing to do")
-      result["results"].as_a.must_equal([] of JSON::Any)
-      result["rc"].as_i.must_equal(0)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_equal("Nothing to do")
+        result["results"].as_a.must_equal([] of JSON::Any)
+        result["rc"].as_i.must_equal(0)
+      end
     end
   end
 
   it "present for a URL rpm this host does not have still reports the would-install shape" do
-    with_package1973_shims([] of String, "rpmfusion-free-release-9-1.noarch") do |env, _url_log|
-      url = "https://download1.rpmfusion.org/free/el/rpmfusion-free-release-9.noarch.rpm"
-      result = PluginSpecHelper.run("package", {
-        "name"                => url,
-        "state"               => "present",
-        "use"                 => "dnf",
-        "_ansible_check_mode" => "true",
-        "_environment"        => env,
-      })
+    with_package1973_url do |url|
+      with_package1973_shims([] of String, "rpmfusion-free-release-9-1.noarch") do |env, _url_log|
+        result = PluginSpecHelper.run("package", {
+          "name"                => url,
+          "state"               => "present",
+          "use"                 => "dnf",
+          "_ansible_check_mode" => "true",
+          "_environment"        => env,
+        })
 
-      result["changed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_equal("Check mode: No changes made, but would have if not in check mode")
-      result["results"].as_a.map(&.as_s).must_equal(["Installed: #{url}"])
-      result["rc"].as_i.must_equal(0)
+        result["changed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Check mode: No changes made, but would have if not in check mode")
+        result["results"].as_a.map(&.as_s).must_equal(["Installed: #{url}"])
+        result["rc"].as_i.must_equal(0)
+      end
     end
   end
 end
