@@ -30,6 +30,7 @@ private def with_package1973_shims(
   url_nevra : String,
   install_out : String = "",
   install_rc : Int32 = 0,
+  metadata_err : String = "",
   &
 )
   bin_dir = File.join(Dir.tempdir, "krikri-pkg1973-#{Random.rand(1_000_000)}")
@@ -62,7 +63,17 @@ private def with_package1973_shims(
   dnf_shim = <<-'SH'
     #!/bin/sh
     printf '%s\n' "$*" >> "${KRIKRI_DNF_LOG:?}"
+    [ "$1" = "-y" ] && shift
     case "$1" in
+      makecache|repoquery)
+        # The fill_sack metadata load (issue #2474), which runs before any
+        # resolve: only the repo load itself can fail.
+        if [ -n "${KRIKRI_DNF_METADATA_ERR:-}" ]; then
+          printf '%b' "${KRIKRI_DNF_METADATA_ERR}" >&2
+          exit 1
+        fi
+        exit 0
+        ;;
       install|upgrade)
         if [ -n "${KRIKRI_DNF_INSTALL_OUT:-}" ]; then
           printf '%b' "${KRIKRI_DNF_INSTALL_OUT:-}"
@@ -89,13 +100,14 @@ private def with_package1973_shims(
   {"rpm", "dnf", "yum"}.each { |bin| File.chmod(File.join(bin_dir, bin), 0o755) }
 
   env = {
-    "PATH"                   => "#{bin_dir}:/usr/bin:/bin",
-    "KRIKRI_DNF_LOG"         => File.join(bin_dir, "calls.log"),
-    "KRIKRI_RPM_URL_LOG"     => url_log,
-    "KRIKRI_RPM_INSTALLED"   => installed.join(" "),
-    "KRIKRI_RPM_URL_NEVRA"   => url_nevra,
-    "KRIKRI_DNF_INSTALL_OUT" => install_out,
-    "KRIKRI_DNF_INSTALL_RC"  => install_rc.to_s,
+    "PATH"                    => "#{bin_dir}:/usr/bin:/bin",
+    "KRIKRI_DNF_LOG"          => File.join(bin_dir, "calls.log"),
+    "KRIKRI_RPM_URL_LOG"      => url_log,
+    "KRIKRI_RPM_INSTALLED"    => installed.join(" "),
+    "KRIKRI_RPM_URL_NEVRA"    => url_nevra,
+    "KRIKRI_DNF_INSTALL_OUT"  => install_out,
+    "KRIKRI_DNF_INSTALL_RC"   => install_rc.to_s,
+    "KRIKRI_DNF_METADATA_ERR" => metadata_err,
   }.to_json
   yield env, url_log
 ensure
@@ -189,6 +201,47 @@ describe "package plugin - check mode resolves a fetched URL rpm against the ins
         result["msg"].as_s.must_equal("Check mode: No changes made, but would have if not in check mode")
         result["results"].as_a.map(&.as_s).must_equal(["Installed: #{url}"])
         result["rc"].as_i.must_equal(0)
+      end
+    end
+  end
+end
+
+private PACKAGE2474_METADATA_ERR = "Errors during downloading metadata for repository 'pgdg-common':\n" \
+                                   "  - Curl error (7): Couldn't connect to server for http://127.0.0.1:1/pgdg/reporpms/repodata/repomd.xml " \
+                                   "[Failed to connect to 127.0.0.1 port 1: Connection refused]\n" \
+                                   "Error: Failed to download metadata for repo 'pgdg-common': " \
+                                   "Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried\n"
+
+private PACKAGE2474_METADATA_MSG = "Failed to download metadata for repo 'pgdg-common': " \
+                                   "Cannot download repomd.xml: Cannot download repodata/repomd.xml: All mirrors were tried"
+
+# Issue #2474 (kevincoakley.postgres, --check on a converged host): the
+# `package:` dnf backend had the same hole as the dnf:/yum: plugins - a
+# URL/file spec whose own header NEVRA is installed dropped out of the
+# check-mode plan without the fill_sack metadata load real's dnf module runs
+# first, so a role whose own release repo cannot download repomd.xml fatal'd
+# on real ansible-playbook --check and read ok here. The real-host
+# transcript is in yum_check_mode_installed_file_metadata_test.cr's header.
+describe "package plugin - check mode still loads repo metadata for an installed rpm file (issue 2474)" do
+  it "fails with libdnf's metadata msg where real --check fatal'd" do
+    with_package1973_url do |url|
+      with_package1973_shims(
+        ["rpmfusion-free-release-9-1.noarch=rpmfusion-free-release-9-1.noarch"],
+        "rpmfusion-free-release-9-1.noarch",
+        metadata_err: PACKAGE2474_METADATA_ERR) do |env, _url_log|
+        result = PluginSpecHelper.run("package", {
+          "name"                => url,
+          "state"               => "present",
+          "use"                 => "dnf",
+          "_ansible_check_mode" => "true",
+          "_environment"        => env,
+        })
+
+        result["failed"].as_bool.must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_equal(PACKAGE2474_METADATA_MSG)
+        result["rc"].as_i.must_equal(1)
+        result["results"].as_a.must_equal([] of JSON::Any)
       end
     end
   end

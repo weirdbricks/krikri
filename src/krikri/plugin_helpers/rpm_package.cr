@@ -2,6 +2,7 @@ require "json"
 require "./dnf_install_failures"
 require "./dnf_transaction_probe"
 require "./facts_gatherer"
+require "./fill_sack_probe"
 require "./python_dnf_probe"
 require "./remote_rpm_staging"
 require "./repo_cache_refresh"
@@ -662,34 +663,41 @@ module Krikri
         "Failed to update package cache: #{stderr}"
       end
 
-      # Ansible's dnf module builds its dnf Base and fill_sack()s EVERY
-      # enabled repo before it resolves anything at all, so a repo whose
-      # repomd.xml cannot be downloaded fails the task with libdnf's bare
-      # metadata msg whatever the request was - state: absent, a nameless
-      # invocation, `list:`, in --check too - and never reaches its own
-      # per-request verdicts. This engine forms those verdicts from probes
-      # that do not model that load (rpm -q reads the database, `dnf
-      # remove` resolves from the installed set alone and would even
-      # remove where ansible never gets that far), so the verdicts came
-      # out ok/per-spec where ansible failed on the metadata (issue
-      # #1031, aaditya2801.k8s_master's `package:` loop under --check).
-      # The probe below is that metadata load and nothing more: an
-      # expiry-honouring load (RepoCacheRefresh#repo_metadata_load_command),
-      # never a forced refresh - fill_sack answers from a current cache, so
-      # a momentarily unreachable mirror only fails the task once the cache
-      # has expired (issue #2393). Only its metadata verdict surfaces - a
-      # host whose repos all load keeps every existing verdict and shape
-      # unchanged. Memoized: one probe per plugin process (one task),
-      # whatever the verdict sites below ask.
-      @fill_sack_failure : PluginResult? = nil
-      @fill_sack_probed = false
+      # Ansible's dnf module fill_sack()s every enabled repo before it
+      # resolves anything at all, so a repo whose repomd.xml cannot be
+      # downloaded fails the task with libdnf's bare metadata msg whatever
+      # the request was - state: absent, a nameless invocation, `list:`,
+      # an already-satisfied install, in --check too - and never reaches
+      # its own per-request verdicts. Several verdict sites below form
+      # theirs without that load (rpm -q reads the database, `dnf remove`
+      # resolves from the installed set alone and would even remove where
+      # ansible never gets that far), so they ask FillSackProbe for the
+      # metadata verdict first (issue #1031, aaditya2801.k8s_master's
+      # `package:` loop under --check). The probe itself, its command
+      # spellings and the expiry reasoning live in the shared module - here
+      # the command is the one for the manager this plugin runs.
+      include FillSackProbe
 
       private def fill_sack_metadata_failure : PluginResult?
-        return @fill_sack_failure if @fill_sack_probed
-        @fill_sack_probed = true
-        probe = remote_exec(repo_metadata_load_command(pkg_manager_binary))
-        msg = repo_metadata_failure_msg(probe[:stdout] + "\n" + probe[:stderr])
-        @fill_sack_failure = msg ? repo_metadata_failure_result(msg) : nil
+        fill_sack_probe(repo_metadata_load_command(pkg_manager_binary))
+      end
+
+      # An rpm FILE/URL spec drops out of a check-mode plan when its own
+      # header NEVRA is already installed (see #rpm_file_already_installed?),
+      # and it drops out AFTER real's module has already filled its sack:
+      # dnf.py's _parse_spec_group_file fetch_file()s the name, hands the
+      # LOCAL file to base.add_remote_rpms, and base.fill_sack() loaded every
+      # enabled repo's metadata before any of that. So a converged host that
+      # already has the release rpm still fatal'd real --check on a repo
+      # whose repodata cannot load (issue #2474:
+      # kevincoakley.postgres's check phase runs on the host its own cold
+      # run converged - the pgdg-redhat-repo rpm installed, its pgdg-common
+      # repomd unreachable - where this engine said ok and played on into
+      # tasks real never reached). Only the metadata verdict surfaces, so a
+      # converged host whose repos all load keeps the ok no-op (issue #781).
+      private def file_noop_metadata_failure(file_noops : Array(String)) : PluginResult?
+        return nil if file_noops.empty?
+        fill_sack_metadata_failure
       end
 
       # The download-time cache verification failure under cacheonly - the
@@ -1194,9 +1202,12 @@ module Krikri
         # from ever touching the host. Names counted as installed only
         # because update_only skipped them are excluded (dnf WOULD install
         # those), as are URL/file specs - the classification above already
-        # routes those into the batch (and has no repo-metadata answer to
-        # model in check mode).
+        # routes those into the batch, and a file spec it classified out
+        # still owes real's fill_sack metadata load (see below).
         if pending.empty?
+          if failure = file_noop_metadata_failure(classified[:already_installed].select { |pkg| url_or_file?(pkg) })
+            return failure
+          end
           specs = classified[:already_installed].select { |pkg| classified[:states][pkg]? }
           unless specs.empty?
             # The probe models real's "mark nothing for an installed spec,
@@ -1690,6 +1701,7 @@ module Krikri
       private def handle_update_staged(names : Array(String), options : String) : PluginResult
         to_install = [] of String
         to_update = [] of String
+        file_noops = [] of String
         states = installed_states(names.reject { |pkg| package_group?(pkg) || url_or_file?(pkg) })
 
         names.each do |pkg|
@@ -1702,8 +1714,11 @@ module Krikri
             # empty transaction still has to run through dnf in a real
             # run, where a failing repo-metadata download fails the task
             # instead of reading as a no-op ok (issue #813). Check mode
-            # keeps the no-op classification (issue #781).
-            unless rpm_file_already_installed?(pkg) && check_mode?
+            # keeps the no-op classification (issue #781), after the same
+            # metadata load the present path owes it (issue #2474).
+            if rpm_file_already_installed?(pkg) && check_mode?
+              file_noops << pkg
+            else
               to_install << pkg
             end
           elsif states[pkg]?
@@ -1723,7 +1738,12 @@ module Krikri
             to_update = [] of String unless probe[:pending]
           end
           pending = to_install + to_update
-          return with_installed_filename_results(transaction_result(false), names) if pending.empty?
+          if pending.empty?
+            if failure = file_noop_metadata_failure(file_noops)
+              return failure
+            end
+            return with_installed_filename_results(transaction_result(false), names)
+          end
           # Same check-mode resolution as the present path's: real marks
           # and resolves before stopping, so an unresolvable spec fails
           # the task instead of reading as "would install" (dnf.py's
