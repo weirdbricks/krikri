@@ -2,6 +2,8 @@ require "json"
 require "./bigint_json"
 require "./spawn_error"
 require "./controller_python"
+require "./python_plugin_wrapper"
+require "./plugin_failure"
 # emit_display_deprecations funnels the wrapper's replayed import-time
 # deprecations through ResultDisplay.emit_core_deprecation (run-wide dedup
 # plus the one-time "deprecation_warnings=False" hint) - a leaf-file require,
@@ -185,7 +187,7 @@ module Krikri
       emit_display_deprecations(result)
       unless result["ok"]?.try(&.as_bool?)
         detail = result["error"]?.try(&.as_s?) || "unknown error"
-        raise TestError.new("custom test '#{name}' failed: #{detail}")
+        raise TestError.new(PluginFailure.message("test", name, detail))
       end
       result["result"]? || JSON::Any.new(nil)
     end
@@ -369,41 +371,7 @@ module Krikri
           return module
 
 
-      def _is_pass_context(func):
-          # Same detection as the filter wrapper (jinja2 >= 3.0's
-          # `jinja_pass_arg`, older `contextfilter`): a @pass_context
-          # test gets a Context injected as its FIRST positional
-          # argument by Jinja's own calling convention.
-          arg = getattr(func, "jinja_pass_arg", None)
-          if arg is not None and getattr(arg, "name", None) == "context":
-              return True
-          return bool(getattr(func, "contextfilter", False))
-
-
-      class _StubContext(object):
-          # Same minimal stand-in as the filter wrapper's: covers the
-          # variable-lookup patterns custom tests actually use over the
-          # play vars snapshot krikri passes in.
-          def __init__(self, variables):
-              self.vars = variables
-              self.parent = variables
-              self.environment = None
-
-          def resolve(self, name, default=None):
-              return self.vars.get(name, default)
-
-          def get(self, key, default=None):
-              return self.vars.get(key, default)
-
-          def get_all(self):
-              return self.vars
-
-          def __getitem__(self, key):
-              return self.vars[key]
-
-          def __contains__(self, key):
-              return key in self.vars
-
+      #{PythonPluginWrapper::PASS_ARG_SUPPORT}
 
       def _plugin_tests(path):
           module = _load_plugin(path)
@@ -457,10 +425,7 @@ module Krikri
               _respond({"ok": False, "kind": "not_found",
                         "error": "no test named %s in the given plugin files" % name}, {})
               return
-          if _is_pass_context(func):
-              call_args = [_StubContext(payload.get("vars") or {})]
-          else:
-              call_args = []
+          call_args = _pass_args(func, payload.get("vars") or {})
           call_args.append(payload.get("value"))
           call_args.extend(payload.get("args") or [])
           result = func(*call_args, **(payload.get("kwargs") or {}))

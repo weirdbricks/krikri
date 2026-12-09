@@ -1,4 +1,5 @@
 require "json"
+require "./plugin_failure"
 require "./variable_substitutor/templated_origin_span"
 require "./unsafe_values"
 require "./param_sentinels"
@@ -497,7 +498,7 @@ module Krikri
 
   # The head of ansible-core's mandatory filter-plugin failure text, as the
   # finalization chain words it (see #mandatory_message for the full text).
-  MANDATORY_FAILED_PREFIX = "The filter plugin 'ansible.builtin.mandatory' failed: "
+  MANDATORY_FAILED_PREFIX = PluginFailure.message("filter", "ansible.builtin.mandatory", "")
 
   # mandatory's failure text: Ansible's filter plugin uses its msg argument
   # when given ("custom message here"), else "Mandatory variable 'X' not
@@ -580,7 +581,7 @@ module Krikri
   # filter-plugin failure. The engine raises the bare TypeError text and a
   # lookup that already wrapped it passes the full wording back up, so the
   # wrapper is only added once.
-  INDENT_FILTER_FAILURE_PREFIX = "The filter plugin 'ansible.builtin.indent' failed: "
+  INDENT_FILTER_FAILURE_PREFIX = PluginFailure.message("filter", "ansible.builtin.indent", "")
 
   def self.filter_plugin_type_error_message(raw : String) : String?
     return raw if raw.starts_with?(INDENT_FILTER_FAILURE_PREFIX)

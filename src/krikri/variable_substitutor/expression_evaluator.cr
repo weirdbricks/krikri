@@ -1,5 +1,6 @@
 require "json"
 require "../unsafe_values"
+require "../plugin_failure"
 require "base64"
 require "http/client"
 require "uri"
@@ -3280,7 +3281,7 @@ module Krikri
             .sub("object of type Int64", "object of type '#{len_type_name("int", expr)}'")
             .sub(" has no length", " has no len()")
           raise Krikri::FilterPluginError.new(
-            "The filter plugin 'ansible.builtin.length' failed: #{cause}", cause)
+            PluginFailure.message("filter", "ansible.builtin.length", cause), cause)
         end
         # indent's own TypeError (real Python's `s += prefix` on a
         # non-string: "unsupported operand type(s) for +=: 'NoneType' and

@@ -1,5 +1,6 @@
 require "json"
 require "../param_sentinels"
+require "../plugin_failure"
 
 module Krikri
   module VariableSubstitutor
@@ -43,7 +44,7 @@ module Krikri
       rescue ex : Exception
         message = ex.message || "filter failed"
         raise ex if message.starts_with?("The filter plugin '")
-        raise FilterFailureError.new("The filter plugin '#{filter_plugin_display_name(filter_expr)}' failed: #{message}")
+        raise FilterFailureError.new(PluginFailure.message("filter", filter_plugin_display_name(filter_expr), message))
       end
 
       # The FQCN ansible-core names a filter plugin by in its error wrapper:
@@ -210,7 +211,8 @@ module Krikri
             raise ex
           rescue ex
             raise Krikri::FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.length' failed: #{ex.message}", ex.message || "filter failed")
+              PluginFailure.message("filter", "ansible.builtin.length", ex.message || "filter failed"),
+              ex.message || "filter failed")
           end
         when "replace"
           args = parse_filter_args(filter_args)
@@ -412,7 +414,7 @@ module Krikri
           if digits = value.raw.as?(String).try { |text| Krikri.bigint_digits(text) }
             f = digits.to_f64?
             raise Krikri::FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.float' failed: int too large to convert to float",
+              PluginFailure.message("filter", "ansible.builtin.float", "int too large to convert to float"),
               "int too large to convert to float") if f.nil?
             JSON::Any.new(f)
           else
@@ -1632,7 +1634,7 @@ module Krikri
             # Ansible's wording never carries.
             cause = ex.raw_message
             raise Krikri::FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.format' failed: #{cause}", cause)
+              PluginFailure.message("filter", "ansible.builtin.format", cause), cause)
           end
         when "ternary"
           # ternary(true_val, false_val) - Ansible's own filter

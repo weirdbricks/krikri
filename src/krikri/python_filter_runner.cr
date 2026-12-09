@@ -4,6 +4,8 @@ require "./param_sentinels"
 require "./spawn_error"
 require "./controller_python"
 require "./module_utils_deprecations"
+require "./python_plugin_wrapper"
+require "./plugin_failure"
 # emit_display_deprecations funnels the wrapper's replayed import-time
 # deprecations through ResultDisplay.emit_core_deprecation (run-wide dedup
 # plus the one-time "deprecation_warnings=False" hint) - a leaf-file require,
@@ -971,7 +973,7 @@ module Krikri
       emit_display_deprecations(result)
       unless result["ok"]?.try(&.as_bool?)
         detail = result["error"]?.try(&.as_s?) || "unknown error"
-        raise FilterError.new("custom filter '#{name}' failed: #{detail}")
+        raise FilterError.new(PluginFailure.message("filter", name, detail))
       end
       result["result"]? || JSON::Any.new(nil)
     end
@@ -1275,50 +1277,7 @@ module Krikri
           return module
 
 
-      def _is_pass_context(func):
-          # jinja2 >= 3.0's @pass_context sets `jinja_pass_arg` to a
-          # _PassArg enum member; its `.name` is "context" only for
-          # pass_context (pass_environment/pass_eval_context share the
-          # attribute but need different first args, so they are NOT
-          # matched here). jinja2 < 3.0's @contextfilter set the plain
-          # boolean `contextfilter` marker instead. No jinja2 import is
-          # needed for either check, so the wrapper works regardless of
-          # which jinja2 (if any) the controller has - only the plugin
-          # file itself needs jinja2 for its decorator.
-          arg = getattr(func, "jinja_pass_arg", None)
-          if arg is not None and getattr(arg, "name", None) == "context":
-              return True
-          return bool(getattr(func, "contextfilter", False))
-
-
-      class _StubContext(object):
-          # Minimal stand-in for jinja2.runtime.Context: covers the
-          # variable-lookup patterns custom filters actually use
-          # (context.get / context.resolve / context['name'] /
-          # context.vars / context.get_all) over the play vars snapshot
-          # krikri passes in. Filters reaching for environment machinery
-          # beyond this (context.environment, caching, live hostvars)
-          # are outside what a JSON-marshaled subprocess can offer.
-          def __init__(self, variables):
-              self.vars = variables
-              self.parent = variables
-              self.environment = None
-
-          def resolve(self, name, default=None):
-              return self.vars.get(name, default)
-
-          def get(self, key, default=None):
-              return self.vars.get(key, default)
-
-          def get_all(self):
-              return self.vars
-
-          def __getitem__(self, key):
-              return self.vars[key]
-
-          def __contains__(self, key):
-              return key in self.vars
-
+      #{PythonPluginWrapper::PASS_ARG_SUPPORT}
 
       class _AnsibleTaggedStr(str):
           pass
@@ -1427,6 +1386,13 @@ module Krikri
               return list(value)
           if isinstance(value, bytes):
               return value.decode("utf-8", "replace")
+          if hasattr(value, "__next__"):
+              # A filter is free to return a generator - jinja2's own
+              # do_unique does, and `| list` in the template consumes it.
+              # The wrapper can only ship a JSON value, so materialize it
+              # here; adding str(gen) instead would hand the caller a
+              # memory address.
+              return list(value)
           return str(value)
 
 
@@ -1457,10 +1423,7 @@ module Krikri
               _respond({"ok": False, "kind": "not_found",
                         "error": "no filter named %s in the given plugin files" % name}, {})
               return
-          if _is_pass_context(func):
-              call_args = [_StubContext(payload.get("vars") or {})]
-          else:
-              call_args = []
+          call_args = _pass_args(func, payload.get("vars") or {})
           sentinel = payload.get("omit")
           call_args.append(_tag_var(_decode_omit(payload.get("value"), sentinel)))
           call_args.extend(_decode_omit(payload.get("args") or [], sentinel))

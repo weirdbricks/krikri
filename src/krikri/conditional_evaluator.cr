@@ -1,5 +1,6 @@
 require "json"
 require "./unsafe_values"
+require "./plugin_failure"
 require "krikri-jinja/krikri_jinja"
 require "./jinja_host_context"
 require "./variable_substitutor/filter_engine"
@@ -906,7 +907,7 @@ module Krikri
           # RenderExpressionError wording a list-method failure gets.
           if e.raw_message.includes?("unsupported operand type(s) for +=:")
             raise FilterPluginError.new(
-              "The filter plugin 'ansible.builtin.indent' failed: #{e.raw_message}", e.raw_message)
+              PluginFailure.message("filter", "ansible.builtin.indent", e.raw_message), e.raw_message)
           end
           raise RenderExpressionError.new(e.raw_message) unless e.kind == KrikriJinja::ErrorKind::Undefined
         rescue e : UndefinedVariableError
@@ -3777,7 +3778,7 @@ module Krikri
     # 'ansible.builtin.<name>' failed: <inner>".
     private def self.version_test_fail(test_name : String, inner : String) : NoReturn
       raise TestPluginError.new(
-        "The test plugin 'ansible.builtin.#{test_name}' failed: #{inner}",
+        PluginFailure.message("test", "ansible.builtin.#{test_name}", inner),
         chained_test_plugin_cause?(inner) ? inner : nil
       )
     end
@@ -4064,7 +4065,8 @@ module Krikri
       VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
     rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
       raise TestPluginError.new(
-        "The test plugin 'ansible.builtin.#{test_name}' failed: Version comparison failed: #{ex.message}",
+        PluginFailure.message("test", "ansible.builtin.#{test_name}",
+          "Version comparison failed: #{ex.message}"),
         "Version comparison failed: #{ex.message}"
       )
     end

@@ -1,5 +1,6 @@
 require "json"
 require "krikri-jinja/krikri_jinja"
+require "./plugin_failure"
 require "./variable_substitutor/filter_core"
 require "./ipaddr_core"
 require "./crypto_filter_core"
@@ -435,7 +436,7 @@ module Krikri
             # this path, not the conditional one.
             fail_test = ->(inner : String) {
               raise KrikriJinja::TemplateError.new(
-                "The test plugin 'ansible.builtin.#{test_name}' failed: #{inner}", 0
+                PluginFailure.message("test", "ansible.builtin.#{test_name}", inner), 0
               )
             }
             unknown = kwargs.keys.find { |k| !{"operator", "version", "strict", "version_type"}.includes?(k) }
@@ -510,7 +511,8 @@ module Krikri
             end
           rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
             raise KrikriJinja::TemplateError.new(
-              "The test plugin 'ansible.builtin.#{test_name}' failed: Version comparison failed: #{ex.message}", 0
+              PluginFailure.message("test", "ansible.builtin.#{test_name}",
+                "Version comparison failed: #{ex.message}"), 0
             )
           end
         end
@@ -741,8 +743,7 @@ module Krikri
     # text type, not <python type>" before it ever looks at the PEM.
     private def self.crypto_filter_text(value : JSON::Any, name : String) : String
       value.as_s? || raise KrikriJinja::TemplateError.new(
-        "The filter plugin '#{name}' failed: " \
-        "The #{name} input must be a text type", 0
+        PluginFailure.message("filter", name, "The #{name} input must be a text type"), 0
       )
     end
 
@@ -1166,7 +1167,7 @@ module Krikri
         if (undefined = value.raw.as?(KrikriJinja::Undefined)) && undefined.strict?
           detail = mandatory_message(undefined, args[0]? || kwargs["msg"]?)
           raise KrikriJinja::TemplateError.new(
-            "The filter plugin 'ansible.builtin.mandatory' failed: #{detail}",
+            PluginFailure.message("filter", "ansible.builtin.mandatory", detail),
             0, kind: KrikriJinja::ErrorKind::Undefined
           )
         end
@@ -1226,8 +1227,8 @@ module Krikri
         if (tuple = value.raw.as?(KrikriJinja::TupleValue)) &&
            tuple.items.any? { |part| part.raw.as?(KrikriJinja::Undefined).try(&.strict?) }
           raise KrikriJinja::TemplateError.new(
-            "The filter plugin 'ansible.builtin.path_join' failed: " \
-            "expected str, bytes or os.PathLike object, not UndefinedMarker",
+            PluginFailure.message("filter", "ansible.builtin.path_join",
+              "expected str, bytes or os.PathLike object, not UndefinedMarker"),
             0, kind: KrikriJinja::ErrorKind::Undefined
           )
         end
@@ -1696,8 +1697,8 @@ module Krikri
       KrikriJinja.register_default_json_filter("community.crypto.split_pem") do |value, _args, _kwargs|
         unless text = value.as_s?
           raise KrikriJinja::TemplateError.new(
-            "The filter plugin 'community.crypto.split_pem' failed: " \
-            "The community.crypto.split_pem input must be a text type", 0
+            PluginFailure.message("filter", "community.crypto.split_pem",
+              "The community.crypto.split_pem input must be a text type"), 0
           )
         end
         JSON::Any.new(Krikri::CryptoFilterCore.split_pem(text).map { |item| JSON::Any.new(item) })
@@ -1708,8 +1709,8 @@ module Krikri
         info = Krikri::CryptoFilterCore.x509_certificate_info(text)
         unless info
           raise KrikriJinja::TemplateError.new(
-            "The filter plugin 'community.crypto.x509_certificate_info' failed: " \
-            "#{Krikri::CryptoFilterCore::PEM_LOAD_ERROR}", 0
+            PluginFailure.message("filter", "community.crypto.x509_certificate_info",
+              Krikri::CryptoFilterCore::PEM_LOAD_ERROR), 0
           )
         end
         JSON::Any.new(info)
@@ -1725,7 +1726,7 @@ module Krikri
         )
         unless info
           raise KrikriJinja::TemplateError.new(
-            "The filter plugin '#{name}' failed: #{Krikri::CryptoFilterCore::PEM_LOAD_ERROR}", 0
+            PluginFailure.message("filter", name, Krikri::CryptoFilterCore::PEM_LOAD_ERROR), 0
           )
         end
         JSON::Any.new(info)
