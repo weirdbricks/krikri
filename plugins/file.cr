@@ -2331,6 +2331,8 @@ module Krikri
     private def resolve_uid(owner : String) : Int32
       if user = System::User.find_by?(name: owner)
         user.id.to_i
+      elsif uid = nss_user_uid(owner)
+        uid
       elsif owner.matches?(/\A\d+\z/)
         owner.to_i
       else
@@ -2341,6 +2343,8 @@ module Krikri
     private def resolve_gid(group : String) : Int32
       if grp = System::Group.find_by?(name: group)
         grp.id.to_i
+      elsif gid = nss_group_gid(group)
+        gid
       elsif group.matches?(/\A\d+\z/)
         group.to_i
       else
@@ -2697,11 +2701,11 @@ module Krikri
     end
 
     private def owner_name(uid : LibC::UidT) : String
-      System::User.find_by?(id: uid.to_s).try(&.username) || uid.to_s
+      System::User.find_by?(id: uid.to_s).try(&.username) || nss_user_name(uid.to_s) || uid.to_s
     end
 
     private def group_name(gid : LibC::GidT) : String
-      System::Group.find_by?(id: gid.to_s).try(&.name) || gid.to_s
+      System::Group.find_by?(id: gid.to_s).try(&.name) || nss_group_name(gid.to_s) || gid.to_s
     end
 
     # file.py's get_state(): the path's own lstat type. Every state handler

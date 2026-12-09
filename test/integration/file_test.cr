@@ -17,6 +17,38 @@ private def file_atime(path : String) : Time
   Time.unix(s.st_atim.tv_sec)
 end
 
+private NSS_SHIM_USER  = "nssonly2461"
+private NSS_SHIM_GROUP = "nssonlygrp2461"
+private NSS_SHIM_UID   = "42424"
+private NSS_SHIM_GID   = "42424"
+
+# Shims `getent` on the plugin child's PATH to stand in for an NSS source
+# (SSSD/LDAP on the target): its entries belong to no /etc/passwd or
+# /etc/group account, so only a getent fallback can resolve the names.
+private def nss_getent_shim_env(uid : String = NSS_SHIM_UID, gid : String = NSS_SHIM_GID) : Hash(String, String)
+  shim_dir = PluginSpecHelper.tmp_path("nss-getent-shim-2461")
+  FileUtils.mkdir_p(shim_dir)
+  body = <<-'SHIM'
+  #!/bin/sh
+  db="$1"; key="$2"
+  case "$db:$key" in
+    passwd:NSS_USER|passwd:NSS_UID)
+      echo "NSS_USER:x:NSS_UID:NSS_GID:NSS only:/home/NSS_USER:/bin/false" ;;
+    group:NSS_GROUP|group:NSS_GID)
+      echo "NSS_GROUP:x:NSS_GID:" ;;
+    *)
+      exit 2 ;;
+  esac
+  SHIM
+  shim = File.join(shim_dir, "getent")
+  File.write(shim, body.gsub("NSS_USER", NSS_SHIM_USER)
+    .gsub("NSS_GROUP", NSS_SHIM_GROUP)
+    .gsub("NSS_UID", uid)
+    .gsub("NSS_GID", gid))
+  File.chmod(shim, 0o755)
+  {"PATH" => "#{shim_dir}:/usr/bin:/bin"}
+end
+
 describe "file plugin" do
   describe "state=directory" do
     it "creates a directory that doesn't exist yet" do
@@ -1592,6 +1624,61 @@ describe "file plugin" do
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("chown failed: failed to look up user ")
       result.as_h.has_key?("warnings").must_equal(false)
+    end
+  end
+
+  describe "an owner/group only NSS can resolve (issue 2461)" do
+    # SSSD/LDAP-only names (`passwd: sss files` in nsswitch.conf, nothing
+    # in /etc/passwd) resolve for real ansible's module - Python's
+    # pwd.getpwnam consults NSS - but not for a STATICALLY linked plugin
+    # binary's libc lookup: musl's getpwnam/getgrnam read /etc/passwd and
+    # /etc/group directly, and static binaries are exactly how krikri's
+    # Linux plugins ship for a foreign-OS controller (issue 2461's macOS
+    # controller managing an Amazon Linux SSSD target). The plugin must
+    # therefore fall back to the target's own `getent` on a libc-lookup
+    # miss; the shimmed getent here is the only thing that can answer
+    # these names, so every case below exercises that fallback.
+    it "resolves an NSS-only owner/group on an existing path in check mode instead of failing the lookup" do
+      path = tmp_path("nss-only-owner-existing")
+      Dir.mkdir_p(path)
+      result = PluginSpecHelper.run("file",
+        {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP, "_ansible_check_mode" => "true"},
+        env: nss_getent_shim_env)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result.as_h.has_key?("warnings").must_equal(false)
+    end
+
+    it "warns nothing in check mode for an NSS-only owner/group on an absent path" do
+      path = tmp_path("nss-only-owner-absent")
+      result = PluginSpecHelper.run("file",
+        {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP, "_ansible_check_mode" => "true"},
+        env: nss_getent_shim_env)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result.as_h.has_key?("warnings").must_equal(false)
+    end
+
+    it "applies the getent-resolved ids and echoes the resolved names in the result" do
+      # The non-check half of the issue's repro: the chown to the
+      # NSS-resolved uid/gid, and add_path_info's owner:/group: echo,
+      # which must carry the resolved NAME (Python's pwd.getpwuid resolves
+      # the id through NSS) rather than falling back to the numeric id.
+      skip "must run as root for the chown to a foreign uid to apply" unless PluginSpecHelper.running_as_root?
+      path = tmp_path("nss-only-owner-chown")
+      Dir.mkdir_p(path)
+      result = PluginSpecHelper.run("file",
+        {"path" => path, "state" => "directory", "owner" => NSS_SHIM_USER, "group" => NSS_SHIM_GROUP},
+        env: nss_getent_shim_env)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result["owner"].as_s.must_equal(NSS_SHIM_USER)
+      result["group"].as_s.must_equal(NSS_SHIM_GROUP)
+      File.info(path).owner_id.must_equal(NSS_SHIM_UID)
+      File.info(path).group_id.must_equal(NSS_SHIM_GID)
     end
   end
 

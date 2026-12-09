@@ -110,4 +110,44 @@ describe "copy plugin - owner/group" do
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end
+
+  it "resolves an owner only NSS can resolve through the getent fallback (issue 2461)" do
+    # An SSSD/LDAP-only user (`passwd: sss files` in nsswitch.conf,
+    # nothing in /etc/passwd) resolves for real ansible's module - Python's
+    # pwd.getpwnam consults NSS - but not for a STATICALLY linked plugin
+    # binary's libc lookup: musl's getpwnam reads /etc/passwd directly, and
+    # static binaries are exactly how krikri's Linux plugins ship for a
+    # foreign-OS controller (issue 2461's macOS controller managing an
+    # Amazon Linux SSSD target). The shared resolver must fall back to the
+    # target's own `getent` on a libc-lookup miss. The shimmed getent here
+    # is the only thing that can answer the name, and its uid is this
+    # process's own, so the chown to it is permitted without root.
+    me = System::User.find_by?(id: LibC.getuid.to_s) || raise "unexpected nil"
+    dest = File.tempname("copy-nss-only-owner-spec")
+    shim_dir = File.join(PluginSpecHelper.tmp_path("nss-getent-shim-2461"))
+    FileUtils.mkdir_p(shim_dir)
+    body = <<-'SHIM'
+    #!/bin/sh
+    db="$1"; key="$2"
+    case "$db:$key" in
+      passwd:nssonly2461|passwd:ME_UID)
+        echo "nssonly2461:x:ME_UID:ME_GID:NSS only:/home/nssonly2461:/bin/false" ;;
+      *)
+        exit 2 ;;
+    esac
+    SHIM
+    shim = File.join(shim_dir, "getent")
+    File.write(shim, body.gsub("ME_UID", me.id).gsub("ME_GID", me.group_id))
+    File.chmod(shim, 0o755)
+
+    result = PluginSpecHelper.run("copy",
+      {"content" => "hello\n", "dest" => dest, "owner" => "nssonly2461"},
+      env: {"PATH" => "#{shim_dir}:/usr/bin:/bin"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    File.info(dest).owner_id.must_equal(me.id)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
 end
