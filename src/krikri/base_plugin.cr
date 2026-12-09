@@ -1423,15 +1423,16 @@ module Krikri
       return Errno.value if result != 0
 
       # An orphaned uid/gid with no matching /etc/passwd or /etc/group
-      # entry resolves to an EMPTY string in Ansible's own stat
+      # entry (and no NSS entry either - see nss_entry) resolves to an
+      # EMPTY string in Ansible's own stat
       # (and find's per-file) result, not the stringified numeric id -
       # robertdebock.unowned_files' own `item.pw_name | length == 0`
       # check (and community.general's wider "unowned files" idiom)
       # depends on this exact empty-string convention to detect an
       # orphaned owner/group at all. Falling back to the numeric id
       # (non-empty) meant that check silently never matched anything.
-      pw_name = System::User.find_by?(id: stat.st_uid.to_s).try(&.username) || ""
-      gr_name = System::Group.find_by?(id: stat.st_gid.to_s).try(&.name) || ""
+      pw_name = System::User.find_by?(id: stat.st_uid.to_s).try(&.username) || nss_user_name(stat.st_uid.to_s) || ""
+      gr_name = System::Group.find_by?(id: stat.st_gid.to_s).try(&.name) || nss_group_name(stat.st_gid.to_s) || ""
 
       PluginHelpers::StatFields.build(
         path,
@@ -1645,9 +1646,60 @@ module Krikri
     # an unresolvable name fails the task (see OwnerLookupFailure). All-
     # digit strings are raw uid/gids, matching Ansible's int(owner)
     # fast path (and file.cr's own resolve_uid/resolve_gid).
+    # NSS fallback for the resolvers above, and for every other name/id
+    # mapping the plugin side does through System::User/System::Group.
+    # Those go through libc getpwnam_r/getgrnam_r, which consult NSS only
+    # when the binary is dynamically linked - a STATICALLY linked plugin
+    # binary (the form krikri's Linux plugins ship in when the controller
+    # runs a different OS, e.g. a macOS controller's multiarch bundle)
+    # resolves through musl's own files-only backend, reading /etc/passwd
+    # and /etc/group directly and never consulting NSS. An SSSD/LDAP-only
+    # name then misses even though the target resolves it (issue #2461:
+    # `passwd: sss files` in nsswitch.conf), while Ansible's module -
+    # Python's pwd/grp modules - resolves it fine. On a libc-lookup miss,
+    # ask the target's own `getent` (the same NSS walk Python makes)
+    # before concluding the name doesn't exist. Miss-only, so a glibc
+    # plugin binary (where the miss already means the name is genuinely
+    # absent) pays one extra getent spawn per unknown name, nothing more;
+    # a target without getent (or a local macOS run, where libc already
+    # consulted Directory Services) just keeps the miss.
+    private def nss_user_uid(name : String) : Int32?
+      nss_entry("passwd", name).try { |fields| fields[2].to_i? }
+    end
+
+    private def nss_group_gid(group : String) : Int32?
+      nss_entry("group", group).try { |fields| fields[2].to_i? }
+    end
+
+    # Reverse (id -> name) half, for the result's owner:/group: echo and
+    # the already-correct compare: an id that /etc/passwd doesn't know but
+    # NSS does must still resolve to its name (Python's pwd.getpwuid
+    # resolves it for real), not fall back to the bare numeric id.
+    private def nss_user_name(key : String) : String?
+      nss_entry("passwd", key).try(&.[0])
+    end
+
+    private def nss_group_name(key : String) : String?
+      nss_entry("group", key).try(&.[0])
+    end
+
+    private def nss_entry(database : String, key : String) : Array(String)?
+      result = remote_exec("getent #{database} #{shell_single_quote(key)}")
+      # getent exits nonzero (2) on a miss, which is the common case here.
+      return nil unless result[:exit_code] == 0
+      line = result[:stdout].split('\n').first?
+      return nil if line.nil? || line.empty?
+      fields = line.split(':')
+      fields.size >= 3 ? fields : nil
+    rescue SpawnError
+      nil
+    end
+
     protected def resolve_owner_uid(owner : String) : Int32
       if user = System::User.find_by?(name: owner)
         user.id.to_i
+      elsif uid = nss_user_uid(owner)
+        uid
       elsif owner.matches?(/\A\d+\z/)
         owner.to_i
       else
@@ -1658,6 +1710,8 @@ module Krikri
     protected def resolve_group_gid(group : String) : Int32
       if grp = System::Group.find_by?(name: group)
         grp.id.to_i
+      elsif gid = nss_group_gid(group)
+        gid
       elsif group.matches?(/\A\d+\z/)
         group.to_i
       else
@@ -1702,10 +1756,10 @@ module Krikri
       return nil if owner.empty?
       if owner.matches?(/\A\d+\z/)
         uid = owner.to_i
-        return nil unless System::User.find_by?(id: uid.to_s).nil?
+        return nil unless System::User.find_by?(id: uid.to_s).nil? && nss_user_name(uid.to_s).nil?
         "failed to look up user with uid #{uid}. Create user up to this point in real play"
       else
-        return nil unless System::User.find_by?(name: owner).nil?
+        return nil unless System::User.find_by?(name: owner).nil? && nss_user_name(owner).nil?
         "failed to look up user #{owner}. Create user up to this point in real play"
       end
     end
@@ -1714,10 +1768,10 @@ module Krikri
       return nil if group.empty?
       if group.matches?(/\A\d+\z/)
         gid = group.to_i
-        return nil unless System::Group.find_by?(id: gid.to_s).nil?
+        return nil unless System::Group.find_by?(id: gid.to_s).nil? && nss_group_name(gid.to_s).nil?
         "failed to look up group with gid #{gid}. Create group up to this point in real play"
       else
-        return nil unless System::Group.find_by?(name: group).nil?
+        return nil unless System::Group.find_by?(name: group).nil? && nss_group_name(group).nil?
         "failed to look up group #{group}. Create group up to this point in real play"
       end
     end
