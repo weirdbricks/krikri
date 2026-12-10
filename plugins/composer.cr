@@ -47,7 +47,23 @@ module Krikri
     # (live-verified against 2.21.6 through `{{ r | to_json }}`).
     FAILURE_KEY_ORDER = ["changed", "failed", "exception", "msg", "stdout", "stdout_lines"]
 
+    # composer.py's `type: bool` options, in its own argument_spec
+    # declaration order. Validated at module setup by
+    # BasePlugin#validate_bool_params! - see its block comment for the
+    # real-Ansible semantics and message wording.
+    protected def bool_params : Array(String)
+      %w[global_command prefer_source prefer_dist no_dev no_scripts no_plugins
+        apcu_autoloader optimize_autoloader classmap_authoritative
+        ignore_platform_reqs]
+    end
+
     def execute : PluginResult
+      # AnsibleModule's argspec validation runs before the module body, and
+      # its type pass precedes required_if (one of its later additional
+      # checks), so a wrong-typed bool outranks both the required_if and
+      # whitespace checks below.
+      validate_bool_params!
+
       command = @params["command"]?.presence || "install"
 
       if failure = argument_failure(command)
