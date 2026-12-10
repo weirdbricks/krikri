@@ -1323,6 +1323,15 @@ module Krikri
         end
         return result
       end
+      substituted_become_method = begin
+        resolve_task_become_method(handler, host, vars_context, substitutor)
+      rescue ex : UndefinedVariableError
+        result = keyword_failure_json(ex, handler)
+        if register_name = handler.register
+          register_result(host, register_name, result) unless register_name.empty?
+        end
+        return result
+      end
 
       # Issue #735: same diff:/check_mode: keyword post-validation as
       # execute_task_once/prepare_batch_step.
@@ -1600,7 +1609,7 @@ module Krikri
         return keyword_failure_json(ex, handler)
       end
 
-      config = build_plugin_config(handler, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags)
+      config = build_plugin_config(handler, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags, become_method: substituted_become_method)
 
       become_user = nil
 
@@ -1631,7 +1640,8 @@ module Krikri
         become_user,
         dispatch_timeout,
         substituted_become_flags,
-        context_first: exec_host == host
+        context_first: exec_host == host,
+        become_method: substituted_become_method
       )
 
       if period = marker_task_timeout(result)

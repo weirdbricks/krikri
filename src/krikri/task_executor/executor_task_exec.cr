@@ -1529,6 +1529,7 @@ module Krikri
       become = false
       become_user = nil
       become_flags = nil
+      become_method = nil
       become_password = nil
       if (t = task) && (sub = substitutor)
         resolve_host = origin_host || exec_host
@@ -1546,6 +1547,7 @@ module Krikri
             end
           end
           become_flags = resolve_task_become_flags(t, resolve_host, vars_context, sub)
+          become_method = resolve_task_become_method(t, resolve_host, vars_context, sub)
           become_password = Passwords.become(vars_context, exec_host)
         rescue ex : UndefinedVariableError
           return keyword_failure_json(ex, t)
@@ -1553,7 +1555,7 @@ module Krikri
       end
 
       run_remote = ->(command : String, timeout : Int32) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)? do
-        wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags)
+        wrapper = PluginManager.become_shell_wrapper(command, become, become_user, conn.become_baseline_user, become_password, become_flags, become_method)
         if wrapper[:via_stdin]
           SSHManager.exec_script(connection_host, user, wrapper[:command], conn.port, timeout: timeout, identity_file: identity_file, extra_args: conn.ssh_extra_options, ssh_executable: conn.ssh_executable, connection: conn) rescue nil
         else
@@ -1806,7 +1808,12 @@ module Krikri
         # booked on the origin host, and the msg names the DELEGATE's
         # connection host, not the origin's (issue #1681).
         delegate_host = exec_host.try { |delegate| delegate.name != host.name ? delegate : nil }
-        report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host)
+        # A become handshake that never escalated words its own failure
+        # (ansible's local connection raises it with the collected streams
+        # attached), so its message is shown verbatim instead of being
+        # re-derived from an ssh transport error that never existed.
+        handshake = result["_ansible_become_handshake"]?.try(&.as_bool?) == true
+        report_unreachable(task, host, result["stderr"]?.try(&.as_s?), no_log: resolve_task_no_log(task, vars_context), delegate_target: delegate_host.try(&.name), delegate_host: delegate_host, msg_override: handshake ? result["msg"]?.try(&.as_s?) : nil)
         # Only a host whose unreachability is FATAL (not
         # ignore_unreachable:'d away) is remembered: an ignored
         # unreachable keeps being retried per task, exactly like
@@ -3773,6 +3780,7 @@ module Krikri
       substituted_env : Hash(String, String)? = nil,
       become_flag : Bool? = nil,
       become_flags : String? = task.become_flags,
+      become_method : String? = task.become_method,
     ) : String
       # Add check_mode and diff_mode to params
       final_params = params.dup
@@ -3972,8 +3980,11 @@ module Krikri
         # Same audience as become/become_user above (PluginManager, not the
         # plugin binary) - carried so the async job-file path (__async_run
         # reads become back out of the serialized config) can also resolve
-        # the become_flags the sudo wrapper needs (issue #716).
-        "become_flags" => become_flags,
+        # the become_flags the sudo wrapper needs (issue #716) and the
+        # become_method that picks the escalation command line (issue
+        # #2509).
+        "become_flags"  => become_flags,
+        "become_method" => become_method,
       }
 
       # The per-host unsafe-name registry, serialized only for the plugins

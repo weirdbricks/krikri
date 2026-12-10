@@ -24,7 +24,11 @@ module Krikri
     # flush_pending_unreachable): run_task_batch books unreachable hosts
     # BEFORE its abort/halt decisions but must print the report under
     # the task banner, which is decided afterwards.
-    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, print : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false) : Nil
+    # *msg_override* carries a failure the TRANSPORT already worded itself
+    # (su's become handshake names its own reason and collected streams);
+    # every ssh-shaped unreachable leaves it nil and gets the
+    # "Failed to connect to the host via ssh: ..." lead derived below.
+    private def report_unreachable(task : Task?, host : Host, ssh_error : String? = nil, no_log : Bool = false, print : Bool = true, delegate_target : String? = nil, delegate_host : Host? = nil, ignore : Bool = false, msg_override : String? = nil) : Nil
       ignored = ignore || task.try(&.ignore_unreachable?) == true
       # A delegated task's transport failure is reported against the host
       # ansible actually dialled: its msg embeds the DELEGATE's connection
@@ -52,7 +56,7 @@ module Krikri
       # failing exec carried pipelined module data. Only the host's own var
       # layer is consulted here - this path has no task vars context.
       inner = SSHUnreachableMsg.unreachable_msg(detail, msg_host.vars, msg_host)
-      msg = "Task failed: #{inner}"
+      msg = msg_override || "Task failed: #{inner}"
       msg = "" if no_log
       report = String.build do |io|
         if Krikri::Oneline.enabled?
@@ -1260,7 +1264,8 @@ module Krikri
       become_pw = Passwords.become(vars, exec_host)
       conn = ConnectionSettings.resolve(exec_host, vars)
       substituted_become_flags = resolve_task_become_flags(task, exec_host, vars, substitutor)
-      target = PluginManager.remote_plugin_target(task.module_name, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, PluginManager.remote_term_forwarding(vars, conn), conn.staging_user)
+      substituted_become_method = resolve_task_become_method(task, exec_host, vars, substitutor)
+      target = PluginManager.remote_plugin_target(task.module_name, become, become_user, conn.become_baseline_user, become_pw, substituted_become_flags, PluginManager.remote_term_forwarding(vars, conn), conn.staging_user, substituted_become_method)
       # With a become password the target is the probe+sudo -S wrapper,
       # which is full of single quotes - it cannot live inside an inline
       # shell string (the quotes would terminate it, and argv is exactly

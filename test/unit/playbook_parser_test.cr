@@ -286,6 +286,37 @@ describe Krikri::PlaybookParser do
       task.unavailable_module.must_be_nil
     end
 
+    it "resolves become_method: from the task, its block and its play" do
+      # become_method: is an inherited FieldAttribute: a task that writes
+      # none of its own takes the enclosing block's or the play's value,
+      # and the resolve step must see it (issue #2509 - the value decides
+      # which become plugin builds the whole escalation command line).
+      playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - name: play
+          hosts: all
+          become: true
+          become_method: su
+          tasks:
+            - name: play default
+              ansible.builtin.command: id
+            - name: block default
+              become_method: doas
+              block:
+                - name: inside the block
+                  ansible.builtin.command: id
+            - name: own keyword
+              ansible.builtin.command: id
+              become_method: su
+        YAML
+
+      tasks = playbook.plays[0].tasks
+      tasks[0].become_method.must_equal("su")
+      block_tasks = tasks[1].block_tasks || [] of Krikri::Task
+      block_tasks.size.must_equal(1)
+      block_tasks[0].become_method.must_equal("doas")
+      tasks[2].become_method.must_equal("su")
+    end
+
     it "merges args: (a sibling keyword) into a free-form module's params" do
       # Real bug found benchmarking githubixx.ansible_role_wireguard's
       # own public-key derivation: `command: "wg pubkey" / args: {stdin:

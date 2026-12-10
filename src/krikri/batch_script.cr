@@ -125,6 +125,12 @@ module Krikri
       # login-shell escalation (only the script transport's per-step sudo
       # wrapper honours those) - see TaskExecutor#try_daemon_batch.
       getter become_flags : String?
+      # The step's resolved become_method (nil means ansible's `sudo`
+      # default). The script transport's own wrapper uses it to build the
+      # right command line; the DAEMON transport refuses a group whose
+      # steps ask for another become plugin, since a daemon is spawned once
+      # under sudo (issue #2509).
+      getter become_method : String?
       # The step's fully-substituted module params, carried so the batch
       # consumers can attach the same `invocation.module_args` block to the
       # interpreted result the non-batched path does (attach_invocation
@@ -134,7 +140,8 @@ module Krikri
 
       def initialize(@plugin_target : String, @config_json : String, @ignore_errors : Bool,
                      @module_name : String = "", @become_user : String? = nil,
-                     @params : Hash(String, String)? = nil, @become_flags : String? = nil)
+                     @params : Hash(String, String)? = nil, @become_flags : String? = nil,
+                     @become_method : String? = nil)
       end
     end
 
