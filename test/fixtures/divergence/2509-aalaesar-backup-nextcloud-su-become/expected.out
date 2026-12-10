@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [get nextcloud status] ****************************************************
+[ERROR]: Task failed: Timed out waiting for become success.
+>>> Standard Error
+Password:
+Origin: <WORK>/playbook.yml:13:7
+
+11     nextcloud_websrv_user: www-data
+12   tasks:
+13     - name: get nextcloud status
+         ^ column 7
+
+fatal: [localhost]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Timed out waiting for become success.\n>>> Standard Error\nPassword:", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

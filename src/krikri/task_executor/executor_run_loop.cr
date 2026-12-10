@@ -3157,6 +3157,10 @@ module Krikri
       # daemon - issue #1486's `-E` loses SSH_AUTH_SOCK there, just as
       # issue #716's `--login` loses the become user's login profile.
       return nil if steps.any? { |step| PluginManager.become_flags_set?(step.become_flags) }
+      # Same reasoning for the become METHOD: the daemon is spawned once
+      # under sudo's wrapper, so a `su` step in the group would silently
+      # run under the wrong become plugin (issue #2509).
+      return nil unless steps.all? { |step| PluginManager.sudo_become_method?(step.become_method) }
       return nil if steps.any?(&.module_name.empty?)
       # Every other daemon-eligibility reason has to gate a BATCH too, not
       # just the solo path: an external module plugin (issue #1755) is never
@@ -3165,7 +3169,7 @@ module Krikri
       # DAEMON_INELIGIBLE_PLUGINS. Skipping the whole group (rather than
       # splitting out just the ineligible step) keeps the group's results in
       # one call and costs only the daemon's speedup for that group.
-      return nil if steps.any? { |step| !PluginManager.daemon_eligible?(step.module_name, false, step.become_flags) }
+      return nil if steps.any? { |step| !PluginManager.daemon_eligible?(step.module_name, false, step.become_flags, step.become_method) }
 
       ssh_user = conn.user
       return nil if SSHManager.daemon_unavailable?(conn.conn_host, ssh_user, conn.port, become_user,
@@ -3356,6 +3360,11 @@ module Krikri
                                 end
       substituted_become_flags = begin
         resolve_task_become_flags(task, host, vars_context, substitutor)
+      rescue ex : UndefinedVariableError
+        return keyword_failure_json(ex, task)
+      end
+      substituted_become_method = begin
+        resolve_task_become_method(task, host, vars_context, substitutor)
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
       end
@@ -3619,7 +3628,7 @@ module Krikri
         add_facts_ssh_session_markers(substituted_params, task, vars_context)
       end
 
-      config_json = build_plugin_config(task, host, substituted_params, remote_vars_context, substituted_become_user, substituted_env, become_flag: become)
+      config_json = build_plugin_config(task, host, substituted_params, remote_vars_context, substituted_become_user, substituted_env, become_flag: become, become_method: substituted_become_method)
 
       # The batch script runs the plugin binary directly, so it must be on
       # the target before the script is built - pre-upload cannot see
@@ -3652,7 +3661,7 @@ module Krikri
         }.to_json)
       end
       step_conn = ConnectionSettings.resolve(host, vars_context)
-      plugin_target = PluginManager.remote_plugin_target(task.module_name, become, become_user, step_conn.become_baseline_user, Passwords.become(vars_context, host), substituted_become_flags, PluginManager.remote_term_forwarding(vars_context, step_conn), step_conn.staging_user)
+      plugin_target = PluginManager.remote_plugin_target(task.module_name, become, become_user, step_conn.become_baseline_user, Passwords.become(vars_context, host), substituted_become_flags, PluginManager.remote_term_forwarding(vars_context, step_conn), step_conn.staging_user, substituted_become_method)
 
       # The daemon transport (item 3) dispatches by module NAME inside an
       # already-running process, and takes its privilege from which
@@ -3669,7 +3678,7 @@ module Krikri
       BatchScript::Step.new(plugin_target, config_json, resolve_task_ignore_errors(task, vars_context),
         PluginManager.simple_plugin_name(task.module_name),
         PluginManager.become_needed?(become, become_user, step_conn.become_baseline_user) ? become_user : nil,
-        substituted_params, substituted_become_flags)
+        substituted_params, substituted_become_flags, substituted_become_method)
     end
 
     # Run one attempt of a task (when: check + param substitution + action
@@ -4614,6 +4623,11 @@ module Krikri
       rescue ex : UndefinedVariableError
         return keyword_failure_json(ex, task)
       end
+      substituted_become_method = begin
+        resolve_task_become_method(task, host, vars_context, substitutor)
+      rescue ex : UndefinedVariableError
+        return keyword_failure_json(ex, task)
+      end
 
       # raw: with no `_raw_params` never reaches the aliased shell plugin's
       # argument spec at all - real's raw action crashes/skips before any
@@ -4761,7 +4775,7 @@ module Krikri
         add_facts_ssh_session_markers(substituted_params, task, dispatch_vars)
       end
 
-      config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags)
+      config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags, become_method: substituted_become_method)
 
       # ansible resolves templated async:/poll: per host at execution
       # time, so the parser leaves those as raw text; without resolving
@@ -4794,7 +4808,7 @@ module Krikri
       if resolved_async && resolved_async != 0 && goes_remote && substituted_params.has_key?("__krikri_remote_tty")
         substituted_params = substituted_params.dup
         substituted_params.delete("__krikri_remote_tty")
-        config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags)
+        config = build_plugin_config(task, exec_host, substituted_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_flags: substituted_become_flags, become_method: substituted_become_method)
       end
 
       # Ansible resolves a python module's interpreter from the PLAYED
@@ -4857,7 +4871,7 @@ module Krikri
       # when_passes? let it through (see its own comment), so a python
       # module behind a false when: still skips normally.
       if task.unavailable_module && (py_source = python_module_source_for(task))
-        result = execute_python_module(task, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host)
+        result = execute_python_module(task, File.read(py_source), substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
@@ -4885,7 +4899,7 @@ module Krikri
       # skip applies from here - registration included, exactly where the
       # skip above would have done it.
       if task.unavailable_module && (gate_source = import_gate_source_for(task, vars_context))
-        result = execute_python_module(task, gate_source, substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host)
+        result = execute_python_module(task, gate_source, substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end
@@ -4913,7 +4927,8 @@ module Krikri
         dispatch_timeout,
         substituted_become_flags,
         daemon_scope_for(host, exec_host),
-        context_first: exec_host == host
+        context_first: exec_host == host,
+        become_method: substituted_become_method
       )
 
       if period = marker_task_timeout(result)
@@ -5402,7 +5417,7 @@ module Krikri
     # hosts; the module's argument dict mirrors Ansible's typed
     # JSON args for new-style modules (the params the parser already
     # JSON-encoded come back as real arrays/dicts for the module).
-    private def execute_python_module(task : Task, source_text : String, substituted_params : Hash(String, String), exec_host : Host, vars_context : Hash(String, JSON::Any), wire_vars : Hash(String, JSON::Any), become : Bool, become_user : String?, substituted_become_user : String?, substituted_env : Hash(String, String)? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, context_first : Bool = false) : JSON::Any
+    private def execute_python_module(task : Task, source_text : String, substituted_params : Hash(String, String), exec_host : Host, vars_context : Hash(String, JSON::Any), wire_vars : Hash(String, JSON::Any), become : Bool, become_user : String?, substituted_become_user : String?, substituted_env : Hash(String, String)? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, context_first : Bool = false, become_method : String? = nil) : JSON::Any
       module_name = PythonModuleRunner.short_name(task.unavailable_module || task.module_name)
       # Ansible's modularizer rewrites the legacy boilerplate marker
       # into the import that pulls AnsibleModule in BEFORE style
@@ -5485,9 +5500,9 @@ module Krikri
           end
           inner_task = Task.new(task.name, inner_module)
           inner_config = build_plugin_config(inner_task, exec_host, inner_params, wire_vars,
-            substituted_become_user, substituted_env, become_flag: become)
+            substituted_become_user, substituted_env, become_flag: become, become_method: become_method)
           PluginManager.execute_plugin(inner_module, inner_config, exec_host, vars_context,
-            become, become_user, task_timeout, become_flags, daemon_scope, context_first: true)
+            become, become_user, task_timeout, become_flags, daemon_scope, context_first: true, become_method: become_method)
         }
         begin
           result = PythonActionRunner.run_action(action_plugin, module_name, args, connection,
@@ -5670,7 +5685,7 @@ module Krikri
       # confirmed live against a real host with root/passwordless-sudo
       # already proven to work for every OTHER plugin dispatch in the
       # same play.
-      config = build_plugin_config(task, exec_host, py_params, wire_vars, substituted_become_user, substituted_env, become_flag: become)
+      config = build_plugin_config(task, exec_host, py_params, wire_vars, substituted_become_user, substituted_env, become_flag: become, become_method: become_method)
 
       # The DISPATCH decision gets the controller's own unflipped
       # vars_context, mirroring the normal plugin dispatch above - NOT
@@ -6793,6 +6808,7 @@ module Krikri
       end
       inherited.become_user = task.include_apply_become_user || task.become_user
       inherited.become_flags = task.include_apply_become_flags || task.become_flags
+      inherited.become_method = task.include_apply_become_method || task.become_method
       inherited.inherited_become_origins = task.inherited_become_origins
       # An unconvertible apply: become: is the implicit block's own value,
       # so it shadows the ambient one and fails the loaded tasks at its own

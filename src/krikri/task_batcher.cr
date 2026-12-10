@@ -513,7 +513,7 @@ module Krikri
       texts = task.params.values
 
       [task.when_condition, task.changed_when, task.templated_action,
-       task.become_expr, task.become_user, task.become_flags,
+       task.become_expr, task.become_user, task.become_flags, task.become_method,
        task.no_log_expr, task.environment_raw].each do |text|
         texts << text if text
       end

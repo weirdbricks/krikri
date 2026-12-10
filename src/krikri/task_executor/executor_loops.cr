@@ -2885,7 +2885,7 @@ module Krikri
           # silently changing that continue-after-failure behavior as a
           # side effect of batching it.
           steps << BatchScript::Step.new(outcome.plugin_target, outcome.config_json, true,
-            outcome.module_name, outcome.become_user, outcome.params)
+            outcome.module_name, outcome.become_user, outcome.params, outcome.become_flags, outcome.become_method)
           step_indices << idx
         end
         # Same per-item label read the one-at-a-time path files after its own

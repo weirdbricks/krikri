@@ -3446,6 +3446,29 @@ module Krikri
       end
     end
 
+    # The effective become_method, with the same var-over-keyword origin
+    # order resolve_task_become_flags applies: an `ansible_become_method`
+    # var outranks a `become_method:` keyword, nil when neither is set
+    # (ansible then uses its own `sudo` default). The name picks the
+    # become PLUGIN whose command line krikri builds, so a role that asks
+    # for `su` must not be escalated with sudo's flag grammar (issue
+    # #2509: aalaesar.backup_nextcloud's `become_flags: -s /bin/sh`, valid
+    # for su only, ran as `sudo -s /bin/sh -u www-data -- ...`).
+    private def resolve_task_become_method(task : Task, host : Host, vars_context : Hash(String, JSON::Any), substitutor : VarSubstitutor) : String?
+      if raw = vars_context["ansible_become_method"]?
+        if method = ansible_become_var_string(raw, substitutor)
+          return method
+        end
+      end
+      task.become_method.try do |raw_method|
+        begin
+          become_keyword_substitutor(task, host, vars_context, substitutor).substitute(raw_method, strict: true)
+        rescue e : UndefinedVariableError
+          raise TaskKeywordError.new("become_method", e.message)
+        end
+      end
+    end
+
     # ansible boolean()'s accepted forms (convert_bool.BOOLEANS_TRUE /
     # BOOLEANS_FALSE), case-insensitive; nil for anything else so the
     # caller falls back to the keyword ladder instead of guessing.

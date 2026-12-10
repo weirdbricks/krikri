@@ -488,6 +488,10 @@ module Krikri
     # become plugin's fixed argument set); templating happens at execution
     # time, like become_user's.
     property become_flags : String?
+    # Raw `become_method:` keyword text - the become PLUGIN ansible picks
+    # (default `sudo`), which decides the whole escalation command line.
+    # Templated per host at execution time, like become_user's.
+    property become_method : String?
     # The file/line/col of become-family keyword VALUE tokens this task
     # did not write itself but took from an ambient default - an
     # import_tasks: line's become:/become_user:/become_flags: (see
@@ -1040,6 +1044,7 @@ module Krikri
     property include_apply_become_origin : {String, Int32, Int32}? = nil
     property include_apply_become_user : String?
     property include_apply_become_flags : String?
+    property include_apply_become_method : String?
     property include_apply_check_mode : Bool?
     property include_apply_check_mode_expr : String?
     property include_apply_vars : Hash(String, JSON::Any)?
@@ -1365,6 +1370,7 @@ module Krikri
     property become_expr : String?
     property become_user : String?
     property become_flags : String?
+    property become_method : String?
     # Raw text of a become: value ansible's boolean() refuses, for the
     # CURRENT parse window's ambient default: the play's own become:, or a
     # block:/import_tasks: line's. A task that did not write its own
@@ -3243,6 +3249,7 @@ module Krikri
       end
       play.become_user = yaml["become_user"]?.try(&.as_s) || default_become_user
       play.become_flags = yaml["become_flags"]?.try(&.as_s)
+      play.become_method = yaml["become_method"]?.try(&.as_s)
       gather_facts_yaml = yaml["gather_facts"]?
       gather_facts_parsed = parse_become_value(gather_facts_yaml)
       play.gather_facts = gather_facts_parsed.nil? ? true : gather_facts_parsed
@@ -4109,6 +4116,7 @@ module Krikri
       saved_become_expr = play.become_expr
       saved_become_user = play.become_user
       saved_become_flags = play.become_flags
+      saved_become_method = play.become_method
       saved_become_origins = play.inherited_become_origins
       saved_become_invalid = play.become_invalid
       play.become = resolve_become(hash, play)
@@ -4118,6 +4126,7 @@ module Krikri
       end
       play.become_user = hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
       play.become_flags = hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
+      play.become_method = hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
       # The import line's own become-family keywords become the ambient
       # default for the tasks it inlines, so their value tokens' positions
       # must travel with them: real labels an inlined task's keyword
@@ -4137,6 +4146,7 @@ module Krikri
         play.become_expr = saved_become_expr
         play.become_user = saved_become_user
         play.become_flags = saved_become_flags
+        play.become_method = saved_become_method
         play.become_invalid = saved_become_invalid
         play.inherited_become_origins = saved_become_origins
       end
@@ -8151,6 +8161,7 @@ module Krikri
       saved_become_expr = play.become_expr
       saved_become_user = play.become_user
       saved_become_flags = play.become_flags
+      saved_become_method = play.become_method
       saved_become_origins = play.inherited_become_origins
       saved_become_invalid = play.become_invalid
       play.become = resolve_become(task_hash, play)
@@ -8160,6 +8171,7 @@ module Krikri
       end
       play.become_user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
       play.become_flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
+      play.become_method = task_hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
       # remote_user: is an inherited FieldAttribute too, so a block-level one
       # reaches every child task that writes none of its own, and real
       # renders it per child as PlayContext's own templating operation
@@ -8279,6 +8291,7 @@ module Krikri
         play.become_expr = saved_become_expr
         play.become_user = saved_become_user
         play.become_flags = saved_become_flags
+        play.become_method = saved_become_method
         play.remote_user = saved_remote_user
         play.become_invalid = saved_become_invalid
         play.inherited_become_origins = saved_become_origins
@@ -8683,6 +8696,7 @@ module Krikri
       end
       task.include_apply_become_user = args["become_user"]?.try { |v| safe_yaml_to_string(v) }
       task.include_apply_become_flags = args["become_flags"]?.try { |v| safe_yaml_to_string(v) }
+      task.include_apply_become_method = args["become_method"]?.try { |v| safe_yaml_to_string(v) }
       task.include_apply_check_mode = parse_optional_bool_or_template(args["check_mode"]?)
       task.include_apply_check_mode_expr = template_expression(args["check_mode"]?)
       if vars_yaml = args["vars"]?.try(&.as_h?)
@@ -10898,6 +10912,7 @@ module Krikri
       task.become_invalid = task.become_explicit? ? invalid_bool_keyword_text(task_hash["become"]?) : play.become_invalid
       task.become_user = task_hash["become_user"]?.try { |v| safe_yaml_to_string(v) } || play.become_user
       task.become_flags = task_hash["become_flags"]?.try { |v| safe_yaml_to_string(v) } || play.become_flags
+      task.become_method = task_hash["become_method"]?.try { |v| safe_yaml_to_string(v) } || play.become_method
       task.inherited_become_origins = drop_written_become_origins(play.inherited_become_origins, task_hash)
     end
 

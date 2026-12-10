@@ -435,8 +435,13 @@ module Krikri
     # SSHManager's own daemon table.
     DAEMON_INELIGIBLE_PLUGINS = Set(String).new
 
-    def self.daemon_eligible?(plugin_name : String, become : Bool, become_flags : String? = nil) : Bool
+    def self.daemon_eligible?(plugin_name : String, become : Bool, become_flags : String? = nil, become_method : String? = nil) : Bool
       _ = become
+      # The daemon is spawned once under sudo's fixed wrapper
+      # (#remote_plugin_target's `sudo -H -n -u <user> -- ... --daemon`),
+      # so a task escalated by another become plugin would silently run
+      # under the wrong one.
+      return false unless sudo_become_method?(become_method)
       # A daemon spawns ONCE under fixed sudo flags and never sees a task's
       # become_flags, so any configured flag list has to take the one-shot
       # path whose per-step wrapper carries it - a login profile for
@@ -525,6 +530,163 @@ module Krikri
     # a single argv element for sudo).
     private def self.sudo_flags_command(flags : Array(String)) : String
       flags.map { |flag| Shell.quote_arg(flag) }.join(' ')
+    end
+
+    # ---- become methods -------------------------------------------------
+    #
+    # Ansible resolves `become_method` to a become PLUGIN, and that plugin
+    # builds the ENTIRE escalation command line. krikri only ever built the
+    # sudo plugin's, so a task written for `su` had its su flags handed to
+    # sudo: aalaesar.backup_nextcloud's `become_flags: -s /bin/sh` became
+    # `sudo -s /bin/sh -u www-data -- <plugin>`, which sudo reads as "run
+    # the shell /bin/sh with the arguments -u www-data" - the task died in
+    # the transport with "/bin/sh: 0: cannot open www-data" where ansible
+    # ran the module as www-data and only that module's own `php` lookup
+    # failed (issue #2509).
+    DEFAULT_BECOME_METHOD = "sudo"
+
+    def self.become_method_name(become_method : String?) : String
+      name = become_method.try(&.strip)
+      return DEFAULT_BECOME_METHOD if name.nil? || name.empty?
+      name
+    end
+
+    def self.sudo_become_method?(become_method : String?) : Bool
+      become_method_name(become_method) == DEFAULT_BECOME_METHOD
+    end
+
+    def self.su_become_method?(become_method : String?) : Bool
+      become_method_name(become_method) == "su"
+    end
+
+    # Ansible's local connection waits this long for the become plugin's
+    # BECOME-SUCCESS marker before calling the escalation failed - the
+    # `become_success_timeout` connection option, default 10s.
+    SU_BECOME_SUCCESS_TIMEOUT_SECONDS = 10
+
+    # ansible's BecomeBase#_build_success_command: every become plugin's
+    # command is a `/bin/sh -c` that echoes a per-run marker first, and the
+    # connection only starts feeding the module its stdin once that marker
+    # shows up. `su` prompts for a password it was never given and never
+    # gets there, which is what makes the wait observable - and is why both
+    # engines must send the module's own stdin no earlier.
+    def self.su_become_success_wrapper(marker : String, plugin_path : String) : String
+      "/bin/sh -c #{Shell.quote_arg("echo #{marker} ; exec #{Shell.quote_arg(plugin_path)}")}"
+    end
+
+    def self.su_become_success_marker : String
+      String.build do |marker|
+        marker << "BECOME-SUCCESS-"
+        32.times { marker << ('a'.ord + Random.rand(26)).chr }
+      end
+    end
+
+    # The marker's line (echo adds one) and anything before it are the
+    # become handshake, not module output: ansible's strip_become_success
+    # removes everything up to the marker during the connection's own
+    # preamble strip (`become_strip_preamble`, default true).
+    def self.strip_su_become_success(output : String, marker : String) : String
+      output.sub(/\A.*?#{Regex.escape(marker)}\s*/m, "")
+    end
+
+    # The local (ansible_connection=local) `su` argv, ansible's su plugin
+    # shape: `su <flags> <user> -c <success-wrapped command>`. The task's
+    # become_flags sit between the executable and the user - they are su's
+    # own options, never sudo's. Public as a spec seam.
+    def self.local_su_argv(become_user : String, plugin_path : String, become_flags : String?, marker : String) : Array(String)
+      flags = become_flags ? Shell.shlex_split(become_flags) : [] of String
+      flags + [become_user, "-c", su_become_success_wrapper(marker, plugin_path)]
+    end
+
+    # The remote `su` escalation of an already-shell-quoted plugin path.
+    # No BECOME-SUCCESS marker is embedded: krikri's ssh transport hands
+    # back the whole stream after the process ends instead of watching it,
+    # so the handshake would only have to be stripped again (and a su that
+    # prompts would block the transport rather than time out in-band).
+    def self.remote_su_plugin_target(plugin_path : String, become_user : String, become_flags : String?, term : String?) : String
+      "#{remote_term_prefix(term)}#{su_become_command(become_user, "/bin/sh -c #{Shell.quote_arg(plugin_path)}", become_flags)}"
+    end
+
+    # `su <flags> <user> -c <command>` with the flags inserted verbatim,
+    # exactly as ansible's su plugin interpolates its own option string.
+    def self.su_become_command(become_user : String, command : String, become_flags : String?) : String
+      flags = become_flags.try(&.strip)
+      String.build do |parts|
+        parts << "su"
+        parts << ' ' << flags unless flags.nil? || flags.empty?
+        parts << ' ' << Shell.quote_arg(become_user) << " -c " << Shell.quote_arg(command)
+      end
+    end
+
+    # The prompts ansible's su plugin recognizes (its own
+    # SU_PROMPT_LOCALIZATIONS list, each followed by a colon - ASCII or the
+    # unicode fullwidth one).
+    SU_BECOME_PROMPTS = %w[
+      Password 암호 パスワード Adgangskode Contraseña Contrasenya Hasło Heslo
+      Jelszó Lösenord Parola Parool Pasahitza Passord Passwort Salasana Sandi
+      Senha Wachtwoord ססמה Лозинка Парола Пароль गुप्तशब्द शब्दकूट
+      సంకేతపదము හස්පදය 密码 密碼 口令
+    ] + ["Mật khẩu", "Mot de passe"]
+
+    # Whether *text* carries su's password prompt. The prompt is matched the
+    # way ansible's su plugin does it: the localized word, optional
+    # whitespace, then ':' or the fullwidth '：'.
+    def self.su_become_password_prompt?(text : String) : Bool
+      prompts = SU_BECOME_PROMPTS.map { |prompt| Regex.escape(prompt) }.join('|')
+      text.matches?(/(?:#{prompts})\s*[:：]/i)
+    end
+
+    # ansible's local connection words both ends of the become handshake
+    # through one builder (become_error_msg in plugins/connection/local.py):
+    # the reason, the extra "or become password prompt" tail su adds when a
+    # password was configured but never sent, then whichever streams the
+    # handshake had already collected.
+    def self.su_become_error_message(reason : String, stdout : String, stderr : String, become_password : String?) : String
+      body = String.build do |msg|
+        msg << reason << " waiting for become success"
+        msg << " or become password prompt" if become_password && !become_password.empty?
+        msg << '.'
+        msg << "\n>>> Standard Output\n" << stdout unless stdout.empty?
+        msg << "\n>>> Standard Error\n" << stderr unless stderr.empty?
+      end
+      # ansible reports an AnsibleError through its `_original_message.strip()`
+      # (ControllerEventFactory#_get_msg), so the trailing prompt space su
+      # writes ("Password: ") is gone by the time the message is shown or
+      # registered - on the [ERROR] block and the fatal JSON alike.
+      "Task failed: #{body.strip}"
+    end
+
+    # The wait for su's success marker expiring IS ansible's "no privilege
+    # escalation" verdict: the local connection raises
+    # AnsibleConnectionFailure, which books the host UNREACHABLE (exit 4)
+    # and prints the prompt it collected - never a module failure. `su` on
+    # a controller that is not root simply sits at "Password:" for the
+    # whole `become_success_timeout`, which is what the reported
+    # aalaesar.backup_nextcloud task reproduces in-process (issue #2509).
+    def self.su_become_timeout_result(stdout : String, stderr : String, become_password : String?) : JSON::Any
+      JSON.parse({
+        "changed"                   => false,
+        "failed"                    => true,
+        "msg"                       => su_become_error_message("Timed out", stdout, stderr, become_password),
+        "unreachable"               => true,
+        "_ansible_become_handshake" => true,
+        "_ansible_raise_escape"     => true,
+      }.to_json)
+    end
+
+    # The handshake ended without a marker: su exited first (unknown
+    # become_user, a broken su), or it prompted for a second password after
+    # the first was sent. ansible raises a plain AnsibleError for both, so
+    # the task FAILS (exit 2) - unlike the timeout above, which the local
+    # connection raises as a connection failure.
+    def self.su_become_failure_result(reason : String, stdout : String, stderr : String, become_password : String?) : JSON::Any
+      JSON.parse({
+        "changed"               => false,
+        "failed"                => true,
+        "msg"                   => su_become_error_message(reason, stdout, stderr, become_password),
+        "_connection_failure"   => true,
+        "_ansible_raise_escape" => true,
+      }.to_json)
     end
 
     # Pre-upload all plugins needed for a playbook to all remote hosts
@@ -1528,10 +1690,11 @@ module Krikri
       become_flags : String? = nil,
       daemon_scope : String? = nil,
       context_first : Bool = false,
+      become_method : String? = nil,
     ) : JSON::Any
       if remote_execution?(plugin_name, host, vars, context_first)
         apply_task_end_remote_cleanup(
-          execute_remote_plugin(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope),
+          execute_remote_plugin(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope, become_method),
           host, vars
         )
       elsif controller_only?(plugin_name)
@@ -1552,7 +1715,7 @@ module Krikri
         execute_local_plugin(plugin_name, config, host, false, nil, nil, task_timeout, nil, daemon_scope)
       else
         execute_local_plugin(plugin_name, config, host, become, become_user, Passwords.become(vars, host), task_timeout, become_flags, daemon_scope,
-          AdminUsers.resolve(vars, host.vars))
+          AdminUsers.resolve(vars, host.vars), become_method: become_method)
       end
     end
 
@@ -1576,15 +1739,16 @@ module Krikri
       become, become_user, become_error = resolve_become(config)
       return become_error if become_error
       become_flags = config["become_flags"]?.try(&.as_s?)
+      become_method = config["become_method"]?.try(&.as_s?)
 
       if remote_execution?(plugin_name, host, vars)
-        execute_remote_plugin(plugin_name, with_local_connection(config), host, vars, become, become_user, nil, become_flags)
+        execute_remote_plugin(plugin_name, with_local_connection(config), host, vars, become, become_user, nil, become_flags, nil, become_method)
       elsif controller_only?(plugin_name)
         # See the other execute_plugin overload's own comment.
         execute_local_plugin(plugin_name, config.to_json, host, false, nil, stderr_capture: stderr_capture)
       else
         execute_local_plugin(plugin_name, config.to_json, host, become, become_user, Passwords.become(vars, host), nil, become_flags, nil,
-          AdminUsers.resolve(vars, host.vars), stderr_capture: stderr_capture)
+          AdminUsers.resolve(vars, host.vars), stderr_capture: stderr_capture, become_method: become_method)
       end
     end
 
@@ -1602,7 +1766,7 @@ module Krikri
     end
 
     # Execute plugin locally
-    private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT, *, stderr_capture : IO? = nil) : JSON::Any
+    private def self.execute_local_plugin(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, admin_users : Array(String) = AdminUsers::DEFAULT, *, stderr_capture : IO? = nil, become_method : String? = nil) : JSON::Any
       # ansible fails the task inside its action plugin, before the module
       # payload is even copied, when the escalation it would need cannot be
       # set up (see become_chown_failure_local); nothing may be dispatched
@@ -1628,12 +1792,12 @@ module Krikri
       # daemon-served run would silently lose the stream async's job file
       # needs (issue #2122).
       if stderr_capture.nil?
-        if result = try_local_daemon(plugin_name, config, host, become, become_user, become_password, task_timeout, become_flags, daemon_scope)
+        if result = try_local_daemon(plugin_name, config, host, become, become_user, become_password, task_timeout, become_flags, daemon_scope, become_method)
           return result
         end
       end
       TimingProfile.measure("transport.local_exec", "transport") do
-        execute_local_plugin_impl(plugin_name, config, become, become_user, become_password, task_timeout, become_flags, stderr_capture: stderr_capture)
+        execute_local_plugin_impl(plugin_name, config, become, become_user, become_password, task_timeout, become_flags, become_method, stderr_capture: stderr_capture)
       end
     rescue ex : PluginUnavailableError
       # Same clean failed task the remote dispatch paths produce (see
@@ -1658,7 +1822,7 @@ module Krikri
     # mode; a daemon attempt on one would fail three times, trip the
     # breaker and never fall back transparently, so it is skipped up front
     # instead.
-    private def self.try_local_daemon(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String?, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil) : JSON::Any?
+    private def self.try_local_daemon(plugin_name : String, config : String, host : Host, become : Bool, become_user : String?, become_password : String?, task_timeout : Int64? = nil, become_flags : String? = nil, daemon_scope : String? = nil, become_method : String? = nil) : JSON::Any?
       return nil unless @@daemon_enabled
       # A `timeout:` task's deadline kill needs a process it owns - a
       # plugin running INSIDE the resident daemon process cannot be
@@ -1669,7 +1833,7 @@ module Krikri
       # treatment as the ssh daemon's gate in
       # #execute_remote_plugin_transport.
       return nil if task_timeout && task_timeout > 0
-      return nil unless daemon_eligible?(plugin_name, become, become_flags)
+      return nil unless daemon_eligible?(plugin_name, become, become_flags, become_method)
 
       plugin_path = get_local_plugin_path(plugin_name)
       return nil unless local_daemon_capable?(plugin_path)
@@ -1998,7 +2162,7 @@ module Krikri
       false
     end
 
-    private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
+    private def self.execute_local_plugin_impl(plugin_name : String, config : String, become : Bool, become_user : String?, become_password : String? = nil, task_timeout : Int64? = nil, become_flags : String? = nil, become_method : String? = nil, *, stderr_capture : IO? = nil) : JSON::Any
       plugin_path = get_local_plugin_path(plugin_name)
       plugin_path = staged_local_plugin_path(plugin_name, plugin_path) if become && become_user
 
@@ -2011,6 +2175,16 @@ module Krikri
       # become password is actually set - the one-time NOOPASSWD probe
       # that picks `sudo -n` over `sudo -S`.
       sudo_user = become_needed?(become, become_user, local_username) ? become_user : nil
+      # `su` builds an entirely different command line (and its own become
+      # handshake) from sudo's, so it takes its own transport - ahead of
+      # sudo's own password probe, which a su task must never pay for.
+      if sudo_user && su_become_method?(become_method)
+        begin
+          return execute_local_su_plugin(plugin_path, config, sudo_user, become_flags, become_password, task_timeout, stderr_capture)
+        rescue ex
+          return local_plugin_exception_result(ex, "")
+        end
+      end
       interactive = false
       if sudo_user && become_password
         interactive = !sudo_noninteractive?(sudo_user)
@@ -2149,41 +2323,265 @@ module Krikri
         # merges the module's stderr whether or not the module died (its
         # `except` branches carry `stderr` too), so the copy happens before
         # the parse below.
-        stderr_capture.try { |capture| capture.print(stderr.to_s) }
-
-        # Try to parse JSON output
-        begin
-          normalize_module_result(BigJson.parse(output))
-        rescue ex
-          if sudo_user && (failure = become_premature_end_result(output, stderr.to_s))
-            return failure
-          end
-          # Parsing failed - return error with details. Ansible's
-          # own equivalent (a become/connection failure, e.g. "Premature
-          # end of stream waiting for become success" - no module ever
-          # ran, so there's no result JSON to reinterpret) is unignorable
-          # by failed_when: - see `_connection_failure`'s own comment on
-          # apply_changed_failed_when for why this needs the same marker.
-          JSON.parse({
-            "changed"             => false,
-            "failed"              => true,
-            "msg"                 => "Failed to parse plugin output",
-            "stdout"              => output,
-            "stderr"              => stderr.to_s,
-            "parse_error"         => ex.message,
-            "_connection_failure" => true,
-          }.to_json)
-        end
+        finish_local_plugin_output(output, stderr.to_s, become: !sudo_user.nil?, stderr_capture: stderr_capture)
       rescue ex
         # Execution failed
+        local_plugin_exception_result(ex, stderr.to_s)
+      end
+    end
+
+    # The result of a local plugin run that never produced one (its spawn
+    # failed, or the su handshake's own transport blew up): a
+    # connection-level failure, so `changed_when:`/`failed_when:` can never
+    # reinterpret a result no module produced.
+    private def self.local_plugin_exception_result(ex : Exception, stderr_text : String) : JSON::Any
+      JSON.parse({
+        "changed"             => false,
+        "failed"              => true,
+        "msg"                 => "Plugin execution failed: #{ex.message}",
+        "stderr"              => stderr_text,
+        "_connection_failure" => true,
+      }.to_json)
+    end
+
+    # The one place a finished local plugin process's streams become a task
+    # result. Both local escalations hand their output here - sudo's direct
+    # spawn and su's marker-guarded spawn - so a change to how a local
+    # plugin's output is interpreted cannot reach only one of them.
+    #
+    # *become* is whether sudo was in the command line: sudo can be gone
+    # before the plugin ever reads its config, and ansible books that as
+    # the become failure ("Premature end of stream waiting for become
+    # success." with sudo's stderr appended) rather than unparseable module
+    # output. su's own premature end is recognized in-band by its marker
+    # wait, so its callers pass false here.
+    private def self.finish_local_plugin_output(output : String, stderr_text : String, become : Bool, stderr_capture : IO?) : JSON::Any
+      # Everything the plugin process wrote to its own stderr, handed to a
+      # caller that has to reproduce async_wrapper's job file - which
+      # merges the module's stderr whether or not the module died (its
+      # `except` branches carry `stderr` too), so the copy happens before
+      # the parse below.
+      stderr_capture.try { |capture| capture.print(stderr_text) }
+
+      begin
+        normalize_module_result(BigJson.parse(output))
+      rescue ex
+        if become && (failure = become_premature_end_result(output, stderr_text))
+          return failure
+        end
+        # Parsing failed - return error with details. Ansible's
+        # own equivalent (a become/connection failure, e.g. "Premature
+        # end of stream waiting for become success" - no module ever
+        # ran, so there's no result JSON to reinterpret) is unignorable
+        # by failed_when: - see `_connection_failure`'s own comment on
+        # apply_changed_failed_when for why this needs the same marker.
         JSON.parse({
           "changed"             => false,
           "failed"              => true,
-          "msg"                 => "Plugin execution failed: #{ex.message}",
-          "stderr"              => stderr.to_s,
+          "msg"                 => "Failed to parse plugin output",
+          "stdout"              => output,
+          "stderr"              => stderr_text,
+          "parse_error"         => ex.message,
           "_connection_failure" => true,
         }.to_json)
       end
+    end
+
+    # Drains one of the su process's streams into *buffer* until EOF. The
+    # caller polls the buffers: the success marker and su's password prompt
+    # have to be watched WHILE the process runs, which is why this path
+    # can't use the plain IO::Memory sinks the sudo spawn writes into.
+    private def self.read_su_stream(io : IO, buffer : IO::Memory) : Nil
+      chunk = Bytes.new(4096)
+      loop do
+        count = begin
+          io.read(chunk)
+        rescue IO::Error
+          0
+        end
+        break if count <= 0
+        buffer.write(chunk[0, count])
+      end
+    end
+
+    # The local `su` escalation. ansible's su become plugin hands the
+    # connection a `/bin/sh -c 'echo BECOME-SUCCESS-<id> ; <module>'`
+    # wrapper, and the local connection waits for that marker before it
+    # sends the module any stdin (plugins/connection/local.py's
+    # _ensure_become_success). Both halves matter here:
+    #
+    # * su that must prompt for a password it was never given blocks at
+    #   "Password:" and never reaches the module, so the wait expiring is
+    #   the ordinary "no escalation" verdict - ansible raises
+    #   AnsibleConnectionFailure and the host is booked UNREACHABLE, with
+    #   the collected prompt in the message.
+    # * feeding su the module's config while it is still asking for a
+    #   password would hand it a bogus password AND cost the module its
+    #   payload, which is why the write waits for the marker.
+    private def self.execute_local_su_plugin(plugin_path : String, config : String, become_user : String,
+                                             become_flags : String?, become_password : String?,
+                                             task_timeout : Int64?, stderr_capture : IO?) : JSON::Any
+      started = Time.instant
+      marker = su_become_success_marker
+      argv = local_su_argv(become_user, plugin_path, become_flags, marker)
+      stdout_buf = IO::Memory.new
+      stderr_buf = IO::Memory.new
+      stdout_closed = false
+      stderr_closed = false
+
+      # setsid only for the `timeout:` path, exactly like the sudo spawn:
+      # its deadline kill must take the whole process group down.
+      process = if task_timeout && task_timeout > 0
+                  Process.new("setsid", ["--", "su"] + argv,
+                    input: Process::Redirect::Pipe,
+                    output: Process::Redirect::Pipe,
+                    error: Process::Redirect::Pipe,
+                    env: local_plugin_env
+                  )
+                else
+                  Process.new("su", argv,
+                    input: Process::Redirect::Pipe,
+                    output: Process::Redirect::Pipe,
+                    error: Process::Redirect::Pipe,
+                    env: local_plugin_env
+                  )
+                end
+
+      spawn do
+        read_su_stream(process.output, stdout_buf)
+        stdout_closed = true
+      end
+      spawn do
+        read_su_stream(process.error, stderr_buf)
+        stderr_closed = true
+      end
+
+      password_sent = false
+      prompt_offset = 0
+      duplicate_prompt = false
+      marked = false
+      stream_ended = false
+      expired = false
+      success_deadline = started + SU_BECOME_SUCCESS_TIMEOUT_SECONDS.seconds
+      task_deadline = task_timeout_seconds(task_timeout).try { |budget| started + budget }
+      loop do
+        if stdout_buf.to_s.includes?(marker)
+          marked = true
+          break
+        end
+        # su exited before it ever escalated (its streams are closed, or it
+        # is reaped with nothing left to read): ansible tells that apart
+        # from the timeout and words it "Premature end of stream".
+        if stdout_closed && (stderr_closed || process.terminated?)
+          stream_ended = true
+          break
+        end
+        if task_deadline && Time.instant > task_deadline
+          expired = true
+          break
+        end
+        if password = become_password
+          stderr_text = stderr_buf.to_s
+          if password_sent
+            # A prompt that shows up again after the password went out is
+            # ansible's "Duplicate become password prompt encountered".
+            if su_become_password_prompt?(stderr_text[prompt_offset..]? || "")
+              duplicate_prompt = true
+              break
+            end
+          elsif su_become_password_prompt?(stderr_text)
+            password_sent = true
+            prompt_offset = stderr_text.size
+            send_su_become_password(process, password)
+          end
+        end
+        break if Time.instant > success_deadline
+        sleep 10.milliseconds
+      end
+
+      unless marked
+        kill_plugin_process_group(process) unless process.terminated?
+        # The task's own `timeout:` ran out before the escalation did: that
+        # is ansible's Timed-out task failure, not a connection verdict.
+        if expired
+          return JSON.parse({
+            "changed"       => false,
+            "failed"        => true,
+            "_task_timeout" => task_timeout,
+          }.to_json)
+        end
+        stdout_text = stdout_buf.to_s
+        stderr_text = stderr_buf.to_s
+        # A repeated prompt never escalates either, so it is booked the same
+        # connection-level way, carrying the prompt ansible collected.
+        if duplicate_prompt
+          return su_become_failure_result("Duplicate become password prompt encountered", stdout_text, stderr_text, become_password)
+        end
+        if stream_ended
+          return su_become_failure_result("Premature end of stream", stdout_text, stderr_text, become_password)
+        end
+        return su_become_timeout_result(stdout_text, stderr_text, become_password)
+      end
+
+      begin
+        process.input.print(config)
+      rescue IO::Error
+      ensure
+        begin
+          process.input.close
+        rescue
+        end
+      end
+
+      wait_done = Channel(Nil).new(1)
+      spawn do
+        begin
+          process.wait
+        rescue
+        end
+        wait_done.send(nil)
+      end
+      timed_out = false
+      if task_timeout && task_timeout > 0
+        remaining = started + task_timeout.seconds - Time.instant
+        select
+        when wait_done.receive
+        when timeout(remaining > Time::Span.zero ? remaining : Time::Span.new(nanoseconds: 1))
+          timed_out = true
+        end
+      else
+        wait_done.receive
+      end
+      if timed_out
+        kill_plugin_process_group(process)
+        return JSON.parse({
+          "changed"       => false,
+          "failed"        => true,
+          "_task_timeout" => task_timeout,
+        }.to_json)
+      end
+      # Both readers reach EOF once the process is reaped; bound the wait in
+      # case a grandchild inherited the pipes and outlives the plugin.
+      drain_deadline = Time.instant + 5.seconds
+      until (stdout_closed && stderr_closed) || Time.instant > drain_deadline
+        sleep 1.millisecond
+      end
+      finish_local_plugin_output(strip_su_become_success(stdout_buf.to_s, marker), stderr_buf.to_s, become: false, stderr_capture: stderr_capture)
+    end
+
+    # The task's own `timeout:` budget, or nil when it set none.
+    private def self.task_timeout_seconds(task_timeout : Int64?) : Time::Span?
+      return nil unless task_timeout && task_timeout > 0
+      task_timeout.seconds
+    end
+
+    # The password ansible's local connection writes when su prompts (it
+    # rides the same stdin pipe the config later uses, exactly like sudo
+    # -S). A process that already died just drops the write.
+    private def self.send_su_become_password(process : Process, password : String) : Nil
+      process.input.print(password, '\n')
+      process.input.flush
+    rescue IO::Error
     end
 
     # SIGKILLs *process* and, because the timeout path spawns it under
@@ -2228,8 +2626,9 @@ module Krikri
       task_timeout : Int64? = nil,
       become_flags : String? = nil,
       daemon_scope : String? = nil,
+      become_method : String? = nil,
     ) : JSON::Any
-      normalize_module_result(execute_remote_plugin_transport(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope))
+      normalize_module_result(execute_remote_plugin_transport(plugin_name, config, host, vars, become, become_user, task_timeout, become_flags, daemon_scope, become_method))
     rescue ex : PluginUnavailableError
       # One clean failed task carrying the actionable message (see
       # PluginUnavailableError's own comment) - not an unreachable,
@@ -2442,6 +2841,7 @@ module Krikri
       task_timeout : Int64? = nil,
       become_flags : String? = nil,
       daemon_scope : String? = nil,
+      become_method : String? = nil,
     ) : JSON::Any
       # The task's EFFECTIVE connection settings: a task-level (or block/
       # play-level) connection var changes the actual ssh target/user/
@@ -2475,11 +2875,11 @@ module Krikri
       # would share the delegate's single-request-at-a-time daemon and
       # its tasks would run one after another, where ansible runs them
       # in parallel.
-      if daemon_result = try_daemon_dispatch(plugin_name, config, host, vars, become, become_user, become_flags, task_timeout, conn, daemon_scope)
+      if daemon_result = try_daemon_dispatch(plugin_name, config, host, vars, become, become_user, become_flags, task_timeout, conn, daemon_scope, become_method)
         return daemon_result
       end
 
-      target = remote_plugin_target(plugin_name, become, become_user, conn.become_baseline_user, Passwords.become(vars, host), become_flags, remote_term_forwarding(vars, conn), conn.staging_user)
+      target = remote_plugin_target(plugin_name, become, become_user, conn.become_baseline_user, Passwords.become(vars, host), become_flags, remote_term_forwarding(vars, conn), conn.staging_user, become_method)
 
       # Execute plugin remotely with config via stdin.
       #
@@ -2571,7 +2971,7 @@ module Krikri
         # run. Re-running is safe: the exec above failed with the binary
         # MISSING, so the module never ran. The one-shot retry below
         # stays as the fallback with the same single-retry bound.
-        if daemon_result = try_daemon_dispatch(plugin_name, config, host, vars, become, become_user, become_flags, task_timeout, conn, daemon_scope)
+        if daemon_result = try_daemon_dispatch(plugin_name, config, host, vars, become, become_user, become_flags, task_timeout, conn, daemon_scope, become_method)
           return daemon_result
         end
         # The re-upload is krikri-only transfer time too (see above): the
@@ -2662,8 +3062,9 @@ module Krikri
       task_timeout : Int64?,
       conn : ConnectionSettings,
       daemon_scope : String? = nil,
+      become_method : String? = nil,
     ) : JSON::Any?
-      return nil unless @@daemon_enabled && task_timeout.nil? && daemon_eligible?(plugin_name, become, become_flags)
+      return nil unless @@daemon_enabled && task_timeout.nil? && daemon_eligible?(plugin_name, become, become_flags, become_method)
       # SSM has no resident SSH daemon: the transport is one Session per
       # host, never a per-task ssh process.
       return nil if conn.ssm?
@@ -3008,11 +3409,17 @@ module Krikri
     # the sudo invocation launching it - sudo carries TERM into the become
     # user's environment, the same assumption the become daemon's own
     # `TERM=... sudo` spawn already relies on (issue #606).
-    def self.remote_plugin_target(plugin_name : String, become : Bool, become_user : String?, remote_user : String? = nil, become_password : String? = nil, become_flags : String? = nil, term : String? = nil, staging_user : String? = nil) : String
+    def self.remote_plugin_target(plugin_name : String, become : Bool, become_user : String?, remote_user : String? = nil, become_password : String? = nil, become_flags : String? = nil, term : String? = nil, staging_user : String? = nil, become_method : String? = nil) : String
       simple_name = simple_plugin_name(plugin_name)
       remote_plugin_path = "#{remote_plugin_dir(staging_user || remote_user)}/#{simple_name}"
       term_prefix = remote_term_prefix(term)
       return "#{term_prefix}#{remote_plugin_path}" unless become_needed?(become, become_user, remote_user)
+      # `su` is a different command line altogether (its own options sit
+      # before the user, and sudo's `-u`/`--` grammar does not exist), so
+      # the sudo builders below must never see a su task (issue #2509).
+      if su_become_method?(become_method)
+        return remote_su_plugin_target(remote_plugin_path, become_user.to_s, become_flags, term)
+      end
       # -H matches ansible's sudo become plugin (sets HOME to the become
       # user's), so ~/.ansible/tmp resolves like ansible's and its
       # unusable-tempdir warning reproduces (issue #536; the daemon path
@@ -3110,11 +3517,19 @@ module Krikri
     # caller must send the text with SSHManager.exec_script - never with
     # exec, whose command is argv, where a password must never sit.
     def self.become_shell_wrapper(command : String, become : Bool, become_user : String?, remote_user : String?,
-                                  become_password : String? = nil, become_flags : String? = nil) : NamedTuple(command: String, via_stdin: Bool)
+                                  become_password : String? = nil, become_flags : String? = nil,
+                                  become_method : String? = nil) : NamedTuple(command: String, via_stdin: Bool)
       return {command: command, via_stdin: false} unless become_needed?(become, become_user, remote_user)
 
       q_user = Shell.quote_arg(become_user.to_s)
       target = "/bin/sh -c #{Shell.quote_arg(command)}"
+      # `su` escalates by its own command line: flags before the user, then
+      # `-c <command>` - never sudo's `-u <user> --` shape (issue #2509).
+      # It has no stdin password handshake here either; the su local
+      # transport owns that.
+      if su_become_method?(become_method)
+        return {command: su_become_command(become_user.to_s, target, become_flags), via_stdin: false}
+      end
       # The task's own become_flags replace sudo's default set the way
       # ansible's sudo plugin uses them (issue #1486: `-E` keeps
       # SSH_AUTH_SOCK; issue #716: `--login` sources the become user's
