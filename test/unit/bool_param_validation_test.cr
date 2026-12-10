@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "../../src/krikri/base_plugin"
+require "../../src/krikri/plugin_helpers/ansible_arg_validation"
 require "json"
 
 # Pins the shared strict `type: bool` param validation
@@ -21,8 +22,9 @@ require "json"
 # The fixed "Valid booleans include:" tail the engine emits - real
 # serializes a Python SET there, so its ORDER differs between module
 # processes (PYTHONHASHSEED); only the element set is deterministic in
-# real. The engine's fixed order is check_type_bool's docstring listing.
-VALID_BOOLEANS = "'1', 'on', 1, '0', 0, 'n', 'f', 'false', 'true', 'y', 't', 'yes', 'no', 'off'"
+# real. The engine's fixed order is the one
+# Krikri::PluginHelpers::BoolConversion owns for every emitter.
+VALID_BOOLEANS = "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'"
 
 private def bool_error(param : String, type_name : String, value : String, detail : String? = nil) : String
   detail ||= "The value '#{value}' is not a valid boolean. Valid booleans include: #{VALID_BOOLEANS}"
@@ -55,6 +57,36 @@ end
 
 private def msg_of(result : JSON::Any) : String
   result["msg"]?.try(&.as_s) || ""
+end
+
+# The plugin-side bool emitters do not build the message themselves: the
+# controller-side argspec pass (BoolConversion), this pass, and every
+# hand-rolled plugin gate all render the SAME wrapper. The probe exposes
+# both plugin-side entry points so a wording change can never land in one
+# and miss the other.
+private class BoolMessageProbe < Krikri::BasePlugin
+  include Krikri::PluginHelpers::AnsibleArgValidation
+
+  def strict_msg : String
+    bool_param_error_msg("flag", JSON::Any.new("bogus")) || ""
+  end
+
+  def arg_validation_msg : String
+    bool_type_error("flag", "bogus").msg
+  end
+
+  def execute : Krikri::PluginResult
+    Krikri::PluginResult.new(changed: false, failed: false)
+  end
+end
+
+describe "bool conversion message ownership" do
+  it "renders one message from every emitter" do
+    config = JSON.parse(%({"host": {"name": "localhost", "user": "root", "port": 22}, "params": {}, "vars": {}}))
+    probe = BoolMessageProbe.new(config)
+    probe.strict_msg.must_equal(probe.arg_validation_msg)
+    probe.strict_msg.must_equal(bool_error("flag", "str", "bogus"))
+  end
 end
 
 describe "StrictBoolValidation conversion rules (probe)" do

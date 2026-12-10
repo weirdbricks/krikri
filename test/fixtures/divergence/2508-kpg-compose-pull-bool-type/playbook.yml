@@ -1,0 +1,36 @@
+---
+# Issue #2508: the kpg chaos playbook's docker_compose_v2_pull task, with
+# its module args copied verbatim from the generator playbook and only
+# pinned to localhost (the round ran it on kpg targets through a bogus
+# connection, which plays no part in argument validation).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Docker_compose_v2_pull #29.0'
+      community.docker.docker_compose_v2_pull:
+        api_version: dkwnet
+        ca_path: /tmp/kpg-work/dest-0400.txt
+        check_files_existing: ubwley
+        client_cert: /tmp/kpg-work/dest-0400.txt
+        client_key: /tmp/kpg-work/readonly/dest.txt
+        env_files:
+          - /tmp/kpg-work/dest-0400.txt
+        files:
+          - /tmp/kpg-work/dest-0440.txt
+          - /tmp/kpg-work/dest-0400.txt
+          - /tmp/kpg-work/out3.cfg
+        ignore_buildable: false
+        include_deps: false
+        policy: always_x
+        profiles:
+          - tvblws
+          - tfhble
+        project_name: qisioo
+        project_src: '{{ ''/opt/kpg-fixtures/template.j2'' }}'
+        services:
+          - jocugu
+        ignore_buildable_bogus: false
+        lts: true
+      register: kpg_task_0
+      ignore_errors: true

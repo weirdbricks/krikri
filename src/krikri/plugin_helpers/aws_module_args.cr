@@ -562,8 +562,7 @@ module Krikri
       end
 
       private def self.bool_convertible?(text : String) : Bool
-        normalized = text.downcase.strip
-        %w[y yes on 1 true t n no off 0 false f].includes?(normalized)
+        BoolConversion.convertible?(text)
       end
 
       private def self.class_repr(pyclass : String) : String
@@ -572,9 +571,7 @@ module Krikri
 
       def self.bool_type_error(name : String, value : JSON::Any) : Krikri::PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{name}' is of type #{class_repr(python_class(value))} and we were unable to convert to bool: " \
-               "The value '#{sub_scalar_text(value)}' is not a valid boolean. " \
-               "Valid booleans include: #{AnsibleArgValidation::BOOLEANS_REPR.join(", ")}")
+          msg: BoolConversion.error(name, class_repr(python_class(value)), BoolConversion.detail(sub_scalar_text(value))))
       end
 
       def self.int_type_error(name : String, pyclass : String) : Krikri::PluginResult
@@ -585,9 +582,8 @@ module Krikri
 
       private def self.sub_bool_type_error(param : String, name : String, value : JSON::Any) : Krikri::PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{name}' is of type #{class_repr(python_class(value))} found in '#{param}'. and we were unable to convert to bool: " \
-               "The value '#{sub_scalar_text(value)}' is not a valid boolean. " \
-               "Valid booleans include: #{AnsibleArgValidation::BOOLEANS_REPR.join(", ")}")
+          msg: "argument '#{name}' is of type #{class_repr(python_class(value))} found in '#{param}'. " \
+               "and we were unable to convert to bool: #{BoolConversion.detail(sub_scalar_text(value))}")
       end
 
       private def self.sub_int_type_error(param : String, name : String, pyclass : String) : Krikri::PluginResult

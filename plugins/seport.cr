@@ -2,6 +2,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/bool_conversion"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
@@ -63,12 +64,10 @@ module Krikri
       end
 
       if bad_bool = @params["ignore_selinux_state"]?
-        valid_booleans = {"true", "yes", "1", "on", "y", "t", "false", "no", "0", "off", "n", "f"}
-        unless valid_booleans.includes?(bad_bool.downcase)
+        conversion = PluginHelpers::BoolConversion
+        unless conversion.convertible?(bad_bool)
           return PluginResult.new(changed: false, failed: true,
-            msg: "argument 'ignore_selinux_state' is of type <class 'str'> and we were unable to convert to bool: " \
-                 "The value '#{bad_bool}' is not a valid boolean. " \
-                 "Valid booleans include: 'f', 'y', 1, 0, 'yes', 'false', 'on', '1', 'n', 'off', 't', 'true', '0', 'no'")
+            msg: conversion.error("ignore_selinux_state", "str", conversion.detail(bad_bool)))
         end
       end
       ignore_selinux_state = true?(@params["ignore_selinux_state"]?)

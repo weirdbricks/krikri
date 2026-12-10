@@ -67,7 +67,7 @@ describe "SynchronizeActionPlugin argument validation" do
     json.as_h["msg"].as_s.must_equal(
       "argument 'dirs' is of type str and we were unable to convert to bool: " \
       "The value 'ylazyy' is not a valid boolean. Valid booleans include: " \
-      "'1', 'on', 1, '0', 0, 'n', 'f', 'false', 'true', 'y', 't', 'yes', 'no', 'off'")
+      "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
     json.as_h.has_key?("cmd").must_equal(false)
     json.as_h.keys.first(3).must_equal(["failed", "msg", "changed"])
   end
