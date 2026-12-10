@@ -126,16 +126,6 @@ module Krikri
     OUTPUTS_SUBOPTIONS = %w[type dest context name push]
     # Only the secrets sub-spec has a no_log option (value).
     NO_LOG_SUBOPTIONS = {"secrets" => ["value"], "outputs" => [] of String}
-    # convert_bool.py's BOOLEANS_TRUE / BOOLEANS_FALSE (the string
-    # members; int/bool members can't reach a plugin - wire values are
-    # always strings).
-    REAL_TRUE  = %w[y yes on 1 true t]
-    REAL_FALSE = %w[n no off 0 false f]
-    # convert_bool.py's BOOLEANS (repr'd, TRUE set then FALSE set) -
-    # Ansible iterates a Python SET here, so the order differs between
-    # processes (PYTHONHASHSEED); this fixed order is one of the orders
-    # Ansible emits.
-    BOOLEANS_REPR = %w[y yes on '1' 'true' 't' 1 1.0 True n no off '0' 'false' 'f' 0 0.0 False]
 
     @no_log_values = [] of String
 
@@ -584,17 +574,6 @@ module Krikri
       nil
     end
 
-    private def bool_convertible?(raw : String) : Bool
-      normalized = raw.downcase.strip
-      REAL_TRUE.includes?(normalized) || REAL_FALSE.includes?(normalized)
-    end
-
-    private def bool_type_error(param : String, raw : String) : PluginResult
-      PluginResult.new(changed: false, failed: true,
-        msg: "argument '#{param}' is of type <class 'str'> and we were unable to convert to bool: " \
-             "The value '#{raw}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}")
-    end
-
     # check_type_dict semantics for a TOP-LEVEL dict param (errors get
     # the parameters.py "argument ... is of type" wrapper here, unlike
     # the bare wording from the no_log pass above).
@@ -719,8 +698,7 @@ module Krikri
       return nil unless raw.as_s?
       return nil if bool_convertible?(raw.as_s)
       PluginResult.new(changed: false, failed: true,
-        msg: "argument 'push' is of type <class 'str'> found in '#{param}'. and we were unable to convert to bool: " \
-             "The value '#{raw.as_s}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}")
+        msg: PluginHelpers::BoolConversion.sub_error(param, "push", raw.as_s))
     end
 
     private def sub_choices(param : String, sub : Hash(String, JSON::Any)) : PluginResult?

@@ -1,5 +1,6 @@
 require "json"
 require "../param_sentinels"
+require "./bool_conversion"
 
 module Krikri
   # Raised by StrictBoolValidation#validate_bool_params! when a documented
@@ -63,19 +64,10 @@ module Krikri
         [] of String
       end
 
-      # convert_bool.py's BOOLEANS string members (the int/bool members
-      # ride along as their string spellings on krikri's strings-only
-      # param wire). boolean() lowercases and strips first.
-      private BOOL_PARAM_TRUE  = %w[y yes on 1 true t]
-      private BOOL_PARAM_FALSE = %w[n no off 0 false f]
-
-      # The "Valid booleans include:" tail. Real serializes a Python SET
-      # here, so the order differs between module processes
-      # (PYTHONHASHSEED) - Ansible does not reproduce its own order
-      # between two runs. This fixed order is the check_type_bool
-      # docstring's own listing; only the wording shape is deterministic.
-      private BOOLEANS_PARAM_REPR = %w['1' 'on'] + ["1"] + %w['0'] + ["0"] +
-                                    %w['n' 'f' 'false' 'true' 'y' 't' 'yes' 'no' 'off']
+      # The bool wording itself (BOOLEANS list, check_type_bool detail,
+      # parameters.py wrapper) is owned by BoolConversion; this module
+      # only decides WHICH param fails first.
+      private CONVERSION = PluginHelpers::BoolConversion
 
       # The check_type_bool/boolean() TypeError detail for one value - nil
       # when the value converts fine. Exposed separately from the full
@@ -106,18 +98,15 @@ module Krikri
 
       private def numeric_bool_violation(valid : Bool, text : String) : String?
         return nil if valid
-        "The value '#{text}' is not a valid boolean. " \
-        "Valid booleans include: #{BOOLEANS_PARAM_REPR.join(", ")}"
+        CONVERSION.detail(text)
       end
 
       private def string_bool_violation(value : String) : String?
         if value == NONE_SENTINEL
           return "<class 'NoneType'> cannot be converted to a bool"
         end
-        normalized = value.downcase.strip
-        return nil if BOOL_PARAM_TRUE.includes?(normalized) || BOOL_PARAM_FALSE.includes?(normalized)
-        "The value '#{value}' is not a valid boolean. " \
-        "Valid booleans include: #{BOOLEANS_PARAM_REPR.join(", ")}"
+        return nil if CONVERSION.convertible?(value)
+        CONVERSION.detail(value)
       end
 
       # set_fact's controller-side path routes an explicit None through
@@ -126,8 +115,7 @@ module Krikri
       # not-a-valid-boolean message rather than the argspec path's
       # NoneType message (live-verified against ansible-core 2.19.11).
       protected def bool_none_violation_detail : String
-        "The value 'None' is not a valid boolean. " \
-        "Valid booleans include: #{BOOLEANS_PARAM_REPR.join(", ")}"
+        CONVERSION.detail("None")
       end
 
       # native_type_name(value) + the check_type_bool detail - the full
@@ -152,7 +140,7 @@ module Krikri
                     when Array  then "list"
                     else             "dict"
                     end
-        "argument '#{canonical}' is of type #{type_name} and we were unable to convert to bool: #{detail}"
+        CONVERSION.error(canonical, type_name, detail)
       end
 
       # Validates every PROVIDED bool param (omitted params are never

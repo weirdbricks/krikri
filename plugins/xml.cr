@@ -4,6 +4,7 @@ require "json"
 require "file_utils"
 require "krikri-xml"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/bool_conversion"
 require "../src/krikri/plugin_helpers/python_lib_gate"
 
 module Krikri
@@ -124,13 +125,11 @@ module Krikri
       # krikri_bool` fails "The value 'krikri_bool' is not a valid
       # boolean". The engine's param pipeline carries these as strings,
       # so validate before the lenient true?() coercion.
-      valid_bools = {"0" => false, "1" => true, "f" => false, "n" => false, "t" => true, "y" => true,
-                     "false" => false, "no" => false, "off" => false, "on" => true,
-                     "true" => true, "yes" => true}
+      conversion = PluginHelpers::BoolConversion
       {"count", "print_match", "pretty_print", "backup", "insertbefore", "insertafter"}.each do |bool_param|
-        if (val = @params[bool_param]?) && !valid_bools.has_key?(val.downcase)
+        if (val = @params[bool_param]?) && !conversion.convertible?(val)
           return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{bool_param}' is of type <class 'str'> and we were unable to convert to bool: The value '#{val}' is not a valid boolean. Valid booleans include: 0, 1, 'f', 'on', 'n', 't', '1', 'false', 'y', 'true', 'off', 'yes', '0', 'no'")
+            msg: conversion.error(bool_param, "str", conversion.detail(val)))
         end
       end
 

@@ -8536,6 +8536,146 @@
    ]
   ]
  },
+ "community.docker.docker_compose_v2_pull": {
+  "mutually_exclusive": [
+   [
+    "docker_host",
+    "cli_context"
+   ],
+   [
+    "definition",
+    "project_src"
+   ],
+   [
+    "definition",
+    "files"
+   ]
+  ],
+  "options": {
+   "docker_cli": {
+    "type": "path"
+   },
+   "docker_host": {
+    "aliases": [
+     "docker_url"
+    ],
+    "type": "str"
+   },
+   "tls_hostname": {
+    "type": "str"
+   },
+   "api_version": {
+    "aliases": [
+     "docker_api_version"
+    ],
+    "type": "str",
+    "default": "auto"
+   },
+   "ca_path": {
+    "aliases": [
+     "ca_cert",
+     "cacert_path",
+     "tls_ca_cert"
+    ],
+    "type": "path"
+   },
+   "client_cert": {
+    "aliases": [
+     "cert_path",
+     "tls_client_cert"
+    ],
+    "type": "path"
+   },
+   "client_key": {
+    "aliases": [
+     "key_path",
+     "tls_client_key"
+    ],
+    "type": "path"
+   },
+   "tls": {
+    "type": "bool",
+    "default": false
+   },
+   "validate_certs": {
+    "aliases": [
+     "tls_verify"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "cli_context": {
+    "type": "str"
+   },
+   "policy": {
+    "type": "str",
+    "choices": [
+     "always",
+     "missing"
+    ],
+    "default": "always"
+   },
+   "ignore_buildable": {
+    "type": "bool",
+    "default": false
+   },
+   "ignore_pull_failures": {
+    "type": "bool",
+    "default": false
+   },
+   "include_deps": {
+    "type": "bool",
+    "default": false
+   },
+   "services": {
+    "type": "list",
+    "elements": "str"
+   },
+   "project_src": {
+    "type": "path"
+   },
+   "project_name": {
+    "type": "str"
+   },
+   "files": {
+    "type": "list",
+    "elements": "path"
+   },
+   "definition": {
+    "type": "dict"
+   },
+   "env_files": {
+    "type": "list",
+    "elements": "path"
+   },
+   "profiles": {
+    "type": "list",
+    "elements": "str"
+   },
+   "check_files_existing": {
+    "type": "bool",
+    "default": true
+   }
+  },
+  "required_by": {
+   "definition": [
+    "project_name"
+   ]
+  },
+  "required_if": [],
+  "required_one_of": [
+   [
+    "definition",
+    "project_src"
+   ]
+  ],
+  "required_together": [
+   [
+    "client_cert",
+    "client_key"
+   ]
+  ]
+ },
  "community.docker.docker_container": {
   "mutually_exclusive": [],
   "options": {

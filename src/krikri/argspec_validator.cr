@@ -3,6 +3,7 @@ require "digest/sha1"
 require "big"
 require "./param_sentinels"
 require "./plugin_helpers/module_crash_wording"
+require "./plugin_helpers/bool_conversion"
 require "./python_literal"
 # The systemd unused-params warning below goes through
 # Krikri::ResultDisplay.emit_action_warning; without this require the
@@ -78,12 +79,12 @@ module Krikri
       !Krikri.lenient_boolean_true?(params["remote_src"]?)
     end
 
-    # convert_bool.py's BOOLEANS as Ansible's error message reprs them (a
-    # Python set iteration - order differs between module processes, so
-    # this fixed order is one Ansible emits; only the membership is stable).
-    BOOLEANS_REPR = %w['off' 1 'true' 'y' 0 'false' 'on' 'no' '1' 'yes' '0' 'n' 'f' 't']
-    REAL_TRUE     = %w[y yes on 1 true t]
-    REAL_FALSE    = %w[n no off 0 false f]
+    # convert_bool.py's boolean literals and BOOLEANS repr - owned by
+    # PluginHelpers::BoolConversion, the same owner every module-side
+    # plugin routes its bool wording through.
+    BOOLEANS_REPR = PluginHelpers::BoolConversion::BOOLEANS_REPR
+    REAL_TRUE     = PluginHelpers::BoolConversion::TRUE_STRINGS
+    REAL_FALSE    = PluginHelpers::BoolConversion::FALSE_STRINGS
 
     # The param wire is strings-only; an explicit YAML null rides as
     # NONE_SENTINEL and {{ omit }} removes the key entirely upstream.
@@ -2000,21 +2001,18 @@ module Krikri
     end
 
     private def bool_type_error(name : String, raw : String, kind : Symbol) : String?
+      conversion = PluginHelpers::BoolConversion
       if kind == :str
-        normalized = raw.downcase.strip
-        return nil if REAL_TRUE.includes?(normalized) || REAL_FALSE.includes?(normalized)
-        return "argument '#{name}' is of type str and we were unable to convert to bool: " \
-               "The value '#{raw}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}"
+        return nil if conversion.convertible?(raw)
+        return conversion.error(name, "str", conversion.detail(raw))
       end
       # A marked bigint is a native Python int, so convert_bool's boolean()
       # reports its digits and parameters.py names its class (issue #1980).
       if kind == :int
-        return "argument '#{name}' is of type int and we were unable to convert to bool: " \
-               "The value '#{bigint_text(raw)}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}"
+        return conversion.error(name, "int", conversion.detail(bigint_text(raw)))
       end
       if kind == :list || kind == :dict
-        return "argument '#{name}' is of type #{kind} and we were unable to convert to bool: " \
-               "<class '#{kind}'> cannot be converted to a bool"
+        return conversion.error(name, kind.to_s, "<class '#{kind}'> cannot be converted to a bool")
       end
       # Observed behavior: bool - already a boolean, nothing to convert.
       nil

@@ -53,7 +53,7 @@ describe "seport argument validation order" do
     })
 
     result["msg"].as_s.must_include(
-      "argument 'ignore_selinux_state' is of type <class 'str'> and we were unable to convert to bool")
+      "argument 'ignore_selinux_state' is of type str and we were unable to convert to bool")
     result["msg"].as_s.must_include("not a valid boolean")
   end
 

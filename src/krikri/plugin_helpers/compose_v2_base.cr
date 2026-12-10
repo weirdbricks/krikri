@@ -1,5 +1,6 @@
 require "json"
 require "../base_plugin"
+require "./ansible_arg_validation"
 require "./docker_client"
 require "./docker_cli_probe"
 require "./docker_common_args"
@@ -17,6 +18,7 @@ module Krikri
     # lives here once and each plugin adds only its own argspec and
     # command.
     abstract class ComposeV2BasePlugin < BasePlugin
+      include PluginHelpers::AnsibleArgValidation
       # Resolved in the plugin's execute: the project dir (given, or the
       # temp dir a definition: was written to) - the argv builders and
       # capture_cmd need it after the definition/proj_src logic ran.
@@ -144,8 +146,7 @@ module Krikri
           @project_src = write_definition(definition)
         else
           if project_src.nil? || project_src.empty?
-            return PluginResult.new(changed: false, failed: true,
-              msg: "one of the following is required: definition, project_src")
+            return required_one_of_error(["definition", "project_src"])
           end
           @project_src = expand_tilde(project_src)
         end

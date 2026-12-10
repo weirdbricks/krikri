@@ -53,13 +53,10 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_cli_probe"
-require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/compose_v2_base"
 
 module Krikri
   class DockerComposeV2Plugin < PluginHelpers::ComposeV2BasePlugin
-    include PluginHelpers::AnsibleArgValidation
-
     def execute : PluginResult
       check_mode = true?(@params["_ansible_check_mode"]?)
       state = @params["state"]? || "present"
@@ -155,8 +152,7 @@ module Krikri
         value = @params[param]? || CHOICE_DEFAULTS[param]?
         next if value.nil?
         next if allowed.includes?(value)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "value of #{param} must be one of: #{allowed.join(", ")}, got: #{value}")
+        return choices_error(param, allowed, value)
       end
       nil
     end

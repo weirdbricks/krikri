@@ -26,13 +26,10 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_cli_probe"
-require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/compose_v2_base"
 
 module Krikri
   class DockerComposeV2PullPlugin < PluginHelpers::ComposeV2BasePlugin
-    include PluginHelpers::AnsibleArgValidation
-
     POLICY_CHOICES = %w[always missing]
 
     def execute : PluginResult
@@ -90,8 +87,7 @@ module Krikri
 
     private def validate_choices(policy : String) : PluginResult?
       return nil if POLICY_CHOICES.includes?(policy)
-      PluginResult.new(changed: false, failed: true,
-        msg: "value of policy must be one of: #{POLICY_CHOICES.join(", ")}, got: #{policy}")
+      choices_error("policy", POLICY_CHOICES, policy)
     end
 
     # PullManager.__init__'s version gates: a non-default policy needs

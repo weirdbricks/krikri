@@ -213,6 +213,23 @@ describe Krikri::ArgspecValidator do
       "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
   end
 
+  # Issue #2508: a wrong-typed bool outranks a bad choices value, because
+  # ArgumentSpecValidator runs _validate_argument_types before
+  # _validate_argument_values. docker_compose_v2_pull had no spec entry,
+  # so its plugin-side choices check was the only gate and answered first
+  # (live-verified vs ansible-core 2.21.6, which reports the bool).
+  it "reports docker_compose_v2_pull's type error before its choices error" do
+    failure = Krikri::ArgspecValidator.validate(
+      "docker_compose_v2_pull", "community.docker.docker_compose_v2_pull",
+      {"project_src" => "/tmp", "check_files_existing" => "ubwley",
+       "ignore_buildable" => "false", "include_deps" => "false",
+       "policy" => "always_x", "ignore_buildable_bogus" => "false", "lts" => "true"}, vars)
+    failure.as(Failure).msg.must_equal(
+      "argument 'check_files_existing' is of type str and we were unable to convert to bool: " \
+      "The value 'ubwley' is not a valid boolean. Valid booleans include: " \
+      "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
+  end
+
   it "emits Ansible's exact int-conversion failure wording" do
     failure = Krikri::ArgspecValidator.validate(
       "apt", "ansible.builtin.apt",

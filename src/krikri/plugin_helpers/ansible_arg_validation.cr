@@ -1,6 +1,7 @@
 require "big"
 require "json"
 require "../base_plugin"
+require "./bool_conversion"
 
 module Krikri
   module PluginHelpers
@@ -17,18 +18,12 @@ module Krikri
       # same wording helpers without having to include the module.
       extend self
 
-      # convert_bool.py's BOOLEANS_TRUE / BOOLEANS_FALSE (the string
-      # members; int/bool members can't reach a plugin - wire values
-      # are always strings). boolean() lowercases and strips first.
-      REAL_TRUE  = %w[y yes on 1 true t]
-      REAL_FALSE = %w[n no off 0 false f]
-      # convert_bool.py's BOOLEANS, repr'd. It is a frozenset, so equal members
-      # collapse before it is printed: 1, 1.0 and True are one element (repr'd
-      # 1) and 0, 0.0 and False another (repr'd 0), leaving 14 entries. Ansible
-      # iterates the set, so the order differs between module processes
-      # (PYTHONHASHSEED); this fixed order is one of the orders real emits, and
-      # only the wording shape is deterministic.
-      BOOLEANS_REPR = %w['y' 'yes' 'on' '1' 'true' 't' 1 'n' 'no' 'off' '0' 'false' 'f' 0]
+      # convert_bool.py's boolean literals and BOOLEANS repr - the one
+      # owner is BoolConversion (see that module's block comment), exposed
+      # here under the names this module's callers already use.
+      REAL_TRUE     = BoolConversion::TRUE_STRINGS
+      REAL_FALSE    = BoolConversion::FALSE_STRINGS
+      BOOLEANS_REPR = BoolConversion::BOOLEANS_REPR
 
       # parameters.py's _check_type_int conversion parses the text with
       # decimal.Decimal and requires it to equal its own integer truncation,
@@ -46,8 +41,7 @@ module Krikri
       end
 
       def bool_convertible?(raw : String) : Bool
-        normalized = raw.downcase.strip
-        REAL_TRUE.includes?(normalized) || REAL_FALSE.includes?(normalized)
+        BoolConversion.convertible?(raw)
       end
 
       # parameters.py's _validate_argument_values rewrite: a value that
@@ -73,8 +67,7 @@ module Krikri
       # (live-verified through a bool-typed module option on 2.21.6).
       def bool_type_error(param : String, raw : String) : PluginResult
         PluginResult.new(changed: false, failed: true,
-          msg: "argument '#{param}' is of type str and we were unable to convert to bool: " \
-               "The value '#{raw}' is not a valid boolean. Valid booleans include: #{BOOLEANS_REPR.join(", ")}")
+          msg: BoolConversion.error(param, "str", BoolConversion.detail(raw)))
       end
 
       # Same native_type_name slot as bool_type_error; check_type_int's own
@@ -99,6 +92,13 @@ module Krikri
       def choices_error(param : String, allowed : Array(String), value : String) : PluginResult
         PluginResult.new(changed: false, failed: true,
           msg: "value of #{param} must be one of: #{allowed.join(", ")}, got: #{value}")
+      end
+
+      # parameters.py's check_required_one_of wording, members in the
+      # spec's own declaration order.
+      def required_one_of_error(names : Array(String)) : PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: "one of the following is required: #{names.join(", ")}")
       end
 
       def missing_required_error(missing : Array(String)) : PluginResult
