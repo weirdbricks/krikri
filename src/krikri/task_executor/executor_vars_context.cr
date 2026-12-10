@@ -5288,7 +5288,7 @@ module Krikri
       # the middle stanza with no extra level (live-captured 2.19.11).
       test_plugin_pattern = /\A(Error while resolving value for '[^']+': The test plugin '[^']+' failed): (.*)\z/m
       plugin_cause = nil
-      if (m = msg.match(test_plugin_pattern)) && !m[2].empty? && ConditionalEvaluator.chained_test_plugin_cause?(m[2])
+      if (m = msg.match(test_plugin_pattern)) && !m[2].empty? && PluginFailure.chained_cause?(m[2])
         l3 = m[1] + "."
         plugin_cause = m[2]
       end

@@ -19,5 +19,31 @@ module Krikri
     def message(kind : String, name : String, detail : String) : String
       "The #{kind} plugin '#{name}' failed: #{detail}"
     end
+
+    # ansible's Display walks the exception chain of a failed plugin, so a
+    # cause the plugin raised from inside its own Python `except` block
+    # becomes a separate innermost [ERROR] record, while a validation error
+    # it raised directly stays inline on the wrapper's own line
+    # (live-verified vs 2.21.6, issue #1365: the version test's comparison
+    # against the arguments it validates). Only the version test's
+    # comparison has been pinned as chained.
+    def self.chained_cause?(cause : String) : Bool
+      cause.starts_with?("Version comparison failed: ")
+    end
+
+    # Splits a wrapper's full text into the stanza real prints as its
+    # caused-by record and, when the plugin wrapped an underlying Python
+    # exception, the extra record that follows it. Shared by every surface
+    # that reports a test/filter plugin failure - a when: evaluation, a
+    # task arg's finalization and a template FILE's render alike (issues
+    # #1365, #2439, #2511) - so all of them split the chain identically
+    # instead of re-deriving it from the message text.
+    def self.split_chain(text : String) : {String, String?}
+      match = text.match(/\A(The (?:test|filter) plugin '[^']+' failed): (.*)\z/m)
+      return {text, nil} unless match
+      cause = match[2]
+      return {text, nil} unless chained_cause?(cause)
+      {"#{match[1]}.", cause}
+    end
   end
 end

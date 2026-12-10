@@ -9,6 +9,8 @@ require "./surrogate_escape"
 require "./base_action_plugin"
 require "./local_tmp"
 require "./template_syntax_error_text"
+require "./template_render_failure"
+require "./conditional_evaluator"
 
 module Krikri
   # Template Action Plugin
@@ -41,6 +43,23 @@ module Krikri
     # Krikri.template_type_error_wording answers for every such shape (nil
     # when it cannot state the Python name with certainty).
     @render_error_type_error : String? = nil
+
+    # Set alongside @render_error when the render died inside a TEST plugin
+    # (diodonfrost.ssh_hardening's sshd_config.j2 `is version(...)`,
+    # issue #2511): real's Jinja layer lets the plugin's own exception
+    # unwind out of the action plugin UNCAUGHT, so the task prints the
+    # crash shape with the plugin wrapper as its caused-by stanza, Origin
+    # the template FILE. Holds the wrapper stanza real prints (period
+    # included); the fatal msg flattens it with the cause below - see
+    # PluginFailure#split_chain.
+    @render_error_plugin_failure : String? = nil
+
+    # The wrapper's own cause when the plugin raised it from inside a
+    # Python `except` block (the version test's "Version comparison
+    # failed: ..."): real's Display walks the exception chain, so it
+    # becomes one more [ERROR] record after the wrapper (live-verified vs
+    # 2.21.6, issue #1365). nil for a cause the plugin raised directly.
+    @render_error_plugin_cause : String? = nil
 
     # Set alongside @render_error when the render died with the engine's
     # unknown-FILTER error ("unknown filter \"x\""): real 2.19.11 fails
@@ -251,80 +270,26 @@ module Krikri
       # also what makes a non-UTF-8 source land byte-identical.
       rendered_content = template_engine_would_render?(template_content) ? render_template(template_content, src) : template_content
       unless rendered_content
-        # An invalid `#jinja2:` directive line is an UNCAUGHT Python
-        # exception inside Ansible's template action plugin: the fatal
-        # dump's msg keeps the "Task failed: " wrapper while the [ERROR]
-        # block's cause stays bare and points at the TEMPLATE file's
-        # Origin (round 1500121, apolloclark.packetbeat's
-        # `#jinja2: trim_blocks: "true"` - a quoted string where the
-        # dataclass demands a bool).
-        if directive = @directive_error
-          return ActionResult.crash_failure(directive, src)
-        end
-        if @render_error_undefined && (msg = @render_error)
-          # Real's undefined-variable failure is an UNCAUGHT
-          # AnsibleUndefinedVariable unwinding out of the action plugin -
-          # the crash shape (fatal msg "Task failed: 'bind_addr' is
-          # undefined", live-verified, round 5300003
-          # wasilak.centos-hashiui), the [ERROR] block's cause carrying
-          # the bare wording (no "Failed to render template" wrapper) and
-          # the TEMPLATE file as its Origin... which real REPLACES with
-          # the failing VALUE's definition when that value is itself an
-          # unrendered `{{ }}` template (the executor's
-          # _ansible_undef_chain_origin looks it up - see #undef_chain).
-          # The engine's own "line N: " prefix is dropped: the bare
-          # ansible-core wording carries no line info.
-          return ActionResult.crash_failure(msg, src, undef_chain: true)
-        end
-        if wording = @render_error_type_error
-          # A TypeError from Python's own type rules - iterating a scalar
-          # ("Task failed: Error rendering template: 'NoneType' object is
-          # not iterable", live-verified, issue #274) or testing membership
-          # against one ("argument of type 'NoneType' is not iterable",
-          # issue #2427) - takes the same UNCAUGHT crash shape. No undef
-          # chain, though: a null value's Origin is the TEMPLATE file
-          # itself, unlike an undefined var's layered definition.
-          return ActionResult.crash_failure(wording, src)
-        end
-        if (msg = @render_error) && msg.starts_with?(TemplateSyntaxErrorText.wrap(TemplateDoTagScanner::UNKNOWN_TAG_DO))
-          # A `{% do %}` inside a variable's value is compiled by ansible
-          # when the template reads it: an uncaught TemplateSyntaxError
-          # with the crash shape, whose inner Origin is the variable's
-          # definition (live-verified, issue #322).
-          return ActionResult.crash_failure(msg, src, undef_chain: true)
-        end
-        if @render_error_unknown_var_filter && (msg = @render_error)
-          # An unknown filter inside a VARIABLE's value is compiled when the
-          # template reads it: the same uncaught-compile-error crash shape as
-          # the {% do %} branch above, with the chain's inner Origin the
-          # variable's definition rather than the template file (issue #709).
-          return ActionResult.crash_failure(msg, src, undef_chain: true)
-        end
-        if wording = @render_error_unknown_filter
-          # Same uncaught-compile-error shape for an unknown FILTER name
-          # inside the template file itself: "Task failed: Syntax error
-          # in template: No filter named 'x'.", the cause's Origin the
-          # template file at the failing tag's line (live-verified vs
-          # 2.21.6, issues #335 and #1988). No undef chain: the failing
-          # name is in the TEMPLATE text, not a variable value.
-          return ActionResult.crash_failure(wording, src, origin_line: @render_error_unknown_filter_line)
-        end
-        if wording = @render_error_lookup
-          # A lookup that cannot be resolved while the template reads a
-          # value unwinds out of real's action plugin UNCAUGHT: crash
-          # shape, the cause's Origin the template file
-          # (live-verified vs 2.21.6, issue #1531).
-          return ActionResult.crash_failure(wording, src)
-        end
-        if wording = @render_error_template_syntax
-          # The file did not compile: real's Jinja environment raises
-          # before any of it runs, an uncaught TemplateSyntaxError whose
-          # cause is tagged with the template file at the failing line
-          # (live-verified vs 2.21.6, issue #2109).
-          return ActionResult.crash_failure(wording, src, origin_line: @render_error_template_syntax_line)
-        end
-        detail = @render_error ? ": #{@render_error}" : ""
-        return ActionResult.failure("Failed to render template#{detail}")
+        # Every shape a failed render takes - which crash wording, which
+        # Origin its caused-by stanza points at, whether the executor must
+        # look up the failing value's own definition - is decided in one
+        # place (see Krikri::TemplateRenderFailure). This plugin only hands
+        # over what its own rescues observed.
+        return TemplateRenderFailure.result(TemplateRenderFailure::Observation.new(
+          template_path: src,
+          message: @render_error,
+          undefined: @render_error_undefined,
+          type_error: @render_error_type_error,
+          plugin_failure: @render_error_plugin_failure,
+          plugin_cause: @render_error_plugin_cause,
+          directive_error: @directive_error,
+          unknown_filter: @render_error_unknown_filter,
+          unknown_filter_line: @render_error_unknown_filter_line,
+          unknown_var_filter: @render_error_unknown_var_filter,
+          lookup: @render_error_lookup,
+          template_syntax: @render_error_template_syntax,
+          template_syntax_line: @render_error_template_syntax_line,
+        ))
       end
 
       # Calculate MD5 of rendered content
@@ -636,6 +601,13 @@ module Krikri
       nil
     rescue ex : KrikriJinja::TemplateError
       @render_error_type_error = Krikri.template_type_error_wording(ex.raw_message)
+      # A test plugin that raised inside the render arrives wrapped like a
+      # lookup plugin's failure does: recover the plugin's own wording from
+      # the engine's "line N: " wrapper, then split it into the stanza real
+      # prints and the cause record its Display chains behind it.
+      if detail = TestPluginError.executed_detail(ex.raw_message)
+        @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
+      end
       @render_error_undefined = ex.kind == KrikriJinja::ErrorKind::Undefined
       @render_error = ansible_wording(ex, line_prefix: !@render_error_undefined)
       # A failed render still trips what the top-level frame's prologue
