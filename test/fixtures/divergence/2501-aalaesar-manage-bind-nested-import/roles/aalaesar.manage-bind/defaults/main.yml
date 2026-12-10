@@ -1,0 +1,37 @@
+---
+
+# defaults file for bind9
+# host configuration
+bind_user:  bind
+bind_group: bind
+host_dns_srv: self
+
+# log directory
+bind_log_dir: /var/log/bind
+
+# Installation configuration
+bind_pkg_state: present
+bind_pkgs: ['bind9', 'dnsutils']
+bind_service_state: started
+bind_service_enabled: yes
+
+# Configs
+bind_configs_dir: /etc/bind
+bind_config_master_zones: []
+bind_config_default_zones: 'yes'
+RFC1918: no
+
+# Zones files
+bind_zones_dir: /var/lib/bind
+
+# Zones default configuration
+zones_config_ttl: 38400
+zones_config_refresh: 10800
+zones_config_retry: 3600
+zones_config_expire: 604800
+zones_config_minimum: 38400
+
+# remove unmanaged files to keep the server clean
+remove_unmanaged_files: true
+# initialise list of managed zone files :
+list_zone_files: []
