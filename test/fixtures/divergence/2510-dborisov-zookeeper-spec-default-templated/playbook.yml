@@ -1,0 +1,10 @@
+---
+# dborisov.zookeeper 2.0.0 (ubuntu, round29948712): the role's own defaults and
+# argument spec verbatim. The role's tasks install packages and configure the
+# service, which is real-host work the round already covers, and the
+# synthesized "Validating arguments" task fails before any of them run, so
+# they are replaced by one debug task.
+- hosts: local
+  gather_facts: false
+  roles:
+    - dborisov.zookeeper
