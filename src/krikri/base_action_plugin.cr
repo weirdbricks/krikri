@@ -161,6 +161,15 @@ module Krikri
     # 2.21.6, issue #1988).
     property? error_origin_line : Int32?
 
+    # The [ERROR] block's innermost cause record, when real's Display walks
+    # one more link past the crash text: a test plugin's own underlying
+    # exception (the version test's "Version comparison failed: ...") is
+    # raised from inside the plugin's Python `except` block, so it prints
+    # as a caused-by stanza of its own after the plugin wrapper
+    # (live-verified vs 2.21.6, issues #1365 and #2511). nil = the crash
+    # text is the chain's last record.
+    property? error_cause : String?
+
     # template:'s undefined-variable render failure (see TemplateAction
     # Plugin): the crash shape PLUS a request for the executor's chained
     # var-origin lookup. When the missing name is reached through a
@@ -178,6 +187,7 @@ module Krikri
                    @final_result : JSON::Any? = nil, @action_level : Bool = false,
                    @error_detail : String? = nil, @error_origin : String? = nil,
                    @error_origin_line : Int32? = nil,
+                   @error_cause : String? = nil,
                    @undef_chain : Bool = false)
     end
 

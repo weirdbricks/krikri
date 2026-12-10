@@ -2277,6 +2277,19 @@ module Krikri
           # AnsibleUndefinedVariable into an UnboundLocalError).
           cause.with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))
         end
+        if (cause_text = result["_ansible_error_cause"]?.try(&.as_s?)) && !cause_text.empty?
+          # A crash whose exception was raised from inside the failing
+          # plugin's own `except` block: real's Display walks the chain one
+          # link further, so the plugin wrapper's cause prints as its own
+          # record after the wrapper stanza, with no Origin of its own
+          # (live-verified vs 2.21.6: the version test's "Version
+          # comparison failed: ...", issues #1365 and #2511). The leaf's
+          # non-following placeholder link stops the collapse from folding
+          # the wrapper and its cause into one "... failed: <cause>" line.
+          leaf = ErrorBlock::Node.new(cause_text)
+          leaf.with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))
+          cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, leaf)
+        end
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
         return
       end

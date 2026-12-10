@@ -3785,21 +3785,9 @@ module Krikri
     # error: ansible-core wraps test exceptions as "The test plugin
     # 'ansible.builtin.<name>' failed: <inner>".
     private def self.version_test_fail(test_name : String, inner : String) : NoReturn
-      raise TestPluginError.new(
-        PluginFailure.message("test", "ansible.builtin.#{test_name}", inner),
-        chained_test_plugin_cause?(inner) ? inner : nil
-      )
-    end
-
-    # Whether a test plugin's cause is one ansible renders as its own
-    # innermost [ERROR] stanza. Its Display walks the exception chain, so
-    # only a cause the plugin raised from inside an `except` block becomes
-    # a record of its own; ansible's version test does that exactly once,
-    # around the comparison itself ("Version comparison failed: ..."),
-    # while its validation errors are raised directly and stay inline
-    # (live-verified vs 2.21.6, issue #1365).
-    def self.chained_test_plugin_cause?(cause : String) : Bool
-      cause.starts_with?("Version comparison failed: ")
+      text = PluginFailure.message("test", "ansible.builtin.#{test_name}", inner)
+      _, cause = PluginFailure.split_chain(text)
+      raise TestPluginError.new(text, cause)
     end
 
     private def self.evaluate_version_test(left_expr : String, test_name : String, positional : Array(String), kwargs : Hash(String, String), vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool
@@ -4072,11 +4060,10 @@ module Krikri
       # keeps the test-plugin framing around its error.
       VariableSubstitutor::FilterCore.loose_version_cmp(a, b)
     rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
-      raise TestPluginError.new(
-        PluginFailure.message("test", "ansible.builtin.#{test_name}",
-          "Version comparison failed: #{ex.message}"),
-        "Version comparison failed: #{ex.message}"
-      )
+      text = PluginFailure.message("test", "ansible.builtin.#{test_name}",
+        "Version comparison failed: #{ex.message}")
+      _, cause = PluginFailure.split_chain(text)
+      raise TestPluginError.new(text, cause)
     end
 
     private def self.evaluate_in(condition : String, vars : Hash(String, JSON::Any), raise_undefined : Bool = false) : Bool

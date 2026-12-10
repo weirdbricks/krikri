@@ -1532,6 +1532,9 @@ module Krikri
               failed["_ansible_error_origin_line"] = origin_line
             end
           end
+          if cause = action_result.error_cause?
+            failed["_ansible_error_cause"] = cause
+          end
           if undef_origin = undef_chain_result_origin(handler, action_result, host)
             failed["_ansible_undef_chain_origin"] = undef_origin
           end
