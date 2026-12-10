@@ -660,12 +660,26 @@ module Krikri
     # #parse_module_params. Bare "command"/"shell" is included
     # defensively alongside the resolved FQCN forms, in case this is
     # ever reached before module_name resolution.
+    #
+    # This is exactly ansible-core's FREEFORM_ACTIONS (constants.py's
+    # MODULE_REQUIRE_ARGS plus WIN_MOVED, prefixed by add_internal_fqcns)
+    # because it also decides parse_kv's check_raw for the legacy k=v
+    # merge deprecation: a module missing from here has its free-form
+    # string read as `key=value` params, so a PowerShell command line's
+    # own `/InstallationType=AllUsers` tokens were named in a
+    # deprecation real never prints for win_shell (issue #2524,
+    # dockpack.base_conda's `win_shell: ... /AddToPath=1 /S /D=...`
+    # beside `args:`).
     RAW_COMMAND_MODULES = {
       "command", "shell", "script", "raw",
+      "win_command", "win_shell",
       "ansible.builtin.command", "ansible.builtin.shell",
       "ansible.legacy.command", "ansible.legacy.shell",
       "ansible.builtin.script", "ansible.legacy.script",
       "ansible.builtin.raw", "ansible.legacy.raw",
+      "ansible.builtin.win_command", "ansible.builtin.win_shell",
+      "ansible.legacy.win_command", "ansible.legacy.win_shell",
+      "ansible.windows.win_command", "ansible.windows.win_shell",
     }
 
     # Ansible module aliases - a second FQCN (or bare name) that

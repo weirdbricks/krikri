@@ -95,6 +95,58 @@ describe "legacy k=v merge deprecation" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
+  # The free-form family is ansible-core's FREEFORM_ACTIONS, which reaches
+  # beyond the posix four to win_command/win_shell (constants.py's
+  # MODULE_REQUIRE_ARGS + WIN_MOVED). Without them in RAW_COMMAND_MODULES a
+  # PowerShell command line's own `/InstallationType=AllUsers` tokens read
+  # as k=v keys and named a deprecation real never prints (issue #2524,
+  # dockpack.base_conda), while a real command special like `chdir=` still
+  # does warn - live-verified vs 2.21.6 for both the bare and FQCN
+  # spellings.
+  it "keeps win_shell and win_command free-form too" do
+    playbook = File.tempname("legacy-kv-merge-win", ".yml")
+    File.write(playbook, <<-YAML)
+      - name: repro
+        hosts: localhost
+        gather_facts: false
+        tasks:
+          - name: win shell installer
+            win_shell: 'C:\\dl\\miniconda.exe /InstallationType=AllUsers /AddToPath=1 /S'
+            args:
+              chdir: C:\\dl
+            when: false
+          - name: windows fqcn shell
+            ansible.windows.win_shell: 'C:\\dl\\miniconda.exe /InstallationType=AllUsers /S'
+            args:
+              chdir: C:\\dl
+            when: false
+          - name: win command kv
+            win_command: sc.exe query WinDefend X=1
+            args:
+              chdir: C:\\dl
+            when: false
+          - name: win shell command special
+            win_shell: Uninstall-WindowsFeature chdir=/tmp
+            args:
+              creates: /tmp/marker
+            when: false
+      YAML
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: stdout, error: stderr)
+    err = stderr.to_s
+
+    err.wont_include("'/AddToPath'")
+    err.wont_include("'/InstallationType'")
+    err.wont_include("'X'")
+    err.scan(/Merging legacy k=v args/).size.must_equal(1)
+    err.must_include("[DEPRECATION WARNING]: Merging legacy k=v args ('chdir') into task args.")
+    stdout.to_s.must_include("PLAY RECAP")
+  ensure
+    File.delete(playbook) if playbook && File.exists?(playbook)
+  end
+
   # Display dedups by full text (header + Origin + help): a looped task
   # warns once despite running per item, while two tasks whose texts
   # differ only by Origin each warn - the issue's own shape (its two
