@@ -68,7 +68,7 @@ module Krikri
       recreate = @params["recreate"]? || "auto"
       # AnsibleModule validation order (arg_spec.ArgumentSpecValidator
       # .validate): mutually_exclusive -> type conversion -> choices ->
-      # required_one_of -> required_by.
+      # required_together -> required_one_of -> required_by.
       if err = validate_mutually_exclusive
         return err
       end
@@ -78,6 +78,10 @@ module Krikri
       end
 
       if err = validate_choices
+        return err
+      end
+
+      if err = validate_required_together
         return err
       end
 

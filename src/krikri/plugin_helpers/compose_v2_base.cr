@@ -2,6 +2,7 @@ require "json"
 require "../base_plugin"
 require "./docker_client"
 require "./docker_cli_probe"
+require "./docker_common_args"
 
 module Krikri
   module PluginHelpers
@@ -57,23 +58,21 @@ module Krikri
       # One parsed stderr event - the Ansible module's Event namedtuple.
       record Event, type : String, id : String, status : String?, msg : String? = nil
 
-      # Ansible module's mutually_exclusive: [(definition, project_src),
-      # (definition, files)] - key-presence based (count_terms intersects
-      # parameter names, not values).
+      # Real's merged mutually_exclusive list is _common_cli.py's
+      # docker_host|cli_context followed by _compose_v2.py's own pairs -
+      # key-presence based (count_terms intersects parameter names, not
+      # values), and all failing groups reported in that order.
       private def validate_mutually_exclusive : PluginResult?
-        return nil unless @params["definition"]?
-        if @params["project_src"]?
-          return mutually_exclusive_error("definition", "project_src")
-        end
-        if @params["files"]?
-          return mutually_exclusive_error("definition", "files")
-        end
-        nil
+        PluginHelpers::DockerCommonArgs.mutually_exclusive_failure(@params,
+          [%w[definition project_src], %w[definition files]])
       end
 
-      private def mutually_exclusive_error(a : String, b : String) : PluginResult
-        PluginResult.new(changed: false, failed: true,
-          msg: "parameters are mutually exclusive: #{a}|#{b}")
+      # _util.py's DOCKER_REQUIRED_TOGETHER, which real checks after the
+      # type/choices passes but BEFORE required_one_of - so a compose task
+      # with only one of the cert/key pair reports that pair rather than the
+      # definition/project_src gate.
+      private def validate_required_together : PluginResult?
+        PluginHelpers::DockerCommonArgs.required_together_failure(@params)
       end
 
       # Incoming YAML type of a param value as it arrives on the wire (a

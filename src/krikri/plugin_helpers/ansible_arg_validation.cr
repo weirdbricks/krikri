@@ -13,6 +13,10 @@ module Krikri
     # order and only ever surfaces errors[0]); this module only owns
     # the per-check wording so the copies can't drift apart.
     module AnsibleArgValidation
+      # Module-level too: the shared docker spec groups decide through these
+      # same wording helpers without having to include the module.
+      extend self
+
       # convert_bool.py's BOOLEANS_TRUE / BOOLEANS_FALSE (the string
       # members; int/bool members can't reach a plugin - wire values
       # are always strings). boolean() lowercases and strips first.
@@ -105,6 +109,24 @@ module Krikri
       def required_together_error(group : Array(String)) : PluginResult
         PluginResult.new(changed: false, failed: true,
           msg: "parameters are required together: #{group.join(", ")}")
+      end
+
+      # validation.py's check_mutually_exclusive collects EVERY group whose
+      # members are all supplied into ONE message, in the merged spec's group
+      # order (live-verified against 2.21.6: docker_compose_v2 given
+      # docker_host+cli_context+definition+project_src+files reports all
+      # three groups, comma-joined).
+      def mutually_exclusive_error(failing : Array(Array(String))) : PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: "parameters are mutually exclusive: #{failing.map { |group| group.join("|") }.join(", ")}")
+      end
+
+      def mutually_exclusive_failure(params : Hash(String, String), groups : Array(Array(String))) : PluginResult?
+        failing = groups.select do |group|
+          group.all? { |name| !params[name]?.nil? }
+        end
+        return nil if failing.empty?
+        mutually_exclusive_error(failing)
       end
 
       # Real UnsupportedError tail - the live-verified format (bookworm

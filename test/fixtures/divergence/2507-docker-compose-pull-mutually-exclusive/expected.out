@@ -1,0 +1,18 @@
+
+PLAY [Krikri-playbook-generator: multi-task #0.0] ******************************
+
+TASK [Docker_compose_v2_pull #0.0] *********************************************
+[ERROR]: Task failed: Module failed: parameters are mutually exclusive: docker_host|cli_context
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: 'Docker_compose_v2_pull #0.0'
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: docker_host|cli_context"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

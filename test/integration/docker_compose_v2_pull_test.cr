@@ -71,6 +71,45 @@ describe "docker_compose_v2_pull plugin" do
     result["msg"].as_s.must_include("one of the following is required")
   end
 
+  # Issue #2507: _common_cli.py prepends docker_host|cli_context to the
+  # merged mutually_exclusive list, and real checks that before
+  # required_one_of, so this task reports the exclusion, not the missing
+  # definition/project_src pair (live-verified against 2.21.6 +
+  # community.docker 5.2.1).
+  it "reports docker_host+cli_context instead of the required_one_of gate" do
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "cli_context"  => "fsahnk",
+      "docker_host"  => "hjxyri",
+      "policy"       => "always",
+      "project_name" => "uoinoh",
+      "client_key"   => "/tmp/kpg-work/out3.cfg",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  it "reports every failing mutual-exclusion group in merged-spec order" do
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "docker_host"  => "hjxyri",
+      "cli_context"  => "fsahnk",
+      "definition"   => %({"services": {"foo": {"image": "alpine"}}}),
+      "project_name" => "uoinoh",
+      "project_src"  => "/tmp/kpg-work",
+      "files"        => %(["compose.yaml"]),
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "parameters are mutually exclusive: docker_host|cli_context, definition|project_src, definition|files")
+  end
+
+  it "reports the cert/key pair before the required_one_of gate" do
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "client_key" => "/tmp/kpg-work/out3.cfg",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are required together: client_cert, client_key")
+  end
+
   it "rejects an invalid policy choice before touching the CLI" do
     result = PluginSpecHelper.run("docker_compose_v2_pull", {
       "project_src" => "/tmp",

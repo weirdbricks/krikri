@@ -40,12 +40,16 @@ module Krikri
       policy = @params["policy"]? || "always"
       # AnsibleModule validation order (arg_spec.ArgumentSpecValidator
       # .validate): mutually_exclusive -> type conversion -> choices ->
-      # required_one_of -> required_by.
+      # required_together -> required_one_of -> required_by.
       if err = validate_mutually_exclusive
         return err
       end
 
       if err = validate_choices(policy)
+        return err
+      end
+
+      if err = validate_required_together
         return err
       end
 

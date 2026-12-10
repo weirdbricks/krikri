@@ -6,6 +6,7 @@ require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/docker_ref"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_cli_probe"
+require "../src/krikri/plugin_helpers/docker_common_args"
 
 module Krikri
   # docker_image_build plugin - builds a Docker image via the `docker
@@ -507,22 +508,12 @@ module Krikri
     # _common_cli.py adds ("docker_host", "cli_context") to EVERY
     # CLI-client module's mutually_exclusive list.
     private def validate_mutually_exclusive : PluginResult?
-      if @params["docker_host"]? && @params["cli_context"]?
-        return PluginResult.new(changed: false, failed: true,
-          msg: "parameters are mutually exclusive: docker_host|cli_context")
-      end
-      nil
+      PluginHelpers::DockerCommonArgs.mutually_exclusive_failure(@params)
     end
 
     # _util.py's DOCKER_REQUIRED_TOGETHER, shared by every docker module.
     private def validate_required_together : PluginResult?
-      has_cert = @params["client_cert"]? || @params["cert_path"]? || @params["tls_client_cert"]?
-      has_key = @params["client_key"]? || @params["key_path"]? || @params["tls_client_key"]?
-      if (has_cert || has_key) && !(has_cert && has_key)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "parameters are required together: client_cert, client_key")
-      end
-      nil
+      PluginHelpers::DockerCommonArgs.required_together_failure(@params)
     end
 
     # Real _list_no_log_values: walks every list-of-dict param with a
