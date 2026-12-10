@@ -1,0 +1,31 @@
+
+PLAY [Krikri-playbook-generator: multi-task #29] *******************************
+
+TASK [Create the source tree] **************************************************
+changed: [localhost]
+
+TASK [Seed the archive source] *************************************************
+changed: [localhost]
+
+TASK [Archive #29.0] ***********************************************************
+changed: [localhost]
+
+TASK [Read the gzip header's FLG byte] *****************************************
+ok: [localhost]
+
+TASK [Report whether the gzip header carries an FNAME field] *******************
+ok: [localhost] => {
+    "msg": "FNAME=True"
+}
+
+TASK [Measure the uncompressed tar] ********************************************
+ok: [localhost]
+
+TASK [Report the uncompressed tar's length] ************************************
+ok: [localhost] => {
+    "msg": "TAR=10240"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

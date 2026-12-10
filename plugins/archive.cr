@@ -11,7 +11,9 @@ require "system/user"
 require "system/group"
 require "openssl/digest"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/archive_gzip"
 require "../src/krikri/plugin_helpers/archive_paths"
+require "../src/krikri/plugin_helpers/archive_tar"
 
 module Krikri
   # Archive plugin - compresses/archives files and directories.
@@ -61,13 +63,15 @@ module Krikri
   #
   # Not implemented: unsafe_writes.
   #
-  # All five formats are now built and read natively: Crystar for tar,
-  # Compress::Gzip/Compress::Zip from Crystal's own standard library,
-  # naqvis/xz.cr (a real liblzma C binding) for xz, and weirdbricks/bz2.cr
-  # (a real libbz2 C binding, written for this project after a shard
-  # search turned up nothing usable - the only prior bz2 shard,
-  # jhbadger/Bzip, is itself a shell wrapper around `bzcat` with no writer,
-  # not a real implementation) for bz2. This matches Ansible's own
+  # All five formats are now built and read natively: ArchiveTar (a
+  # faithful port of Python tarfile's PAX_FORMAT output) for the tar bytes,
+  # Crystar for reading a tar back, ArchiveGzip for the gzip header
+  # Python's gzip module writes, Compress::Zip from Crystal's own standard
+  # library, naqvis/xz.cr (a real liblzma C binding) for xz, and
+  # weirdbricks/bz2.cr (a real libbz2 C binding, written for this project
+  # after a shard search turned up nothing usable - the only prior bz2
+  # shard, jhbadger/Bzip, is itself a shell wrapper around `bzcat` with no
+  # writer, not a real implementation) for bz2. This matches Ansible's own
   # archive module, which uses Python's tarfile/zipfile stdlib rather than
   # shelling out too - no format shells out anymore.
   #
@@ -338,7 +342,7 @@ module Krikri
       build_result = if single_compress
                        build_compress(found_paths[0], format, tmp_dest, File.basename(dest))
                      else
-                       build_archive(root, members, format, tmp_dest)
+                       build_archive(root, members, format, tmp_dest, File.basename(dest))
                      end
 
       unless build_result
@@ -520,24 +524,13 @@ module Krikri
         end
         true
       else
+        # Python's `gzip.open(dest, "wb")` at its default level 9, whose
+        # FNAME/MTIME/XFL header fields are part of the file's size - see
+        # ArchiveGzip (issue #2521).
         File.open(tmp_dest, "w") do |file|
-          Compress::Gzip::Writer.open(file, level: Compress::Gzip::BEST_COMPRESSION) do |gzio|
-            # Python's gzip.open(<dest>, "wb") names the stream after the
-            # DESTINATION file it was handed, so real's dest carries that
-            # basename in its FNAME header field - and therefore has a
-            # different, observable size (stat/gzip -l) than a header-less
-            # stream. The level is Python's own gzip default (9).
-            gzio.header.name = dest_basename
-            File.open(source) { |src| IO.copy(src, gzio) }
-          end
-        end
-        # Crystal's gzip header hardcodes the XFL byte to 0; Python writes
-        # 2 at level 9 (RFC 1952: 2 = maximum compression). The remaining
-        # header differences are then only the MTIME stamp, which real
-        # itself writes from the wall clock and rewrites on every run.
-        File.open(tmp_dest, "r+") do |file|
-          file.seek(8)
-          file.write_byte(2_u8)
+          gzip = PluginHelpers::ArchiveGzip.new(file, dest_basename)
+          File.open(source) { |src| IO.copy(src, gzip) }
+          gzip.close
         end
         true
       end
@@ -550,7 +543,7 @@ module Krikri
     # their own - each entry, files and directories alike, is already
     # listed explicitly by `collect_members`, so recursing too would
     # double-include children).
-    private def build_archive(root : String, members : Array(String), format : String, tmp_dest : String) : Bool
+    private def build_archive(root : String, members : Array(String), format : String, tmp_dest : String, dest_basename : String) : Bool
       relative_members = members.map { |member| member.starts_with?(root) ? member[root.size..-1] : member }
       return false if relative_members.empty?
 
@@ -558,21 +551,31 @@ module Krikri
       when "zip"
         build_zip(root, members, relative_members, tmp_dest)
       else
-        build_tar(root, members, relative_members, tmp_dest, format)
+        build_tar(members, relative_members, tmp_dest, format, dest_basename)
       end
     end
 
-    private def build_tar(root : String, members : Array(String), relative_members : Array(String), tmp_dest : String, format : String) : Bool
+    # The tar bytes come from ArchiveTar so they match Python's tarfile in
+    # PAX_FORMAT, and a gz archive is wrapped by ArchiveGzip so its header
+    # matches Python's gzip stream - both are part of the file size the
+    # module reports and the comparison harnesses hashes (issue #2521). The
+    # gzip spool's FNAME field names the destination, not the temporary the
+    # archive is built in, because real archive.py hands tarfile the
+    # destination path itself.
+    private def build_tar(members : Array(String), relative_members : Array(String), tmp_dest : String, format : String, dest_basename : String) : Bool
+      entries = tar_members(members, relative_members)
       File.open(tmp_dest, "w") do |file|
         case format
         when "gz"
-          Compress::Gzip::Writer.open(file) { |gzio| write_tar_entries(gzio, root, members, relative_members) }
+          gzip = PluginHelpers::ArchiveGzip.new(file, dest_basename)
+          PluginHelpers::ArchiveTar.write(gzip, entries)
+          gzip.close
         when "xz"
-          Compress::XZ::Writer.open(file) { |xzio| write_tar_entries(xzio, root, members, relative_members) }
+          Compress::XZ::Writer.open(file) { |xzio| PluginHelpers::ArchiveTar.write(xzio, entries) }
         when "bz2"
-          Compress::BZ2::Writer.open(file) { |bz2| write_tar_entries(bz2, root, members, relative_members) }
+          Compress::BZ2::Writer.open(file) { |bz2| PluginHelpers::ArchiveTar.write(bz2, entries) }
         else
-          write_tar_entries(file, root, members, relative_members)
+          PluginHelpers::ArchiveTar.write(file, entries)
         end
       end
       true
@@ -580,15 +583,44 @@ module Krikri
       false
     end
 
-    private def write_tar_entries(io : IO, root : String, members : Array(String), relative_members : Array(String)) : Nil
-      Crystar::Writer.open(io) do |tar|
-        members.each_with_index do |member, i|
-          info = info_for(member)
-          tar.write_header(tar_header_for(info, relative_members[i], member))
-          if !info.directory? && !info.symlink?
-            File.open(member) { |src| tar.write(src.gets_to_end.to_slice) }
-          end
-        end
+    # A symlink member (e.g. robertdebock.backup's own default /var/spool
+    # target - Debian's /var/spool/mail -> ../mail) is a SYMLINK entry
+    # carrying the link target, matching tarfile's own
+    # `dereference=False` lstat behaviour; reading it as a plain file (the
+    # pre-Crystar code) raised for one pointing at a DIRECTORY and took the
+    # whole build down instead of keeping Ansible's per-member tolerance.
+    # A directory member's name ends in "/": tarfile's TarInfo.get_info
+    # appends one to every DIRTYPE header, whatever arcname it was given.
+    private def tar_members(members : Array(String), relative_members : Array(String)) : Array(PluginHelpers::ArchiveTar::Member)
+      members.map_with_index do |member, index|
+        info = info_for(member)
+        uid = info.owner_id.to_i32? || 0
+        gid = info.group_id.to_i32? || 0
+        symlink = info.symlink?
+        directory = info.directory? && !symlink
+        typeflag = if symlink
+                     '2'
+                   elsif directory
+                     '5'
+                   else
+                     '0'
+                   end
+        name = relative_members[index]
+        name += "/" if directory && !name.ends_with?('/')
+
+        PluginHelpers::ArchiveTar::Member.new(
+          name: name,
+          path: member,
+          mode: info.permissions.value.to_i64,
+          uid: uid.to_i64,
+          gid: gid.to_i64,
+          size: symlink || directory ? 0_i64 : info.size,
+          mtime: info.modification_time,
+          typeflag: typeflag,
+          link_name: symlink ? (File.readlink(member) rescue "") : "",
+          uname: uname_for(uid),
+          gname: gname_for(gid),
+        )
       end
     end
 
@@ -607,46 +639,6 @@ module Krikri
 
     private def gname_for(gid : Int32) : String
       @gname_cache.fetch(gid) { @gname_cache[gid] = System::Group.find_by?(id: gid.to_s).try(&.name) || "" }
-    end
-
-    # A symlink member (e.g. robertdebock.backup's own default /var/spool
-    # target - Debian's /var/spool/mail -> ../mail) previously hit
-    # `File.open(member)` (which, like Ansible's own os.stat-based
-    # walk, follows symlinks) trying to read it as a plain file - for a
-    # symlink pointing at a DIRECTORY, that raises, and the single
-    # top-level `rescue => false` around the whole archive build turned
-    # one bad member into a total build failure instead of
-    # Ansible's own per-member error tolerance (community.general.
-    # archive.py's `Archive#add` catches per-path exceptions and keeps
-    # going). Emit a real SYMLINK tar entry instead (matching Python's
-    # own tarfile.add default `dereference=False`) - no content to
-    # write, just the resolved link target.
-    private def tar_header_for(info : File::Info, archive_name : String, member : String) : Crystar::Header
-      uid = info.owner_id.to_i32? || 0
-      gid = info.group_id.to_i32? || 0
-
-      h = Crystar::Header.new(
-        name: archive_name,
-        mode: info.permissions.value.to_i64,
-        mod_time: info.modification_time,
-        uid: uid,
-        gid: gid,
-        uname: uname_for(uid),
-        gname: gname_for(gid),
-      )
-
-      if info.symlink?
-        h.flag = Crystar::SYMLINK.ord.to_u8
-        h.link_name = (File.readlink(member) rescue "")
-      elsif info.directory?
-        h.flag = Crystar::DIR.ord.to_u8
-        h.name += "/" unless h.name.ends_with?('/')
-      else
-        h.flag = Crystar::REG.ord.to_u8
-        h.size = info.size
-      end
-
-      h
     end
 
     private def build_zip(root : String, members : Array(String), relative_members : Array(String), tmp_dest : String) : Bool
