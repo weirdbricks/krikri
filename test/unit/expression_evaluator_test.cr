@@ -1752,7 +1752,13 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     assert_raises_message(Krikri::PlusMinusOperandError, /unsupported operand type\(s\) for \//) do
       evaluator.evaluate("str_num / 17.3")
     end
-    assert_raises_message(Krikri::PlusMinusOperandError, /unsupported operand type\(s\) for \//) do
+    # A MISSING operand is an undefined READ in real Jinja2 (Python never
+    # runs the division), so ansible reports the name itself - live-verified
+    # vs 2.21.6: `{{ missing_var / 2 }}` fails arg finalization with
+    # "'missing_var' is undefined", not Python's operand TypeError
+    # (issue #2512). This assertion pinned krikri's own operand-TypeError
+    # wording before the fix.
+    assert_raises_message(Krikri::UndefinedVariableError, /'missing_var' is undefined/) do
       evaluator.evaluate("missing_var / 2")
     end
   end
@@ -2548,6 +2554,36 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
         "unsupported operand type(s) for -: 'int' and '_OmitType'") do
         evaluator.evaluate("1 - omit")
       end
+    end
+  end
+
+  # issue #2512 (elan.opencast_repository): `'%02d' % (missing | int)` is
+  # delegated to krikri-jinja first, which fails on the undefined read the
+  # way real Jinja2's `int` filter does (do_int only traps TypeError/
+  # ValueError; `int(Undefined)` raises UndefinedError). The delegation's
+  # rescue used to treat that as an engine-capability gap and re-evaluate
+  # on the lenient hand-rolled path, where the missing name is nil, `int`
+  # answers its 0 default and the hand-rolled `%` (numeric modulo only)
+  # failed as "unsupported operand type(s) for %: 'str' and 'int'" -
+  # ansible names the variable instead.
+  describe "undefined reads inside a `%` expression" do
+    private def evaluator
+      v = Hash(String, JSON::Any).new
+      v["v"] = JSON::Any.new(4.0)
+      Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
+    end
+
+    it "names the undefined variable instead of reporting the operand TypeError" do
+      assert_raises_message(Krikri::UndefinedVariableError, /'undef_var' is undefined/) do
+        evaluator.evaluate("'%02d' % (undef_var | int)")
+      end
+      assert_raises_message(Krikri::UndefinedVariableError, /'undef_var' is undefined/) do
+        evaluator.evaluate("7 % undef_var")
+      end
+    end
+
+    it "still renders a defined operand through Python's str-int formatting" do
+      evaluator.evaluate("'%02d' % (v | int)").must_equal("04")
     end
   end
 

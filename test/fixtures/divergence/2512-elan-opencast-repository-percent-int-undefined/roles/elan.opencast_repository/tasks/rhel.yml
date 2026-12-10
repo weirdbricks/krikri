@@ -1,0 +1,35 @@
+---
+- name: Install opencast repository
+  ansible.builtin.yum_repository:
+    file: opencast
+    name: "opencast-{{ item }}"
+    description: "Opencast RHEL $releasever Repository - {{ item }}"
+    baseurl: "https://pkg.opencast.org/rpms/release/el/$releasever/oc-{{ repository_version }}/{{ item }}"
+    enabled: "{{ opencast_repository_enabled_release }}"
+    gpgcheck: true
+    gpgkey: "https://pkg.opencast.org/gpgkeys/opencast-{{ repository_version }}-rpm.key"
+  vars:
+    repository_version: '{{ "%02d" % (opencast_version_major | int) }}'
+  loop:
+    - x86_64
+    - noarch
+
+- name: Install opencast testing repository
+  ansible.builtin.yum_repository:
+    file: opencast-testing
+    name: "opencast-testing-{{ item }}"
+    description: "Opencast RHEL $releasever Testing Repository - {{ item }}"
+    baseurl: "https://pkg.opencast.org/rpms/testing/el/$releasever/oc-{{ repository_version }}/{{ item }}"
+    enabled: "{{ opencast_repository_enabled_testing }}"
+    gpgcheck: true
+    gpgkey: "https://pkg.opencast.org/gpgkeys/opencast-{{ repository_version }}-rpm.key"
+  vars:
+    repository_version: "{{ '%02d' % (opencast_version_major | int) }}"
+  loop:
+    - x86_64
+    - noarch
+
+- name: Install epel repository
+  ansible.builtin.package:
+    name: epel-release
+  when: opencast_repository_enable_epel | bool
