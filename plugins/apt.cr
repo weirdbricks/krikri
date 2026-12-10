@@ -9,6 +9,7 @@ require "../src/krikri/plugin_helpers/apt_deb_install"
 require "../src/krikri/plugin_helpers/apt_locale"
 require "../src/krikri/plugin_helpers/apt_package_glob"
 require "../src/krikri/plugin_helpers/apt_package_name"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # APT Plugin - Debian/Ubuntu package management
@@ -400,19 +401,8 @@ module Krikri
           # prefetch-ENOENT shape below but with argv[0]='install' as the
           # failed exec name (b'install' in the [ERROR] block).
           if remote_exec("command -v install")[:exit_code] != 0
-            result = PluginResult.new(
-              changed: false,
-              failed: true,
-              msg: "Error executing command.",
-              cmd: cmd_string,
-              rc: 2,
-              stdout: "",
-              stderr: "",
-              stdout_lines: [] of String,
-              stderr_lines: [] of String,
-              key_order: ["changed", "cmd", "msg", "rc", "stderr", "stderr_lines", "stdout", "stdout_lines"],
-              _ansible_error_detail: "Error executing command: [Errno 2] No such file or directory: b'install'"
-            )
+            result = PluginHelpers::RunCommandFailure.exec_failure_detail("install", 2, cmd_string,
+              key_order: ["changed", "cmd", "msg", "rc", "stderr", "stderr_lines", "stdout", "stdout_lines"])
             result.extra["warnings"] = JSON.parse([warning].to_json)
             return result
           end
@@ -449,19 +439,8 @@ module Krikri
         # the module warns about the python3-apt auto-install it was
         # attempting before failing.
         @omit_cache_updated = true
-        result = PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Error executing command.",
-          cmd: "update",
-          rc: 2,
-          stdout: "",
-          stderr: "",
-          stdout_lines: [] of String,
-          stderr_lines: [] of String,
-          key_order: ["changed", "cmd", "msg", "rc", "stderr", "stderr_lines", "stdout", "stdout_lines"],
-          _ansible_error_detail: "Error executing command: [Errno 2] No such file or directory: b'update'"
-        )
+        result = PluginHelpers::RunCommandFailure.exec_failure_detail("update", 2, "update",
+          key_order: ["changed", "cmd", "msg", "rc", "stderr", "stderr_lines", "stdout", "stdout_lines"])
         result.extra["warnings"] = JSON.parse(["Updating cache and auto-installing missing dependency: python3-apt"].to_json)
         return result
       end

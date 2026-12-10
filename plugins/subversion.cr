@@ -28,6 +28,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/krikri_jinja_filters"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   class SubversionPlugin < BasePlugin
@@ -298,16 +299,12 @@ module Krikri
 
     # basic.py's OSError handler for a command Popen could not spawn.
     private def spawn_error(path : String, errno : Int32, argv : Array(String)) : PluginResult
-      reason = errno == 13 ? "Permission denied" : "No such file or directory"
-      PluginResult.new(changed: false, failed: true, msg: "Error executing command.",
-        cmd: reported_cmd(argv), rc: errno, stdout: "", stdout_lines: [] of String,
-        stderr: "", stderr_lines: [] of String,
-        # real: fail_json(rc=errno, stdout='', stderr='', msg=..., cmd=...,
-        # exception=ex) - kwargs lead in call order, failed/msg follow, the
-        # controller appends the *_lines splits, then changed, then exception.
+      # real: fail_json(rc=errno, stdout='', stderr='', msg=..., cmd=...,
+      # exception=ex) - kwargs lead in call order, failed/msg follow, the
+      # controller appends the *_lines splits, then changed, then exception.
+      PluginHelpers::RunCommandFailure.exec_failure_detail(path, errno, reported_cmd(argv),
         key_order: ["rc", "stdout", "stderr", "cmd", "failed", "msg",
-                    "stdout_lines", "stderr_lines", "changed", "exception"],
-        _ansible_error_detail: "Error executing command: [Errno #{errno}] #{reason}: b'#{path}'")
+                    "stdout_lines", "stderr_lines", "changed", "exception"])
     end
 
     # run_command(check_rc=True)'s own failure: msg is the bare rstripped

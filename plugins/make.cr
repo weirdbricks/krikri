@@ -2,6 +2,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # Make plugin - runs targets in a Makefile. Compatible with
@@ -103,10 +104,7 @@ module Krikri
       # (live-verified against ansible-playbook 2.19.11:
       # `make: /tmp/kpg-work/out2.txt` with no such file).
       if @params["make"]?.presence && !File.exists?(make_bin)
-        return PluginResult.new(changed: false, failed: true, msg: "Error executing command.",
-          rc: 2, cmd: "#{full_command} -q", stdout: "", stderr: "",
-          stdout_lines: [] of String, stderr_lines: [] of String,
-          exception: "[Errno 2] No such file or directory: b'#{make_bin}'")
+        return PluginHelpers::RunCommandFailure.exec_failure(make_bin, 2, "#{full_command} -q")
       end
 
       # Real run_command(cwd=chdir) normalizes the directory with

@@ -76,7 +76,7 @@ module Krikri
 
         cleaned = argv.join(" ")
         if errno_reason = RunCommandFailure.exec_check(exe, environment.try(&.["PATH"]?))
-          return exec_failure_outcome(exe, errno_reason[0], errno_reason[1], cleaned)
+          return exec_failure_outcome(exe, errno_reason[0], cleaned)
         end
 
         execute(exe, argv, environment, cleaned)
@@ -139,20 +139,12 @@ module Krikri
         # exec_check above already answered every deterministic case; this
         # covers a binary that vanished between the check and the spawn.
         errno = ex.os_error.try(&.value.to_i32) || 2
-        exec_failure_outcome(exe, errno, errno_reason(errno), cleaned)
+        exec_failure_outcome(exe, errno, cleaned)
       end
 
-      private def exec_failure_outcome(exe : String, errno : Int32, reason : String, cleaned : String) : Outcome
-        failure = RunCommandFailure.exec_failure(exe, errno, reason, cleaned)
+      private def exec_failure_outcome(exe : String, errno : Int32, cleaned : String) : Outcome
+        failure = RunCommandFailure.exec_failure(exe, errno, cleaned)
         {ok: false, rc: errno, stdout: "", stderr: "", exec_failure: failure}
-      end
-
-      private def errno_reason(errno : Int32) : String
-        case errno
-        when 13 then "Permission denied"
-        when  8 then "Exec format error"
-        else         "No such file or directory"
-        end
       end
 
       # Ansible's own substitution is a bare `validate % tempfile` in every

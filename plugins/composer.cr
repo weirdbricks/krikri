@@ -190,7 +190,7 @@ module Krikri
       # "line 1: <path>: No such file or directory" (its 127 stderr) as
       # the module's msg.
       if errno_reason = PluginHelpers::RunCommandFailure.exec_check(php)
-        return PluginHelpers::RunCommandFailure.exec_failure(php, errno_reason[0], errno_reason[1], shell_line)
+        return PluginHelpers::RunCommandFailure.exec_failure(php, errno_reason[0], shell_line)
       end
 
       remote_exec(LOCALE_ENV + shell_line)

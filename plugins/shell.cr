@@ -3,6 +3,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
+require "../src/krikri/plugin_helpers/run_command_failure"
 require "../src/krikri/plugin_helpers/script_pty_capture"
 require "../src/krikri/plugin_helpers/pty_command_runner"
 
@@ -397,10 +398,10 @@ module Krikri
       end
       if executable != "/bin/sh"
         unless File.file?(checked_executable)
-          return spawn_failure_result(2, "No such file or directory", executable, command_string)
+          return spawn_failure_result(2, executable, command_string)
         end
         unless File::Info.executable?(checked_executable)
-          return spawn_failure_result(13, "Permission denied", executable, command_string)
+          return spawn_failure_result(13, executable, command_string)
         end
       end
 
@@ -641,24 +642,9 @@ module Krikri
     # fail_json(exception=...) attaches (live-verified against 2.19.11:
     # `shell: {cmd: echo hi, executable: /nope}` fails with msg "Error
     # executing command.", rc 2 and cmd "/nope -c 'echo hi'").
-    private def spawn_failure_result(errno : Int32, reason : String, executable : String, command_string : String) : PluginResult
-      result = PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error executing command.",
-        # 2.21's registered spawn-failure shape (see command.cr's
-        # spawn_failure_result): module keys read stdout, stderr, cmd after
-        # the controller hoists the declared fields, then the derived
-        # *_lines.
-        stdout: "",
-        stderr: "",
-        cmd: [executable, "-c", command_string].map { |arg| shlex_quote(arg) }.join(' '),
-        stdout_lines: [] of String,
-        stderr_lines: [] of String,
-        rc: errno
-      )
-      result.extra["exception"] = JSON::Any.new("[Errno #{errno}] #{reason}: b'#{executable}'")
-      result
+    private def spawn_failure_result(errno : Int32, executable : String, command_string : String) : PluginResult
+      PluginHelpers::RunCommandFailure.exec_failure(
+        executable, errno, [executable, "-c", command_string].map { |arg| shlex_quote(arg) }.join(' '))
     end
 
     # 2.21 reworded the non-zero-rc msg in command.py/shell.py ("The
@@ -683,20 +669,7 @@ module Krikri
     # matches - the caller then keeps the bare name and fails with the
     # same ENOENT shape real Python raises for an unresolvable name.
     private def resolve_executable_in_path(name : String) : String?
-      path = (task_environment.try(&.["PATH"]?)) || ENV["PATH"]?
-      return nil unless path
-
-      path.split(':').each do |dir|
-        next if dir.empty?
-        candidate = File.join(dir, name)
-        begin
-          return candidate if File.file?(candidate) && File::Info.executable?(candidate)
-        rescue File::Error
-          # An unreadable directory entry just isn't a candidate - Python
-          # skips past OSError candidates it cannot exec too.
-        end
-      end
-      nil
+      PluginHelpers::RunCommandFailure.search_path(name, (task_environment.try(&.["PATH"]?)) || ENV["PATH"]?)
     end
 
     # Python shlex.quote: bare only when every char is in

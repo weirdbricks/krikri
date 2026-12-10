@@ -924,9 +924,7 @@ module Krikri
             extra = @params["extra_args"]?.to_s.strip
             verb = state == "absent" ? "uninstall -y" : (state == "latest" ? "install -U" : "install")
             cmd_text = ([executable] + verb.split + (extra.empty? ? [] of String : extra.split) + names).join(" ")
-            return PluginResult.new(changed: false, failed: true, msg: "Error executing command.",
-              cmd: cmd_text, rc: 2, stdout: "", stdout_lines: [] of String, stderr: "", stderr_lines: [] of String,
-              _ansible_error_detail: "Error executing command: [Errno 2] No such file or directory: b'#{executable}'")
+            return PluginHelpers::RunCommandFailure.exec_failure_detail(executable, 2, cmd_text)
           end
           return executable
         end
@@ -1310,7 +1308,7 @@ module Krikri
         # binary, so the failure surfaces as the exec-failure shape
         # rather than "Could not get output from ...".
         if failure = PluginHelpers::RunCommandFailure.exec_check(cmd0)
-          return PluginHelpers::RunCommandFailure.exec_failure(cmd0, failure[0], failure[1], "#{cmd0} --help")
+          return PluginHelpers::RunCommandFailure.exec_failure(cmd0, failure[0], "#{cmd0} --help")
         end
         help = remote_exec("#{Shell.single_quote(cmd0)} --help")
         unless help[:exit_code] == 0
