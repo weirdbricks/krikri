@@ -57,6 +57,30 @@ describe "docker_image_build plugin argument validation" do
     result["msg"].as_s.must_equal("missing required arguments: name")
   end
 
+  # The other CLI-client module sharing _common_cli.py's groups, so the one
+  # consolidated check is exercised here as well as through the compose pair
+  # (issue #2507).
+  it "fails docker_host + cli_context (mutually exclusive)" do
+    result = PluginSpecHelper.run("docker_image_build", {
+      "docker_host" => "hjxyri",
+      "cli_context" => "fsahnk",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  it "fails a lone client_key as required together, under its alias" do
+    result = PluginSpecHelper.run("docker_image_build", {
+      "name"     => "krikri/test",
+      "path"     => "/tmp/krikri-build",
+      "key_path" => "/tmp/kpg-work/out3.cfg",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are required together: client_cert, client_key")
+  end
+
   it "fails an invalid rebuild choice before the path check" do
     result = PluginSpecHelper.run("docker_image_build", {
       "name"    => "krikri/test",

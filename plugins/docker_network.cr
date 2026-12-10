@@ -5,6 +5,7 @@ require "krikri-docker"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/docker_client"
+require "../src/krikri/plugin_helpers/docker_common_args"
 
 module Krikri
   # Docker network plugin - creates/removes a Docker network.
@@ -800,12 +801,7 @@ module Krikri
     # aliases count through their canonical name (real _handle_aliases
     # copies the value onto the canonical key first).
     private def validate_required_together : PluginResult?
-      has_cert = @params["client_cert"]? || @params["cert_path"]? || @params["tls_client_cert"]?
-      has_key = @params["client_key"]? || @params["key_path"]? || @params["tls_client_key"]?
-      if (has_cert || has_key) && !(has_cert && has_key)
-        return required_together_error(PluginHelpers::DockerClient::COMMON_REQUIRED_TOGETHER)
-      end
-      nil
+      PluginHelpers::DockerCommonArgs.required_together_failure(@params)
     end
 
     # ipam_config elements must be dicts (Ansible's _list_no_log_values

@@ -5,6 +5,7 @@ require "krikri-docker"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/docker_client"
+require "../src/krikri/plugin_helpers/docker_common_args"
 
 module Krikri
   # Docker volume plugin - creates/removes a Docker volume. Compatible
@@ -503,12 +504,7 @@ module Krikri
 
     # _util.py's DOCKER_REQUIRED_TOGETHER, shared by every API module.
     private def validate_required_together : PluginResult?
-      has_cert = @params["client_cert"]? || @params["cert_path"]? || @params["tls_client_cert"]?
-      has_key = @params["client_key"]? || @params["key_path"]? || @params["tls_client_key"]?
-      if (has_cert || has_key) && !(has_cert && has_key)
-        return required_together_error(PluginHelpers::DockerClient::COMMON_REQUIRED_TOGETHER)
-      end
-      nil
+      PluginHelpers::DockerCommonArgs.required_together_failure(@params)
     end
 
     private def validate_unsupported : PluginResult?

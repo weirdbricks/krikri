@@ -85,6 +85,28 @@ describe "docker_compose_v2 plugin argument validation" do
     result["msg"].as_s.must_equal("parameters are mutually exclusive: definition|files")
   end
 
+  # Issue #2507's pair, through the sibling module over the same
+  # BaseComposeManager: _common_cli.py's docker_host|cli_context leads the
+  # merged list, so it wins over the required_one_of gate below.
+  it "fails docker_host + cli_context before the project gate" do
+    result = PluginSpecHelper.run("docker_compose_v2", {
+      "docker_host" => "hjxyri",
+      "cli_context" => "fsahnk",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  it "fails a lone client_cert as required together, before required_one_of" do
+    result = PluginSpecHelper.run("docker_compose_v2", {
+      "cert_path" => "/tmp/kpg-work/out3.cfg",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are required together: client_cert, client_key")
+  end
+
   it "fails a non-integer timeout with the type-conversion wording" do
     result = PluginSpecHelper.run("docker_compose_v2", {
       "project_src" => "/tmp/x",
