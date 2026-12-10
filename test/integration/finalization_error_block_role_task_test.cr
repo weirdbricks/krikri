@@ -141,4 +141,40 @@ describe "task-arg finalization error block (role-sourced tasks)" do
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end
+
+  # Issue #2513 (exphost.download): the parser names an unnamed task after
+  # its action, so `- debug:` answers to "debug" too - the name-key scan
+  # then pinned the FIRST task's `- name: debug` line and printed the
+  # three-level block, where real (2.21.6) prints the two-level one an
+  # unnamed task gets, at the failing task's own module key.
+  it "points an unnamed role task's block at its own module key, not a named sibling's name line" do
+    tempdir = File.tempname("final-block-nameless").tap { |dir| Dir.mkdir(dir) }
+    role = File.join(tempdir, "roles", "namelessrole")
+    FileUtils.mkdir_p(File.join(role, "tasks"))
+    playbook = File.join(tempdir, "site.yml")
+    File.write(playbook, <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        roles:
+          - namelessrole
+      YAML
+    tasks_file = File.join(role, "tasks", "main.yml")
+    File.write(tasks_file, <<-YAML)
+      - name: debug
+        debug:
+          msg: "hello"
+      - debug:
+          msg: "{{ downloads }}"
+      YAML
+    output = IO::Memory.new
+    Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
+    text = output.to_s
+
+    text.must_include("\nTask failed: Finalization of task args for 'ansible.builtin.debug' failed.\nOrigin: #{tasks_file}:4:3\n")
+    text.must_include("Error while resolving value for 'msg': 'downloads' is undefined\nOrigin: #{tasks_file}:5:10\n")
+    text.wont_include("\nTask failed.\nOrigin: #{tasks_file}:1:3")
+    text.wont_include("\nFinalization of task args for 'ansible.builtin.debug' failed.\nOrigin: #{tasks_file}:2:3")
+  ensure
+    FileUtils.rm_rf(tempdir) if tempdir
+  end
 end

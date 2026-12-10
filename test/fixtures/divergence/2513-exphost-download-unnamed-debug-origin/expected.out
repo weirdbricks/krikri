@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "jeste downloade"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'downloads' is undefined
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11       debug:
+12         msg: "jeste downloade"
+13     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': 'downloads' is undefined
+Origin: <WORK>/playbook.yml:14:14
+
+12         msg: "jeste downloade"
+13     - debug:
+14         msg: "{{ downloads }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': 'downloads' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

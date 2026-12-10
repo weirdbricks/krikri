@@ -6931,6 +6931,12 @@ module Krikri
     # not pin the first copy's position (ecaepp.ansible_role_nginx
     # installation.yml, issue #338).
     private def locate_name_line(lines : Array(String), task : Task) : {Int32, Int32}?
+      # An unnamed task's name is synthesized from its action (parser:
+      # `Task.new(name || as_written_module_name, ...)`), so it can equal an
+      # explicitly named sibling's text and pin that sibling's line -
+      # ansible never Origins an unnamed task at a `name` key it does not
+      # have, and the callers' nameless fallbacks take over (issue #2513).
+      return nil unless task.has_explicit_name?
       first : {Int32, Int32}? = nil
       lines.each_with_index do |line, idx|
         stripped = line.strip
