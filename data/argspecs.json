@@ -1844,6 +1844,83 @@
   ],
   "required_together": []
  },
+ "ansible.builtin.composer": {
+  "mutually_exclusive": [],
+  "options": {
+   "command": {
+    "type": "str",
+    "default": "install"
+   },
+   "arguments": {
+    "type": "str",
+    "default": ""
+   },
+   "executable": {
+    "aliases": [
+     "php_path"
+    ],
+    "type": "path"
+   },
+   "working_dir": {
+    "type": "path"
+   },
+   "global_command": {
+    "type": "bool",
+    "default": false
+   },
+   "prefer_source": {
+    "type": "bool",
+    "default": false
+   },
+   "prefer_dist": {
+    "type": "bool",
+    "default": false
+   },
+   "no_dev": {
+    "type": "bool",
+    "default": true
+   },
+   "no_scripts": {
+    "type": "bool",
+    "default": false
+   },
+   "no_plugins": {
+    "type": "bool",
+    "default": false
+   },
+   "apcu_autoloader": {
+    "type": "bool",
+    "default": false
+   },
+   "optimize_autoloader": {
+    "type": "bool",
+    "default": true
+   },
+   "classmap_authoritative": {
+    "type": "bool",
+    "default": false
+   },
+   "ignore_platform_reqs": {
+    "type": "bool",
+    "default": false
+   },
+   "composer_executable": {
+    "type": "path"
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "global_command",
+    false,
+    [
+     "working_dir"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
+ },
  "ansible.builtin.copy": {
   "dump_extra": [
    "checksum"
@@ -10359,6 +10436,83 @@
   },
   "required_by": {},
   "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.composer": {
+  "mutually_exclusive": [],
+  "options": {
+   "command": {
+    "type": "str",
+    "default": "install"
+   },
+   "arguments": {
+    "type": "str",
+    "default": ""
+   },
+   "executable": {
+    "aliases": [
+     "php_path"
+    ],
+    "type": "path"
+   },
+   "working_dir": {
+    "type": "path"
+   },
+   "global_command": {
+    "type": "bool",
+    "default": false
+   },
+   "prefer_source": {
+    "type": "bool",
+    "default": false
+   },
+   "prefer_dist": {
+    "type": "bool",
+    "default": false
+   },
+   "no_dev": {
+    "type": "bool",
+    "default": true
+   },
+   "no_scripts": {
+    "type": "bool",
+    "default": false
+   },
+   "no_plugins": {
+    "type": "bool",
+    "default": false
+   },
+   "apcu_autoloader": {
+    "type": "bool",
+    "default": false
+   },
+   "optimize_autoloader": {
+    "type": "bool",
+    "default": true
+   },
+   "classmap_authoritative": {
+    "type": "bool",
+    "default": false
+   },
+   "ignore_platform_reqs": {
+    "type": "bool",
+    "default": false
+   },
+   "composer_executable": {
+    "type": "path"
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "global_command",
+    false,
+    [
+     "working_dir"
+    ]
+   ]
+  ],
   "required_one_of": [],
   "required_together": []
  },

@@ -230,6 +230,46 @@ describe Krikri::ArgspecValidator do
       "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
   end
 
+  # Issue #2519: composer had no spec entry either, so its plugin-side
+  # checks were the only gate and the module body ran (and failed on the php
+  # path) where real rejects no_dev's type at AnsibleModule setup. The
+  # invented option's unsupported-params error is collected but appended
+  # LAST, so it never shows (live-verified vs ansible-core 2.21.6 +
+  # community.general 12.5.0).
+  it "reports composer's type error before its unsupported option" do
+    failure = Krikri::ArgspecValidator.validate(
+      "composer", "community.general.composer",
+      {"command" => "lnofpj", "global_command" => "true", "no_dev" => "xfudnw",
+       "executable_bogus" => "/tmp/x"}, vars)
+    failure.as(Failure).msg.must_equal(
+      "argument 'no_dev' is of type str and we were unable to convert to bool: " \
+      "The value 'xfudnw' is not a valid boolean. Valid booleans include: " \
+      "'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
+  end
+
+  it "names composer's supported parameters in the unsupported-option message" do
+    failure = Krikri::ArgspecValidator.validate(
+      "community.general.composer", "community.general.composer",
+      {"command" => "lnofpj", "global_command" => "true", "executable_bogus" => "/tmp/x"}, vars)
+    failure.as(Failure).msg.must_equal(
+      "Unsupported parameters for (community.general.composer) module: executable_bogus. " \
+      "Supported parameters include: apcu_autoloader, arguments, classmap_authoritative, " \
+      "command, composer_executable, executable, global_command, ignore_platform_reqs, " \
+      "no_dev, no_plugins, no_scripts, optimize_autoloader, prefer_dist, prefer_source, " \
+      "working_dir (php_path).")
+  end
+
+  # The bare and ansible.builtin spellings resolve to the redirect's own
+  # table entry and print the spelling the task wrote - the bare name as
+  # "(composer)", the builtin one in full (live-verified vs 2.21.6 + 12.5.0).
+  it "validates composer's redirect spelling under the written name" do
+    failure = Krikri::ArgspecValidator.validate(
+      "ansible.builtin.composer", "ansible.builtin.composer",
+      {"command" => "lnofpj", "global_command" => "true", "executable_bogus" => "/tmp/x"}, vars)
+    failure.as(Failure).msg.starts_with?(
+      "Unsupported parameters for (ansible.builtin.composer) module: executable_bogus. ")
+  end
+
   it "emits Ansible's exact int-conversion failure wording" do
     failure = Krikri::ArgspecValidator.validate(
       "apt", "ansible.builtin.apt",

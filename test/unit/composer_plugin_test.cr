@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "../../src/krikri/plugin_helpers/bool_conversion"
 require "../../src/krikri/plugin_helpers/composer"
 
 # Regression spec for plugins/composer.cr, the native port of
@@ -261,6 +262,35 @@ describe "composer plugin" do
       result["changed"].as_bool.must_equal(false)
       ran(state).must_equal("require --no-ansi --no-interaction --no-progress --no-dev " \
                             "--optimize-autoloader my/package")
+    end
+  end
+
+  it "rejects a wrong-typed bool param before the module body runs" do
+    # composer.py declares no_dev type=bool; AnsibleModule's argspec type
+    # pass runs at module setup and only errors[0] is surfaced, so this
+    # outranks both the required_if check and the module body's binary
+    # lookups - real answers this message even though working_dir is
+    # missing and the php path does not exist (issue #2519).
+    result = PluginSpecHelper.run("composer", {
+      "command" => "lnofpj",
+      "no_dev"  => "xfudnw",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal(
+      "argument 'no_dev' is of type str and we were unable to convert to bool: " \
+      "The value 'xfudnw' is not a valid boolean. Valid booleans include: " +
+      Krikri::PluginHelpers::BoolConversion::BOOLEANS_REPR.join(", "))
+
+    # The generator's Jinja-chaos spelling templates to a real bool on real
+    # ansible; its string form must still pass the same check.
+    with_composer_shim do |dir, bin_dir, _state|
+      ok = PluginSpecHelper.run("composer", {
+        "command"         => "update",
+        "working_dir"     => File.join(dir, "project"),
+        "apcu_autoloader" => "False",
+      }, env: {"PATH" => shim_path(bin_dir)})
+      ok.as_h.has_key?("failed").must_equal(false)
     end
   end
 
