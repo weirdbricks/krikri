@@ -1,0 +1,58 @@
+---
+# community.general.archive's "Archive #29.0" task from the
+# krikri-playbook-generator round behind issue #2521 (playbook
+# 000029-multi-archive-chaos), verbatim except for what cannot run in the
+# corpus: `delegate_to: target2` / `delegate_facts: true` are dropped (the
+# replay is a single local host), `group: '{{ kpg_group }}'` is dropped (an
+# extra var the generator passes; the archive's ownership is not what
+# diverged), and `dest:` points into this case's own scratch tree instead of
+# the round's /tmp/kpg-work.
+#
+# The two probes after the module make the framing of the archive it wrote
+# observable: a gzip stream's FLG byte says whether the header carries the
+# FNAME field, and the length of the decompressed tar says whether the tar is
+# Python tarfile's PAX output padded to RECORDSIZE (10240). Both are
+# independent of the source file's mtime, which no recording could pin.
+- name: 'Krikri-playbook-generator: multi-task #29'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create the source tree
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/tree'
+        state: directory
+        mode: '0755'
+
+    - name: Seed the archive source
+      ansible.builtin.copy:
+        content: "tree a\n"
+        dest: '{{ playbook_dir }}/tree/a.txt'
+        mode: '0644'
+
+    - name: 'Archive #29.0'
+      community.general.archive:
+        dest: '{{ playbook_dir }}/dest-0400.txt'
+        force_archive: true
+        format: '{{ ''gz'' }}'
+        path: '{{ playbook_dir }}/tree/a.txt'
+      register: kpg_task_0
+
+    - name: Read the gzip header's FLG byte
+      ansible.builtin.command:
+        cmd: od -An -tx1 -j 3 -N 1 {{ playbook_dir }}/dest-0400.txt
+      register: gzip_flag
+      changed_when: false
+
+    - name: Report whether the gzip header carries an FNAME field
+      ansible.builtin.debug:
+        msg: "FNAME={{ (gzip_flag.stdout | trim) == '08' }}"
+
+    - name: Measure the uncompressed tar
+      ansible.builtin.shell:
+        cmd: gzip -dc {{ playbook_dir }}/dest-0400.txt | wc -c
+      register: tar_bytes
+      changed_when: false
+
+    - name: Report the uncompressed tar's length
+      ansible.builtin.debug:
+        msg: 'TAR={{ tar_bytes.stdout | trim }}'
