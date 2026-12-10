@@ -4239,7 +4239,7 @@ pass landed; the rows it held are kept in `ROLES_TESTED.full-2026-11-29-2.md`.
 | f500.repo_dotdeb | ✅ Clean (ubuntu, round29947366, 0.9.3588 debug, ansible-core 2.21.6). |
 | fabiocruzcoelho.envoyproxy | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29947362, 0.9.3588 debug, ansible-core 2.21.6). |
 | finalgene.linux_patchday | ⚠ both engines fail identically (broken role/host), byte-identical (rocky, round29947341, 0.9.3588 debug, ansible-core 2.21.6). |
-| frack113.ludus_ghosts_server | ⚠ only a community module krikri does not track differs (ubuntu, round29947354, 0.9.3588 debug, ansible-core 2.21.6). |
+| frack113.ludus_ghosts_server | ⚠ community.docker.docker_compose_v2_pull implemented in 0.9.3597 (was skipped as unimplemented in check mode, round29947354, 0.9.3588 debug, ansible-core 2.21.6; pending confirm re-run). |
 | fronczek.role_motd | ✅ Clean (rocky, round29947397, 0.9.3588 debug, ansible-core 2.21.6). |
 | fronczek.role_snmp | ✅ Clean (ubuntu, round29947346, 0.9.3588 debug, ansible-core 2.21.6). |
 | gantsign.gitkraken | ⚠ both engines fail identically (broken role/host), byte-identical (ubuntu, round29947350, 0.9.3588 debug, ansible-core 2.21.6). |
