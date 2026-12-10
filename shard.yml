@@ -10,7 +10,7 @@ authors:
 dependencies:
   krikri-jinja:
     github: weirdbricks/krikri-jinja
-    tag: v1.2.1
+    tag: v1.2.2
   krikri-docker:
     github: weirdbricks/krikri-docker
     tag: v1.0.0
