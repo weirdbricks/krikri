@@ -1869,7 +1869,28 @@ module Krikri
         # `Int64` - fixed directly in `#combine_mult_div` below.
 
         render_via_jinja(expr)
-      rescue
+      rescue e
+        # A read of an UNDEFINED variable anywhere inside the expression
+        # (the engine's own ErrorKind::Undefined) is real ansible's hard
+        # task failure, never an engine-capability gap. The hand-rolled
+        # fallback below resolves such a reference LENIENTLY (nil), so
+        # `'%02d' % (opencast_version_major | int)` turned the undefined
+        # into `int(None)` -> 0 and failed as Python's operand TypeError
+        # ("unsupported operand type(s) for %: 'str' and 'int'") where
+        # ansible reports the undefined name itself
+        # (elan.opencast_opensearch, issue #2512). Same division shape,
+        # live-verified vs 2.21.6: `{{ missing_var / 2 }}` reports
+        # "'missing_var' is undefined".
+        #
+        # The strict probe (the comparison path's own gate) decides and
+        # supplies the wording: it declines for evaluator gaps and for the
+        # engine's own rewording of attribute/key misses, which then keep
+        # the lenient fallback exactly as before.
+        if e.is_a?(KrikriJinja::TemplateError) && e.kind == KrikriJinja::ErrorKind::Undefined
+          if msg = Krikri.strict_undefined_probe_message(expr, @vars)
+            raise UndefinedVariableError.new(msg)
+          end
+        end
         values = parts.map { |pth| resolve_plus_operand(pth) }
         result = values[0]
         ops.each_with_index do |op, idx|

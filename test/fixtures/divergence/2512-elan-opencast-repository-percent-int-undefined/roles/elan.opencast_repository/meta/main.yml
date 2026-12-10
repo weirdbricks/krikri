@@ -1,0 +1,24 @@
+---
+galaxy_info:
+  author: Lars Kiesow
+  role_name: opencast_repository
+  namespace: elan
+  company: ELAN e.V.
+  description: Enable Opencast package repository
+  license: BSD-3-Clause
+  min_ansible_version: "2.9"
+  galaxy_tags:
+    - opencast
+  platforms:
+    - name: EL
+      versions:
+        - "7"
+        - "8"
+        - "9"
+    - name: Debian
+      versions:
+        - all
+    - name: Ubuntu
+      versions:
+        - all
+dependencies: []

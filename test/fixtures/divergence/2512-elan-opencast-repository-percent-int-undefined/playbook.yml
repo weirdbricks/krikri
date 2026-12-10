@@ -1,0 +1,13 @@
+---
+# #2512 - elan.opencast_repository: the role's failing task verbatim.
+# The role's rhel.yml tasks are otherwise only reached on a RedHat host, so
+# the play pins the two facts its entry tasks branch on; the repository
+# install task fails before any host state is touched.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_os_family: RedHat
+    ansible_architecture: x86_64
+  roles:
+    - elan.opencast_repository
