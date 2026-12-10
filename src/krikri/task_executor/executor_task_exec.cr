@@ -267,6 +267,50 @@ module Krikri
       end
     end
 
+    # One role spec option's whole subtree rendered the way real templates
+    # the synthesized validate_argument_spec task's args during
+    # post_validate (dborisov.zookeeper's distro-file/URL defaults and its
+    # nested `zookeeper_java_env` dict, issue #2510): a `default:` leaf
+    # renders with the option's own `default:` value token registered as the
+    # templating site so a fact read inside it deprecates at that
+    # declaration (issue #1435), every other leaf like any nested stored
+    # value.
+    private def render_spec_option_tree(substitutor : VarSubstitutor, spec_file : String, spec_lines : Array(String), option_name : String, spec : JSON::Any) : JSON::Any
+      spec_hash = spec.as_h?
+      return render_spec_arg_value(substitutor, spec) unless spec_hash
+
+      begin
+        scan_spec_tree_refs(substitutor, spec)
+      rescue ex : UndefinedVariableError
+        raise SpecArgValueTemplateError.new(ex.message || "", [option_name])
+      end
+
+      rendered = Hash(String, JSON::Any).new
+      spec_hash.each do |key, item|
+        rendered[key] = if key == "default" && (raw_default = item.raw).is_a?(String) && spec_arg_value_templated?(item)
+                          with_spec_default_origin(spec_file, spec_lines, option_name, raw_default) do
+                            render_spec_arg_value(substitutor, item)
+                          end
+                        else
+                          render_spec_arg_value(substitutor, item, [key])
+                        end
+      end
+      JSON::Any.new(rendered)
+    end
+
+    # The strict ref scan real's finalization runs before rendering a leaf:
+    # a reference that can only resolve to a dict miss fails the task even
+    # though the plain substitute would render it leniently (lablabs.rke2's
+    # `default: "{{ groups[rke2_servers_group_name] }}"`, whose failure real
+    # reports as "object of type 'dict' has no attribute 'masters'").
+    private def scan_spec_tree_refs(substitutor : VarSubstitutor, value : JSON::Any) : Nil
+      case raw = value.raw
+      when String then substitutor.scan_strict_expression_refs(raw) if raw.includes?("{{")
+      when Hash   then raw.each_value { |item| scan_spec_tree_refs(substitutor, item) }
+      when Array  then raw.each { |item| scan_spec_tree_refs(substitutor, item) }
+      end
+    end
+
     private def execute_validate_argument_spec(task : Task, host : Host) : Nil
       vars_context = build_vars_context(task, host)
 
@@ -344,19 +388,24 @@ module Krikri
         end
       end
 
-      # Role form: real templates the whole argument_spec - every option's
-      # `default:` expression included - while finalizing the SYNTHESIZED
+      # Role form: real templates the whole argument_spec tree - every
+      # string leaf, a nested dict/list value and each option's own
+      # `default:` expression alike - while finalizing the SYNTHESIZED
       # task's own args, before its action plugin ever templates a value
-      # out of task_vars. So a spec default whose own template is
-      # undefined must fail the task HERE, in the finalization shape with
-      # Origins inside the spec file (kliwniloc.borgbackup's
+      # out of task_vars, so both the validation and the spec its failure
+      # reports back (`argument_spec_data`, the [ERROR] block's action
+      # repr) carry RENDERED values: dborisov.zookeeper's
+      # `default: "apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"`
+      # comes back as the resolved archive name, and its sibling
+      # `{{ zookeeper_distro_file }}` resolves recursively through that
+      # already-templated default (issue #2510). So a spec leaf whose own
+      # template is undefined must fail the task HERE, in the finalization
+      # shape with Origins inside the spec file (kliwniloc.borgbackup's
       # `borg_server_host_url: default: "{{ borg_server_host }}"` with
       # borg_server_host undefined, issue #270) - not in the inside-the-
       # action-plugin shape the var-value loop below used to hit first
-      # only because this engine's ordering was inverted. The resolution
-      # is carried into the validation loop so no spec default is ever
-      # templated twice.
-      resolved_defaults : Hash(String, JSON::Any)? = nil
+      # only because this engine's ordering was inverted.
+      rendered_options : Hash(String, JSON::Any)? = nil
       unless task.validate_argument_spec_inline?
         # Same file resolution as the role loader (issue #603), shared
         # through RoleLoader.argument_spec_file so the origin lines name
@@ -364,28 +413,23 @@ module Krikri
         spec_file = task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
         if spec_file.is_a?(String) && File.file?(spec_file)
           spec_lines = File.read_lines(spec_file)
-          failed_spec_default : {String, String}? = nil
-          spec_default_resolutions = Hash(String, JSON::Any).new
+          failed_spec_leaf : {String, String}? = nil
+          spec_leaf_resolutions = Hash(String, JSON::Any).new
           options.each do |option_name, spec|
-            default = spec["default"]?
-            next unless default && (raw_default = default.raw).is_a?(String) && raw_default.includes?("{{")
             begin
-              substitutor.scan_strict_expression_refs(raw_default)
-              rendered = with_spec_default_origin(spec_file, spec_lines, option_name, raw_default) do
-                substitutor.substitute(raw_default, strict: true)
-              end
-              spec_default_resolutions[option_name] = Krikri.parse_json_or_python_literal(rendered)
-            rescue ex : UndefinedVariableError
-              failed_spec_default = {option_name, ex.message || ""}
+              spec_leaf_resolutions[option_name] = render_spec_option_tree(substitutor, spec_file, spec_lines, option_name, spec)
+            rescue ex : SpecArgValueTemplateError
+              failed_spec_leaf = {option_name, ex.message || ""}
               break
             end
           end
-          if failure = failed_spec_default
+          if failure = failed_spec_leaf
             return validate_args_spec_finalization_failure(task, host, failure[1], options, spec_file, spec_lines, failure[0])
           end
-          resolved_defaults = spec_default_resolutions
+          rendered_options = spec_leaf_resolutions
         end
       end
+      options = rendered_options if rendered_options
 
       # The action plugin validates combine_vars(args_from_task_vars,
       # provided_arguments) in BOTH forms (2.19.11 source + live: an
@@ -502,33 +546,30 @@ module Krikri
         # regardless of the option's presence - this engine used to
         # resolve it leniently to undefined, pass the task, and only
         # fail three tasks later at a `when:` on the same expression.
-        # The role form resolves these in the finalization-shaped prepass
-        # above; this loop only re-templates when the spec file couldn't
-        # be located there (or the spec is the inline form's).
+        # The role form's prepass above already rendered the whole spec
+        # tree, so its defaults arrive final; this loop only re-templates
+        # when the spec file couldn't be located there (or the spec is the
+        # inline form's).
         resolved_default = nil
         if (default = spec["default"]?) && (raw_default = default.raw).is_a?(String) && raw_default.includes?("{{")
-          if pre_resolved = resolved_defaults.try(&.[option_name]?)
-            resolved_default = pre_resolved
-          else
-            # Inline form (or a role form whose spec file couldn't be
-            # located on disk), where the templating failure keeps this
-            # engine's non-finalization handling - the role form's
-            # equivalent failure already surfaced first in the
-            # finalization-shaped check above.
-            begin
-              # The strict substitute only reaches bare refs and simple
-              # chains - argument-spec defaults are arbitrary compound
-              # expressions (rke2's `'server' if inventory_hostname in
-              # groups[rke2_servers_group_name] else ...` ternary), so run
-              # the dict-miss/undefined-ref scan over the whole expression
-              # as well.
-              substitutor.scan_strict_expression_refs(raw_default)
-              rendered = substitutor.substitute(raw_default, strict: true)
-              resolved_default = Krikri.parse_json_or_python_literal(rendered)
-            rescue ex : UndefinedVariableError
-              errors << "Error while resolving value for 'argument_spec': #{ex.message}"
-              next
-            end
+          # Inline form (or a role form whose spec file couldn't be
+          # located on disk), where the templating failure keeps this
+          # engine's non-finalization handling - the role form's
+          # equivalent failure already surfaced first in the
+          # finalization-shaped check above.
+          begin
+            # The strict substitute only reaches bare refs and simple
+            # chains - argument-spec defaults are arbitrary compound
+            # expressions (rke2's `'server' if inventory_hostname in
+            # groups[rke2_servers_group_name] else ...` ternary), so run
+            # the dict-miss/undefined-ref scan over the whole expression
+            # as well.
+            substitutor.scan_strict_expression_refs(raw_default)
+            rendered = substitutor.substitute(raw_default, strict: true)
+            resolved_default = Krikri.parse_json_or_python_literal(rendered)
+          rescue ex : UndefinedVariableError
+            errors << "Error while resolving value for 'argument_spec': #{ex.message}"
+            next
           end
         elsif default = spec["default"]?
           resolved_default = default

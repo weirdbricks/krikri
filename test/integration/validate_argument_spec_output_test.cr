@@ -49,6 +49,38 @@ private ROLE_SPEC = <<-YAML
           default: x
   YAML
 
+# dborisov.zookeeper's meta/argument_specs.yml shape (issue #2510): templated
+# defaults, a default naming a sibling option whose own role default is itself
+# a template, a nested dict default and a plain string one.
+private TEMPLATED_DEFAULTS_SPEC = <<-YAML
+  argument_specs:
+    main:
+      short_description: Ansible role with templated spec defaults
+      options:
+        required_one:
+          type: str
+          required: true
+        version:
+          type: str
+          default: "3.8.4"
+        distro_file:
+          type: str
+          default: "app-{{ version }}-bin.tar.gz"
+        distro_url:
+          type: str
+          default: "https://example.test/{{ version }}/{{ distro_file }}"
+        conf_dir:
+          type: str
+          default: /etc/app
+        ssl_dir:
+          type: str
+          default: "{{ conf_dir }}/ssl"
+        java_env:
+          type: dict
+          default:
+            LOG_DIR: "{{ conf_dir }}/log"
+  YAML
+
 describe "validate_argument_spec output parity" do
   it "prints the [ERROR] block and result context keys on role-spec validation failure" do
     status, output = run_playbook("play.yml", {
@@ -463,5 +495,30 @@ describe "validate_argument_spec output parity" do
     output.must_include("roles/r1/defaults/main.yml:3:11")
     output.must_include("^ column 11")
     output.wont_include("msg: hi")
+  end
+
+  it "reports a role spec's templated defaults rendered (issue #2510)" do
+    # Real templates the WHOLE argument_spec while post-validating the
+    # synthesized task's args, so the failure's argument_spec_data carries
+    # RESOLVED values, and a default naming another templated default
+    # resolves recursively through it (dborisov.zookeeper: the round's
+    # `default: "apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"` and
+    # the `{{ zookeeper_distro_file }}` URL built from it, live-verified vs
+    # 2.21.6 on the round's role). The names they read come from the role's
+    # own defaults, exactly as they did there.
+    status, output = run_playbook("play.yml", {
+      "roles/r1/meta/argument_specs.yml" => TEMPLATED_DEFAULTS_SPEC,
+      "roles/r1/defaults/main.yml"       => "---\nversion: \"3.8.4\"\ndistro_file: \"app-{{ version }}-bin.tar.gz\"\nconf_dir: /etc/app\n",
+      "roles/r1/tasks/main.yml"          => "---\n- ansible.builtin.debug:\n    msg: hi\n",
+      "play.yml"                         => "- hosts: all\n  gather_facts: false\n  roles:\n    - r1\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include("missing required arguments: required_one")
+    output.must_include(%q("distro_file": {"default": "app-3.8.4-bin.tar.gz", "type": "str"}))
+    output.must_include(%q("distro_url": {"default": "https://example.test/3.8.4/app-3.8.4-bin.tar.gz", "type": "str"}))
+    output.must_include(%q("ssl_dir": {"default": "/etc/app/ssl", "type": "str"}))
+    output.must_include(%q("java_env": {"default": {"LOG_DIR": "/etc/app/log"}, "type": "dict"}))
+    output.wont_include("{{ version }}")
   end
 end
