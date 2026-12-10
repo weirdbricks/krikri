@@ -240,10 +240,24 @@ module Krikri
     # item LABEL follows from the same drop: real's `_ansible_item_label`
     # is dropped too, its callback falls back to a missing `item`, and the
     # line still reads `(item=None)`.
-    def self.merge_loop_item_bindings(hash : Hash(String, JSON::Any), item : JSON::Any, loop_var_name : String?) : Hash(String, JSON::Any)
+    #
+    # loop_control.index_var adds its own pair - the var's name under
+    # `ansible_index_var` and the 0-based position under the var itself -
+    # to every per-item export (live-verified vs 2.21.6: a looped
+    # `command` failure under `index_var: domains_index` dumps
+    # {"ansible_index_var": "domains_index", ..., "domains_index": 0}).
+    # Unlike the item binding it survives a null item: real drops only
+    # None-valued fields, and 0 is not None. Module results reach display
+    # without any of these keys, so the caller supplies the position it
+    # iterated.
+    def self.merge_loop_item_bindings(hash : Hash(String, JSON::Any), item : JSON::Any, loop_var_name : String?, index_var_name : String? = nil, index : Int32? = nil) : Hash(String, JSON::Any)
       var_name = loop_var_name.try { |name| !name.empty? ? name : nil } || "item"
       hash["ansible_loop_var"] = JSON::Any.new(var_name)
       hash[var_name] = item unless item.raw.nil?
+      if (index_var = index_var_name.try { |name| !name.empty? ? name : nil }) && (position = index)
+        hash[index_var] = JSON::Any.new(position.to_i64)
+        hash["ansible_index_var"] = JSON::Any.new(index_var)
+      end
       hash
     end
 
@@ -304,8 +318,8 @@ module Krikri
     # block are absent from the visible dump at -v/-vv (invocation only
     # shows at -vvv; live-verified vs 2.19.11). A looped skip's dump
     # additionally carries ansible_loop_var + the item, same as ok/changed
-    # loop dumps.
-    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil) : String
+    # loop dumps, plus loop_control.index_var's pair.
+    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil, index_var_name : String? = nil, index : Int32? = nil) : String
       return "" unless RunOptions.verbosity >= 1
       top = result.as_h
       return "" if top.empty?
@@ -317,7 +331,7 @@ module Krikri
                   top.reject("skipped", "skipped_reason", "failed", "invocation", "warnings", "deprecations")
                 end
       if item
-        cleaned = ResultDisplay.merge_loop_item_bindings(cleaned, item, loop_var_name)
+        cleaned = ResultDisplay.merge_loop_item_bindings(cleaned, item, loop_var_name, index_var_name, index)
       end
       return "" if cleaned.empty?
       " => #{ResultDisplay.dump_suffix(JSON::Any.new(cleaned))}"
@@ -1369,7 +1383,10 @@ module Krikri
     # `[ERROR]: Task failed:` block (see ErrorBlock) before the fatal/
     # failed line; nil (or a task without a parsed position) suppresses
     # the block.
-    def self.display_result(host : Host, result : JSON::Any, diff_mode : Bool, item_label : String? = nil, ignore_errors : Bool = false, no_log : Bool = false, module_name : String? = nil, delegate_target : String? = nil, source_task : Task? = nil, loop_item : JSON::Any? = nil, loop_var_name : String? = nil) : Nil
+    # loop_index_var/loop_index are the iterated item's loop_control.index_var
+    # bindings (see merge_loop_item_bindings); pass them with loop_item or
+    # the dump silently loses that pair.
+    def self.display_result(host : Host, result : JSON::Any, diff_mode : Bool, item_label : String? = nil, ignore_errors : Bool = false, no_log : Bool = false, module_name : String? = nil, delegate_target : String? = nil, source_task : Task? = nil, loop_item : JSON::Any? = nil, loop_var_name : String? = nil, loop_index_var : String? = nil, loop_index : Int32? = nil) : Nil
       # Ansible's task-level `diff:` keyword overrides the --diff flag for
       # that task (live-verified vs 2.19.11: `diff: true` shows the file
       # diff without --diff, `diff: false` suppresses it under --diff),
@@ -1378,11 +1395,11 @@ module Krikri
         diff_mode = task_diff
       end
       TimingProfile.measure("display.result", "display") do
-        display_result_measured(host, result, diff_mode, item_label, ignore_errors, no_log, module_name, delegate_target, source_task, loop_item, loop_var_name)
+        display_result_measured(host, result, diff_mode, item_label, ignore_errors, no_log, module_name, delegate_target, source_task, loop_item, loop_var_name, loop_index_var, loop_index)
       end
     end
 
-    private def self.display_result_measured(host : Host, result : JSON::Any, diff_mode : Bool, item_label : String? = nil, ignore_errors : Bool = false, no_log : Bool = false, module_name : String? = nil, delegate_target : String? = nil, source_task : Task? = nil, loop_item : JSON::Any? = nil, loop_var_name : String? = nil) : Nil
+    private def self.display_result_measured(host : Host, result : JSON::Any, diff_mode : Bool, item_label : String? = nil, ignore_errors : Bool = false, no_log : Bool = false, module_name : String? = nil, delegate_target : String? = nil, source_task : Task? = nil, loop_item : JSON::Any? = nil, loop_var_name : String? = nil, loop_index_var : String? = nil, loop_index : Int32? = nil) : Nil
       # A templated action (`action: "{{ pm }} msg=hi"`) reaches display
       # through the shared original task, whose module_name is still the
       # raw template text - the resolved name only exists on the copy the
@@ -1726,10 +1743,10 @@ module Krikri
         # name (live-verified: a looped fail: item shows
         # {"ansible_loop_var": "item", "changed": false, "item": "x",
         # "msg": ...}). Module results reach display without those keys,
-        # so restore them here.
+        # so restore them here - loop_control.index_var's pair included.
         if item = loop_item
           h = dumped.as_h.try(&.dup) || Hash(String, JSON::Any).new
-          dumped = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
+          dumped = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name, loop_index_var, loop_index))
         end
         if result["_ansible_verbose_always"]?.try(&.as_bool) == true
           puts "failed: [#{host_label}] (item=#{item_label}) => #{dump_pretty(dumped)}".colorize(:red)
@@ -1778,7 +1795,7 @@ module Krikri
             end
           else
             h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
-            cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
+            cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name, loop_index_var, loop_index))
           end
         end
         puts "#{status}: [#{host_label}]#{suffix} => #{dump_pretty(cleaned)}"
@@ -1792,7 +1809,7 @@ module Krikri
         cleaned = clean_for_display(result)
         if item_label && (item = loop_item)
           h = cleaned.as_h.try(&.dup) || Hash(String, JSON::Any).new
-          cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name))
+          cleaned = JSON::Any.new(ResultDisplay.merge_loop_item_bindings(h, item, loop_var_name, loop_index_var, loop_index))
         end
         dump = Krikri::RunOptions.verbosity >= 3 ? dump_pretty(cleaned) : ResultDisplay.python_json_dump(cleaned)
         puts "#{status}: [#{host_label}]#{suffix} => #{dump}"

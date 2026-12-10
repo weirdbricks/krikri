@@ -1250,7 +1250,7 @@ module Krikri
             finish_single_task(task, host, result, vars_context: item_context,
               item_label: item_label, loop_item: item, loop_var_name: task.loop_var,
               delegate_target: delegate_display_target(task, host, item_context),
-              defer_stats: true)
+              defer_stats: true, loop_index_var: task.index_var, loop_index: loop_index)
             failed = true
             var_name = task.loop_var.try { |name| name.empty? ? "item" : name } || "item"
             item_result = {
@@ -1273,7 +1273,7 @@ module Krikri
               finish_include_vars_failure(task, host, message)
               return
             end
-            display_include_vars_item_arg_failure(task, host, item_context, item, item_label, message)
+            display_include_vars_item_arg_failure(task, host, item_context, item, item_label, message, loop_index)
             failed = true
             item_results << JSON::Any.new({
               "item"      => item,
@@ -1322,7 +1322,7 @@ module Krikri
             # the task's own source position, then the failed dump
             # (live-verified vs 2.19.11, issue #264) - not a one-line
             # status + Message pair.
-            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}")
+            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: #{falsy_candidate ? "falsy " : ""}file not found: #{candidate}", loop_index)
             failed = true
             item_results << JSON::Any.new({"item" => item, "changed" => JSON::Any.new(false), "failed" => JSON::Any.new(true), "ansible_facts" => include_vars_failure_facts(name_key)} of String => JSON::Any)
             next
@@ -1331,7 +1331,7 @@ module Krikri
           loaded = begin
             RoleLoader.load_include_vars_file(path)
           rescue ex : RoleLoader::VarsFileNotDictError
-            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: not a dictionary: #{ex.message}")
+            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: not a dictionary: #{ex.message}", loop_index)
             failed = true
             item_results << JSON::Any.new({"item" => item, "changed" => JSON::Any.new(false), "failed" => JSON::Any.new(true), "ansible_facts" => include_vars_failure_facts(name_key)} of String => JSON::Any)
             next
@@ -1339,7 +1339,7 @@ module Krikri
             # A file that exists but fails to parse is the same per-item
             # action-failure shape as the missing file above - the same
             # two failure classes the non-looped display treats alike.
-            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: could not parse #{path}: #{ex.message}")
+            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: could not parse #{path}: #{ex.message}", loop_index)
             failed = true
             item_results << JSON::Any.new({"item" => item, "changed" => JSON::Any.new(false), "failed" => JSON::Any.new(true), "ansible_facts" => include_vars_failure_facts(name_key)} of String => JSON::Any)
             next
@@ -2234,7 +2234,9 @@ module Krikri
     # os-specific-vars include, issue #2370).
     private def display_include_vars_load_failure(task : Task, host : Host, vars_context : Hash(String, JSON::Any), message : String, first_found_item : JSON::Any?, first_found_item_label : String?) : Nil
       if (fi = first_found_item) && (label = first_found_item_label)
-        display_include_vars_item_failure(task, host, vars_context, fi, label, message)
+        # The one candidate is that synthetic loop's only item, so its
+        # index_var binding (when loop_control sets one) is 0.
+        display_include_vars_item_failure(task, host, vars_context, fi, label, message, 0)
         include_vars_failure_stats(task, host)
       else
         finish_include_vars_failure(task, host, message)
@@ -2251,7 +2253,7 @@ module Krikri
     # issue #264: a with_items: include_vars whose later item's file the
     # role does not ship). The loop bindings in the dump are ResultDisplay's
     # own per-item additions (ansible_loop_var + the item), not this dict's.
-    private def display_include_vars_item_failure(task : Task, host : Host, item_context : Hash(String, JSON::Any), item : JSON::Any, item_label : String, message : String) : Nil
+    private def display_include_vars_item_failure(task : Task, host : Host, item_context : Hash(String, JSON::Any), item : JSON::Any, item_label : String, message : String, loop_index : Int32? = nil) : Nil
       name_key, _ = include_vars_name_shape(task)
       h = Hash(String, JSON::Any).new
       h["ansible_facts"] = include_vars_failure_facts(name_key)
@@ -2262,7 +2264,7 @@ module Krikri
       h["msg"] = JSON::Any.new("Task failed: Action failed: Unknown error.")
       h["_ansible_action_level"] = JSON::Any.new(true)
       h["_ansible_error_detail"] = JSON::Any.new("Action failed: Unknown error.")
-      ResultDisplay.display_result(host, JSON::Any.new(h), @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var)
+      ResultDisplay.display_result(host, JSON::Any.new(h), @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: loop_index)
     end
 
     # A looped include_vars:'s argument-validation failure is the
@@ -2272,7 +2274,7 @@ module Krikri
     # (live-verified vs 2.21.6: `flie:` with a two-item loop prints two
     # `failed: [host] (item=N) => {changed, failed, msg}` lines, one
     # [ERROR] chain over the task).
-    private def display_include_vars_item_arg_failure(task : Task, host : Host, item_context : Hash(String, JSON::Any), item : JSON::Any, item_label : String, message : String) : Nil
+    private def display_include_vars_item_arg_failure(task : Task, host : Host, item_context : Hash(String, JSON::Any), item : JSON::Any, item_label : String, message : String, loop_index : Int32? = nil) : Nil
       result_json = JSON::Any.new({
         "changed"               => JSON::Any.new(false),
         "failed"                => JSON::Any.new(true),
@@ -2280,7 +2282,7 @@ module Krikri
         "_ansible_action_level" => JSON::Any.new(true),
         "_ansible_error_detail" => JSON::Any.new(message),
       } of String => JSON::Any)
-      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var)
+      ResultDisplay.display_result(host, result_json, @diff_mode, item_label: item_label, ignore_errors: task.ignore_errors?, no_log: include_vars_no_log?(task, host), module_name: task.module_name, delegate_target: delegate_display_target(task, host, item_context), source_task: task, loop_item: item, loop_var_name: task.loop_var, loop_index_var: task.index_var, loop_index: loop_index)
     end
 
     # The "Could not find or access '<file>'" message Ansible 2.19.11

@@ -232,6 +232,27 @@ describe Krikri::ResultDisplay do
       out.must_equal("failed: [localhost] (item=x) => {\"ansible_loop_var\": \"p\", \"changed\": false, \"msg\": \"same boom\", \"p\": \"x\"}\n")
     end
 
+    # loop_control.index_var adds its own pair to that same per-item
+    # export (live-verified vs 2.21.6, issue #2515: the role
+    # justereseau.cloudflare_acme's `Install acme.sh certificate(s)` failed
+    # its only item under `index_var: domains_index`, and real dumped
+    # "ansible_index_var": "domains_index" plus "domains_index": 0).
+    it "restores loop_control.index_var's pair in a failed loop item's dump" do
+      result = JSON.parse(%({"changed": false, "failed": true, "msg": "same boom"}))
+      item = JSON.parse(%({"domain": "acme.effenco.com"}))
+      out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: %({"domain": "acme.effenco.com"}), module_name: "ansible.builtin.command", loop_item: item, loop_index_var: "domains_index", loop_index: 0) }
+      out.must_equal("failed: [localhost] (item={\"domain\": \"acme.effenco.com\"}) => {\"ansible_index_var\": \"domains_index\", \"ansible_loop_var\": \"item\", \"changed\": false, \"domains_index\": 0, \"item\": {\"domain\": \"acme.effenco.com\"}, \"msg\": \"same boom\"}\n")
+    end
+
+    # Real drops only None-valued fields, so a null item keeps the index
+    # binding while losing the item key (2.21.6: `index_var: i` over a
+    # `[~]` loop still dumps "i": 0 and ansible_index_var).
+    it "keeps the index pair for a null loop item" do
+      result = JSON.parse(%({"changed": false, "failed": true, "msg": "same boom"}))
+      out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: "None", module_name: "ansible.builtin.command", loop_item: JSON.parse("null"), loop_index_var: "i", loop_index: 0) }
+      out.must_equal("failed: [localhost] (item=None) => {\"ansible_index_var\": \"i\", \"ansible_loop_var\": \"item\", \"changed\": false, \"i\": 0, \"msg\": \"same boom\"}\n")
+    end
+
     # Ansible 2.19.11 (live-verified): a when:-failed loop item is a
     # task-level failure - msg only, no changed key, no loop-item keys.
     it "dumps only the msg for a when-failed loop item" do

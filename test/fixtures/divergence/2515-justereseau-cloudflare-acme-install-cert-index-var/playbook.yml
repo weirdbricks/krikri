@@ -1,0 +1,50 @@
+---
+# justereseau.cloudflare_acme (ubuntu, round29948752): the role's own
+# "Install acme.sh certificate(s)" task copied verbatim, with the item and the
+# issue_result: the role's preceding task hands it. `acme_sh_ws` points at this
+# case's own directory, where a stub acme.sh fails the way the real one did in
+# the round (it was handed a certificate DOMAIN where it wanted a cert name), so
+# nothing leaves the scratch tree. The notify: target exists as a benign handler
+# because an item whose failed_when: lets it through would notify.
+- hosts: local
+  gather_facts: false
+  vars:
+    acme_sh_ws: "{{ playbook_dir }}"
+    acme_sh_copy_certs_to_path: /tmp/ssl/certs
+    acme_sh_domains:
+      - domain: acme.effenco.com
+        path: /tmp/ssl/certs
+        name: acme
+        remove: false
+        force_issue: false
+        staging: false
+        debug: false
+        reload_command: service nginx restart
+  tasks:
+    - name: Grab the good issue result
+      set_fact:
+        issue_result:
+          results:
+            - changed: false
+
+    - name: Install acme.sh certificate(s)
+      command: >-
+        ./acme.sh --install-cert -d {{ item.domain }}
+        --key-file {{ item.path | default(acme_sh_copy_certs_to_path) }}/{{ item.domain }}.key
+        --fullchain-file {{ item.path | default(acme_sh_copy_certs_to_path) }}/{{ item.domain }}.pem
+        {{ "--debug" if item.debug | default(false) else "" }}
+      args:
+        chdir: "{{ acme_sh_ws }}"
+      loop: "{{ acme_sh_domains }}"
+      loop_control:
+        index_var: domains_index
+      when: not item.remove | default(false)
+      register: install_cert_result
+      changed_when: issue_result.results[domains_index].changed
+      failed_when: install_cert_result.rc != 0 and "Reload error for" not in install_cert_result.stderr
+      notify: reload services
+
+  handlers:
+    - name: reload services
+      debug:
+        msg: reload services
