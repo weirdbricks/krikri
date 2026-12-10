@@ -40,7 +40,7 @@ jobs:
       # live, "brew: command not found".
       - name: Install Homebrew (Linux only)
         if: runner.os == 'Linux'
-        uses: Homebrew/actions/setup-homebrew@10669e71e42bc61dc512fc78f7e9ef0b089d5e09 # main
+        uses: Homebrew/actions/setup-homebrew@8f7ee6bcc045d8ec1a9177445a0ace186f166508 # main
 
       # Modern Homebrew rejects a bare untapped formula file outright
       # ("Homebrew requires formulae to be in a tap", confirmed live) -
