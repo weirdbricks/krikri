@@ -120,6 +120,18 @@ module Krikri
     # pip satisfied `pip show pip`) where Ansible reported changed.
     @created_virtualenv = false
 
+    # The venv-creation command's own stdout/stderr, when THIS task
+    # created the virtualenv. pip.py's main() threads them through
+    # setup_virtualenv's out/err and then appends every later command's
+    # output to the same pair (`out, err, venv_cmd = setup_virtualenv(...)`
+    # ... `out += out_pip`), so both a failure's "stdout: ..." msg and a
+    # success's stdout begin with the creation banner. juju4.openwebui's
+    # "Install openwebui pip" (issue #2525) showed krikri's failed-install
+    # msg starting at pip's own output where ansible's started at
+    # virtualenv's "created virtual environment ..." line.
+    @virtualenv_creation_stdout = ""
+    @virtualenv_creation_stderr = ""
+
     def execute : PluginResult
       validate_bool_params!
       # Ansible's required_one_of / mutually_exclusive checks run
@@ -1335,7 +1347,22 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: pip_failure_msg(result[:stdout], result[:stderr]), include_empty_msg: true, cmd: parts)
       end
 
+      # pip.py's setup_virtualenv returns its command's output to main(),
+      # which keeps it in out/err for the rest of the run.
+      @virtualenv_creation_stdout = result[:stdout]
+      @virtualenv_creation_stderr = result[:stderr]
+
       nil
+    end
+
+    # A command's output as pip.py's main() accumulates it: whatever the
+    # virtualenv creation printed, followed by this command's own streams.
+    # Every result pip.py reports from a command run AFTER
+    # setup_virtualenv goes through this pair, so a failed install's msg
+    # and a successful install's stdout both start with the creation
+    # banner (issue #2525).
+    private def with_virtualenv_output(stdout : String, stderr : String) : {String, String}
+      {@virtualenv_creation_stdout + stdout, @virtualenv_creation_stderr + stderr}
     end
 
     # Ansible's _is_venv_command: a first token equal to "pyvenv", or the
@@ -1522,9 +1549,10 @@ module Krikri
       return before if before.is_a?(PluginResult)
 
       result = remote_exec(cmd)
+      acc_out, acc_err = with_virtualenv_output(result[:stdout], result[:stderr])
 
       unless result[:exit_code] == 0
-        return PluginResult.new(changed: false, failed: true, msg: pip_failure_msg(result[:stdout], result[:stderr]), include_empty_msg: true, cmd: argv)
+        return PluginResult.new(changed: false, failed: true, msg: pip_failure_msg(acc_out, acc_err), include_empty_msg: true, cmd: argv)
       end
 
       # Ansible's changed-detection for BOTH present and latest when no
@@ -1544,7 +1572,7 @@ module Krikri
       # stderr_lines and failed). krikri emits only changed/stdout of
       # that set today - the pin keeps the shared keys in Ansible's
       # relative order; the missing echo keys are a known set gap.
-      PluginResult.new(changed: changed, failed: false, msg: "Package installed", stdout: result[:stdout],
+      PluginResult.new(changed: changed, failed: false, msg: "Package installed", stdout: acc_out,
         key_order: ["changed", "stdout"])
     end
 
@@ -1751,6 +1779,7 @@ module Krikri
 
       cmd = with_umask(with_chdir("#{break_system_packages_env}#{quoted_command(pip_bin)} uninstall -y #{target}"))
       result = remote_exec(cmd)
+      acc_out, acc_err = with_virtualenv_output(result[:stdout], result[:stderr])
 
       # Ansible's pip.py treats rc==1 carrying a "not installed" line as
       # the ordinary "nothing to uninstall" outcome and any OTHER non-zero
@@ -1763,7 +1792,7 @@ module Krikri
       not_installed = (result[:stdout] + result[:stderr]).downcase.includes?("not installed")
       unless result[:exit_code] == 0 || (result[:exit_code] == 1 && not_installed)
         return PluginResult.new(changed: false, failed: true,
-          msg: pip_failure_msg(result[:stdout], result[:stderr]), include_empty_msg: true, cmd: argv)
+          msg: pip_failure_msg(acc_out, acc_err), include_empty_msg: true, cmd: argv)
       end
 
       # Ansible runs `pip uninstall` unconditionally and does NOT
