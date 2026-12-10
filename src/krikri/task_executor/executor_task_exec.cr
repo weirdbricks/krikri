@@ -1765,7 +1765,8 @@ module Krikri
                                    vars_context : Hash(String, JSON::Any)? = nil, exec_host : Host? = nil,
                                    item_label : String? = nil, loop_item : JSON::Any? = nil,
                                    loop_var_name : String? = nil, defer_stats : Bool = false,
-                                   delegate_target : String? = nil) : Nil
+                                   delegate_target : String? = nil,
+                                   loop_index_var : String? = nil, loop_index : Int32? = nil) : Nil
       merge_ansible_facts(fact_host, result, task.module_name.ends_with?("set_fact"), task)
       # Real's TaskExecutor puts every controller-side deprecation the task
       # raised on the result itself (a when: clause reading a top-level
@@ -1880,7 +1881,7 @@ module Krikri
         # through the callback, so the fatal line is already printed when
         # the prompt appears; a redo echoes its own result the same way.
         show = ->(res : JSON::Any) {
-          ResultDisplay.display_result(host, res, resolve_task_diff_mode(task, vars_context), ignore_errors: ignore_errors, no_log: no_log, module_name: task.module_name, delegate_target: delegate_target || (exec_host && exec_host != host ? exec_host.name : nil), source_task: task, item_label: item_label, loop_item: loop_item, loop_var_name: loop_var_name)
+          ResultDisplay.display_result(host, res, resolve_task_diff_mode(task, vars_context), ignore_errors: ignore_errors, no_log: no_log, module_name: task.module_name, delegate_target: delegate_target || (exec_host && exec_host != host ? exec_host.name : nil), source_task: task, item_label: item_label, loop_item: loop_item, loop_var_name: loop_var_name, loop_index_var: loop_index_var, loop_index: loop_index)
         }
         show.call(result)
         result = debug_if_requested(task, host, result, show)

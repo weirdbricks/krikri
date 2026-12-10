@@ -94,6 +94,15 @@ describe "verbose output parity" do
       result = JSON.parse(%({"changed": false, "skipped": true}))
       Krikri::ResultDisplay.skip_result_suffix(result, JSON::Any.new("a")).must_equal(%( => {"ansible_loop_var": "item", "changed": false, "item": "a"}))
     end
+
+    # loop_control.index_var's pair rides the skip dump too (live-verified
+    # vs 2.21.6: `skipping: [localhost] => (item={'skip': False})  =>
+    # {"ansible_index_var": "domains_index", ..., "domains_index": 1, ...}`).
+    it "merges loop_control.index_var's pair for a looped skip" do
+      Krikri::RunOptions.verbosity = 1
+      result = JSON.parse(%({"changed": false, "skipped": true}))
+      Krikri::ResultDisplay.skip_result_suffix(result, JSON::Any.new("a"), nil, "i", 3).must_equal(%( => {"ansible_index_var": "i", "ansible_loop_var": "item", "changed": false, "i": 3, "item": "a"}))
+    end
   end
 
   describe ".display_result at verbosity >= 1" do
@@ -109,6 +118,16 @@ describe "verbose output parity" do
       result = JSON.parse(%({"changed": false, "msg": ""}))
       out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: "x", module_name: "ansible.builtin.command", loop_item: JSON::Any.new("x")) }
       out.must_equal(%(ok: [localhost] => (item=x) => {"ansible_loop_var": "item", "changed": false, "item": "x", "msg": ""}\n))
+    end
+
+    # Same export rule as the failed-item dump: loop_control.index_var
+    # adds ansible_index_var plus the 0-based position (live-verified vs
+    # 2.21.6 at -v).
+    it "merges loop_control.index_var's pair into a looped ok dump" do
+      Krikri::RunOptions.verbosity = 1
+      result = JSON.parse(%({"changed": false, "msg": ""}))
+      out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, item_label: "x", module_name: "ansible.builtin.command", loop_item: JSON::Any.new("x"), loop_index_var: "x_index", loop_index: 0) }
+      out.must_equal(%(ok: [localhost] => (item=x) => {"ansible_index_var": "x_index", "ansible_loop_var": "item", "changed": false, "item": "x", "msg": "", "x_index": 0}\n))
     end
 
     it "appends no dump to an ok line at default verbosity" do

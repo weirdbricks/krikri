@@ -673,7 +673,7 @@ module Krikri
         executed_count += 1
         any_changed ||= result["changed"]?.try(&.as_bool) || false
         any_failed ||= Krikri.result_failed_flag(result)
-        ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: item, loop_var_name: loop_var)
+        ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: item, loop_var_name: loop_var, loop_index_var: index_var, loop_index: idx)
       end
 
       # A loop with any transport-level item is the handler's UNREACHABLE
@@ -1706,7 +1706,13 @@ module Krikri
                   include_item_display_label(handler, item, vars_context, host)
               end
       suffix = shown ? " => (item=#{shown}) " : ""
-      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var)}").colorize(:cyan)
+      # The per-item skip dump carries loop_control.index_var's pair too;
+      # this path has no loop counter of its own, so read the binding the
+      # iteration left in vars_context.
+      index = handler.index_var.try do |name|
+        vars_context[name]?.try(&.as_i?).try(&.to_i32)
+      end
+      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index)}").colorize(:cyan)
     end
   end
 end
