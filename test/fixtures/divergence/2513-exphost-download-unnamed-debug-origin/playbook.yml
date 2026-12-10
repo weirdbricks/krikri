@@ -1,0 +1,14 @@
+---
+# Issue #2513: exphost.download's tasks/main.yml, copied verbatim onto
+# localhost. The FIRST task's `- name: debug` is the trigger: the failing
+# task below is unnamed, so its display name is synthesized from the
+# action and used to collide with that name key.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: debug
+      debug:
+        msg: "jeste downloade"
+    - debug:
+        msg: "{{ downloads }}"
