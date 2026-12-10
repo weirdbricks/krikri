@@ -141,6 +141,36 @@ describe "command/shell failure-path result shape" do
     end
   end
 
+  # Issue #2509: a module process inherits the directory the transport left
+  # it in, and the task's become_user need not be able to stat that one -
+  # aalaesar.backup_nextcloud's `su www-data` module starts in /root (mode
+  # 700). Ansible's Popen only ever stats PATH candidates, so it reported a
+  # missing `php` as ENOENT; krikri's exec probe asked for the working
+  # directory first, failed with EACCES on it and reported THAT as the
+  # command's failure. Poisoning PWD reaches the same libc call
+  # `Dir.current` makes on the dot entry without needing another user.
+  describe "command whose working directory cannot be stat'd" do
+    it "reports the missing binary's ENOENT, never a Permission denied from the directory" do
+      blocked = PluginSpecHelper.tmp_path("blocked-cwd-2509")
+      Dir.mkdir_p(blocked)
+      File.chmod(blocked, 0o000)
+      begin
+        result = PluginSpecHelper.run("command",
+          {"cmd" => "krikri-2509-no-such-binary"},
+          env: {"PWD" => File.join(blocked, "gone")})
+
+        result["failed"].as_bool.must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["msg"].as_s.must_equal("Error executing command.")
+        result["rc"].as_i.must_equal(2)
+        result["exception"].as_s.must_equal(
+          "[Errno 2] No such file or directory: b'krikri-2509-no-such-binary'")
+      ensure
+        File.chmod(blocked, 0o700)
+      end
+    end
+  end
+
   describe "shell with a nonexistent executable (run_command's own failure shape)" do
     it "reports the fixed message, the errno as rc and the shlex-joined shell argv as cmd" do
       result = PluginSpecHelper.run("shell", {

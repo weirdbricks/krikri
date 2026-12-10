@@ -3,6 +3,7 @@
 require "json"
 require "file_utils"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # Git plugin - clones/updates a git repository
@@ -219,10 +220,7 @@ module Krikri
       # Popen raises for a name it cannot exec at all; a bare name that
       # is not on PATH raises the same ENOENT as a missing path.
       if errno = exec_errno(path)
-        return PluginResult.new(changed: false, failed: true, msg: "Error executing command.",
-          cmd: "#{path} --version", rc: errno, stdout: "", stdout_lines: [] of String,
-          stderr: "", stderr_lines: [] of String,
-          _ansible_error_detail: "Error executing command: [Errno #{errno}] #{errno == 13 ? "Permission denied" : "No such file or directory"}: b'#{path}'")
+        return PluginHelpers::RunCommandFailure.exec_failure_detail(path, errno, "#{path} --version")
       end
 
       r = remote_exec("#{Shell.single_quote(path)} --version")

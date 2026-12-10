@@ -133,7 +133,7 @@ module Krikri
       first_args = ci ? build_args(["ci"], name_version, global, mutating: true) : build_args(["list", "--json", "--long"], nil, global, mutating: false)
       if command_runs
         if failure = PluginHelpers::RunCommandFailure.exec_check(exe_parts[0])
-          return PluginHelpers::RunCommandFailure.exec_failure(exe_parts[0], failure[0], failure[1], (exe_parts + first_args).join(' '))
+          return PluginHelpers::RunCommandFailure.exec_failure(exe_parts[0], failure[0], (exe_parts + first_args).join(' '))
         end
       end
 

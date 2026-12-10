@@ -2,6 +2,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # Command plugin - executes commands
@@ -474,7 +475,7 @@ module Krikri
         # before spawning; fall back to the bare name (parent PATH
         # lookup, unchanged behavior without an override).
         if (task_env = task_environment) && (override_path = task_env["PATH"]?)
-          resolved = resolve_in_path(command_name, override_path)
+          resolved = PluginHelpers::RunCommandFailure.search_path(command_name, override_path)
           command_name = resolved if resolved
         end
 
@@ -569,7 +570,8 @@ module Krikri
         # [Errno 2] No such file or directory: b'/bin/does-not-exist'" -
         # the exception text reaches the block (and only the block) as the
         # result's `exception` key.
-        return with_executable_warning(spawn_failure_result(ex, reported_cmd, command_name || ""))
+        return with_executable_warning(
+          PluginHelpers::RunCommandFailure.exec_failure(ex, command_name || "", shlex_join(reported_cmd)))
       end
 
       # strip_empty_ends (bool, default true): when true, Ansible
@@ -621,39 +623,6 @@ module Krikri
       ))
     end
 
-    # run_command's own OSError branch: a spawn
-    # that never started fails the module with its fixed message, the
-    # errno as rc, empty stdout/stderr and the printable argv as `cmd`
-    # (its `_clean_args`, a shlex-quoted JOIN - not the argv list the
-    # success path returns). Ansible's Python names the errno in a separate
-    # `exception` key that only the [ERROR] block composes; krikri's
-    # display layer reads that key and drops it from the dumped result
-    # exactly like Ansible's.
-    private def spawn_failure_result(ex : Exception, argv : Array(String), command_name : String) : PluginResult
-      spawn_failure_result(spawn_errno(ex), spawn_exception_text(ex, command_name), argv)
-    end
-
-    private def spawn_failure_result(errno : Int32, exception_text : String, argv : Array(String)) : PluginResult
-      result = PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error executing command.",
-        # 2.21's registered spawn-failure shape (fail_json kwargs rc,
-        # stdout, stderr, msg, cmd, exception; live-verified): after the
-        # controller hoists changed/failed/msg/rc, the module's own keys
-        # read stdout, stderr, cmd, then the derived *_lines - so the
-        # lines ride AFTER cmd here, not between stdout and stderr.
-        stdout: "",
-        stderr: "",
-        cmd: argv.map { |arg| shlex_quote(arg) }.join(' '),
-        stdout_lines: [] of String,
-        stderr_lines: [] of String,
-        rc: errno
-      )
-      result.extra["exception"] = JSON::Any.new(exception_text)
-      result
-    end
-
     # The ENOEXEC (rc 8) verdict Process.new swallows (see the call site):
     # only an ABSOLUTE, existing, executable path is probed, because a
     # relative one resolves against the task's chdir: for the spawn but
@@ -664,41 +633,24 @@ module Krikri
       return nil unless path && path.starts_with?('/')
       return nil unless File.file?(path) && File::Info.executable?(path)
       return nil if PluginHelpers::RunCommandFailure.executable_format?(path)
-      spawn_failure_result(8, "[Errno 8] Exec format error: b'#{path}'", argv)
+      PluginHelpers::RunCommandFailure.exec_failure(path, 8, shlex_join(argv))
     end
 
-    # Crystal's PATH search is its own executable's directory logic and reads
-    # the CURRENT directory, so it raises when this process was started in
-    # one that has since been deleted (a real `chdir:` + become_user state,
-    # see the chdir spec); the spawn below reports that case's errno itself.
+    # The executable a bare argv[0] names, for the ENOEXEC probe above.
+    # Deliberately a plain PATH search - see
+    # RunCommandFailure.search_path's own comment for why this must not
+    # consult the working directory (issue #2509).
     private def resolve_exec_path(command_name : String) : String?
       return nil if command_name.empty?
       return command_name if command_name.includes?('/')
-      Process.find_executable(command_name)
-    rescue File::NotFoundError
-      nil
+      PluginHelpers::RunCommandFailure.search_path(command_name, ENV["PATH"]?)
     end
 
-    # Crystal raises a per-errno File::Error subclass out of Process.new
-    # and keeps no numeric errno on the exception; Ansible reports the C
-    # errno as the result's `rc` (and for a non-OSError, 257).
-    private def spawn_errno(ex : Exception) : Int32
-      case ex
-      when File::NotFoundError     then 2
-      when File::AccessDeniedError then 13
-      else                              257
-      end
-    end
-
-    # Python's str() of the OSError Popen raised: "[Errno 2] No such file
-    # or directory: b'64'". run_command hands Popen BYTES, hence the b''
-    # repr; an exception with no such shape is reported verbatim.
-    private def spawn_exception_text(ex : Exception, command_name : String) : String
-      case ex
-      when File::NotFoundError     then "[Errno 2] No such file or directory: b'#{command_name}'"
-      when File::AccessDeniedError then "[Errno 13] Permission denied: b'#{command_name}'"
-      else                              ex.message || command_name
-      end
+    # run_command's `_clean_args`: the shlex-quoted JOIN of the argv, which
+    # is the `cmd` a never-started exec reports (the success path reports
+    # the argv LIST itself).
+    private def shlex_join(argv : Array(String)) : String
+      argv.map { |arg| shlex_quote(arg) }.join(' ')
     end
 
     # Python shlex.quote: bare only when every char is in
@@ -776,20 +728,6 @@ module Krikri
     # ansible-playbook 2.19.11, see apt.cr's parse_package_names).
     private def parse_argv_list(raw : String) : Array(String)
       Array(String).from_json(raw.strip)
-    end
-
-    # First executable file named *name* under the colon-separated
-    # *path_override* (the task's own environment: PATH), or nil when the
-    # name already contains a path separator (absolute/relative - used
-    # verbatim, parent-process semantics) or nothing matches.
-    private def resolve_in_path(name : String, path_override : String?) : String?
-      return nil if name.includes?('/')
-      path_override.try &.split(':').each do |dir|
-        next if dir.empty?
-        candidate = File.join(dir, name)
-        return candidate if File::Info.executable?(candidate) && !File.directory?(candidate)
-      end
-      nil
     end
 
     private def parse_command(cmd : String) : Array(String)

@@ -356,7 +356,7 @@ module Krikri
 
       if auto_install_module_deps?
         if failure = PluginHelpers::RunCommandFailure.exec_check("dnf")
-          return libdnf5_bootstrap_enoent_result(failure[0], failure[1])
+          return libdnf5_bootstrap_enoent_result(failure[0])
         end
         result = remote_exec(LIBDNF5_AUTO_INSTALL_CMD)
         unless result[:exit_code] == 0
@@ -379,20 +379,9 @@ module Krikri
     # auto-install ENOENT (live-verified: "Task failed: Module failed:
     # Error executing command: [Errno 2] No such file or directory:
     # b'dnf'").
-    private def libdnf5_bootstrap_enoent_result(errno : Int32, reason : String) : PluginResult
-      PluginResult.new(
-        changed: false,
-        failed: true,
-        msg: "Error executing command.",
-        cmd: LIBDNF5_AUTO_INSTALL_CMD,
-        rc: errno,
-        stdout: "",
-        stderr: "",
-        stdout_lines: [] of String,
-        stderr_lines: [] of String,
-        key_order: LIBDNF5_BOOTSTRAP_FAILURE_ORDER,
-        _ansible_error_detail: "Error executing command: [Errno #{errno}] #{reason}: b'dnf'"
-      )
+    private def libdnf5_bootstrap_enoent_result(errno : Int32) : PluginResult
+      PluginHelpers::RunCommandFailure.exec_failure_detail("dnf", errno, LIBDNF5_AUTO_INSTALL_CMD,
+        key_order: LIBDNF5_BOOTSTRAP_FAILURE_ORDER)
     end
 
     # _ensure_dnf's terminal failure (auto_install_module_deps: false, or

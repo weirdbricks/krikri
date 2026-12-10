@@ -183,7 +183,7 @@ module Krikri
         cmd = (parts + ["--version"]).join(' ')
         @gem_path = parts[0]
         if failure = PluginHelpers::RunCommandFailure.exec_check(parts[0])
-          return PluginHelpers::RunCommandFailure.exec_failure(parts[0], failure[0], failure[1], cmd)
+          return PluginHelpers::RunCommandFailure.exec_failure(parts[0], failure[0], cmd)
         end
         result = remote_exec(cmd)
         return PluginHelpers::RunCommandFailure.nonzero_exit(cmd, result[:exit_code], result[:stdout], result[:stderr]) unless result[:exit_code] == 0
