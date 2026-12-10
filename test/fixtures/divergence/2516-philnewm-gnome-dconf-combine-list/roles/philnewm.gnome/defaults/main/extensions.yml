@@ -1,0 +1,131 @@
+---
+
+extension_path_system: "/usr/share/gnome-shell/extensions"
+gnome_systemwide_extensions_default_dconf: "/etc/dconf/db/local.d/20-gnome-extensions"
+
+obsolete_gnome_extensions:
+  - apps-menu@gnome-shell-extensions.gcampax.github.com
+  - places-menu@gnome-shell-extensions.gcampax.github.com
+  - screenshot-window-sizer@gnome-shell-extensions.gcampax.github.com
+  - window-list@gnome-shell-extensions.gcampax.github.com
+  - windowsNavigator@gnome-shell-extensions.gcampax.github.com
+  - native-window-placement@gnome-shell-extensions.gcampax.github.com
+  - auto-move-windows@gnome-shell-extensions.gcampax.github.com
+
+gnome_extensions:
+  - name: "user-theme"
+    address: "user-theme@gnome-shell-extensions.gcampax.github.com"
+    id: 19
+  - name: "tiling-assistant"
+    address: "tiling-assistant@leleat-on-github"
+    id: 3733
+    dependencies:
+      RedHat:
+        - zip
+        - gettext
+      Debian:
+        - zip
+        - gettext
+    dconf_settings:
+      "org/gnome/shell/extensions/tiling-assistant/enable-tiling-popup": "false"
+      "org/gnome/shell/extensions/tiling-assistant/active-window-hint-color": "'rgb(123,136,255)'"
+      "org/gnome/shell/extensions/tiling-assistant/restore-window": "['<Super>Down']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-bottom-half": "['<Super>KP_2']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-top-half": "['<Super>KP_8']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-left-half": "['<Super>Left', '<Super>KP_4']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-right-half": "['<Super>Right', '<Super>KP_6']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-topleft-quarter": "['<Super>KP_7']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-topright-quarter": "['<Super>KP_9']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-bottomleft-quarter": "['<Super>KP_1']"
+      "org/gnome/shell/extensions/tiling-assistant/tile-bottomright-quarter": "['<Super>KP_3']"
+  - name: "dash-to-panel"
+    address: "dash-to-panel@jderose9.github.com"
+    id: 1160
+    dependencies:
+      RedHat:
+        - make
+        - gettext
+      Debian:
+        - make
+        - gettext
+    dconf_settings:
+      "org/gnome/shell/extensions/dash-to-panel/animate-appicon-hover": "false"
+      "org/gnome/shell/extensions/dash-to-panel/animate-appicon-hover-animation-convexity": "{'RIPPLE': 2.0, 'PLANK': 1.0, 'SIMPLE': 0.0}"
+      "org/gnome/shell/extensions/dash-to-panel/animate-appicon-hover-animation-extent": "{'RIPPLE': 4, 'PLANK': 4, 'SIMPLE': 1}"
+      "org/gnome/shell/extensions/dash-to-panel/animate-appicon-hover-animation-type": "'SIMPLE'"
+      "org/gnome/shell/extensions/dash-to-panel/appicon-margin": "0"
+      "org/gnome/shell/extensions/dash-to-panel/appicon-padding": "6"
+      "org/gnome/shell/extensions/dash-to-panel/dot-position": "'BOTTOM'"
+      "org/gnome/shell/extensions/dash-to-panel/dot-style-focused": "'DOTS'"
+      "org/gnome/shell/extensions/dash-to-panel/dot-style-unfocused": "'DASHES'"
+      "org/gnome/shell/extensions/dash-to-panel/group-apps": "true"
+      "org/gnome/shell/extensions/dash-to-panel/hotkeys-overlay-combo": "'TEMPORARILY'"
+      "org/gnome/shell/extensions/dash-to-panel/intellihide": "false"
+      "org/gnome/shell/extensions/dash-to-panel/intellihide-hide-from-windows": "true"
+      "org/gnome/shell/extensions/dash-to-panel/leftbox-padding": "-1"
+      "org/gnome/shell/extensions/dash-to-panel/leftbox-size": "14"
+      "org/gnome/shell/extensions/dash-to-panel/panel-anchors": "{'0':'MIDDLE'}"
+      "org/gnome/shell/extensions/dash-to-panel/panel-lengths": "{'0':100}"
+      "org/gnome/shell/extensions/dash-to-panel/panel-positions": "{'0':'BOTTOM'}"
+      "org/gnome/shell/extensions/dash-to-panel/panel-sizes": "{'0':48}"
+      "org/gnome/shell/extensions/dash-to-panel/primary-monitor": "0"
+      "org/gnome/shell/extensions/dash-to-panel/show-apps-icon-file": "''"
+      "org/gnome/shell/extensions/dash-to-panel/status-icon-padding": "4"
+      "org/gnome/shell/extensions/dash-to-panel/trans-bg-color": "'#613583'"
+      "org/gnome/shell/extensions/dash-to-panel/trans-gradient-bottom-color": "'#613583'"
+      "org/gnome/shell/extensions/dash-to-panel/trans-gradient-top-color": "'#dc8add'"
+      "org/gnome/shell/extensions/dash-to-panel/trans-panel-opacity": "0.2"
+      "org/gnome/shell/extensions/dash-to-panel/trans-use-custom-bg": "true"
+      "org/gnome/shell/extensions/dash-to-panel/trans-use-custom-gradient": "true"
+      "org/gnome/shell/extensions/dash-to-panel/trans-use-custom-opacity": "true"
+      "org/gnome/shell/extensions/dash-to-panel/trans-use-dynamic-opacity": "true"
+      "org/gnome/shell/extensions/dash-to-panel/tray-padding": "6"
+      "org/gnome/shell/extensions/dash-to-panel/tray-size": "16"
+      "org/gnome/shell/extensions/dash-to-panel/window-preview-title-position": "'TOP'"
+      "org/gnome/shell/extensions/dash-to-panel/hide-overview-on-startup": "true"
+  - name: "system-monitor-next"
+    address: "system-monitor-next@paradoxxx.zero.gmail.com"
+    id: 3010
+    dependencies:
+      RedHat:
+        - make
+        - gnome-system-monitor
+      Debian:
+        - make
+        - gir1.2-gtop-2.0
+        - gir1.2-nm-1.0
+        - gir1.2-clutter-1.0
+        - gnome-system-monitor
+    dconf_settings:
+      "org/gnome/shell/extensions/system-monitor-next-applet/compact-display": "true"
+      "org/gnome/shell/extensions/system-monitor-next-applet/cpu-graph-width": "50"
+      "org/gnome/shell/extensions/system-monitor-next-applet/cpu-individual-cores": "false"
+      "org/gnome/shell/extensions/system-monitor-next-applet/cpu-style": "'graph'"
+      "org/gnome/shell/extensions/system-monitor-next-applet/disk-display": "false"
+      "org/gnome/shell/extensions/system-monitor-next-applet/freq-display": "false"
+      "org/gnome/shell/extensions/system-monitor-next-applet/gpu-display": "false"
+      "org/gnome/shell/extensions/system-monitor-next-applet/memory-graph-width": "50"
+      "org/gnome/shell/extensions/system-monitor-next-applet/memory-style": "'graph'"
+      "org/gnome/shell/extensions/system-monitor-next-applet/move-clock": "true"
+      "org/gnome/shell/extensions/system-monitor-next-applet/net-graph-width": "50"
+      "org/gnome/shell/extensions/system-monitor-next-applet/thermal-display": "false"
+      "org/gnome/shell/extensions/system-monitor-next-applet/thermal-style": "'graph'"
+  - name: "clipboard-indicator"
+    address: "clipboard-indicator@tudmotu.com"
+    id: 779
+    dconf_settings:
+      "org/gnome/shell/extensions/clipboard-indicator/move-item-first": "true"
+      "org/gnome/shell/extensions/clipboard-indicator/notify-on-copy": "true"
+      "org/gnome/shell/extensions/clipboard-indicator/toggle-menu": "['<Super>v']"
+      "org/gnome/shell/keybindings/toggle-message-tray": "@as []"
+  - name: "sound-output-device-chooser"
+    address: sound-output-device-chooser@kgshank.net
+    id: 906
+  - name: removable-drive-menu
+    address: drive-menu@gnome-shell-extensions.gcampax.github.com
+    id: 7
+  - name: appindicator
+    address: appindicatorsupport@rgcjonas.gmail.com
+    id: 615
+
+...

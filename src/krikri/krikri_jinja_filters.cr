@@ -1391,10 +1391,8 @@ module Krikri
       # Collection and dict filters with a single JSON-level implementation
       # in FilterCore, shared with the hand-rolled FilterEngine.
       KrikriJinja.register_default_json_filter("combine") do |value, args, kwargs|
-        # Ansible flattens list arguments one level: combine([d1, d2]).
-        others = args.flat_map { |arg| arg.as_a? || [arg] }
         VariableSubstitutor::FilterCore.combine(
-          value, others, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+          [value] + args, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
           py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
         )
       end

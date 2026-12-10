@@ -889,14 +889,43 @@ module Krikri
       # evaluators share one implementation. ---
 
       # `combine(*others, recursive=False, list_merge='replace')`.
-      def self.combine(base : JSON::Any, others : Array(JSON::Any), recursive : Bool, list_merge : String) : JSON::Any
-        base_hash = base.as_h? || return base
-        merged = base_hash.dup
-        others.each do |other|
-          other_hash = other.as_h? || next
+      #
+      # Ansible flattens the WHOLE term list one level before merging
+      # (ansible.plugins.filter.core's `combine` is `flatten(terms, levels=1)`
+      # then merge_hash), so a list piped in is a list OF dicts to merge, not
+      # a value to pass through: philnewm.gnome builds its system-wide dconf
+      # defaults with `[per-extension dconf dicts] | combine` and templates
+      # `| dictsort` over the result, which only works as a mapping. No dicts
+      # at all is `{}`; exactly one is returned untouched.
+      def self.combine(terms : Array(JSON::Any), recursive : Bool, list_merge : String) : JSON::Any
+        dictionaries = [] of JSON::Any
+        terms.each { |term| collect_combine_terms(term, dictionaries) }
+        return JSON::Any.new({} of String => JSON::Any) if dictionaries.empty?
+        return dictionaries[0] if dictionaries.size == 1
+
+        merged = dictionaries[0].as_h?.try(&.dup) || ({} of String => JSON::Any)
+        dictionaries[1..].each do |dictionary|
+          other_hash = dictionary.as_h? || next
           merge_into(merged, other_hash, recursive, list_merge)
         end
         JSON::Any.new(merged)
+      end
+
+      # One level of `flatten(..., levels=1)`, shared by every term: a
+      # sequence contributes its elements (a Mapping is not a Sequence to
+      # Python's is_sequence, so a dict stays whole) and flatten() drops the
+      # null spellings on the way down.
+      private def self.collect_combine_terms(term : JSON::Any, into : Array(JSON::Any)) : Nil
+        case raw = term.raw
+        when Array
+          raw.each { |element| into << element unless combine_null_term?(element) }
+        else
+          into << term unless combine_null_term?(term)
+        end
+      end
+
+      private def self.combine_null_term?(term : JSON::Any) : Bool
+        term.raw.nil? || term.as_s? == "None" || term.as_s? == "null"
       end
 
       private def self.merge_into(merged : Hash(String, JSON::Any), other : Hash(String, JSON::Any),

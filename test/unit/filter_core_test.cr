@@ -435,4 +435,44 @@ describe Krikri::VariableSubstitutor::FilterCore do
       end
     end
   end
+
+  describe "combine" do
+    private def core
+      Krikri::VariableSubstitutor::FilterCore
+    end
+
+    # philnewm.gnome builds its system-wide dconf defaults with
+    # `[per-extension dconf dicts] | combine` and templates `| dictsort`
+    # over the fact. Ansible flattens the piped list one level, so the
+    # list of dicts merges into ONE mapping (issue #2516).
+    it "merges a piped LIST of dicts into one mapping" do
+      terms = [JSON.parse(%([{"a": 1, "b": [1, 2]}, {"b": [3], "c": 3}]))]
+      core.combine(terms, false, "replace")
+        .must_equal(JSON.parse(%({"a": 1, "b": [3], "c": 3})))
+    end
+
+    it "flattens a list positional argument the same way" do
+      terms = [JSON.parse(%({"a": 1})), JSON.parse(%([{"b": 2}, {"c": 3}]))]
+      core.combine(terms, false, "replace")
+        .must_equal(JSON.parse(%({"a": 1, "b": 2, "c": 3})))
+    end
+
+    it "returns an empty mapping when every term flattens away" do
+      core.combine([JSON.parse("[]")], false, "replace").must_equal(JSON.parse("{}"))
+      core.combine([JSON.parse("null")], false, "replace").must_equal(JSON.parse("{}"))
+      # Ansible's flatten() also drops the string spellings of null.
+      core.combine([JSON.parse(%([null, "None", "null"]))], false, "replace")
+        .must_equal(JSON.parse("{}"))
+    end
+
+    it "returns the single surviving term untouched" do
+      terms = [JSON.parse(%([null, {"a": 1}]))]
+      core.combine(terms, false, "replace").must_equal(JSON.parse(%({"a": 1})))
+    end
+
+    it "still deep-merges with recursive=True across a piped list" do
+      terms = [JSON.parse(%([{"nest": {"x": 1}}])), JSON.parse(%({"nest": {"y": 2}}))]
+      core.combine(terms, true, "replace").must_equal(JSON.parse(%({"nest": {"x": 1, "y": 2}})))
+    end
+  end
 end

@@ -1,0 +1,2 @@
+-e
+gnome_systemwide_extensions_default_dconf=20-gnome-extensions
