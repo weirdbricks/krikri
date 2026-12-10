@@ -1,0 +1,30 @@
+---
+# krikri-playbook-generator playbook 000025-multi-dpkg_divert-chaos.yml's
+# "Deploy_helper #25.1" task (issue #2522). The module args, register,
+# ignore_errors and when: are verbatim - including the chaos values the
+# generator injected (`path: 35`, `unsafe_writes: tfgboe`). The play is
+# pointed at localhost, the task's `delegate_to: '{{ kpg_delegate }}'` and
+# `delegate_facts:` are dropped because the case runs on localhost, and the
+# fixture hosts' group vars for the task's templated owner/group plus the
+# preceding task's register are supplied as play vars so the module is
+# actually reached.
+- name: 'Krikri-playbook-generator: multi-task #25'
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_group: kpg-fixture
+    kpg_owner: kpg-fixture
+    kpg_task_0: {}
+  tasks:
+    - name: 'Deploy_helper #25.1'
+      community.general.deploy_helper:
+        current_path: /tmp/kpg-work/out2.txt
+        group: '{{ kpg_group }}'
+        owner: '{{ kpg_owner }}'
+        path: 35
+        releases_path: ddrcnw
+        unfinished_filename: mjminp
+        unsafe_writes: tfgboe
+      register: kpg_task_1
+      ignore_errors: true
+      when: kpg_task_0 is succeeded

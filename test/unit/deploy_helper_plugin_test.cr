@@ -198,6 +198,39 @@ describe "deploy_helper plugin" do
     result["msg"].as_s.must_equal("missing required arguments: path")
   end
 
+  # `unsafe_writes` is not deploy_helper's own option: add_file_common_args
+  # merges it in as type=bool, so real fails at module setup on a value
+  # check_type_bool rejects - before the module body runs and regardless of
+  # which state the task asked for (issue #2522, the kpg chaos playbook's
+  # `unsafe_writes: tfgboe` in check mode, where krikri reported `changed`).
+  it "fails module setup on an unconvertible bool from the file-common args" do
+    deploy_root = root("unsafe-writes")
+
+    result = PluginSpecHelper.run("deploy_helper", {
+      "path"                => deploy_root,
+      "unsafe_writes"       => "tfgboe",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_include(
+      "argument 'unsafe_writes' is of type str and we were unable to convert to bool: " \
+      "The value 'tfgboe' is not a valid boolean.")
+    File.exists?(deploy_root).must_equal(false)
+
+    # clean is the module's own bool and validates through the same pass, so
+    # it also reports its own name first when both are supplied unconvertibly.
+    both = PluginSpecHelper.run("deploy_helper", {
+      "path"          => deploy_root,
+      "clean"         => "xfudnw",
+      "unsafe_writes" => "tfgboe",
+    })
+    both["msg"].as_s.must_include(
+      "argument 'clean' is of type str and we were unable to convert to bool: " \
+      "The value 'xfudnw' is not a valid boolean.")
+  end
+
   # Real's AnsibleModule names itself after the task's action string, not
   # after the plugin its loader resolved (issue #2159): the generated
   # playbook's `community.general.deploy_helper:` task with a typo'd

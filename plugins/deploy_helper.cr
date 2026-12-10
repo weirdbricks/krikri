@@ -71,6 +71,16 @@ module Krikri
       "unsafe_writes"       => [] of String,
     }
 
+    # The module's own `type: bool` option plus the one add_file_common_args
+    # merges in, in the merged spec's declaration order. Real's type pass
+    # covers both before anything in the module body runs, and only the
+    # first error is surfaced - which is why an unconvertible
+    # `unsafe_writes: tfgboe` fails a task whose own options are all fine
+    # (issue #2522).
+    protected def bool_params : Array(String)
+      ["clean", "unsafe_writes"]
+    end
+
     # Everything gather_facts works out before the state's own work starts,
     # plus the fact real returns for the states that return one.
     private record Context,
@@ -153,9 +163,7 @@ module Krikri
       if value = invalid_int_param("keep_releases")
         return int_type_error("keep_releases", value)
       end
-      if value = @params["clean"]?
-        return bool_type_error("clean", value) unless bool_convertible?(value)
-      end
+      validate_bool_params!
 
       state = @params["state"]?.presence || "present"
       if given = @params["state"]?
