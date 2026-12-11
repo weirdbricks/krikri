@@ -1,0 +1,42 @@
+# git_config's check-mode write path: the module reports msg='setting changed'
+# there exactly as it does for a real write, and the diff's `before` list keeps
+# an embedded blank line as its own value (issue #2642).
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # The case runs under --check, so seed the ad-hoc config file for real:
+    # git stores a value with newlines escaped, and `--get-all` hands them back
+    # as separate lines - including the empty one (mode pinned 0644 so the
+    # transcript never encodes the recording host's umask).
+    - name: Seed an ad-hoc config file holding a multi-line value
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/multi.conf.seed'
+        dest: '{{ playbook_dir }}/multi.conf'
+        mode: '0644'
+      check_mode: false
+
+    - name: 'git_config #1 new file-scope value, --check'
+      community.general.git_config:
+        name: user.name
+        value: abc
+        scope: file
+        file: '{{ playbook_dir }}/new.conf'
+      register: fresh
+
+    - name: Dump fresh
+      ansible.builtin.debug:
+        msg: "{{ fresh | to_json }}"
+
+    - name: 'git_config #2 multi-line value already stored, --check'
+      community.general.git_config:
+        name: core.multi
+        value: "a\n\nb"
+        scope: file
+        file: '{{ playbook_dir }}/multi.conf'
+      register: multiline
+
+    - name: Dump multiline
+      ansible.builtin.debug:
+        msg: "{{ multiline | to_json }}"

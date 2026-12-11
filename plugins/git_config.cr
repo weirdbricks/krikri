@@ -44,7 +44,6 @@ module Krikri
       "value"    => %w[],
     }
 
-    EXTRA_BIN_DIRS = %w[/sbin /usr/sbin /bin /usr/bin]
     @searched_paths = ""
     @git_path = "git"
 
@@ -70,7 +69,9 @@ module Krikri
       end
 
       effective_scope = scope || "system"
-      cwd = (effective_scope == "local" ? @params["repo"] : "/").as(String)
+      # determine_cwd(): scope local runs inside repo, every other scope from
+      # / so a stray local config cannot be picked up.
+      cwd = (effective_scope == "local" ? path_param("repo") : "/").as(String)
       base_args = build_base_args(effective_scope)
 
       old_values, has_out, list_error = read_current_values(base_args, cwd, name)
@@ -85,7 +86,11 @@ module Krikri
       set_args = build_set_args(base_args, name, value, unset, add_mode)
       diff = build_diff(set_args, old_values, value, unset, add_mode)
 
-      return PluginResult.new(changed: true, failed: false, msg: "setting changed (check mode)", diff: diff, key_order: CHANGED_KEY_ORDER) if check_mode
+      # Real's check-mode branch only skips the run_command: the exit_json
+      # below it still passes msg='setting changed', so check mode reports the
+      # same words as a real write (krikri used to append " (check mode)",
+      # which nothing else in real's output ever says - issue #2642).
+      return PluginResult.new(changed: true, failed: false, msg: "setting changed", diff: diff, key_order: CHANGED_KEY_ORDER) if check_mode
 
       apply_setting(set_args, cwd, diff)
     end
@@ -187,7 +192,7 @@ module Krikri
       # bare name.
       base_args = [@git_path, "config", "--includes"]
       if effective_scope == "file"
-        base_args << "-f" << @params["file"].as(String)
+        base_args << "-f" << path_param("file").as(String)
       else
         base_args << "--#{effective_scope}"
       end
@@ -197,7 +202,14 @@ module Krikri
     private def read_current_values(base_args : Array(String), cwd : String, name : String) : {Array(String), Bool, PluginResult?}
       list_args = base_args + ["--get-all", name]
       list_cmd = list_args.map { |arg| shell_quote(arg) }.join(" ")
-      list_result = remote_exec("cd #{shell_quote(cwd)} && #{list_cmd}")
+      # basic.py's run_command only chdirs when the cwd IS a directory, and
+      # this read passes its default ignore_invalid_cwd=True - an invalid one
+      # is silently dropped and git runs in the module's own working
+      # directory. Real therefore reports git's own `fatal: --local can only
+      # be used inside a git repository` (rc 128) for a nonexistent `repo`
+      # where krikri's unconditional `cd` failed first with bash's
+      # `cd: ...: No such file or directory` (rc 1) - issue #2642.
+      list_result = remote_exec("#{cwd_prefix(cwd)}#{list_cmd}")
 
       if list_result[:exit_code] >= 2
         # Real: fail_json(rc=rc, msg=err, cmd=' '.join(list_args)) - the
@@ -207,7 +219,13 @@ module Krikri
           msg: list_result[:stderr], cmd: list_args.join(' '), rc: list_result[:exit_code])}
       end
 
-      old_values = list_result[:stdout].rstrip.split('\n').reject(&.empty?)
+      # Ansible: out.rstrip().splitlines(). A blank line BETWEEN two values is
+      # a value of its own - git stores a value with an embedded newline
+      # verbatim, and the diff's `before` list shows it - so the empty entries
+      # stay. krikri's reject(&.empty?) dropped them and reported a shorter
+      # list (issue #2642). `lines` folds the empty-output case to [] the way
+      # splitlines does.
+      old_values = list_result[:stdout].rstrip.lines
       {old_values, !list_result[:stdout].empty?, nil}
     end
 
@@ -258,9 +276,19 @@ module Krikri
     end
 
     private def apply_setting(set_args : Array(String), cwd : String, diff : JSON::Any) : PluginResult
+      # Real's write path passes ignore_invalid_cwd=False, so a cwd that is
+      # not a directory fails the task before git runs (the read above let it
+      # through): fail_json formats the to_bytes() result, hence the b'...'
+      # repr. Unreachable under --check, which skips run_command entirely.
+      dir = File.expand_path(cwd)
+      unless File.directory?(dir)
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Provided cwd is not a valid directory: b'#{dir}'")
+      end
+
       set_cmd = set_args.map { |arg| shell_quote(arg) }.join(" ")
 
-      set_result = remote_exec("cd #{shell_quote(cwd)} && #{set_cmd}")
+      set_result = remote_exec("#{cwd_prefix(cwd)}#{set_cmd}")
       unless set_result[:stderr].empty?
         # Real: fail_json(rc=rc, msg=err, cmd=set_args) - the SET failure's
         # cmd is the raw args LIST (rendered as a JSON array in the
@@ -273,10 +301,37 @@ module Krikri
     end
 
     private def find_binary(name : String) : String?
+      # basic.py's get_bin_path adds only /sbin, /usr/sbin, /usr/local/sbin
+      # to $PATH - GetBinPath's own default. git_config used to hand it
+      # /sbin /usr/sbin /bin /usr/bin, so a host whose PATH lacks /usr/bin
+      # still resolved git where real fails the task with
+      # `Failed to find required executable "git" in paths: ...`
+      # (issue #2642).
       found, searched = PluginHelpers::GetBinPath.find(
-        ->(cmd : String) { remote_exec(cmd) }, name, extra_dirs: EXTRA_BIN_DIRS)
+        ->(cmd : String) { remote_exec(cmd) }, name)
       @searched_paths = searched
       found
+    end
+
+    # `cd <dir> && ` for a run_command cwd that really is a directory, "" when
+    # it is not (see read_current_values). run_command resolves the path with
+    # os.path.abspath(os.path.expanduser(cwd)) first, so a relative path is
+    # taken from the module's own working directory.
+    private def cwd_prefix(cwd : String) : String
+      dir = File.expand_path(cwd)
+      File.directory?(dir) ? "cd #{shell_quote(dir)} && " : ""
+    end
+
+    # Ansible's argument_spec types repo and file as `path`, and AnsibleModule
+    # expands every path-typed param during validation - check_type_path is
+    # os.path.expanduser(os.path.expandvars(value)) - so `repo: ~/src/x` runs
+    # git inside the home directory and `file: $HOME/x` writes there, and the
+    # diff/cmd headers real echoes carry the expanded path. krikri passed the
+    # raw text through: `~`/`$VAR` reached `cd` and `-f` literally, so real
+    # configured the file and krikri failed with git's
+    # `could not lock config file ~/x.conf` (issue #2642).
+    private def path_param(key : String) : String?
+      @params[key]?.try { |raw| expand_tilde(expand_dollar_vars(raw)) }
     end
 
     private def shell_quote(str : String) : String

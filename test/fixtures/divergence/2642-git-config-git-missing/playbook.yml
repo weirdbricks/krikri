@@ -1,0 +1,23 @@
+# git_config resolves git with get_bin_path('git', required=True), which
+# searches $PATH plus /sbin, /usr/sbin and /usr/local/sbin only - not
+# /bin or /usr/bin. A PATH without git must therefore fail the task, and quote
+# the list it searched (issue #2642).
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'git_config with no git on PATH'
+      community.general.git_config:
+        name: user.name
+        value: v
+        scope: file
+        file: '{{ playbook_dir }}/x.conf'
+      environment:
+        PATH: /nonexistent/2642-no-git-bin
+      register: no_git
+      ignore_errors: true
+
+    - name: Dump no git
+      ansible.builtin.debug:
+        msg: "{{ no_git | to_json }}"
