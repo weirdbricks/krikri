@@ -49,7 +49,7 @@ describe "assemble plugin" do
 
     PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest, "delimiter" => "---"})
 
-    File.read(dest).must_equal("one---\ntwo")
+    File.read(dest).must_equal("one\n---\ntwo")
   end
 
   it "filters fragments by regexp:" do
@@ -443,5 +443,157 @@ describe "assemble plugin" do
     diff.as_h.keys.must_equal(["before", "src_binary"])
     diff["before"].as_s.must_equal("")
     diff["src_binary"].as_i.must_equal(1)
+  end
+
+  # Issue #2533: real inserts a linesep between fragments whenever the
+  # previous fragment did not end with one (assemble_from_fragments'
+  # add_newline), even with no delimiter - fragments "one"/"two" assemble
+  # to "one\ntwo", never "onetwo" (live-verified vs 2.21.6).
+  it "inserts a newline between fragments that lack a trailing newline" do
+    src = as_path("assemble_src_addnewline")
+    dest = as_path("assemble_dest_addnewline.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one")
+    File.write(File.join(src, "b"), "two")
+    File.write(File.join(src, "c"), "three\n")
+    File.write(File.join(src, "d"), "four")
+    File.delete(dest) if File.exists?(dest)
+
+    result = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    File.read(dest).must_equal("one\ntwo\nthree\nfour")
+    # Idempotent rerun converges on that same content.
+    rerun = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest})
+    rerun["changed"].as_bool.must_equal(false)
+  end
+
+  # Issue #2533: an empty fragment still counts as a fragment - it earns
+  # the newline its (missing) trailing newline demands, so "one\n"/""/"three\n"
+  # assemble to "one\n\nthree\n" (live-verified vs 2.21.6).
+  it "keeps an empty fragment's newline" do
+    src = as_path("assemble_src_emptyfrag")
+    dest = as_path("assemble_dest_emptyfrag.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one\n")
+    File.write(File.join(src, "b"), "")
+    File.write(File.join(src, "c"), "three\n")
+    File.delete(dest) if File.exists?(dest)
+
+    PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest})
+
+    File.read(dest).must_equal("one\n\nthree\n")
+  end
+
+  # Issue #2533: the delimiter is decoded with codecs.escape_decode, so a
+  # literal "\\n" in the delimiter becomes a real newline - and the decode
+  # runs again at every later fragment boundary (delimit_me loop).
+  it "escape-decodes the delimiter like real" do
+    src = as_path("assemble_src_delimesc")
+    dest = as_path("assemble_dest_delimesc.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one")
+    File.write(File.join(src, "b"), "two")
+    File.write(File.join(src, "c"), "three")
+    File.delete(dest) if File.exists?(dest)
+
+    PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest, "delimiter" => "###\\n###"})
+
+    File.read(dest).must_equal("one\n###\n###\ntwo\n###\n###\nthree")
+  end
+
+  # Issue #2533: an invalid regexp fails the task with real's wording
+  # instead of assembling every fragment (live-verified vs 2.21.6).
+  it "fails on an invalid regexp" do
+    src = as_path("assemble_src_badregexp")
+    dest = as_path("assemble_dest_badregexp.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "one\n")
+    File.delete(dest) if File.exists?(dest)
+
+    result = PluginSpecHelper.run("assemble", {"src" => src, "dest" => dest, "regexp" => "["})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Invalid Regexp (unterminated character set at position 0) in \"[\"")
+    File.exists?(dest).must_equal(false)
+  end
+
+  # Issue #2533: a validate: that runs successfully rides the result as
+  # the `validation:` dict real sets (rc/stdout/stderr).
+  it "reports the validation dict on success" do
+    src = as_path("assemble_src_validation_key")
+    dest = as_path("assemble_dest_validation_key.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "v=1\n")
+    File.delete(dest) if File.exists?(dest)
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "validate" => "grep -q '^v=1' %s"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    validation = result["validation"].as_h
+    validation["rc"].as_i.must_equal(0)
+    validation["stdout"].as_s.must_equal("")
+    validation["stderr"].as_s.must_equal("")
+  end
+
+  # Issue #2533: basic.py's set_fs_attributes_if_different runs at
+  # module-exit in check mode too, so a mode-only drift reports changed
+  # and an unresolvable owner:/mode: fails even under --check
+  # (live-verified vs 2.21.6).
+  it "reports mode drift as changed in check mode" do
+    src = as_path("assemble_src_checkmode_mode")
+    dest = as_path("assemble_dest_checkmode_mode.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "same\n")
+    File.write(dest, "same\n")
+    File.chmod(dest, 0o644)
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "mode" => "0600", "_ansible_check_mode" => "true"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    (File.info(dest).permissions.value & 0o777).must_equal(0o644)
+  end
+
+  it "fails an unresolvable owner in check mode" do
+    src = as_path("assemble_src_checkmode_owner")
+    dest = as_path("assemble_dest_checkmode_owner.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "same\n")
+    File.write(dest, "same\n")
+    File.chmod(dest, 0o644)
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "owner" => "nonexistent-user-xyz123", "_ansible_check_mode" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user nonexistent-user-xyz123")
+    result["path"].as_s.must_equal(dest)
+  end
+
+  it "fails a bad symbolic mode" do
+    src = as_path("assemble_src_badmode")
+    dest = as_path("assemble_dest_badmode.conf")
+    FileUtils.rm_rf(src)
+    Dir.mkdir_p(src)
+    File.write(File.join(src, "a"), "x\n")
+    File.write(dest, "old\n")
+    File.chmod(dest, 0o644)
+
+    result = PluginSpecHelper.run("assemble",
+      {"src" => src, "dest" => dest, "mode" => "bogusmode"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+    result["details"].as_s.must_equal("bad symbolic permission for mode: bogusmode")
   end
 end

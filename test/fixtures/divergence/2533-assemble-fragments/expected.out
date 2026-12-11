@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create fragment dir] *****************************************************
+changed: [localhost]
+
+TASK [fragment without trailing newline] ***************************************
+changed: [localhost]
+
+TASK [fragment with trailing newline] ******************************************
+changed: [localhost]
+
+TASK [fragment without trailing newline] ***************************************
+changed: [localhost]
+
+TASK [assemble joins fragments with the inserted newline] **********************
+changed: [localhost]
+
+TASK [show assembled content] **************************************************
+ok: [localhost]
+
+TASK [assemble with an escape-decoded delimiter] *******************************
+changed: [localhost]
+
+TASK [invalid regexp fails with real wording] **********************************
+[ERROR]: Task failed: Module failed: Invalid Regexp (unterminated character set at position 0) in "["
+Origin: <WORK>/playbook.yml:49:7
+
+47         delimiter: "###\\n###"
+48
+49     - name: invalid regexp fails with real wording
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid Regexp (unterminated character set at position 0) in \"[\""}
+...ignoring
+
+TASK [show the bad-regexp result] **********************************************
+ok: [localhost] => {
+    "r_bad_regexp.msg": "Invalid Regexp (unterminated character set at position 0) in \"[\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
