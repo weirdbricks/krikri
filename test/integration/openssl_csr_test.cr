@@ -279,12 +279,158 @@ describe "openssl_csr plugin" do
     subject_line(path).must_include("OU=kvexample")
   end
 
+  # The module opens the key and lets the OSError's own text through
+  # (OpenSSLObjectError(exc)), so the failure carries the errno wording -
+  # not a "does not exist" sentence of our own.
   it "fails when the private key does not exist" do
+    missing = PluginSpecHelper.tmp_path("nope.key")
     result = PluginSpecHelper.run("openssl_csr",
-      {"path" => csr_path("missing.csr"), "privatekey_path" => PluginSpecHelper.tmp_path("nope.key"),
+      {"path" => csr_path("missing.csr"), "privatekey_path" => missing,
        "common_name" => "x.example.com"})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("does not exist")
+    result["msg"].as_s.must_equal("[Errno 2] No such file or directory: '#{missing}'")
+  end
+
+  # needs_regeneration() answers True without reading the private key when
+  # there is no request on disk, and check mode stops there - so a --check
+  # run of a task whose key is not even there reports changed (issue #2654).
+  it "reports changed in check mode without reading the private key" do
+    path = csr_path("check-only.csr")
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => PluginSpecHelper.tmp_path("nope.key"),
+       "common_name" => "check.example.com", "_ansible_check_mode" => "true"})
+
+    result["failed"]?.must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["diff"].as_h["before"].as_h.empty?.must_equal(true)
+    result["diff"].as_h["after"].as_h.empty?.must_equal(true)
+    File.exists?(path).must_equal(false)
+  end
+
+  # dump() reports the field the module overwrote with the common-name
+  # fallback, so the derived SAN is part of the result, not only of the
+  # request on disk.
+  it "reports the common-name fallback as subjectAltName" do
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => csr_path("fallback.csr"), "privatekey_path" => csr_key,
+       "common_name" => "fallback.example.com"})
+
+    result["subjectAltName"].as_a.map(&.as_s).must_equal(["DNS:fallback.example.com"])
+  end
+
+  # The second run's diff.before is the request that is already on disk.
+  it "parses the existing request into diff.before" do
+    path = csr_path("before.csr")
+    PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "before.example.com"})
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "before.example.com"})
+
+    before = result["diff"].as_h["before"].as_h
+    before["can_parse_csr"].as_bool.must_equal(true)
+    before["subject_ordered"].as_a.map(&.as_a.first.as_s).must_equal(["commonName"])
+  end
+
+  # state: absent runs the same dump(): the params-derived fields are all
+  # there, csr is None under return_content, and diff is empty on both sides.
+  it "returns the full result shape for state: absent" do
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => csr_path("absent.csr"), "state" => "absent", "return_content" => "true"})
+
+    result["changed"].as_bool.must_equal(false)
+    result["privatekey"]?.must_be_nil
+    result["subject"].as_a.must_be_empty
+    result["subjectAltName"]?.must_be_nil
+    result["keyUsage"]?.must_be_nil
+    result["extendedKeyUsage"]?.must_be_nil
+    result["basicConstraints"]?.must_be_nil
+    result["ocspMustStaple"].as_bool.must_equal(false)
+    result["name_constraints_permitted"].as_a.must_be_empty
+    result["name_constraints_excluded"].as_a.must_be_empty
+    result["csr"]?.must_be_nil
+    result["diff"].as_h["before"].as_h.empty?.must_equal(true)
+    result["diff"]["after"].as_h.empty?.must_equal(true)
+  end
+
+  # The module adds these while building the request, so the request has to
+  # carry them (and the result has to report them).
+  it "generates name constraints and the subject key identifier" do
+    path = csr_path("extensions.csr")
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "ext.example.com",
+       "name_constraints_permitted" => %(["DNS:.example.com"]),
+       "name_constraints_excluded" => %(["email:.example.org"]),
+       "create_subject_key_identifier" => "true"})
+
+    result["failed"]?.must_be_nil
+    result["name_constraints_permitted"].as_a.map(&.as_s).must_equal(["DNS:.example.com"])
+    after = result["diff"].as_h["after"].as_h
+    after["name_constraints_permitted"].as_a.map(&.as_s).must_equal(["DNS:.example.com"])
+    after["extensions_by_oid"].as_h.has_key?("2.5.29.14").must_equal(true)
+    after["extensions_by_oid"].as_h.has_key?("2.5.29.30").must_equal(true)
+    after["subject_key_identifier"].as_s.matches?(/\A[0-9a-f]{2}(:[0-9a-f]{2}){19}\z/).must_equal(true)
+  end
+
+  it "rejects an unknown key usage with the module's wording" do
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => csr_path("bad-usage.csr"), "privatekey_path" => csr_key,
+       "common_name" => "bad.example.com", "key_usage" => %(["krikri-bogus-usage"])})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unknown key usage \"krikri-bogus-usage\"")
+  end
+
+  it "accepts the long key usage spellings the module knows" do
+    path = csr_path("long-usage.csr")
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "usage.example.com",
+       "key_usage" => %(["Digital Signature", "Key Agreement"])})
+
+    result["failed"]?.must_be_nil
+    text = csr_text(path)
+    text.must_include("Digital Signature")
+    text.must_include("Key Agreement")
+  end
+
+  # Ansible's string→list conversion is a plain comma split, so the second
+  # entry keeps its leading space and the module rejects it.
+  it "keeps the space in a comma-separated SAN list" do
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => csr_path("spaced-san.csr"), "privatekey_path" => csr_key,
+       "common_name" => "ok.example.com",
+       "subject_alt_name" => "DNS:a.example.com, DNS:b.example.com"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Cannot parse Subject Alternative Name \" DNS:b.example.com\" (potentially unsupported by cryptography backend)")
+  end
+
+  # set_fs_attributes_if_different only REPORTS a differing mode in check
+  # mode; applying it would make --check change the host.
+  it "does not apply mode in check mode" do
+    path = csr_path("check-attrs.csr")
+    PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "attrs.example.com",
+       "mode" => "0644"})
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_path" => csr_key, "common_name" => "attrs.example.com",
+       "mode" => "0640", "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.info(path).permissions.value.must_equal(0o644)
+  end
+
+  # privatekey_content is the other way to give the module a key; the result
+  # reports privatekey: None for it.
+  it "generates from privatekey_content" do
+    path = csr_path("content-key.csr")
+    result = PluginSpecHelper.run("openssl_csr",
+      {"path" => path, "privatekey_content" => File.read(csr_key),
+       "common_name" => "content-key.example.com"})
+
+    result["failed"]?.must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["privatekey"]?.must_be_nil
+    subject_line(path).must_equal("subject=CN=content-key.example.com")
   end
 end

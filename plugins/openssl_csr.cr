@@ -14,12 +14,14 @@ module Krikri
   #
   # Backed by the `openssl` CLI, like `openssl_privatekey.cr` and
   # `openssl_dhparam.cr` next to it. Behavior differentialed against the
-  # Ansible module (community.crypto 3.1.1 / ansible-core 2.19.4):
+  # Ansible module (community.crypto 3.1.1 / ansible-core 2.21.6):
   #
-  #   * with no explicit subject_alt_name, a common_name becomes a
+  #   * with no explicit subject_alt_name, a common name becomes a
   #     `DNS:<CN>` SAN (use_common_name_for_san, default true) - roles
   #     depend on this without knowing it, and a CSR missing it produces
-  #     certificates modern clients reject outright
+  #     certificates modern clients reject outright. The module reports
+  #     that derived SAN list back as subjectAltName, so the result has to
+  #     carry it too, not just the request on disk.
   #   * changing the subject, the SANs/usages, or the private key the
   #     CSR was made from regenerates it
   #   * changing only `digest:` does NOT regenerate (verified live) -
@@ -34,6 +36,12 @@ module Krikri
   # its criticality, and deliberately stops short of the signature
   # (which for ECDSA keys is randomized, and whose algorithm line is
   # exactly the `digest:` the Ansible module ignores).
+  #
+  # Check mode follows the module's own flow: `needs_regeneration()`
+  # answers True without ever reading the private key when there is no
+  # request on disk (or one that does not parse), so a check run reports
+  # `changed` for a missing/unreadable private key, an unusable digest or
+  # a bad passphrase that a real run fails on (issue #2654).
   class OpensslCsrPlugin < BasePlugin
     # Emitted in this order to match the Ansible module's own canonical
     # subject ordering (verified against a generated CSR: C, ST, L, O,
@@ -50,7 +58,7 @@ module Krikri
       {"email_address", "emailAddress"},
     ]
 
-    # Live-verified against ansible-core 2.19.11 via `{{ r | to_json }}`
+    # Live-verified against ansible-core 2.21.6 via `{{ r | to_json }}`
     # dumps, identical on changed, unchanged, state=absent and check-mode
     # runs. csr sits after the name_constraints lists (before diff);
     # backup_file after changed; ansible_facts controller-added, warnings
@@ -62,6 +70,32 @@ module Krikri
       ansible_facts failed warnings
     ]
 
+    # The module's own key-usage identifier table
+    # (cryptography_support._cryptography_get_keyusage): both spellings of
+    # each usage are accepted, and `-addext keyUsage=` only understands
+    # the camelCase one, so the long spellings have to be translated
+    # rather than rejected.
+    KEY_USAGE_NAMES = {
+      "Digital Signature" => "digitalSignature",
+      "digitalSignature"  => "digitalSignature",
+      "Non Repudiation"   => "nonRepudiation",
+      "nonRepudiation"    => "nonRepudiation",
+      "Key Encipherment"  => "keyEncipherment",
+      "keyEncipherment"   => "keyEncipherment",
+      "Data Encipherment" => "dataEncipherment",
+      "dataEncipherment"  => "dataEncipherment",
+      "Key Agreement"     => "keyAgreement",
+      "keyAgreement"      => "keyAgreement",
+      "Certificate Sign"  => "keyCertSign",
+      "keyCertSign"       => "keyCertSign",
+      "CRL Sign"          => "cRLSign",
+      "cRLSign"           => "cRLSign",
+      "Encipher Only"     => "encipherOnly",
+      "encipherOnly"      => "encipherOnly",
+      "Decipher Only"     => "decipherOnly",
+      "decipherOnly"      => "decipherOnly",
+    }
+
     def execute : PluginResult
       path = @params["path"]?
       return failure("missing required arguments: path") unless path
@@ -69,33 +103,50 @@ module Krikri
       path = expand_tilde(path)
       state = @params["state"]? || "present"
       check_mode = true?(@params["_ansible_check_mode"]?)
+      privatekey = privatekey_report_value
 
-      return remove(path, check_mode) if state == "absent"
+      # The module resolves the destination's directory straight after
+      # argument parsing, before the backend is built - so a missing
+      # directory outranks a bad subject or a missing private key.
+      base_dir = File.dirname(path)
+      unless Dir.exists?(base_dir)
+        return failure("The directory #{base_dir} does not exist or the file is not a directory")
+      end
 
       if error = validate_subject
         return failure(error)
       end
-
-      privatekey_path = @params["privatekey_path"]?
-      return failure("state is present but all of the following are missing: privatekey_path") unless privatekey_path
-      privatekey_path = expand_tilde(privatekey_path)
-      return failure("The private key #{privatekey_path} does not exist") unless File.exists?(privatekey_path)
-
-      base_dir = File.dirname(path)
-      return failure("The directory #{base_dir} does not exist or the file is not a directory") unless Dir.exists?(base_dir)
-
-      if error = validate_subject_alt_names(subject_alt_names)
+      if error = validate_identifiers
         return failure(error)
       end
 
-      candidate = secure_tempfile(path, "csr-candidate")
+      return remove(path, privatekey, check_mode) if state == "absent"
+
+      key_path, key_content = privatekey_source
+      if key_path.nil? && key_content.nil?
+        return failure("state is present but any of the following are missing: privatekey_path, privatekey_content")
+      end
+
       existing_pem = File.read(path) if File.exists?(path)
+
+      # Ansible's needs_regeneration() answers True without loading the
+      # private key whenever there is nothing to compare against (no
+      # request, or one that does not parse), and check mode stops there:
+      # no key read, no digest selection, no signing. Generating a
+      # candidate here would fail on material Ansible never touches.
+      if check_mode && !parseable_csr?(existing_pem)
+        return result(true, path, privatekey, nil, existing_pem, existing_pem)
+      end
+
+      candidate = secure_tempfile(path, "csr-candidate")
       begin
-        if error = generate(candidate, privatekey_path)
+        key_file = private_key_file(key_path, key_content)
+
+        if error = generate(candidate, key_file)
           return failure(error)
         end
 
-        changed = true?(@params["force"]?) || !File.exists?(path) || !equivalent?(path, candidate)
+        changed = true?(@params["force"]?) || existing_pem.nil? || !equivalent?(path, candidate)
 
         if changed && !check_mode
           backup_file = backup(path)
@@ -108,15 +159,22 @@ module Krikri
           # here rather than inherited from it.
           File.chmod(path, 0o666 & ~current_umask) unless @params["mode"]?
           apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-          return result(true, path, privatekey_path, backup_file, existing_pem, path)
+          return result(true, path, privatekey, backup_file, existing_pem, File.read(path))
         end
 
-        return result(true, path, privatekey_path, nil, existing_pem, candidate) if changed
-
-        attrs_changed = apply_attrs(path)
-        result(attrs_changed, path, privatekey_path, nil, existing_pem, path)
+        # In check mode (and whenever nothing was regenerated) the
+        # module's dump() reports the request that is on disk: it only
+        # ever replaces diff_after with freshly generated bytes when it
+        # actually generated them.
+        attrs_changed = apply_attrs(path, check_mode)
+        result(changed || attrs_changed, path, privatekey, nil, existing_pem, existing_pem)
+      rescue ex : PrivateKeyError
+        failure(ex.message || "")
       ensure
         File.delete(candidate) if File.exists?(candidate)
+        if (temporary_key = @temporary_key_file) && File.exists?(temporary_key)
+          File.delete(temporary_key)
+        end
       end
     end
 
@@ -124,20 +182,17 @@ module Krikri
       PluginResult.new(changed: false, failed: true, msg: msg)
     end
 
-    private def remove(path : String, check_mode : Bool) : PluginResult
+    private def remove(path : String, privatekey : String?, check_mode : Bool) : PluginResult
       exists = File.exists?(path)
       backup_file = nil
       if exists && !check_mode
         backup_file = backup(path)
         File.delete(path)
       end
-      res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
-      res.extra["filename"] = JSON::Any.new(path)
       # real remove(): set_existing(None) resets diff_before/diff_after to
-      # {} - an absent-state result's diff is empty on both sides.
-      res.extra["diff"] = JSON.parse("{\"before\": {}, \"after\": {}}")
-      res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
-      res
+      # {} - an absent-state result's diff is empty on both sides - while
+      # the rest of the dump (the params-derived fields) is unchanged.
+      result(exists, path, privatekey, backup_file, nil, nil)
     end
 
     # --- desired state -------------------------------------------------
@@ -163,35 +218,53 @@ module Krikri
           end
         end
       end
+
+      # `subject_ordered:` is the same list in the task's own order (the
+      # argument spec's mutual exclusion already refuses to combine it
+      # with any other subject field).
+      if raw = @params["subject_ordered"]?
+        if parsed = (JSON.parse(raw).as_a? rescue nil)
+          parsed.each do |entry|
+            next unless hash = entry.as_h?
+            hash.each do |key, value|
+              pairs << {key, value.as_s? || value.to_s}
+            end
+          end
+        end
+      end
+
       pairs
     end
 
-    # The Ansible module parses every SAN entry through
-    # cryptography_get_name
-    # before generating. Two failure classes the openssl CLI does NOT
-    # reproduce on its own: an entry with no colon at all is the
-    # "forgot DNS: prefix?" case (the CLI silently accepts an empty
-    # entry inside "DNS:a,,DNS:b"), and a colon with an unknown type is
-    # "potentially unsupported by cryptography backend" (which the CLI
-    # does also reject, but with different wording). Prefixes are
-    # case-sensitive, exactly like the real startswith checks.
+    # A subject alternative name / name constraint entry reaches
+    # cryptography's name parser before the CLI sees it. Two failure
+    # classes the openssl CLI does NOT reproduce on its own: an entry with
+    # no colon at all is the "forgot TYPE: prefix?" case (the CLI silently
+    # accepts an empty entry inside "DNS:a,,DNS:b"), and a colon with an
+    # unknown type is "potentially unsupported by cryptography backend"
+    # (which the CLI does also reject, but with different wording).
+    # Prefixes are case-sensitive, exactly like the real startswith checks.
     SAN_TYPE_PREFIXES = ["DNS:", "IP:", "email:", "URI:", "RID:", "otherName:", "dirName:"]
 
-    private def validate_subject_alt_names(names : Array(String)) : String?
+    private def name_entry_error(entry : String, what : String) : String?
+      return nil if SAN_TYPE_PREFIXES.any? { |prefix| entry.starts_with?(prefix) }
+      if entry.includes?(':')
+        return "Cannot parse #{what} \"#{entry}\" (potentially unsupported by cryptography backend)"
+      end
+      "Cannot parse #{what} \"#{entry}\" (forgot \"DNS:\" prefix?)"
+    end
+
+    private def validate_name_list(names : Array(String), what : String) : String?
       names.each do |entry|
-        next if SAN_TYPE_PREFIXES.any? { |prefix| entry.starts_with?(prefix) }
-        if entry.includes?(':')
-          return "Cannot parse Subject Alternative Name \"#{entry}\" (potentially unsupported by cryptography backend)"
+        if error = name_entry_error(entry, what)
+          return error
         end
-        return "Cannot parse Subject Alternative Name \"#{entry}\" (forgot \"DNS:\" prefix?)"
       end
       nil
     end
 
-    # `subject:` is type dict in the Ansible module's argument spec, so a
-    # non-dict value goes through Ansible's check_type_dict: a JSON
-    # object string, or a "key=value key2=value2" kv string, succeeds;
-    # anything else is a hard failure naming the argument's type - NOT
+    # The module parses `subject:` through Ansible's check_type_dict, so a
+    # non-dict value is a hard failure naming the argument's type - NOT
     # the silent drop a plain string used to get here.
     private def validate_subject : String?
       raw = @params["subject"]?
@@ -209,11 +282,13 @@ module Krikri
       "argument 'subject' is of type <class '#{type}'> and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"
     end
 
+    # Ansible's check_type_dict: "key=value,key2=value2" splits on commas
+    # and keeps each side verbatim (a leading space stays part of the key,
+    # exactly like the real dict() comprehension).
     private def key_value_dict(s : String) : Hash(String, String)?
-      tokens = s.split(' ', remove_empty: true)
-      return nil if tokens.empty?
+      return nil unless s.includes?('=')
       dict = {} of String => String
-      tokens.each do |token|
+      s.split(',').each do |token|
         key, sep, value = token.partition('=')
         return nil if sep.empty? || key.empty?
         dict[key] = value
@@ -221,18 +296,55 @@ module Krikri
       dict
     end
 
+    # The module's own backend-constructor checks, which run in check mode
+    # too because they interpret arguments rather than build a request.
+    private def validate_identifiers : String?
+      # subject_ordered: is the whole subject by itself; the backend builds
+      # it only after appending subject: to the named fields, and refuses
+      # the combination there.
+      if param_given?("subject_ordered")
+        named = SUBJECT_FIELDS.any? do |(param, _short)|
+          value = @params[param]?
+          value && !value.empty?
+        end
+        return "subject_ordered cannot be combined with any other subject field" if named
+      end
+      if true?(@params["create_subject_key_identifier"]?) && param_given?("subject_key_identifier")
+        return "subject_key_identifier cannot be specified if create_subject_key_identifier is true"
+      end
+      if error = hex_identifier_error("subject_key_identifier")
+        return error
+      end
+      hex_identifier_error("authority_key_identifier")
+    end
+
+    # binascii.unhexlify over the colon-stripped value: the length check
+    # runs before the digit scan, so an odd-length string reports the
+    # length even when it also holds a non-hex character.
+    private def hex_identifier_error(name : String) : String?
+      return nil unless param_given?(name)
+      digits = (@params[name]? || "").delete(':')
+      problem = if digits.size.odd?
+                  "Odd-length string"
+                elsif !digits.matches?(/\A[0-9a-fA-F]*\z/)
+                  "Non-hexadecimal digit found"
+                end
+      problem ? "Cannot parse #{name}: #{problem}" : nil
+    end
+
     private def list_param(name : String) : Array(String)
-      raw = @params[name]?
-      return [] of String if raw.nil? || raw.empty?
+      return [] of String unless param_given?(name)
+      raw = @params[name]
+      return [] of String if raw.empty?
 
       if parsed = (JSON.parse(raw).as_a? rescue nil)
         parsed.map { |v| v.as_s? || v.to_s }
       else
-        # Ansible's string→list conversion is a plain comma split
-        # that KEEPS empty entries ("DNS:a,,DNS:b" → a real "" element
-        # the Ansible module then rejects) - dropping them here silently
-        # sanitized away a failure Ansible produces.
-        raw.split(',').map(&.strip)
+        # Ansible's string→list conversion is a plain comma split: it
+        # keeps empty entries AND any spaces ("DNS:a, DNS:b" stays
+        # " DNS:b", which the module then rejects), so neither is
+        # sanitized away here.
+        raw.split(',')
       end
     end
 
@@ -240,11 +352,13 @@ module Krikri
       names = list_param("subject_alt_name")
       return names unless names.empty?
 
-      # use_common_name_for_san (default true): a CSR with a common name
-      # and no SAN of its own gets `DNS:<CN>`.
+      # use_common_name_for_san (default true): a CSR whose SUBJECT holds a
+      # common name and no SAN of its own gets `DNS:<CN>`. The module looks
+      # the CN up in the parsed subject list, so `subject: {CN: x}` counts
+      # too, not just the common_name: parameter.
       return names unless true?(@params["use_common_name_for_san"]?, default: true)
-      if (cn = @params["common_name"]?) && !cn.empty?
-        names << "DNS:#{cn}"
+      subject_pairs.each do |(key, value)|
+        return names + ["DNS:#{value}"] if key == "CN" || key == "commonName"
       end
       names
     end
@@ -253,7 +367,66 @@ module Krikri
       true?(@params[name]?) ? "critical," : ""
     end
 
+    private def privatekey_source : Tuple(String?, String?)
+      return {expand_tilde(@params["privatekey_path"]), nil} if param_given?("privatekey_path")
+      {nil, param_given?("privatekey_content") ? @params["privatekey_content"]? : nil}
+    end
+
+    # What dump() reports as `privatekey`: the privatekey_path parameter
+    # (None when the key came in as privatekey_content).
+    private def privatekey_report_value : String?
+      param_given?("privatekey_path") ? expand_tilde(@params["privatekey_path"]) : nil
+    end
+
+    # An unreadable private key: the module loads it with open() and lets
+    # the OSError's own text through (OpenSSLObjectError(exc)), so the
+    # failure carries the errno wording instead of one invented here.
+    class PrivateKeyError < Exception
+    end
+
+    # Set when privatekey_content had to be materialized as a file (the
+    # CLI needs a path).
+    @temporary_key_file : String? = nil
+
+    private def private_key_file(key_path : String?, key_content : String?) : String
+      if content = key_content
+        file = File.tempname("csr-privatekey")
+        File.write(file, content)
+        File.chmod(file, 0o600)
+        @temporary_key_file = file
+        return file
+      end
+
+      unless path = key_path
+        raise PrivateKeyError.new("Must provide either path or content")
+      end
+
+      raise PrivateKeyError.new("[Errno 2] No such file or directory: '#{path}'") unless File.exists?(path)
+      raise PrivateKeyError.new("[Errno 21] Is a directory: '#{path}'") if File.directory?(path)
+      raise PrivateKeyError.new("[Errno 13] Permission denied: '#{path}'") unless File.readable?(path)
+      path
+    end
+
     private def generate(dest : String, privatekey_path : String) : String?
+      # cryptography parses every requested name while building the
+      # request, in this order, so a bad SAN outranks a bad key usage and
+      # a bad key usage outranks a bad name constraint.
+      if error = validate_name_list(subject_alt_names, "Subject Alternative Name")
+        return error
+      end
+      if error = invalid_key_usage
+        return error
+      end
+      if error = invalid_basic_constraints
+        return error
+      end
+      if error = validate_name_list(list_param("name_constraints_permitted"), "name constraints permitted")
+        return error
+      end
+      if error = validate_name_list(list_param("name_constraints_excluded"), "name constraints excluded")
+        return error
+      end
+
       digest = @params["digest"]? || "sha256"
       args = ["req", "-new", "-key", privatekey_path, "-out", dest, "-#{digest}"]
 
@@ -267,17 +440,41 @@ module Krikri
       run_openssl(args)
     end
 
+    private def invalid_key_usage : String?
+      list_param("key_usage").each do |usage|
+        return "Unknown key usage \"#{usage}\"" unless KEY_USAGE_NAMES.has_key?(usage)
+      end
+      nil
+    end
+
+    private def invalid_basic_constraints : String?
+      list_param("basic_constraints").each do |constraint|
+        if constraint.starts_with?("CA:")
+          value = constraint[3..]
+          return "Unknown basic constraint value \"#{value}\" for CA" unless value == "TRUE" || value == "FALSE"
+        elsif constraint.starts_with?("pathlen:")
+          value = constraint["pathlen:".size..]
+          return "Cannot parse path length constraint \"#{value}\" (invalid literal for int() with base 10: '#{value}')" unless value.matches?(/\A[+-]?\d+\z/)
+        else
+          return "Unknown basic constraint \"#{constraint}\""
+        end
+      end
+      nil
+    end
+
     private def extension_args : Array(String)
       args = [] of String
 
       # Extension order matches the Ansible module's own output (SAN, key
-      # usage, extended key usage, basic constraints, then TLS feature),
-      # which the "Data" block comparison is sensitive to.
+      # usage, extended key usage, basic constraints, TLS feature, name
+      # constraints, subject key identifier), which the "Data" block
+      # comparison is sensitive to.
       if (sans = subject_alt_names) && !sans.empty?
         args.concat(["-addext", "subjectAltName=#{critical("subject_alt_name_critical")}#{sans.join(",")}"])
       end
       if (usage = list_param("key_usage")) && !usage.empty?
-        args.concat(["-addext", "keyUsage=#{critical("key_usage_critical")}#{usage.join(",")}"])
+        names = usage.map { |entry| KEY_USAGE_NAMES[entry] }
+        args.concat(["-addext", "keyUsage=#{critical("key_usage_critical")}#{names.join(",")}"])
       end
       if (usage = list_param("extended_key_usage")) && !usage.empty?
         args.concat(["-addext", "extendedKeyUsage=#{critical("extended_key_usage_critical")}#{usage.join(",")}"])
@@ -288,8 +485,36 @@ module Krikri
       if true?(@params["ocsp_must_staple"]?)
         args.concat(["-addext", "tlsfeature=#{critical("ocsp_must_staple_critical")}status_request"])
       end
+      if (subtree = name_constraints_argument)
+        args.concat(["-addext", subtree])
+      end
+      if (identifier = subject_key_identifier_argument)
+        args.concat(["-addext", identifier])
+      end
 
       args
+    end
+
+    # nameConstraints' own syntax is `permitted;<type>:<value>` per entry,
+    # comma-separated.
+    private def name_constraints_argument : String?
+      permitted = list_param("name_constraints_permitted")
+      excluded = list_param("name_constraints_excluded")
+      return nil if permitted.empty? && excluded.empty?
+
+      parts = [] of String
+      permitted.each { |entry| parts << "permitted;#{entry}" }
+      excluded.each { |entry| parts << "excluded;#{entry}" }
+      "nameConstraints=#{critical("name_constraints_critical")}#{parts.join(",")}"
+    end
+
+    # create_subject_key_identifier asks for the SHA-1 of the public key's
+    # bit string, which is exactly what the CLI's own `hash` keyword
+    # computes; an explicit subject_key_identifier is the hex itself.
+    private def subject_key_identifier_argument : String?
+      return "subjectKeyIdentifier=hash" if true?(@params["create_subject_key_identifier"]?)
+      return nil unless param_given?("subject_key_identifier")
+      "subjectKeyIdentifier=#{@params["subject_key_identifier"]?}"
     end
 
     # OpenSSL's `-subj` uses `/` as the field separator, so any `/` in a
@@ -338,18 +563,19 @@ module Krikri
 
     # --- reporting ------------------------------------------------------
 
-    private def result(changed : Bool, path : String, privatekey_path : String,
-                       backup_file : String?, existing_pem : String?, csr_source : String) : PluginResult
+    private def result(changed : Bool, path : String, privatekey : String?,
+                       backup_file : String?, before_pem : String?, after_pem : String?) : PluginResult
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
       res.extra["filename"] = JSON::Any.new(path)
-      res.extra["privatekey"] = JSON::Any.new(privatekey_path)
+      res.extra["privatekey"] = JSON::Any.new(privatekey)
       res.extra["subject"] = JSON::Any.new(subject_pairs.map { |(key, value)|
         JSON::Any.new([JSON::Any.new(key), JSON::Any.new(value)])
       })
       # Real dump() passes the module params through: an extension the task
-      # did not set is None (JSON null), not an empty list. SAN is None
-      # unless a param (or the common-name fallback) produced entries.
-      res.extra["subjectAltName"] = param_list_or_nil("subject_alt_name", subject_alt_names)
+      # did not set is None (JSON null), not an empty list. subjectAltName
+      # additionally reports the common-name fallback, because the module
+      # overwrites its own subject_alt_name with it.
+      res.extra["subjectAltName"] = subject_alt_name_result
       res.extra["keyUsage"] = param_list_or_nil("key_usage")
       res.extra["extendedKeyUsage"] = param_list_or_nil("extended_key_usage")
       res.extra["basicConstraints"] = param_list_or_nil("basic_constraints")
@@ -357,17 +583,31 @@ module Krikri
       res.extra["name_constraints_permitted"] = json_list(list_param("name_constraints_permitted"))
       res.extra["name_constraints_excluded"] = json_list(list_param("name_constraints_excluded"))
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
-      if true?(@params["return_content"]?) && File.exists?(path)
-        res.extra["csr"] = JSON::Any.new(File.read(path))
-      end
+      res.extra["csr"] = JSON::Any.new(after_pem) if true?(@params["return_content"]?)
       # Real dump(): diff = {before: info(existing csr) or {}, after:
-      # info(final csr) + can_parse_csr}. before/after carry the SAME full
-      # get_csr_info payload the info module returns.
+      # info(the csr on disk, or the one just generated) + can_parse_csr}.
+      # before/after carry the SAME full get_csr_info payload the info
+      # module returns.
       res.extra["diff"] = JSON.parse({
-        before: csr_diff_info(existing_pem),
-        after:  csr_diff_info(csr_source),
+        before: diff_info(before_pem),
+        after:  diff_info(after_pem),
       }.to_json)
       res
+    end
+
+    # Real's dump() reports `self.subject_alt_name`, the field the module
+    # itself overwrote with the common-name fallback - so the fallback is
+    # visible here, and None only means "no parameter and no fallback".
+    private def subject_alt_name_result : JSON::Any
+      names = subject_alt_names
+      return json_list(names) unless names.empty?
+      return json_list([] of String) if param_given?("subject_alt_name")
+      JSON::Any.new(nil)
+    end
+
+    private def parseable_csr?(pem : String?) : Bool
+      return false if pem.nil?
+      !X509CertInfo.csr_info_ordered(pem).nil?
     end
 
     # The real backend's _get_info: {} when there is no CSR to read,
@@ -381,9 +621,8 @@ module Krikri
     # hashlib.algorithms_guaranteed set (round-995004
     # openssl_csr_info_helper_csr capture: after.fingerprints =
     # {"sha256": ...} only).
-    private def csr_diff_info(pem_source : String?) : JSON::Any
-      return JSON.parse("{}") if pem_source.nil?
-      pem = File.read(pem_source) rescue return JSON.parse("{\"can_parse_csr\": false}")
+    private def diff_info(pem : String?) : JSON::Any
+      return JSON.parse("{}") if pem.nil?
       info = X509CertInfo.csr_info_ordered(pem)
       return JSON.parse("{\"can_parse_csr\": false}") unless info
       if (fp = info["public_key_fingerprints"]?) && (sha = fp.as_h?.try(&.[]?("sha256")))
@@ -396,9 +635,7 @@ module Krikri
     # A list param the task did not set is real Python None; one it set
     # (even to []) stays a list.
     private def param_list_or_nil(name : String, values : Array(String)? = nil) : JSON::Any
-      unless @params.has_key?(name)
-        return JSON::Any.new(nil)
-      end
+      return JSON::Any.new(nil) unless param_given?(name)
       json_list(values || list_param(name))
     end
 
@@ -406,11 +643,18 @@ module Krikri
       JSON::Any.new(values.map { |v| JSON::Any.new(v) })
     end
 
-    private def apply_attrs(path : String) : Bool
+    # The module's set_fs_attributes_if_different: in check mode it only
+    # REPORTS a differing owner/group/mode (applying it would make a
+    # --check run change the host, which the benchmark's check-mode
+    # mutation probe catches).
+    private def apply_attrs(path : String, check_mode : Bool) : Bool
       return false unless File.exists?(path)
-      before = File.info(path).permissions.value
-      apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-      File.info(path).permissions.value != before
+      info = File.info(path)
+      return check_mode_attrs_differ?(path, info) if check_mode
+
+      changed = check_mode_attrs_differ?(path, info)
+      apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?) if changed
+      changed
     rescue
       false
     end
