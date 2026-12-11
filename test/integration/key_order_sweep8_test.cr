@@ -69,24 +69,45 @@ describe "rpm_key plugin result key order (sweep8)" do
   # (module source lines 142/156/160/162). The "Key imported" /
   # "Key already present" msgs were krikri's own borrow - dropped,
   # npm-style.
-  KEYID = "cafeb00d"
+  KEYID = "9FA1A1AC"
 
-  GPG_SHIM = <<-SH
-    #!/bin/sh
-    echo "pub::::deadbeef#{KEYID}:::"
-    echo "fpr:::::::::DEADBEEF#{KEYID.upcase}:"
-    exit 0
-    SH
+  # A real armored ed25519 key (fingerprint
+  # 41181A27...1A1AC, keyid 3676DFDA9FA1A1AC): the plugin's packet
+  # parser reads it in-process, so the file content and the
+  # %{description} dump below must be this armor, not placeholder text
+  # (the old fake-gpg colon-dump shim is gone with the gpg shel-out).
+  KEY_ARMOR = <<-KEY
+    -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+    mDMEaxt1XRYJKwYBBAHaRw8BAQdAGfsflxkkXo6hgXTtI8aJ6uNlb9FH7lrdS4QT
+    Fm43Xbq0GVByb2JlIDxwcm9iZUBleGFtcGxlLmNvbT6IkAQTFgoAOBYhBEEYGifm
+    ZycbsVfbDjZ239qfoaGsBQJrG3VdAhsjBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+    AQoJEDZ239qfoaGseTkA/ixUv9RbrDeQE4mrQUoVLGYwk9kyy2gdVQ3stxhnHtnR
+    AQCxy7xBuLCCNWuw/TAmdDvG4rYEbQymc/I6Olj8FuDnCg==
+    =wyWz
+    -----END PGP PUBLIC KEY BLOCK-----
+  KEY
 
   RPM_SHIM = <<-'SH'
     #!/bin/sh
     DB="${KRIKRI_FAKE_RPM_DB:?}"
+    DESC="${KRIKRI_FAKE_RPM_DESC:?}"
+    if [ "$1" = "--version" ]; then
+      echo "RPM version 4.16.1.3"
+      exit 0
+    fi
     if [ "$1" = "-q" ] && [ "$2" = "gpg-pubkey" ]; then
-      if [ -s "$DB" ]; then cat "$DB"; exit 0; fi
+      if [ -s "$DB" ]; then
+        case "$*" in
+          *description*) cat "$DESC" ;;
+          *) cat "$DB" ;;
+        esac
+        exit 0
+      fi
       exit 1
     fi
     if [ "$1" = "--import" ]; then
-      echo "cafeb00d" >> "$DB"
+      echo "gpg-pubkey-9fa1a1ac-65f2a100" >> "$DB"
       exit 0
     fi
     if [ "$1" = "--erase" ]; then
@@ -96,30 +117,35 @@ describe "rpm_key plugin result key order (sweep8)" do
     exit 1
     SH
 
-  # Installs fake `gpg` (fixed colon-dump) and `rpm` (gpg-pubkey
-  # presence backed by a state file, --import/--erase recorded) at the
-  # front of PATH.
+  # Installs fake `rpm`/`rpmkeys` (gpg-pubkey presence backed by a
+  # state file, %{description} served from the armor file beside it,
+  # --import/--erase recorded) at the front of PATH.
   private def with_rpm_key_shims(&)
     bin_dir = File.tempname("krikri-sweep8-rpmkey")
     Dir.mkdir_p(bin_dir)
-    gpg = File.join(bin_dir, "gpg")
-    File.write(gpg, GPG_SHIM)
-    File.chmod(gpg, 0o755)
     rpm = File.join(bin_dir, "rpm")
     File.write(rpm, RPM_SHIM)
     File.chmod(rpm, 0o755)
+    rpmkeys = File.join(bin_dir, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
+    desc = File.join(bin_dir, "desc.asc")
+    File.write(desc, KEY_ARMOR)
 
     db = File.tempname("krikri-sweep8-rpm-db")
     File.delete(db) if File.exists?(db)
     previous_path = ENV["PATH"]?
     previous_db = ENV["KRIKRI_FAKE_RPM_DB"]?
+    previous_desc = ENV["KRIKRI_FAKE_RPM_DESC"]?
     ENV["PATH"] = "#{bin_dir}:#{ENV["PATH"]?}"
     ENV["KRIKRI_FAKE_RPM_DB"] = db
+    ENV["KRIKRI_FAKE_RPM_DESC"] = desc
     begin
       yield db
     ensure
       previous_path ? (ENV["PATH"] = previous_path) : ENV.delete("PATH")
       previous_db ? (ENV["KRIKRI_FAKE_RPM_DB"] = previous_db) : ENV.delete("KRIKRI_FAKE_RPM_DB")
+      previous_desc ? (ENV["KRIKRI_FAKE_RPM_DESC"] = previous_desc) : ENV.delete("KRIKRI_FAKE_RPM_DESC")
       FileUtils.rm_r(bin_dir)
       File.delete(db) if File.exists?(db)
     end
@@ -128,7 +154,7 @@ describe "rpm_key plugin result key order (sweep8)" do
   it "registers a fresh import as changed, failed (no msg)" do
     with_rpm_key_shims do
       key_path = File.tempname("krikri-sweep8-key")
-      File.write(key_path, "fake key material\n")
+      File.write(key_path, KEY_ARMOR)
       keys = run_registered_dump(<<-YAML)
         - name: repro
           hosts: localhost
@@ -153,7 +179,7 @@ describe "rpm_key plugin result key order (sweep8)" do
   it "registers an already-present rerun in the same shape" do
     with_rpm_key_shims do |db|
       key_path = File.tempname("krikri-sweep8-key2")
-      File.write(key_path, "fake key material\n")
+      File.write(key_path, KEY_ARMOR)
       play = <<-YAML
         - name: repro
           hosts: localhost
@@ -203,7 +229,7 @@ describe "rpm_key plugin result key order (sweep8)" do
 
   it "registers a key removal as changed in the same bare shape" do
     with_rpm_key_shims do |db|
-      File.write(db, "#{KEYID}\n")
+      File.write(db, "gpg-pubkey-9fa1a1ac-65f2a100\n")
       keys = run_registered_dump(<<-YAML)
         - name: repro
           hosts: localhost
@@ -212,7 +238,7 @@ describe "rpm_key plugin result key order (sweep8)" do
           tasks:
             - name: remove key
               ansible.builtin.rpm_key:
-                key: 0xdeadbeef#{KEYID}
+                key: 0x3676dfda#{KEYID.downcase}
                 state: absent
               register: r
             - name: dump

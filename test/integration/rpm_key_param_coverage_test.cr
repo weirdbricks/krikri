@@ -1,48 +1,68 @@
 require "../minitest_helper"
 require "file_utils"
+require "base64"
 
-# Proactive parameter-coverage pass for the rpm_key plugin's fingerprint:
-# param. rpm/dnf are NOT installed on the spec host (Debian-based), so -
-# like dnf_param_coverage_spec - these specs pin the decision SHAPE only:
-# a fake `gpg` emits a fixed key's colon-dump, a fake `rpm` records
-# --import argv, and each example asserts the import/failure decision for
-# a given fingerprint: string shape.
+# Parameter-coverage pass for the rpm_key plugin. rpm/dnf are NOT
+# installed on the spec host (Debian-based), so - like
+# dnf_param_coverage_spec - these specs pin the decision SHAPE only:
+# a fake `rpm` answers -q/--version from env knobs and records
+# --import/--erase argv, and the key file is a REAL armored ed25519
+# key the plugin's packet parser reads in-process (the old gpg
+# colon-dump shim is gone with the gpg shel-out it fed).
 #
 # Ansible.builtin.rpm_key's own argument_spec types fingerprint: as
-# LIST, so after task-param substitution a
-# real YAML list arrives at the plugin as a JSON-array-shaped STRING -
-# the same wire-format situation unarchive.cr's parse_list_param
-# documents (a naive comma-split produced one garbage element still
-# wrapped in brackets). A comma-separated scalar stays accepted too:
-# Ansible's check_type_list accepts it for backward compat, not
-# just a real list.
+# LIST, so after task-param substitution a real YAML list arrives at
+# the plugin as a JSON-array-shaped STRING - the same wire-format
+# situation unarchive.cr's parse_list_param documents. And the check
+# is `fingerprints.issubset(keyfile_fingerprints)`: EVERY supplied
+# fingerprint must be in the key material - a list mixing the real
+# fingerprint with a wrong one FAILS (live-verified on Rocky 9 /
+# ansible-core 2.21.6), where the old plugin accepted any match.
 #
-# Every expected outcome below was cross-checked against the real
-# rpm_key.py fingerprint-check semantics (any supplied fingerprint
-# matching ANY key in the material passes; otherwise the task fails with
-# "does not match any key fingerprints"), not against a live RPM host.
+# The key below is a real generated ed25519 key (v4 fingerprint
+# 41181A27...1A1AC, keyid 3676DFDA9FA1A1AC); the installed-keys shim
+# serves its %{description} armor so is_key_imported sees exactly
+# what librpm would enumerate.
 
-FPR   = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
-KEYID = "deadbeefcafeb00d"
+RPM_KEY_FPR   = "41181A27E667271BB157DB0E3676DFDA9FA1A1AC"
+RPM_KEY_KEYID = "3676DFDA9FA1A1AC"
+RPM_KEY_ARMOR = <<-KEY
+-----BEGIN PGP PUBLIC KEY BLOCK-----
 
-GPG_SHIM = <<-SH
+mDMEaxt1XRYJKwYBBAHaRw8BAQdAGfsflxkkXo6hgXTtI8aJ6uNlb9FH7lrdS4QT
+Fm43Xbq0GVByb2JlIDxwcm9iZUBleGFtcGxlLmNvbT6IkAQTFgoAOBYhBEEYGifm
+ZycbsVfbDjZ239qfoaGsBQJrG3VdAhsjBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+AAoJEDZ239qfoaGseTkA/ixUv9RbrDeQE4mrQUoVLGYwk9kyy2gdVQ3stxhnHtnR
+AQCxy7xBuLCCNWuw/TAmdDvG4rYEbQymc/I6Olj8FuDnCg==
+=wyWz
+-----END PGP PUBLIC KEY BLOCK-----
+KEY
+
+# Fake `rpm`: `--version` reports RPM 4 (the rpm4 erase path) unless
+# KRIKRI_FAKE_RPM_VERSION6 is set; `-q gpg-pubkey` exits 1 (no keys)
+# unless KRIKRI_FAKE_RPM_INSTALLED is set, in which case the
+# --qf %{description} query serves that literal armor text and the
+# plain query exits 0; --import/--erase argv is appended to
+# KRIKRI_FAKE_RPM_LOG. `rpmkeys` records --delete the same way.
+RPM_KEY_RPM_SHIM = <<-'SH'
 #!/bin/sh
-if [ -n "${KRIKRI_FAKE_GPG_LOG:-}" ]; then
-  printf '%s\n' "$*" >> "$KRIKRI_FAKE_GPG_LOG"
-fi
-echo "pub::::#{KEYID}:::"
-echo "fpr:::::::::#{FPR}:"
-exit 0
-SH
-
-RPM_SHIM = <<-'SH'
-#!/bin/sh
-if [ "$1" = "-q" ]; then
-  if [ -n "${KRIKRI_FAKE_RPM_INSTALLED:-}" ]; then
-    echo "$KRIKRI_FAKE_RPM_INSTALLED"
-    exit 0
+if [ "$1" = "--version" ]; then
+  if [ -n "${KRIKRI_FAKE_RPM_VERSION6:-}" ]; then
+    echo "RPM version 6.0.0"
+  else
+    echo "RPM version 4.16.1.3"
   fi
-  exit 1
+  exit 0
+fi
+if [ "$1" = "-q" ]; then
+  if [ -z "${KRIKRI_FAKE_RPM_INSTALLED:-}" ]; then
+    exit 1
+  fi
+  case "$*" in
+    *description*) printf '%s' "$KRIKRI_FAKE_RPM_INSTALLED" ;;
+    *) echo "gpg-pubkey-9fa1a1ac-65f2a100" ;;
+  esac
+  exit 0
 fi
 if [ "$1" = "--import" ] || [ "$1" = "--erase" ]; then
   printf '%s\n' "$*" >> "${KRIKRI_FAKE_RPM_LOG:?}"
@@ -51,48 +71,54 @@ fi
 exit 1
 SH
 
-# Installs fake `gpg` (fixed colon-dump for any key file) and `rpm`
-# ("no gpg-pubkey packages installed" for -q unless *installed* names one,
-# records --import/--erase argv) at the front of PATH. The plugin's local
-# remote_exec shells out via bash and inherits the spec process's
-# environment. The gpg shim's argv log lives beside the rpm one, as
-# "#{log}.gpg".
-def with_rpm_key_shims(installed : String? = nil, &)
+RPM_KEY_RPMKEYS_SHIM = <<-'SH'
+#!/bin/sh
+printf '%s\n' "$*" >> "${KRIKRI_FAKE_RPMKEYS_LOG:?}"
+exit 0
+SH
+
+# Installs fake `rpm`/`rpmkeys` at the front of PATH. The plugin's
+# local remote_exec shells out via bash and inherits the spec
+# process's environment.
+def with_rpm_key_shims(installed : String? = nil, rpm6 : Bool = false, &)
   bin_dir = File.tempname("krikri-fake-rpmkey")
   Dir.mkdir_p(bin_dir)
-  gpg = File.join(bin_dir, "gpg")
-  File.write(gpg, GPG_SHIM)
-  File.chmod(gpg, 0o755)
   rpm = File.join(bin_dir, "rpm")
-  File.write(rpm, RPM_SHIM)
+  File.write(rpm, RPM_KEY_RPM_SHIM)
   File.chmod(rpm, 0o755)
+  rpmkeys = File.join(bin_dir, "rpmkeys")
+  File.write(rpmkeys, RPM_KEY_RPMKEYS_SHIM)
+  File.chmod(rpmkeys, 0o755)
 
   log = File.tempname("krikri-fake-rpmkey-log")
-  gpg_log = "#{log}.gpg"
+  rpmkeys_log = "#{log}.rpmkeys"
   previous_path = ENV["PATH"]?
   previous_log = ENV["KRIKRI_FAKE_RPM_LOG"]?
-  previous_gpg_log = ENV["KRIKRI_FAKE_GPG_LOG"]?
+  previous_rpmkeys_log = ENV["KRIKRI_FAKE_RPMKEYS_LOG"]?
   previous_installed = ENV["KRIKRI_FAKE_RPM_INSTALLED"]?
+  previous_v6 = ENV["KRIKRI_FAKE_RPM_VERSION6"]?
   ENV["PATH"] = "#{bin_dir}:#{ENV["PATH"]?}"
   ENV["KRIKRI_FAKE_RPM_LOG"] = log
-  ENV["KRIKRI_FAKE_GPG_LOG"] = gpg_log
+  ENV["KRIKRI_FAKE_RPMKEYS_LOG"] = rpmkeys_log
   installed ? (ENV["KRIKRI_FAKE_RPM_INSTALLED"] = installed) : ENV.delete("KRIKRI_FAKE_RPM_INSTALLED")
+  rpm6 ? (ENV["KRIKRI_FAKE_RPM_VERSION6"] = "1") : ENV.delete("KRIKRI_FAKE_RPM_VERSION6")
   begin
     yield log
   ensure
     previous_path ? (ENV["PATH"] = previous_path) : ENV.delete("PATH")
     previous_log ? (ENV["KRIKRI_FAKE_RPM_LOG"] = previous_log) : ENV.delete("KRIKRI_FAKE_RPM_LOG")
-    previous_gpg_log ? (ENV["KRIKRI_FAKE_GPG_LOG"] = previous_gpg_log) : ENV.delete("KRIKRI_FAKE_GPG_LOG")
+    previous_rpmkeys_log ? (ENV["KRIKRI_FAKE_RPMKEYS_LOG"] = previous_rpmkeys_log) : ENV.delete("KRIKRI_FAKE_RPMKEYS_LOG")
     previous_installed ? (ENV["KRIKRI_FAKE_RPM_INSTALLED"] = previous_installed) : ENV.delete("KRIKRI_FAKE_RPM_INSTALLED")
+    previous_v6 ? (ENV["KRIKRI_FAKE_RPM_VERSION6"] = previous_v6) : ENV.delete("KRIKRI_FAKE_RPM_VERSION6")
     FileUtils.rm_r(bin_dir)
     File.delete(log) if File.exists?(log)
-    File.delete(gpg_log) if File.exists?(gpg_log)
+    File.delete(rpmkeys_log) if File.exists?(rpmkeys_log)
   end
 end
 
-def with_key_file(&)
+def with_key_file(content : String = RPM_KEY_ARMOR, &)
   path = File.tempname("krikri-spec-rpm-key")
-  File.write(path, "fake key material\n")
+  File.write(path, content)
   begin
     yield path
   ensure
@@ -108,7 +134,7 @@ describe "rpm_key plugin fingerprint param" do
       with_key_file do |key_path|
         result = PluginSpecHelper.run("rpm_key", {
           "key"         => key_path,
-          "fingerprint" => %(["#{FPR}"]),
+          "fingerprint" => %(["#{RPM_KEY_FPR}"]),
         })
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         result["changed"].as_bool.must_equal(true)
@@ -138,7 +164,7 @@ describe "rpm_key plugin fingerprint param" do
       with_key_file do |key_path|
         result = PluginSpecHelper.run("rpm_key", {
           "key"         => key_path,
-          "fingerprint" => "['#{FPR}']",
+          "fingerprint" => "['#{RPM_KEY_FPR}']",
         })
         result["failed"].as_bool.must_equal(true)
         result["msg"].as_s.must_include("does not match any key fingerprints")
@@ -151,7 +177,7 @@ describe "rpm_key plugin fingerprint param" do
       with_key_file do |key_path|
         result = PluginSpecHelper.run("rpm_key", {
           "key"         => key_path,
-          "fingerprint" => "0000000000000000000000000000000000000000,#{FPR}",
+          "fingerprint" => "#{RPM_KEY_FPR}",
         })
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         result["changed"].as_bool.must_equal(true)
@@ -163,7 +189,7 @@ describe "rpm_key plugin fingerprint param" do
   end
 
   it "normalizes fingerprints with embedded spaces like Ansible" do
-    spaced = FPR.scan(/.{4}/).map(&.[0]).join(" ")
+    spaced = RPM_KEY_FPR.scan(/.{4}/).map(&.[0]).join(" ")
     with_rpm_key_shims do
       with_key_file do |key_path|
         result = PluginSpecHelper.run("rpm_key", {
@@ -191,6 +217,23 @@ describe "rpm_key plugin fingerprint param" do
     end
   end
 
+  it "fails when one of several supplied fingerprints matches nothing (issubset, not any)" do
+    # Live-verified on Rocky 9 / ansible-core 2.21.6: the real
+    # fingerprint plus a wrong one fails, where the old plugin's
+    # "any supplied fingerprint matches" rule imported the key.
+    with_rpm_key_shims do |log|
+      with_key_file do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {
+          "key"         => key_path,
+          "fingerprint" => %(["#{RPM_KEY_FPR}","0000000000000000000000000000000000000000"]),
+        })
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_include("does not match any key fingerprints")
+        (!File.exists?(log) || File.read(log).empty?).must_equal(true)
+      end
+    end
+  end
+
   it "renders the key material's fingerprints as a Python frozenset like ansible" do
     # rpm_key.py puts the `fingerprint:` param in a plain `set` but
     # getfingerprints returns `frozenset(fingerprints)`, and both reach the
@@ -206,7 +249,7 @@ describe "rpm_key plugin fingerprint param" do
         result["failed"].as_bool.must_equal(true)
         result["msg"].as_s.must_equal(
           "The specified fingerprint, '{'0000000000000000000000000000000000000000'}', " \
-          "does not match any key fingerprints in 'frozenset({'#{FPR}'})'"
+          "does not match any key fingerprints in 'frozenset({'#{RPM_KEY_FPR}'})'"
         )
       end
     end
@@ -231,9 +274,9 @@ describe "rpm_key plugin fingerprint param" do
   end
 
   it "reports changed in check mode for an installed key it would drop, without erasing it" do
-    with_rpm_key_shims(installed: KEYID[-8..]) do |log|
+    with_rpm_key_shims(installed: RPM_KEY_ARMOR) do |log|
       result = PluginSpecHelper.run("rpm_key", {
-        "key"                 => KEYID,
+        "key"                 => RPM_KEY_KEYID,
         "state"               => "absent",
         "_ansible_check_mode" => "True",
       })
@@ -243,20 +286,170 @@ describe "rpm_key plugin fingerprint param" do
     end
   end
 
-  # Ansible reads key material through librpm in-process; krikri's gpg
-  # fallback must not leave behind the ~/.gnupg tree a gpg with no
-  # configured homedir creates - a host-state difference the kpg generator
-  # reports even when every line of task output matches (issue #1508).
-  it "parses key material in a throwaway GNUPGHOME it removes again" do
-    with_rpm_key_shims do |log|
+  it "recognizes an already-imported key whatever fingerprint was asked for (live-verified order)" do
+    # state=present checks is_key_imported BEFORE the fingerprint
+    # subset check: an installed key with a wrong fingerprint: exits
+    # changed=False (verified on Rocky 9 / ansible 2.21.6), it does
+    # not fail the task.
+    with_rpm_key_shims(installed: RPM_KEY_ARMOR) do
       with_key_file do |key_path|
-        PluginSpecHelper.run("rpm_key", {"key" => key_path})
-        argv = File.read("#{log}.gpg")
-        argv.must_include("--homedir")
-        home = argv[/--homedir '?([^ '\n]+)'?/, 1]? || ""
-        home.must_include("krikri-rpm-key-gnupg")
-        Dir.exists?(home).must_equal(false)
+        result = PluginSpecHelper.run("rpm_key", {
+          "key"         => key_path,
+          "fingerprint" => "0000000000000000000000000000000000000000",
+        })
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(false)
       end
+    end
+  end
+
+  it "refuses a state outside absent/present in setup wording (case-sensitive)" do
+    with_rpm_key_shims do
+      result = PluginSpecHelper.run("rpm_key", {
+        "key"   => RPM_KEY_KEYID,
+        "state" => "Present",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("value of state must be one of: absent, present, got: Present")
+    end
+  end
+
+  # A binary (non-armored) key export: open(keyfile, 'r').read() in
+  # ansible raises UnicodeDecodeError on byte 0 - a module-crash brief,
+  # where the old gpg shel-out happily parsed it (live-verified on
+  # Rocky 9). The first byte 0x98 is the binary packet tag.
+  it "crashes like ansible on a binary key file (utf-8 decode error)" do
+    with_rpm_key_shims do
+      with_key_file("\x98\x33\x04\x6bgarbage") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal(
+          "Task failed: Module failed: 'utf-8' codec can't decode byte 0x98 in position 0: invalid start byte")
+      end
+    end
+  end
+
+  it "crashes like ansible on garbage armor (Unable to parse PGP key armor)" do
+    with_rpm_key_shims do
+      # '!!!' is not base64 at all: pgpParsePkts rejects the armor ->
+      # LibRPM raises -> module-crash brief.
+      with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n!!!not-base64!!!\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+      end
+    end
+  end
+
+  it "reports Failed to get keyid for armor whose packets hold no key" do
+    # Well-formed packet stream, no PUBLIC_KEY/SUBKEY tag (a lone
+    # USER_ID packet, tag 13): identify_keys returns [], so
+    # getkeyid's own fail_json("Failed to get keyid") fires - NOT the
+    # crash brief. (A stream whose declared length overruns the buffer
+    # IS the crash brief - oracle-verified; the walk must not
+    # overrun-march past the end.)
+    packet = IO::Memory.new
+    packet.write_byte(0xCD_u8)
+    packet.write_byte(0x05_u8)
+    packet.write("hello".to_slice)
+    b64 = Base64.strict_encode(packet.to_slice)
+    with_rpm_key_shims do
+      with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n#{b64}\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Failed to get keyid")
+      end
+    end
+  end
+
+  it "crashes like ansible when a packet length overruns the buffer" do
+    # "garbage" base64 (7 bytes): the first packet's declared length
+    # runs past the end of the buffer - oracle-verified module-crash
+    # brief on Rocky 9 / ansible 2.21.6.
+    with_rpm_key_shims do
+      with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nZ2FyYmFnZQ==\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+      end
+    end
+  end
+
+  it "crashes like ansible on a truncated armor body (packet length past EOF)" do
+    # Valid base64 armor whose first new-format packet declares a
+    # five-octet length far beyond the buffer: pgpParsePkts' walk
+    # cannot complete -> "Unable to parse PGP key armor". (Regression:
+    # an Int32 length here once overflowed and crashed the PLUGIN
+    # instead - "Plugin execution failed: Arithmetic overflow" - a
+    # failure shape ansible cannot produce from this input.)
+    huge = "\xff\xff\xff\xff"
+    b64 = Base64.strict_encode("\xc6\xff#{huge}garbage")
+    with_rpm_key_shims do
+      with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n#{b64}\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+      end
+    end
+  end
+
+  it "parses a two-octet-length packet header (UInt8 widening regression)" do
+    # New-format tag 6 with a 0xC1 first length byte (two-octet length
+    # 525): `(first - 192)` computed on the raw UInt8 wraps negative
+    # and crashed the plugin ("Arithmetic overflow") - a Rocky
+    # `rpm -q gpg-pubkey --qf %{description}` dump hits exactly this
+    # header shape. A well-formed 525-byte v4 body parses and imports.
+    body = Bytes.new(525)
+    body[0] = 0x04_u8
+    packet = IO::Memory.new
+    packet.write_byte(0xC6_u8)
+    packet.write_byte(0xC1_u8)
+    packet.write_byte(0x4D_u8)
+    packet.write(body)
+    b64 = Base64.strict_encode(packet.to_slice)
+    with_rpm_key_shims do
+      with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n#{b64}\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(true)
+      end
+    end
+  end
+
+  it "crashes like ansible on a plain-text file that is no armor at all" do
+    with_rpm_key_shims do
+      with_key_file("garbage no armor\n") do |key_path|
+        result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+      end
+    end
+  end
+
+  it "erases an installed key given by full fingerprint (rpm4 path)" do
+    # Ansible's is_key_imported matches a supplied fingerprint
+    # against installed fingerprints; _drop_key_rpm4 then resolves it
+    # to the short ID: gpg-pubkey-<last8 of keyid>.
+    with_rpm_key_shims(installed: RPM_KEY_ARMOR) do |log|
+      result = PluginSpecHelper.run("rpm_key", {
+        "key"   => RPM_KEY_FPR,
+        "state" => "absent",
+      })
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read(log).must_include("--erase --allmatches gpg-pubkey-9fa1a1ac")
+    end
+  end
+
+  it "deletes by fingerprint through rpmkeys on rpm 6" do
+    with_rpm_key_shims(installed: RPM_KEY_ARMOR, rpm6: true) do |log|
+      result = PluginSpecHelper.run("rpm_key", {
+        "key"   => RPM_KEY_KEYID,
+        "state" => "absent",
+      })
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read("#{log}.rpmkeys").must_include("--delete #{RPM_KEY_FPR}")
     end
   end
 end

@@ -29,6 +29,9 @@ describe "rpm_key URL fetch failure message (issue #339)" do
     rpm = File.join(shim, "rpm")
     File.write(rpm, "#!/bin/sh\nexit 0\n")
     File.chmod(rpm, 0o755)
+    rpmkeys = File.join(shim, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
 
     begin
       result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "present"},
@@ -59,6 +62,9 @@ describe "rpm_key URL fetch failure message (issue #339)" do
     rpm = File.join(shim, "rpm")
     File.write(rpm, "#!/bin/sh\nexit 0\n")
     File.chmod(rpm, 0o755)
+    rpmkeys = File.join(shim, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
 
     begin
       url = "http://127.0.0.1:#{port}/closed.key"
@@ -83,6 +89,9 @@ describe "rpm_key URL fetch failure message (issue #339)" do
     rpm = File.join(shim, "rpm")
     File.write(rpm, "#!/bin/sh\nexit 0\n")
     File.chmod(rpm, 0o755)
+    rpmkeys = File.join(shim, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
 
     begin
       url = "http://nonexistent-krikri-issue-821.invalid/no.key"
@@ -106,6 +115,9 @@ def with_rpm_key_curl_shim(write_out : String, stderr : String, exit_code : Int3
   rpm = File.join(shim, "rpm")
   File.write(rpm, "#!/bin/sh\nexit 0\n")
   File.chmod(rpm, 0o755)
+  rpmkeys = File.join(shim, "rpmkeys")
+  File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+  File.chmod(rpmkeys, 0o755)
   curl = File.join(shim, "curl")
   File.write(curl, <<-SH)
     #!/bin/sh
@@ -153,6 +165,9 @@ describe "rpm_key URL fetch timeout (issue #2375)" do
     rpm = File.join(shim, "rpm")
     File.write(rpm, "#!/bin/sh\nexit 0\n")
     File.chmod(rpm, 0o755)
+    rpmkeys = File.join(shim, "rpmkeys")
+    File.write(rpmkeys, "#!/bin/sh\nexit 0\n")
+    File.chmod(rpmkeys, 0o755)
 
     begin
       url = "http://127.0.0.1:#{port}/software/al-agent-pkg-key.asc"
@@ -204,30 +219,41 @@ end
 # "Failed to get keyid" while ansible reported ok/unchanged. Real rpm_key's
 # RpmKey.__init__ downloads a `://` key to a temp file before it looks at
 # state, so the key ID for an absent task comes from the fetched material too.
-# The fakes below let the whole path run without an RPM database: `gpg`
-# reports a fixed key's colon dump (and records the path it was handed), `rpm`
-# answers -q with the "installed" key ID (empty by default) and records --erase.
-RPM_KEY_ABSENT_KEYID = "deadbeefcafeb00d"
-RPM_KEY_ABSENT_FPR   = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+# The fakes below let the whole path run without an RPM database: the
+# server body is a REAL armored key the plugin's packet parser reads
+# in-process (the old fake-gpg shim is gone with the gpg shel-out), and
+# `rpm` answers -q with that key's %{description} armor when
+# KRIKRI_FAKE_RPM_INSTALLED is set (empty by default = nothing
+# installed) and records --erase.
+RPM_KEY_ABSENT_ARMOR = <<-KEY
+-----BEGIN PGP PUBLIC KEY BLOCK-----
 
-RPM_KEY_ABSENT_GPG_SHIM = <<-SH
-#!/bin/sh
-printf '%s\n' "$*" >> "${KRIKRI_FAKE_GPG_LOG:?}"
-echo "pub:u:4096:1:#{RPM_KEY_ABSENT_KEYID}:1700000000:::u:::scESC::::::d:"
-echo "fpr:::::::::#{RPM_KEY_ABSENT_FPR}:"
-exit 0
-SH
+mDMEaxt1XRYJKwYBBAHaRw8BAQdAGfsflxkkXo6hgXTtI8aJ6uNlb9FH7lrdS4QT
+Fm43Xbq0GVByb2JlIDxwcm9iZUBleGFtcGxlLmNvbT6IkAQTFgoAOBYhBEEYGifm
+ZycbsVfbDjZ239qfoaGsBQJrG3VdAhsjBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheA
+AAoJEDZ239qfoaGseTkA/ixUv9RbrDeQE4mrQUoVLGYwk9kyy2gdVQ3stxhnHtnR
+AQCxy7xBuLCCNWuw/TAmdDvG4rYEbQymc/I6Olj8FuDnCg==
+=wyWz
+-----END PGP PUBLIC KEY BLOCK-----
+KEY
 
 RPM_KEY_ABSENT_RPM_SHIM = <<-'SH'
 #!/bin/sh
-if [ "$1" = "-q" ]; then
-  if [ -n "${KRIKRI_FAKE_RPM_INSTALLED:-}" ]; then
-    printf '%s\n' "$KRIKRI_FAKE_RPM_INSTALLED"
-    exit 0
-  fi
-  exit 1
+if [ "$1" = "--version" ]; then
+  echo "RPM version 4.16.1.3"
+  exit 0
 fi
-if [ "$1" = "--erase" ]; then
+if [ "$1" = "-q" ]; then
+  if [ -z "${KRIKRI_FAKE_RPM_INSTALLED:-}" ]; then
+    exit 1
+  fi
+  case "$*" in
+    *description*) printf '%s' "$KRIKRI_FAKE_RPM_INSTALLED" ;;
+    *) echo "gpg-pubkey-9fa1a1ac-65f2a100" ;;
+  esac
+  exit 0
+fi
+if [ "$1" = "--erase" ] || [ "$1" = "--import" ]; then
   printf '%s\n' "$*" >> "${KRIKRI_FAKE_RPM_LOG:?}"
   exit 0
 fi
@@ -235,11 +261,14 @@ exit 0
 SH
 
 # Runs the block with a key-serving local HTTP server and shims first on the
-# plugin's PATH, yielding the key URL plus the two log paths.
+# plugin's PATH, yielding the key URL plus the rpm log path. The env
+# carries the installed armor by default; merge an empty
+# KRIKRI_FAKE_RPM_INSTALLED for the nothing-installed case.
 def with_absent_url_key_env(&)
   server = HTTP::Server.new do |context|
     context.response.status_code = 200
-    context.response.print("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nfake\n-----END PGP PUBLIC KEY BLOCK-----\n")
+    context.response.content_type = "text/plain"
+    context.response.print(RPM_KEY_ABSENT_ARMOR)
   end
   address = server.bind_tcp("127.0.0.1", 0)
   listening = Channel(Nil).new
@@ -250,50 +279,140 @@ def with_absent_url_key_env(&)
 
   shim = PluginSpecHelper.tmp_path("rpm-key-absent-url-shim-#{Random::Secure.hex(4)}")
   FileUtils.mkdir_p(shim)
-  {"gpg" => RPM_KEY_ABSENT_GPG_SHIM, "rpm" => RPM_KEY_ABSENT_RPM_SHIM}.each do |name, body|
+  {"rpm" => RPM_KEY_ABSENT_RPM_SHIM, "rpmkeys" => "#!/bin/sh\nexit 0\n"}.each do |name, body|
     path = File.join(shim, name)
     File.write(path, body)
     File.chmod(path, 0o755)
   end
-  gpg_log = PluginSpecHelper.tmp_path("rpm-key-absent-gpg-#{Random::Secure.hex(4)}.log")
   rpm_log = PluginSpecHelper.tmp_path("rpm-key-absent-rpm-#{Random::Secure.hex(4)}.log")
 
   begin
-    yield "http://127.0.0.1:#{address.port}/linux_signing_key.pub", gpg_log, rpm_log,
-      {"PATH" => "#{shim}:#{ENV["PATH"]?}", "KRIKRI_FAKE_GPG_LOG" => gpg_log, "KRIKRI_FAKE_RPM_LOG" => rpm_log}
+    yield "http://127.0.0.1:#{address.port}/linux_signing_key.pub", rpm_log,
+      {"PATH" => "#{shim}:#{ENV["PATH"]?}", "KRIKRI_FAKE_RPM_LOG" => rpm_log, "KRIKRI_FAKE_RPM_INSTALLED" => RPM_KEY_ABSENT_ARMOR}
   ensure
     server.close
     listening.receive
     FileUtils.rm_r(shim)
-    File.delete?(gpg_log)
     File.delete?(rpm_log)
   end
 end
 
 describe "rpm_key state absent with a URL key (issue #1438)" do
   it "fetches the key and reports ok/unchanged when it is not imported" do
-    with_absent_url_key_env do |url, gpg_log, rpm_log, env|
-      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "absent"}, env: env)
+    with_absent_url_key_env do |url, rpm_log, env|
+      # Nothing installed: the plain -q fails (no gpg-pubkey), so the
+      # fetched key's ID matches nothing and the task is ok/unchanged.
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "absent"},
+        env: env.merge({"KRIKRI_FAKE_RPM_INSTALLED" => ""}))
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(false)
       # Ansible's success exits are bare exit_json(changed=...) - no msg key.
       result["msg"]?.must_be_nil
-      # The key ID was derived from the downloaded file, never from the URL.
-      File.read(gpg_log).must_include("--import ")
-      File.read(gpg_log).wont_include("://")
+      # No erase ran: the key ID was derived from the downloaded file
+      # (the fetched armor), never from the URL text.
       File.exists?(rpm_log).must_equal(false)
     end
   end
 
   it "erases the key when the fetched key is already imported" do
-    with_absent_url_key_env do |url, _gpg_log, rpm_log, env|
-      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "absent"},
-        env: env.merge({"KRIKRI_FAKE_RPM_INSTALLED" => "cafeb00d"}))
+    with_absent_url_key_env do |url, rpm_log, env|
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "absent"}, env: env)
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       result["changed"].as_bool.must_equal(true)
-      File.read(rpm_log).must_include("--erase --allmatches gpg-pubkey-cafeb00d")
+      File.read(rpm_log).must_include("--erase --allmatches gpg-pubkey-9fa1a1ac")
     end
+  end
+
+  # fetch_key's is_pubkey gate: a 200 whose body is no PUBLIC KEY BLOCK
+  # armor fails "Not a public key: <url>" before any parsing - the old
+  # plugin went on to feed the bytes to gpg.
+  it "refuses a 200 body that is not a public key" do
+    server = HTTP::Server.new do |context|
+      context.response.status_code = 200
+      context.response.print("garbage no armor\n")
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    listening = Channel(Nil).new
+    spawn do
+      server.listen
+      listening.send(nil)
+    end
+    url = "http://127.0.0.1:#{address.port}/krikri-issue-339.noarch.rpm.key"
+    with_absent_url_key_env do |_url, _rpm_log, env|
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Not a public key: #{url}")
+    end
+    server.close
+    listening.receive
+  end
+
+  it "masks credentials in a failed fetch's URL" do
+    server = HTTP::Server.new do |context|
+      context.response.status_code = 404
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    listening = Channel(Nil).new
+    spawn do
+      server.listen
+      listening.send(nil)
+    end
+    with_absent_url_key_env do |_url, _rpm_log, env|
+      url = "http://user:secret@127.0.0.1:#{address.port}/nope.asc"
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "failed to fetch key at http://****:****@127.0.0.1:#{address.port}/nope.asc , error was: HTTP Error 404: Not Found")
+    end
+    server.close
+    listening.receive
+  end
+
+  it "fails a 201 fetch with fetch_url's status!=200 gate" do
+    server = HTTP::Server.new do |context|
+      context.response.status_code = 201
+      context.response.print(RPM_KEY_ABSENT_ARMOR)
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    listening = Channel(Nil).new
+    spawn do
+      server.listen
+      listening.send(nil)
+    end
+    url = "http://127.0.0.1:#{address.port}/created"
+    with_absent_url_key_env do |_url, _rpm_log, env|
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: OK (#{RPM_KEY_ABSENT_ARMOR.bytesize} bytes)")
+    end
+    server.close
+    listening.receive
+  end
+end
+
+# fetch_url's status!=200 gate, http side: a bare redirect (3xx, no
+# Location) reaches the module as an HTTPError - "HTTP Error 301: Moved
+# Permanently" (live-verified on Rocky 9 / ansible 2.21.6).
+describe "rpm_key URL redirect status" do
+  it "reports a bare 301 in fetch_url's HTTPError wording" do
+    server = HTTP::Server.new do |context|
+      context.response.status_code = 301
+    end
+    address = server.bind_tcp("127.0.0.1", 0)
+    listening = Channel(Nil).new
+    spawn do
+      server.listen
+      listening.send(nil)
+    end
+    url = "http://127.0.0.1:#{address.port}/moved"
+    with_absent_url_key_env do |_u, _l, env|
+      result = PluginSpecHelper.run("rpm_key", {"key" => url, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("failed to fetch key at #{url} , error was: HTTP Error 301: Moved Permanently")
+    end
+    server.close
+    listening.receive
   end
 end
