@@ -1,0 +1,32 @@
+# A refused chown fails the task (issue #2652).
+#
+# lineinfile.py's `owner:` goes through basic.py's set_owner_if_different,
+# which calls fail_json(msg='chown failed', exception=ex) when the chown
+# syscall is refused - the play stops there. krikri `rescue nil`-ed the chown,
+# reported changed: true and ran on through every later task, so a role that
+# runs as a non-privileged user silently never applied the ownership real
+# Ansible refuses to fake.
+#
+# /proc/version is the fixture: procfs refuses chown for every caller
+# (including root), and its stat block is the same on every host (uid 0,
+# gid 0, mode 0444, size 0), so the recording does not depend on the
+# recording user's own name or ids - the same target issue #2343's chgrp case
+# uses. state=absent with a regexp that matches nothing leaves the content
+# alone, so the only thing that happens is the refused chown.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'lineinfile #1 owner of a procfs file'
+      ansible.builtin.lineinfile:
+        path: /proc/version
+        state: absent
+        regexp: '^zzz-not-here'
+        owner: nobody
+      register: chown_failed
+      ignore_errors: true
+
+    - name: Dump chown failure
+      ansible.builtin.debug:
+        msg: "{{ chown_failed | to_json }}"

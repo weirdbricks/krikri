@@ -1,0 +1,68 @@
+# lineinfile on a `path:` that is a directory (issue #2652).
+#
+# lineinfile.py checks `os.path.isdir(b_path)` AFTER its argument_spec has
+# been validated and its empty-regexp/search_string warning queued, but BEFORE
+# either state branch runs its own required-argument checks. A directory
+# therefore always reports
+#
+#   [ERROR]: Task failed: Module failed: Path <path> is a directory !
+#   fatal: [localhost]: FAILED! => {"changed": false, "msg": "Path <path> is
+#                                   a directory !", "rc": 256}
+#
+# - even for a present task with no `line:` (which would otherwise be "line is
+# required with state=present") and for an absent task with no
+# line/regexp/search_string. krikri ran its own state-branch validation first
+# and, when a task got past it, crashed on the read of the directory with
+# "Plugin execution failed: read (<dir>): Is a directory" and no rc.
+#
+# The empty-regexp warning ordering is pinned too: real prints it before the
+# isdir failure, so the failure result carries it in `warnings`.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'lineinfile #1 directory, state present, no line'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/dir'
+      register: dir_no_line
+      ignore_errors: true
+
+    - name: Dump dir no line
+      ansible.builtin.debug:
+        msg: "{{ dir_no_line | to_json }}"
+
+    - name: 'lineinfile #2 directory, state present with a line'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/dir'
+        line: alpha
+        regexp: '^beta'
+      register: dir_with_line
+      ignore_errors: true
+
+    - name: Dump dir with line
+      ansible.builtin.debug:
+        msg: "{{ dir_with_line | to_json }}"
+
+    - name: 'lineinfile #3 directory, empty regexp warning'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/dir'
+        line: alpha
+        regexp: ''
+      register: dir_empty_regexp
+      ignore_errors: true
+
+    - name: Dump dir empty regexp
+      ansible.builtin.debug:
+        msg: "{{ dir_empty_regexp | to_json }}"
+
+    - name: 'lineinfile #4 directory, state absent with nothing to remove'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/dir'
+        state: absent
+      register: dir_absent
+      ignore_errors: true
+
+    - name: Dump dir absent
+      ansible.builtin.debug:
+        msg: "{{ dir_absent | to_json }}"

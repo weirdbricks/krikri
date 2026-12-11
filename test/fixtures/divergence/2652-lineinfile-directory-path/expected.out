@@ -1,0 +1,75 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [lineinfile #1 directory, state present, no line] *************************
+[ERROR]: Task failed: Module failed: Path <WORK>/dir is a directory !
+Origin: <WORK>/playbook.yml:25:7
+
+23   gather_facts: false
+24   tasks:
+25     - name: 'lineinfile #1 directory, state present, no line'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Path <WORK>/dir is a directory !", "rc": 256}
+...ignoring
+
+TASK [Dump dir no line] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Path <WORK>/dir is a directory !\", \"rc\": 256}"
+}
+
+TASK [lineinfile #2 directory, state present with a line] **********************
+[ERROR]: Task failed: Module failed: Path <WORK>/dir is a directory !
+Origin: <WORK>/playbook.yml:35:7
+
+33         msg: "{{ dir_no_line | to_json }}"
+34
+35     - name: 'lineinfile #2 directory, state present with a line'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Path <WORK>/dir is a directory !", "rc": 256}
+...ignoring
+
+TASK [Dump dir with line] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Path <WORK>/dir is a directory !\", \"rc\": 256}"
+}
+
+TASK [lineinfile #3 directory, empty regexp warning] ***************************
+[ERROR]: Task failed: Module failed: Path <WORK>/dir is a directory !
+Origin: <WORK>/playbook.yml:47:7
+
+45         msg: "{{ dir_with_line | to_json }}"
+46
+47     - name: 'lineinfile #3 directory, empty regexp warning'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Path <WORK>/dir is a directory !", "rc": 256}
+...ignoring
+
+TASK [Dump dir empty regexp] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"The regular expression is an empty string, which will match every line in the file. This may have unintended consequences, such as replacing the last line in the file rather than appending. If this is desired, use '^' to match every line in the file and avoid this warning.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Path <WORK>/dir is a directory !\", \"rc\": 256}"
+}
+
+TASK [lineinfile #4 directory, state absent with nothing to remove] ************
+[ERROR]: Task failed: Module failed: Path <WORK>/dir is a directory !
+Origin: <WORK>/playbook.yml:59:7
+
+57         msg: "{{ dir_empty_regexp | to_json }}"
+58
+59     - name: 'lineinfile #4 directory, state absent with nothing to remove'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Path <WORK>/dir is a directory !", "rc": 256}
+...ignoring
+
+TASK [Dump dir absent] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Path <WORK>/dir is a directory !\", \"rc\": 256}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: The regular expression is an empty string, which will match every line in the file. This may have unintended consequences, such as replacing the last line in the file rather than appending. If this is desired, use '^' to match every line in the file and avoid this warning.
