@@ -153,12 +153,18 @@ module Krikri
       stat_hash["readable"] = JSON::Any.new(File::Info.readable?(path))
       stat_hash["writeable"] = JSON::Any.new(File::Info.writable?(path))
       stat_hash["executable"] = JSON::Any.new(File::Info.executable?(path))
-      move_owner_names_last(stat_hash)
 
       is_link = stat_hash["islnk"].as_bool
       is_regular = stat_hash["isreg"].as_bool
 
+      # stat.py adds lnk_source/lnk_target right after the access-check
+      # booleans and looks pw_name/gr_name up only after that, so on a
+      # symlink the pair sits BETWEEN them - `{{ r.stat | to_json }}` and
+      # `r.stat.keys()` render that insertion order verbatim (issue #2644:
+      # krikri answered `... executable, pw_name, gr_name, lnk_target,
+      # lnk_source`).
       add_symlink_fields(stat_hash, path) if is_link
+      move_owner_names_last(stat_hash)
       add_checksum(stat_hash, path, algorithm) if get_checksum && is_regular
       add_mime(stat_hash, path) if get_mime
       add_attributes(stat_hash, path) if get_attributes
@@ -193,8 +199,8 @@ module Krikri
         dangling_link_source(path, raw_target)
       end
 
-      stat_hash["lnk_target"] = JSON::Any.new(raw_target)
       stat_hash["lnk_source"] = JSON::Any.new(resolved_target)
+      stat_hash["lnk_target"] = JSON::Any.new(raw_target)
     end
 
     # os.path.realpath's lenient answer for a link whose target does not
@@ -242,7 +248,7 @@ module Krikri
     # parts exactly like Ansible's own `context.split(':', 3)` (the MLS
     # level may contain ':').
     private def add_selinux_context(stat_hash : Hash(String, JSON::Any), path : String) : PluginResult?
-      none_context = [nil, nil, nil, nil].map { |part| JSON::Any.new(part) }
+      none_context = all_none_selinux_context
       unless selinux_enabled?
         stat_hash["selinux_context"] = JSON::Any.new(none_context)
         return nil
@@ -259,6 +265,19 @@ module Krikri
 
       stat_hash["selinux_context"] = JSON::Any.new(parts.map { |part| JSON::Any.new(part) })
       nil
+    end
+
+    # AnsibleModule#selinux_initial_context: THREE None parts, plus the
+    # selevel placeholder only when the policy is MLS-enabled
+    # (`if self.selinux_mls_enabled(): append(None)`). A non-SELinux or
+    # non-MLS host therefore answers a 3-element list - krikri used to
+    # answer 4 everywhere, which a `get_selinux_context: true` stat result
+    # renders as `[null, null, null, null]` where real prints three
+    # (issue #2644).
+    private def all_none_selinux_context : Array(JSON::Any)
+      parts = 3
+      parts += 1 if selinux_mls_enabled?
+      Array.new(parts) { JSON::Any.new(nil) }
     end
   end
 end
