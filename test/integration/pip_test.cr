@@ -615,6 +615,62 @@ describe "pip plugin" do
       end
     end
 
+    # Issue #2525 (juju4.openwebui): pip.py's main() hands
+    # setup_virtualenv's output to the rest of the run in the SAME out/err
+    # pair every later command's output is appended to, so _fail reports
+    # the creation banner first ("stdout: created virtual environment
+    # ...", then pip's own stderr). krikri discarded the creation output,
+    # so its failed-install msg started at pip's own output. The shim is
+    # venv-style (no -p appended) and prints the banner the real
+    # virtualenv tool prints before building the venv.
+    it "prefixes a failed install's msg with the virtualenv creation output" do
+      shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
+      Dir.mkdir(shim_dir)
+      write_banner_venv_shim(shim_dir, "pyvenv")
+      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"               => "krikri-spec-missing-package",
+          "virtualenv"         => venv,
+          "virtualenv_command" => "pyvenv",
+          "extra_args"         => "--no-index",
+          "_environment"       => {"PATH" => "#{shim_dir}:#{ENV["PATH"]? || "/usr/local/bin:/usr/bin:/bin"}"}.to_json,
+        })
+
+        result["failed"].as_bool.must_equal(true)
+        msg = result["msg"].as_s
+        msg.starts_with?("stdout: created virtual environment CPython3.12.3.final.0-64 in 268ms\n").must_equal(true)
+        msg.must_include(":stderr: ERROR: Could not find a version that satisfies the requirement krikri-spec-missing-package")
+        msg.must_include("ERROR: No matching distribution found for krikri-spec-missing-package")
+      ensure
+        FileUtils.rm_rf(shim_dir)
+        FileUtils.rm_rf(venv)
+      end
+    end
+
+    it "keeps the virtualenv creation output in a successful install's stdout" do
+      shim_dir = File.tempname(".krikri-spec-pip-venv-bin")
+      Dir.mkdir(shim_dir)
+      write_banner_venv_shim(shim_dir, "pyvenv")
+      venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
+      begin
+        result = PluginSpecHelper.run("pip", {
+          "name"               => "pip",
+          "virtualenv"         => venv,
+          "virtualenv_command" => "pyvenv",
+          "extra_args"         => "--no-index",
+          "_environment"       => {"PATH" => "#{shim_dir}:#{ENV["PATH"]? || "/usr/local/bin:/usr/bin:/bin"}"}.to_json,
+        })
+
+        result["failed"]?.try(&.as_bool).wont_equal(true)
+        result["stdout"].as_s.starts_with?("created virtual environment CPython3.12.3.final.0-64 in 268ms\n").must_equal(true)
+        result["stdout"].as_s.must_include("Requirement already satisfied: pip")
+      ensure
+        FileUtils.rm_rf(shim_dir)
+        FileUtils.rm_rf(venv)
+      end
+    end
+
     it "reports changed: false for an already-satisfied package in a pre-existing virtualenv" do
       venv = File.join(Dir.tempdir, "krikri-pip-spec-venv-#{Random::Secure.hex(8)}")
       begin
@@ -2017,6 +2073,27 @@ private def write_failing_venv_shim(shim_dir : String, name : String) : String
     fi
     echo "#{name} stdout simulated ensurepip failure"
     exit 1
+    SH
+  )
+  File.chmod(shim, 0o755)
+  shim
+end
+
+# A venv-style creation shim (so no -p is appended) that prints the banner
+# the real virtualenv tool prints and then copies the cached skeleton venv,
+# which keeps a fresh-venv pip task off ensurepip's ~1.4s per test.
+private def write_banner_venv_shim(shim_dir : String, name : String) : String
+  shim = File.join(shim_dir, name)
+  File.write(shim, <<-SH
+    #!/bin/sh
+    export PATH=/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin
+    case "$1" in
+    --help) exec "$(command -v python3)" -m venv "$@" ;;
+    esac
+    echo "created virtual environment CPython3.12.3.final.0-64 in 268ms"
+    for last in "$@"; do :; done
+    mkdir -p "$last"
+    cp -a #{pip_venv_skeleton}/. "$last/"
     SH
   )
   File.chmod(shim, 0o755)

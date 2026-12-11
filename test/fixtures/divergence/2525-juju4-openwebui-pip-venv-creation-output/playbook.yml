@@ -1,0 +1,25 @@
+---
+# juju4.openwebui (ubuntu, round29949133): the role's own "Install openwebui
+# pip" task, copied verbatim except for dropping the become:/become_user:
+# pair (the case runs as the invoking user on localhost) and pointing
+# virtualenv_command at this case's own `virtualenv` stub. That stub builds a
+# real venv with the stdlib module but prints the banner the real virtualenv
+# tool prints, and --no-index makes the install fail fast and identically
+# everywhere: the round's own host filled its disk mid-download, which no
+# local run can reproduce, and the divergence under test is the creation
+# banner at the start of the failed install's msg, not how pip ran out of
+# space.
+- hosts: local
+  gather_facts: false
+  vars:
+    openwebui_version: "0.6.5"
+    openwebui_virtualenv: "{{ playbook_dir }}/env-openwebui"
+    openwebui_user: root
+  tasks:
+    - name: Install openwebui pip
+      ansible.builtin.pip:
+        name: open-webui
+        version: "{{ openwebui_version }}"
+        virtualenv: "{{ openwebui_virtualenv }}"
+        virtualenv_command: "{{ playbook_dir }}/virtualenv"
+        extra_args: --no-index
