@@ -663,6 +663,14 @@ elif [ -d lib ] && find lib -name '*.cr' -newer "$MAIN_BINARY" -print -quit | gr
     # apply at all across two separate `./build.sh` runs, each
     # reporting success, until this was added.
     NEEDS_BUILD=true
+elif find data -newer "$MAIN_BINARY" -print -quit | grep -q .; then
+    # data/argspecs.json is compile-time embedded by
+    # src/krikri/argspec_validator.cr's read_file, so an edit there
+    # changes behavior without touching a single .cr file - and the
+    # same "up to date", stale-binary no-op above then hides it
+    # (found live while restoring a dropped module's spec entry,
+    # issue #2641).
+    NEEDS_BUILD=true
 elif [ -n "$(binary_build_flavor "$MAIN_BINARY")" ] && [ "$(binary_build_flavor "$MAIN_BINARY")" != "$BUILD_MODE" ]; then
     NEEDS_BUILD=true
 fi
@@ -707,6 +715,10 @@ elif find src -name '*.cr' -newer "$LINT_BINARY" -print -quit | grep -q .; then
     # The wider scan costs ~3ms over this tree's ~300 .cr files.
     NEEDS_BUILD=true
 elif [ -d lib ] && find lib -name '*.cr' -newer "$LINT_BINARY" -print -quit | grep -q .; then
+    NEEDS_BUILD=true
+elif find data -newer "$LINT_BINARY" -print -quit | grep -q .; then
+    # src/krikri_lint/arg_specs.cr embeds data/argspecs.json the same way
+    # (see the main binary's data/ check above).
     NEEDS_BUILD=true
 elif [ -n "$(binary_build_flavor "$LINT_BINARY")" ] && [ "$(binary_build_flavor "$LINT_BINARY")" != "$BUILD_MODE" ]; then
     NEEDS_BUILD=true
