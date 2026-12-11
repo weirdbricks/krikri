@@ -1,0 +1,48 @@
+
+PLAY [Krikri-playbook-generator: multi-task docker_volume null/literal] ********
+
+TASK [Docker_volume null labels] ***********************************************
+[ERROR]: Task failed: Module failed: Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))
+Origin: <WORK>/playbook.yml:15:7
+
+13   gather_facts: false
+14   tasks:
+15     - name: 'Docker_volume null labels'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))"}
+...ignoring
+
+TASK [Docker_volume python-literal labels] *************************************
+[ERROR]: Task failed: Module failed: Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: 'Docker_volume python-literal labels'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))"}
+...ignoring
+
+TASK [show] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

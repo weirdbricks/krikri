@@ -1,0 +1,120 @@
+
+PLAY [Krikri-playbook-generator: multi-task docker_volume argspec] *************
+
+TASK [Docker_volume native int for the dict option] ****************************
+[ERROR]: Task failed: Module failed: argument 'labels' is of type int and we were unable to convert to dict: <class 'int'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: 'Docker_volume native int for the dict option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'labels' is of type int and we were unable to convert to dict: <class 'int'> cannot be converted to a dict"}
+...ignoring
+
+TASK [Docker_volume null for a defaulted dict option] **************************
+[ERROR]: Task failed: Module failed: argument 'driver_options' is of type NoneType and we were unable to convert to dict: <class 'NoneType'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19
+20     - name: 'Docker_volume null for a defaulted dict option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'driver_options' is of type NoneType and we were unable to convert to dict: <class 'NoneType'> cannot be converted to a dict"}
+...ignoring
+
+TASK [Docker_volume bool for the dict option] **********************************
+[ERROR]: Task failed: Module failed: argument 'driver_options' is of type bool and we were unable to convert to dict: <class 'bool'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: 'Docker_volume bool for the dict option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'driver_options' is of type bool and we were unable to convert to dict: <class 'bool'> cannot be converted to a dict"}
+...ignoring
+
+TASK [Docker_volume malformed key=value dict option] ***************************
+[ERROR]: Task failed: Module failed: argument 'driver_options' is of type str and we were unable to convert to dict: unable to evaluate string in the "key=value" format as dictionary
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: 'Docker_volume malformed key=value dict option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'driver_options' is of type str and we were unable to convert to dict: unable to evaluate string in the \"key=value\" format as dictionary"}
+...ignoring
+
+TASK [Docker_volume native float for the int option] ***************************
+[ERROR]: Task failed: Module failed: argument 'timeout' is of type float and we were unable to convert to int: "1.5" cannot be converted to an int
+Origin: <WORK>/playbook.yml:41:7
+
+39       ignore_errors: true
+40
+41     - name: 'Docker_volume native float for the int option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'timeout' is of type float and we were unable to convert to int: \"1.5\" cannot be converted to an int"}
+...ignoring
+
+TASK [Docker_volume null for a defaulted bool option] **************************
+[ERROR]: Task failed: Module failed: argument 'debug' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:48:7
+
+46       ignore_errors: true
+47
+48     - name: 'Docker_volume null for a defaulted bool option'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'debug' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [show] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'labels' is of type int and we were unable to convert to dict: <class 'int'> cannot be converted to a dict"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'driver_options' is of type NoneType and we were unable to convert to dict: <class 'NoneType'> cannot be converted to a dict"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'driver_options' is of type bool and we were unable to convert to dict: <class 'bool'> cannot be converted to a dict"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'driver_options' is of type str and we were unable to convert to dict: unable to evaluate string in the \"key=value\" format as dictionary"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'timeout' is of type float and we were unable to convert to int: \"1.5\" cannot be converted to an int"
+        },
+        {
+            "changed": false,
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'debug' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

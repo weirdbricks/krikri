@@ -6,6 +6,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_common_args"
+require "../src/krikri/python_literal"
 
 module Krikri
   # Docker volume plugin - creates/removes a Docker volume. Compatible
@@ -360,6 +361,13 @@ module Krikri
           sanitized[key] = JSON::Any.new("None")
         when Int64
           sanitized[key] = JSON::Any.new(value.as_i64.to_s)
+        when Array, Hash
+          # to_text() of a container is Python's str() of it - one
+          # quote-and-brace string ("[1, 2]", "{'b': 'c'}") - and that is
+          # what real hands the daemon and reports in the diff. Sending the
+          # container itself makes the daemon reject the create with a 500
+          # (issue #2638: a nested label value diverged exactly there).
+          sanitized[key] = JSON::Any.new(python_str(value))
         else
           sanitized[key] = value
         end
@@ -367,35 +375,54 @@ module Krikri
       sanitized
     end
 
+    # Python repr() of a JSON value - the spelling parameters.py's own
+    # conversion errors embed: strings single-quoted, bools True/False,
+    # null None, containers element by element.
     private def python_repr(value : JSON::Any) : String
       case raw = value.raw
-      when Bool then raw ? "True" : "False"
-      else           raw.to_s
+      when Nil                     then "None"
+      when Bool                    then raw ? "True" : "False"
+      when String                  then "'#{raw}'"
+      when Array(JSON::Any)        then "[#{raw.map { |item| python_repr(item) }.join(", ")}]"
+      when Hash(String, JSON::Any) then "{#{raw.map { |key, item| "'#{key}': #{python_repr(item)}" }.join(", ")}}"
+      else                              raw.to_s
       end
     end
 
-    # A dict-typed param as Ansible's check_type_dict leaves it: a JSON
-    # object, or a list/pair-string of KEY=VALUE entries (Ansible accepts
-    # all three shapes for dict options).
+    # Python str() of a JSON value, which is to_text()'s spelling for
+    # everything Ansible's argspec checks and sanitize_labels see: a string
+    # is itself, anything else its repr.
+    private def python_str(value : JSON::Any) : String
+      if raw = value.as_s?
+        raw
+      else
+        python_repr(value)
+      end
+    end
+
+    # A dict-typed param as Ansible's check_type_dict leaves it: a brace
+    # string as JSON (then as a Python literal), or a KEY=VALUE string
+    # through validation.py's own field splitter - the same parse the type
+    # check accepted, so the values the daemon receives are real's.
     private def parse_dict_param(param : String) : Hash(String, JSON::Any)?
       raw = @params[param]?
       raw.try { |value| parse_dict_values(value) }
     end
 
     private def parse_dict_values(raw : String) : Hash(String, JSON::Any)?
-      if object = (JSON.parse(raw) rescue nil).try(&.as_h?)
-        return object
-      end
-      if items = (JSON.parse(raw) rescue nil).try(&.as_a?)
-        return items.each_with_object({} of String => JSON::Any) do |item, parsed|
-          key, _, value = (item.as_s? || item.raw.to_s).partition('=')
-          parsed[key] = JSON::Any.new(value)
+      stripped = raw.strip
+      if stripped.starts_with?("{")
+        if object = (JSON.parse(stripped) rescue nil).try(&.as_h?)
+          return object
         end
+        return Krikri::PythonLiteral.dict_json(stripped).try(&.as_h?)
       end
       return nil unless raw.includes?("=")
-      raw.split(',').each_with_object({} of String => JSON::Any) do |entry, parsed|
-        key, _, value = entry.partition('=')
-        parsed[key.strip] = JSON::Any.new(value.strip)
+      fields = kv_fields(raw)
+      return nil unless fields.all? { |field| field.includes?("=") }
+      fields.each_with_object({} of String => JSON::Any) do |field, parsed|
+        key, _, value = field.partition('=')
+        parsed[key] = JSON::Any.new(value)
       end
     end
 
@@ -432,74 +459,245 @@ module Krikri
       missing_required_error(["volume_name"])
     end
 
+    # Ansible's argument-spec validator checks the value the MODULE
+    # process received, so its error wrapper names that value's Python type
+    # (native_type_name: "int", "bool", "float", "NoneType", "list") and
+    # each checker's own detail follows the value's shape. @params holds the
+    # demoted TEXT of every param, so a native YAML scalar used to reach
+    # these checks as a string and fail with "is of type str" - issue
+    # #2638's docker_volume A/B sweep against ansible-core 2.21.6
+    # (`labels: 5`, `driver_options: ~`, `timeout: true`) found the three
+    # shapes this engine got wrong.
+    #
+    # The option order is the merged spec's own: _common_api.py builds it as
+    # DOCKER_COMMON_ARGS first, then the module's own dict (an existing key
+    # keeps the common block's position), and _validate_argument_types walks
+    # the spec, so the FIRST bad option is the one Ansible reports.
     private def validate_types : PluginResult?
       INT_PARAMS.each do |param|
-        next unless raw = @params[param]?
-        next if int_convertible?(raw)
-        return int_type_error(param, raw)
+        next unless @params.has_key?(param)
+        if err = check_int_type(param)
+          return err
+        end
       end
       BOOL_PARAMS.each do |param|
-        next unless raw = @params[param]?
-        next if bool_convertible?(raw)
-        return bool_type_error(param, raw)
+        next unless @params.has_key?(param)
+        if err = check_bool_type(param)
+          return err
+        end
       end
       DICT_PARAMS.each do |param|
-        next unless raw = @params[param]?
-        if err = check_dict_type(param, raw)
+        next unless @params.has_key?(param)
+        if err = check_dict_type(param)
           return err
         end
       end
       nil
     end
 
-    # check_type_dict semantics for a top-level dict param (errors get
-    # the parameters.py "argument ... is of type" wrapper).
-    private def check_dict_type(param : String, raw : String) : PluginResult?
-      case value = (JSON.parse(raw) rescue nil).try(&.raw)
-      when Hash
-        nil
-      when Array
-        value.each do |element|
-          next if element.is_a?(String)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{param}' is of type <class 'list'> and we were unable to convert to dict: " \
-                 "<class 'list'> cannot be converted to a dict")
-        end
-        nil
-      else
-        if err = check_dict_type_string(raw)
-          return PluginResult.new(changed: false, failed: true,
-            msg: "argument '#{param}' is of type <class 'str'> and we were unable to convert to dict: #{err.msg}")
-        end
-        nil
-      end
-    end
+    # parameters.py skips a None outright when the option is not required
+    # and its own spec default is None ("if value is None and not
+    # spec.get('required') and spec.get('default') is None: continue"), so
+    # `labels:` with no value is ABSENT to real, never a dict conversion
+    # failure. Every other option's explicit null fails its type checker
+    # with a NoneType wrapper.
+    NULL_DEFAULTED_PARAMS = %w[labels tls_hostname ca_path client_cert client_key]
 
-    # Bare check_type_dict: strings try JSON (when they look like
-    # objects) then k1=v1,k2=v2 pairs; everything else fails.
-    private def check_dict_type_string(value : String) : PluginResult?
-      stripped = value.strip
-      if stripped.starts_with?("{")
-        begin
-          return nil if JSON.parse(stripped).as_h?
-        rescue
-        end
-        return PluginResult.new(changed: false, failed: true,
-          msg: "unable to evaluate string as dictionary")
-      end
-      return nil if value.includes?("=")
+    # parameters.py's wrapper, its type slot filled with native_type_name().
+    private def type_error(param : String, type_name : String, wanted : String, detail : String) : PluginResult
       PluginResult.new(changed: false, failed: true,
-        msg: "dictionary requested, could not parse JSON or key=value")
+        msg: "argument '#{param}' is of type #{type_name} and we were unable to convert to #{wanted}: #{detail}")
     end
 
+    # parameters.py's native_type_name(): the Python class __name__ of the
+    # value the module received, not the class repr an older core printed.
+    private def native_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when String  then "str"
+      when Array   then "list"
+      else              "dict"
+      end
+    end
+
+    # The param's native YAML value as the module process received it, or
+    # nil when the task gave plain text. Non-string scalars ride
+    # BasePlugin#non_string_param's markers and whole-span templated
+    # containers ride the wire as real JSON; a plain string is
+    # indistinguishable from the demoted text, so it stays nil and the
+    # caller falls back to the string-shaped message.
+    private def native_param_value(param : String) : JSON::Any?
+      if marked = non_string_param(param)
+        return marked
+      end
+      raw = @config["params"]?.try(&.as_h?).try(&.[param]?)
+      return nil unless raw
+      raw.as_s? ? nil : raw
+    end
+
+    # check_type_int: a Python bool IS an int, an integral float converts,
+    # and everything else fails with f'"{value!r}" cannot be converted to an
+    # int'.
+    private def check_int_type(param : String) : PluginResult?
+      if explicit_null_param?(param)
+        return nil if NULL_DEFAULTED_PARAMS.includes?(param)
+        return type_error(param, "NoneType", "int", "\"None\" cannot be converted to an int")
+      end
+      if native = native_param_value(param)
+        return nil if native.raw.is_a?(Bool) || native.raw.is_a?(Int64)
+        if raw = native.raw.as?(Float64)
+          return nil if raw.finite? && raw == raw.trunc
+        end
+        return int_conversion_error(param, native)
+      end
+      raw = @params[param]
+      return nil if int_convertible?(raw)
+      int_type_error(param, raw)
+    end
+
+    private def int_conversion_error(param : String, value : JSON::Any) : PluginResult
+      type_error(param, native_type_name(value), "int",
+        "\"#{python_repr(value)}\" cannot be converted to an int")
+    end
+
+    # check_type_bool: bools pass, 0/1 ints and floats convert through
+    # boolean(), any other scalar fails with convert_bool's own message
+    # (whose BOOLEANS listing is a frozenset, so its member ORDER differs
+    # between module processes - BoolConversion's fixed order is one of
+    # real's), and a container never reaches boolean() at all.
+    private def check_bool_type(param : String) : PluginResult?
+      if explicit_null_param?(param)
+        return nil if NULL_DEFAULTED_PARAMS.includes?(param)
+        return type_error(param, "NoneType", "bool", "<class 'NoneType'> cannot be converted to a bool")
+      end
+      if native = native_param_value(param)
+        case raw = native.raw
+        when Bool
+          nil
+        when Int64
+          raw == 0 || raw == 1 ? nil : bool_conversion_error(param, native)
+        when Float64
+          raw == 0.0 || raw == 1.0 ? nil : bool_conversion_error(param, native)
+        else
+          type_error(param, native_type_name(native), "bool",
+            "<class '#{native_type_name(native)}'> cannot be converted to a bool")
+        end
+      else
+        raw = @params[param]
+        return nil if bool_convertible?(raw)
+        bool_type_error(param, raw)
+      end
+    end
+
+    private def bool_conversion_error(param : String, value : JSON::Any) : PluginResult
+      type_error(param, native_type_name(value), "bool", PluginHelpers::BoolConversion.detail(python_str(value)))
+    end
+
+    # check_type_dict over the value the module received: a dict passes, a
+    # native scalar or list fails with the class-repr TypeError
+    # (check_type_dict never converts those), and a string goes through
+    # check_type_dict's own parse rules.
+    private def check_dict_type(param : String) : PluginResult?
+      if explicit_null_param?(param)
+        return nil if NULL_DEFAULTED_PARAMS.includes?(param)
+        return type_error(param, "NoneType", "dict", "<class 'NoneType'> cannot be converted to a dict")
+      end
+      if native = native_param_value(param)
+        return nil if native.as_h?
+        return type_error(param, native_type_name(native), "dict",
+          "<class '#{native_type_name(native)}'> cannot be converted to a dict")
+      end
+      check_dict_type_string(param, @params[param])
+    end
+
+    # Bare check_type_dict on a string: only a "{"-leading string is tried
+    # as JSON and then as a Python literal (real's literal_eval fallback, so
+    # "{'a': 'b'}" IS a dict), a string with "=" goes through the
+    # quote/escape-aware key=value splitter whose fields must ALL carry
+    # their own "=", and anything else is the bare TypeError. A JSON array
+    # on the wire is a YAML list the module received as a list, which
+    # check_type_dict rejects outright.
+    private def check_dict_type_string(param : String, raw : String) : PluginResult?
+      stripped = raw.strip
+      if stripped.starts_with?("{")
+        return nil if dict_from_braced_string(stripped)
+        return type_error(param, "str", "dict", "unable to evaluate string as dictionary")
+      end
+      if (JSON.parse(stripped) rescue nil).try(&.as_a?)
+        return type_error(param, "list", "dict", "<class 'list'> cannot be converted to a dict")
+      end
+      unless raw.includes?("=")
+        return type_error(param, "str", "dict", "dictionary requested, could not parse JSON or key=value")
+      end
+      return nil if kv_fields(raw).all? { |field| field.includes?("=") }
+      type_error(param, "str", "dict", "unable to evaluate string in the \"key=value\" format as dictionary")
+    end
+
+    # real's check_type_dict brace branch: json.loads first, then
+    # literal_eval; either may produce the dict.
+    private def dict_from_braced_string(value : String) : Bool
+      return true if (JSON.parse(value) rescue nil).try(&.as_h?)
+      !Krikri::PythonLiteral.dict_json(value).try(&.as_h?).nil?
+    end
+
+    # validation.py's key=value field splitter: fields are separated by a
+    # comma OR a space outside quotes, and a backslash escapes the next
+    # character. The quote characters themselves are dropped, which is why
+    # real reads `a="b c"` as {a: "b c"}.
+    private def kv_fields(raw : String) : Array(String)
+      fields = [] of String
+      buffer = String::Builder.new
+      in_quote = nil
+      in_escape = false
+      raw.strip.each_char do |char|
+        if in_escape
+          buffer << char
+          in_escape = false
+        elsif char == '\\'
+          in_escape = true
+        elsif in_quote.nil? && (char == '\'' || char == '"')
+          in_quote = char
+        elsif in_quote == char
+          in_quote = nil
+        elsif in_quote.nil? && (char == ',' || char == ' ')
+          field = buffer.to_s
+          fields << field unless field.empty?
+          buffer = String::Builder.new
+        else
+          buffer << char
+        end
+      end
+      field = buffer.to_s
+      fields << field unless field.empty?
+      fields
+    end
+
+    # parameters.py's choices check runs on the CONVERTED value, so the
+    # native YAML literal is compared as check_type_str's own spelling of
+    # it: Python str() ("True", "5") for a scalar, its repr for a container
+    # ("['present']", which real rejects), and "" for an explicit null.
     private def validate_choices : PluginResult?
       CHOICE_PARAMS.each do |param, allowed|
-        value = @params[param]?
-        next unless value
+        next unless @params.has_key?(param)
+        value = converted_str_param(param)
         next if allowed.includes?(value)
         return choices_error(param, allowed, value)
       end
       nil
+    end
+
+    # check_type_str's conversion of the value Ansible's choices check sees:
+    # None becomes "" (the 2.19+ backwards-compatibility branch), a string
+    # stays as-is, anything else Python str().
+    private def converted_str_param(param : String) : String
+      return "" if explicit_null_param?(param)
+      if native = native_param_value(param)
+        return python_str(native)
+      end
+      @params[param]? || ""
     end
 
     # _util.py's DOCKER_REQUIRED_TOGETHER, shared by every API module.
