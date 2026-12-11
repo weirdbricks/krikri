@@ -854,8 +854,9 @@ Twelve ports were removed deliberately, not lost: `community.general.zypper`,
 `community.general.zypper_repository`, `community.rabbitmq.rabbitmq_plugin`,
 `community.rabbitmq.rabbitmq_user`, `community.general.java_cert`,
 `community.general.maven_artifact`, `community.general.pacman`, `community.general.pkgng`,
-`community.general.snap`, `community.general.zfs`, `community.general.elasticsearch_plugin` and
-`community.general.deploy_helper`. Each existed only to close one confirmed divergence, all of them
+`community.general.snap`, `community.general.elasticsearch_plugin` and
+`community.general.deploy_helper`. (`community.general.zfs` was removed with
+them and came back as a full port with issue #2531; see `plugins/zfs.cr`.) Each existed only to close one confirmed divergence, all of them
 on hosts or branches unrelated to the Ubuntu/RHEL-family targets this engine supports (SUSE/Arch/
 FreeBSD package managers, bare-metal ZFS management, Java/Maven tooling, Capistrano layouts,
 Elasticsearch installers). Keeping them cost ~3.4k plugin LOC, ~1.9k test LOC and
@@ -876,6 +877,11 @@ mrlesmithjr.rabbitmq on rocky, which this engine does target): real runs the col
 `get_bin_path("rabbitmq-plugins", required=True)` probe is a task failure that stops the host, where
 the skip let the whole rest of the role run. See `plugins/rabbitmq_plugin.cr`.
 `community.rabbitmq.rabbitmq_user` stays unported - this round never reached it.
+`community.general.zfs` came back as a full port with issue #2531: real runs
+the module (check-mode supported), so the unavailable-module skip diverged on
+every invocation, not only at the binary probe. The port mirrors the real
+module's constructor probe, create/clone/snapshot/destroy argv, property
+diff and result shape; see `plugins/zfs.cr`.
 
 ### Arbitrary Python
 
