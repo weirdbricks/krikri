@@ -3409,6 +3409,14 @@ module Krikri
         # per-item results land in the registered aggregate, and
         # Ansible never exposes `_ansible_*` keys there.
         result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
+        # Ansible's as_result_dict derives stdout_lines/stderr_lines for
+        # every result carrying stdout/stderr, per ITEM as well as solo (a
+        # looped pause item registers `..., user_input, stdout_lines,
+        # stderr_lines`), and appends them after the plugin's own keys -
+        # which is why this runs BEFORE the bindings are added, leaving
+        # normalize!'s loop-item restack to move ansible_loop_var/item
+        # ahead of the payload and the derived lines last (issue #2657).
+        result_hash = with_command_lines_augmented(JSON::Any.new(result_hash)).as_h
         append_loop_item_bindings(task, result_hash, item, idx)
         results << JSON::Any.new(result_hash)
       end

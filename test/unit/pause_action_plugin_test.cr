@@ -165,6 +165,24 @@ describe "PauseActionPlugin" do
     console_lines(run_pause({"seconds" => marked("1.9")})).must_equal(["Pausing for 1 seconds"])
   end
 
+  it "carries the non-interactive stdin warning on a prompt-only result" do
+    # real's finalize_warnings attaches a warning the task raised to that
+    # task's own result, so a prompt-only pause registers it even though
+    # Display prints the text only once per run (issue #2657).
+    final = final_json(run_pause({"prompt" => "kpg pause"}))
+
+    final.as_h["warnings"].as_a.map(&.as_s).must_equal([Krikri::PauseActionPlugin::STDIN_WARNING])
+  end
+
+  it "carries no warning on a duration-gated result" do
+    # A duration never reaches prompt_until with a None timeout, so real
+    # raises nothing - and a registration of it must not sprout a
+    # `warnings` key the round's generated pause-happy row would show.
+    final = final_json(run_pause({"prompt" => "kpg pause", "seconds" => "0"}))
+
+    final.as_h.has_key?("warnings").must_equal(false)
+  end
+
   it "keeps the console lines out of the result's real-shaped keys" do
     result = run_pause({"seconds" => "1"})
 

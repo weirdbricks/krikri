@@ -118,7 +118,11 @@ module Krikri
     # consulted - they have to run include-by-include across hosts, not as
     # one host's whole subtree).
     private def task_forkable?(task : Task) : Bool
-      return false if task.run_once?
+      # A BYPASS_HOST_LOOP action (pause, add_host) joins run_once: here:
+      # real queues it for the FIRST host only, so there is no per-host
+      # work left to fan out and keeping it serial keeps the display in
+      # inventory order (issue #2657).
+      return false if bypass_host_loop_elected?(task)
       return false if task.block?
       return false if task.include_tasks?
       return false if task.include_role?
@@ -262,6 +266,17 @@ module Krikri
       return unless free_strategy?
       return unless BYPASS_HOST_LOOP_ACTIONS.includes?(task.module_name.split('.').last)
       raise_bypass_host_loop_fatal(task)
+    end
+
+    # Whether the linear strategy runs this task for the FIRST host only -
+    # an explicit `run_once:`, or an action plugin declaring
+    # BYPASS_HOST_LOOP (the same set the free strategy refuses to run, see
+    # check_free_strategy_bypass_host_loop!). Real folds both into one
+    # `run_once` value in plugins/strategy/linear.py, so both go through
+    # this one election; the call site's comment has the one thing the two
+    # spellings do NOT share (the register copy).
+    private def bypass_host_loop_elected?(task : Task) : Bool
+      task.run_once? || BYPASS_HOST_LOOP_ACTIONS.includes?(task.module_name.split('.').last)
     end
 
     private def raise_bypass_host_loop_fatal(task : Task) : NoReturn
@@ -468,7 +483,10 @@ module Krikri
 
     private def task_may_not_dial?(task : Task, host : Host) : ProbeOutcome
       return ProbeOutcome.new(deferred: true) if task_has_any_loop?(task)
-      return ProbeOutcome.new(deferred: true) if task.run_once?
+      # run_once: AND the BYPASS_HOST_LOOP actions (pause, add_host) - real
+      # queues such a task for the first host only, so the hosts after it
+      # print nothing and must not book an eager pre-upload failure either.
+      return ProbeOutcome.new(deferred: true) if bypass_host_loop_elected?(task)
       return ProbeOutcome.new(deferred: false) unless task.when_condition
 
       begin
@@ -1133,10 +1151,26 @@ module Krikri
       # instead, warning and running the task on every host
       # (warn_free_strategy_run_once, issue #2459) - there each host keeps
       # its own result and its own register, like any other task.
-      if task.run_once? && !free_strategy?
+      #
+      # A BYPASS_HOST_LOOP action (pause, add_host) rides the same
+      # election: real's linear strategy computes
+      # `run_once = action.BYPASS_HOST_LOOP or templar.template(task.run_once)`
+      # and breaks its host loop after queueing the first host, so a
+      # two-host play's pause prints ONE "Pausing for N seconds" and ONE
+      # `ok:`, the other hosts get no stats at all (recap counts the task
+      # only for that host) and a failing one fails the play the same way
+      # (bypass_host_loop_elected?). Unlike an explicit `run_once: true`,
+      # though, the register is NOT copied to the other hosts: real's
+      # `_process_pending_results` reads run_once off the task the WORKER
+      # pickled, which for the implied form was queued before the strategy
+      # set it, so get_task_hosts returns just that host (live-verified vs
+      # 2.21.6: a second task's `{{ r is defined }}` is False on the other
+      # hosts for pause, True for the same task with run_once: true - issue
+      # #2657).
+      if bypass_host_loop_elected?(task) && !free_strategy?
         @run_once_elected[task] ||= host.name
         if @run_once_elected[task] != host.name
-          copy_run_once_register(task, host)
+          copy_run_once_register(task, host) if task.run_once?
           return
         end
       end
@@ -6650,7 +6684,14 @@ module Krikri
 
       @failed_task_info[host.name] = {task, result} if result
       book_failure_halt(host, new_failure)
-      return unless task.run_once?
+      # Real's linear strategy treats a BYPASS_HOST_LOOP action's implied
+      # run_once exactly like an explicit one for failure propagation
+      # (`if (any_errors_fatal or run_once) and not ignore_errors:
+      # mark_hosts_failed`): a pause whose arguments fail the argspec stops
+      # the play for every host, and the hosts that never ran it carry no
+      # stats, so the recap shows only the host that did (live-verified vs
+      # 2.21.6, issue #2657).
+      return unless bypass_host_loop_elected?(task)
 
       @hosts.each do |other|
         next if other.name == host.name

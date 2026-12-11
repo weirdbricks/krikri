@@ -1,0 +1,33 @@
+
+PLAY [Pause bypasses the host loop] ********************************************
+
+TASK [Pause on the first host only] ********************************************
+Pausing for 1 seconds
+(ctrl+C then 'C' = continue early, ctrl+C then 'A' = abort)
+ok: [kpg1]
+
+TASK [Show the register visibility] ********************************************
+ok: [kpg1] => {
+    "msg": "defined=True"
+}
+ok: [kpg2] => {
+    "msg": "defined=False"
+}
+
+PLAY [A failing pause fails every host] ****************************************
+
+TASK [Pause whose arguments do not convert] ************************************
+[ERROR]: Task failed: argument 'seconds' is of type str and we were unable to convert to int: invalid literal for int() with base 10: 'bogus'
+Origin: <WORK>/playbook.yml:27:5
+
+25   gather_facts: false
+26   tasks:
+27   - name: 'Pause whose arguments do not convert'
+       ^ column 5
+
+fatal: [kpg1]: FAILED! => {"changed": false, "msg": "argument 'seconds' is of type str and we were unable to convert to int: invalid literal for int() with base 10: 'bogus'"}
+
+PLAY RECAP *********************************************************************
+kpg1                       : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+kpg2                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
