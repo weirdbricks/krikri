@@ -248,6 +248,46 @@ describe Krikri::ResultDisplay do
     end
   end
 
+  # Issue #2526: a module result the MODULE itself reported as skipped (a
+  # check-mode `command:` under a become_user with no creatable home, whose
+  # basic.py init still warned about the remote_tmp fallback) printed that
+  # warning in real ansible, and only then its `skipping:` line. The skip
+  # display paths print their status line inline instead of going through
+  # #display_result, so they route the shared emitter themselves - these
+  # tests pin that emitter's own contract.
+  describe ".emit_result_warnings" do
+    it "prints each warning as a [WARNING] line, event-shaped ones by their msg" do
+      plain = "capture-test-skip-plain-#{Random::Secure.hex(4)}"
+      evented = "capture-test-skip-event-#{Random::Secure.hex(4)}"
+      result = JSON.parse({
+        "skipped"  => true,
+        "warnings" => [
+          plain,
+          {"event" => {"msg" => evented}, "__ansible_type" => "WarningSummary"},
+        ],
+      }.to_json)
+
+      _, stderr = capture_stderr_fd do
+        Krikri::ResultDisplay.emit_result_warnings(result)
+      end
+
+      stderr.must_include("[WARNING]: #{plain}")
+      stderr.must_include("[WARNING]: #{evented}")
+    end
+
+    it "prints a repeated warning text once per run like Display.warning" do
+      text = "capture-test-skip-once-#{Random::Secure.hex(4)}"
+      result = JSON.parse({"skipped" => true, "warnings" => [text, text]}.to_json)
+
+      _, stderr = capture_stderr_fd do
+        Krikri::ResultDisplay.emit_result_warnings(result)
+        Krikri::ResultDisplay.emit_result_warnings(result)
+      end
+
+      stderr.scan("[WARNING]: #{text}").size.must_equal(1)
+    end
+  end
+
   # Issue #1660: ansible's Display.deprecated returns before printing
   # anything - the one-time "can be disabled" hint included - while
   # DEPRECATION_WARNINGS is false, but the deprecated feature still runs and

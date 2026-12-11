@@ -361,6 +361,33 @@ module Krikri
       end
     end
 
+    # A result's own `warnings` list, printed as `[WARNING]: <text>` on
+    # stderr with each distinct text shown once per run - ansible's
+    # Display.warning dedups on the message (live-verified vs 2.19.11 with
+    # find's "Skipped '<path>' path due to this access issue"). EVERY
+    # display path a module result can take owes this, which is why it is
+    # one function: an executed result prints them ahead of its
+    # ok:/changed:/fatal: line, and a result the MODULE itself reported as
+    # skipped prints them ahead of its `skipping:` line (live-verified
+    # against 2.21.6, issue #2526: the remote_tmp fallback warning a
+    # check-mode-skipped `command:` emitted under a become_user with no
+    # creatable home still reached the console, and only then the skip).
+    def self.emit_result_warnings(result : JSON::Any) : Nil
+      result["warnings"]?.try(&.as_a?).try &.each do |warning|
+        # ansible-core 2.20's warnings wire form is a WarningSummary event
+        # tree ({"event": {"msg": "hello"}, "__ansible_type": "WarningSummary"}),
+        # which Display formats to the bare message via
+        # format_event_brief_message; a plain string stays itself.
+        text = warning.as_s? || warning.to_s
+        if (h = warning.as_h?) && h.has_key?("event")
+          if (eh = h["event"].as_h?)
+            text = eh["msg"]?.try(&.as_s?) || text
+          end
+        end
+        emit_display_warning(text)
+      end
+    end
+
     # A loop_control.label that cannot template: ansible-core 2.21's
     # TaskExecutor._populate_item_label catches every template error there
     # and only WARNS, keeping the raw loop value as that item's label, so
@@ -1431,23 +1458,7 @@ module Krikri
         display_diff(result["diff"])
       end
 
-      # Module warnings (result["warnings"]) print as `[WARNING]: <text>` on
-      # stderr BEFORE the status line, each distinct text once per run -
-      # ansible's Display.warning dedups on the message (live-verified vs
-      # 2.19.11 with find's "Skipped '<path>' path due to this access issue").
-      result["warnings"]?.try(&.as_a?).try &.each do |warning|
-        # ansible-core 2.20's warnings wire form is a WarningSummary event
-        # tree ({"event": {"msg": "hello"}, "__ansible_type": "WarningSummary"}),
-        # which Display formats to the bare message via
-        # format_event_brief_message; a plain string stays itself.
-        text = warning.as_s? || warning.to_s
-        if (h = warning.as_h?) && h.has_key?("event")
-          if (eh = h["event"].as_h?)
-            text = eh["msg"]?.try(&.as_s?) || text
-          end
-        end
-        emit_display_warning(text)
-      end
+      emit_result_warnings(result)
       # The facts gatherer's interpreter-DISCOVERY warnings (controller-side
       # Display warnings in real, never result keys) ride an internal
       # marker on an explicit `setup:` task's result - emit and strip here,

@@ -3265,7 +3265,10 @@ module Krikri
           # item's args/label reads included (the module skip happens
           # after arg finalization). This branch prints the skip line
           # inline instead of going through display_result, which owns
-          # that flush for executed items.
+          # that flush for executed items. The item's module warnings come
+          # first, like every other result display path (see
+          # ResultDisplay.emit_result_warnings).
+          ResultDisplay.emit_result_warnings(result)
           ResultDisplay.flush_task_deprecation_capture_for_display
           connection_host = host.name
           # no_log censors the loop item on the skipping line too (Ansible prints `(item=(censored due to no_log))` - the item

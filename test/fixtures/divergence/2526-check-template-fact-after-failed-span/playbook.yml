@@ -1,0 +1,25 @@
+---
+# aalaesar.backup_nextcloud's "set archive name" task (issue #2526), verbatim
+# apart from the role wrapper: the role's own vars/main.yml is the vars file,
+# and the skipped check-mode `command:` that registers `_nc_status` is the
+# role's "get nextcloud status". In check mode the command never runs, so its
+# registered stdout is '' and `|from_json` raises in the FIRST span - while
+# the later `{{ ansible_date_time... }}` span of `nc_archive_name` is still
+# read (ansible-core's marker defers each output node's error to the
+# template's finalization), which is the deprecation this case pins.
+- name: backup_nextcloud set archive name
+  hosts: localhost
+  gather_facts: true
+  vars_files:
+    - vars_main.yml
+  vars:
+    nextcloud_backup_target_dir: /opt/nextcloud_backups
+  tasks:
+    - name: get nextcloud status
+      ansible.builtin.command: "php /opt/nextcloud/occ status --output=json"
+      register: _nc_status
+      changed_when: false
+
+    - name: set archive name
+      ansible.builtin.set_fact:
+        nc_archive_path: "{{ nextcloud_backup_target_dir }}/{{ nc_archive_name }}"

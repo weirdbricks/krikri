@@ -1,0 +1,55 @@
+
+PLAY [backup_nextcloud set archive name] ***************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [get nextcloud status] ****************************************************
+skipping: [localhost]
+
+TASK [set archive name] ********************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'nc_archive_path': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21       changed_when: false
+22
+23     - name: set archive name
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22
+23     - name: set archive name
+24       ansible.builtin.set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'nc_archive_path': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:25:26
+
+23     - name: set archive name
+24       ansible.builtin.set_fact:
+25         nc_archive_path: "{{ nextcloud_backup_target_dir }}/{{ nc_archive_name }}"
+                            ^ column 26
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'nc_archive_path': The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/vars_main.yml:2:18
+
+1 nc_status: "{{ _nc_status.stdout |from_json }}"
+2 nc_archive_name: >-
+                   ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
