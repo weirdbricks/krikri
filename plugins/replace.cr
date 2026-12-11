@@ -6,6 +6,7 @@ require "system/group"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/python_codecs"
 require "../src/krikri/plugin_helpers/python_pattern"
+require "../src/krikri/plugin_helpers/text_file_io"
 require "../src/krikri/plugin_helpers/validate_command"
 
 module Krikri
@@ -140,13 +141,12 @@ module Krikri
 
       encoding = @params["encoding"]?.presence || "utf-8"
 
-      # real replace.py decodes the file's bytes with this name inside
-      # to_text(), so a name CPython has no codec for dies with a
-      # LookupError there - which its own `except OSError` does NOT
-      # catch, i.e. the module crash path, reaching the user as Ansible's
-      # "Task failed: Module failed: unknown encoding: 20" (msg and
-      # [ERROR] line live-verified against 2.19.11). Deciding that
-      # verdict from Crystal's own encoding set instead (the old
+      # real replace.py hands this name to open(), so a name CPython has
+      # no codec for dies with a LookupError there - which its own `except
+      # OSError` does NOT catch, i.e. the module crash path, reaching the
+      # user as Ansible's "Task failed: Module failed: unknown encoding:
+      # 20" (msg and [ERROR] line live-verified against 2.19.11). Deciding
+      # that verdict from Crystal's own encoding set instead (the old
       # behavior: any name iconv rejects was reported as "Failed to
       # read <path>: Invalid encoding: <name>") gets it wrong both
       # ways - it never matched Ansible's wording, and it failed the task
@@ -162,55 +162,53 @@ module Krikri
       # decode/encode pair produces for a single-byte codec.
       iconv_encoding = PythonCodecs.iconv_name(encoding)
 
-      # real replace.py decodes the file's BYTES with
-      # to_text(..., errors="surrogate_or_strict", encoding=...), which
-      # resolves to surrogateescape on every CPython: a byte the codec
-      # cannot decode becomes a lone surrogate and the substitution
-      # proceeds (to_bytes() on the way out turns each surrogate back
-      # into its original byte). So a UTF-8 file holding a latin-1 byte
-      # still replaces like real, where this engine used to abort with
-      # a PCRE "UTF-8 error" the moment the regex touched the decoded
-      # bytes - and codecs Python resolves but iconv cannot (mac_roman,
-      # utf_8_sig, ...) keep their byte-for-byte round trip instead of
-      # failing the regex the same way. PCRE2 aborts a match whose
-      # subject holds raw surrogate codepoints, so each undecodable byte
-      # maps to the private-use twin U+F780+(byte-0x80) instead of
-      # Python's U+DC80+(byte-0x80): one undecodable byte is one
-      # character to the regex either way, and encode() on write
-      # restores the original bytes exactly.
+      # real replace.py's read is a plain TEXT-mode open -
+      # `open(path, 'r', encoding=encoding)` - so it decodes with the
+      # codec's STRICT error handler, and neither the `except OSError`
+      # around it nor any other handler can save the module when the bytes
+      # do not decode: a UnicodeDecodeError is a ValueError, so it escapes
+      # to the module-crash wrapper as CPython's own message ("Task
+      # failed: Module failed: 'utf-8' codec can't decode byte 0xff in
+      # position 3: invalid start byte", live-verified against 2.21.6).
+      # The `errors='surrogate_or_strict'` spellings at the top of
+      # replace.py main() apply to the PARAMETERS, never to the file. This
+      # engine used to decode the file with surrogateescape twins and
+      # happily rewrite what Ansible refuses to touch (issue #2647's
+      # replace parity review: a latin-1 byte inside a utf-8 file made
+      # this report "1 replacements made" where real crashed).
+      #
+      # TextFileIO is the same strict codec layer lineinfile/blockinfile
+      # read through, so CPython's "'<codec>' codec can't decode byte
+      # 0xNN in position N: <reason>" wording is spelled in one place. A
+      # codec CPython resolves but this host's iconv cannot convert
+      # (mac_roman, utf_8_sig, ...) cannot be checked against CPython's
+      # decoder at all: its bytes stay raw (surrogate twins, see
+      # SurrogateText) and round-trip unchanged, which is what real
+      # produces for an untouched high byte under that codec.
       raw_content = begin
-        File.read(path)
-      rescue ex
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Failed to read #{path}: #{ex.message}"
-        )
+        File.read(path).to_slice
+      rescue ex : File::Error
+        # replace.py wraps the open/read OSError in a NEW exception, so the
+        # brief AnsibleModule renders is that exception's own str() plus
+        # its DIRECT CAUSE, joined by basic.py's fail_json message chain
+        # (_text_utils.concat_message: `left.rstrip(". ") + ": " + right`)
+        # - the outer text's full stop disappears:
+        # "Unable to read the contents of '<path>': [Errno 13] Permission
+        # denied: '<path>'" (live-verified against 2.21.6: a non-root task
+        # on a 0000 file; issue #2647).
+        return PluginResult.module_crash(read_failure_detail(path, ex))
+      rescue
+        return PluginResult.module_crash("Unable to read the contents of #{python_repr(path)}")
       end
 
       surrogate = false
-      content = if ie = iconv_encoding
-                  if ie == "utf-8" || ie == "ascii"
-                    surrogate = true
-                    SurrogateText.decode(raw_content)
-                  else
-                    begin
-                      io = IO::Memory.new(raw_content.to_slice)
-                      io.set_encoding(ie)
-                      io.gets_to_end
-                    rescue
-                      # iconv has no converter for a codec Python does
-                      # have on this host, or the bytes do not decode
-                      # under it - real decodes with surrogateescape and
-                      # proceeds, so keep byte-level semantics instead
-                      # of failing.
-                      surrogate = true
-                      SurrogateText.decode(raw_content)
-                    end
-                  end
-                else
+      content = if iconv_encoding.nil?
                   surrogate = true
-                  SurrogateText.decode(raw_content)
+                  SurrogateText.decode(String.new(raw_content))
+                else
+                  text, failure = PluginHelpers::TextFileIO.decode(raw_content, encoding)
+                  return PluginResult.module_crash(failure) if failure
+                  text
                 end
 
       # before/after sectioning - replace.py builds a DOTALL wrapper regex
@@ -283,6 +281,12 @@ module Krikri
       # MULTILINE_ONLY, not MULTILINE: Crystal's MULTILINE constant implies
       # DOTALL (regex.cr maps it to PCRE MULTILINE | DOTALL), which would
       # let "." cross newlines and eat trailing content on replacement.
+      # multiline_anchors: CPython's `^` also matches after a TRAILING
+      # newline (the empty last line) and PCRE2's does not, so the scan
+      # emits it as `(?:(?<=\n)|\A)` - see
+      # PythonPattern.emit_multiline_line_start. The before/after wrapper
+      # above is compiled with re.DOTALL, not MULTILINE, so its `^` must
+      # keep the plain meaning and is scanned without that rewrite.
       #
       # re.compile of the regexp sits OUTSIDE replace.py's `except
       # re.error` too, so a bad pattern is an uncaught re.error - the
@@ -293,7 +297,7 @@ module Krikri
       # PCRE2 would happily compile (Ansible's Python rejects it first, same
       # crash), and a PCRE2 compile error is translated into Python's own
       # wording/position where the mapping is exact.
-      pattern_scan = PythonPattern.scan(pattern)
+      pattern_scan = PythonPattern.scan(pattern, multiline_anchors: true)
       if err = pattern_scan.error
         return crash_result(err)
       end
@@ -354,12 +358,16 @@ module Krikri
       backup_file = ""
       if changed && !@check_mode
         # Ansible's backup_local runs before write_changes, so the
-        # backup always holds the PRE-substitution content.
+        # backup always holds the PRE-substitution content. It also runs
+        # on the path the task named - replace.py only realpaths it for
+        # the write - so a symlinked target is backed up under the link's
+        # name and rewritten through the link, the link itself left in
+        # place.
         if true?(@params["backup"]?)
           backup_file = write_backup(path)
         end
 
-        if failure = write_with_optional_validate(path, new_section, section_start, section_end, content, iconv_encoding, surrogate)
+        if failure = write_with_optional_validate(path, new_section, section_start, section_end, content, encoding, surrogate)
           return failure
         end
       end
@@ -424,6 +432,39 @@ module Krikri
     # replace.py's own fail_json paths (live-verified vs 2.19.11).
     private def crash_result(detail : String) : PluginResult
       PluginResult.module_crash(detail)
+    end
+
+    # CPython's repr() of a str, which replace.py's read-failure message
+    # embeds verbatim: `raise Exception(f"Unable to read the contents of
+    # {path!r}.")`. Python picks single quotes unless the string holds a
+    # single quote and no double quote, and escapes backslashes plus the
+    # control characters repr renders as escapes.
+    private def python_repr(text : String) : String
+      quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+      String.build do |io|
+        io << quote
+        text.each_char do |char|
+          case char
+          when '\\' then io << "\\\\"
+          when '\n' then io << "\\n"
+          when '\r' then io << "\\r"
+          when '\t' then io << "\\t"
+          else
+            io << '\\' if char == quote
+            io << char
+          end
+        end
+        io << quote
+      end
+    end
+
+    # The read-failure brief: replace.py's own text with its full stop
+    # normalized away (see the call site), then the OSError's Python str()
+    # - "[Errno N] <strerror>: '<filename>'" - as the direct cause.
+    private def read_failure_detail(path : String, ex : File::Error) : String
+      detail = "Unable to read the contents of #{python_repr(path)}"
+      return detail unless errno = ex.os_error
+      "#{detail}: [Errno #{errno.value}] #{errno.message}: #{python_repr(ex.file || path)}"
     end
 
     # CPython's `re` replacement-template parser (re._parser.Tokenizer plus
@@ -912,8 +953,15 @@ module Krikri
     # on a zero exit move it into place. On validation failure the temp
     # file is discarded and the real file is left untouched.
     #
+    # The destination is os.path.realpath(path), which is what replace.py
+    # writes to after taking the backup: a task pointed at a SYMLINK must
+    # rewrite the file the link names, leaving the link itself in place.
+    # Writing to the given path instead made the rename replace the link
+    # with a regular file - identical stdout, but the link gone and its
+    # target untouched (issue #2647's replace parity review).
+    #
     # Returns nil on success, or a failed PluginResult.
-    private def write_with_optional_validate(path : String, new_section : String, section_start : Int32, section_end : Int32, original_content : String, encoding : String?, surrogate : Bool) : PluginResult?
+    private def write_with_optional_validate(path : String, new_section : String, section_start : Int32, section_end : Int32, original_content : String, encoding : String, surrogate : Bool) : PluginResult?
       validate_cmd = @params["validate"]?
       if validate_cmd && !validate_cmd.includes?("%s")
         return PluginResult.new(changed: false, failed: true, msg: "validate must contain %s: #{validate_cmd}")
@@ -922,8 +970,9 @@ module Krikri
       new_content = original_content.byte_slice(0, section_start) + new_section +
                     original_content.byte_slice(section_end, original_content.bytesize - section_end)
 
-      temp_file = File.join(File.dirname(path), ".krikri-playbook-replace-#{Random::Secure.hex(8)}.tmp")
-      staging_mode = staging_temp_mode(path, 0o644, apply_task_mode: false)
+      dest = File.symlink?(path) ? File.realpath(path) : path
+      temp_file = File.join(File.dirname(dest), ".krikri-playbook-replace-#{Random::Secure.hex(8)}.tmp")
+      staging_mode = staging_temp_mode(dest, 0o644, apply_task_mode: false)
       begin
         # SECURITY: the new content lands at 0600 and the final mode (the
         # existing path's own mode - replace only ever rewrites an
@@ -939,19 +988,23 @@ module Krikri
         # check_file_attrs runs after the write and detects the drift
         # itself - same reasoning as lineinfile's own apply_task_mode:
         # false, see staging_temp_mode's block comment).
-        # surrogateescape read: the content holds private-use twins for
-        # the file's undecodable bytes, so encode() restores the exact
-        # original bytes and the rewritten region's replacements land as
-        # they were spelled - writing the string through iconv instead
-        # would emit the twins as their own UTF-8 encodings and corrupt
-        # the file.
-        if surrogate
-          File.write(temp_file, SurrogateText.encode(new_content), perm: 0o600)
-        elsif encoding
-          File.write(temp_file, new_content, encoding: encoding, perm: 0o600)
-        else
-          File.write(temp_file, new_content, perm: 0o600)
-        end
+        # surrogate: only a codec iconv cannot convert takes this path,
+        # where the content holds private-use twins for the file's
+        # undecodable bytes and SurrogateText.encode restores the exact
+        # original bytes. Every other codec writes through TextFileIO's
+        # iconv round trip, the same layer lineinfile uses.
+        bytes = if surrogate
+                  SurrogateText.encode(new_content)
+                else
+                  encoded, encode_failure = PluginHelpers::TextFileIO.encode(new_content, encoding)
+                  # The temp file is written through the codec in text
+                  # mode in real too: a character the codec cannot
+                  # represent raises UnicodeEncodeError out of f.write()
+                  # and crashes the module.
+                  return PluginResult.module_crash(encode_failure) if encode_failure
+                  encoded
+                end
+        File.write(temp_file, bytes, perm: 0o600)
         File.chmod(temp_file, staging_mode)
       rescue ex
         return PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}")
@@ -965,11 +1018,11 @@ module Krikri
         end
       end
 
-      # Preserve an existing dest's ownership (the mode is already
+      # Preserve the existing dest's ownership (the mode is already
       # settled on the empty temp above; a rename would otherwise reset
       # ownership to the temp file's). Best-effort chown, same as
       # lineinfile.cr.
-      if (info = File.info?(path, follow_symlinks: false))
+      if (info = File.info?(dest, follow_symlinks: false))
         begin
           File.chown(temp_file, uid: info.owner_id.to_i, gid: info.group_id.to_i)
         rescue File::Error
@@ -978,7 +1031,7 @@ module Krikri
       end
 
       begin
-        File.rename(temp_file, path)
+        File.rename(temp_file, dest)
       rescue ex
         File.delete(temp_file) if File.exists?(temp_file)
         return PluginResult.new(changed: false, failed: true, msg: "Failed to move file to destination: #{ex.message}")

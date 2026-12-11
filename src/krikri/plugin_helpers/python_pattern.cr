@@ -39,10 +39,16 @@ module Krikri
       property? in_class : Bool
       property error : String?
       property index : Int32
+      # Whether a `^` outside a class has to be emitted as "start of line,
+      # including the position right after a trailing newline". Only
+      # callers compiling with Python's re.MULTILINE need it (replace's
+      # regexp:) - see emit_multiline_line_start.
+      property? multiline_anchors : Bool
 
-      def initialize(pattern : String)
+      def initialize(pattern : String, multiline_anchors : Bool)
         @chars = pattern.chars
         @size = @chars.size
+        @multiline_anchors = multiline_anchors
         @builder = String::Builder.new
         @builder_chars = 0
         @rewrites = [] of {Int32, Int32, Int32}
@@ -59,8 +65,8 @@ module Krikri
       end
     end
 
-    def self.scan(pattern : String) : Scan
-      ctx = Context.new(pattern)
+    def self.scan(pattern : String, multiline_anchors : Bool = false) : Scan
+      ctx = Context.new(pattern, multiline_anchors)
       while ctx.index < ctx.size && ctx.error.nil?
         if ctx.in_class?
           scan_class_char(ctx)
@@ -121,10 +127,45 @@ module Krikri
         ctx.paren_stack.pop?
         ctx.append(')')
         ctx.index += 1
+      when '^'
+        if ctx.multiline_anchors?
+          emit_multiline_line_start(ctx)
+        else
+          ctx.append(chars[i])
+          ctx.index += 1
+        end
       else
         ctx.append(chars[i])
         ctx.index += 1
       end
+    end
+
+    # Python's re.MULTILINE `^` - the only anchor whose Python and PCRE2
+    # meanings differ - as the PCRE2 construct that reproduces it.
+    #
+    # CPython's engine (SRE_AT_BEGINNING_LINE) matches at offset 0 OR
+    # wherever the previous subject character is a newline, and a trailing
+    # newline counts: `re.sub('^', '> ', 'a\nb\n', flags=re.M)` makes THREE
+    # substitutions, the last one in the empty line after the final
+    # newline. PCRE2 documents its multiline circumflex as matching "after
+    # any internal newline" - a final newline is not internal - so it
+    # finds two, and Crystal's Regex#scan/gsub inherit that count. The same
+    # split shows up on `^x?$` / `^.*$` over a newline-terminated file
+    # (Python one more empty match at the end, PCRE2 none).
+    #
+    # `(?:(?<=\n)|\A)` is exactly SRE's rule, is zero-width, and uses only
+    # non-capturing groups, so group numbering (and `replace:`'s \1
+    # references) is unaffected. `$` needs no such rewrite: PCRE2's
+    # multiline `$` already matches both before every newline and at
+    # end-of-subject, which is Python's SRE_AT_END_LINE. Found by issue
+    # #2647's replace parity review (regexp: '^' against a
+    # newline-terminated file reported "2 replacements made" where real
+    # reported 3, and the file lost the last line's marker).
+    private def self.emit_multiline_line_start(ctx : Context)
+      replacement = "(?:(?<=\\n)|\\A)"
+      ctx.builder << replacement
+      ctx.builder_chars += replacement.size
+      ctx.index += 1
     end
 
     # Emits one escape (or its \u/\U replacement, remembered for the

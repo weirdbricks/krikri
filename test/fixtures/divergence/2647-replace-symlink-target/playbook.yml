@@ -1,0 +1,58 @@
+# replace on a SYMLINK rewrites the file the link names, and leaves the
+# link in place (issue #2647).
+#
+# replace.py takes its backup on the path the task named and then sets
+# `path = os.path.realpath(path)` before write_changes, so the atomic move
+# lands on the target. Writing the given path instead replaced the symlink
+# with a regular file: identical stdout, a different host afterwards - the
+# link gone and its target untouched.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the link target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\nbeta\n"
+        dest: '{{ playbook_dir }}/target.txt'
+        mode: '0644'
+      check_mode: false
+
+    - name: Point a symlink at it
+      ansible.builtin.file:
+        src: '{{ playbook_dir }}/target.txt'
+        dest: '{{ playbook_dir }}/link.txt'
+        state: link
+        force: true
+
+    - name: 'replace #1 through the symlink'
+      ansible.builtin.replace:
+        path: '{{ playbook_dir }}/link.txt'
+        regexp: '^beta$'
+        replace: 'BETA'
+      register: link_replace
+
+    - name: Dump link_replace
+      ansible.builtin.debug:
+        msg: "{{ link_replace | to_json }}"
+
+    # follow: false is the whole point - the link must still BE a link.
+    - name: Stat the link itself
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/link.txt'
+        follow: false
+      register: link_stat
+
+    - name: Dump link shape
+      ansible.builtin.debug:
+        msg: "islnk={{ link_stat.stat.islnk }} isreg={{ link_stat.stat.isreg }}"
+
+    - name: Show the target's content
+      ansible.builtin.command:
+        cmd: 'cat {{ playbook_dir }}/target.txt'
+      register: target_content
+      changed_when: false
+
+    - name: Dump target content
+      ansible.builtin.debug:
+        msg: "{{ target_content.stdout_lines }}"
