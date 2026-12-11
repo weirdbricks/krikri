@@ -83,14 +83,16 @@ describe Krikri::PluginHelpers::PostgresqlAcl do
       )
     end
 
-    it "expands ALL PRIVILEGES the same way" do
-      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", "ALL PRIVILEGES").must_equal(
-        %w[SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER]
-      )
+    # community.postgresql's VALID_PRIVS holds ALL but not
+    # "ALL PRIVILEGES", and its set is built without stripping - both
+    # spellings reach its invalid-privileges message verbatim
+    # (verified against real 4.2.0, issue #2528).
+    it "leaves ALL PRIVILEGES unexpanded for the invalid-privileges check" do
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", "ALL PRIVILEGES").must_equal(["ALL PRIVILEGES"])
     end
 
-    it "parses a comma-separated explicit list, uppercasing and trimming" do
-      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", " select, update ").must_equal(%w[SELECT UPDATE])
+    it "uppercases a comma-separated list without stripping spaces" do
+      Krikri::PluginHelpers::PostgresqlAcl.expand_privs("table", " select, update ").must_equal([" SELECT", " UPDATE "])
     end
 
     it "leaves a name that is not a privilege of the type to the later check" do
