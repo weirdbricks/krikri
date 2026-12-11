@@ -18,8 +18,14 @@ module Krikri
     def execute : PluginResult
       data = @params["data"]? || "pong"
 
+      # `data: crash` raises out of the module body, so real reports a
+      # module CRASH - msg carries the "Task failed: Module failed:
+      # <str(exc)>" chain and `exception` is set - not a module fail_json
+      # with the bare message (live-verified vs 2.21.6 through the
+      # registered result; see
+      # test/fixtures/divergence/2626-ping-crash-result-shape).
       if data == "crash"
-        return PluginResult.new(changed: false, failed: true, msg: "boom")
+        return PluginResult.module_crash("boom")
       end
 
       # Ansible's registered ping result runs ping, failed, changed

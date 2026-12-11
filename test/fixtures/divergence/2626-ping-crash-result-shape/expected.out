@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ping a string] ***********************************************************
+ok: [localhost]
+
+TASK [Ping with the default data] **********************************************
+ok: [localhost]
+
+TASK [Ping with an integer data value] *****************************************
+ok: [localhost]
+
+TASK [Ping with an explicit null data value] ***********************************
+ok: [localhost]
+
+TASK [Ping crashes on data crash] **********************************************
+[ERROR]: Task failed: Module failed: boom
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: Ping crashes on data crash
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: boom"}
+...ignoring
+
+TASK [Echo the successful data values] *****************************************
+ok: [localhost] => {
+    "msg": "[\"tkrtut\", \"pong\", \"81\", \"\"]"
+}
+
+TASK [Echo the crash result] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: boom\"}"
+}
+
+TASK [Echo the crash result keys] **********************************************
+ok: [localhost] => {
+    "msg": "[\"changed\", \"failed\", \"exception\", \"msg\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
