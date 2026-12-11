@@ -152,7 +152,13 @@ module Krikri
             continuation = bytes[index + offset]
             low = offset == 1 ? first_low : 0x80
             high = offset == 1 ? first_high : 0xBF
-            return {index + offset, "invalid continuation byte"} unless continuation.in?(low..high)
+            # CPython blames the SEQUENCE'S START byte here, not the bad
+            # continuation: b'caf\xe9 '.decode() says "can't decode byte
+            # 0xe9 in position 3: invalid continuation byte" and never
+            # names the 0x20 that broke it. Verified against CPython 3.13
+            # for a 2-, 3- and 4-byte lead, an overlong and a surrogate
+            # encoding (issue #2647).
+            return {index, "invalid continuation byte"} unless continuation.in?(low..high)
           end
           index += needed + 1
         end

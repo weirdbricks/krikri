@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the link target with a known mode] **********************************
+changed: [localhost]
+
+TASK [Point a symlink at it] ***************************************************
+changed: [localhost]
+
+TASK [replace #1 through the symlink] ******************************************
+changed: [localhost]
+
+TASK [Dump link_replace] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"1 replacements made\", \"rc\": 0}"
+}
+
+TASK [Stat the link itself] ****************************************************
+ok: [localhost]
+
+TASK [Dump link shape] *********************************************************
+ok: [localhost] => {
+    "msg": "islnk=True isreg=False"
+}
+
+TASK [Show the target's content] ***********************************************
+ok: [localhost]
+
+TASK [Dump target content] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        "alpha",
+        "BETA"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

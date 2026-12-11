@@ -663,31 +663,40 @@ describe "replace plugin" do
     result["msg"].as_s.must_equal("Task failed: Module failed: incomplete escape \\u12 at position 0")
   end
 
-  it "decodes non-UTF-8 bytes with surrogateescape semantics under the default encoding" do
-    # real decodes the file's bytes with errors="surrogateescape", so a
-    # latin-1 byte inside a utf-8-decoded file becomes one surrogate
-    # character and the substitution proceeds; the byte round-trips on
-    # write. This engine used to abort with a PCRE "UTF-8 error" the
-    # moment the regex touched the decoded bytes.
+  it "crashes on undecodable bytes the way replace.py's strict open() does" do
+    # replace.py reads the file with `open(path, 'r', encoding=encoding)`,
+    # i.e. the STRICT handler. The UnicodeDecodeError that raises is a
+    # ValueError, so neither its own `except OSError` nor anything else
+    # catches it: the task ends as a module crash carrying CPython's own
+    # wording, and the file is left untouched. (The
+    # errors='surrogate_or_strict' spellings in main() apply to the
+    # parameters, not to the file - this engine used to decode with
+    # surrogateescape twins and rewrite what real Ansible refuses to read;
+    # issue #2647, live-verified against 2.21.6.)
     path = File.join(replace_dir, "surrogate_latin1.txt")
     File.write(path, "caf".to_slice + Bytes[0xe9] + " done\nnext line\n".to_slice)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "done$", "replace" => "DONE"})
 
-    result["changed"].as_bool.must_equal(true)
-    bytes = File.read(path).to_slice
-    bytes[3].must_equal(0xe9)
-    String.new(bytes).must_equal("caf\xE9 DONE\nnext line\n")
+    result["changed"].as_bool.must_equal(false)
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: 'utf-8' codec can't decode byte 0xe9 in position 3: invalid continuation byte")
+    String.new(File.read(path).to_slice).must_equal("caf\xE9 done\nnext line\n")
   end
 
-  it "matches one undecodable byte with . like Ansible's surrogate does" do
+  it "names the start byte of an undecodable sequence, as CPython does" do
+    # CPython blames the sequence's START byte, never the continuation
+    # that broke it: a byte that cannot start a sequence at all is
+    # "invalid start byte", while a valid lead followed by garbage is
+    # "invalid continuation byte" reported at the lead.
     path = File.join(replace_dir, "surrogate_dot.txt")
-    File.write(path, "caf".to_slice + Bytes[0xe9] + " done\n".to_slice)
+    File.write(path, "caf".to_slice + Bytes[0xff] + " done\n".to_slice)
 
     result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "caf. done", "replace" => "CAFE DONE"})
 
-    result["changed"].as_bool.must_equal(true)
-    String.new(File.read(path).to_slice).must_equal("CAFE DONE\n")
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("Task failed: Module failed: 'utf-8' codec can't decode byte 0xff in position 3: invalid start byte")
+    String.new(File.read(path).to_slice).must_equal("caf\xFF done\n")
   end
 
   it "keeps the byte round trip for a codec iconv cannot convert (mac_roman)" do
@@ -704,5 +713,58 @@ describe "replace plugin" do
     bytes = File.read(path).to_slice
     bytes[3].must_equal(0xe9)
     bytes[-1].must_equal('2'.ord)
+  end
+
+  it "matches a multiline ^ after a trailing newline, as Python's re.MULTILINE does" do
+    # CPython's SRE_AT_BEGINNING_LINE matches `^` at offset 0 and after
+    # every newline, a FINAL one included, so a newline-terminated file
+    # gets one more (empty) match than PCRE2's multiline circumflex - which
+    # only counts internal newlines - can see. Same split for `^x?$` /
+    # `^.*$` over such a file (issue #2647, live-verified against 2.21.6).
+    path = fresh_file("caret.txt", "alpha\nbeta\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^", "replace" => "> "})
+
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("3 replacements made")
+    File.read(path).must_equal("> alpha\n> beta\n> ")
+  end
+
+  it "rewrites a symlink's target instead of replacing the link" do
+    # replace.py realpaths the destination before write_changes (its backup
+    # keeps the name the task used), so a task pointed at a link must edit
+    # the file behind it and leave the link alone (issue #2647).
+    target = fresh_file("link-target.txt", "alpha\nbeta\n")
+    link = File.join(replace_dir, "link.txt")
+    File.symlink(target, link)
+
+    result = PluginSpecHelper.run("replace", {"path" => link, "regexp" => "^beta$", "replace" => "BETA"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.symlink?(link).must_equal(true)
+    File.read(target).must_equal("alpha\nBETA\n")
+  end
+
+  it "reports an unreadable file with replace.py's message chain" do
+    # replace.py re-raises the OpenError as a NEW exception; basic.py's
+    # fail_json then joins that text to its direct cause with
+    # _text_utils.concat_message (trailing punctuation stripped, ": "
+    # between), so the crash brief names both the task's reason and the
+    # OSError's own Python str() (issue #2647, live-verified against
+    # 2.21.6 as a non-root task on a 0000 file).
+    path = fresh_file("unreadable.txt", "alpha\nbeta\n")
+    File.chmod(path, 0o000)
+    # Root ignores the mode bits; the podman non-root row covers the case
+    # there, so skip rather than assert against a readable file.
+    return if File::Info.readable?(path)
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^beta$", "replace" => "BETA"})
+    File.chmod(path, 0o644)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: Unable to read the contents of '#{path}': " \
+      "[Errno 13] Permission denied: '#{path}'"
+    )
   end
 end
