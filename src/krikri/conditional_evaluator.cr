@@ -1,4 +1,5 @@
 require "json"
+require "./python_re_error"
 require "./unsafe_values"
 require "./plugin_failure"
 require "krikri-jinja/krikri_jinja"
@@ -130,82 +131,12 @@ module Krikri
         e
       end
       raw = error.message || ""
-      msg = raw
-      offset = 0
-      if at = raw.rindex(" at ")
-        msg = raw[0...at]
-        offset = raw[(at + 4)..].to_i? || 0
-      end
-      offset -= 3 if anchored && error.same?(wrapped_error)
-      offset = 0 if offset < 0
-
-      if msg.includes?("missing terminating ]")
-        text = "unterminated character set"
-        pos = unterminated_char_set_index(pattern) || offset
-      elsif msg.includes?("missing closing parenthesis")
-        text = "missing ), unterminated subpattern"
-        pos = outermost_unclosed_paren_index(pattern) || offset
-      elsif msg.includes?("unmatched closing parenthesis")
-        text = "unbalanced parenthesis"
-        pos = offset
-      elsif msg.includes?("quantifier does not follow a repeatable item")
-        text = "nothing to repeat"
-        pos = offset
-      else
-        # Unknown PCRE2 wording: surface it raw rather than guess.
-        version_test_fail(test_name, raw)
-      end
-      version_test_fail(test_name, "#{text} at position #{pos}")
-    end
-
-    private def self.unterminated_char_set_index(pattern : String) : Int32?
-      in_class = false
-      class_start = 0
-      i = 0
-      while i < pattern.size
-        char = pattern[i]
-        if char == '\\'
-          i += 2
-          next
-        end
-        if in_class
-          in_class = false if char == ']' && i > class_start + 1
-        elsif char == '['
-          in_class = true
-          class_start = i
-        end
-        i += 1
-      end
-      in_class ? class_start : nil
-    end
-
-    private def self.outermost_unclosed_paren_index(pattern : String) : Int32?
-      depth = 0
-      outer_open : Int32? = nil
-      in_class = false
-      class_start = 0
-      i = 0
-      while i < pattern.size
-        char = pattern[i]
-        if char == '\\'
-          i += 2
-          next
-        end
-        if in_class
-          in_class = false if char == ']' && i > class_start + 1
-        elsif char == '['
-          in_class = true
-          class_start = i
-        elsif char == '('
-          depth += 1
-          outer_open = i if depth == 1
-        elsif char == ')'
-          depth -= 1
-          outer_open = nil if depth == 0
-        end
-        i += 1
-      end
-      depth > 0 ? outer_open : nil
+      # The anchored `is match` cache key compiles `\A(?:<pattern>)`, so a
+      # failure PCRE2 reported for the WRAP alone has its offset shifted by
+      # the prefix's 3 characters.
+      shift = anchored && error.same?(wrapped_error) ? -3 : 0
+      # Unknown PCRE2 wording: surface it raw rather than guess.
+      version_test_fail(test_name, PythonReError.message(pattern, raw, shift) || raw)
     end
 
     # Evaluate a when: condition against a variable context
