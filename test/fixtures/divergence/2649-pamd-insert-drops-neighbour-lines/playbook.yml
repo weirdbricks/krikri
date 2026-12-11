@@ -1,0 +1,90 @@
+# community.general.pamd: the insert actions relink the service file's
+# doubly linked list, so comment/blank lines between the anchor rule and
+# the insertion point disappear, and an unreadable service file reports
+# the open's own errno (see NOTES.md). The pam.d files are created by the
+# play itself so the case is self-contained in its scratch tree; the
+# "# Updated by Ansible - <stamp>" line pamd writes is blanked to a fixed
+# token below because it is the run's own clock.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    pam_dir: "{{ playbook_dir }}/pam.d"
+    # pamd stamps the file with the run's own clock; a recording could only
+    # replay where it was captured, so the stamp is a fixed token here.
+    kp_stamp_re: "# Updated by Ansible - [0-9]+-[0-9]+-[0-9]+T[0-9:.]+"
+    kp_stamp_repl: "# Updated by Ansible - <STAMP>"
+  tasks:
+    - name: create the PAM service directory
+      ansible.builtin.file:
+        path: "{{ pam_dir }}"
+        state: directory
+
+    - name: after-target service with a comment after the anchor rule
+      ansible.builtin.copy:
+        content: |
+          #%PAM-1.0
+          auth       required     pam_env.so
+          # between the rules
+          session    optional     pam_lastlog.so
+        dest: "{{ pam_dir }}/kp-after"
+
+    - name: before-target service with a comment before the anchor rule
+      ansible.builtin.copy:
+        content: |
+          #%PAM-1.0
+          account    required     pam_unix.so
+          # between the rules
+          auth       required     pam_env.so
+        dest: "{{ pam_dir }}/kp-before"
+
+    - name: insert after a rule whose next line is a comment
+      community.general.pamd:
+        name: kp-after
+        path: "{{ pam_dir }}"
+        type: auth
+        control: required
+        module_path: pam_env.so
+        state: after
+        new_type: auth
+        new_control: sufficient
+        new_module_path: pam_after.so
+        module_arguments: tail
+
+    - name: insert before a rule preceded by a comment and another rule
+      community.general.pamd:
+        name: kp-before
+        path: "{{ pam_dir }}"
+        type: auth
+        control: required
+        module_path: pam_env.so
+        state: before
+        new_type: auth
+        new_control: sufficient
+        new_module_path: pam_before.so
+
+    - name: show the rewritten after service file
+      ansible.builtin.slurp:
+        src: "{{ pam_dir }}/kp-after"
+      register: kp_after_file
+
+    - name: show the rewritten before service file
+      ansible.builtin.slurp:
+        src: "{{ pam_dir }}/kp-before"
+      register: kp_before_file
+
+    - name: print the rewritten service files
+      ansible.builtin.debug:
+        msg: >-
+          {{ (kp_after_file.content | b64decode) | regex_replace(kp_stamp_re, kp_stamp_repl) }}|{{
+          (kp_before_file.content | b64decode) | regex_replace(kp_stamp_re, kp_stamp_repl) }}
+
+    - name: a service name that resolves to the directory itself
+      community.general.pamd:
+        name: ''
+        path: "{{ pam_dir }}"
+        type: auth
+        control: required
+        module_path: pam_env.so
+      register: kp_dir_result
+      ignore_errors: true

@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the PAM service directory] ****************************************
+changed: [localhost]
+
+TASK [after-target service with a comment after the anchor rule] ***************
+changed: [localhost]
+
+TASK [before-target service with a comment before the anchor rule] *************
+changed: [localhost]
+
+TASK [insert after a rule whose next line is a comment] ************************
+changed: [localhost]
+
+TASK [insert before a rule preceded by a comment and another rule] *************
+changed: [localhost]
+
+TASK [show the rewritten after service file] ***********************************
+ok: [localhost]
+
+TASK [show the rewritten before service file] **********************************
+ok: [localhost]
+
+TASK [print the rewritten service files] ***************************************
+ok: [localhost] => {
+    "msg": "#%PAM-1.0\n# Updated by Ansible - <STAMP>\nauth       required pam_env.so\nauth       sufficient pam_after.so tail\nsession    optional pam_lastlog.so\n|#%PAM-1.0\n# Updated by Ansible - <STAMP>\naccount    required pam_unix.so\nauth       sufficient pam_before.so\nauth       required pam_env.so\n"
+}
+
+TASK [a service name that resolves to the directory itself] ********************
+[ERROR]: Task failed: Module failed: Unable to open/read PAM module file <WORK>/pam.d/ with error [Errno 21] Is a directory: '<WORK>/pam.d/'.
+Origin: <WORK>/playbook.yml:82:7
+
+80           (kp_before_file.content | b64decode) | regex_replace(kp_stamp_re, kp_stamp_repl) }}
+81
+82     - name: a service name that resolves to the directory itself
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to open/read PAM module file <WORK>/pam.d/ with error [Errno 21] Is a directory: '<WORK>/pam.d/'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

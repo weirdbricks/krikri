@@ -231,3 +231,30 @@ describe "pamd plugin - service validation" do
     rerun["changed"].as_bool.must_equal(false)
   end
 end
+
+describe "pamd plugin - backup" do
+  it "names the backup file the way basic.py's backup_local does" do
+    dir = tmp_dir("pamd-backup")
+    file = File.join(dir, "krikri-backup")
+    File.write(file, "auth       required pam_first.so\n")
+
+    result = PluginSpecHelper.run("pamd", {
+      "name"        => "krikri-backup",
+      "type"        => "auth",
+      "control"     => "required",
+      "module_path" => "pam_first.so",
+      "new_control" => "sufficient",
+      "backup"      => "true",
+      "path"        => dir,
+    })
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    # basic.py: backupdest = '%s.%s.%s' % (fn, os.getpid(), time.strftime("%Y-%m-%d@%H:%M:%S~"))
+    # - a pid-shaped number between the path and the stamp, which is why the
+    # two engines (and two runs) never agree on it and the round harness masks
+    # it. It used to be the file owner's uid here.
+    backupdest = result["backupdest"].as_s
+    backupdest.must_match(/\A#{Regex.escape(file)}\.\d+\.\d{4}-\d\d-\d\d@\d\d:\d\d:\d\d~\z/)
+    File.read(backupdest).must_equal("auth       required pam_first.so\n")
+  end
+end
