@@ -13,6 +13,18 @@ module Krikri
     # [to ADDRESS [port PORT]] [proto protocol] [app application]
     # [comment COMMENT]`.
     module UfwCommand
+      # Real ufw.py runs every command except the `ufw status numbered`
+      # position probe through its execute() helper, which passes
+      # environ_update={"LANG": "C"} (community.general 12.5.0: LANG only;
+      # later releases add LANGUAGE/LC_ALL). ufw is a translated program, so
+      # on a target whose locale is not English real still reads English
+      # `Status: active` / `Skipping ...` / `Default: ...` lines - the ones
+      # its own regexes are written for - while an unpinned invocation gets
+      # the translated text and every match (and with it `changed`) flips.
+      # The recorded `commands:` string stays BARE, exactly as real records
+      # it; only the process environment differs.
+      LOCALE_ENV = "LANG=C "
+
       def self.state_command(state : String) : String?
         case state
         when "enabled"  then "ufw -f enable"

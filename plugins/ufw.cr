@@ -114,6 +114,16 @@ module Krikri
     @searched_paths = ""
     @commands = [] of String
     @changed = false
+    # Real ufw.py reports its accumulated `commands:` list only on the two
+    # exits that pass it explicitly - execute()'s fail_json(msg=err or out,
+    # commands=cmds) and the final success exit_json(changed=...,
+    # commands=cmds). Its branch-level `module.fail_json(msg=...)` calls
+    # (the direction / interface_in+interface_out guards, and
+    # ufw_version()'s "Failed to get ufw version.") pass no commands kwarg,
+    # so a task failing there reports NO commands key at all even though
+    # the pre-status probes already ran. Captured against ansible-core
+    # 2.21.6 + community.general 12.5.0 (the release krikri pins).
+    @omit_commands = false
 
     def initialize(config : JSON::Any)
       super(config)
@@ -141,8 +151,10 @@ module Krikri
       # Real ufw.py carries the accumulated commands on BOTH success
       # (exit_json(commands=cmds)) and failure (fail_json(msg=err or
       # out, commands=cmds)) - but a get_bin_path failure happens
-      # before anything ran, and its fail_json carries no commands.
-      unless @commands.empty?
+      # before anything ran, and its fail_json carries no commands. The
+      # branch-level failures that pass no commands kwarg opt out through
+      # @omit_commands.
+      unless @commands.empty? || @omit_commands
         result.extra["commands"] = JSON.parse(@commands.to_json)
       end
       # Real ufw.py's exit shape (its own main() tail): every normal-mode
@@ -410,6 +422,18 @@ module Krikri
     private def apply_default(value : String, pre_state : String) : PluginResult?
       direction = @params["direction"]?
 
+      # Real ufw.py's own guard at the top of the default branch, before
+      # anything is run: `direction` is only meaningful for this command
+      # as outgoing/incoming/routed. The argument spec's choices also
+      # accept in/out, so `default: allow` + `direction: in` IS legal at
+      # validation time and only this guard rejects it - without it this
+      # engine ran `ufw default allow in` and reported success where
+      # Ansible fails the task (captured against 2.21.6 +
+      # community.general 12.5.0).
+      if direction && !{"outgoing", "incoming", "routed"}.includes?(direction)
+        return branch_failure(%(For default, direction must be one of "outgoing", "incoming" and "routed", or direction must not be specified.))
+      end
+
       if true?(@params["_ansible_check_mode"]?)
         @changed = true if default_check_mode_changed?(pre_state, value, direction)
         return nil
@@ -417,6 +441,25 @@ module Krikri
 
       ufw_exec(ufw_bin_cmd(PluginHelpers::UfwCommand.default_command(value, direction)))
       nil
+    end
+
+    # Real ufw.py's branch-level `module.fail_json(msg=...)` calls - the
+    # direction / interface_in+interface_out guards and ufw_version()'s
+    # version-parse failure. They pass no commands kwarg, and its
+    # fail_json result is the module's own dict, so the registered result
+    # carries only msg (plus whatever kwargs the call passed) - the
+    # probes' recorded commands are NOT reported. See @omit_commands.
+    private def branch_failure(msg : String) : PluginResult
+      @omit_commands = true
+      PluginResult.new(changed: false, failed: true, msg: msg)
+    end
+
+    # Ansible's truthiness test for the optional STRING params it gates
+    # clauses on: an absent key and an empty string both mean "not given"
+    # (roles routinely map optional keys through `default('')`). Distinct
+    # from BasePlugin's #true?, which reads the bool params.
+    private def present_param?(key : String) : Bool
+      (value = @params[key]?) ? !value.empty? : false
     end
 
     # Real ufw.py's check-mode branch for `default:`: the Default line
@@ -481,6 +524,22 @@ module Krikri
     # real ufw.py's execute() behavior instead of reading as an empty
     # snapshot.
     private def apply_rule(pre_rules : String) : PluginResult?
+      # Real ufw.py's two guards at the top of the rule branch, before the
+      # rule command is built or `ufw --version` runs. Both only exist
+      # here, not in the argument spec: `direction`'s choices also accept
+      # incoming/outgoing/routed, and interface_in+interface_out is legal
+      # for a routed rule, so validation lets these through and only the
+      # branch rejects them. Without the guards this engine ran `ufw allow
+      # routed from any to any` / `ufw allow in on eth0 out on eth1 ...`
+      # and reported success where Ansible fails the task (captured
+      # against 2.21.6 + community.general 12.5.0).
+      if (direction = @params["direction"]?) && !{"in", "out"}.includes?(direction)
+        return branch_failure(%(For rules, direction must be one of "in" and "out", or direction must not be specified.))
+      end
+      if !true?(@params["route"]?) && present_param?("interface_in") && present_param?("interface_out")
+        return branch_failure("Only route rules can combine interface_in and interface_out")
+      end
+
       check_mode = true?(@params["_ansible_check_mode"]?)
       cmd = PluginHelpers::UfwCommand.rule_command(resolved_insert_params, dry_run: check_mode, raw: true)
 
@@ -488,7 +547,9 @@ module Krikri
       unless PluginHelpers::UfwCommand.version_parses?(version_out)
         # Real ufw_version()'s own failure: fail_json(msg="Failed to get
         # ufw version.", rc=0, out=out) - kwargs first, then failed/msg,
-        # changed backfilled last.
+        # changed backfilled last, and NO commands key (the branch-level
+        # fail_json carries none, unlike execute()'s).
+        @omit_commands = true
         return PluginResult.new(changed: false, failed: true,
           msg: "Failed to get ufw version.",
           rc: 0, out: version_out,
@@ -502,7 +563,7 @@ module Krikri
       # Ansible shlex.splits the recorded string into argv, so the shell
       # must see each shlex token quoted, never the raw text.
       argv = Shell.shlex_split(ufw_bin_cmd(cmd)).map { |token| Shell.quote_arg(token) }.join(' ')
-      result = remote_exec(argv)
+      result = remote_exec(PluginHelpers::UfwCommand::LOCALE_ENV + argv)
       @commands << ufw_bin_cmd(cmd)
       if result[:exit_code] != 0
         raise UfwCommandFailure.new(PluginHelpers::UfwCommand.exec_failure_msg(result[:stdout].to_s, result[:stderr].to_s))
@@ -541,7 +602,13 @@ module Krikri
     private def resolved_insert_params : Hash(String, String)
       insert = @params["insert"]?.try(&.to_i?)
       relative_to = @params["insert_relative_to"]? || "zero"
-      return @params unless insert && relative_to != "zero"
+      # Real ufw.py guards the whole insert block with `params["insert"] is
+      # not None and not params["delete"]` - a delete genuinely ignores the
+      # position, so it never probes `ufw status numbered` at all. Without
+      # that half of the guard this engine ran the probe (harmless to the
+      # transcript, since a bare run_command is never recorded in
+      # `commands:`, but a ufw invocation Ansible never makes).
+      return @params unless insert && relative_to != "zero" && !true?(@params["delete"]?)
 
       # Real ufw.py reads the numbered status with a bare run_command and
       # IGNORES its rc there - only the parsed lines matter (an empty
@@ -589,7 +656,7 @@ module Krikri
     # applies ONLY to the rule-tuples grep (a no-rules-yet grep exits
     # 1). Returns the command's stdout.
     private def ufw_exec(cmd : String, ignore_error : Bool = false) : String
-      result = remote_exec(cmd)
+      result = remote_exec(PluginHelpers::UfwCommand::LOCALE_ENV + cmd)
       @commands << cmd
       if result[:exit_code] != 0 && !ignore_error
         raise UfwCommandFailure.new(PluginHelpers::UfwCommand.exec_failure_msg(result[:stdout].to_s, result[:stderr].to_s))

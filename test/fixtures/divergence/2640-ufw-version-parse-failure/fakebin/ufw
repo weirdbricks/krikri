@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stand-in for ufw (see the case's playbook.yml). `--version` answers with
+# something ufw_version()'s regex cannot parse, which is the failure this case
+# pins; `status` still answers, because the module takes its pre-state probes
+# before it ever runs a rule.
+case "$1" in
+  --version)
+    echo 'ufw installed, no version reported'
+    ;;
+  status)
+    printf 'Status: inactive\n'
+    ;;
+  *)
+    echo 'Rules updated'
+    ;;
+esac
