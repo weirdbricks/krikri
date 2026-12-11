@@ -81,7 +81,9 @@ describe "seboolean plugin python library gate" do
     result = PluginSpecHelper.run("seboolean", {"name" => "krikri_no_such_boolean", "state" => "krikri_maybe"})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("argument 'state' of type bool could not be converted to a bool")
+    result["msg"].as_s.must_equal(
+      "argument 'state' is of type str and we were unable to convert to bool: " \
+      "The value 'krikri_maybe' is not a valid boolean. Valid booleans include: 'off', 1, 'true', 'y', 0, 'false', 'on', 'no', '1', 'yes', '0', 'n', 'f', 't'")
   end
 
   # getenforce/getsebool/setsebool shims plus a python3 that reports both
@@ -96,12 +98,15 @@ describe "seboolean plugin python library gate" do
       "getenforce" => "#!/bin/sh\necho Enforcing\n",
       "getsebool"  => "#!/bin/sh\necho '#{getsebool_output}'\nexit #{getsebool_exit}\n",
       "setsebool"  => "#!/bin/sh\nexit #{setsebool_exit}\n",
-      "python3"    => "#!/bin/sh\nprintf 'exe=/usr/bin/python3\\nselinux=yes\\nsemanage=yes\\n'\n",
+      "python3"    => "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *semanage_bool_exists*) echo off; exit 0;; *\"print(sys.executable)\"*) printf '/usr/bin/python3\\n'; exit 0;; *selinux*) echo 'selinux=yes'; echo 'semanage=yes'; exit 0;; esac; done; exit 42\n",
     }
     scripts.each do |name, body|
       path = File.join(bin_dir, name)
       File.write(path, body)
       File.chmod(path, 0o755)
+    end
+    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+      File.symlink("python3", File.join(bin_dir, alias_name))
     end
     yield bin_dir
   end
@@ -146,8 +151,8 @@ end
 # boolean exists before touching the running kernel, so a name the
 # policy does not define gets real's message and real's failure shape
 # (fail_json drops the exit_json name/persistent/state dict). The stub
-# python3 answers both probes the plugin makes: the library gate (no
-# extra argv) and the exists probe (the name as argv[1]).
+# python3 answers both probes the plugin makes: the library gate and
+# the store probe (the name as the last argv).
 describe "seboolean plugin persistent policy check" do
   it "reports a persistent boolean missing from the policy store like Ansible" do
     fake_bin = PluginSpecHelper.tmp_path("seboolean-persistent-store-bin")
@@ -156,22 +161,26 @@ describe "seboolean plugin persistent policy check" do
     python3 = File.join(fake_bin, "python3")
     File.write(python3, <<-SH)
       #!/bin/sh
-      if [ "$#" -gt 2 ]; then
-        echo undefined
-      else
-        echo "exe=/usr/bin/python3"
-        echo "selinux=yes"
-        echo "semanage=yes"
-      fi
+      for a in "$@"; do
+        case "$a" in
+          *semanage_bool_exists*) echo undefined; exit 0;;
+          *"print(sys.executable)"*) echo '/usr/bin/python3'; exit 0;;
+          *selinux*) echo 'selinux=yes'; echo 'semanage=yes'; exit 0;;
+        esac
+      done
+      exit 42
       SH
     File.chmod(python3, 0o755)
+    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+      File.symlink("python3", File.join(fake_bin, alias_name))
+    end
 
     result = PluginSpecHelper.run("seboolean", {
       "name"                 => "girroy",
       "state"                => "false",
       "persistent"           => "true",
       "ignore_selinux_state" => "true",
-    }, env: {"PATH" => "#{fake_bin}:#{ENV["PATH"]}"})
+    }, env: {"PATH" => "#{fake_bin}:/usr/bin:/bin"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("SELinux boolean girroy is not defined in persistent policy")
@@ -180,15 +189,15 @@ describe "seboolean plugin persistent policy check" do
     result.as_h.has_key?("state").must_equal(false)
   end
 
-  # The other side of the same probe: a policy-defined boolean must not
-  # short-circuit the task. It falls through to the CLI path, and a
-  # no-change success still carries the exit_json extras.
+  # The other side of the same probe: a policy-defined boolean whose
+  # stored value already matches must not short-circuit the task, and
+  # a no-change success still carries the exit_json extras.
   it "keeps going when the policy store defines the persistent boolean" do
     fake_bin = PluginSpecHelper.tmp_path("seboolean-persistent-defined-bin")
     FileUtils.rm_rf(fake_bin)
     FileUtils.mkdir_p(fake_bin)
     scripts = {
-      "python3"    => "#!/bin/sh\nif [ \"$#\" -gt 2 ]; then echo defined; else printf 'exe=/usr/bin/python3\\nselinux=yes\\nsemanage=yes\\n'; fi\n",
+      "python3"    => "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *semanage_bool_exists*) echo on; exit 0;; *\"print(sys.executable)\"*) printf '/usr/bin/python3\\n'; exit 0;; *selinux*) echo 'selinux=yes'; echo 'semanage=yes'; exit 0;; esac; done; exit 42\n",
       "getenforce" => "#!/bin/sh\necho Enforcing\n",
       "getsebool"  => "#!/bin/sh\necho 'httpd_can_network_connect --> on'\n",
       "setsebool"  => "#!/bin/sh\nexit 0\n",
@@ -197,6 +206,9 @@ describe "seboolean plugin persistent policy check" do
       path = File.join(fake_bin, name)
       File.write(path, body)
       File.chmod(path, 0o755)
+    end
+    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+      File.symlink("python3", File.join(fake_bin, alias_name))
     end
 
     result = PluginSpecHelper.run("seboolean", {
@@ -210,5 +222,154 @@ describe "seboolean plugin persistent policy check" do
     result["name"].as_s.must_equal("httpd_can_network_connect")
     result["persistent"].as_bool.must_equal(true)
     result["state"].as_bool.must_equal(true)
+  end
+end
+
+# Issue #2536: behaviours live-verified against ansible.posix.seboolean
+# 2.1.0 on ansible-core 2.21.6 with stub selinux/semanage python
+# packages (the real module's own code paths, file-backed stores).
+# The stubs below answer the plugin's interpreter probes from the same
+# file-backed policy/active stores, so stored-vs-active divergence and
+# check mode are exercised the way real exercises them.
+describe "seboolean plugin issue 2536 parity" do
+  # A stub python3 whose gate probe and store probe are answered from
+  # the given stored value; records every setsebool argv to `log`.
+  private def write_policy_shims(dir : String, stored : String, log : String) : Nil
+    FileUtils.mkdir_p(dir)
+    python3 = File.join(dir, "python3")
+    File.write(python3, <<-SH)
+      #!/bin/sh
+      for a in "$@"; do
+        case "$a" in
+          *semanage_bool_exists*) echo #{stored}; exit 0;;
+          *"print(sys.executable)"*) printf '/usr/bin/python3\\n'; exit 0;;
+          *selinux*) echo 'selinux=yes'; echo 'semanage=yes'; exit 0;;
+        esac
+      done
+      exit 42
+      SH
+    File.chmod(python3, 0o755)
+    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+      File.symlink("python3", File.join(dir, alias_name))
+    end
+    getenforce = File.join(dir, "getenforce")
+    File.write(getenforce, "#!/bin/sh\necho Enforcing\n")
+    File.chmod(getenforce, 0o755)
+    getsebool = File.join(dir, "getsebool")
+    File.write(getsebool, "#!/bin/sh\necho 'httpd_can_network_connect --> on'\n")
+    File.chmod(getsebool, 0o755)
+    setsebool = File.join(dir, "setsebool")
+    File.write(setsebool, "#!/bin/sh\necho \"$@\" >> #{log}\nexit 0\n")
+    File.chmod(setsebool, 0o755)
+  end
+
+  it "compares the persistent branch against the stored value, not the active one" do
+    dir = PluginSpecHelper.tmp_path("sebool-2536-stored")
+    log = File.join(dir, "setsebool.log")
+    write_policy_shims(dir, "off", log)
+
+    # Stored off, active on, desired off: real's semanage read says
+    # unchanged even though the running value already matches too -
+    # and the reverse (stored off, desired on) must report changed
+    # and write -P, where the active read alone would have said
+    # unchanged.
+    result = PluginSpecHelper.run("seboolean", {
+      "name"       => "httpd_can_network_connect",
+      "state"      => "true",
+      "persistent" => "true",
+    }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(log).must_include("-P httpd_can_network_connect on")
+  end
+
+  it "reports unchanged when the stored value already matches, even if the active differs" do
+    dir = PluginSpecHelper.tmp_path("sebool-2536-stored-same")
+    log = File.join(dir, "setsebool.log")
+    write_policy_shims(dir, "off", log)
+
+    result = PluginSpecHelper.run("seboolean", {
+      "name"       => "httpd_can_network_connect",
+      "state"      => "false",
+      "persistent" => "true",
+    }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+    result["changed"].as_bool.must_equal(false)
+    File.exists?(log).must_equal(false)
+  end
+
+  it "honors check mode: reports changed from the read alone and never writes" do
+    dir = PluginSpecHelper.tmp_path("sebool-2536-check")
+    log = File.join(dir, "setsebool.log")
+    # The shim's getsebool reports on; desired off differs, so real's
+    # --check answer is changed with no write.
+    write_policy_shims(dir, "off", log)
+
+    result = PluginSpecHelper.run("seboolean", {
+      "name"                => "httpd_can_network_connect",
+      "state"               => "false",
+      "_ansible_check_mode" => "true",
+    }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["state"].as_bool.must_equal(false)
+    File.exists?(log).must_equal(false)
+  end
+
+  it "accepts Ansible's t/f bool spellings" do
+    dir = PluginSpecHelper.tmp_path("sebool-2536-tf")
+    log = File.join(dir, "setsebool.log")
+    write_policy_shims(dir, "off", log)
+
+    result = PluginSpecHelper.run("seboolean", {
+      "name"  => "httpd_can_network_connect",
+      "state" => "t",
+    }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+    result.as_h.has_key?("failed").must_equal(false)
+    result["state"].as_bool.must_equal(true)
+  end
+
+  it "validates bools in argument_spec order before the library gate" do
+    dir = PluginSpecHelper.tmp_path("sebool-2536-order")
+    log = File.join(dir, "setsebool.log")
+    write_policy_shims(dir, "off", log)
+
+    # ignore_selinux_state is declared before persistent in real's
+    # argument_spec, so its violation surfaces first - and neither
+    # surfaces the missing-library failure the gate would produce on
+    # this host (real validates at module setup, before its body).
+    result = PluginSpecHelper.run("seboolean", {
+      "name"                 => "x",
+      "state"                => "true",
+      "persistent"           => "krikri_maybe",
+      "ignore_selinux_state" => "krikri_maybe2",
+    }, env: {"PATH" => "#{dir}:/usr/bin:/bin"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("argument 'ignore_selinux_state' is of type str")
+  end
+
+  it "fails a list-valued bool with the shared list wording on the raw wire" do
+    result = PluginSpecHelper.run_raw("seboolean", {
+      "name"  => JSON::Any.new("x"),
+      "state" => JSON.parse("[\"a\"]"),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "argument 'state' is of type list and we were unable to convert to bool: " \
+      "<class 'list'> cannot be converted to a bool")
+  end
+
+  it "names the pinned interpreter in the missing-library failure" do
+    result = PluginSpecHelper.run("seboolean", {
+      "name"  => "x",
+      "state" => "false",
+    }, vars: {"ansible_python_interpreter" => "/usr/bin/python3"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("on #{System.hostname}'s Python /usr/bin/python3.")
+    result["msg"].as_s.must_include("(libsemanage-python or python3-libsemanage)")
   end
 end

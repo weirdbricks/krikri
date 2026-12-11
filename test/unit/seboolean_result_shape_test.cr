@@ -15,10 +15,26 @@ describe "seboolean plugin persistent unknown boolean (issue 1301)" do
     File.chmod(path, 0o755)
   end
 
-  private def selinux_shims(dir : String, getsebool_body : String) : Nil
+  private def selinux_shims(dir : String, getsebool_body : String, stored : String = "off") : Nil
     # The plugin's library gate asks the target's python3 whether real
-    # seboolean.py's two imports would succeed.
-    write_shim(dir, "python3", %(printf 'exe=/usr/bin/python3\\nselinux=yes\\nsemanage=yes\\n'))
+    # seboolean.py's two imports would succeed, and its persistent
+    # branch asks the same interpreter for the stored value - the stub
+    # answers both probes (gate by its module-name shape, store by its
+    # semanage probe).
+    body = <<-SH
+      for a in "$@"; do
+        case "$a" in
+          *semanage_bool_exists*) echo #{stored}; exit 0;;
+          *"print(sys.executable)"*) printf '/usr/bin/python3\\n'; exit 0;;
+          *selinux*) echo 'selinux=yes'; echo 'semanage=yes'; exit 0;;
+        esac
+      done
+      exit 42
+      SH
+    write_shim(dir, "python3", body)
+    %w[python3.13 python3.12 python3.11 python3.10 python3.9 python3.8 python].each do |alias_name|
+      File.symlink("python3", File.join(dir, alias_name))
+    end
     write_shim(dir, "getenforce", %(echo Enforcing))
     write_shim(dir, "getsebool", getsebool_body)
   end
@@ -26,7 +42,9 @@ describe "seboolean plugin persistent unknown boolean (issue 1301)" do
   private def run_with_shims(name : String, getsebool_body : String) : JSON::Any
     scratch = PluginSpecHelper.tmp_path("sebool-1301-#{Random::Secure.hex(4)}")
     Dir.mkdir_p(scratch)
-    selinux_shims(scratch, getsebool_body)
+    # Undefined in the store: real's persistent branch fails there
+    # before any getsebool read.
+    selinux_shims(scratch, getsebool_body, "undefined")
 
     PluginSpecHelper.run("seboolean",
       {"name" => name, "state" => "false", "persistent" => "true"},
@@ -46,7 +64,8 @@ describe "seboolean plugin persistent unknown boolean (issue 1301)" do
   it "still reports name/persistent/state on a successful change" do
     scratch = PluginSpecHelper.tmp_path("sebool-1301-change-#{Random::Secure.hex(4)}")
     Dir.mkdir_p(scratch)
-    selinux_shims(scratch, %(echo 'girroy --> on'))
+    # Stored on, desired off: the persistent write path runs.
+    selinux_shims(scratch, %(echo 'girroy --> on'), "on")
     write_shim(scratch, "setsebool", "exit 0")
 
     result = PluginSpecHelper.run("seboolean",
