@@ -6,15 +6,53 @@ module Krikri
     module AptRepositoryLine
       VALID_SOURCE_TYPES = {"deb", "deb-src"}
 
-      # Strips and collapses whitespace, validates the line starts with
-      # deb/deb-src - matches Ansible's own SourcesList#_parse
-      # validation before a source line is compared or stored.
-      def self.normalize(repo : String) : String?
-        chunks = repo.strip.split
-        return nil if chunks.empty?
-        return nil unless VALID_SOURCE_TYPES.includes?(chunks[0])
+      # One parsed sources.list line, in Ansible's own _parse terms:
+      # `source` is the whitespace-collapsed deb/deb-src spec ("" for a
+      # non-source line), `comment` the text after an inline '#', and
+      # `enabled` false for a leading-'#' line.
+      record ParsedLine, source : String, comment : String, enabled : Bool
 
-        chunks.join(" ")
+      # Ansible's SourcesList#_parse: a leading '#' disables the line,
+      # a later '#' (at index > 0) starts an inline comment that is cut
+      # from the source, and the remainder validates only when its first
+      # chunk is deb/deb-src.
+      def self.parse_line(raw : String) : ParsedLine
+        line = raw.strip
+        enabled = true
+        if line.starts_with?('#')
+          enabled = false
+          line = line[1..]
+        end
+        comment = ""
+        if (hash = line.index('#')) && hash > 0
+          comment = line[(hash + 1)..].strip
+          line = line[0...hash]
+        end
+        source = line.strip
+        unless source.empty?
+          chunks = source.split
+          source = chunks[0].in?(VALID_SOURCE_TYPES) ? chunks.join(' ') : ""
+        end
+        ParsedLine.new(source, comment, enabled)
+      end
+
+      # The stored form of a repo line, or nil when it is not a valid
+      # deb/deb-src spec: real's _parse cuts an inline comment before
+      # validating, so `deb ... # mine` is stored (and matched) without
+      # its comment.
+      def self.normalize(repo : String) : String?
+        parsed = parse_line(repo)
+        return nil unless parsed.enabled
+        parsed.source.empty? ? nil : parsed.source
+      end
+
+      # The line text real's InvalidSource carries: the stripped input
+      # with a single leading '#' removed but nothing else normalized
+      # (`# deb ...` raises with a leading space, trailing comment
+      # kept) - live-verified against 2.21.6.
+      def self.invalid_line_text(repo : String) : String
+        stripped = repo.strip
+        stripped.starts_with?('#') ? stripped[1..] : stripped
       end
 
       # Replicates Ansible's own `_suggest_filename` exactly
@@ -25,12 +63,17 @@ module Krikri
       # user:pass@ prefix from the first remaining token, then replace
       # every non-alphanumeric character with a space and join the words
       # with underscores.
+      # Real's _suggest_filename indexes parts[0] unconditionally, so a
+      # line with nothing left after the keyword is dropped (`deb`
+      # alone) raises IndexError there; the plugin reproduces that
+      # crash instead of inventing a ".list" name.
       def self.suggested_filename(normalized : String) : String
-        line = normalized.gsub(/\[[^\]]+\]/, "")
+        line = normalize(normalized) || normalized
+        line = line.gsub(/\[[^\]]+\]/, "")
         line = line.gsub(/\w+:\/\//, "")
 
         parts = line.split.reject { |part| VALID_SOURCE_TYPES.includes?(part) }
-        return "" if parts.empty?
+        raise IndexError.new("list index out of range") if parts.empty?
 
         first = strip_username_password(parts[0])
         cleanup_filename(first)

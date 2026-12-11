@@ -24,6 +24,21 @@ describe Krikri::PluginHelpers::AptRepositoryLine do
     it "returns nil for an empty line" do
       Krikri::PluginHelpers::AptRepositoryLine.normalize("   ").must_be_nil
     end
+
+    it "cuts a trailing comment before validating (real _parse)" do
+      Krikri::PluginHelpers::AptRepositoryLine.normalize("deb https://example.com/repo stable main # mine")
+        .must_equal("deb https://example.com/repo stable main")
+    end
+
+    it "rejects a disabled ('#'-prefixed) line" do
+      Krikri::PluginHelpers::AptRepositoryLine.normalize("# deb https://example.com/repo stable main").must_be_nil
+    end
+
+    it "builds real's InvalidSource text (leading '#' dropped, rest verbatim)" do
+      Krikri::PluginHelpers::AptRepositoryLine.invalid_line_text("# deb https://example.com/repo stable main")
+        .must_equal(" deb https://example.com/repo stable main")
+      Krikri::PluginHelpers::AptRepositoryLine.invalid_line_text("  bogus line  ").must_equal("bogus line")
+    end
   end
 
   describe ".suggested_filename" do
