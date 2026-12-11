@@ -75,7 +75,13 @@ module Krikri
       backup = true?(@params["backup"]?)
       comment = @params["comment"]? || ""
 
-      dest = expand_tilde(@params["dest"]? || DEFAULT_DEST)
+      # Real's argument_spec declares `dest` as type=str (not path), and
+      # AnsibleModule only expanduser()s a `path` param - so a `dest:`
+      # beginning with `~` reaches os.path.isfile()/
+      # os.path.dirname() literally and fails the directory check with
+      # "directory ~ is not writable", where expanding it here created
+      # the file in the real home and reported changed (issue #2632).
+      dest = @params["dest"]? || DEFAULT_DEST
 
       # Real main()'s pre-loop body, in its own order: the dest
       # writability check runs BEFORE the use_min/use_max mutual
@@ -115,7 +121,11 @@ module Krikri
         return err
       end
 
-      content = File.exists?(dest) ? File.read(dest) : ""
+      # Real reads the file only when it is a regular file: `does_not_exist`
+      # (its os.path.isfile() result, false for a directory) makes `lines =
+      # []`, so an existing directory is never opened here - only by the
+      # write below, where real's open(path, 'a') raises.
+      content = does_not_exist ? "" : File.read(dest)
 
       backupdest = ""
       if backup && File.file?(dest)
@@ -231,12 +241,27 @@ module Krikri
       end
 
       if changed && !@check_mode
-        File.touch(dest) if does_not_exist
-        File.write(dest, out_lines.join)
+        # Real creates a missing dest with `open(path, 'a')` and then
+        # atomic_move()s the tempfile over it, so the new file lands at
+        # 0666 & ~umask (basic.py's atomic_move chmods a creating move
+        # that way). Crystal's File.write defaults to 0644 regardless of
+        # umask, which diverged for any umask whose group/other write
+        # bits are not all set (issue #2632).
+        if does_not_exist
+          # A dest that exists but is not a regular file (a directory):
+          # real's open(path, 'a') raises, and AnsibleModule's top-level
+          # handler reports the OSError's own str (issue #2632).
+          if File.directory?(dest)
+            return PluginResult.module_crash("[Errno 21] Is a directory: '#{dest}'")
+          end
+          File.write(dest, out_lines.join, perm: 0o666 & ~creation_umask)
+        else
+          File.write(dest, out_lines.join)
+        end
       end
 
       # Real pam_limits.py's own result shape (verified live against
-      # community.general 12.5.0 / ansible-core 2.19): `msg` is the
+      # community.general 12.5.0 / ansible-core 2.21.6): `msg` is the
       # EFFECTIVE limits line (the new entry when changed, the existing
       # matched line when already present - trailing newline included),
       # plus a diff of the whole file (before/after content, always
@@ -244,8 +269,7 @@ module Krikri
       # in check mode the after-content is the would-be file content),
       # and NO path echo. Its msg is never empty, so it always appears.
       # Wire order [changed, msg, diff, backup_file] from res_args' dict
-      # order (backup_file appended last when backup: true) -
-      # live-verified 2.19.11.
+      # order (backup_file appended last when backup: true).
       new_content = out_lines.join
       result = PluginResult.new(
         changed: changed,
@@ -255,9 +279,11 @@ module Krikri
         backup_file: backupdest,
         key_order: ["changed", "msg", "diff", "backup_file"]
       )
-      # Real res_args carries backup_file ONLY when backup: true took a
-      # backup - never an empty/null placeholder (live-verified 2.19.11).
-      result.extra.delete("backup_file") if backupdest.empty?
+      # Real's `if backup: backup_file = module.backup_local(dest)` runs
+      # even when the dest does not exist; backup_local then returns ''
+      # and res_args carries `backup_file: ""` (live-verified 2.21.6).
+      # So the key follows the PARAM, not whether a copy was written.
+      result.extra.delete("backup_file") unless backup
       result
     end
 
@@ -297,7 +323,11 @@ module Krikri
     # starts with one).
     private def assert_valid_value(item : String, value : String, prefix : String) : PluginResult?
       if item == "nice" || item == "priority"
-        parsed = value.to_i? if value.matches?(/\A[+-]?\d+\z/)
+        # Real calls Python's int(value): surrounding whitespace, an
+        # optional sign and single underscores between digits are all
+        # accepted (int(' 5') == 5), so a value templated to ' 5' was
+        # valid for real and rejected here (issue #2632).
+        parsed = python_int(value)
         valid = parsed ? parsed >= -20 && parsed <= 19 : false
         unless valid
           return PluginResult.new(changed: false, failed: true,
@@ -315,13 +345,27 @@ module Krikri
       nil
     end
 
+    # Python's int(str) for the nice/priority range check: strip
+    # surrounding whitespace, an optional sign, then decimal digits with
+    # single underscores allowed between them.
+    private def python_int(value : String) : Int32?
+      value.strip.match(/\A([+-]?)(\d+(?:_\d+)*)\z/).try do |match|
+        digits = match[2].delete("_")
+        number = digits.to_i?
+        next nil unless number
+        match[1] == "-" ? -number : number
+      end
+    end
+
     # Naming matches Ansible's backup_local() helper: <path>.
-    # <file-owner-uid>.<YYYY-MM-DD@HH:MM:SS>~ (same convention the pamd
-    # plugin uses).
+    # <pid>.<YYYY-MM-DD@HH:MM:SS>~ (same convention the pamd plugin
+    # uses). Real's backup_local computes the name but only copies when
+    # not in check mode, so a --check run leaves no backup behind (issue
+    # #2632).
     private def backup_local(path : String) : String
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
       backup_path = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
-      File.copy(path, backup_path)
+      File.copy(path, backup_path) unless @check_mode
       backup_path
     end
   end
