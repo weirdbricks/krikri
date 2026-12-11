@@ -25,6 +25,10 @@
 # Requires podman (mysql_auth_test.cr uses `podman exec` to flush the
 # server's auth cache) and a built bin/ (./build.sh is invoked first).
 #
+# The PostgreSQL server runs the image major that the host's own pg_dump
+# speaks (see PG_IMAGE below), not a fixed tag: the CLI smoke test drives
+# the host client binaries, and pg_dump aborts on a newer server.
+#
 #   scripts/db_tests.sh
 #   KRIKRI_KEEP_DB=1 scripts/db_tests.sh   # leave the containers running
 set -euo pipefail
@@ -40,7 +44,17 @@ PG_PORT=15432
 MY_PORT=33306
 MDB_PORT=33307
 NP_PORT=33308
-PG_IMAGE=${KRIKRI_PG_IMAGE:-docker.io/library/postgres:17}
+# The image's major is not free: the CLI PostgreSQL smoke test
+# (test/integration/cli_test.cr) dumps and restores through the host's own
+# psql/pg_dump/pg_restore, and pg_dump aborts on a server newer than its
+# own major version ("aborting because of server version mismatch" - real
+# ansible-playbook fails identically, it is the client's limit). Default to
+# whatever major the host's pg_dump speaks, so the server this script
+# starts is always dumpable from the host; KRIKRI_PG_IMAGE still overrides.
+# (The `|| true` keeps `set -e`/pipefail from aborting on a host with no
+# pg_dump - the PostgreSQL live suites below do not need one.)
+pg_client_major=$(pg_dump --version 2>/dev/null | sed -n 's/.*(PostgreSQL) \([0-9][0-9]*\)\..*/\1/p' || true)
+PG_IMAGE=${KRIKRI_PG_IMAGE:-docker.io/library/postgres:${pg_client_major:-17}}
 MY_IMAGE=${KRIKRI_MY_IMAGE:-docker.io/library/mysql:8.4}
 MDB_IMAGE=${KRIKRI_MDB_IMAGE:-docker.io/library/mariadb:11}
 CONTAINERS=("$PG_NAME" "$MY_NAME" "$MDB_NAME" "$NP_NAME")
@@ -111,6 +125,11 @@ scripts/minitest.sh test/integration/postgresql_live_test.cr
 
 echo "running PostgreSQL privileges live suite"
 scripts/minitest.sh test/integration/postgresql_privs_live_test.cr
+
+# The only suite that drives the host's psql/pg_dump/pg_restore against the
+# server (and so the only one that notices a client/server major mismatch).
+echo "running PostgreSQL dump/restore CLI smoke test"
+scripts/minitest.sh test/integration/cli_test.cr -- -n /manages_a_PostgreSQL_database_and_role/
 
 echo "running MySQL auth-cache suite"
 scripts/minitest.sh test/integration/mysql_auth_test.cr

@@ -21,9 +21,15 @@ deleted from here.
   is missing (seen after a tmpfiles sweep), run `systemctl --user restart podman.socket`.
 - One `statvfs` test can flake under parallel workers (passes alone).
 - The live PostgreSQL/MySQL tests need throwaway servers; `scripts/db_tests.sh` starts
-  postgres:17 on 127.0.0.1:15432 and mysql:8.4 on 127.0.0.1:33306, runs the three live
+  postgres (the major its own host `pg_dump` speaks, so the CLI dump/restore smoke test can
+  use it) on 127.0.0.1:15432 and mysql:8.4 on 127.0.0.1:33306, runs the live
   suites and tears them down (they skip silently without a server, so use the script
   rather than a bare `scripts/minitest.sh` when touching the DB drivers).
+- The PostgreSQL CLI smoke test (`test/integration/cli_test.cr`, the `test-postgresql-quick.yml`
+  fixture) dumps and restores through the host's `psql`/`pg_dump`/`pg_restore`, so it needs a
+  server **no newer than the host's pg_dump major** (`pg_dump` aborts on a newer server - real
+  `ansible-playbook` fails that task identically, #2659) and pends otherwise. An ad-hoc server
+  brought up by hand (`podman run postgres:17` on a 16.x client box) is the usual way to hit it.
 - `docker_image_build`'s nonexistent-`path` test skips where `docker` is podman's shim.
 - The `1961-mysql-connect-timeout` corpus case replays against `192.0.2.1:3306` (RFC 5737
   TEST-NET-1) and needs that address to BLACKHOLE: a host whose egress REJECTS it (ICMP

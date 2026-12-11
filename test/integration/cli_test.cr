@@ -124,6 +124,71 @@ rescue
   false
 end
 
+# The fixture's db/role names are fixed, so a run that dies mid-way (a
+# dump step failing, a Ctrl-C) leaves `crystal_ansible_test_db` and the
+# role behind; the next run then reports db_first=False/user_first=False
+# and fails assertions that are really about "this run created it". Same
+# DROP ... IF EXISTS hygiene postgresql_live_test.cr applies to its own
+# throwaway objects. Done through our own postgresql_query plugin (wire
+# protocol, no client binaries needed) so it works even on a host whose
+# psql/pg_dump are too old for the server - the case this spec skips below.
+private PG_QUICK_DBS        = %w[crystal_ansible_test_db crystal_ansible_test_db_restored crystal_ansible_test_db_pgc]
+private PG_QUICK_DUMP_FILES = %w[/tmp/krikri-playbook-pg-seed.sql /tmp/krikri-playbook-pg-dump.sql.gz /tmp/krikri-playbook-pg-dump.pgc]
+
+private def reset_postgresql_quick_fixture(host : String, port : Int32) : Nil
+  login = {
+    "login_host"     => host,
+    "login_port"     => port.to_s,
+    "login_user"     => "postgres",
+    "login_password" => "rootpass",
+    "login_db"       => "postgres",
+  }
+  PG_QUICK_DBS.each do |db|
+    PluginSpecHelper.run("postgresql_query", login.merge({"query" => "DROP DATABASE IF EXISTS #{db}"}))
+  end
+  PluginSpecHelper.run("postgresql_query", login.merge({"query" => "DROP ROLE IF EXISTS crystal_ansible_test_user"}))
+  # A dump left over from an earlier run must not be what the restore
+  # steps read: the round trip has to be this run's.
+  PG_QUICK_DUMP_FILES.each { |path| File.delete?(path) }
+end
+
+# The client tools the fixture's dump/restore/verify tasks call directly.
+private PG_QUICK_TOOLS = %w[psql pg_dump pg_restore gzip zcat]
+
+# pg_dump/pg_restore refuse to work on a server newer than their own
+# major version ("aborting because of server version mismatch"). That is
+# a property of the client build, not of the playbook: real
+# ansible-playbook fails the fixture's dump task with exactly that
+# message when the throwaway server is newer than the only client
+# installed (#2659 - postgres:17 server, 16.14 client). Nothing an engine
+# can do about it, so the spec pendings instead of asserting a round trip
+# the host cannot run.
+private def postgres_client_major : Int32?
+  return nil unless Process.find_executable("pg_dump")
+  output = IO::Memory.new
+  status = Process.run("pg_dump", ["--version"], output: output, error: Process::Redirect::Close)
+  match = output.to_s.match(/\(PostgreSQL\)\s+(\d+)/)
+  status.success? && match ? match[1].to_i : nil
+rescue
+  nil
+end
+
+private def postgres_server_major(host : String, port : Int32) : Int32?
+  result = PluginSpecHelper.run("postgresql_query", {
+    "login_host"     => host,
+    "login_port"     => port.to_s,
+    "login_user"     => "postgres",
+    "login_password" => "rootpass",
+    "login_db"       => "postgres",
+    "query"          => "SELECT current_setting('server_version_num')::int AS v",
+  })
+  row = result["query_result"]?.try(&.as_a?).try(&.[0]?)
+  number = row.try(&.["v"]?).try(&.as_i?)
+  number ? number // 10_000 : nil
+rescue
+  nil
+end
+
 describe "krikri-playbook CLI (--check mode)" do
   # minitest's describe/it macros cannot expand inside a runtime block,
   # and `it` names cannot interpolate, so the classic suite's Dir.glob
@@ -2427,10 +2492,18 @@ describe "krikri-playbook CLI (--check mode)" do
 
   it "manages a PostgreSQL database and role (with attribute flag diffing) end to end (requires a real server at 127.0.0.1:15432)" do
     skip "no PostgreSQL server at 127.0.0.1:15432" unless PluginSpecHelper.postgres_server_at?("127.0.0.1", 15432)
+    missing_tools = PG_QUICK_TOOLS.reject { |tool| Process.find_executable(tool) }
+    skip "the postgresql_db dump/restore steps need #{missing_tools.join(", ")} on PATH" unless missing_tools.empty?
+    client_major = postgres_client_major
+    server_major = postgres_server_major("127.0.0.1", 15432)
+    if client_major && server_major && server_major > client_major
+      skip "the server at 127.0.0.1:15432 is PostgreSQL #{server_major} but the local pg_dump is #{client_major}: pg_dump cannot dump a newer server (real ansible fails this fixture's dump task identically)"
+    end
     # Shares one throwaway server and fixed db/role names with the serial! live
     # PostgreSQL describes: take the same process-wide state mutex (reentrant, see
     # test/minitest_helper.cr) so they never run in parallel with this test.
     PluginSpecHelper::STATE_MUTEX.synchronize do
+      reset_postgresql_quick_fixture("127.0.0.1", 15432)
       status, output = run_playbook(
         "test-postgresql-quick.yml",
         [] of String,
