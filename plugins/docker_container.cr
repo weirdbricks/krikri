@@ -1,587 +1,275 @@
 #!/usr/bin/env crystal
 
 require "json"
+require "set"
 require "krikri-docker"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/docker_ref"
-require "../src/krikri/plugin_helpers/docker_ports"
+require "../src/krikri/plugin_helpers/docker_container_options"
 require "../src/krikri/plugin_helpers/docker_client"
-require "../src/krikri/plugin_helpers/docker_healthcheck"
-require "../src/krikri/plugin_helpers/docker_resources"
 require "../src/krikri/plugin_helpers/docker_health_wait"
+require "../src/krikri/plugin_helpers/docker_resources"
+require "../src/krikri/plugin_helpers/docker_sdk_error"
 
 module Krikri
   # Docker container plugin - creates/starts/stops/removes a container.
   # Compatible with Ansible's community.docker.docker_container module.
+  # Talks to the Docker Engine API directly, local UNIX socket by
+  # default or a remote daemon over TCP(+TLS) via docker_host:/TLS
+  # params (see PluginHelpers::DockerClient).
   #
-  # See plugins/docker_image.cr's module comment for the shared
-  # architecture note (talks to the Docker Engine API directly, local
-  # UNIX socket by default or a remote daemon over TCP(+TLS) via
-  # docker_host:/TLS params below, via the krikri-docker shard).
-  #
-  # Supported parameters:
-  # - name: container name (required)
-  # - image: image reference - required only when a container actually
-  #   needs to be created or recreated (verified against
-  #   ansible-playbook: state: stopped/absent on an already-existing
-  #   container needs no image: at all, same as here)
-  # - state: started (default) / stopped / present / absent / healthy
-  #   - healthy: the started flow plus a wait for the container's
-  #     healthcheck to report healthy (see
-  #     PluginHelpers::DockerHealthWait's doc comment for the exact
-  #     wait/poll/failure semantics mirrored from Ansible's
-  #     wait_for_state). A container with no healthcheck is
-  #     immediately healthy. On wait success the result carries the
-  #     final inspect output as `container:` (real replaces its
-  #     module facts with the last inspect result); on wait failure
-  #     (timeout / vanished container) the same `container:` key
-  #     carries the last inspect result and the task fails with
-  #     Ansible's wording.
-  # - healthy_wait_timeout: float, default 300 - seconds to wait for
-  #   the healthcheck to report healthy under state: healthy (Ansible's
-  #   own param; <= 0 means wait forever). Type-validated on every
-  #   state like Ansible's argspec (a non-numeric value fails the task
-  #   even with state: started/stopped).
-  # - command: container command. Ansible's option is `type: raw` (see
-  #   community.docker's `OPTION_COMMAND`, ansible_type="raw") with
-  #   `command_handling: correct` as the default: a YAML LIST is passed
-  #   to the daemon as the argv list verbatim (spaces inside one element
-  #   included), a STRING is POSIX-shell-split (Python `shlex.split`).
-  #   The parser JSON-encodes a literal YAML list (see
-  #   playbook_parser's docker_container list branch), so a leading `[`
-  #   here means a real list; anything else is split the way real splits
-  #   a string.
-  # - entrypoint: same, except Ansible's option is a plain
-  #   `type: list, elements: str` - a STRING is turned into a list by
-  #   Ansible's own comma-separated conversion (NOT shell-split), which
-  #   is why `entrypoint: /bin/sh -c` stays one argv element (verified
-  #   live against 2.19.11 + community.docker 5.2.1).
-  # - env: dict of environment variables (Ansible also accepts the
-  #   list-of-`KEY=VALUE` form its own dict conversion handles, which
-  #   travels on the same JSON wire as the other list options below)
-  # - labels: dict of labels (same list form as env:, below)
-  # - published_ports: comma-separated list of docker_ports.cr-syntax
-  #   mappings ("8080:80", "127.0.0.1:8080:80/udp", ...) - `ports:` is
-  #   its alias (real's argspec spells the option `published_ports`
-  #   with `aliases: [ports]`), and both spellings bind the same host
-  #   ports here. `exposed_ports:` is a DIFFERENT real option
-  #   (aliases: expose/exposed) and is not implemented.
-  # - volumes: comma-separated list of "host_path:container_path[:mode]"
-  #   bind mounts (passed straight through as Docker's own Binds: syntax)
-  # - restart_policy: "no" (default)/"always"/"on-failure"/"unless-stopped"
-  # - network_mode: string
-  # - privileged / auto_remove: bool
-  # - memory / memory_reservation / memory_swap: human-readable byte-size
-  #   strings ("512M", "1G", ...) - see PluginHelpers::DockerResources's
-  #   own doc comment, behavior matched to Ansible's own `human_to_bytes`
-  #   (binary/1024-based units despite the non-"i" K/M/G/T/P spelling).
-  #   `memory_swap: "unlimited"` (or the literal string `"-1"`) is
-  #   Ansible's own documented unlimited-swap convention.
-  # - memory_swappiness / cpu_shares / oom_score_adj / pids_limit: int
-  # - cpus: float number of CPUs, converted to Docker's own `NanoCpus`
-  #   (`cpus * 1e9`, rounded) - matches Ansible's own
-  #   `_preprocess_cpus` exactly.
-  # - cpuset_cpus / cpuset_mems: string (e.g. "0-3", "0,2")
-  # - oom_kill_disable: bool
-  #
-  # All of the above live-verified end to end (create, idempotent rerun,
-  # drift-triggers-recreate) against a real Docker Engine 29.1.3 daemon
-  # (root, full cgroups delegation, a throwaway Atlantic.net host) -
-  # `cpuset_cpus`/`oom_score_adj`/`memory_swap: "unlimited"` had
-  # initially only been command-construction-verified against a rootless
-  # Podman dev machine that couldn't exercise them properly (no `cpuset`
-  # cgroup delegated at all, and unexplained `oom_score_adj`/
-  # `memory_swap` value transformations - both confirmed as
-  # rootless-Podman-specific artifacts once re-tested against real
-  # Docker Engine as root: `cpuset_cpus`/`oom_score_adj` matched the
-  # requested value exactly and stayed idempotent, `memory_swap:
-  # "unlimited"` correctly read back as the literal `-1`).
-  # `oom_kill_disable: true` is a genuine exception: it's accepted and
-  # sent correctly, but a real, standalone kernel limitation on this
-  # particular Atlantic.net host silently discards it - confirmed
-  # identical via the native `docker` CLI itself (`docker run
-  # --oom-kill-disable` on the same host prints `WARNING: Your kernel
-  # does not support OomKillDisable. OomKillDisable discarded.` and
-  # `docker inspect` shows the field as unset), so this is not an engine
-  # divergence Ansible would avoid either - both would see the
-  # exact same discarded value on this kernel.
-  # - pull: bool, default true - pull image: if not already present locally
-  # - recreate: bool, default false - force recreate even if image/command
-  #   already match
-  # - restart: bool, default false - with state: started/healthy, restart a
-  #   matching RUNNING container (always `changed`, since the restart is
-  #   never idempotent). A matching container that is not running is just
-  #   started (real's own `not container.running` branch wins over its
-  #   restart branch), and state: present/stopped ignore the option
-  #   entirely - matches real's if/elif chain in present().
-  # - networks: JSON array of `{"name": ..., "aliases": [...], "links":
-  #   [...], "ipv4_address": ..., "ipv6_address": ...}` - additional
-  #   networks to connect the container to, beyond whatever
-  #   network_mode:/the default bridge network already attaches it to.
-  #   Sent through the krikri-docker client's Networks#connect/#disconnect
-  #   wrappers. Checked (and connected to, if missing) on every run,
-  #   including when the container already matches on image/command and
-  #   nothing else would change.
-  # - docker_host: / tls: / validate_certs: (alias tls_verify:) / cacert_path: /
-  #   cert_path: / key_path: - connect to a remote Docker daemon over
-  #   TCP(+TLS) instead of the local UNIX socket - see
-  #   PluginHelpers::DockerClient's own doc comment for exact behavior
-  #   (including tls_hostname:/DOCKER_TLS*/DOCKER_CERT_PATH support).
-  # - healthcheck: a dict ({test:, interval:, timeout:, retries:,
-  #   start_period:}) - see PluginHelpers::DockerHealthcheck's own doc
-  #   comment for the duration-string-parsing/test-normalization rules,
-  #   behavior matched to Ansible's own `parse_healthcheck`/
-  #   `normalize_healthcheck`. `test: ["NONE"]` is the real, documented
-  #   way to explicitly disable an inherited healthcheck. `start_interval:`
-  #   (Ansible's own newer addition) is NOT implemented - the
-  #   underlying `krikri-docker` library's own `HealthConfig` type has no
-  #   field for it, a real scope cut one layer below this plugin.
-  # - check_mode
-  #
-  # Idempotency compares image (leniently, see DockerRef.same?), command,
-  # entrypoint, env, labels, volumes, restart_policy, network_mode,
-  # privileged, auto_remove, ports, healthcheck, and every resource-limit
-  # param above (memory/memory_reservation/memory_swap/
-  # memory_swappiness/cpus/cpu_shares/cpuset_cpus/cpuset_mems/
-  # oom_kill_disable/oom_score_adj/pids_limit) against the existing
-  # container - each only for whichever of those params was actually
-  # given, matching Ansible's own "only compare what you told me
-  # about" behavior for any option not mentioned at all. The per-field
-  # default comparison mode is NOT uniformly strict - verified against
-  # Ansible's own module_utils source (`Option.__init__`): scalar
-  # options (restart_policy, network_mode, privileged, auto_remove, and
-  # every resource-limit param above - all `int`/`str`/`bool`-typed,
-  # Ansible's own "value" comparison_type) and the plain ordered
-  # entrypoint list default to `strict` (exact equality), but every
-  # set/dict-typed option (env, labels, volumes, ports, healthcheck)
-  # defaults to `allow_more_present` instead - a subset match where the
-  # task's own requested keys/values must be present and equal, but extra
-  # keys/values already on the real container (an image's inherited
-  # env/labels, Docker's own default-filled healthcheck timeout/retries,
-  # ports the task didn't mention) are NOT treated as drift. See
-  # comparison_mode's own doc comment - this distinction is load-bearing,
-  # not cosmetic: an earlier version of this comparison system defaulted
-  # everything to strict and it caused healthcheck: (and, under Podman
-  # specifically, env: too) to falsely recreate the container on every
-  # single rerun with zero actual drift. ports: compares both
-  # published_ports (host<->container bindings, HostIp defaulted to
-  # "0.0.0.0" the same way real Docker/Ansible do when a request left it
-  # nil) and exposed_ports (folding in the image's own declared
-  # ExposedPorts, same image-merge pattern as env: below) - see
-  # ports_match?'s own doc comment. Every other field of Ansible's
-  # own ~40-field comparison system (device_requests:, healthcheck's own
-  # start_interval:, etc) remains NOT detected and won't trigger a
-  # recreate on its own unless recreate: true is passed - a documented,
-  # deliberate scope cut given the size of that remaining surface, not an
-  # oversight. networks: is a separate exception from all of the above -
-  # it's diffed and applied even when nothing else changed, since
-  # silently ignoring it after the container already exists would make it
-  # useless on every run after the first.
-  #
-  # - comparisons: a dict (e.g. `{"networks": "strict"}`,
-  #   `{"env": "ignore"}`, `{"labels": "strict"}`) - `ignore` opts a field
-  #   out of comparison entirely; `strict`/`allow_more_present` override
-  #   a field's own default mode (see above) in either direction, for
-  #   every field this plugin actually tracks/syncs (the list above,
-  #   including ports/healthcheck/resource limits, plus networks). `comparisons:
-  #   {networks: strict}` disconnects the container from any network NOT
-  #   in networks: - verified against Ansible's own documented
-  #   behavior ("To remove a container from one or more networks, use
-  #   `networks: strict` in the `comparisons` option") - live-verified
-  #   against a real Docker daemon.
-  #
-  # Not implemented: `networks_cli_compatible:` (Ansible's "don't
-  # attach the default
-  # network when networks: is given" toggle - this plugin always leaves
-  # whatever network_mode:/Docker's own default produced alone and only
-  # ever *adds* the requested networks on top); `mac_address:` on a
-  # per-network endpoint (only ipv4_address:/ipv6_address:/aliases:/
-  # links: per network); `healthcheck.start_interval:`, `device_requests:`,
-  # `container_default_behavior:`, `api_version:` (see
-  # PluginHelpers::DockerClient).
+  # Create payloads and comparisons mirror community.docker 5.2.1's
+  # `_module_container` option table: every option real sends is sent
+  # here (Config/HostConfig keys of the same name), every compared
+  # option is compared with real's own default mode (`strict` for
+  # value/list, `allow_more_present` for set/dict), and the options
+  # real can update in place (restart_policy and the resource limits)
+  # go through POST /containers/{id}/update instead of a recreate.
   class DockerContainerPlugin < BasePlugin
     include PluginHelpers::AnsibleArgValidation
+    alias Opts = PluginHelpers::DockerContainerOptions
 
     record RequestedNetwork,
       name : String,
-      aliases : Array(String)?,
-      links : Array(String)?,
-      ipv4_address : String?,
-      ipv6_address : String? do
+      raw : JSON::Any do
       def self.from_json(json : JSON::Any) : RequestedNetwork
-        new(
-          name: json["name"].as_s,
-          aliases: json["aliases"]?.try(&.as_a.map(&.as_s)),
-          links: json["links"]?.try(&.as_a.map(&.as_s)),
-          ipv4_address: json["ipv4_address"]?.try(&.as_s?),
-          ipv6_address: json["ipv6_address"]?.try(&.as_s?),
-        )
+        new(name: json["name"].as_s, raw: json)
+      end
+
+      def [](key : String) : JSON::Any?
+        raw[key]?
+      end
+
+      def mac_address : String?
+        raw["mac_address"]?.try(&.as_s?)
+      end
+
+      def driver_opts : Hash(String, String)?
+        Opts.dict_param(raw["driver_opts"]?.try(&.to_json))
+      end
+
+      def gw_priority : Int64?
+        raw["gw_priority"]?.try(&.as_i64?)
+      end
+
+      def aliases : Array(String)?
+        raw["aliases"]?.try { |value_entry| value_entry.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
+      end
+
+      def links_raw : Array(String)?
+        raw["links"]?.try { |value_entry| value_entry.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
+      end
+
+      def ipv4 : String?
+        raw["ipv4_address"]?.try(&.as_s?)
+      end
+
+      def ipv6 : String?
+        raw["ipv6_address"]?.try(&.as_s?)
       end
     end
 
-    # Real seeds its result dict as `{"changed": False, "actions":
-    # []}`, deletes `actions` again once a real (non-check_mode,
-    # non-debug) run finishes, and then adds `container` (the inspect
-    # payload) whenever a container is present afterwards - so a normal
-    # create/rerun registers changed + container + failed, a removal
-    # registers changed + failed only, and only a check_mode run keeps
-    # the structured `actions` list. Live-verified against
-    # ansible-core 2.19.11 + community.docker 5.2.1.
-    KEY_ORDER = %w[changed actions container failed]
+    # Real seeds `{"changed": False, "actions": []}`, pops `actions`
+    # again on a real (non-check, non-debug) run, and adds `container`
+    # whenever a container is present afterwards; --diff (or debug)
+    # adds `diff`.
+    KEY_ORDER = %w[changed actions container diff failed]
 
-    # Ansible's own wrapper for a DockerException escaping the module body.
     API_ERROR_PREFIX = "An unexpected Docker error occurred: "
 
-    # Raised by the start/restart paths below with the already-formatted
-    # failure message. Real's container_start and container_restart
-    # (module_utils/module_container/module.py) each catch ANY exception
-    # from their own call and fail with "Error starting container <id>:
-    # <SDK text>" / "Error restarting container <id>: <SDK text>" - the
-    # former for a fresh create-and-start exactly as much as for starting
-    # an existing stopped container - so the SDK's APIError rendering must
-    # NOT get the generic "An unexpected Docker error occurred:" prefix
-    # here.
     class ContainerOperationFailure < Exception
     end
 
-    def execute : PluginResult
+    class ModuleFailure < Exception
+    end
+
+    # One tracked difference: name inside the diff/differences output.
+    record Difference, name : String, parameter : JSON::Any, active : JSON::Any
+
+    # Per-run accumulation mirroring real's results/diff/facts dicts.
+    class RunState
+      property changed : Bool = false # ameba:disable Naming/QueryBoolMethods
+      property actions : Array(JSON::Any) = [] of JSON::Any
+      property differences : Array(Difference) = [] of Difference
+      property diff_differences : Array(JSON::Any) = [] of JSON::Any
+      property image_different : Bool = false # ameba:disable Naming/QueryBoolMethods
+      property status : Int32? = nil
+      property output : String? = nil
+      property pulled : Array(JSON::Any) = [] of JSON::Any
+      property facts : JSON::Any? = nil
+      property warnings_list : Array(String) = [] of String
+
+      def add_diff(name : String, parameter : JSON::Any, active : JSON::Any) : Nil
+        differences << Difference.new(name, parameter, active)
+      end
+
+      def diff_before_after : {Hash(String, JSON::Any), Hash(String, JSON::Any)}
+        before = Hash(String, JSON::Any).new
+        after = Hash(String, JSON::Any).new
+        differences.each do |diff|
+          before[diff.name] = diff.active
+          after[diff.name] = diff.parameter
+        end
+        {before, after}
+      end
+    end
+
+    @run : RunState = RunState.new
+    @expected_cache : Hash(String, JSON::Any?) = Hash(String, JSON::Any?).new
+    @container_image_json : JSON::Any? = nil
+    @container_image_loaded : Bool = false
+    @image_json : JSON::Any? = nil
+    @image_loaded : Bool = false
+    @default_host_ip : String? = nil
+    @home_dir : String = ""
+    @cwd_dir : String = ""
+
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      @home_dir = ENV["HOME"]? || ""
+      @cwd_dir = Dir.current
+      check_mode = true?(@params["_ansible_check_mode"]?)
+      debug_mode = true?(@params["debug"]?)
+      diff_mode_flag = true?(@params["_ansible_diff"]?)
+      @run = RunState.new
+
       name = @params["name"]?
       unless name
         return PluginResult.new(changed: false, failed: true, msg: "missing required argument: name")
       end
 
       state = @params["state"]? || "started"
-      check_mode = true?(@params["_ansible_check_mode"]?)
-
-      # healthy_wait_timeout is type-validated for EVERY state (Ansible's
-      # argspec validation runs before any module logic - live-verified:
-      # state: stopped + healthy_wait_timeout: bogus fails in real too).
       healthy_timeout = parse_healthy_wait_timeout
       return healthy_timeout if healthy_timeout.is_a?(PluginResult)
       healthy_max_wait = healthy_timeout.as(Float64?)
 
       client, _ = PluginHelpers::DockerClient.build(@params)
       api = KrikriDocker::API.new(client)
-      existing = find_container(api, name)
 
-      return absent_shape(api, name, existing, check_mode) if state == "absent"
-
-      image_ref = @params["image"]?
-      command = parse_command
-      pull = true?(@params["pull"]?, default: true)
-      recreate_requested = true?(@params["recreate"]?)
-
-      needs_create = !existing
-      needs_recreate = recreate_needed?(api, existing, recreate_requested, image_ref, command)
-
-      if failure = missing_image_result(needs_create, needs_recreate, image_ref)
-        return failure
+      begin
+        # Preprocess (raises Opts::Fail with real's fail_json wording).
+        expected = expected_values(api)
+        if state == "absent"
+          run_absent(api, name, check_mode)
+        else
+          run_present(api, name, state, expected, healthy_max_wait, check_mode)
+        end
+      rescue ex : Opts::Fail
+        return failure_result(ex.message || "")
       end
 
-      dispatch_state(state, api, name, existing, image_ref, pull, needs_create,
-        needs_recreate, parsed_networks, healthy_max_wait, check_mode)
+      finish_result(api, name, check_mode, debug_mode, diff_mode_flag, state)
     rescue ex : PluginHelpers::DockerSdkError::ImagePullError
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")
     rescue ex : ContainerOperationFailure
       PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+    rescue ex : ModuleFailure
+      failure_result(ex.message || "")
     rescue ex : KrikriDocker::Errors::DockerAPIError
       PluginResult.new(changed: false, failed: true, msg: "#{API_ERROR_PREFIX}#{PluginHelpers::DockerSdkError.api_error_text(client, @params, ex)}")
     rescue ex : PluginHelpers::DockerClient::InvalidDockerHostError | Socket::ConnectError | Socket::Addrinfo::Error
       PluginResult.new(changed: false, failed: true, msg: PluginHelpers::DockerClient.connect_failure_text(ex, @params))
     end
 
-    # The per-state dispatch, kept out of #execute so both stay readable.
-    private def dispatch_state(
-      state : String, api : KrikriDocker::API, name : String,
-      existing : KrikriDocker::Types::ContainerSummary?, image_ref : String?, pull : Bool,
-      needs_create : Bool, needs_recreate : Bool, requested_networks : Array(RequestedNetwork),
-      healthy_max_wait : Float64?, check_mode : Bool,
-    ) : PluginResult
-      case state
-      when "started"
-        real_shape(ensure_present(api, name, existing, image_ref, pull, needs_create, needs_recreate, requested_networks, start: true, check_mode: check_mode),
-          api, name, check_mode, existing)
-      when "present"
-        real_shape(ensure_present(api, name, existing, image_ref, pull, needs_create, needs_recreate, requested_networks, start: false, check_mode: check_mode),
-          api, name, check_mode, existing)
-      when "stopped"
-        real_shape(ensure_stopped(api, name, existing, image_ref, pull, needs_create, needs_recreate, requested_networks, check_mode),
-          api, name, check_mode, existing)
-      when "healthy"
-        # Real state=healthy: the started flow, then (outside check
-        # mode) a wait for the container's health status - Ansible's
-        # wait_for_state with wait_states=['starting', 'unhealthy'],
-        # complete_states=['healthy', None], max_wait=
-        # healthy_wait_timeout (a container with NO healthcheck is
-        # immediately healthy; 'unhealthy' is a wait state, not an
-        # immediate failure). The wait loop itself lives in
-        # PluginHelpers::DockerHealthWait.
-        real_shape(wait_for_healthy_result(api, name, ensure_present(api, name, existing, image_ref, pull, needs_create, needs_recreate, requested_networks, start: true, check_mode: check_mode), healthy_max_wait, check_mode),
-          api, name, check_mode, existing)
-      else
-        # Real argspec wording and choices order (live-verified against
-        # 2.19.11 with state: bogus).
-        PluginResult.new(changed: false, failed: true,
-          msg: "value of state must be one of: absent, present, healthy, started, stopped, got: #{state}")
-      end
+    private def failure_result(msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg)
     end
 
-    # state=absent: real records no container facts here at all, even in
-    # check_mode where the container is still there afterwards.
-    private def absent_shape(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary?, check_mode : Bool,
-    ) : PluginResult
-      real_shape(ensure_absent(api, existing, check_mode), api, name, check_mode, existing, removed: true)
-    end
-
-    # Turns an internal result (which carries a prose msg) into the
-    # registered shape Ansible's docker_container produces: the structured
-    # `actions` list in check_mode/debug only, and `container` (the
-    # daemon's raw inspect payload) whenever a container is present
-    # afterwards. A failed result is passed through untouched - Ansible's
-    # fail_json shape is already PluginResult's default.
-    private def real_shape(
-      result : PluginResult, api : KrikriDocker::API, name : String, check_mode : Bool,
-      existing : KrikriDocker::Types::ContainerSummary?, removed : Bool = false,
-    ) : PluginResult
-      return result if result.failed?
-
-      debug_mode = true?(@params["debug"]?)
-      previous_id = existing.try(&.id)
-
-      # Ansible's state=absent path never records container facts, even in
-      # check_mode where the container is still there afterwards.
-      facts = removed ? nil : container_inspect_json(api, name)
-      final = PluginResult.new(changed: result.changed?, failed: false, failed_flag: false)
+    private def finish_result(api : KrikriDocker::API, name : String, check_mode : Bool, debug_mode : Bool, diff_mode_flag : Bool, state : String) : PluginResult
+      final = PluginResult.new(changed: @run.changed, failed: false, failed_flag: false)
       final.key_order = KEY_ORDER
-      final.extra["actions"] = check_mode_actions(result.msg.to_s, name, previous_id,
-        existing.try(&.state) == "running") if check_mode || debug_mode
-      final.extra["container"] = facts if facts
+      if check_mode || debug_mode
+        acts = [] of JSON::Any
+        acts.concat(@run.pulled)
+        acts.concat(@run.actions)
+        final.extra["actions"] = JSON::Any.new(acts)
+      end
+      facts = @run.facts
+      final.extra["container"] = facts if facts && !facts.raw.nil?
+      if diff_mode_flag || debug_mode
+        before, after = @run.diff_before_after
+        diff = {} of String => JSON::Any
+        diff["before"] = JSON::Any.new(before)
+        diff["after"] = JSON::Any.new(after)
+        unless @run.diff_differences.empty?
+          diff["differences"] = JSON::Any.new(@run.diff_differences)
+        end
+        diff["image_different"] = JSON::Any.new(true) if @run.image_different
+        final.extra["diff"] = JSON::Any.new(diff)
+      end
+      final.extra["status"] = JSON::Any.new(@run.status) if @run.status
+      unless @run.warnings_list.empty?
+        final.extra["warnings"] = JSON::Any.new(@run.warnings_list.map { |warning_text| JSON::Any.new(warning_text) })
+      end
       final
     end
 
-    # Ansible's action dicts, per operation. They carry the parameters real
-    # would have sent to the daemon; the create action's payload is the
-    # set of options the task actually gave, each under its own
-    # Docker-API key, plus the stdio flags real itself always sends (its
-    # AttachStdin/OpenStdin handling above this layer). An option the
-    # task never mentioned contributes no key at all - which is why a
-    # plain create records only Cmd..OpenStdin, Image and ExposedPorts.
-    private def check_mode_actions(
-      msg : String, name : String, previous_id : String?, previous_running : Bool,
-    ) : JSON::Any
-      actions = [] of JSON::Any
+    # ---- expected-value computation (real's preprocess/get_expected) ----
 
-      if msg.includes?("would be created") || msg.includes?("would be recreated")
-        # Real records a create as ONE action - starting a freshly
-        # created container is part of it, not a separate entry. A
-        # recreate over a RUNNING container stops it first, and records
-        # that stop as its own action ahead of the removal (a container
-        # that is already stopped gets no stopped action at all).
-        if msg.includes?("recreated")
-          actions << stopped_action(previous_id) if previous_running
-          actions << removed_action(previous_id)
-        end
-        actions << created_action(name)
-      elsif msg.includes?("would be stopped")
-        actions << stopped_action(previous_id)
-      elsif msg.includes?("would be restarted")
-        actions << restarted_action(previous_id)
-      elsif msg.includes?("would be started")
-        actions << started_action(previous_id)
-      elsif msg.includes?("would be removed")
-        actions << removed_action(previous_id)
-      end
-
-      JSON::Any.new(actions)
+    private def has?(field : String) : Bool
+      @params.has_key?(field) && !@params[field].nil?
     end
 
-    private def removed_action(container_id : String?) : JSON::Any
-      JSON::Any.new({
-        "removed"      => JSON::Any.new(container_id || ""),
-        "volume_state" => JSON::Any.new(false),
-        "link"         => JSON::Any.new(false),
-        "force"        => JSON::Any.new(true?(@params["force_kill"]?)),
-      })
+    private def str_param(field : String) : String?
+      has?(field) ? @params[field] : nil
     end
 
-    private def started_action(container_id : String?) : JSON::Any
-      JSON::Any.new({"started" => JSON::Any.new(container_id || "")})
+    private def bool_param(field : String) : Bool?
+      return nil unless has?(field)
+      true?(@params[field]?)
     end
 
-    # Same shape as stopped_action: real's container_restart records the
-    # raw stop_timeout: option (null when the task never set it), not the
-    # defaulted timeout it hands the daemon.
-    private def restarted_action(container_id : String?) : JSON::Any
-      JSON::Any.new({
-        "restarted" => JSON::Any.new(container_id || ""),
-        "timeout"   => stop_timeout_action_value,
-      })
+    private def int_param(field : String) : Int64?
+      return nil unless has?(field)
+      @params[field].to_i64?
     end
 
-    # Ansible's own `timeout` is the stop_timeout: option, which has no
-    # default - a task that never set it records an explicit null.
-    private def stopped_action(container_id : String?) : JSON::Any
-      JSON::Any.new({
-        "stopped" => JSON::Any.new(container_id || ""),
-        "timeout" => stop_timeout_action_value,
-      })
+    private def list_param(field : String) : Array(String)?
+      return nil unless has?(field)
+      Opts.list_param(@params[field]?)
     end
 
-    # stop_timeout: is an int option, so real's action dict carries a
-    # JSON number (live-verified: `"timeout": 7`, not `"7"`); params
-    # reach a plugin as strings, hence the conversion here rather than in
-    # both action builders.
-    private def stop_timeout_action_value : JSON::Any
-      raw = @params["stop_timeout"]?
-      raw ? JSON::Any.new(raw.to_i64) : JSON::Any.new(nil)
+    private def dict_param(field : String) : Hash(String, String)?
+      return nil unless has?(field)
+      Opts.dict_param(@params[field]?)
     end
 
-    private def created_action(name : String) : JSON::Any
-      JSON::Any.new({
-        "created"           => JSON::Any.new("Created container"),
-        "create_parameters" => create_parameters(name),
-        "networks"          => JSON.parse("{}"),
-      })
+    private def raw_json_array(field : String) : Array(JSON::Any)?
+      return nil unless has?(field)
+      Opts.raw_list_json(@params[field]?)
     end
 
-    # The create payload real records in check mode: its own argv list,
-    # the stdio flags Ansible always sends itself, and then - for every
-    # option the task actually gave - that option's Docker-API key with
-    # the very value the non-check create path sends. Key order is Ansible's
-    # own option order (its OptionGroup list in module_utils), not this
-    # plugin's internal one, and an option the task never gave is simply
-    # absent - so a plain create records only Cmd..OpenStdin, Image and
-    # the always-present ExposedPorts (Ansible's port preprocess seeds that
-    # one even with no ports at all, hence `{}` rather than a missing key).
-    private def create_parameters(name : String) : JSON::Any
-      params = {
-        "Cmd"          => json_string_list(parse_command || [] of String),
-        "AttachStdout" => JSON::Any.new(true),
-        "AttachStderr" => JSON::Any.new(true),
-        "AttachStdin"  => JSON::Any.new(false),
-        "StdinOnce"    => JSON::Any.new(false),
-        "OpenStdin"    => JSON::Any.new(nil),
-      }
-      if env = container_env
-        params["Env"] = json_string_list(env)
-      end
-      params["Hostname"] = JSON::Any.new(@params["hostname"]) if @params["hostname"]?
-      params["Image"] = JSON::Any.new(@params["image"]? || "")
-      if labels = parsed_key_value_param("labels")
-        params["Labels"] = json_string_map(labels)
-      end
-      params["HostConfig"] = create_host_config if create_host_config_given?
-      # Bind mounts land in HostConfig.Binds; Ansible still records the
-      # (empty) Volumes mapping for them.
-      params["Volumes"] = JSON.parse("{}") if @params["volumes"]?
-      params["ExposedPorts"] = json_exposed_ports
-      JSON::Any.new(params)
+    private def compat_mode? : Bool
+      @params["container_default_behavior"]? == "compatibility"
     end
 
-    private def json_string_list(values : Array(String)) : JSON::Any
-      JSON::Any.new(values.map { |value| JSON::Any.new(value) })
-    end
-
-    private def json_string_map(values : Hash(String, String)) : JSON::Any
-      JSON::Any.new(values.map { |key, value| {key, JSON::Any.new(value)} }.to_h)
-    end
-
-    private def json_exposed_ports : JSON::Any
-      exposed, _bindings = build_ports
-      JSON::Any.new(exposed.map { |key, _| {key, JSON.parse("{}")} }.to_h)
-    end
-
-    # True when the task gave at least one option Ansible would place in
-    # the create payload's HostConfig - Ansible only emits that key at all
-    # once something lands in it.
-    private def create_host_config_given? : Bool
-      %w[auto_remove cpuset_cpus cpuset_mems cpu_shares cpus memory memory_reservation
-        memory_swap memory_swappiness network_mode oom_kill_disable oom_score_adj pids_limit
-        privileged restart_policy volumes ports published_ports].any? { |field| @params[field]? }
-    end
-
-    # Ansible's HostConfig for the create payload, in Ansible's own option
-    # order (its OptionGroup list). Same rule as the outer dict: an
-    # option the task never mentioned contributes no key.
-    private def create_host_config : JSON::Any
-      config = {} of String => JSON::Any
-      config["AutoRemove"] = JSON::Any.new(true?(@params["auto_remove"]?)) if @params["auto_remove"]?
-      add_resource_limits(config)
-      add_process_limits(config)
-      add_bind_and_policy_entries(config)
-      JSON::Any.new(config)
-    end
-
-    private def add_resource_limits(config : Hash(String, JSON::Any)) : Nil
-      config["CpusetCpus"] = JSON::Any.new(@params["cpuset_cpus"]) if @params["cpuset_cpus"]?
-      config["CpusetMems"] = JSON::Any.new(@params["cpuset_mems"]) if @params["cpuset_mems"]?
-      if cpu_shares = @params["cpu_shares"]?
-        config["CpuShares"] = JSON::Any.new(cpu_shares.to_i64)
-      end
-      if cpus = @params["cpus"]?
-        config["NanoCpus"] = JSON::Any.new(PluginHelpers::DockerResources.cpus_to_nano_cpus(cpus.to_f))
-      end
-      if memory = @params["memory"]?
-        config["Memory"] = JSON::Any.new(PluginHelpers::DockerResources.human_to_bytes(memory))
-      end
-      if memory_reservation = @params["memory_reservation"]?
-        config["MemoryReservation"] = JSON::Any.new(PluginHelpers::DockerResources.human_to_bytes(memory_reservation))
-      end
-      if memory_swap = @params["memory_swap"]?
-        config["MemorySwap"] = JSON::Any.new(PluginHelpers::DockerResources.memory_swap_to_bytes(memory_swap))
-      end
-      if memory_swappiness = @params["memory_swappiness"]?
-        config["MemorySwappiness"] = JSON::Any.new(memory_swappiness.to_i64)
+    private def default_value(field : String) : JSON::Any?
+      return nil unless compat_mode?
+      case field
+      when "auto_remove", "init", "interactive", "paused", "privileged", "read_only", "tty" then JSON::Any.new(false)
+      when "detach"                                                                         then JSON::Any.new(true)
+      when "memory"                                                                         then JSON::Any.new(0_i64)
       end
     end
 
-    private def add_process_limits(config : Hash(String, JSON::Any)) : Nil
-      config["NetworkMode"] = JSON::Any.new(@params["network_mode"]) if @params["network_mode"]?
-      config["OomKillDisable"] = JSON::Any.new(true?(@params["oom_kill_disable"]?)) if @params["oom_kill_disable"]?
-      if oom_score_adj = @params["oom_score_adj"]?
-        config["OomScoreAdj"] = JSON::Any.new(oom_score_adj.to_i64)
-      end
-      if pids_limit = @params["pids_limit"]?
-        config["PidsLimit"] = JSON::Any.new(pids_limit.to_i64)
-      end
-      config["Privileged"] = JSON::Any.new(true?(@params["privileged"]?)) if @params["privileged"]?
+    private def check_mode? : Bool
+      true?(@params["_ansible_check_mode"]?)
     end
 
-    private def add_bind_and_policy_entries(config : Hash(String, JSON::Any)) : Nil
-      if restart_policy = @params["restart_policy"]?
-        config["RestartPolicy"] = JSON::Any.new({
-          "Name"              => JSON::Any.new(restart_policy),
-          "MaximumRetryCount" => JSON::Any.new(nil),
-        })
-      end
-      config["Binds"] = json_string_list(parse_volumes(@params["volumes"]?) || [] of String) if @params["volumes"]?
-      if ports_param_raw
-        _exposed, port_bindings = build_ports
-        bindings = Hash(String, JSON::Any).new
-        port_bindings.each do |port, port_entries|
-          bindings[port] = JSON::Any.new(port_entries.map do |binding|
-            JSON::Any.new({
-              "HostIp"   => JSON::Any.new(binding.host_ip.presence || "0.0.0.0"),
-              "HostPort" => JSON::Any.new(binding.host_port),
-            })
-          end)
-        end
-        config["PortBindings"] = JSON::Any.new(bindings)
-      end
+    private def debug? : Bool
+      true?(@params["debug"]?)
     end
 
-    private def container_inspect_json(api : KrikriDocker::API, name : String) : JSON::Any?
-      api.containers.inspect_json(name)
-    rescue KrikriDocker::Errors::DockerAPIError
-      nil
+    private def force_kill? : Bool
+      v = @params["force_kill"]? || @params["forcekill"]?
+      true?(v)
     end
 
-    # Parses healthy_wait_timeout (float, default 300; <= 0 means wait
-    # forever - Ansible module.py's own convention). Non-numeric values
-    # fail with Ansible's argspec conversion wording (live-verified).
-    # Returns Float64? on success or a failed PluginResult on invalid input.
+    private def keep_volumes? : Bool
+      return true unless has?("keep_volumes")
+      true?(@params["keep_volumes"]?)
+    end
+
     private def parse_healthy_wait_timeout : Float64? | PluginResult
       raw = @params["healthy_wait_timeout"]? || return 300.0
       parsed = raw.to_f64?
@@ -589,954 +277,1881 @@ module Krikri
       parsed <= 0 ? nil : parsed
     end
 
-    private def recreate_needed?(
-      api : KrikriDocker::API, existing : KrikriDocker::Types::ContainerSummary?,
-      recreate_requested : Bool, image_ref : String?, command : Array(String)?,
-    ) : Bool
-      existing ? recreate_requested || !matches?(api, existing, image_ref, command) : false
-    end
-
-    private def missing_image_result(needs_create : Bool, needs_recreate : Bool, image_ref : String?) : PluginResult?
-      if needs_create && !image_ref
-        return PluginResult.new(changed: false, failed: true, msg: "Cannot create container when image is not specified!")
-      end
-      if needs_recreate && !image_ref
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Cannot recreate container when image is not specified or cannot be extracted from current container!")
-      end
-      nil
-    end
-
-    private def ensure_present(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary?,
-      image_ref : String?, pull : Bool, needs_create : Bool, needs_recreate : Bool,
-      requested_networks : Array(RequestedNetwork), start : Bool, check_mode : Bool,
-    ) : PluginResult
-      if needs_create
-        return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be created#{started_suffix(start)}") if check_mode
-
-        _container_id, connected, disconnected = create_new_container(api, name, image_ref, pull, requested_networks, start)
-        return PluginResult.new(changed: true, failed: false, msg: "Created#{started_suffix(start)} container #{name}#{network_suffix(connected, disconnected)}")
-      end
-
-      existing = existing || raise "BUG: existing container missing"
-
-      if needs_recreate
-        return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be recreated") if check_mode
-
-        _id, connected, disconnected = recreate_container(api, name, existing, image_ref, pull, requested_networks, start)
-        return PluginResult.new(changed: true, failed: false, msg: "Recreated container #{name}#{network_suffix(connected, disconnected)}")
-      end
-
-      if start && !container_running?(api, existing.id)
-        return start_existing(api, name, existing, requested_networks, check_mode)
-      end
-
-      if start && true?(@params["restart"]?)
-        return restart_existing(api, name, existing, requested_networks, check_mode)
-      end
-
-      no_op_networks_result(api, existing.id, requested_networks, check_mode, "Container #{name} already #{start ? "started" : "present"}")
-    end
-
-    private def ensure_stopped(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary?,
-      image_ref : String?, pull : Bool, needs_create : Bool, needs_recreate : Bool,
-      requested_networks : Array(RequestedNetwork), check_mode : Bool,
-    ) : PluginResult
-      if needs_create
-        return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be created (stopped)") if check_mode
-
-        _container_id, connected, disconnected = create_new_container(api, name, image_ref, pull, requested_networks, start: false)
-        return PluginResult.new(changed: true, failed: false, msg: "Created container #{name} (stopped)#{network_suffix(connected, disconnected)}")
-      end
-
-      existing = existing || raise "BUG: existing container missing"
-
-      if needs_recreate
-        return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be recreated (stopped)") if check_mode
-
-        _id, connected, disconnected = recreate_container(api, name, existing, image_ref, pull, requested_networks, start: false)
-        return PluginResult.new(changed: true, failed: false, msg: "Recreated container #{name} (stopped)#{network_suffix(connected, disconnected)}")
-      end
-
-      if container_running?(api, existing.id)
-        return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be stopped") if check_mode
-
-        api.containers.stop(existing.id)
-        connected, disconnected = sync_networks!(api, existing.id, requested_networks)
-        return PluginResult.new(changed: true, failed: false, msg: "Stopped container #{name}#{network_suffix(connected, disconnected)}")
-      end
-
-      no_op_networks_result(api, existing.id, requested_networks, check_mode, "Container #{name} already stopped")
-    end
-
-    private def started_suffix(start : Bool) : String
-      start ? " and started" : ""
-    end
-
-    # state=healthy's wait phase. Ansible passes the container id it
-    # already holds from its present() flow into wait_for_state; here
-    # the id is re-derived from a name lookup (the ensure_present
-    # result doesn't carry it). If the container vanished in that
-    # window (real cannot hit this - it never re-looks-up by name),
-    # the lookup falls back to Ansible's own vanished-container failure
-    # wording, with the name standing in for the id it would have
-    # used. Skipped in check mode and when the started flow already
-    # failed, matching real (`state == 'healthy' and not check_mode`).
-    private def wait_for_healthy_result(
-      api : KrikriDocker::API, name : String, base : PluginResult,
-      max_wait : Float64?, check_mode : Bool,
-    ) : PluginResult
-      return base if check_mode || base.failed?
-
-      container = find_container(api, name)
-      unless container
-        return failed_wait_result(
-          %(Encontered vanished container while waiting for container "#{name}"), nil)
-      end
-      container_id = container.id
-
-      inspect_fn = PluginHelpers::DockerHealthWait::InspectFn.new do
-        # Raw JSON rather than api.containers.inspect: Ansible's wait loop
-        # carries the FULL raw inspect dict into the result's
-        # `container:` key, and the typed ContainerInspectResponse
-        # drops fields Ansible keeps.
-        api.containers.inspect_json(container_id)
-      rescue ex : KrikriDocker::Errors::DockerAPIError
-        # Ansible's get_container_by_id: NotFound => None (the vanished
-        # container failure), any other inspect error =>
-        # "Error inspecting container: <error>".
-        next nil if ex.status_code == 404
-        raise PluginHelpers::DockerHealthWait::Failure.new("Error inspecting container: #{ex.message}")
-      end
-      sleep_fn = PluginHelpers::DockerHealthWait::SleepFn.new { |delay| sleep(delay) }
-
-      begin
-        final_inspect = PluginHelpers::DockerHealthWait.wait_for_healthy(container_id, max_wait, inspect_fn, sleep_fn)
-      rescue ex : PluginHelpers::DockerHealthWait::Failure
-        return failed_wait_result(ex.message || "container health check failed", ex.container_json)
-      end
-
-      # Real replaces self.facts with the wait's final inspect result,
-      # which is what lands in the module result's `container:` key.
-      base.extra["container"] = final_inspect
-      base
-    end
-
-    private def failed_wait_result(msg : String, container_json : JSON::Any?) : PluginResult
-      result = PluginResult.new(changed: false, failed: true, msg: msg)
-      result.extra["container"] = container_json if container_json
-      result
-    end
-
-    # Shared by both ensure_present and ensure_stopped: create the
-    # container (pulling the image first when pull: is set), optionally
-    # start it, and connect any requested networks.
-    private def create_new_container(
-      api : KrikriDocker::API, name : String, image_ref : String?, pull : Bool,
-      requested_networks : Array(RequestedNetwork), start : Bool,
-    )
-      config = build_container_config(image_ref || raise "image is required to create a new container")
-      ensure_image_pulled(api, image_ref || raise "image is required to create a new container") if pull
-      resp = api.containers.create(name, config)
-      start_container!(api, resp.id) if start
-      connected, disconnected = sync_networks!(api, resp.id, requested_networks)
-      {resp.id, connected, disconnected}
-    end
-
-    # Shared by both ensure_present and ensure_stopped: replace an
-    # existing container with a fresh one from the same config (stop it
-    # first when running, delete, re-pull when pull: is set, create,
-    # optionally start, connect requested networks).
-    private def recreate_container(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary,
-      image_ref : String?, pull : Bool, requested_networks : Array(RequestedNetwork), start : Bool,
-    )
-      config = build_container_config(image_ref || raise "image is required to create a new container")
-      api.containers.stop(existing.id) if existing.state == "running"
-      api.containers.delete(existing.id, force: true)
-      ensure_image_pulled(api, image_ref || raise "image is required to create a new container") if pull
-      resp = api.containers.create(name, config)
-      start_container!(api, resp.id) if start
-      connected, disconnected = sync_networks!(api, resp.id, requested_networks)
-      {resp.id, connected, disconnected}
-    end
-
-    # The one start call every state=started flow funnels through, so the
-    # failure wording matches real's container_start exactly (see
-    # ContainerOperationFailure above).
-    private def start_container!(api : KrikriDocker::API, container_id : String) : Nil
-      api.containers.start(container_id)
-    rescue ex : KrikriDocker::Errors::DockerAPIError
-      raise ContainerOperationFailure.new("Error starting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
-    end
-
-    private def start_existing(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary,
-      requested_networks : Array(RequestedNetwork), check_mode : Bool,
-    ) : PluginResult
-      return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be started") if check_mode
-
-      begin
-        api.containers.start(existing.id)
-      rescue ex : KrikriDocker::Errors::DockerAPIError
-        # HTTP 304 Not Modified - the container was started between the
-        # state read above and the start call (or is already running
-        # under a different state spelling like "restarting").
-        # Ansible's docker_container treats a 304 on start as a no-op
-        # success, not an error (grycap.chronos' warm rerun: "Docker API
-        # error: Code: 304 Message: No response body" failed the task
-        # where ansible-playbook's warm run reported ok).
-        unless ex.message.try(&.includes?("Code: 304"))
-          raise ContainerOperationFailure.new("Error starting container #{existing.id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
-        end
-        connected, disconnected = sync_networks!(api, existing.id, requested_networks)
-        return PluginResult.new(changed: false, failed: false, msg: "Container #{name} already started#{network_suffix(connected, disconnected)}")
-      end
-      connected, disconnected = sync_networks!(api, existing.id, requested_networks)
-      PluginResult.new(changed: true, failed: false, msg: "Started container #{name}#{network_suffix(connected, disconnected)}")
-    end
-
-    # restart: true on a matching running container. Ansible's present()
-    # reaches this only from its own `elif state in ("started",
-    # "healthy") and self.param_restart` branch - i.e. never for a
-    # container that is not running (the start branch above wins, which
-    # is why that check comes first here too), and never for
-    # state: present/stopped (ensure_present is only called with
-    # start: true for the started/healthy states). Real reports the
-    # restart through container_restart, which always sets
-    # results["changed"] = True, restart being non-idempotent by
-    # definition.
-    private def restart_existing(
-      api : KrikriDocker::API, name : String, existing : KrikriDocker::Types::ContainerSummary,
-      requested_networks : Array(RequestedNetwork), check_mode : Bool,
-    ) : PluginResult
-      return PluginResult.new(changed: true, failed: false, msg: "Container #{name} would be restarted") if check_mode
-
-      connected, disconnected = sync_networks!(api, existing.id, requested_networks)
-      restart_container!(api, existing.id)
-      PluginResult.new(changed: true, failed: false, msg: "Restarted container #{name}#{network_suffix(connected, disconnected)}")
-    end
-
-    # Docker's restart endpoint is a stop followed by a start (with the
-    # daemon's own default stop timeout, which is what real's
-    # `stop_timeout or 10` resolves to as well), so the two typed
-    # endpoint calls reproduce it without reaching under the
-    # krikri-docker shard's API.
-    private def restart_container!(api : KrikriDocker::API, container_id : String) : Nil
-      api.containers.stop(container_id)
-      api.containers.start(container_id)
-    rescue ex : KrikriDocker::Errors::DockerAPIError
-      raise ContainerOperationFailure.new("Error restarting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
-    end
-
-    # Shared tail for the "nothing about image/command/run-state needs to
-    # change" branch of both ensure_present and ensure_stopped - still
-    # connects any missing requested networks (see the class doc comment)
-    # and folds that into changed:/msg: if it did anything.
-    private def no_op_networks_result(
-      api : KrikriDocker::API, container_id : String,
-      requested_networks : Array(RequestedNetwork), check_mode : Bool, base_msg : String,
-    ) : PluginResult
-      unless check_mode
-        connected, disconnected = sync_networks!(api, container_id, requested_networks)
-        return PluginResult.new(changed: true, failed: false, msg: "#{base_msg}#{network_suffix(connected, disconnected)}") unless connected.empty? && disconnected.empty?
-      end
-
-      PluginResult.new(changed: false, failed: false, msg: base_msg)
-    end
-
-    private def ensure_absent(api : KrikriDocker::API, existing : KrikriDocker::Types::ContainerSummary?, check_mode : Bool) : PluginResult
-      unless existing
-        return PluginResult.new(changed: false, failed: false, msg: "Container already absent")
-      end
-
-      display_name = existing.names.first?.try(&.lchop('/')) || existing.id
-      return PluginResult.new(changed: true, failed: false, msg: "Container #{display_name} would be removed") if check_mode
-
-      api.containers.stop(existing.id) if existing.state == "running"
-      api.containers.delete(existing.id, force: true)
-      PluginResult.new(changed: true, failed: false, msg: "Removed container #{display_name}")
-    end
-
-    # Idempotency scope cut - see the class doc comment. Only compares
-    # whichever of image_ref/command/entrypoint/env/labels/volumes/
-    # restart_policy/network_mode/privileged/auto_remove was actually
-    # given ("only compare what you told me about" - matches
-    # Ansible's own general behavior for any option not mentioned at
-    # all). ports/healthcheck/resource-limits/etc remain a real,
-    # documented scope cut (see the class doc comment) - ports in
-    # particular is genuinely gnarly to compare (Docker's own inspect
-    # output fills in HostIp defaults like "0.0.0.0" the request may
-    # have left nil), not folded into this pass.
-    private def matches?(api : KrikriDocker::API, existing : KrikriDocker::Types::ContainerSummary, image_ref : String?, command : Array(String)?) : Bool
-      if image_ref && !PluginHelpers::DockerRef.same?(existing.image, image_ref)
-        return false
-      end
-
-      if command
-        # real compares `command` as a LIST (`Option` value_type="list",
-        # comparison strict) against the container's own Config.Cmd -
-        # not as a joined string, which would misread an element
-        # containing a space as several.
-        actual = api.containers.inspect(existing.id).config.try(&.cmd) || [] of String
-        return false unless actual == command
-      end
-
-      return true unless extra_fields_given?
-
-      extra_fields_match?(api, api.containers.inspect(existing.id), image_ref)
-    end
-
-    EXTRA_COMPARISON_FIELDS = %w[entrypoint env labels volumes restart_policy network_mode privileged auto_remove ports published_ports healthcheck
-      memory memory_reservation memory_swap memory_swappiness cpus cpu_shares cpuset_cpus cpuset_mems
-      oom_kill_disable oom_score_adj pids_limit]
-
-    private def extra_fields_given? : Bool
-      EXTRA_COMPARISON_FIELDS.any? { |field| @params[field]? }
-    end
-
-    # Ansible's own per-field comparison default is NOT uniformly
-    # `strict` - verified against the real module_utils source
-    # (`Option.__init__` in `_module_container/base.py`): scalar
-    # ("value") options and plain ordered `list`s (entrypoint) default to
-    # `strict` (exact equality), but every `set`/`dict`-typed option
-    # (env, labels, volumes, ports, healthcheck) defaults to
-    # `allow_more_present` instead - a subset match where the task's own
-    # requested keys/values must be present and equal, but EXTRA
-    # keys/values already on the real container (e.g. Docker's own
-    # default-filled healthcheck timeout/retries, or an image's inherited
-    # env/labels) are NOT treated as drift. Getting this wrong isn't
-    # cosmetic: found live testing `healthcheck:` - a container created
-    # with only `interval:`/`test:` given got `timeout:`/`retries:`
-    # filled in by Docker's own daemon defaults, and comparing those
-    # against a naive "strict-by-default" implementation recreated the
-    # container on every single rerun despite zero actual drift.
-    # `comparisons: {<field>: strict}` explicitly overrides an
-    # allow_more_present-by-default field to exact-equality instead
-    # (Ansible's own supported override direction); `ignore` always
-    # wins regardless of the field's default. The comparisons dict's
-    # own keys go through the option's alias map in real
-    # (_parse_comparisons: `ports` resolves to `published_ports`), so
-    # both spellings are looked up for the ports field.
-    private def comparison_mode(field : String, default : String) : String
+    # Comparison mode lookup, with real's alias resolution and the
+    # `*` wildcard. Caller validates values first.
+    private def comparison_mode(field : String, default : String) : String # ameba:disable Metrics/CyclomaticComplexity
       raw = @params["comparisons"]?
       return default unless raw
-      parsed = JSON.parse(raw) rescue nil
-      return default unless parsed
-      keys = COMPARISON_KEY_ALIASES[field]? || [field]
-      keys.each do |key|
-        if value = parsed[key]?.try(&.as_s?)
-          return value
+      parsed = JSON.parse(raw) rescue return default
+      h = parsed.as_h?
+      return default unless h
+      canonical = Opts::ALIASES[field]? || field
+      if (v = h[field]?.try(&.as_s?)) && !v.empty?
+        return v
+      end
+      Opts::ALIASES.each do |alias_name, target|
+        if target == canonical && (v = h[alias_name]?.try(&.as_s?)) && !v.empty?
+          return v
         end
+      end
+      if (v = h["*"]?.try(&.as_s?)) && !v.empty? && canonical != "networks"
+        return v
       end
       default
     end
 
-    COMPARISON_KEY_ALIASES = {"ports" => ["ports", "published_ports"]}
-
-    private def extra_fields_match?(api : KrikriDocker::API, inspected : KrikriDocker::Types::ContainerInspectResponse, image_ref : String?) : Bool
-      config = inspected.config
-      host_config = inspected.host_config
-
-      return false unless config_fields_match?(api, config, image_ref)
-      return false unless volumes_match?(host_config)
-      return false unless simple_host_fields_match?(host_config)
-      return false unless comparison_fields_match?(api, config, host_config, image_ref)
-      return false unless resource_fields_match?(host_config)
-      true
-    end
-
-    private def config_fields_match?(api : KrikriDocker::API, config : KrikriDocker::Types::ContainerConfig, image_ref : String?) : Bool
-      return false unless entrypoint_matches?(config)
-      return false unless env_matches?(api, config, image_ref)
-      return false unless labels_matches?(config)
-      true
-    end
-
-    private def entrypoint_matches?(config : KrikriDocker::Types::ContainerConfig) : Bool
-      entrypoint = @params["entrypoint"]?
-      return true unless entrypoint
-      mode = comparison_mode("entrypoint", "strict")
-      return true if mode == "ignore"
-
-      requested = parse_entrypoint || [] of String
-      actual = config.entrypoint || [] of String
-      mode == "strict" ? actual == requested : requested.all? { |e| actual.includes?(e) }
-    end
-
-    private def env_matches?(api : KrikriDocker::API, config : KrikriDocker::Types::ContainerConfig, image_ref : String?) : Bool
-      env_json = @params["env"]?
-      return true unless env_json
-      mode = comparison_mode("env", "allow_more_present")
-      return true if mode == "ignore"
-
-      expected = expected_env(api, image_ref, parsed_key_value_param("env") || Hash(String, String).new)
-      actual = (config.env || [] of String).to_set
-      mode == "strict" ? actual == expected : expected.subset_of?(actual)
-    end
-
-    private def labels_matches?(config : KrikriDocker::Types::ContainerConfig) : Bool
-      labels_json = @params["labels"]?
-      return true unless labels_json
-      mode = comparison_mode("labels", "allow_more_present")
-      return true if mode == "ignore"
-
-      requested = parsed_key_value_param("labels") || Hash(String, String).new
-      actual = config.labels || Hash(String, String).new
-      mode == "strict" ? actual == requested : dict_subset?(requested, actual)
-    end
-
-    private def volumes_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      requested = parse_volumes(@params["volumes"]?)
-      return true unless requested
-      mode = comparison_mode("volumes", "allow_more_present")
-      return true if mode == "ignore"
-
-      requested = parse_volumes(@params["volumes"]?).try(&.to_set) || Set(String).new
-      actual = (host_config.binds || [] of String).to_set
-      mode == "strict" ? actual == requested : requested.subset_of?(actual)
-    end
-
-    private def simple_host_fields_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      return false unless restart_policy_matches?(host_config)
-      return false unless network_mode_matches?(host_config)
-      return false unless bool_field_matches?("privileged", host_config.privileged)
-      return false unless bool_field_matches?("auto_remove", host_config.auto_remove)
-      true
-    end
-
-    private def restart_policy_matches?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      policy_name = @params["restart_policy"]?
-      return true unless policy_name && comparison_mode("restart_policy", "strict") != "ignore"
-      host_config.restart_policy.try(&.name) == policy_name
-    end
-
-    private def network_mode_matches?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      network_mode = @params["network_mode"]?
-      return true unless network_mode && comparison_mode("network_mode", "strict") != "ignore"
-      host_config.network_mode == network_mode
-    end
-
-    private def bool_field_matches?(field : String, actual : Bool?) : Bool
-      return true unless @params[field]? && comparison_mode(field, "strict") != "ignore"
-      !!actual == true?(@params[field]?)
-    end
-
-    private def comparison_fields_match?(api : KrikriDocker::API, config : KrikriDocker::Types::ContainerConfig, host_config : KrikriDocker::Types::HostConfig, image_ref : String?) : Bool
-      return false unless ports_field_matches?(api, config, host_config, image_ref)
-      return false unless healthcheck_field_matches?(config)
-      true
-    end
-
-    private def ports_field_matches?(api : KrikriDocker::API, config : KrikriDocker::Types::ContainerConfig, host_config : KrikriDocker::Types::HostConfig, image_ref : String?) : Bool
-      return true unless ports_param_raw
-      mode = comparison_mode("ports", "allow_more_present")
-      mode == "ignore" || ports_match?(api, config, host_config, image_ref, strict: mode == "strict")
-    end
-
-    private def healthcheck_field_matches?(config : KrikriDocker::Types::ContainerConfig) : Bool
-      healthcheck_json = @params["healthcheck"]?
-      return true unless healthcheck_json
-      mode = comparison_mode("healthcheck", "allow_more_present")
-      mode == "ignore" || healthcheck_matches?(config.healthcheck, healthcheck_json, strict: mode == "strict")
-    end
-
-    private def resource_fields_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      return false unless resource_memory_match?(host_config)
-      return false unless resource_cpu_match?(host_config)
-      return false unless resource_cpuset_match?(host_config)
-      return false unless resource_pids_match?(host_config)
-      true
-    end
-
-    private def resource_memory_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      if (memory = @params["memory"]?) && comparison_mode("memory", "strict") != "ignore"
-        return false unless host_config.memory == PluginHelpers::DockerResources.human_to_bytes(memory)
-      end
-
-      if (memory_reservation = @params["memory_reservation"]?) && comparison_mode("memory_reservation", "strict") != "ignore"
-        return false unless host_config.memory_reservation == PluginHelpers::DockerResources.human_to_bytes(memory_reservation)
-      end
-
-      if (memory_swap = @params["memory_swap"]?) && comparison_mode("memory_swap", "strict") != "ignore"
-        return false unless host_config.memory_swap == PluginHelpers::DockerResources.memory_swap_to_bytes(memory_swap)
-      end
-
-      true
-    end
-
-    private def resource_cpu_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      if (memory_swappiness = @params["memory_swappiness"]?) && comparison_mode("memory_swappiness", "strict") != "ignore"
-        return false unless host_config.memory_swappiness == memory_swappiness.to_i64
-      end
-
-      if (cpus = @params["cpus"]?) && comparison_mode("cpus", "strict") != "ignore"
-        return false unless host_config.nano_cpus == PluginHelpers::DockerResources.cpus_to_nano_cpus(cpus.to_f)
-      end
-
-      if (cpu_shares = @params["cpu_shares"]?) && comparison_mode("cpu_shares", "strict") != "ignore"
-        return false unless host_config.cpu_shares == cpu_shares.to_i64
-      end
-
-      true
-    end
-
-    private def resource_cpuset_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      if (cpuset_cpus = @params["cpuset_cpus"]?) && comparison_mode("cpuset_cpus", "strict") != "ignore"
-        return false unless host_config.cpuset_cpus == cpuset_cpus
-      end
-
-      if (cpuset_mems = @params["cpuset_mems"]?) && comparison_mode("cpuset_mems", "strict") != "ignore"
-        return false unless host_config.cpuset_mems == cpuset_mems
-      end
-
-      if @params["oom_kill_disable"]? && comparison_mode("oom_kill_disable", "strict") != "ignore"
-        return false unless !!host_config.oom_kill_disable == true?(@params["oom_kill_disable"]?)
-      end
-
-      true
-    end
-
-    private def resource_pids_match?(host_config : KrikriDocker::Types::HostConfig) : Bool
-      if (oom_score_adj = @params["oom_score_adj"]?) && comparison_mode("oom_score_adj", "strict") != "ignore"
-        return false unless host_config.oom_score_adj == oom_score_adj.to_i64
-      end
-
-      if (pids_limit = @params["pids_limit"]?) && comparison_mode("pids_limit", "strict") != "ignore"
-        return false unless host_config.pids_limit == pids_limit.to_i64
-      end
-
-      true
-    end
-
-    private def dict_subset?(expected : Hash(String, String), actual : Hash(String, String)) : Bool
-      expected.all? { |k, v| actual[k]? == v }
-    end
-
-    # `healthcheck:` given but with no `test:` (parse returns nil) means
-    # Ansible's own "no override at all" - this plugin never set a
-    # `Healthcheck` at container-create time either (see
-    # `built_healthcheck`), so there's nothing to compare and it always
-    # matches, same as `healthcheck:` not being given at all. Default
-    # (`allow_more_present`) only compares the sub-fields the task itself
-    # set, so Docker's own default-filled `timeout:`/`retries:` (when the
-    # task didn't specify them) don't count as drift; `strict` compares
-    # every sub-field including ones the task left unset (matching
-    # Ansible's own literal dict-equality behavior under an explicit
-    # `strict` override).
-    private def healthcheck_matches?(actual : KrikriDocker::Types::HealthConfig?, healthcheck_json : String, strict : Bool) : Bool
-      expected = PluginHelpers::DockerHealthcheck.parse(healthcheck_json)
-      return true unless expected
-
-      strict ? strict_healthcheck_match?(actual, expected) : lenient_healthcheck_match?(actual, expected)
-    end
-
-    private def strict_healthcheck_match?(actual : KrikriDocker::Types::HealthConfig?, expected : PluginHelpers::DockerHealthcheck::Parsed) : Bool
-      return false unless actual
-
-      actual.test == expected.test &&
-        actual.interval == expected.interval &&
-        actual.timeout == expected.timeout &&
-        actual.retries == expected.retries &&
-        actual.start_period == expected.start_period
-    end
-
-    private def lenient_healthcheck_match?(actual : KrikriDocker::Types::HealthConfig?, expected : PluginHelpers::DockerHealthcheck::Parsed) : Bool
-      return false unless actual
-
-      (expected.test.nil? || actual.test == expected.test) &&
-        (expected.interval.nil? || actual.interval == expected.interval) &&
-        (expected.timeout.nil? || actual.timeout == expected.timeout) &&
-        (expected.retries.nil? || actual.retries == expected.retries) &&
-        (expected.start_period.nil? || actual.start_period == expected.start_period)
-    end
-
-    # Matches Ansible's own `_get_expected_values_ports`: each
-    # `published_ports:` entry normalizes to a `{HostIp, HostPort}` pair
-    # with `HostIp` defaulted to `"0.0.0.0"` when the task left it
-    # unspecified. This is genuinely daemon-version-dependent, found live
-    # comparing two different real hosts: Podman and an older-API-pinned
-    # client (Ansible's own `community.docker`, capped well below
-    # the daemon's latest) both report back the literal string
-    # `HostIp: "0.0.0.0"`, but a real Docker Engine 29.1.3 queried via
-    # the *unversioned/latest* API (what this plugin's own client uses,
-    # same as the `docker` CLI's own default) reports back
-    # `HostIp: ""` instead - an empty string, not nil/missing either.
-    # Both nil and "" normalize to "0.0.0.0" here so the comparison
-    # matches Ansible's own idempotent behavior regardless of which
-    # literal spelling the daemon happens to use. `exposed_ports` is
-    # compared separately from `published_ports` (matching Ansible's
-    # own two-part model) and additionally folds in the image's own
-    # declared `ExposedPorts` (Dockerfile `EXPOSE`), the same
-    # image-merge pattern `expected_env` uses for `Env`, so an image that
-    # exposes a port beyond whatever `ports:` the task lists doesn't
-    # cause a false mismatch. Default (`allow_more_present`): every
-    # requested container_port/proto key must exist in the actual
-    # published_ports dict with an identical binding list, but the
-    # container may have EXTRA published/exposed ports the task never
-    # mentioned - `strict` requires the whole dict/set to match exactly.
-    private def ports_match?(api : KrikriDocker::API, config : KrikriDocker::Types::ContainerConfig, host_config : KrikriDocker::Types::HostConfig, image_ref : String?, strict : Bool) : Bool
-      exposed_ports, port_bindings = build_ports
-
-      expected_published = port_bindings.transform_values do |bindings|
-        bindings.map { |bnd| "#{bnd.host_ip.presence || "0.0.0.0"}:#{bnd.host_port}" }.to_set
-      end
-      actual_published = (host_config.port_bindings || Hash(String, Array(KrikriDocker::Types::PortBinding)).new).transform_values do |bindings|
-        bindings.map { |bnd| "#{bnd.host_ip.presence || "0.0.0.0"}:#{bnd.host_port}" }.to_set
-      end
-      published_ok = strict ? actual_published == expected_published : dict_set_subset?(expected_published, actual_published)
-      return false unless published_ok
-
-      expected_exposed = exposed_ports.keys.to_set
-      if image_ref
-        image_config = api.images.inspect(image_ref).config
-        expected_exposed += (image_config.try(&.exposed_ports) || Hash(String, Hash(String, String)).new).keys.to_set
-      end
-      actual_exposed = (config.exposed_ports || Hash(String, Hash(String, String)).new).keys.to_set
-
-      strict ? actual_exposed == expected_exposed : expected_exposed.subset_of?(actual_exposed)
-    end
-
-    private def dict_set_subset?(expected : Hash(String, Set(String)), actual : Hash(String, Set(String))) : Bool
-      expected.all? { |k, v| actual[k]? == v }
-    end
-
-    # Matches Ansible's own `_get_expected_env_value`: the image's
-    # own baked-in `Env` (from its Dockerfile `ENV` directives) is folded
-    # into the "expected" set before comparing against the running
-    # container's actual `Env`, so a base image that sets env vars beyond
-    # whatever `env:` the task itself lists doesn't cause a false
-    # mismatch on every single run - `env:`-given keys win over the
-    # image's own value for the same key.
-    private def expected_env(api : KrikriDocker::API, image_ref : String?, requested : Hash(String, String)) : Set(String)
-      expected = Hash(String, String).new
-      if image_ref
-        image_env = api.images.inspect(image_ref).config.try(&.env) || [] of String
-        image_env.each do |entry|
-          key, _, value = entry.partition('=')
-          expected[key] = value
+    private def validate_comparisons : Nil # ameba:disable Metrics/CyclomaticComplexity
+      raw = @params["comparisons"]?
+      return unless raw
+      parsed = JSON.parse(raw) rescue return
+      h = parsed.as_h?
+      return unless h
+      aliases = Hash(String, String).new
+      Opts::FIELDS.each_key { |name| aliases[name] = name }
+      Opts::ALIASES.each { |alias_entry, canonical_entry| aliases[alias_entry] = canonical_entry }
+      aliases["env_file"] = "env_file"
+      aliases["force_kill"] = "force_kill"
+      used = Hash(String, String).new
+      h.each do |key, value|
+        val = value.as_s? || value.raw.to_s
+        if key == "*"
+          unless val.in?("strict", "ignore")
+            raise ModuleFailure.new("The wildcard can only be used with comparison modes 'strict' and 'ignore'!")
+          end
+          next
+        end
+        canonical = aliases[key]?
+        if canonical.nil?
+          if module_option?(key)
+            raise ModuleFailure.new("The module option '#{key}' cannot be specified in the comparisons dict, since it does not correspond to container's state!")
+          end
+          raise ModuleFailure.new("Unknown module option '#{key}' in comparisons dict!")
+        end
+        if (prev = used[canonical]?)
+          raise ModuleFailure.new("Both '#{key}' and '#{prev}' (aliases of #{canonical}) are specified in comparisons dict!")
+        end
+        used[canonical] = key
+        if val.in?("strict", "ignore")
+          next
+        elsif val == "allow_more_present"
+          spec = Opts::FIELDS[canonical]?
+          if spec && spec.comparison_type.starts_with?("value")
+            raise ModuleFailure.new("Option '#{key}' is a value and not a set/list/dict, so its comparison cannot be #{val}")
+          end
+          next
+        else
+          raise ModuleFailure.new("Unknown comparison mode '#{val}'!")
         end
       end
-      requested.each { |k, v| expected[k] = v }
-      expected.map { |k, v| "#{k}=#{v}" }.to_set
     end
+
+    private def module_option?(key : String) : Bool
+      %w[cleanup comparisons container_default_behavior command_handling default_host_ip force_kill forcekill image_comparison image_label_mismatch image_name_mismatch keep_volumes kill_signal networks_cli_compatible output_logs paused pull pull_check_mode_behavior recreate removal_wait_timeout restart healthy_wait_timeout docker_host tls_hostname api_version timeout ca_path cacert_path client_cert cert_path client_key key_path tls use_ssh_client validate_certs tls_verify debug env_file].includes?(key)
+    end
+
+    private def pull_mode : String
+      raw = @params["pull"]?
+      return "missing" unless raw
+      case raw
+      when "never", "missing", "always"                 then raw
+      when "True", "true", "yes", "on", "1", "y", "t"   then "always"
+      when "False", "false", "no", "off", "0", "n", "f" then "missing"
+      else                                                   raw
+      end
+    end
+
+    private def networks_raw : Array(JSON::Any)?
+      return nil unless has?("networks")
+      Opts.raw_list_json(@params["networks"]?)
+    end
+
+    private def requested_networks : Array(RequestedNetwork)
+      arr = networks_raw
+      return [] of RequestedNetwork unless arr
+      arr.map { |entry| RequestedNetwork.from_json(entry) }
+    end
+
+    private def networks_cli_compatible? : Bool
+      return true unless has?("networks_cli_compatible")
+      true?(@params["networks_cli_compatible"]?)
+    end
+
+    private def network_mode_expected : String?
+      if (v = str_param("network_mode"))
+        return preprocess_container_name(v)
+      end
+      if networks_cli_compatible?
+        nets = requested_networks
+        return nets.first.name unless nets.empty?
+      end
+      nil
+    end
+
+    # container:<name> resolution happens at collect time in real (a
+    # warning, verbatim value kept, when the target does not exist).
+    private def preprocess_container_name(value : String) : String
+      return value unless value.starts_with?("container:")
+      target = value["container:".size..]
+      @pending_api ||= nil
+      api = @pending_api
+      return value unless api
+      begin
+        json = api.containers.inspect_json(target)
+        id = json["Id"]?.try(&.as_s?)
+        return id ? "container:#{id}" : value
+      rescue KrikriDocker::Errors::DockerAPIError
+        @run.warnings_list << %(Cannot find a container with name or ID "#{target}")
+        value
+      end
+    end
+
+    @pending_api : KrikriDocker::API? = nil
+
+    private def expected_values(api : KrikriDocker::API) : Hash(String, JSON::Any)
+      @pending_api = api
+      validate_comparisons
+      @expected_cache = Hash(String, JSON::Any?).new
+      result = {} of String => JSON::Any
+      spec_fields.each do |field|
+        value = expected_for(api, field)
+        result[field] = value if value && !value.raw.nil?
+      end
+      result
+    end
+
+    private def spec_fields : Array(String)
+      Opts::FIELDS.keys
+    end
+
+    private def given?(field : String) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      return true if has?(field)
+      case field
+      when "ports"
+        has?("published_ports") || has?("ports")
+      when "published_ports"
+        has?("published_ports") || has?("ports")
+      when "exposed_ports"
+        has?("exposed_ports") || has?("expose") || has?("exposed")
+      when "oom_killer"
+        has?("oom_killer") || has?("oom_kill_disable")
+      when "log_options"
+        has?("log_options") || has?("log_opt")
+      else
+        false
+      end
+    end
+
+    private def expected_for(api : KrikriDocker::API, field : String) : JSON::Any?
+      return @expected_cache[field] if @expected_cache.has_key?(field)
+      value = compute_expected(api, field)
+      @expected_cache[field] = value
+      value
+    end
+
+    private def compute_expected(api : KrikriDocker::API, field : String) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
+      case field
+      when "auto_remove", "init", "privileged", "read_only", "tty", "oom_killer"
+        param = field == "oom_killer" ? (@params["oom_kill_disable"]? ? "oom_kill_disable" : "oom_killer") : field
+        return JSON::Any.new(true?(str_param(param))) if has?(param)
+        default_value(field)
+      when "detach", "interactive"
+        if has?(field)
+          JSON::Any.new(true?(str_param(field)))
+        else
+          default_value(field)
+        end
+      when "memory", "memory_reservation", "memory_swap", "kernel_memory", "shm_size"
+        param = field
+        return nil unless has?(param)
+        raw = str_param(param) || ""
+        return JSON::Any.new(0_i64) if default_value(field) && raw == "0" && compat_mode?
+        unlimited = field == "memory_swap"
+        JSON::Any.new(Opts.bytes(raw, param, unlimited))
+      when "blkio_weight", "cpu_period", "cpu_quota", "cpu_shares", "memory_swappiness", "oom_score_adj", "pids_limit", "restart_retries"
+        v = int_param(field)
+        v ? JSON::Any.new(v) : nil
+      when "cpus"
+        return nil unless has?("cpus")
+        JSON::Any.new(PluginHelpers::DockerResources.cpus_to_nano_cpus((str_param("cpus") || "0").to_f64? || 0.0))
+      when "cpuset_cpus", "cpuset_mems", "cgroup_parent", "cgroupns_mode", "runtime", "userns_mode", "uts", "volume_driver", "hostname", "domainname", "user", "working_dir", "stop_signal"
+        v = str_param(field)
+        v ? JSON::Any.new(v) : nil
+      when "ipc_mode", "pid_mode"
+        v = str_param(field)
+        v ? JSON::Any.new(preprocess_container_name(v)) : nil
+      when "mac_address"
+        v = str_param(field)
+        v ? JSON::Any.new(v.tr("-", ":")) : nil
+      when "network_mode"
+        v = network_mode_expected
+        v ? JSON::Any.new(v) : nil
+      when "networks"
+        arr = networks_raw
+        return nil unless arr
+        enriched = arr.map do |entry|
+          h = entry.as_h.dup
+          name = h["name"]?.try(&.as_s?) || ""
+          id = network_id(api, name)
+          raise ModuleFailure.new("Parameter error: network named #{name} could not be found. Does it exist?") unless id
+          h["id"] = JSON::Any.new(id)
+          if links = h["links"]?
+            parsed_links = links.as_a.map do |link|
+              parts = link.as_s.split(':', 2)
+              JSON::Any.new(parts.size == 1 ? [JSON::Any.new(parts[0]), JSON::Any.new(parts[0])] : parts.map { |x| JSON::Any.new(x) })
+            end
+            h["links"] = JSON::Any.new(parsed_links)
+          end
+          if mac = h["mac_address"]?.try(&.as_s?)
+            h["mac_address"] = JSON::Any.new(mac.tr("-", ":"))
+          end
+          JSON::Any.new(h)
+        end
+        JSON::Any.new(enriched)
+      when "command"
+        return nil unless has?("command")
+        handling = @params["command_handling"]? || "correct"
+        raw = @params["command"]?
+        return nil if raw.nil?
+        if handling == "correct"
+          if items = Opts.literal_items(raw)
+            Opts.jstr(items)
+          else
+            Opts.jstr(Krikri::Shell.shlex_split(raw))
+          end
+        else
+          if raw.empty?
+            nil
+          else
+            items = Opts.literal_items(raw) || [raw]
+            joined = items.join(' ')
+            Opts.jstr(Krikri::Shell.shlex_split(joined))
+          end
+        end
+      when "entrypoint"
+        return nil unless has?("entrypoint")
+        handling = @params["command_handling"]? || "correct"
+        raw = @params["entrypoint"]?
+        return nil if raw.nil?
+        if handling == "correct"
+          items = Opts.literal_items(raw)
+          if items
+            Opts.jstr(items)
+          elsif raw.empty?
+            JSON::Any.new([] of JSON::Any)
+          else
+            Opts.jstr(raw.split(',').map(&.strip).reject(&.empty?))
+          end
+        else
+          return nil if raw.empty?
+          joined = (Opts.literal_items(raw) || [raw]).join(' ')
+          Opts.jstr(Krikri::Shell.shlex_split(joined))
+        end
+      when "env"
+        return nil unless has?("env") || has?("env_file")
+        Opts.jstr(Opts.environment(str_param("env"), str_param("env_file")) || [] of String)
+      when "labels"
+        dict = dict_param("labels")
+        dict ? Opts.jhash(dict) : nil
+      when "etc_hosts"
+        dict = dict_param("etc_hosts")
+        dict ? Opts.jstr(Opts.preprocess_etc_hosts(dict)) : nil
+      when "capabilities"
+        list_param("capabilities").try { |value_entry| Opts.jstr(value_entry) }
+      when "cap_drop"
+        list_param("cap_drop").try { |value_entry| Opts.jstr(value_entry) }
+      when "dns_servers"
+        list_param("dns_servers").try { |value_entry| Opts.jstr(value_entry) }
+      when "dns_opts"
+        list_param("dns_opts").try { |value_entry| Opts.jstr(value_entry) }
+      when "dns_search_domains"
+        list_param("dns_search_domains").try { |value_entry| Opts.jstr(value_entry) }
+      when "groups"
+        list_param("groups").try { |value_entry| Opts.jstr(value_entry) }
+      when "security_opts"
+        list_param("security_opts").try { |value_entry| Opts.jstr(value_entry) }
+      when "volumes_from"
+        list_param("volumes_from").try { |value_entry| Opts.jstr(value_entry) }
+      when "links"
+        items = list_param("links")
+        items ? Opts.jstr(Opts.preprocess_links(items, @params["name"]? || "")) : nil
+      when "devices"
+        items = list_param("devices")
+        items ? JSON::Any.new(Opts.preprocess_devices(items)) : nil
+      when "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops"
+        items = raw_json_array(field)
+        items ? JSON::Any.new(Opts.preprocess_rate(items, field)) : nil
+      when "device_requests"
+        items = raw_json_array(field)
+        items ? JSON::Any.new(Opts.preprocess_device_requests(items)) : nil
+      when "device_cgroup_rules"
+        list_param(field).try { |value_entry| Opts.jstr(value_entry) }
+      when "log_driver"
+        v = str_param("log_driver")
+        v ? JSON::Any.new(v) : nil
+      when "log_options"
+        dict = has?("log_options") ? dict_param("log_options") : dict_param("log_opt")
+        if dict
+          dict.each do |k, v|
+            unless v.is_a?(String)
+              @run.warnings_list << "Non-string value found for log_options option '#{k}'. The value is automatically converted to '#{v}'. If this is not correct, or you want to avoid such warnings, please quote the value, or explicitly convert the values to strings when templating them."
+            end
+          end
+          Opts.jhash(dict)
+        end
+      when "restart_policy"
+        v = str_param("restart_policy")
+        v ? JSON::Any.new(v) : nil
+      when "healthcheck"
+        return nil unless has?("healthcheck")
+        create = Opts.healthcheck_create_dict(@params["healthcheck"]?)
+        create ? JSON::Any.new(create) : nil
+      when "sysctls"
+        dict = dict_param("sysctls")
+        dict ? Opts.jhash(dict) : nil
+      when "storage_opts"
+        dict = dict_param("storage_opts")
+        dict ? Opts.jhash(dict) : nil
+      when "tmpfs"
+        items = list_param("tmpfs")
+        items ? Opts.jhash(Opts.preprocess_tmpfs(items)) : nil
+      when "ulimits"
+        items = list_param("ulimits")
+        items ? JSON::Any.new(Opts.preprocess_ulimits(items)) : nil
+      when "platform"
+        v = str_param("platform")
+        v ? JSON::Any.new(normalize_platform(v)) : nil
+      when "publish_all_ports"
+        has?("publish_all_ports") ? JSON::Any.new(true?(str_param("publish_all_ports"))) : nil
+      when "exposed_ports"
+        pr = ports_result(api)
+        pr ? JSON::Any.new(pr.exposed.map { |x| JSON::Any.new(x) }) : nil
+      when "published_ports"
+        pr = ports_result(api)
+        pr ? JSON::Any.new(pr.bindings.transform_values { |entries| JSON::Any.new(entries) }) : nil
+      when "mounts", "volumes"
+        mounts_result ? JSON::Any.new(mounts_result.not_nil!.expected) : nil # ameba:disable Lint/NotNil
+      when "stop_timeout"
+        v = int_param("stop_timeout")
+        v ? JSON::Any.new(v) : nil
+      when "image"
+        v = str_param("image")
+        v ? JSON::Any.new(v) : nil
+      end
+    end
+
+    @mounts_cache : Opts::MountsResult? = nil
+    @mounts_loaded : Bool = false
+
+    private def mounts_result : Opts::MountsResult?
+      return @mounts_cache if @mounts_loaded
+      @mounts_loaded = true
+      mount_items = has?("mounts") ? (raw_json_array("mounts") || [] of JSON::Any) : [] of JSON::Any
+      volume_items = has?("volumes") ? (Opts.list_param(@params["volumes"]?) || [] of String) : [] of String
+      return nil if mount_items.empty? && volume_items.empty?
+      @mounts_cache = Opts.preprocess_mounts(mount_items, volume_items, @home_dir, @cwd_dir)
+    end
+
+    @ports_cache : Opts::PortResult? = nil
+    @ports_loaded : Bool = false
+
+    private def ports_result(api : KrikriDocker::API) : Opts::PortResult? # ameba:disable Metrics/CyclomaticComplexity
+      return @ports_cache if @ports_loaded
+      @ports_loaded = true
+      published = [] of String
+      if has?("published_ports") || has?("ports")
+        raw = @params["published_ports"]? || @params["ports"]?
+        published = Opts.list_param(raw) || [] of String
+      end
+      exposed_items = [] of String
+      if has?("exposed_ports")
+        exposed_items = Opts.list_param(str_param("exposed_ports")) || [] of String
+      elsif has?("expose")
+        exposed_items = Opts.list_param(str_param("expose")) || [] of String
+      elsif has?("exposed")
+        exposed_items = Opts.list_param(str_param("exposed")) || [] of String
+      end
+      return nil if published.empty? && exposed_items.empty?
+      result = Opts.preprocess_ports(published, exposed_items)
+      # Resolve the default-ip sentinel the way real does.
+      sentinel = Opts::DEFAULT_IP_SENTINEL
+      needs = result.bindings.values.any? { |entries| entries.any? { |entry| entry["HostIp"]?.try(&.as_s?) == sentinel } }
+      if needs
+        ip = default_host_ip(api)
+        result.bindings.each_value do |entries|
+          entries.each do |entry|
+            entry.as_h["HostIp"] = JSON::Any.new(ip) if entry["HostIp"]?.try(&.as_s?) == sentinel
+          end
+        end
+      end
+      @ports_cache = result
+      result
+    end
+
+    private def default_host_ip(api : KrikriDocker::API) : String # ameba:disable Metrics/CyclomaticComplexity
+      return @default_host_ip.not_nil! if @default_host_ip        # ameba:disable Lint/NotNil
+      if has?("default_host_ip")
+        value = str_param("default_host_ip") || ""
+        valid = value.empty? ||
+                value.matches?(/\A[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+\z/) ||
+                value.matches?(/\A\[[0-9a-fA-F:]+\]\z/) ||
+                value.matches?(/\A[0-9a-fA-F:]+\z/)
+        unless valid
+          raise ModuleFailure.new(%(The value of default_host_ip must be an empty string, an IPv4 address, or an IPv6 address. Got "#{value}" instead.))
+        end
+        value = "[#{value}]" if value.matches?(/\A[0-9a-fA-F:]+\z/) && !value.empty?
+        @default_host_ip = value
+        return value
+      end
+      ip = "0.0.0.0"
+      requested_networks.each do |net|
+        begin
+          info = api.networks.get_json(net.name)
+        rescue KrikriDocker::Errors::DockerAPIError
+          raise ModuleFailure.new("Cannot inspect the network '#{net.name}' to determine the default IP")
+        end
+        if info["Driver"]?.try(&.as_s?) == "bridge"
+          if (opt = info["Options"]?.try { |options_entry| options_entry["com.docker.network.bridge.host_binding_ipv4"]? }.try(&.as_s?))
+            ip = opt
+            break
+          end
+        end
+      end
+      @default_host_ip = ip
+    end
+
+    private def network_id(api : KrikriDocker::API, name : String) : String?
+      filters = {"name" => [name]}.to_json
+      begin
+        resp = api.client.request("GET", "/networks?filters=#{URI.encode_path_segment(filters)}")
+        raise KrikriDocker::Errors::DockerAPIError.new(resp) unless resp.success?
+        arr = JSON.parse(resp.body).as_a?
+        return nil unless arr
+        arr.each do |net|
+          return net["Id"].as_s if net["Name"]?.try(&.as_s?) == name
+        end
+        nil
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ModuleFailure.new("Error getting network id for #{name} - #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def normalize_platform(value : String) : String
+      # linux/amd64 stays as-is; bare arch gets host info at compare
+      # time. Real normalises against the daemon's OS/arch; the
+      # common explicit form needs no rewriting.
+      value
+    end
+
+    private def container_image(api : KrikriDocker::API, container_raw : JSON::Any) : JSON::Any?
+      return @container_image_json if @container_image_loaded
+      @container_image_loaded = true
+      image_ref = container_raw["Image"]?.try(&.as_s?)
+      return nil unless image_ref
+      @container_image_json = inspect_image(api, image_ref)
+    rescue KrikriDocker::Errors::DockerAPIError
+      nil
+    end
+
+    private def inspect_image(api : KrikriDocker::API, ref : String) : JSON::Any?
+      api.images.inspect_json(ref)
+    rescue KrikriDocker::Errors::DockerAPIError
+      nil
+    end
+
+    private def param_image_json(api : KrikriDocker::API) : JSON::Any?
+      return @image_json if @image_loaded
+      @image_loaded = true
+      ref = str_param("image")
+      return nil unless ref
+      if ref.matches?(/\Asha256:[0-9a-fA-F]{64}\z/)
+        @image_json = inspect_image(api, ref)
+        if @image_json.nil?
+          raise ModuleFailure.new("Cannot find image with ID #{ref}")
+        end
+      else
+        repo, tag = PluginHelpers::DockerRef.split(ref)
+        @image_json = inspect_image(api, PluginHelpers::DockerRef.join(repo, tag))
+        if @image_json.nil?
+          if pull_mode == "never"
+            raise ModuleFailure.new("Cannot find image with name #{repo}:#{tag}, and pull=never")
+          end
+        end
+      end
+      @image_json
+    end
+
+    private def pull_image_step(api : KrikriDocker::API) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      ref = str_param("image")
+      return unless ref
+      return if ref.matches?(/\Asha256:[0-9a-fA-F]{64}\z/)
+      repo, tag = PluginHelpers::DockerRef.split(ref)
+      image = @image_json
+      need_pull = image.nil? || pull_mode == "always"
+      return unless need_pull
+      if check_mode?
+        behavior = @params["pull_check_mode_behavior"]? || "image_not_present"
+        if image.nil? || behavior == "always"
+          action = {} of String => JSON::Any
+          action["pulled_image"] = JSON::Any.new("#{repo}:#{tag}")
+          action["changed"] = JSON::Any.new(true) if image.nil?
+          @run.pulled << JSON::Any.new(action)
+          @run.changed = true
+        end
+        return
+      end
+      full_ref = PluginHelpers::DockerRef.join(repo, tag)
+      PluginHelpers::DockerSdkError.pull_image!(api.client, @params, repo, tag, full_ref)
+      @image_json = inspect_image(api, full_ref)
+      @image_loaded = true
+      # Best-effort "already latest" detection mirrors real's SDK
+      # pull return: a pull that brings no new image reports
+      # already-to-latest.
+      already = image && @image_json && image["Id"]?.try(&.as_s?) == @image_json.not_nil!["Id"]?.try(&.as_s?) # ameba:disable Lint/NotNil
+      action = {} of String => JSON::Any
+      action["pulled_image"] = JSON::Any.new("#{repo}:#{tag}")
+      action["changed"] = JSON::Any.new(!already)
+      @run.pulled << JSON::Any.new(action)
+      @run.changed = true unless already
+    end
+
+    # ---- actual container values (real's get_value) ----
+
+    private def actual_values(container_raw : JSON::Any, image_json : JSON::Any?) : Hash(String, JSON::Any)
+      config = container_raw["Config"]?.try(&.as_h?) || {} of String => JSON::Any
+      hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
+      result = {} of String => JSON::Any
+      get = ->(section : Hash(String, JSON::Any), key : String) { section[key]? }
+      {
+        "auto_remove"         => get.call(hc, "AutoRemove"),
+        "blkio_weight"        => get.call(hc, "BlkioWeight"),
+        "capabilities"        => get.call(hc, "CapAdd"),
+        "cap_drop"            => get.call(hc, "CapDrop"),
+        "cgroupns_mode"       => get.call(hc, "CgroupnsMode"),
+        "cgroup_parent"       => get.call(hc, "CgroupParent"),
+        "command"             => get.call(config, "Cmd"),
+        "cpu_period"          => get.call(hc, "CpuPeriod"),
+        "cpu_quota"           => get.call(hc, "CpuQuota"),
+        "cpus"                => get.call(hc, "NanoCpus"),
+        "cpu_shares"          => get.call(hc, "CpuShares"),
+        "cpuset_cpus"         => get.call(hc, "CpusetCpus"),
+        "cpuset_mems"         => get.call(hc, "CpusetMems"),
+        "devices"             => get.call(hc, "Devices"),
+        "device_read_bps"     => get.call(hc, "BlkioDeviceReadBps"),
+        "device_write_bps"    => get.call(hc, "BlkioDeviceWriteBps"),
+        "device_read_iops"    => get.call(hc, "BlkioDeviceReadIOps"),
+        "device_write_iops"   => get.call(hc, "BlkioDeviceWriteIOps"),
+        "device_requests"     => get.call(hc, "DeviceRequests"),
+        "device_cgroup_rules" => get.call(hc, "DeviceCgroupRules"),
+        "dns_servers"         => get.call(hc, "Dns"),
+        "dns_opts"            => get.call(hc, "DnsOptions"),
+        "dns_search_domains"  => get.call(hc, "DnsSearch"),
+        "domainname"          => get.call(config, "Domainname"),
+        "entrypoint"          => get.call(config, "Entrypoint"),
+        "env"                 => get.call(config, "Env"),
+        "etc_hosts"           => get.call(hc, "ExtraHosts"),
+        "groups"              => get.call(hc, "GroupAdd"),
+        "healthcheck"         => JSON::Any.new(Opts.healthcheck_actual(get.call(config, "Healthcheck").try { |value_entry| JSON::Any.new(value_entry.raw) })),
+        "hostname"            => get.call(config, "Hostname"),
+        "image"               => get.call(config, "Image"),
+        "init"                => get.call(hc, "Init"),
+        "ipc_mode"            => get.call(hc, "IpcMode"),
+        "kernel_memory"       => get.call(hc, "KernelMemory"),
+        "labels"              => get.call(config, "Labels"),
+        "links"               => get.call(hc, "Links"),
+        "log_driver"          => (hc["LogConfig"]?.try(&.as_h?) || {} of String => JSON::Any)["Type"]?,
+        "log_options"         => (hc["LogConfig"]?.try(&.as_h?) || {} of String => JSON::Any)["Config"]?,
+        "mac_address"         => get.call(config, "MacAddress"),
+        "memory"              => get.call(hc, "Memory"),
+        "memory_reservation"  => get.call(hc, "MemoryReservation"),
+        "memory_swap"         => get.call(hc, "MemorySwap"),
+        "memory_swappiness"   => get.call(hc, "MemorySwappiness"),
+        "network_mode"        => get.call(hc, "NetworkMode"),
+        "oom_killer"          => get.call(hc, "OomKillDisable"),
+        "oom_score_adj"       => get.call(hc, "OomScoreAdj"),
+        "pid_mode"            => get.call(hc, "PidMode"),
+        "pids_limit"          => get.call(hc, "PidsLimit"),
+        "privileged"          => get.call(hc, "Privileged"),
+        "publish_all_ports"   => get.call(hc, "PublishAllPorts"),
+        "read_only"           => get.call(hc, "ReadonlyRootfs"),
+        "restart_policy"      => ((hc["RestartPolicy"]?.try(&.as_h?) || {} of String => JSON::Any)["Name"]?),
+        "restart_retries"     => ((hc["RestartPolicy"]?.try(&.as_h?) || {} of String => JSON::Any)["MaximumRetryCount"]?),
+        "runtime"             => get.call(hc, "Runtime"),
+        "security_opts"       => get.call(hc, "SecurityOpt"),
+        "shm_size"            => get.call(hc, "ShmSize"),
+        "stop_signal"         => get.call(config, "StopSignal"),
+        "stop_timeout"        => get.call(config, "StopTimeout"),
+        "storage_opts"        => get.call(hc, "StorageOpt"),
+        "sysctls"             => get.call(hc, "Sysctls"),
+        "tmpfs"               => get.call(hc, "Tmpfs"),
+        "tty"                 => get.call(config, "Tty"),
+        "ulimits"             => get.call(hc, "Ulimits"),
+        "user"                => get.call(config, "User"),
+        "userns_mode"         => get.call(hc, "UsernsMode"),
+        "uts"                 => get.call(hc, "UTSMode"),
+        "volume_driver"       => get.call(hc, "VolumeDriver"),
+        "volumes_from"        => get.call(hc, "VolumesFrom"),
+        "working_dir"         => get.call(config, "WorkingDir"),
+      }.each do |key, value|
+        result[key] = value if value.is_a?(JSON::Any)
+      end
+
+      # detach/interactive from Config attach flags.
+      result["interactive"] = JSON::Any.new(config["OpenStdin"]?.try(&.as_bool?) == true)
+      result["detach"] = JSON::Any.new(!(config["AttachStderr"]?.try(&.as_bool?) == true && config["AttachStdout"]?.try(&.as_bool?) == true))
+
+      # Env expected folds in the image's env (real's
+      # _get_expected_env_value); labels likewise.
+      if (exp_env = expected_for_current_env) && (actual_env = result["env"]?)
+        result["_env_expected_override"] = exp_env
+        _ = actual_env
+      end
+      result
+    end
+
+    @current_api : KrikriDocker::API? = nil
+    @current_container_raw : JSON::Any? = nil
+
+    private def expected_for_current_env : JSON::Any?
+      # Filled during has_different_configuration; unused placeholder
+      # kept out of the compare path below.
+      nil
+    end
+
+    private def env_expected(image_json : JSON::Any?) : JSON::Any
+      merged = Hash(String, String).new
+      if image_json && (env_list = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["Env"]? } }.try(&.as_a?))
+        env_list.each do |entry|
+          parts = entry.as_s.split('=', 2)
+          merged[parts[0]] = parts[1]? || ""
+        end
+      end
+      if (exp = @expected_cache["env"]) && exp.raw.is_a?(Array)
+        exp.as_a.each do |entry|
+          parts = entry.as_s.split('=', 2)
+          merged[parts[0]] = parts[1]? || ""
+        end
+      end
+      JSON::Any.new(merged.map { |k, v| JSON::Any.new("#{k}=#{v}") })
+    end
+
+    private def labels_expected(image_json : JSON::Any?) : JSON::Any?
+      exp = @expected_cache["labels"]
+      return nil unless exp
+      if (@params["image_label_mismatch"]? || "ignore") == "fail"
+        return exp
+      end
+      merged = Hash(String, String).new
+      if image_json && (labels = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["Labels"]? } }.try(&.as_h?))
+        labels.each { |k, v| merged[k] = v.as_s? || v.raw.to_s }
+      end
+      exp.as_h.each { |k, v| merged[k] = v.as_s? || v.raw.to_s }
+      Opts.jhash(merged)
+    end
+
+    private def ports_expected(api : KrikriDocker::API, image_json : JSON::Any?) : Hash(String, JSON::Any)
+      result = {} of String => JSON::Any
+      ports = ports_result(api)
+      if ports
+        # exposed expected: param ports (already include published) plus image ports.
+        exposed_set = ports.exposed.map { |port_entry| Opts.normalize_port_key(port_entry) }.to_set
+        if image_json && (exp_ports = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["ExposedPorts"]? } }.try(&.as_h?))
+          exp_ports.each_key { |k| exposed_set << Opts.normalize_port_key(k) }
+        end
+        result["exposed_ports"] = JSON::Any.new(exposed_set.to_a.sort.map { |port_entry| JSON::Any.new(port_entry) })
+        if has?("published_ports") || has?("ports")
+          normalized_bindings = {} of String => JSON::Any
+          ports.bindings.each do |port_key, entries|
+            normalized_bindings[Opts.normalize_port_key(port_key)] = JSON::Any.new(entries)
+          end
+          result["published_ports"] = JSON::Any.new(normalized_bindings)
+        end
+      else
+        if image_json && (exp_ports = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["ExposedPorts"]? } }.try(&.as_h?))
+          result["exposed_ports"] = JSON::Any.new(exp_ports.keys.map { |k| JSON::Any.new(Opts.normalize_port_key(k)) })
+        end
+      end
+      result
+    end
+
+    private def ports_actual(container_raw : JSON::Any) : Hash(String, JSON::Any)
+      hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
+      config = container_raw["Config"]?.try(&.as_h?) || {} of String => JSON::Any
+      exposed_list = [] of JSON::Any
+      if (ep = config["ExposedPorts"]?.try(&.as_h?))
+        ep.each_key do |key|
+          normalized = Opts.normalize_port_key(key)
+          port_part, _, proto = normalized.rpartition('/')
+          if port_part.includes?('-')
+            range = port_part.split('-')
+            begin
+              (range[0].to_i..range[1].to_i).each { |port_entry| exposed_list << JSON::Any.new("#{port_entry}/#{proto}") }
+            rescue
+              exposed_list << JSON::Any.new(normalized)
+            end
+          else
+            exposed_list << JSON::Any.new(normalized)
+          end
+        end
+      end
+      {
+        "published_ports"   => hc["PortBindings"]? || JSON::Any.new(nil),
+        "exposed_ports"     => JSON::Any.new(exposed_list),
+        "publish_all_ports" => hc["PublishAllPorts"]? || JSON::Any.new(nil),
+      }
+    end
+
+    private def mounts_expected : Array(JSON::Any)
+      mr = mounts_result
+      return [] of JSON::Any unless mr
+      mr.expected.map do |exp|
+        h = exp.as_h.dup
+        # volume_binds folds into the mounts comparison in real as
+        # the expected binds list compared against Binds strings.
+        JSON::Any.new(h)
+      end
+    end
+
+    private def mounts_actual(container_raw : JSON::Any) : JSON::Any # ameba:disable Metrics/CyclomaticComplexity
+      hc = container_raw["HostConfig"]?.try(&.as_h?) || {} of String => JSON::Any
+      mounts_any = hc["Mounts"]?
+      return JSON::Any.new(nil) if mounts_any.nil? || mounts_any.raw.nil?
+      mounts = mounts_any.as_a? || [] of JSON::Any
+      result = [] of JSON::Any
+      mounts.each do |mount|
+        h = mount.as_h
+        entry = {} of String => JSON::Any
+        entry["type"] = h["Type"]? || JSON::Any.new(nil)
+        entry["source"] = h["Source"]? || JSON::Any.new(nil)
+        entry["target"] = h["Target"]? || JSON::Any.new(nil)
+        entry["read_only"] = h["ReadOnly"]? || JSON::Any.new(false)
+        entry["consistency"] = h["Consistency"]? || JSON::Any.new(nil)
+        entry["propagation"] = h["BindOptions"]?.try { |bind_entry| bind_entry["Propagation"]? } || JSON::Any.new(nil)
+        entry["no_copy"] = h["VolumeOptions"]?.try { |bind_entry| bind_entry["NoCopy"]? } || JSON::Any.new(false)
+        entry["labels"] = h["VolumeOptions"]?.try { |bind_entry| bind_entry["Labels"]? } || JSON.parse("{}")
+        entry["volume_driver"] = h["VolumeOptions"]?.try { |volume_entry| volume_entry["DriverConfig"]?.try { |driver_entry| driver_entry["Name"]? } } || JSON::Any.new(nil)
+        entry["volume_options"] = h["VolumeOptions"]?.try { |volume_entry| volume_entry["DriverConfig"]?.try { |driver_entry| driver_entry["Options"]? } } || JSON.parse("{}")
+        entry["tmpfs_size"] = h["TmpfsOptions"]?.try { |bind_entry| bind_entry["SizeBytes"]? } || JSON::Any.new(nil)
+        entry["tmpfs_mode"] = h["TmpfsOptions"]?.try { |bind_entry| bind_entry["Mode"]? } || JSON::Any.new(nil)
+        entry["non_recursive"] = h["BindOptions"]?.try { |bind_entry| bind_entry["NonRecursive"]? } || JSON::Any.new(nil)
+        entry["create_mountpoint"] = h["BindOptions"]?.try { |bind_entry| bind_entry["CreateMountpoint"]? } || JSON::Any.new(nil)
+        entry["read_only_non_recursive"] = h["BindOptions"]?.try { |bind_entry| bind_entry["ReadOnlyNonRecursive"]? } || JSON::Any.new(nil)
+        entry["read_only_force_recursive"] = h["BindOptions"]?.try { |bind_entry| bind_entry["ReadOnlyForceRecursive"]? } || JSON::Any.new(nil)
+        subpath = h["VolumeOptions"]?.try { |bind_entry| bind_entry["Subpath"]? } || h["ImageOptions"]?.try { |bind_entry| bind_entry["Subpath"]? }
+        entry["subpath"] = subpath || JSON::Any.new(nil)
+        entry["tmpfs_options"] = h["TmpfsOptions"]?.try { |bind_entry| bind_entry["Options"]? } || JSON::Any.new(nil)
+        result << JSON::Any.new(entry)
+      end
+      JSON::Any.new(result)
+    end
+
+    private def bind_target(bind : String) : String
+      parts = bind.split(':')
+      parts.size >= 2 ? parts[1] : parts[0]
+    end
+
+    private def field_differs?(field : String, expected : JSON::Any, actual : JSON::Any, container_raw : JSON::Any, image_json : JSON::Any?) : Bool # ameba:disable Metrics/CyclomaticComplexity
+      spec = Opts::FIELDS[field]
+      mode = comparison_mode(field, spec.default_mode)
+      return false if mode == "ignore"
+      # Field-specific expected-override folds.
+      exp = expected
+      act = actual
+      case field
+      when "env"
+        exp = env_expected(image_json)
+      when "labels"
+        if (le = labels_expected(image_json))
+          exp = le
+        end
+        if mode == "strict" && (@params["image_label_mismatch"]? || "ignore") == "fail"
+          check_label_mismatch(image_json)
+        end
+      when "command"
+        if exp.as_a?.try(&.empty?) && image_json && (cmd = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["Cmd"]? } })
+          exp = cmd
+        end
+      when "network_mode"
+        if exp.as_s? == "default"
+          os_type = daemon_os_type
+          if (act.as_s? == "bridge" && os_type == "linux") || (act.as_s? == "nat" && os_type == "windows")
+            return false
+          end
+        end
+        return false if field == "networks"
+      when "networks"
+        return false
+      when "platform"
+        return platform_matches?(exp.as_s? || "", act.as_s? || "")
+      end
+      dtype = spec.comparison_type
+      if field == "published_ports" || field == "exposed_ports"
+        dtype = field == "published_ports" ? "dict" : "set"
+      end
+      !Opts.compare_generic(exp, act, mode, dtype)
+    end
+
+    @daemon_info : JSON::Any? = nil
+
+    private def daemon_os_type : String?
+      info = daemon_info
+      info.try { |i| i["OSType"]?.try(&.as_s?) }
+    end
+
+    private def daemon_info : JSON::Any?
+      return @daemon_info if @daemon_info
+      api = @current_api
+      return nil unless api
+      begin
+        resp = api.client.request("GET", "/info")
+        @daemon_info = resp.success? ? JSON.parse(resp.body) : nil
+      rescue
+        nil
+      end
+    end
+
+    private def platform_matches?(expected : String, actual : String) : Bool
+      return true if expected == actual
+      exp_parts = expected.split('/')
+      act_parts = actual.split('/')
+      return true if !exp_parts[0].empty? && exp_parts[0] == act_parts[0] && (exp_parts[1]? == act_parts[1]? || exp_parts[1].nil?)
+      false
+    end
+
+    private def check_label_mismatch(image_json : JSON::Any?) : Nil
+      return unless image_json
+      image_labels = image_json.try { |image_entry| image_entry["Config"]?.try { |config_entry| config_entry["Labels"]? } }.try(&.as_h?) || {} of String => JSON::Any
+      param_labels = dict_param("labels") || Hash(String, String).new
+      would_remove = image_labels.keys.reject { |k| param_labels.has_key?(k) }
+      unless would_remove.empty?
+        labels = would_remove.map { |label_entry| %("#{label_entry}") }.join(", ")
+        raise ModuleFailure.new("Some labels should be removed but are present in the base image. You can set image_label_mismatch to 'ignore' to ignore this error. Labels: #{labels}")
+      end
+    end
+
+    # Returns {non_updatable_differences, updatable_differences}.
+    private def collect_differences(api : KrikriDocker::API, container_raw : JSON::Any) : {Array(Difference), Array(Difference)} # ameba:disable Metrics/CyclomaticComplexity
+      @current_api = api
+      @current_container_raw = container_raw
+      comparison_image = comparison_image_for(api, container_raw)
+      actuals = actual_values(container_raw, comparison_image)
+      ports_exp = ports_expected(api, comparison_image)
+      ports_act = ports_actual(container_raw)
+      non_updatable = [] of Difference
+      updatable = [] of Difference
+
+      Opts::FIELDS.each_key do |field|
+        next if field == "image"
+        next unless given_or_compat?(field)
+        expected : JSON::Any?
+        actual : JSON::Any?
+        case field
+        when "env"
+          next unless has?("env") || has?("env_file")
+          expected = env_expected(comparison_image)
+          actual = actuals["env"]?
+        when "labels"
+          next unless has?("labels")
+          expected = labels_expected(comparison_image)
+          actual = actuals["labels"]?
+        when "exposed_ports"
+          next unless ports_exp.has_key?("exposed_ports")
+          expected = ports_exp["exposed_ports"]?
+          actual = ports_act["exposed_ports"]?
+        when "published_ports"
+          # published_ports is only compared through the ports group
+          # when the param spelling was used; a lone exposed_ports
+          # task still carries the group in real, so compare both
+          # whenever either was given.
+          next unless ports_exp.has_key?("published_ports")
+          expected = ports_exp["published_ports"]?
+          actual = ports_act["published_ports"]?
+        when "publish_all_ports"
+          next unless has?("publish_all_ports")
+          expected = @expected_cache["publish_all_ports"]
+          actual = actuals["publish_all_ports"]?
+        when "mounts"
+          next unless mounts_result && (has?("mounts") || has?("volumes"))
+          expected = JSON::Any.new(mounts_expected)
+          actual = mounts_actual(container_raw)
+        when "volumes"
+          next
+        when "detach"
+          next unless has?("detach")
+          expected = @expected_cache["detach"]
+          actual = actuals["detach"]?
+        else
+          expected = @expected_cache[field]?
+          actual = actuals[field]?
+        end
+        next unless expected
+        actual_json = actual || JSON::Any.new(nil)
+        if field_differs?(field, expected, actual_json, container_raw, comparison_image)
+          diff = Difference.new(field, expected, actual_json)
+          if Opts::FIELDS[field].updatable
+            updatable << diff
+          else
+            non_updatable << diff
+          end
+        end
+      end
+      {non_updatable, updatable}
+    end
+
+    private def comparison_image_for(api : KrikriDocker::API, container_raw : JSON::Any) : JSON::Any?
+      mode = @params["image_comparison"]? || "desired-image"
+      if mode == "current-image"
+        return container_image(api, container_raw)
+      end
+      param_image_json(api)
+    end
+
+    private def given_or_compat?(field : String) : Bool
+      return true if given?(field)
+      return true if field == "env" && has?("env_file")
+      return false unless compat_mode?
+      default_value(field) != nil
+    end
+
+    private def sorted_differences(diffs : Array(Difference)) : Array(Difference)
+      diffs.sort_by do |diff_entry|
+        spec = Opts::FIELDS[diff_entry.name]?
+        case spec.try(&.comparison_type)
+        when "set"
+          d.parameter.as_a?.try(&.map(&.raw)) || [] of Nil
+        else
+          [] of Nil
+        end
+      end
+    end
+
+    private def legacy_diffs_json(diffs : Array(Difference)) : Array(JSON::Any)
+      diffs.map do |diff_entry|
+        JSON::Any.new({diff_entry.name => JSON::Any.new({"parameter" => diff_entry.parameter, "container" => diff_entry.active})})
+      end
+    end
+
+    private def sort_diff_value(value : JSON::Any, field : String) : JSON::Any
+      spec = Opts::FIELDS[field]?
+      return value unless spec
+      if spec.comparison_type == "set"
+        arr = value.as_a?
+        return value unless arr
+        sorted = arr.sort_by { |x| x.raw.to_s }
+        JSON::Any.new(sorted)
+      elsif spec.comparison_type == "set(dict)"
+        arr = value.as_a?
+        return value unless arr
+        if field == "mounts"
+          sorted = arr.sort_by { |x| x["target"]?.try(&.as_s?) || "" }
+        else
+          sorted = arr.sort_by { |x| x.as_h.map { |k, v| "#{k}=#{v.raw}" }.join(",") }
+        end
+        JSON::Any.new(sorted)
+      else
+        value
+      end
+    end
+
+    # ---- daemon operations ----
 
     private def find_container(api : KrikriDocker::API, name : String) : KrikriDocker::Types::ContainerSummary?
       api.containers.list(all: true).find(&.names.map(&.lchop('/')).includes?(name))
     end
 
-    # Ansible decides "already running" from the inspect payload's
-    # State.Running (module_utils/_module_container/docker_api.py's
-    # is_container_running), not from the container-list State string the
-    # rest of this plugin reads. Docker keeps Running true while a
-    # crash-looping container waits out its restart policy's backoff, so the
-    # list calls that container "restarting" and a start/stop decision made
-    # on that spelling reports changed where real reports ok (check mode over
-    # collivier.xtesting's crash-looping Jenkins).
-    private def container_running?(api : KrikriDocker::API, container_id : String) : Bool
-      state = api.containers.inspect_json(container_id)["State"]?
+    private def inspect_container(api : KrikriDocker::API, ref : String) : JSON::Any?
+      api.containers.inspect_json(ref)
+    rescue KrikriDocker::Errors::DockerAPIError
+      nil
+    end
+
+    private def container_running?(raw : JSON::Any) : Bool
+      state = raw["State"]?
       return false unless state
-      running = state["Running"]?.try(&.as_bool?) || false
-      # Real's own Ghost carve-out: a container whose state file the daemon
-      # lost reads Running true but is not usable.
-      ghost = state["Ghost"]?.try(&.as_bool?) || false
-      running && !ghost
+      (state["Running"]?.try(&.as_bool?) == true) && state["Ghost"]?.try(&.as_bool?) != true
     end
 
-    private def parsed_networks : Array(RequestedNetwork)
-      json = @params["networks"]?
-      return [] of RequestedNetwork unless json
-
-      JSON.parse(json).as_a.map { |entry| RequestedNetwork.from_json(entry) }
+    private def container_paused?(raw : JSON::Any) : Bool
+      raw["State"]?.try { |state_entry| state_entry["Paused"]? }.try(&.as_bool?) == true
     end
 
-    # Connects the container to whichever requested networks it isn't
-    # already a member of. Also disconnects it from any network NOT in
-    # *requested* when `comparisons: {networks: strict}` is given -
-    # verified against Ansible's own documented behavior ("To
-    # remove a container from one or more networks, use `networks:
-    # strict` in the `comparisons` option" - the default leaves extra
-    # networks alone entirely, matching this plugin's own prior
-    # behavior before `strict:` support existed). Returns
-    # {connected, disconnected} names, for the result message.
-    private def sync_networks!(api : KrikriDocker::API, container_id : String, requested : Array(RequestedNetwork)) : {Array(String), Array(String)}
-      strict = networks_strict?
-      return {[] of String, [] of String} if requested.empty? && !strict
+    private def container_removing?(raw : JSON::Any) : Bool
+      raw["State"]?.try { |state_entry| state_entry["Status"]? }.try(&.as_s?) == "removing"
+    end
 
-      already_connected = api.containers.inspect(container_id).network_settings.networks.keys
-      connected = [] of String
-      disconnected = [] of String
+    private def api_fail(api : KrikriDocker::API, ex : KrikriDocker::Errors::DockerAPIError) : Nil
+      PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)
+    end
 
-      requested.each do |net|
-        next if already_connected.includes?(net.name)
-        connect_network(api, net, container_id)
-        connected << net.name
+    private def raw_request(api : KrikriDocker::API, method : String, url : String, body : String? = nil, headers : HTTP::Headers? = nil) : KrikriDocker::Response
+      api.client.request(method, url, headers, body)
+    end
+
+    private def raw_call(api : KrikriDocker::API, method : String, url : String, body : String? = nil, headers : HTTP::Headers? = nil) : KrikriDocker::Response
+      resp = raw_request(api, method, url, body, headers)
+      raise KrikriDocker::Errors::DockerAPIError.new(resp) unless resp.success?
+      resp
+    end
+
+    private def esc(path : String) : String
+      URI.encode_path_segment(path)
+    end
+
+    private def stop_container_op(api : KrikriDocker::API, container_id : String) : Nil
+      if force_kill?
+        kill_container_op(api, container_id)
+        return
+      end
+      timeout = int_param("stop_timeout")
+      @run.actions << JSON::Any.new({"stopped" => JSON::Any.new(container_id), "timeout" => timeout ? JSON::Any.new(timeout) : JSON::Any.new(nil)})
+      @run.changed = true
+      return if check_mode?
+      url = "/containers/#{esc(container_id)}/stop"
+      url += "?t=#{timeout}" if timeout
+      begin
+        raw_call(api, "POST", url)
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error stopping container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def kill_container_op(api : KrikriDocker::API, container_id : String) : Nil
+      signal = str_param("kill_signal")
+      action = {} of String => JSON::Any
+      action["killed"] = JSON::Any.new(container_id)
+      action["signal"] = signal ? JSON::Any.new(signal) : JSON::Any.new(nil)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return if check_mode?
+      url = "/containers/#{esc(container_id)}/kill"
+      url += "?signal=#{URI.encode_path_segment(signal)}" if signal
+      begin
+        raw_call(api, "POST", url)
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error killing container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def remove_container_op(api : KrikriDocker::API, container_id : String) : Nil
+      volume_state = !keep_volumes?
+      action = {} of String => JSON::Any
+      action["removed"] = JSON::Any.new(container_id)
+      action["volume_state"] = JSON::Any.new(volume_state)
+      action["link"] = JSON::Any.new(false)
+      action["force"] = JSON::Any.new(false)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return if check_mode?
+      qs = "v=#{volume_state ? "True" : "False"}&link=False&force=False"
+      begin
+        raw_call(api, "DELETE", "/containers/#{esc(container_id)}?#{qs}")
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error removing container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def remove_container_force(api : KrikriDocker::API, container_id : String) : Nil
+      # Real's recreate path removes with force semantics through its
+      # remove call (force=False in the action; the daemon call in
+      # the API driver carries force=True for the recreate remove).
+      volume_state = !keep_volumes?
+      action = {} of String => JSON::Any
+      action["removed"] = JSON::Any.new(container_id)
+      action["volume_state"] = JSON::Any.new(volume_state)
+      action["link"] = JSON::Any.new(false)
+      action["force"] = JSON::Any.new(false)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return if check_mode?
+      qs = "v=#{volume_state ? "True" : "False"}&link=False&force=True"
+      begin
+        raw_call(api, "DELETE", "/containers/#{esc(container_id)}?#{qs}")
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error removing container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def start_container_op(api : KrikriDocker::API, container_id : String) : JSON::Any?
+      @run.actions << JSON::Any.new({"started" => JSON::Any.new(container_id)})
+      @run.changed = true
+      return inspect_container(api, container_id) if check_mode?
+      begin
+        raw_call(api, "POST", "/containers/#{esc(container_id)}/start")
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error starting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+      detach_false_flow(api, container_id)
+    end
+
+    private def detach_false_flow(api : KrikriDocker::API, container_id : String) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
+      return inspect_container(api, container_id) unless has?("detach") && !true?(str_param("detach"))
+      begin
+        resp = raw_call(api, "POST", "/containers/#{esc(container_id)}/wait")
+        status = JSON.parse(resp.body)["StatusCode"]?.try(&.as_i64?) || 0
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error starting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+      @run.status = status.to_i32
+      output : String
+      if true?(str_param("auto_remove")) || (compat_mode? && true?(@params["auto_remove"]?))
+        output = "Cannot retrieve result as auto_remove is enabled"
+        if true?(@params["output_logs"]?)
+          @run.warnings_list << "Cannot output_logs if auto_remove is enabled!"
+        end
+      else
+        output = container_output(api, container_id)
+        if true?(@params["output_logs"]?) && !output.empty?
+          @run.warnings_list << output
+        end
+      end
+      if true?(@params["cleanup"]?)
+        remove_container_force(api, container_id)
+      end
+      insp = inspect_container(api, container_id)
+      if insp
+        h = insp.as_h.dup
+        h["Output"] = JSON::Any.new(output)
+        JSON::Any.new(h)
+      else
+        JSON::Any.new({"Output" => JSON::Any.new(output)})
+      end
+    end
+
+    private def container_output(api : KrikriDocker::API, container_id : String) : String
+      insp = inspect_container(api, container_id)
+      return "" unless insp
+      log_type = insp["HostConfig"]?.try { |host_entry| host_entry["LogConfig"]?.try { |log_entry| log_entry["Type"]? } }.try(&.as_s?)
+      return "Result logged using `#{log_type}` driver" unless log_type.in?("json-file", "journald", "local")
+      begin
+        resp = raw_request(api, "GET", "/containers/#{esc(container_id)}/logs?stderr=1&stdout=1&timestamps=0&follow=0&tail=all")
+        body = resp.body
+        if (insp["Config"]?.try { |config_entry| config_entry["Tty"]?.try(&.as_bool?) } == true)
+          body
+        else
+          demux_logs(body)
+        end
+      rescue
+        ""
+      end
+    end
+
+    private def demux_logs(body : String) : String
+      bytes = body.to_slice
+      result = IO::Memory.new
+      idx = 0
+      while idx + 8 <= bytes.size
+        header = bytes[idx, 8]
+        len = (header[4].to_i64 << 24) | (header[5].to_i64 << 16) | (header[6].to_i64 << 8) | header[7].to_i64
+        break if len < 0 || idx + 8 + len > bytes.size
+        result.write(bytes[(idx + 8)...(idx + 8 + len)])
+        idx += 8 + len
+      end
+      if idx == 0
+        body
+      else
+        result.to_s
+      end
+    end
+
+    private def restart_container_op(api : KrikriDocker::API, container_id : String) : JSON::Any?
+      timeout = int_param("stop_timeout")
+      action = {} of String => JSON::Any
+      action["restarted"] = JSON::Any.new(container_id)
+      action["timeout"] = timeout ? JSON::Any.new(timeout) : JSON::Any.new(nil)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return inspect_container(api, container_id) if check_mode?
+      effective = timeout || 10
+      begin
+        raw_call(api, "POST", "/containers/#{esc(container_id)}/restart?t=#{effective}")
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ContainerOperationFailure.new("Error restarting container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+      inspect_container(api, container_id)
+    end
+
+    private def pause_container_op(api : KrikriDocker::API, container_id : String, pause : Bool) : Nil
+      verb = pause ? "pausing" : "unpausing"
+      endpoint = pause ? "pause" : "unpause"
+      begin
+        raw_call(api, "POST", "/containers/#{esc(container_id)}/#{endpoint}")
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ModuleFailure.new("Error #{verb} container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def create_op(api : KrikriDocker::API, image : String, name : String) : JSON::Any?
+      params, networks_map = compose_create_parameters(api, image)
+      action = {} of String => JSON::Any
+      action["created"] = JSON::Any.new("Created container")
+      action["create_parameters"] = JSON::Any.new(params)
+      action["networks"] = JSON::Any.new(networks_map)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return nil if check_mode?
+      body = params.dup
+      unless networks_map.empty?
+        # string-keyed endpoints built by compose step
+        endpoints = {} of String => JSON::Any
+        networks_map.each do |net_name, config|
+          endpoints[net_name] = endpoint_config(config.as_h)
+        end
+        body["NetworkingConfig"] = JSON::Any.new({"EndpointsConfig" => JSON::Any.new(endpoints)})
+      end
+      headers = HTTP::Headers{"Content-Type" => "application/json"}
+      url = "/containers/create?name=#{URI.encode_path_segment(name)}"
+      if (platform_value = params["platform"]?)
+        url += "&platform=#{URI.encode_path_segment(platform_value.as_s)}"
+        body.delete("platform")
+      end
+      begin
+        resp = raw_call(api, "POST", url, body.to_json, headers)
+        id = JSON.parse(resp.body)["Id"]?.try(&.as_s?)
+        id ? inspect_container(api, id) : nil
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ModuleFailure.new("Error creating container: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+    end
+
+    private def endpoint_config(config : Hash(String, JSON::Any)) : JSON::Any
+      result = {} of String => JSON::Any
+      ipam = {} of String => JSON::Any
+      config.each do |key, value|
+        next if key == "name" || key == "id" || value.raw.nil?
+        case key
+        when "ipv4_address" then ipam["IPv4Address"] = value
+        when "ipv6_address" then ipam["IPv6Address"] = value
+        when "aliases"      then result["Aliases"] = value
+        when "links"        then result["Links"] = normalize_links_value(value)
+        when "mac_address"  then result["MacAddress"] = JSON::Any.new(value.as_s.tr("-", ":"))
+        when "driver_opts"  then result["DriverOpts"] = Opts.stringify_dict(value)
+        when "gw_priority"  then result["GwPriority"] = value
+        else
+          unknown = key
+          raise ModuleFailure.new(%(Unknown parameter(s) for connect_container_to_network for Docker API driver: "#{unknown}"))
+        end
+      end
+      result["IPAMConfig"] = JSON::Any.new(ipam) unless ipam.empty?
+      JSON::Any.new(result)
+    end
+
+    private def normalize_links_value(value : JSON::Any) : JSON::Any
+      arr = value.as_a?
+      return value unless arr
+      mapped = arr.map do |item|
+        if item.raw.is_a?(Array)
+          elems = item.as_a.map { |x| x.as_s? || x.raw.to_s }
+          JSON::Any.new("#{elems[0]}:#{elems[1]? || elems[0]}")
+        else
+          s = item.as_s
+          parts = s.split(':', 2)
+          JSON::Any.new(parts.size == 1 ? "#{s}:#{s}" : s)
+        end
+      end
+      JSON::Any.new(mapped)
+    end
+
+    private def compose_networks_for_create(api : KrikriDocker::API) : Hash(String, JSON::Any)
+      result = {} of String => JSON::Any
+      return result unless networks_cli_compatible?
+      nets = requested_networks
+      return result if nets.empty?
+      version = api.client.api_version rescue "1.41"
+      list = nets
+      list = list.first(1) unless version_compare(version, "1.44") >= 0
+      list.each do |net|
+        h = net.raw.as_h.dup
+        h.delete("id")
+        result[net.name] = JSON::Any.new(h)
+      end
+      result
+    end
+
+    private def version_compare(a : String, b : String) : Int32
+      a_parts = a.split('.').map { |part_entry| part_entry.to_i? || 0 }
+      b_parts = b.split('.').map { |part_entry| part_entry.to_i? || 0 }
+      [a_parts.size, b_parts.size].max.times do |i|
+        diff = (a_parts[i]? || 0) <=> (b_parts[i]? || 0)
+        return diff if diff != 0
+      end
+      0
+    end
+
+    private def compose_create_parameters(api : KrikriDocker::API, image : String) : {Hash(String, JSON::Any), Hash(String, JSON::Any)} # ameba:disable Metrics/CyclomaticComplexity
+      params = {} of String => JSON::Any
+      hc = {} of String => JSON::Any
+
+      # detach/interactive group sets the stdio flags unconditionally.
+      interactive = has?("interactive") ? true?(str_param("interactive")) : (default_value("interactive").try(&.as_bool?) || false)
+      detach = has?("detach") ? true?(str_param("detach")) : (default_value("detach").try(&.as_bool?) == true)
+      # Real always emits the four attach keys from this group.
+      params["AttachStdout"] = JSON::Any.new(false)
+      params["AttachStderr"] = JSON::Any.new(false)
+      params["AttachStdin"] = JSON::Any.new(false)
+      params["StdinOnce"] = JSON::Any.new(false)
+      params["OpenStdin"] = interactive ? JSON::Any.new(true) : JSON::Any.new(nil)
+      unless detach
+        params["AttachStdout"] = JSON::Any.new(true)
+        params["AttachStderr"] = JSON::Any.new(true)
+        if interactive
+          params["AttachStdin"] = JSON::Any.new(true)
+          params["StdinOnce"] = JSON::Any.new(true)
+        end
+      end
+      if has?("tty") || default_value("tty")
+        params["Tty"] = JSON::Any.new(true?(str_param("tty")))
       end
 
-      if strict
-        requested_names = requested.map(&.name)
-        already_connected.each do |name|
-          next if requested_names.includes?(name)
-          disconnect_network(api, name, container_id)
-          disconnected << name
+      @expected_cache.each do |field, value|
+        next unless value
+        next if field.in?("detach", "interactive", "tty")
+        apply_create_field(params, hc, field, value, api)
+      end
+
+      # Log group emits LogConfig whenever log_driver was given.
+      if has?("log_driver")
+        log_options = @expected_cache["log_options"]?
+        hc["LogConfig"] = JSON::Any.new({
+          "Type"   => JSON::Any.new(str_param("log_driver") || ""),
+          "Config" => log_options ? JSON::Any.new((log_options.as_h).transform_values { |value_entry| JSON::Any.new(value_entry.as_s? || value_entry.raw.to_s) }) : JSON.parse("{}"),
+        })
+      end
+
+      # Ports group: ExposedPorts always (possibly {}), PortBindings
+      # and PublishAllPorts only when given (publish only when true).
+      if (ports = ports_result(api))
+        exposed_map = {} of String => JSON::Any
+        ports.exposed.each { |port_entry| exposed_map[port_entry] = JSON.parse("{}") }
+        params["ExposedPorts"] = JSON::Any.new(exposed_map)
+        if has?("published_ports") || has?("ports")
+          hc["PortBindings"] = JSON::Any.new(ports.bindings.transform_values { |entries| JSON::Any.new(entries) })
+        end
+        if has?("publish_all_ports") && true?(str_param("publish_all_ports"))
+          hc["PublishAllPorts"] = JSON::Any.new(true)
+        end
+      else
+        params["ExposedPorts"] = JSON.parse("{}")
+      end
+
+      # Mounts/volumes fragments.
+      if (mr = mounts_result)
+        hc["Mounts"] = JSON::Any.new(mr.mounts) unless mr.mounts.empty?
+        params["Volumes"] = JSON::Any.new(mr.volumes) if has?("volumes") || mr.mounts.present?
+        params["Volumes"] = JSON.parse("{}") if has?("volumes") && !params.has_key?("Volumes")
+        hc["Binds"] = Opts.jstr(mr.binds) if has?("volumes") || !mr.binds.empty?
+        if has?("volumes") && hc["Binds"]?.nil?
+          hc["Binds"] = Opts.jstr(mr.binds)
+        end
+      elsif has?("volumes")
+        params["Volumes"] = JSON.parse("{}")
+      end
+
+      if has?("platform")
+        params["platform"] = JSON::Any.new(str_param("platform") || "")
+      end
+
+      params["HostConfig"] = JSON::Any.new(hc) unless hc.empty?
+      params["Image"] = JSON::Any.new(image)
+      networks_map = compose_networks_for_create(api)
+      {params, networks_map}
+    end
+
+    private def apply_create_field(params : Hash(String, JSON::Any), hc : Hash(String, JSON::Any), field : String, value : JSON::Any, api : KrikriDocker::API) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      case field
+      when "command"
+        params["Cmd"] = value
+      when "entrypoint"
+        params["Entrypoint"] = value
+      when "env"
+        params["Env"] = value
+      when "labels"
+        params["Labels"] = value
+      when "hostname"
+        params["Hostname"] = value
+      when "domainname"
+        params["Domainname"] = value
+      when "user"
+        params["User"] = JSON::Any.new(daemon_user_string(value.as_s? || value.raw.to_s))
+      when "working_dir"
+        params["WorkingDir"] = value
+      when "mac_address"
+        params["MacAddress"] = JSON::Any.new(value.as_s.tr("-", ":"))
+      when "healthcheck"
+        params["Healthcheck"] = value
+      when "stop_signal"
+        params["StopSignal"] = value
+      when "stop_timeout"
+        params["StopTimeout"] = value
+      when "restart_policy"
+        retries = @expected_cache["restart_retries"]?
+        hc["RestartPolicy"] = JSON::Any.new({
+          "Name"              => JSON::Any.new(value.as_s? || value.raw.to_s),
+          "MaximumRetryCount" => retries || JSON::Any.new(nil),
+        })
+      when "restart_retries"
+        # folded into RestartPolicy above
+      when "log_driver", "log_options"
+        # handled in compose_create_parameters
+      when "network_mode"
+        hc["NetworkMode"] = value
+      when "networks"
+        # handled at create via NetworkingConfig
+      when "exposed_ports", "published_ports", "publish_all_ports"
+        # handled in the ports group
+      when "mounts", "volumes"
+        # handled in the mounts fragment
+      when "platform"
+        # handled above
+      when "image"
+        # set at the end
+      when "cpus"
+        hc["NanoCpus"] = value
+      when "devices"
+        hc["Devices"] = value
+      when "device_read_bps"
+        hc["BlkioDeviceReadBps"] = value
+      when "device_write_bps"
+        hc["BlkioDeviceWriteBps"] = value
+      when "device_read_iops"
+        hc["BlkioDeviceReadIOps"] = value
+      when "device_write_iops"
+        hc["BlkioDeviceWriteIOps"] = value
+      when "device_requests"
+        hc["DeviceRequests"] = value
+      when "etc_hosts"
+        hc["ExtraHosts"] = value
+      when "links"
+        hc["Links"] = value
+      else
+        config_key, host_key = create_keys(field)
+        if config_key && host_key.nil?
+          params[config_key] = value
+        elsif host_key
+          hc[host_key] = value
+        end
+      end
+    end
+
+    private def daemon_user_string(value : String) : String
+      value
+    end
+
+    # field -> {Config key, HostConfig key}
+    private def create_keys(field : String) : {String?, String?} # ameba:disable Metrics/CyclomaticComplexity
+      case field
+      when "tty"                 then {"Tty", nil}
+      when "auto_remove"         then {nil, "AutoRemove"}
+      when "blkio_weight"        then {nil, "BlkioWeight"}
+      when "capabilities"        then {nil, "CapAdd"}
+      when "cap_drop"            then {nil, "CapDrop"}
+      when "cgroupns_mode"       then {nil, "CgroupnsMode"}
+      when "cgroup_parent"       then {nil, "CgroupParent"}
+      when "cpu_period"          then {nil, "CpuPeriod"}
+      when "cpu_quota"           then {nil, "CpuQuota"}
+      when "cpu_shares"          then {nil, "CpuShares"}
+      when "cpuset_cpus"         then {nil, "CpusetCpus"}
+      when "cpuset_mems"         then {nil, "CpusetMems"}
+      when "device_cgroup_rules" then {nil, "DeviceCgroupRules"}
+      when "dns_servers"         then {nil, "Dns"}
+      when "dns_opts"            then {nil, "DnsOptions"}
+      when "dns_search_domains"  then {nil, "DnsSearch"}
+      when "groups"              then {nil, "GroupAdd"}
+      when "init"                then {nil, "Init"}
+      when "ipc_mode"            then {nil, "IpcMode"}
+      when "kernel_memory"       then {nil, "KernelMemory"}
+      when "memory"              then {nil, "Memory"}
+      when "memory_reservation"  then {nil, "MemoryReservation"}
+      when "memory_swap"         then {nil, "MemorySwap"}
+      when "memory_swappiness"   then {nil, "MemorySwappiness"}
+      when "oom_killer"          then {nil, "OomKillDisable"}
+      when "oom_score_adj"       then {nil, "OomScoreAdj"}
+      when "pid_mode"            then {nil, "PidMode"}
+      when "pids_limit"          then {nil, "PidsLimit"}
+      when "privileged"          then {nil, "Privileged"}
+      when "read_only"           then {nil, "ReadonlyRootfs"}
+      when "runtime"             then {nil, "Runtime"}
+      when "security_opts"       then {nil, "SecurityOpt"}
+      when "shm_size"            then {nil, "ShmSize"}
+      when "storage_opts"        then {nil, "StorageOpt"}
+      when "sysctls"             then {nil, "Sysctls"}
+      when "tmpfs"               then {nil, "Tmpfs"}
+      when "ulimits"             then {nil, "Ulimits"}
+      when "userns_mode"         then {nil, "UsernsMode"}
+      when "uts"                 then {nil, "UTSMode"}
+      when "volume_driver"       then {nil, "VolumeDriver"}
+      when "volumes_from"        then {nil, "VolumesFrom"}
+      else                            {nil, nil}
+      end
+    end
+
+    private def update_parameters : Hash(String, JSON::Any) # ameba:disable Metrics/CyclomaticComplexity
+      result = {} of String => JSON::Any
+      Opts::FIELDS.each do |field, spec|
+        next unless spec.updatable
+        next unless given_or_compat?(field)
+        value = @expected_cache[field]?
+        next unless value
+        case field
+        when "restart_policy"
+          retries = @expected_cache["restart_retries"]?
+          result["RestartPolicy"] = JSON::Any.new({
+            "Name"              => JSON::Any.new(value.as_s? || value.raw.to_s),
+            "MaximumRetryCount" => retries || JSON::Any.new(nil),
+          })
+        when "restart_retries"
+          next if has?("restart_policy")
+          # restart_retries alone cannot update (real's update group
+          # needs restart_policy in values); skip.
+        when "blkio_weight"       then result["BlkioWeight"] = value
+        when "cpu_period"         then result["CpuPeriod"] = value
+        when "cpu_quota"          then result["CpuQuota"] = value
+        when "cpu_shares"         then result["CpuShares"] = value
+        when "cpuset_cpus"        then result["CpusetCpus"] = value
+        when "cpuset_mems"        then result["CpusetMems"] = value
+        when "kernel_memory"      then result["KernelMemory"] = value
+        when "memory"             then result["Memory"] = value
+        when "memory_reservation" then result["MemoryReservation"] = value
+        when "memory_swap"        then result["MemorySwap"] = value
+        end
+      end
+      result
+    end
+
+    private def update_limits_op(api : KrikriDocker::API, container_raw : JSON::Any) : JSON::Any?
+      _non, updatable = collect_differences(api, container_raw)
+      return container_raw if updatable.empty?
+      updatable.each { |driver_entry| @run.add_diff(driver_entry.name, sort_diff_value(driver_entry.parameter, driver_entry.name), sort_diff_value(driver_entry.active, driver_entry.name)) }
+      params = update_parameters
+      return container_raw if params.empty?
+      container_id = container_raw["Id"]?.try(&.as_s?) || ""
+      action = {} of String => JSON::Any
+      action["updated"] = JSON::Any.new(container_id)
+      action["update_parameters"] = JSON::Any.new(params)
+      @run.actions << JSON::Any.new(action)
+      @run.changed = true
+      return inspect_container(api, container_id) if check_mode?
+      headers = HTTP::Headers{"Content-Type" => "application/json"}
+      begin
+        raw_call(api, "POST", "/containers/#{esc(container_id)}/update", params.to_json, headers)
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        raise ModuleFailure.new("Error updating container #{container_id}: #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+      end
+      inspect_container(api, container_id) || container_raw
+    end
+
+    # ---- present/absent flows ----
+
+    private def run_present(api : KrikriDocker::API, name : String, state : String, expected : Hash(String, JSON::Any), healthy_max_wait : Float64?, check_mode : Bool) : Nil # ameba:disable Metrics/CyclomaticComplexity
+      unless state.in?("started", "present", "healthy", "stopped")
+        raise ModuleFailure.new("value of state must be one of: absent, present, healthy, started, stopped, got: #{state}")
+      end
+      if state == "present" && !has?("image")
+        # Real's required_if fires before any daemon contact; the
+        # plugin-level wording matches AnsibleModule's.
+        raise ModuleFailure.new("missing required arguments: image")
+      end
+
+      existing_summary = find_container(api, name)
+      existing_raw = existing_summary ? inspect_container(api, existing_summary.id) : nil
+      was_running = existing_raw ? container_running?(existing_raw) : false
+      was_paused = existing_raw ? container_paused?(existing_raw) : false
+      container_raw : JSON::Any? = existing_raw
+      container_created = false
+
+      if existing_raw.nil? || container_removing?(existing_raw)
+        unless has?("image")
+          raise ModuleFailure.new("Cannot create container when image is not specified!")
+        end
+        @run.add_diff("exists", JSON::Any.new(true), JSON::Any.new(false))
+        if existing_raw && container_removing?(existing_raw) && !check_mode
+          wait_for_removal(api, existing_raw["Id"].as_s)
+          existing_raw = nil
+        end
+        param_image_json(api)
+        pull_image_step(api)
+        created = create_op(api, str_param("image") || "", name)
+        container_raw = created || existing_raw
+        container_created = true
+      else
+        raw = existing_raw.not_nil! # ameba:disable Lint/NotNil
+        @current_api = api
+        @current_container_raw = raw
+        non_updatable, _updatable = collect_differences(api, raw)
+        image_diff = false
+        if comparison_mode("image", "strict") == "strict"
+          param_img = param_image_json(api)
+          if param_img && (pid = param_img["Id"]?.try(&.as_s?)) && (cid = raw["Image"]?.try(&.as_s?)) && pid != cid
+            image_diff = true
+            @run.add_diff("image", JSON::Any.new(pid), JSON::Any.new(cid))
+          end
+          if (@params["image_name_mismatch"]? || "recreate") == "recreate" && has?("image")
+            container_image_name = raw["Config"]?.try { |config_entry| config_entry["Image"]? }.try(&.as_s?)
+            if container_image_name && str_param("image") != container_image_name
+              non_updatable << Difference.new("image_name", JSON::Any.new(str_param("image") || ""), JSON::Any.new(container_image_name))
+            end
+          end
+        end
+        recreate = image_diff || !non_updatable.empty? || true?(str_param("recreate"))
+        if recreate
+          non_updatable.each { |driver_entry| @run.add_diff(driver_entry.name, sort_diff_value(driver_entry.parameter, driver_entry.name), sort_diff_value(driver_entry.active, driver_entry.name)) }
+          @run.image_different = image_diff
+          legacy_diffs_json(non_updatable).each { |entry| @run.diff_differences << entry }
+          image_to_use = str_param("image") || raw["Image"]?.try(&.as_s?)
+          unless image_to_use
+            raise ModuleFailure.new("Cannot recreate container when image is not specified or cannot be extracted from current container!")
+          end
+          container_id = raw["Id"].as_s
+          if container_running?(raw)
+            stop_container_op(api, container_id)
+          end
+          remove_container_force(api, container_id)
+          unless check_mode
+            wait_for_removal(api, container_id)
+          end
+          pull_image_step(api)
+          created = create_op(api, image_to_use, name)
+          container_raw = created || existing_raw
+          container_created = true
         end
       end
 
-      {connected, disconnected}
-    end
+      if container_raw
+        current = container_raw.not_nil! # ameba:disable Lint/NotNil
+        if !container_created
+          updated = update_limits_op(api, current)
+          current = updated || current
+        end
+        if has?("restart_retries") && !has?("restart_policy")
+          # nothing: real's update needs restart_policy present
+        end
+        current = update_networks_op(api, current, container_created) || current
 
-    # `comparisons:` is a dict (e.g. `{"networks": "strict"}`)
-    # Ansible uses to override per-field idempotency strictness across
-    # ~40 possible keys - only `networks` is meaningfully implementable
-    # here, since it's the one field this plugin actually tracks/syncs
-    # at all (see the class doc comment for the other ~40 fields' own
-    # documented, deliberate non-comparison scope cut).
-    private def networks_strict? : Bool
-      raw = @params["comparisons"]?
-      return false unless raw
-      parsed = JSON.parse(raw) rescue nil
-      parsed.try(&.["networks"]?).try(&.as_s?) == "strict"
-    end
+        if state.in?("started", "healthy") && !container_running?(current)
+          @run.add_diff("running", JSON::Any.new(true), JSON::Any.new(was_running))
+          started = start_existing_or_created(api, current, check_mode)
+          current = started || current
+        elsif state.in?("started", "healthy") && true?(str_param("restart"))
+          @run.add_diff("running", JSON::Any.new(true), JSON::Any.new(was_running))
+          @run.add_diff("restarted", JSON::Any.new(true), JSON::Any.new(false))
+          restarted = restart_container_op(api, current["Id"].as_s)
+          current = restarted || current
+        elsif state == "stopped" && container_running?(current)
+          @run.add_diff("running", JSON::Any.new(false), JSON::Any.new(was_running))
+          stop_container_op(api, current["Id"].as_s)
+          current = inspect_container(api, current["Id"].as_s) || current
+        end
 
-    # The endpoint config carries the per-attachment settings the Docker
-    # Engine API accepts; the client's Networks#connect builds the request
-    # body.
-    private def connect_network(api : KrikriDocker::API, net : RequestedNetwork, container_id : String) : Nil
-      endpoint_config = {
-        "Aliases"    => json_string_array_or_null(net.aliases),
-        "Links"      => json_string_array_or_null(net.links),
-        "IPAMConfig" => JSON::Any.new({
-          "IPv4Address" => JSON::Any.new(net.ipv4_address),
-          "IPv6Address" => JSON::Any.new(net.ipv6_address),
-        } of String => JSON::Any),
-      } of String => JSON::Any
-
-      api.networks.connect(net.name, container_id, endpoint_config)
-    end
-
-    private def json_string_array_or_null(values : Array(String)?) : JSON::Any
-      values ? JSON::Any.new(values.map { |value| JSON::Any.new(value) }) : JSON::Any.new(nil)
-    end
-
-    private def disconnect_network(api : KrikriDocker::API, network_name : String, container_id : String) : Nil
-      api.networks.disconnect(network_name, container_id)
-    end
-
-    private def network_suffix(connected : Array(String), disconnected : Array(String) = [] of String) : String
-      parts = [] of String
-      parts << "connected to network#{connected.size == 1 ? "" : "s"}: #{connected.join(", ")}" unless connected.empty?
-      parts << "disconnected from network#{disconnected.size == 1 ? "" : "s"}: #{disconnected.join(", ")}" unless disconnected.empty?
-      parts.empty? ? "" : " (#{parts.join("; ")})"
-    end
-
-    # Real wraps a failed pull in its own wording ("Error pulling image
-    # <ref> - ...") around the Docker Python SDK's APIError text; both
-    # halves are reproduced here by #pull_image! below. Everything else
-    # escaping the module body gets the generic DockerException wrapper.
-    private def ensure_image_pulled(api : KrikriDocker::API, image_ref : String) : Nil
-      ref_name, ref_tag = PluginHelpers::DockerRef.split(image_ref)
-      full_ref = PluginHelpers::DockerRef.join(ref_name, ref_tag)
-      return if image_exists?(api, full_ref)
-
-      # Real's pull_image failure message quotes "name:tag" (its
-      # f"Error pulling image {name}:{tag}"), with the tag defaulted -
-      # not the raw image param.
-      pull_image!(api.client, full_ref, ref_name, ref_tag)
-    end
-
-    # Ansible's client POSTs the pull itself and wraps any failure in its
-    # own prefix, so the wrapped text is the SDK's APIError rendering -
-    # "<code> {Client|Server} Error for <url>: <reason>" plus the
-    # daemon's own message in quotes (its errors.py). That URL is the
-    # versioned pull URL the SDK builds, while the client sends the pull
-    # unversioned; the shared helper re-renders it with the negotiated
-    # version, so the failure keeps the exact text Ansible reports.
-    private def pull_image!(client : KrikriDocker::Client, image_ref : String, repository : String, tag : String) : Nil
-      PluginHelpers::DockerSdkError.pull_image!(client, @params, repository, tag, image_ref)
-    end
-
-    # Same reasoning as docker_image.cr's own image_exists? - the raw JSON
-    # inspect, not the typed Image model, since only the status matters.
-    private def image_exists?(api : KrikriDocker::API, ref : String) : Bool
-      api.images.inspect_json(ref)
-      true
-    rescue ex : KrikriDocker::Errors::DockerAPIError
-      return false if ex.status_code == 404
-      raise ex
-    end
-
-    private def build_container_config(image_ref : String) : KrikriDocker::Types::CreateContainerConfig
-      command = parse_command
-      entrypoint = parse_entrypoint
-      env = container_env
-      labels = parsed_key_value_param("labels")
-
-      exposed_ports, port_bindings = build_ports
-
-      restart_policy_name = @params["restart_policy"]?
-      restart_policy = restart_policy_name ? KrikriDocker::Types::RestartPolicy.new(name: restart_policy_name) : nil
-
-      volumes = parse_volumes(@params["volumes"]?)
-
-      healthcheck = @params["healthcheck"]?.try { |json| built_healthcheck(json) }
-
-      host_config = KrikriDocker::Types::HostConfig.new(
-        binds: volumes,
-        port_bindings: port_bindings.empty? ? nil : port_bindings,
-        restart_policy: restart_policy,
-        network_mode: @params["network_mode"]?,
-        privileged: true?(@params["privileged"]?),
-        auto_remove: true?(@params["auto_remove"]?),
-        memory: @params["memory"]?.try { |v| PluginHelpers::DockerResources.human_to_bytes(v) },
-        memory_reservation: @params["memory_reservation"]?.try { |v| PluginHelpers::DockerResources.human_to_bytes(v) },
-        memory_swap: @params["memory_swap"]?.try { |v| PluginHelpers::DockerResources.memory_swap_to_bytes(v) },
-        memory_swappiness: @params["memory_swappiness"]?.try(&.to_i64),
-        nano_cpus: @params["cpus"]?.try { |v| PluginHelpers::DockerResources.cpus_to_nano_cpus(v.to_f) },
-        cpu_shares: @params["cpu_shares"]?.try(&.to_i64),
-        cpuset_cpus: @params["cpuset_cpus"]?,
-        cpuset_mems: @params["cpuset_mems"]?,
-        oom_kill_disable: @params["oom_kill_disable"]? ? true?(@params["oom_kill_disable"]?) : nil,
-        oom_score_adj: @params["oom_score_adj"]?.try(&.to_i64),
-        pids_limit: @params["pids_limit"]?.try(&.to_i64),
-      )
-
-      KrikriDocker::Types::CreateContainerConfig.new(
-        image: image_ref,
-        cmd: command,
-        entrypoint: entrypoint,
-        env: env,
-        labels: labels,
-        exposed_ports: exposed_ports.empty? ? nil : exposed_ports,
-        host_config: host_config,
-        healthcheck: healthcheck,
-        # Ansible only sets StopSignal/StopTimeout when the task gave the
-        # stop_signal:/stop_timeout: options, so a container it created
-        # has neither. `krikri-docker`'s own config type defaults them to
-        # SIGTERM/10, which would show up in the created container's
-        # registered Config and make it differ from Ansible's - sent as
-        # nulls (which the daemon reads as "unset", same as the absent
-        # keys real sends).
-        stop_signal: nil,
-        stop_timeout: nil,
-      )
-    end
-
-    # See `PluginHelpers::DockerHealthcheck`'s own doc comment for the
-    # duration-parsing/test-normalization rules this mirrors from
-    # Ansible's own `parse_healthcheck`/`normalize_healthcheck`.
-    # `start_interval:` (Ansible's own newer addition) is NOT
-    # implemented - the underlying `krikri-docker` library's `HealthConfig` type
-    # has no field for it, a real scope cut one layer below this plugin.
-    private def built_healthcheck(json : String) : KrikriDocker::Types::HealthConfig?
-      parsed = PluginHelpers::DockerHealthcheck.parse(json)
-      return nil unless parsed
-
-      KrikriDocker::Types::HealthConfig.new(
-        test: parsed.test,
-        interval: parsed.interval,
-        timeout: parsed.timeout,
-        retries: parsed.retries,
-        start_period: parsed.start_period,
-      )
-    end
-
-    private def build_ports : {Hash(String, Hash(String, String)), Hash(String, Array(KrikriDocker::Types::PortBinding))}
-      exposed_ports = Hash(String, Hash(String, String)).new
-      port_bindings = Hash(String, Array(KrikriDocker::Types::PortBinding)).new
-
-      entries = parse_port_entries
-      entries.each do |entry|
-        mapping = PluginHelpers::DockerPorts.parse(entry)
-        key = "#{mapping.container_port}/#{mapping.proto}"
-
-        exposed_ports[key] = Hash(String, String).new
-        port_bindings[key] ||= [] of KrikriDocker::Types::PortBinding
-        port_bindings[key] << KrikriDocker::Types::PortBinding.new(host_ip: mapping.host_ip, host_port: mapping.host_port)
+        if state.in?("started", "healthy") && has?("paused")
+          desired = true?(str_param("paused"))
+          if container_paused?(current) != desired
+            @run.add_diff("paused", JSON::Any.new(desired), JSON::Any.new(was_paused))
+            unless check_mode
+              pause_container_op(api, current["Id"].as_s, desired)
+              current = inspect_container(api, current["Id"].as_s) || current
+            end
+            @run.changed = true
+            @run.actions << JSON::Any.new({"set_paused" => JSON::Any.new(desired)})
+          end
+        end
+        @run.facts = current
       end
 
-      {exposed_ports, port_bindings}
-    end
-
-    # A literal YAML LIST param arrives JSON-encoded (see
-    # playbook_parser's docker_container list branch) - a leading `[`
-    # therefore means a real list, whose elements are passed to the
-    # daemon verbatim (an element containing a comma or a space is ONE
-    # element, where the comma-joined wire every other module's list
-    # param travels on would have split it). Anything else is the
-    # comma-separated form Ansible's own Ansible-side list conversion
-    # produces for a string param.
-    private def literal_list_param(raw : String) : Array(String)?
-      return nil unless raw.starts_with?('[')
-      parsed = JSON.parse(raw) rescue nil
-      return nil unless (items = parsed.try(&.as_a?))
-      items.map { |item| item.as_s? || item.raw.to_s }
-    end
-
-    # Ansible's `env:`/`labels:` are dict-typed options, which
-    # Ansible also accepts written as a list of `KEY=VALUE` strings (its
-    # own dict type conversion) - and a `KEY=VALUE` element may contain a
-    # comma, so that list form travels on the same JSON wire the other
-    # docker_container list options use (see #literal_list_param). Both
-    # shapes mean the same dict here.
-    private def parsed_key_value_param(name : String) : Hash(String, String)?
-      raw = @params[name]?
-      return nil unless raw
-      return Hash(String, String).from_json(raw) unless items = literal_list_param(raw)
-
-      items.each_with_object(Hash(String, String).new) do |item, parsed|
-        key, _, value = item.partition('=')
-        parsed[key] = value
+      if state == "healthy" && !check_mode && @run.facts
+        wait_result = wait_for_healthy(api, @run.facts.not_nil!) # ameba:disable Lint/NotNil
+        @run.facts = wait_result if wait_result
       end
     end
 
-    # The `Env` list the daemon gets: Ansible's own "KEY=VALUE" strings.
-    private def container_env : Array(String)?
-      env = parsed_key_value_param("env")
-      env.try { |parsed| parsed.map { |key, value| "#{key}=#{value}" } }
+    private def start_existing_or_created(api : KrikriDocker::API, current : JSON::Any, check_mode : Bool) : JSON::Any?
+      container_id = current["Id"]?.try(&.as_s?) || ""
+      result = start_container_op(api, container_id)
+      result
     end
 
-    # Ansible's `command`: a list verbatim, a string shell-split
-    # (community.docker's `_preprocess_command` under its default
-    # `command_handling: correct`).
-    private def parse_command : Array(String)?
-      raw = @params["command"]?
-      return nil unless raw
-      literal_list_param(raw) || Krikri::Shell.shlex_split(raw)
+    private def wait_for_removal(api : KrikriDocker::API, container_id : String) : Nil
+      timeout_raw = @params["removal_wait_timeout"]?
+      max_wait = timeout_raw.try(&.to_f64?)
+      delay = 1.0
+      total = 0.0
+      loop do
+        raw = inspect_container(api, container_id)
+        return if raw.nil?
+        status = raw["State"]?.try { |state_entry| state_entry["Status"]? }.try(&.as_s?)
+        return unless status == "removing"
+        if max_wait
+          if total > max_wait || delay < 1e-4
+            raise ModuleFailure.new(%(Timeout of #{max_wait} seconds exceeded while waiting for container "#{container_id}"))
+          end
+          delay = [delay, max_wait - total].min if total + delay > max_wait
+        end
+        ::sleep(delay.seconds)
+        total += delay
+        delay = [delay * 1.1, 10.0].min
+      end
     end
 
-    # Ansible's `entrypoint`: a list verbatim; a string is turned into a
-    # one-element list by Ansible's own comma-separated list conversion -
-    # deliberately NOT shell-split, which is why `entrypoint: /bin/sh -c`
-    # stays a single (failing) argv element in real too
-    # (live-verified: `entrypoint: ["/bin/sh", "-c"]` runs, the string
-    # form makes the daemon look for a file literally named
-    # "/bin/sh -c").
-    private def parse_entrypoint : Array(String)?
-      raw = @params["entrypoint"]?
-      return nil unless raw
-      return literal_list_param(raw) if raw.starts_with?('[')
-      return [] of String if raw.empty?
-      raw.split(',').map(&.strip).reject(&.empty?)
+    private def wait_for_healthy(api : KrikriDocker::API, facts : JSON::Any) : JSON::Any?
+      container_id = facts["Id"]?.try(&.as_s?) || ""
+      max_wait = parse_healthy_wait_timeout.as(Float64?)
+      inspect_fn = PluginHelpers::DockerHealthWait::InspectFn.new do
+        api.containers.inspect_json(container_id)
+      rescue ex : KrikriDocker::Errors::DockerAPIError
+        next nil if ex.status_code == 404
+        raise PluginHelpers::DockerHealthWait::Failure.new("Error inspecting container: #{ex.message}")
+      end
+      sleep_fn = PluginHelpers::DockerHealthWait::SleepFn.new { |delay| ::sleep(delay.seconds) }
+      begin
+        result = PluginHelpers::DockerHealthWait.wait_for_healthy(container_id, max_wait, inspect_fn, sleep_fn)
+        result
+      rescue ex : PluginHelpers::DockerHealthWait::Failure
+        @run.facts = ex.container_json if ex.container_json
+        msg_result = PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+        msg_result.extra["container"] = ex.container_json.not_nil! if ex.container_json # ameba:disable Lint/NotNil
+        @healthy_failure = msg_result
+        raise ModuleFailure.new(ex.message || "")
+      end
     end
 
-    # Ansible's `volumes`: a list verbatim, a string comma-split.
-    private def parse_volumes(raw : String?) : Array(String)?
-      return nil unless raw
-      literal_list_param(raw) || raw.split(',').map(&.strip).reject(&.empty?)
+    @healthy_failure : PluginResult? = nil
+
+    private def update_networks_op(api : KrikriDocker::API, container_raw : JSON::Any, container_created : Bool) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
+      nets_mode = comparison_mode("networks", "allow_more_present")
+      return container_raw if nets_mode == "ignore" && !container_created
+      nets = requested_networks
+      container_id = container_raw["Id"]?.try(&.as_s?) || ""
+      connected_networks = container_raw["NetworkSettings"]?.try { |settings_entry| settings_entry["Networks"]? }.try(&.as_h?) || {} of String => JSON::Any
+
+      # Differences for requested networks with wrong settings.
+      diffs = [] of JSON::Any
+      diff_params = [] of RequestedNetwork
+      nets.each do |net|
+        info = connected_networks[net.name]?
+        if info.nil?
+          diffs << JSON::Any.new({"parameter" => net.raw, "container" => JSON::Any.new(nil)})
+          diff_params << net
+        else
+          ipam = info["IPAMConfig"]?.try(&.as_h?) || {} of String => JSON::Any
+          differs = false
+          if (v4 = net.ipv4) && normalize_ip(v4) != normalize_ip(ipam["IPv4Address"]?.try(&.as_s?))
+            differs = true
+          end
+          if (v6 = net.ipv6) && normalize_ip(v6) != normalize_ip(ipam["IPv6Address"]?.try(&.as_s?))
+            differs = true
+          end
+          if (aliases = net.aliases) && !aliases.empty?
+            actual_aliases = info["Aliases"]?.try { |a| a.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
+            unless actual_aliases && aliases.all? { |a| actual_aliases.includes?(a) }
+              differs = true
+            end
+          end
+          if (links = net.links_raw) && !links.empty?
+            expected_links = links.map do |link|
+              parts = link.split(':', 2)
+              parts.size == 1 ? "#{link}:#{link}" : link
+            end
+            actual_links = info["Links"]?.try { |a| a.as_a?.try(&.map { |x| x.as_s? || x.raw.to_s }) }
+            unless actual_links && expected_links.all? { |link_entry| actual_links.includes?(link_entry) }
+              differs = true
+            end
+          end
+          if (mac = net.mac_address) && mac != info["MacAddress"]?.try(&.as_s?)
+            differs = true
+          end
+          if differs
+            container_view = {} of String => JSON::Any
+            container_view["name"] = JSON::Any.new(net.name)
+            container_view["ipv4_address"] = ipam["IPv4Address"]? || JSON::Any.new(nil)
+            container_view["ipv6_address"] = ipam["IPv6Address"]? || JSON::Any.new(nil)
+            container_view["aliases"] = info["Aliases"]? || JSON::Any.new(nil)
+            container_view["links"] = info["Links"]? || JSON::Any.new(nil)
+            container_view["mac_address"] = info["MacAddress"]? || JSON::Any.new(nil)
+            diffs << JSON::Any.new({"parameter" => net.raw, "container" => JSON::Any.new(container_view)})
+            diff_params << net
+          end
+        end
+      end
+
+      unless diffs.empty?
+        diffs.each { |entry| @run.diff_differences << JSON::Any.new({"network_differences" => entry}) }
+        diff_params.each_with_index do |net, idx|
+          info = diffs[idx]["container"]?
+          @run.add_diff("network.#{net.name}", net.raw, info || JSON::Any.new(nil))
+        end
+        @run.changed = true
+        diffs.each_with_index do |diff, idx|
+          net = diff_params[idx]
+          if diff["container"]? && !diff["container"].raw.nil?
+            @run.actions << JSON::Any.new({"removed_from_network" => JSON::Any.new(net.name)})
+            unless check_mode?
+              begin
+                raw_call(api, "POST", "/networks/#{esc(net.name)}/disconnect", {"Container" => container_id}.to_json, HTTP::Headers{"Content-Type" => "application/json"})
+              rescue ex : KrikriDocker::Errors::DockerAPIError
+                raise ModuleFailure.new("Error disconnecting container from network #{net.name} - #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+              end
+            end
+          end
+          connect_action = {} of String => JSON::Any
+          connect_action["added_to_network"] = JSON::Any.new(net.name)
+          connect_action["network_parameters"] = net.raw
+          @run.actions << JSON::Any.new(connect_action)
+          unless check_mode?
+            begin
+              endpoint = endpoint_config(net.raw.as_h)
+              body = {"Container" => container_id, "EndpointConfig" => endpoint.as_h}.to_json
+              raw_call(api, "POST", "/networks/#{esc(net.name)}/connect", body, HTTP::Headers{"Content-Type" => "application/json"})
+            rescue ex : KrikriDocker::Errors::DockerAPIError
+              raise ModuleFailure.new("Error connecting container to network #{net.name} - #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+            end
+          end
+        end
+      end
+
+      if nets_mode == "strict" && has?("networks")
+        requested_names = nets.map(&.name)
+        extras = connected_networks.keys.reject { |net_entry| requested_names.includes?(net_entry) }
+        unless extras.empty?
+          purge_list = extras.map do |net_entry|
+            JSON::Any.new({"name" => JSON::Any.new(net_entry), "id" => JSON::Any.new(connected_networks[net_entry]["NetworkID"]?.try(&.as_s?) || "")})
+          end
+          @run.diff_differences << JSON::Any.new({"purge_networks" => JSON::Any.new(purge_list)})
+          extras.each do |net_entry|
+            extra = {"name" => JSON::Any.new(net_entry), "id" => JSON::Any.new(connected_networks[net_entry]["NetworkID"]?.try(&.as_s?) || "")}
+            @run.add_diff("network.#{net_entry}", JSON::Any.new(nil), JSON::Any.new(extra))
+            @run.actions << JSON::Any.new({"removed_from_network" => JSON::Any.new(net_entry)})
+            unless check_mode?
+              begin
+                raw_call(api, "POST", "/networks/#{esc(net_entry)}/disconnect", {"Container" => container_id}.to_json, HTTP::Headers{"Content-Type" => "application/json"})
+              rescue ex : KrikriDocker::Errors::DockerAPIError
+                raise ModuleFailure.new("Error disconnecting container from network #{net_entry} - #{PluginHelpers::DockerSdkError.api_error_text(api.client, @params, ex)}")
+              end
+            end
+          end
+          @run.changed = true
+        end
+      end
+
+      inspect_container(api, container_id) || container_raw
     end
 
-    # Ansible's `published_ports:` (the canonical name - `ports:` is
-    # its alias in real's argspec): whichever spelling the task used.
-    private def ports_param_raw : String?
-      @params["published_ports"]? || @params["ports"]?
+    private def normalize_ip(value : String?) : String?
+      return nil unless value
+      parts = value.split('/')
+      return parts[0] if parts.size == 2 && parts[1].matches?(/\A\d+\z/)
+      value
     end
 
-    private def parse_port_entries : Array(String)
-      raw = ports_param_raw
-      return [] of String unless raw
-      (literal_list_param(raw) || raw.split(',').map(&.strip)).reject(&.empty?)
+    private def run_absent(api : KrikriDocker::API, name : String, check_mode : Bool) : Nil
+      summary = find_container(api, name)
+      return unless summary
+      raw = inspect_container(api, summary.id)
+      return unless raw
+      container_id = raw["Id"]?.try(&.as_s?) || summary.id
+      if container_running?(raw)
+        @run.add_diff("running", JSON::Any.new(false), JSON::Any.new(true))
+        stop_container_op(api, container_id)
+      end
+      @run.add_diff("exists", JSON::Any.new(false), JSON::Any.new(true))
+      remove_container_op(api, container_id)
+      @run.facts = nil
     end
   end
 end
