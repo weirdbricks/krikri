@@ -131,8 +131,11 @@ describe "openssl_pkcs12 plugin" do
     key_at = content.index!("PRIVATE KEY")
     cert_at = content.index!("CERTIFICATE")
     (key_at < cert_at).must_equal(true)
-    # Parse writes an ordinary PEM bundle - not export's 0400 default.
-    File.info(dest).permissions.value.wont_equal(0o400)
+    # The constructor rewrites an unset mode to 0400 for BOTH actions, so a
+    # parse bundle gets export's tight default too (and the result reports
+    # the file's own mode).
+    File.info(dest).permissions.value.must_equal(0o400)
+    result["mode"].as_s.must_equal("0400")
   end
 
   it "action: parse is idempotent for an unchanged archive" do
@@ -172,5 +175,67 @@ describe "openssl_pkcs12 plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_include("src")
+  end
+
+  # A check-mode export's result comes from the module's dump() alone - no
+  # `mode` key - and, with no archive on disk yet, the key material is never
+  # parsed, so junk privatekey_content still reports changed.
+  it "reports a check-mode export without mode and without parsing the key" do
+    result = PluginSpecHelper.run("openssl_pkcs12",
+      export_params("checked").merge({"path" => path_for("check.p12"), "_ansible_check_mode" => "true"}))
+
+    result["changed"].as_bool.must_equal(true)
+    result.as_h.has_key?("mode").must_equal(false)
+    File.exists?(path_for("check.p12")).must_equal(false)
+
+    junk = PluginSpecHelper.run("openssl_pkcs12",
+      {"action" => "export", "path" => path_for("junk.p12"), "friendly_name" => "n",
+       "privatekey_content" => "jxwome", "certificate_path" => path_for("a.crt"),
+       "_ansible_check_mode" => "true"})
+    junk["changed"].as_bool.must_equal(true)
+    junk.as_h.has_key?("failed").must_equal(false)
+    junk.as_h.has_key?("privatekey_path").must_equal(false)
+  end
+
+  it "only returns privatekey_path when the task passed it" do
+    params = export_params("fromcontent", {"path" => path_for("content.p12")})
+    content = File.read(path_for("a.key"))
+    params.delete("privatekey_path")
+    params["privatekey_content"] = content
+    result = PluginSpecHelper.run("openssl_pkcs12", params)
+
+    result["changed"].as_bool.must_equal(true)
+    result.as_h.has_key?("privatekey_path").must_equal(false)
+  end
+
+  it "carries the file's mode on an unchanged real-mode export" do
+    PluginSpecHelper.run("openssl_pkcs12", export_params("myname"))
+    result = PluginSpecHelper.run("openssl_pkcs12", export_params("myname"))
+
+    result["changed"].as_bool.must_equal(false)
+    result["mode"].as_s.must_equal("0400")
+  end
+
+  # The backend constructor parses other_certificates before main()'s try, so
+  # a directory or a non-certificate there is an unhandled exception, not a
+  # silent success.
+  it "fails when an other_certificates entry is a directory" do
+    dir = path_for("otherdir")
+    Dir.mkdir_p(dir)
+    result = PluginSpecHelper.run("openssl_pkcs12",
+      export_params("other", {"other_certificates" => dir, "_ansible_check_mode" => "true"}))
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Is a directory")
+  end
+
+  it "fails when an other_certificates entry is not a certificate" do
+    File.write(path_for("notacert.pem"), "not a certificate\n")
+    result = PluginSpecHelper.run("openssl_pkcs12",
+      export_params("other", {"other_certificates"  => path_for("notacert.pem"),
+                              "_ansible_check_mode" => "true"}))
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Unable to load PEM file")
   end
 end
