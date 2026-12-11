@@ -1,0 +1,69 @@
+#!/bin/sh
+# Fake `zypper` for the divergence corpus case (issue #2636). It answers the
+# five invocations community.general.zypper_repository makes - `--version`,
+# `--xmlout repos`, `addrepo`, `removerepo` and `refresh` - so the case can pin
+# the module's exact argv sequence and result shape on a host that HAS zypper,
+# without a SUSE package manager or a real repository.
+#
+# Every invocation is appended to fakebin/zypper-argv.log (cat'd by a later
+# task), and the scenario comes from the task's own `environment:`:
+#   KRIKRI_ZIPPER_REPOS       none|match|two|other  what `--xmlout repos` lists
+#   KRIKRI_ZIPPER_ADDREPO_RC  addrepo's exit code (default 0)
+#   KRIKRI_ZIPPER_REFRESH_RC  refresh's exit code (default 0)
+#   KRIKRI_ZIPPER_VERSION     the `--version` line (default "zypper 1.14.42")
+here=$(dirname "$0")
+# One line per invocation, every argv element bracketed so the recording pins
+# argument boundaries too (a `--name python devel` is two elements, not three).
+recorded=""
+for arg in "$@"; do
+  recorded="$recorded [$arg]"
+done
+printf '%s\n' "${recorded# }" >> "$here/zypper-argv.log"
+
+sub=""
+for arg in "$@"; do
+  case "$arg" in
+    --version) sub=version ;;
+    --xmlout) sub=xmlout ;;
+    addrepo|removerepo|refresh) sub=$arg ;;
+  esac
+done
+
+case "$sub" in
+  version)
+    if [ -n "${KRIKRI_ZIPPER_VERSION:-}" ]; then
+      printf '%s\n' "$KRIKRI_ZIPPER_VERSION"
+      exit 0
+    fi
+    printf 'zypper 1.14.42\n'
+    ;;
+  xmlout)
+    case "${KRIKRI_ZIPPER_REPOS:-none}" in
+      none)
+        # ZYPPER_EXIT_NO_REPOS: real's _parse_repos answers [] for rc 6.
+        exit 6
+        ;;
+      *)
+        cat "$here/repos-$KRIKRI_ZIPPER_REPOS.xml"
+        ;;
+    esac
+    ;;
+  addrepo)
+    printf 'Specified repositories have been added:\n'
+    exit "${KRIKRI_ZIPPER_ADDREPO_RC:-0}"
+    ;;
+  removerepo)
+    printf 'Repository removed.\n'
+    ;;
+  refresh)
+    if [ "${KRIKRI_ZIPPER_REFRESH_RC:-0}" != 0 ]; then
+      printf "Repository 'python-devel' not found by its alias, number, or URI.\n" >&2
+      exit "$KRIKRI_ZIPPER_REFRESH_RC"
+    fi
+    printf 'All repositories have been refreshed.\n'
+    ;;
+  *)
+    printf 'fake zypper: unrecognized invocation: %s\n' "$*" >&2
+    exit 104
+    ;;
+esac

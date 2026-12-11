@@ -1,0 +1,3 @@
+# No section header at all: configparser raises MissingSectionHeaderError,
+# which the module reports as an unparseable .repo file.
+baseurl=http://download.opensuse.org/distribution/leap/15.6/repo/oss/

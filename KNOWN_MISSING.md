@@ -862,9 +862,12 @@ Twelve ports were removed deliberately, not lost: `community.general.zypper`,
 `community.general.maven_artifact`, `community.general.pacman`, `community.general.pkgng`,
 `community.general.snap`, `community.general.elasticsearch_plugin` and
 `community.general.deploy_helper`. (`community.general.zfs` was removed with
-them and came back as a full port with issue #2531; see `plugins/zfs.cr`.) Each existed only to close one confirmed divergence, all of them
-on hosts or branches unrelated to the Ubuntu/RHEL-family targets this engine supports (SUSE/Arch/
-FreeBSD package managers, bare-metal ZFS management, Java/Maven tooling, Capistrano layouts,
+them and came back as a full port with issue #2531, and
+`community.general.zypper_repository` the same way with issue #2636; see
+`plugins/zfs.cr` and `plugins/zypper_repository.cr`.) Each existed only to
+close one confirmed divergence, all of them on hosts or branches unrelated to
+the Ubuntu/RHEL-family targets this engine supports (SUSE/Arch/FreeBSD package
+managers, bare-metal ZFS management, Java/Maven tooling, Capistrano layouts,
 Elasticsearch installers). Keeping them cost ~3.4k plugin LOC, ~1.9k test LOC and
 their divergence-corpus cases for seconds of build time, so the trade-off went the other way. A
 playbook using one of them now takes the normal unreachable/unavailable-module path: a graceful
@@ -1563,15 +1566,6 @@ because anyone intends to fix them.
   skip and keeps going, which shows up as `state`/`check-mode` rows. Not a gap to close and not a
   reason to widen the rotation's scope; revisit only if a round ever targets a host family one of
   these managers ships on.
-- `community.general.zypper_repository` - not implemented, and unlike `pacman`/`pkgng` above that
-  is still an open question, not a settled limit (issue #2636): its `zypper` command builder calls
-  `module.get_bin_path("zypper", required=True)` before any repository work, the exact shape that
-  justified `community.general.zypper`'s probe-only port (issue #1850, the entry later in this
-  file). On a benchmark host real therefore FAILS the task and drops the host where krikri takes the
-  unavailable-module skip, which is what the kpg rotation's `zypper_repository` rows diverge on
-  (`state`/`check-mode`). Fixing it the same way - the AnsibleModule argument validation plus that
-  probe, with every repository operation left unported - is pending a decision, not excluded by the
-  Ubuntu/RHEL-family target range the way a working port would be.
 - `meta:` - every action in Ansible's `meta` choices list is supported (`clear_facts`, `flush_handlers`,
   `end_host`, `end_play`, `clear_host_errors`, `noop`, `refresh_inventory`, `end_batch`, `end_role`,
   `reset_connection`), each matched to Ansible's observed behavior. Non-obvious ones: `end_play` and

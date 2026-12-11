@@ -1,0 +1,80 @@
+# community.general.zypper_repository task shapes from the kpg-playbook
+# generator's `--modules zypper_repository --chaos-percentage 40` rotation
+# (issue #2636). The generator's delegate_to/delegate_facts/when/handler
+# scaffolding is dropped - it names hosts and vars only that round's fixtures
+# had, and the case runs on localhost; the module arguments and the task names
+# are verbatim.
+#
+# None of these tasks reaches a zypper binary: the first is refused by the
+# module's own get_bin_path("zypper", required=True) probe (this host has no
+# zypper), the rest by AnsibleModule's argument-spec validation, which runs
+# before it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # state defaults to present with no repo - real probes for zypper first,
+    # so the module's own "state=present requires repo" check never runs.
+    - name: 'Zypper_repository #0'
+      community.general.zypper_repository:
+        name: yewxfu
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: 'dump #0'
+      ansible.builtin.debug:
+        var: kpg_task_0
+
+    # Typo on auto_import_keys: UnsupportedError at validation time.
+    - name: 'Zypper_repository #1'
+      community.general.zypper_repository:
+        autorefresh: false
+        auto_ipmort_keys: true
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: 'dump #1'
+      ansible.builtin.debug:
+        var: kpg_task_1
+
+    # Typo on priority beside a valid option set.
+    - name: 'Zypper_repository #3'
+      community.general.zypper_repository:
+        disable_gpg_check: true
+        state: present
+        priroity: 89
+      register: kpg_task_3
+      ignore_errors: true
+
+    - name: 'dump #3'
+      ansible.builtin.debug:
+        var: kpg_task_3
+
+    # Wrong-typed bool.
+    - name: 'Zypper_repository #7'
+      community.general.zypper_repository:
+        disable_gpg_check: false
+        enabled: nmsoro
+        name: uvyrpw
+        overwrite_multiple: true
+      register: kpg_task_7
+      ignore_errors: true
+
+    - name: 'dump #7'
+      ansible.builtin.debug:
+        var: kpg_task_7
+
+    # Wrong-typed int.
+    - name: 'Zypper_repository #9'
+      community.general.zypper_repository:
+        disable_gpg_check: false
+        enabled: true
+        name: ocwabq
+        priority: tparwd
+        repo: igymaa
+      register: kpg_task_9
+      ignore_errors: true
+
+    - name: 'dump #9'
+      ansible.builtin.debug:
+        var: kpg_task_9

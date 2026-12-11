@@ -1,0 +1,116 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Zypper_repository #0] ****************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "zypper" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:18:7
+
+16     # state defaults to present with no repo - real probes for zypper first,
+17     # so the module's own "state=present requires repo" check never runs.
+18     - name: 'Zypper_repository #0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"zypper\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [dump #0] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_0": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to find required executable \"zypper\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    }
+}
+
+TASK [Zypper_repository #1] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh).
+Origin: <WORK>/playbook.yml:29:7
+
+27
+28     # Typo on auto_import_keys: UnsupportedError at validation time.
+29     - name: 'Zypper_repository #1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."}
+...ignoring
+
+TASK [dump #1] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_1": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."
+    }
+}
+
+TASK [Zypper_repository #3] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.zypper_repository) module: priroity. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh).
+Origin: <WORK>/playbook.yml:41:7
+
+39
+40     # Typo on priority beside a valid option set.
+41     - name: 'Zypper_repository #3'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.zypper_repository) module: priroity. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."}
+...ignoring
+
+TASK [dump #3] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_3": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Unsupported parameters for (community.general.zypper_repository) module: priroity. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."
+    }
+}
+
+TASK [Zypper_repository #7] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'enabled' is of type str and we were unable to convert to bool: The value 'nmsoro' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:54:7
+
+52
+53     # Wrong-typed bool.
+54     - name: 'Zypper_repository #7'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'enabled' is of type str and we were unable to convert to bool: The value 'nmsoro' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [dump #7] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_7": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'enabled' is of type str and we were unable to convert to bool: The value 'nmsoro' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"
+    }
+}
+
+TASK [Zypper_repository #9] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'priority' is of type str and we were unable to convert to int: "'tparwd'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:68:7
+
+66
+67     # Wrong-typed int.
+68     - name: 'Zypper_repository #9'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'priority' is of type str and we were unable to convert to int: \"'tparwd'\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump #9] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_9": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'priority' is of type str and we were unable to convert to int: \"'tparwd'\" cannot be converted to an int"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+
