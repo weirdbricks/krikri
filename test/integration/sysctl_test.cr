@@ -300,4 +300,112 @@ describe "sysctl plugin" do
     result.as_h.has_key?("deprecations").must_equal(false)
     result.as_h.has_key?("_ansible_core_deprecations").must_equal(false)
   end
+
+  # ansible.posix.sysctl's write_sysctl() stages the rewrite with
+  # tempfile.mkstemp('.conf', '.ansible_m_sysctl_', dirname(realpath(
+  # sysctl_file))) and calls AnsibleModule#atomic_move - the destination
+  # inode is REPLACED, never opened for writing. The kpg work tree seeds
+  # exactly this shape (`dest-0444.txt`/`dest-0400.txt`) to compare
+  # replace-vs-write-in-place, and the old in-place File.write failed the
+  # task with "Permission denied" where real reported changed (issue
+  # #2637).
+  it "rewrites a read-only sysctl_file in place-of-inode, keeping its mode" do
+    conf = fresh_conf("read-only.conf", "net.ipv4.ip_forward=0\n")
+    File.chmod(conf, 0o444)
+
+    result = PluginSpecHelper.run("sysctl", {
+      "name" => "vm.swappiness", "value" => "10", "sysctl_file" => conf, "reload" => "false",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    File.read(conf).must_equal("net.ipv4.ip_forward=0\nvm.swappiness=10\n")
+    File.info(conf).permissions.value.must_equal(0o444)
+  end
+
+  # atomic_move's "creating" branch chmods the new destination to
+  # 0666 & ~umask - not File.write's 0644 - which is the mode the kpg
+  # state oracle compares on a fresh system.
+  it "gives a not-yet-existing sysctl_file 0666 & ~umask like atomic_move" do
+    conf = PluginSpecHelper.tmp_path("created-mode.conf")
+    File.delete(conf) if File.exists?(conf)
+
+    result = PluginSpecHelper.run("sysctl", {
+      "name" => "vm.swappiness", "value" => "5", "sysctl_file" => conf, "reload" => "false",
+    }, umask: 0o002)
+
+    result["changed"].as_bool.must_equal(true)
+    File.info(conf).permissions.value.must_equal(0o664)
+  end
+
+  # main()'s blank checks compare the RAW params, before process()
+  # strips them: only an explicit "" is an error, so a whitespace-only
+  # name/value strips to an empty key/blank value and IS written
+  # (live-verified vs ansible-core 2.21.6 + ansible.posix 2.1.0).
+  it "accepts a whitespace-only name and value, writing the stripped forms" do
+    conf = fresh_conf("blank-args.conf")
+
+    blank_value = PluginSpecHelper.run("sysctl", {
+      "name" => "vm.blank", "value" => "   ", "sysctl_file" => conf, "reload" => "false",
+    })
+    blank_value["changed"].as_bool.must_equal(true)
+    falsey?(blank_value["failed"]?.try(&.as_bool)).must_equal(true)
+
+    blank_name = PluginSpecHelper.run("sysctl", {
+      "name" => "   ", "value" => "1", "sysctl_file" => conf, "reload" => "false",
+    })
+    blank_name["changed"].as_bool.must_equal(true)
+    falsey?(blank_name["failed"]?.try(&.as_bool)).must_equal(true)
+
+    File.read(conf).must_equal("vm.blank=\n=1\n")
+  end
+
+  # `value:` with no value at all is NOT the required_if miss (the key is
+  # present) - it reaches main()'s own `value is None` guard, whose
+  # wording is "value cannot be None", not "blank".
+  it "reports a null value as value cannot be None" do
+    conf = fresh_conf("null-value.conf")
+    result = PluginSpecHelper.run_raw("sysctl", {
+      "name"        => JSON::Any.new("vm.nullvalue"),
+      "value"       => JSON::Any.new(nil),
+      "sysctl_file" => JSON::Any.new(conf),
+      "reload"      => JSON::Any.new("false"),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("value cannot be None")
+  end
+
+  # read_sysctl_file only reads `os.path.isfile(sysctl_file)`, so a
+  # directory is left unread and the module goes on to rewrite it, where
+  # atomic_move's rename fails EISDIR. The mkstemp name's 8 random
+  # characters move between runs (the kpg harness masks them), so only
+  # the shape is pinned here.
+  it "crashes with real's Could not replace wording when sysctl_file is a directory" do
+    dir = PluginSpecHelper.tmp_path("a-directory")
+    Dir.mkdir(dir) unless Dir.exists?(dir)
+
+    result = PluginSpecHelper.run("sysctl", {
+      "name" => "vm.isdir", "value" => "1", "sysctl_file" => dir, "reload" => "false",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    # mkstemp stages beside the destination, so with a directory for
+    # sysctl_file the stage lands in that directory's PARENT.
+    parent = File.dirname(dir)
+    result["msg"].as_s.must_match(/\ATask failed: Module failed: Could not replace '#{Regex.escape(dir)}' with '#{Regex.escape(parent)}\/\.ansible_m_sysctl_[a-z0-9_]{8}\.conf': \[Errno 21\] Is a directory: b'/)
+  end
+
+  # mkstemp runs in the realpath's own directory, so a missing parent is a
+  # chained OSError from tempfile, not a write error.
+  it "crashes with tempfile's Errno text when the sysctl_file parent is missing" do
+    missing = PluginSpecHelper.tmp_path("no-such-dir/sysctl.conf")
+
+    result = PluginSpecHelper.run("sysctl", {
+      "name" => "vm.nodir", "value" => "1", "sysctl_file" => missing, "reload" => "false",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/\ATask failed: Module failed: \[Errno 2\] No such file or directory: '#{Regex.escape(File.dirname(missing))}\/\.ansible_m_sysctl_[a-z0-9_]{8}\.conf'\z/)
+  end
 end

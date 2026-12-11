@@ -95,22 +95,39 @@ module Krikri
     end
 
     def execute : PluginResult
-      name = @params["name"]?
-      unless name
+      # sysctl.py's main() checks, in its own order and on the RAW params.
+      # `name is None` / `value is None` first, then `name == ''` /
+      # `value == ''`. AnsibleModule has already turned a null value for a
+      # REQUIRED str option into "" (`name:` with no value prints
+      # "name cannot be blank", never "name cannot be None"), which is why
+      # only `value` can still arrive as None. Both blank checks compare
+      # before process()'s strip(), so a whitespace-only name or value is
+      # NOT a validation error: it strips to an empty key / blank value
+      # and gets written as "=1" / "vm.blank=" (live-verified vs
+      # ansible-core 2.21.6 + ansible.posix 2.1.0; the old
+      # parse-then-test shape failed both with "cannot be blank").
+      raw_name = @params["name"]?
+      unless raw_name
         return PluginResult.new(changed: false, failed: true, msg: "missing required argument: name")
       end
-      name = name.strip
-      return PluginResult.new(changed: false, failed: true, msg: "name cannot be blank") if name.empty?
 
       state = @params["state"]? || "present"
-      value = @params["value"]?
-      if state == "present" && !value
-        return PluginResult.new(changed: false, failed: true, msg: "state is present but all of the following are missing: value")
+      raw_value = @params["value"]?
+      if state == "present"
+        unless raw_value
+          return PluginResult.new(changed: false, failed: true, msg: "state is present but all of the following are missing: value")
+        end
+        if explicit_null_param?("value")
+          return PluginResult.new(changed: false, failed: true, msg: "value cannot be None")
+        end
       end
-      parsed_value = parse_value(value)
-      if state == "present" && parsed_value.empty?
+      return PluginResult.new(changed: false, failed: true, msg: "name cannot be blank") if raw_name.empty?
+      if state == "present" && raw_value == ""
         return PluginResult.new(changed: false, failed: true, msg: "value cannot be blank")
       end
+
+      name = raw_name.strip
+      parsed_value = parse_value(raw_value)
 
       sysctl_file = @params["sysctl_file"]? || DEFAULT_SYSCTL_FILE
       check_mode = true?(@params["_ansible_check_mode"]?)
@@ -162,7 +179,9 @@ module Krikri
         if set_proc && (failure = set_token_value(name, parsed_value, sysctl_file))
           return failure
         end
-        write_lines(sysctl_file, fixed_lines) if write_file
+        if write_file && (failure = write_lines(sysctl_file, fixed_lines))
+          return failure
+        end
         if changed && reload && (failure = reload_sysctl(sysctl_file))
           return failure
         end
@@ -262,7 +281,15 @@ module Krikri
     # doesn't accumulate a spurious blank line each time. Natively,
     # `File.read_lines` (chomp: true) already yields exactly this shape.
     private def read_lines(sysctl_file : String) : Array(String)
-      return [] of String unless remote_file_exists?(sysctl_file)
+      # Real read_sysctl_file only reads `os.path.isfile(sysctl_file)` - a
+      # directory (or a FIFO/socket) is left unread, and the module goes on
+      # to rewrite it, where atomic_move's rename fails EISDIR with "Could
+      # not replace ...". The old existence-only test read the directory
+      # here and failed earlier with krikri's own "read (<dir>): Is a
+      # directory" (issue #2637's review; the kpg work tree's `sub` entry
+      # is exactly such a path).
+      is_regular = local_connection? ? File.file?(sysctl_file) : remote_file_exists?(sysctl_file)
+      return [] of String unless is_regular
 
       if local_connection?
         # File.read_lines of an empty file yields [] (matching
@@ -278,18 +305,110 @@ module Krikri
       end
     end
 
-    private def write_lines(sysctl_file : String, lines : Array(String)) : Nil
-      content = lines.join("\n")
-      content += "\n" unless content.empty? || content.ends_with?("\n")
+    # Real write_sysctl: `tempfile.mkstemp('.conf', '.ansible_m_sysctl_',
+    # os.path.dirname(os.path.realpath(sysctl_file)))` - the suffix is
+    # mkstemp's FIRST positional argument, so the name is
+    # `.ansible_m_sysctl_<8 chars>.conf` beside the destination - then one
+    # `line.strip() + "\n"` per fixed line, then
+    # AnsibleModule#atomic_move(tmp, os.path.realpath(sysctl_file)).
+    # Mirroring that (instead of writing the destination in place, as this
+    # did before) is what makes the observable behavior match: a
+    # read-only 0444/0400 sysctl_file is rewritten (the rename replaces
+    # the inode, keeping its mode - the write never opens the destination),
+    # a brand-new file lands at 0666 & ~umask (atomic_move's "creating"
+    # chmod, not File.write's 0644), and mkstemp/rename failures carry
+    # Python's own OSError text. The kpg sysctl playbooks seed exactly
+    # those paths (`sysctl_file: /tmp/kpg-work/dest-0444.txt`, and
+    # `/tmp/kpg-work/sub` for the directory case), where the old in-place
+    # write reported "permission denied"/"read (...) Is a directory".
+    # Returns a failed result where the real module crashes; nil on success.
+    private def write_lines(sysctl_file : String, lines : Array(String)) : PluginResult?
+      # Real strips every fixed line before writing it back with one "\n".
+      content = lines.map(&.strip).join("\n")
+      content += "\n" unless content.empty?
 
-      if local_connection?
-        File.write(sysctl_file, content)
-      else
+      unless local_connection?
+        # Delegated to a controller that is not the module's host (see
+        # BasePlugin#local_connection?): the SSH staging stays the simple
+        # temp-plus-upload every other plugin's remote branch uses.
         tmp = File.tempname
         File.write(tmp, content)
         remote_upload(tmp, sysctl_file)
         File.delete(tmp)
+        return nil
       end
+
+      # atomic_move's destination is os.path.realpath(sysctl_file): a
+      # symlinked sysctl_file is written through to its target, which is
+      # what the previous in-place File.write did too. A path that does
+      # not exist yet cannot be resolved, so it is used as given (real's
+      # realpath resolves the existing parents and returns the rest).
+      dest = begin
+        File.realpath(sysctl_file)
+      rescue File::Error
+        sysctl_file
+      end
+
+      tmp = File.join(File.dirname(dest), ".ansible_m_sysctl_#{tempfile_random(8)}.conf")
+      begin
+        # mkstemp creates the stage at 0600; the final mode is the existing
+        # destination's own (atomic_move copystats it onto the stage, which
+        # is also why a read-only destination still works) or 0666 & ~umask
+        # for a not-yet-existing one.
+        write_staging_temp(tmp, content, staging_temp_mode(dest, 0o666))
+      rescue ex : File::Error
+        return PluginResult.module_crash(python_strerror_text(ex, tmp))
+      end
+
+      # atomic_move's chown to the existing destination's owner; best
+      # effort, exactly like the copy-family plugins (a non-root writer
+      # cannot hand the stage away).
+      if info = File.info?(dest, follow_symlinks: false)
+        begin
+          File.chown(tmp, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+        rescue File::Error
+          nil
+        end
+      end
+
+      begin
+        File.rename(tmp, dest)
+      rescue ex : File::Error
+        File.delete(tmp) if File.exists?(tmp)
+        # Real's non-workaround rename failure: `raise Exception(f'Could
+        # not replace {dest!r} with {src!r}.') from ex`, rendered with the
+        # chained OSError's bytes paths (a sysctl_file that is a
+        # directory lands here: EISDIR).
+        return PluginResult.module_crash("Could not replace '#{dest}' with '#{tmp}': #{python_rename_error_text(ex, tmp, dest)}")
+      end
+      nil
+    end
+
+    # Python's tempfile candidate alphabet (lowercase/digits/underscore) -
+    # the same 8-character run CPython's mkstemp draws.
+    private TEMPFILE_RANDOM_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789_"
+
+    private def tempfile_random(count : Int) : String
+      String.build(count) do |io|
+        count.times { io << TEMPFILE_RANDOM_CHARS[Random::Secure.rand(TEMPFILE_RANDOM_CHARS.size)] }
+      end
+    end
+
+    # str(OSError) for a path-taking call (mkstemp): the errno wording plus
+    # the SINGLE-quoted path - not the b'...' bytes repr os.rename's
+    # failure carries.
+    private def python_strerror_text(ex : File::Error, path : String) : String
+      errno = ex.os_error
+      base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
+      "#{base}: '#{path}'"
+    end
+
+    # str(OSError) for os.rename's failure: both paths in their bytes repr
+    # (b'<from>' -> b'<to>'), exactly as the chained cause prints.
+    private def python_rename_error_text(ex : File::Error, from_path : String, to_path : String) : String
+      errno = ex.os_error
+      base = errno.is_a?(Errno) ? "[Errno #{errno.value}] #{errno.message}" : ex.message.to_s
+      "#{base}: b'#{from_path}' -> b'#{to_path}'"
     end
 
     # Real set_token_value: `sysctl [-e] -w token="value"` under LANG=C;
