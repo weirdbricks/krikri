@@ -22,5 +22,13 @@ describe "ping plugin" do
     result = PluginSpecHelper.run("ping", {"data" => "crash"})
 
     result["failed"].as_bool.must_equal(true)
+    # `data: crash` raises out of the module body, so real's AnsibleModule
+    # top-level handler reports a module CRASH: the "Task failed: Module
+    # failed: <str(exc)>" chain in msg, exception on the result, and a
+    # backfilled changed (live-verified vs 2.21.6 through the registered
+    # result; see test/fixtures/divergence/2626-ping-crash-result-shape).
+    result["changed"].as_bool.must_equal(false)
+    result["exception"].as_s.must_equal("(traceback unavailable)")
+    result["msg"].as_s.must_equal("Task failed: Module failed: boom")
   end
 end
