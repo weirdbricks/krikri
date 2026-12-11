@@ -46,7 +46,7 @@ describe "hostname plugin" do
     # diff, failed - no msg (live-verified).
     result["msg"]?.must_equal(nil)
     result["name"].as_s.must_equal(target)
-    result["diff"].as_h.keys.must_equal(["before", "after"])
+    result["diff"].as_h.keys.must_equal(["after", "before"])
     # Ansible's diff holds two plain strings the diff callback unifies
     # into `-hostname = old` / `+hostname = new`, not a facts map
     # (live-verified vs 2.21.6).
@@ -138,5 +138,81 @@ describe "hostname plugin" do
       "+hostname = #{target}\n"
     )
     output.to_s.must_include("changed: [hostone -> hosttwo]")
+  end
+  # Issue #2537: the bare crash brief and the explicit-null conversion are
+  # AnsibleModule-level shapes (NotImplementedError with no message;
+  # check_type_str(None) == ""). Both verified live vs 2.21.6: generic
+  # registers {"changed": false, "failed": true, "exception": ...,
+  # "msg": "Task failed: Module failed."} and name: null in check mode
+  # reports the empty name with a diff after="hostname = \n".
+  it "renders use: generic as the bare module-crash brief" do
+    result = PluginSpecHelper.run("hostname", {"name" => "somename", "use" => "generic"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed.")
+  end
+
+  it "converts an explicit null name to the empty hostname (check mode)" do
+    # Null counts as GIVEN (check_required_arguments tests key
+    # presence) and check_type_str converts None to "", so on a host
+    # whose openrc permanent file is missing (reads "") the empty name
+    # is a no-change - what matters is that null does NOT fail the
+    # required check and echoes "" (live-verified vs 2.21.6, where the
+    # corpus case pins the would-change shape against this host).
+    result = PluginSpecHelper.run_raw("hostname", {
+      "name"                => JSON::Any.new(nil),
+      "use"                 => JSON::Any.new("openrc"),
+      "_ansible_check_mode" => JSON::Any.new("true"),
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["name"].as_s.must_equal("")
+    result["ansible_facts"]["ansible_nodename"].as_s.must_equal("")
+  end
+
+  # Issue #2537: check_type_str stringifies a YAML container with
+  # Python str() - the repr - where the comma-joined/JSON wire echoed
+  # "a,b" / compact JSON. Live-verified vs 2.21.6 for both shapes.
+  it "reprs a dict name like Python str() (check mode)" do
+    result = PluginSpecHelper.run_raw("hostname", {
+      "name"                => JSON.parse(%({"a":"b"})),
+      "use"                 => JSON::Any.new("openrc"),
+      "_ansible_check_mode" => JSON::Any.new("true"),
+    })
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["name"].as_s.must_equal("{'a': 'b'}")
+    result["ansible_facts"]["ansible_nodename"].as_s.must_equal("{'a': 'b'}")
+  end
+
+  # Issue #2537: freebsd/openbsd/solaris run their real strategies on
+  # Linux in Ansible (hostname command reads, /etc/myname and
+  # /etc/rc.conf.d/hostname files, the svccfg shell read). These specs
+  # pin the check-mode shapes with the host's own inputs only - the real
+  # mode order is pinned by the stub-binary specs in
+  # hostname_strategies_test.cr, never by mutating the live hostname.
+  it "runs the freebsd strategy in check mode (hostname command read)" do
+    result = PluginSpecHelper.run("hostname", {"name" => "somename", "use" => "freebsd", "_ansible_check_mode" => "true"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["diff"]["after"].as_s.must_equal("hostname = somename\n")
+  end
+
+  it "runs the openbsd strategy in check mode (hostname command read)" do
+    result = PluginSpecHelper.run("hostname", {"name" => "somename", "use" => "openbsd", "_ansible_check_mode" => "true"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    result["diff"]["after"].as_s.must_equal("hostname = somename\n")
+  end
+
+  it "fails the solaris permanent read on the missing svccfg (check mode)" do
+    skip "host carries /usr/sbin/svccfg" if File.exists?("/usr/sbin/svccfg")
+    result = PluginSpecHelper.run("hostname", {"name" => "somename", "use" => "solaris", "_ansible_check_mode" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Command failed rc=127")
+    result["msg"].as_s.must_include("/usr/sbin/svccfg: not found")
   end
 end
