@@ -5,10 +5,11 @@ require "../minitest_helper"
 # directly on a small local play and comparing the registered
 # `{{ r | to_json }}` dump (and, where noted, the console output):
 #
-#   pause    - registered shape is changed, rc, stderr, stdout, start,
-#              stop, delta, echo, user_input, failed - no
-#              stdout_lines/stderr_lines (Ansible's pause module does not
-#              derive them; they are command-family additions).
+#   pause    - registered shape is changed, failed, rc, stderr, stdout,
+#              start, stop, delta, echo, user_input, stdout_lines,
+#              stderr_lines. 2.21.6 derives the last two for every result
+#              carrying stdout/stderr (issue #2657 corrected the 2.19-era
+#              expectation that pause omitted them).
 #   find     - an unreadable directory is recorded in skipped_paths with
 #              Python's OSError text, silently (no warning, msg
 #              unchanged); a not-a-directory path warns and flips msg.
@@ -64,17 +65,19 @@ ensure
 end
 
 describe "pause registered result shape" do
-  it "registers Ansible's key order with no stdout_lines/stderr_lines" do
+  it "registers Ansible's key order and derives stdout_lines/stderr_lines" do
     result, _output = run_registered_dump(<<-T)
       - ansible.builtin.pause:
           seconds: 1
         register: r
       T
-    result.as_h.keys.must_equal(["changed", "failed", "rc", "stderr", "stdout", "start", "stop", "delta", "echo", "user_input"])
+    result.as_h.keys.must_equal(["changed", "failed", "rc", "stderr", "stdout", "start", "stop", "delta", "echo", "user_input", "stdout_lines", "stderr_lines"])
     result["rc"].as_i.must_equal(0)
     result["echo"].as_bool.must_equal(true)
     result["user_input"].as_s.must_equal("")
     result["stdout"].as_s.must_match(/^Paused for \d+(\.\d+)? seconds$/)
+    result["stdout_lines"].as_a.map(&.as_s).must_equal([result["stdout"].as_s])
+    result["stderr_lines"].as_a.must_be_empty
     result["failed"].as_bool.must_equal(false)
   end
 end
