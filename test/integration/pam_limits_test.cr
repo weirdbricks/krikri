@@ -158,4 +158,97 @@ describe "pam_limits plugin" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("directory  is not writable (check presence, access rights, use sudo)")
   end
+
+  # community.general 12.5.0's AnsibleModule.backup_local() only copies
+  # when `not self.check_mode`, so a --check run reports the name it would
+  # have used but leaves no file behind (issue #2632).
+  it "does not write the backup in check mode" do
+    dest = dest_path("check_backup.conf")
+    File.write(dest, "*\tsoft\tnofile\t512\n")
+
+    result = PluginSpecHelper.run("pam_limits", {
+      "dest" => dest, "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nofile", "value" => "2048", "backup" => "true",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["backup_file"].as_s.ends_with?("~").must_equal(true)
+    Dir.glob("#{dest}.*").must_be_empty
+    File.read(dest).must_equal("*\tsoft\tnofile\t512\n")
+  end
+
+  # 12.5.0 runs `if backup: backup_file = module.backup_local(dest)` even
+  # when the dest does not exist; backup_local returns '' and res_args
+  # keeps `backup_file: ""`. 13.x gates that call on `changed and not
+  # does_not_exist` instead, so this pins the release line krikri targets
+  # (12.5.0, the kpg pin) apart from the newer importable copy (#2632).
+  it "keeps an empty backup_file when backup is true and the dest is missing" do
+    dest = dest_path("missing_backup.conf")
+
+    result = PluginSpecHelper.run("pam_limits", {
+      "dest" => dest, "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nofile", "value" => "1024", "backup" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["backup_file"].as_s.must_equal("")
+    Dir.glob("#{dest}.*").must_be_empty
+  end
+
+  it "omits backup_file when backup is not requested" do
+    dest = dest_path("no_backup.conf")
+    File.write(dest, "*\tsoft\tnofile\t512\n")
+
+    result = PluginSpecHelper.run("pam_limits", {
+      "dest" => dest, "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nofile", "value" => "2048",
+    })
+
+    result["backup_file"]?.must_be_nil
+  end
+
+  # pam_limits' argument_spec declares dest as type=str, not path, so real
+  # never expanduser()s it: os.path.isdir("~") fails the directory check
+  # instead of writing into the home directory (issue #2632).
+  it "does not expand a leading ~ in dest" do
+    result = PluginSpecHelper.run("pam_limits", {
+      "dest" => "~/kp-limits.conf", "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nofile", "value" => "42",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("directory ~ is not writable (check presence, access rights, use sudo)")
+  end
+
+  # Real's nice/priority branch calls Python int(value), which accepts
+  # surrounding whitespace: ' 5' is valid and is written into the line
+  # verbatim (issue #2632).
+  it "accepts a whitespace-padded nice value like Python's int()" do
+    dest = dest_path("nice_padded.conf")
+
+    result = PluginSpecHelper.run("pam_limits", {
+      "dest" => dest, "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nice", "value" => " 5",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("*\tsoft\tnice\t 5\n")
+    File.read(dest).must_equal("*\tsoft\tnice\t 5\n")
+  end
+
+  # Real creates a missing dest through AnsibleModule.atomic_move, whose
+  # creating branch chmods 0666 & ~umask. Crystal's File.write defaults to
+  # 0644 whatever the umask, so under umask 002 real leaves 0664 where
+  # krikri left 0644 (issue #2632).
+  it "creates a missing dest at 0666 & ~umask" do
+    dest = dest_path("umask_002.conf")
+
+    PluginSpecHelper.run("pam_limits", {
+      "dest" => dest, "domain" => "*", "limit_type" => "soft",
+      "limit_item" => "nofile", "value" => "77",
+    }, umask: 0o002)
+
+    File.info(dest).permissions.value.must_equal(0o664)
+  end
 end
