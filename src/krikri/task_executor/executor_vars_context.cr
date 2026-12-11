@@ -4590,6 +4590,39 @@ module Krikri
           substituted_value = substituted_value.gsub(OMIT_SENTINEL, "")
         end
 
+        # A set_fact value that is a MULTI-node `{{ }}` template - two or
+        # more spans (`"{{ 1 }}{{ 2 }}"`), literal text beside a span
+        # (`"pre {{ 1 }}"`) or whitespace around one (`" {{ 12 }} "`) -
+        # renders TEXT, and ansible's native typing keeps that text a str:
+        # AnsibleEnvironment.concat joins every 2+-node render into a
+        # plain str (`_internal/_templating/_jinja_bits.py`). set_fact's
+        # legacy string-shape coercion re-inferred a type from the joined
+        # text instead, so `"{{ 1 }}{{ 2 }}"` stored the int 12 where real
+        # stores the str "12", `"{{ '{' }}{{ '}' }}"` a dict,
+        # `"{{ 1.5 }}{{ 2 }}"` the float 1.52 and `" {{ 12 }} "` the int
+        # 12 (issue #2648, live-verified vs 2.21.6; the same class #1686
+        # fixed for block-tag output). Re-marking the rendered text as a
+        # JSON STRING under the NATIVE_TYPED_PREFIX the whole-span path
+        # already uses makes coerce's prefix decode keep the string
+        # Ansible keeps. Values carrying `{%`/`{#` never reach here
+        # unmarked (see native_typed_block_tag_value, which already typed
+        # them), the empty-render NONE_SENTINEL case above owns its own
+        # None flow, and a whole-single-span value's shape is
+        # native_typed's to decide.
+        #
+        # Known corner: concat DROPS a None node, so `"{{ none }}{{ 5 }}"`
+        # is the int 5 on real (one node left, no literal text to join it
+        # with). A `{{ }}`-only value is never node-captured here (it takes
+        # the span-by-span path, not the renderer's), so that shape keeps
+        # the joined text's str - never a value a playbook builds on
+        # purpose, and the alternative (re-rendering the text to count its
+        # nodes) would run a side-effecting lookup twice.
+        if native_containers && !native_typed && !whole_single_span &&
+           value.includes?("{{") && substituted_value != Krikri::NONE_SENTINEL &&
+           !substituted_value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+          substituted_value = Krikri::NATIVE_TYPED_PREFIX + substituted_value.to_json
+        end
+
         rendered_key = substitutor.substitute(key)
         # set_fact stores the VALUE a `vars`-dict read produced, and that
         # object still carries ansible-core's _DEPRECATE_VARS tag - so a
