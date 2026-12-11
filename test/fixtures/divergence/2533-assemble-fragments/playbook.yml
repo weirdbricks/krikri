@@ -1,0 +1,59 @@
+# assemble: fragment joining (newline insertion, escape-decoded
+# delimiter) plus the validation shapes, pinned against ansible-core
+# 2.21.6 (see NOTES.md). Fragments are created by the play itself so the
+# case is self-contained in its scratch tree.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    frag_dir: "{{ playbook_dir }}/frags"
+    out1: "{{ playbook_dir }}/out1.conf"
+    out2: "{{ playbook_dir }}/out2.conf"
+    out3: "{{ playbook_dir }}/out3.conf"
+  tasks:
+    - name: create fragment dir
+      ansible.builtin.file:
+        path: "{{ frag_dir }}"
+        state: directory
+
+    - name: fragment without trailing newline
+      ansible.builtin.copy:
+        content: "one"
+        dest: "{{ frag_dir }}/10-first"
+
+    - name: fragment with trailing newline
+      ansible.builtin.copy:
+        content: "two\n"
+        dest: "{{ frag_dir }}/20-second"
+
+    - name: fragment without trailing newline
+      ansible.builtin.copy:
+        content: "three"
+        dest: "{{ frag_dir }}/30-third"
+
+    - name: assemble joins fragments with the inserted newline
+      ansible.builtin.assemble:
+        src: "{{ frag_dir }}"
+        dest: "{{ out1 }}"
+
+    - name: show assembled content
+      ansible.builtin.slurp:
+        src: "{{ out1 }}"
+
+    - name: assemble with an escape-decoded delimiter
+      ansible.builtin.assemble:
+        src: "{{ frag_dir }}"
+        dest: "{{ out2 }}"
+        delimiter: "###\\n###"
+
+    - name: invalid regexp fails with real wording
+      ansible.builtin.assemble:
+        src: "{{ frag_dir }}"
+        dest: "{{ out3 }}"
+        regexp: "["
+      register: r_bad_regexp
+      ignore_errors: true
+
+    - name: show the bad-regexp result
+      ansible.builtin.debug:
+        var: r_bad_regexp.msg

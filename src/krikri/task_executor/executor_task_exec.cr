@@ -8,6 +8,7 @@ require "../jinja_host_context"
 require "../plugin_helpers/ansible_splitlines"
 require "../plugin_helpers/script_remote_staging"
 require "../plugin_helpers/interpreter_probe"
+require "../plugin_helpers/python_pattern"
 
 module Krikri
   class TaskExecutor
@@ -3682,12 +3683,22 @@ module Krikri
       # loop: a non-string LITERAL regexp (any non-None value - the check
       # is `if regexp is not None`, so falsy literals crash too) fails
       # here, before the delimiter write could (live-verified vs 2.19.11).
-      # An invalid regexp STRING raises Python's sre error text, which has
-      # no Crystal equivalent - not emulated (krikri treats it as no
-      # filter).
+      # An invalid regexp STRING raises Python's re.error bare error text
+      # from the action plugin (live-verified vs 2.21.6: `regexp: "["`
+      # fails `Task failed: unterminated character set at position 0`);
+      # PythonPattern carries Python's parser wording for it.
       if (raw = params["regexp"]?) && raw != Krikri::NONE_SENTINEL &&
          Krikri.non_string_scalar(raw)
         return literal_crash_result("first argument must be string or compiled pattern")
+      end
+
+      if (raw = params["regexp"]?) && raw != Krikri::NONE_SENTINEL &&
+         (err = Krikri::PythonPattern.python_error(raw))
+        return literal_crash_result(err)
+      end
+
+      if crash = assemble_delimiter_escape_crash(params, src)
+        return crash
       end
 
       if crash = assemble_delimiter_literal_crash(params, src)
@@ -3767,6 +3778,119 @@ module Krikri
       end
       return nil unless fragments >= 2
       literal_crash_result("a bytes-like object is required, not '#{Krikri.python_value_type_name(native)}'")
+    end
+
+    # The plain-string delimiter goes through codecs.escape_decode at the
+    # SECOND fragment write on the controller; a trailing backslash or a
+    # bad \x escape raises there (live-verified vs 2.21.6: `Trailing \
+    # in string` / `invalid \x escape at position 0`), before any copy.
+    private def assemble_delimiter_escape_crash(params : Hash(String, String), src : String) : JSON::Any?
+      delim = params["delimiter"]?
+      return nil unless delim && delim != Krikri::NONE_SENTINEL
+      return nil if Krikri.non_string_scalar(delim)
+      return nil if delim.empty?
+      ignore_hidden = params["ignore_hidden"]?
+      ignore_hidden = "" if ignore_hidden == Krikri::NONE_SENTINEL
+      ignore_hidden_truthy = Krikri.python_param_truthy?(ignore_hidden)
+      regexp_raw = params["regexp"]?
+      regexp = nil
+      if regexp_raw && regexp_raw != Krikri::NONE_SENTINEL && !Krikri.non_string_scalar(regexp_raw)
+        begin
+          regexp = Regex.new(Krikri::PythonPattern.scan(regexp_raw).translated)
+        rescue
+          regexp = nil
+        end
+      end
+      fragments = Dir.children(src).sort.count do |name|
+        next false if ignore_hidden_truthy && name.starts_with?('.')
+        full = File.join(src, name)
+        next false unless File.file?(full)
+        regexp.nil? || regexp.matches?(name)
+      end
+      return nil if fragments < 2
+      if err = assemble_escape_decode_error(delim)
+        return literal_crash_result(err)
+      end
+      # A delimiter whose first decode leaves a trailing backslash (or a
+      # bad \x) crashes at the THIRD fragment's write.
+      if fragments >= 3
+        first = assemble_escape_decode_bytes(delim)
+        if first && (err = assemble_escape_decode_error_bytes(first))
+          return literal_crash_result(err)
+        end
+      end
+      nil
+    end
+
+    private def assemble_escape_decode_bytes(text : String) : Bytes?
+      io = IO::Memory.new
+      bytes = text.to_slice
+      i = 0
+      while i < bytes.size
+        b = bytes[i]
+        if b != '\\'.ord.to_u8
+          io.write_byte(b); i += 1; next
+        end
+        return nil if i + 1 >= bytes.size
+        nxt = bytes[i + 1].chr
+        case nxt
+        when 'a' then io.write_byte('\a'.ord.to_u8); i += 2
+        when 'b' then io.write_byte('\b'.ord.to_u8); i += 2
+        when 'f' then io.write_byte('\f'.ord.to_u8); i += 2
+        when 'n' then io.write_byte('\n'.ord.to_u8); i += 2
+        when 'r' then io.write_byte('\r'.ord.to_u8); i += 2
+        when 't' then io.write_byte('\t'.ord.to_u8); i += 2
+        when 'v' then io.write_byte('\v'.ord.to_u8); i += 2
+        when '\\', '\'', '"'
+          io.write_byte(nxt.ord.to_u8); i += 2
+        when 'x'
+          hex = String.new(bytes[i + 2, 2]) rescue ""
+          return nil unless hex.bytesize == 2 && hex.matches?(/\A[0-9a-fA-F]{2}\z/)
+          io.write_byte(hex.to_i(16).to_u8); i += 4
+        when '0', '1', '2', '3', '4', '5', '6', '7'
+          j = i + 1
+          digits = ""
+          while j < bytes.size && digits.bytesize < 3 && bytes[j].chr.in?('0', '1', '2', '3', '4', '5', '6', '7')
+            digits += bytes[j].chr; j += 1
+          end
+          io.write_byte((digits.to_i(8) & 0xFF).to_u8); i = j
+        else
+          io.write_byte(b); io.write_byte(bytes[i + 1]); i += 2
+        end
+      end
+      io.to_slice
+    end
+
+    private def assemble_escape_decode_error(text : String) : String?
+      assemble_escape_decode_error_bytes(text.to_slice)
+    end
+
+    private def assemble_escape_decode_error_bytes(bytes : Bytes) : String?
+      i = 0
+      while i < bytes.size
+        if bytes[i] == '\\'.ord.to_u8
+          return "Trailing \\ in string" if i + 1 >= bytes.size
+          nxt = bytes[i + 1].chr
+          if nxt == 'x'
+            hex = String.new(bytes[i + 2, 2]) rescue ""
+            return "invalid \\x escape at position #{i}" unless hex.bytesize == 2 && hex.matches?(/\A[0-9a-fA-F]{2}\z/)
+            i += 4
+            next
+          end
+          if nxt.in?('0', '1', '2', '3', '4', '5', '6', '7')
+            i += 2
+            count = 1
+            while i < bytes.size && count < 3 && bytes[i].chr.in?('0', '1', '2', '3', '4', '5', '6', '7')
+              i += 1; count += 1
+            end
+            next
+          end
+          i += 2
+          next
+        end
+        i += 1
+      end
+      nil
     end
 
     # The modules krikri runs natively through RpmPackage's dnf ACTION
