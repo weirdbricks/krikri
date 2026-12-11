@@ -62,8 +62,9 @@ module Krikri
 
       # Parses one file's content (header line included) into Connection
       # records carrying *family*'s tag - the raw hex fields, not yet matched
-      # against anything.
-      def self.parse(content : String, family : String) : Array(Connection)
+      # against anything. The tag defaults to /proc/net/tcp's own "4", so a
+      # v4-only caller reads exactly as it did before tcp6 support.
+      def self.parse(content : String, family : String = "4") : Array(Connection)
         connections = [] of Connection
 
         content.each_line do |line|

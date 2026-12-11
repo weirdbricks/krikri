@@ -54,45 +54,51 @@ describe Krikri::PluginHelpers::ProcNetTcp do
       Krikri::PluginHelpers::ProcNetTcp.parse(SAMPLE)
     end
 
+    # Every address argument is a {family, hex} pair: the tables are read
+    # per family now (/proc/net/tcp and tcp6), so a match has to name the
+    # family its hex encoding belongs to.
+    private V4_HOST    = [{"4", "0100007F"}]
+    private NO_EXCLUDE = [] of {String, String}
+
     it "counts only connections in an active state, matching host and port" do
       count = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "0100007F", "4D85",
-        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, [] of String
+        connections, V4_HOST, "4D85",
+        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, NO_EXCLUDE
       )
       count.must_equal(1)
     end
 
     it "does not count LISTEN (0A) connections - not one of the six active states" do
       count = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "0100007F", "4D85", ["ESTABLISHED"], [] of String
+        connections, V4_HOST, "4D85", ["ESTABLISHED"], NO_EXCLUDE
       )
       count.must_equal(1)
 
       listen_only = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "00000000", "33FA",
-        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, [] of String
+        connections, [{"4", "00000000"}], "33FA",
+        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, NO_EXCLUDE
       )
       listen_only.must_equal(0)
     end
 
     it "matches a service listening/connected on 0.0.0.0 (the wildcard address) regardless of host:" do
       count = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "0100007F", "33FA", ["LISTEN"], [] of String
+        connections, V4_HOST, "33FA", ["LISTEN"], NO_EXCLUDE
       )
       count.must_equal(0) # LISTEN isn't a real active state - sanity check
     end
 
     it "excludes a matching connection whose remote address is in exclude_hexes" do
       count = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "0100007F", "4D85",
-        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, ["0100007F"]
+        connections, V4_HOST, "4D85",
+        Krikri::PluginHelpers::ProcNetTcp::DEFAULT_ACTIVE_STATES, [{"4", "0100007F"}]
       )
       count.must_equal(0)
     end
 
     it "only counts privilege states explicitly requested via active_connection_states" do
       count = Krikri::PluginHelpers::ProcNetTcp.count_active(
-        connections, "0100007F", "4D85", ["SYN_SENT"], [] of String
+        connections, V4_HOST, "4D85", ["SYN_SENT"], NO_EXCLUDE
       )
       count.must_equal(0)
     end
