@@ -12,6 +12,16 @@ require "../template_syntax_error_text"
 
 module Krikri
   class TaskExecutor
+    # The keys parse_module_params adds to carry args Ansible's finalizer
+    # has not turned into params yet (the free-form string, the whole-args
+    # template, the argsplat warning markers). Their text is re-parsed
+    # into key=value params, so anything substituted into them must not be
+    # marked as a natively-typed VALUE.
+    ENGINE_WIRE_PARAM_KEYS = Set{
+      "_argsplat_block_marker", "_argsplat_warn", "_jinja_block_args",
+      "_raw_params", "_templated_args",
+    }
+
     # ansible_config_file is one answer for the whole run (it depends only
     # on $ANSIBLE_CONFIG and the four well-known paths), so it is resolved
     # once instead of stat-ing the candidates on every task.
@@ -4617,7 +4627,12 @@ module Krikri
         # the joined text's str - never a value a playbook builds on
         # purpose, and the alternative (re-rendering the text to count its
         # nodes) would run a side-effecting lookup twice.
+        # The free-form args sentinels are not fact values: their text is
+        # parsed into key=value params afterwards (parse_kv), so marking it
+        # would put the prefix in a KEY (`set_fact: "{{ k }}={{ 'v' }}"`
+        # became fact name `native:"k`).
         if native_containers && !native_typed && !whole_single_span &&
+           !ENGINE_WIRE_PARAM_KEYS.includes?(key) &&
            value.includes?("{{") && substituted_value != Krikri::NONE_SENTINEL &&
            !substituted_value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
           substituted_value = Krikri::NATIVE_TYPED_PREFIX + substituted_value.to_json
