@@ -1534,7 +1534,13 @@ because anyone intends to fix them.
   and dict_mode), so on a macOS host krikri answers a plain ok where real reports the real work -
   revisit if a round ever targets macOS.
 - `community.general.pacman`, `community.general.pkgng`, `community.general.zypper_repository` -
-  not implemented. Pointless on the Ubuntu/RHEL-family targets this engine supports.
+  not implemented. Pointless on the Ubuntu/RHEL-family targets this engine supports. The
+  generated-playbook (kpg) discovery corpus still draws them into its per-module rotation, so their
+  `<module>-chaos` playbooks diverge by construction: real ansible-playbook runs the module (and, on a
+  host without the SUSE/Arch/FreeBSD tooling behind it, fails the task and drops the host) where
+  krikri takes the unavailable-module skip and keeps going, which shows up as `state`/`check-mode`
+  rows. Not a gap to close and not a reason to widen the rotation's scope (issue #2636, closed for
+  this reason); revisit only if a round ever targets a host family one of these managers ships on.
 - `meta:` - every action in Ansible's `meta` choices list is supported (`clear_facts`, `flush_handlers`,
   `end_host`, `end_play`, `clear_host_errors`, `noop`, `refresh_inventory`, `end_batch`, `end_role`,
   `reset_connection`), each matched to Ansible's observed behavior. Non-obvious ones: `end_play` and
