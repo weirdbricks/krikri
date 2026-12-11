@@ -463,6 +463,35 @@ module Krikri
       nil
     end
 
+    # The CLASS NAME real's pick_handler hands back as res_args['handler']
+    # - the winning entry of its fixed handler list, not a generic
+    # archive kind. This engine models the whole tar family as one :tar
+    # handler (whose compression flag comes from tar_zipflag's own
+    # forced-gzip trial), so the class name follows that same trial:
+    # TgzArchive is exactly the handler whose `tar --list -z` probe
+    # succeeds, and every other readable tar is TarArchive, whose probe
+    # carries no flag at all (GNU tar auto-detects compression on read,
+    # so a .tar.bz2 lands on TarArchive, never TarBzipArchive). Reporting
+    # "TgzArchive" for every tar made a printed or registered result
+    # differ from real's on a plain .tar (issue #2650).
+    private def handler_class_name(src : String, handler : Symbol) : String
+      return zip_handler_class if handler == :zip
+      tar_zipflag(src) ? "TgzArchive" : "TarArchive"
+    end
+
+    # ZipArchive needs BOTH the unzip and the zipinfo binaries; ZipZArchive
+    # needs only unzip, plus `unzip -Zl` announcing zipinfo support
+    # (unarchive.py's zip handler can_handle_archive pair, tried in that
+    # order). A host without the standalone zipinfo binary therefore
+    # reports ZipZArchive where this engine always said ZipArchive
+    # (issue #2650); detect_handler only reaches :zip once `unzip -l` has
+    # succeeded, which is the shared part of both probes.
+    private def zip_handler_class : String
+      zipinfo = remote_exec("command -v zipinfo 2> /dev/null")
+      return "ZipArchive" if zipinfo[:exit_code] == 0 && !zipinfo[:stdout].strip.empty?
+      remote_exec("unzip -Zl")[:stdout].downcase.includes?("zipinfo") ? "ZipZArchive" : "ZipArchive"
+    end
+
     # pick_handler (unarchive.py) tries the handlers in the fixed order
     # [ZipArchive, ZipZArchive, TgzArchive, TarArchive, TarBzip, TarXz,
     # TarZstd] and collects one reason per failed handler, de-duplicated
@@ -688,7 +717,14 @@ module Krikri
       end
       stat_fields = dest_stat_fields(dest)
 
-      files = list_files ? members(handler, src) : nil
+      # Real's res_args['files'] IS handler.files_in_archive - the very
+      # list its attribute pass then walks - so it carries that list's
+      # include:/exclude: filtering, its --show-transformed-names
+      # (--strip-components) names and tar's unanchored --exclude
+      # matching. Listing the raw archive instead made a
+      # `list_files: true` task report the members its own exclude: had
+      # just kept out of the extraction (issue #2650).
+      files = list_files ? attribute_member_names(handler, src) : nil
 
       # Ansible's registered unarchive result runs handler, dest, src, then
       # extract_results (only on the changed path - res_args gets it
@@ -712,7 +748,7 @@ module Krikri
         msg: "",
         src: src,
         dest: dest,
-        handler: handler == :tar ? "TgzArchive" : "ZipArchive",
+        handler: handler_class_name(src, handler),
         state: stat_fields[:state],
         size: stat_fields[:size],
         uid: stat_fields[:uid],
@@ -797,7 +833,7 @@ module Krikri
         changed: false,
         failed: true,
         msg: "failed to unpack #{src} to #{dest}",
-        handler: handler == :tar ? "TgzArchive" : "ZipArchive",
+        handler: handler_class_name(src, handler),
         dest: dest,
         src: src,
         extract_results: extract_results,
@@ -1967,7 +2003,7 @@ module Krikri
         msg: "Unexpected error when accessing exploded file.",
         src: src,
         dest: dest,
-        handler: handler == :tar ? "TgzArchive" : "ZipArchive",
+        handler: handler_class_name(src, handler),
         exception: "[Errno #{errno}] #{Errno.new(errno).message}: b'#{path}'",
         # The same fail_json shape (and wire key order) the extraction
         # failure above reports: res_args' keys, msg, then
