@@ -1,0 +1,68 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    x: 5
+    mylist: ["x == 5", "x > 0"]
+    badlist: ["x == 6"]
+  tasks:
+    - name: missing that
+      ansible.builtin.assert: {}
+      register: r_missing
+      ignore_errors: true
+    - name: dump missing
+      debug: msg="{{ r_missing | to_json }}"
+    - name: non-string int item
+      ansible.builtin.assert:
+        that:
+          - 123
+      register: r_int
+      ignore_errors: true
+    - name: dump int
+      debug: msg="{{ r_int | to_json }}"
+    - name: empty string item
+      ansible.builtin.assert:
+        that: ""
+      register: r_empty
+      ignore_errors: true
+    - name: dump empty
+      debug: msg="{{ r_empty | to_json }}"
+    - name: bare false bool item
+      ansible.builtin.assert:
+        that: [false]
+      register: r_bool
+      ignore_errors: true
+    - name: dump bool
+      debug: msg="{{ r_bool | to_json }}"
+    - name: msg alias beats fail_msg
+      ansible.builtin.assert:
+        that: ["x == 6"]
+        msg: "aliasmsg"
+        fail_msg: "failmsg"
+      register: r_alias
+      ignore_errors: true
+    - name: dump alias
+      debug: msg="{{ r_alias | to_json }}"
+    - name: dict fail_msg type error
+      ansible.builtin.assert:
+        that: ["x == 6"]
+        fail_msg: {a: 1}
+      register: r_dict
+      ignore_errors: true
+    - name: dump dict
+      debug: msg="{{ r_dict | to_json }}"
+    - name: syntax error item
+      ansible.builtin.assert:
+        that:
+          - "x =="
+      register: r_syntax
+      ignore_errors: true
+    - name: dump syntax
+      debug: msg="{{ r_syntax | to_json }}"
+    - name: quoted false stays a string
+      ansible.builtin.assert:
+        that: ["False"]
+      register: r_qfalse
+      ignore_errors: true
+    - name: dump quoted false
+      debug: msg="{{ r_qfalse | to_json }}"

@@ -9387,7 +9387,15 @@ module Krikri
             # condition that itself contains one (e.g. a list literal like
             # `x in [1, 2, 3]`), so this is JSON-encoded instead and
             # decoded back into an Array(String) on the plugin side.
-            conditions = value.as_a?.try(&.map { |item| stringify_value(item) }) || [stringify_value(value)]
+            # A non-string item keeps its YAML type under the member
+            # marker (live-verified vs 2.21.6: `that: [123]`, `[null]` and
+            # `[{a: 1}]` fail "Conditional expressions must be strings."/
+            # the empty-conditional wording, while a bare bool item is a
+            # real bool whose false form reports assertion: false); a
+            # plain string item stays bare text, so a quoted "123"/"false"
+            # keeps the string shape real keeps.
+            conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
+                         [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
             params[key.to_s] = conditions.to_json
           elsif module_name == "ansible.builtin.set_fact" && (value.as_a? || value.as_h?)
             # A literal list/dict-valued fact (`set_fact: my_list: ["a",
@@ -9423,7 +9431,7 @@ module Krikri
             # marked here - the executor's whole-span structural evaluation
             # owns their type, as for every other module.
             params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
-          elsif module_name == "ansible.builtin.assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && value.as_a?
+          elsif module_name == "ansible.builtin.assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
             # assert's fail_msg/msg/success_msg (spec type
             # str_or_list_of_str) keep a LIST native the same way debug's
             # msg container above does: Ansible's assert action assigns

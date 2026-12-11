@@ -43,21 +43,122 @@ module Krikri
       %w[quiet]
     end
 
+    # ansible-core 2.21's _normalize_and_evaluate_conditional rejects a
+    # non-string, non-bool condition with this wording before compiling
+    # anything (live-verified vs 2.21.6: `that: [123]`, `[1.5]`, `[[1]]`,
+    # `[{a: 1}]` and a whole-template `{{ numlist }}` list all fail it,
+    # while a bare YAML bool item is accepted as the bool itself).
+    NON_STRING_CONDITIONAL_MESSAGE = "Conditional expressions must be strings."
+
     def execute : ActionResult
+      # Ansible validates its argument spec before it looks at `that:`
+      # contents: a bad `quiet:` type or a non-string/list `fail_msg`/
+      # `success_msg` fails even when `that:` (or the messages) are
+      # otherwise unusable (live-verified vs 2.21.6: a missing `that:`
+      # with a dict `fail_msg:` still reports the dict, and a dict
+      # `fail_msg:` beats a bad `quiet:` - declaration order).
+      that_json = @params["that"]?
+      unless that_json
+        return ActionResult.final(Krikri.mark_failed_key_order(
+          ActionResult.plugin_result_json(false, true, "missing required arguments: that"), FAILED_KEY_ORDER_ASSERT))
+      end
+
+      if result = str_or_list_error_result
+        return result
+      end
       if result = quiet_param_error_result
         return result
       end
 
-      that_json = @params["that"]?
-      unless that_json
-        return ActionResult.final(Krikri.mark_failed_key_order(
-          ActionResult.plugin_result_json(false, true, "missing required argument: that"), FAILED_KEY_ORDER_ASSERT))
-      end
-
-      conditions = Array(String).from_json(that_json)
+      conditions = decode_that_items(that_json)
       substitutor = VarSubstitutor.new(vars: @vars, host_name: @host.name)
 
+      # A `that:` that is itself one whole template resolving to a list
+      # replaces the item list whole before validation (real's
+      # finalize_task_arg resolves only that shape, and only a list
+      # result is taken - live-verified vs 2.21.6: `that: "{{ mylist }}"`
+      # passes its items, `that: "{{ badlist }}"` fails on the bad item,
+      # while a list ITEM carrying the same template renders per-item).
+      if (whole = whole_that_list_item(conditions, substitutor))
+        conditions = whole
+      end
+
       evaluate_conditions(conditions, substitutor) || success_result
+    end
+
+    # The finalize_task_arg list replacement above: the single-item wire
+    # is one whole template whose expression resolves to a list. An
+    # undefined reference fails there as real's conditional wording (its
+    # render raises before the trust check can run); a non-list result
+    # keeps the original item for the ordinary per-item path.
+    private def whole_that_list_item(conditions : Array(JSON::Any), substitutor : VarSubstitutor) : Array(JSON::Any)?
+      return nil unless conditions.size == 1
+      item = conditions[0]
+      text = item.as_s? || return nil
+      stripped = text.strip
+      return nil unless ConditionalEvaluator.all_template_conditional?(stripped)
+      expr = stripped[2..-3].strip
+      value = begin
+        substitutor.check_strict_undefined(expr)
+        substitutor.evaluate_structured_strict(expr)
+      rescue
+        return nil
+      end
+      return nil unless value && value.raw.is_a?(Array)
+      value.raw.as(Array(JSON::Any))
+    end
+
+    # The `that:` wire is a JSON array of strings (see parse_module_params);
+    # a NON_STRING_MEMBER_PREFIX-marked member decodes back to its native
+    # YAML scalar so the plugin can fail it with real's type wording, and a
+    # member that is bare JSON container text (`[{a: 1}]`'s stringified
+    # form) decodes to that container for the same reason.
+    private def decode_that_items(that_json : String) : Array(JSON::Any)
+      Array(String).from_json(that_json).map do |item|
+        if (scalar = Krikri.non_string_member_scalar(item))
+          scalar
+        elsif item.starts_with?("[") || item.starts_with?("{")
+          begin
+            JSON.parse(item)
+          rescue JSON::ParseException
+            JSON::Any.new(item)
+          end
+        else
+          JSON::Any.new(item)
+        end
+      end
+    end
+
+    # Ansible's assert action declares fail_msg (alias msg) and
+    # success_msg with its str_or_list_of_str callable, which rejects any
+    # non-string scalar and any list with a non-string member before the
+    # action runs (live-verified vs 2.21.6: `fail_msg: 123`/`{a: 1}`/`true`
+    # and a `[1, 2]` list fail with this wrapped TypeError, naming the
+    # canonical `fail_msg` even when the `msg` alias carried the value).
+    private def str_or_list_error_result : ActionResult?
+      [{"fail_msg", msg_argument("fail_msg")}, {"success_msg", msg_argument("success_msg")}].each do |key, value|
+        next if value.nil? || (value.is_a?(String) && value.empty?)
+        bad_type = msg_bad_type(value)
+        next unless bad_type
+        msg = "argument '#{key}' is of type #{bad_type} and we were unable to convert to str_or_list_of_str: a string or list of strings is required"
+        return ActionResult.final(Krikri.mark_failed_key_order(
+          ActionResult.plugin_result_json(false, true, msg), FAILED_KEY_ORDER_ASSERT))
+      end
+      nil
+    end
+
+    # The Python type name Ansible's callable wrapper reports for a
+    # rejected msg value, or nil when the value is a valid string/list.
+    private def msg_bad_type(value : String | JSON::Any) : String?
+      return nil if value.is_a?(String)
+      case raw = value.raw
+      when Array   then raw.any? { |item| !item.raw.is_a?(String) } ? "list" : nil
+      when Int64   then "int"
+      when Float64 then "float"
+      when Bool    then "bool"
+      when Nil     then "NoneType"
+      when Hash    then "dict"
+      end
     end
 
     private def quiet_param_error_result : ActionResult?
@@ -90,7 +191,44 @@ module Krikri
       result.as_h["_ansible_that_evaluated"] = JSON::Any.new((current_index + 1).to_i64)
     end
 
-    private def evaluate_conditions(conditions : Array(String), substitutor : VarSubstitutor) : ActionResult?
+    # The native-item gate for one `that:` item (see decode_that_items):
+    # a bool is the bool itself, null/empty is real's empty-conditional
+    # failure, and every other non-string type is real's must-be-strings
+    # failure - all live-verified vs 2.21.6. Yields an early-return
+    # ActionResult for the error shapes; otherwise :pass (evaluate the
+    # string item) or :fail (a false bool item).
+    private def native_item_gate(item : JSON::Any, idx : Int32, &) : Symbol
+      if (native = native_that_value(item))
+        case raw = native.raw
+        when Bool
+          return raw ? :pass : :fail
+        when Nil
+          yield that_index_error("Task failed: #{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}", idx)
+        else
+          yield that_index_error("Task failed: #{NON_STRING_CONDITIONAL_MESSAGE}", idx)
+        end
+      elsif item.as_s.strip.empty?
+        yield that_index_error("Task failed: #{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}", idx)
+      else
+        :pass
+      end
+    end
+
+    # One `that:` item's verdict: the native gate first (see
+    # native_item_gate), then the string evaluation. Yields an
+    # early-return ActionResult for the gate's error shapes.
+    private def evaluate_one_item(item : JSON::Any, idx : Int32, substitutor : VarSubstitutor, &) : Bool
+      gated = native_item_gate(item, idx) { |gate_result| yield gate_result }
+      return true if gated == :pass && native_that_value(item)
+      return false if gated == :fail
+      condition = item.as_s
+      reject_multi_span_template_conditional(condition, substitutor)
+      reject_template_delimiter(condition)
+      substituted = whole_template_substituted(condition, substitutor) || substitutor.substitute(condition)
+      evaluate_that(substituted, condition)
+    end
+
+    private def evaluate_conditions(conditions : Array(JSON::Any), substitutor : VarSubstitutor) : ActionResult?
       # raise_undefined: true - Ansible is strict for assert:'s own
       # that: exactly as it is for when:, and reports it with the SAME
       # message ("Error while evaluating conditional: 'x' is undefined"),
@@ -117,16 +255,16 @@ module Krikri
       current_index = 0
       failing_idx = -1
       begin
-        failing = nil.as(String?)
-        conditions.each_with_index do |condition, idx|
+        failing = nil.as(JSON::Any?)
+        conditions.each_with_index do |item, idx|
           current_index = idx
-          reject_multi_span_template_conditional(condition, substitutor)
-          reject_template_delimiter(condition)
-          substituted = substitutor.substitute(condition)
-          next if evaluate_that(substituted)
-          failing = condition
-          failing_idx = idx
-          break
+          if passed = evaluate_one_item(item, idx, substitutor) { |gate_result| return gate_result }
+            next if passed
+          else
+            failing = item
+            failing_idx = idx
+            break
+          end
         end
       rescue ex : ConditionalEvaluator::TemplateDelimiterError | ConditionalEvaluator::UntrustedExpressionError | Krikri::LookupPluginError | FilterPluginError | TestPluginError
         # Every one of these reaches assert: as real's two-level chain, the
@@ -166,10 +304,7 @@ module Krikri
         # FilterFailureError subclasses UnknownFilterError, so without
         # this arm it landed in the compile-time "Syntax error in
         # expression:" bucket below.
-        if ex.message.try(&.starts_with?("The filter plugin '"))
-          return that_index_error("Task failed: #{ex.message}", current_index)
-        end
-        return that_index_error("Task failed: Error while evaluating conditional: #{ex.message}", current_index)
+        return filter_failure_result(ex, current_index)
       rescue ex : VariableSubstitutor::FilterEngine::UnknownFilterError | VariableSubstitutor::UnknownTestError
         # A compile-time-rejected filter/test name in a `that:` item is
         # Ansible's "Syntax error in expression: " failure class, not
@@ -182,6 +317,17 @@ module Krikri
         # delimiter sentence rides along when the RAW item carries one
         # (see ConditionalEvaluator.expression_syntax_error).
         return that_index_error("Task failed: #{expression_syntax_error_for(conditions, current_index, ex.message)}", current_index)
+      rescue ex : KrikriJinja::TemplateError
+        # Jinja's own parse failure for a `that:` item ansible compiles as
+        # an expression (`x ==`, `(x == 5`, `# comment`) - real phrases it
+        # "Syntax error in expression: <detail>" (live-verified vs 2.21.6),
+        # where this engine's hand-rolled evaluator used to collapse the
+        # truncated text to an empty-operand undefined reference. The
+        # engine's token names translate to Jinja's own spellings:
+        # unexpected VarEnd is an unexpected end of template, a trailing
+        # token is "chunk after expression", and a lexer char error
+        # carries its offset (with Jinja's line-1 suffix at offset 0).
+        return that_index_error("Task failed: Syntax error in expression: #{jinja_syntax_detail(ex.raw_message, conditions[current_index]?.try(&.as_s?) || "")}", current_index)
       rescue ex : RenderExpressionError | VariableSubstitutor::TemplateSyntaxError
         # A `{% do %}` tag inside a variable the `that:` item reads is a
         # compile-time syntax error in ansible: the task fails cleanly
@@ -202,10 +348,82 @@ module Krikri
         # that_index_error also records how many items were evaluated,
         # so the templating-delimiters deprecation covers this arm too.
         return that_index_error("Task failed: #{ex.message}", current_index,
-          conditions[current_index]?)
+          conditions[current_index]?.try(&.as_s?))
       end
 
       failing ? failure_result(failing, failing_idx) : nil
+    end
+
+    # A filter that RAN and raised inside a `that:` item: a built-in/
+    # role-local filter's own failure keeps the plugin wrapper real
+    # prints ("Task failed: The filter plugin '...' failed: ...",
+    # live-verified vs 2.21.6), while a bare runtime failure is
+    # conditional-evaluation wording (live-verified).
+    private def filter_failure_result(ex : VariableSubstitutor::FilterEngine::FilterFailureError, current_index : Int32) : ActionResult
+      if ex.message.try(&.starts_with?("The filter plugin '"))
+        that_index_error("Task failed: #{ex.message}", current_index)
+      else
+        that_index_error("Task failed: Error while evaluating conditional: #{ex.message}", current_index)
+      end
+    end
+
+    # The Jinja-spelling translation of an engine parse detail, keyed on
+    # the raw item's own shape (see the rescue above).
+    private def jinja_syntax_detail(detail : String, raw : String) : String
+      case detail
+      when "unexpected token VarEnd"
+        raw.includes?("(") && !raw.includes?(")") ? "unexpected end of template, expected ')'." : "unexpected 'end of template'"
+      when /^unclosed/
+        "unexpected char \"'\" at 0\n  line 1"
+      when "unexpected token after expression"
+        raw.rstrip.ends_with?(")") && raw.count("(") < raw.count(")") ? "unexpected ')'" : "chunk after expression"
+      when /^unexpected character (.+)\z/
+        bad_char_detail($1, raw)
+      when /^expected test name after 'is'/
+        "unexpected end of template, expected 'name'."
+      when /^expected "(.+?)", got ".*"/
+        unexpected_token_detail($1)
+      when /^unexpected "(.*)"\z/
+        %(unexpected '#{$1}')
+      else
+        detail
+      end
+    end
+
+    private def bad_char_detail(ch : String, raw : String) : String
+      at = jinja_bad_char_offset(raw, ch)
+      at.zero? ? "unexpected char #{ch} at 0\n  line 1" : "unexpected char #{ch} at #{at}"
+    end
+
+    private def unexpected_token_detail(tok : String) : String
+      if tok == "}}" || tok == "}"
+        "unexpected end of template, expected ')'."
+      elsif tok == ")"
+        "unexpected ')'"
+      else
+        %(unexpected '#{tok}')
+      end
+    end
+
+    # The offset Jinja's lexer reports for a bad character: the first
+    # occurrence outside a string literal (a quote in the text is what
+    # makes Jinja append its line-1 suffix at offset 0 - the unterminated
+    # string probe).
+    private def jinja_bad_char_offset(raw : String, quoted_ch : String) : Int32
+      ch = quoted_ch.strip("'\"")
+      return 0 if ch.empty?
+      in_squote = false
+      in_dquote = false
+      raw.each_char_with_index do |cur, idx|
+        if cur == '\'' && !in_dquote
+          in_squote = !in_squote
+        elsif cur == '"' && !in_squote
+          in_dquote = !in_dquote
+        elsif cur.to_s == ch && !in_squote && !in_dquote
+          return idx
+        end
+      end
+      raw.index(ch) || 0
     end
 
     # A RenderExpressionError may arrive with the "Error rendering
@@ -264,8 +482,67 @@ module Krikri
     # The compile-time filter/test-name failure worded from the FAILING that:
     # item's own raw text, which is where real's delimiter sentence comes
     # from - the item is what Jinja compiled (issue #1907).
-    private def expression_syntax_error_for(conditions : Array(String), index : Int32, message : String?) : String
-      ConditionalEvaluator.expression_syntax_error(message.to_s, conditions[index]? || "")
+    private def expression_syntax_error_for(conditions : Array(JSON::Any), index : Int32, message : String?) : String
+      ConditionalEvaluator.expression_syntax_error(message.to_s, conditions[index]?.try(&.as_s?) || "")
+    end
+
+    # The decoded native value behind a marked/container `that:` item, or
+    # nil for a plain string item. A native string (impossible from the
+    # parser wire, kept for direct invocations) is not native here.
+    private def native_that_value(item : JSON::Any) : JSON::Any?
+      return nil if item.as_s?
+      item
+    end
+
+    # A whole-template item (`that: "{{ mylist }}"`): real resolves it to
+    # the container BEFORE validation (its action's finalize_task_arg), so
+    # a list result replaces the item list whole - a string result is then
+    # refused by the trust check as an untrusted expression, and a
+    # non-string scalar becomes that scalar's own condition. Returns the
+    # substituted text for the scalar/string shapes, or nil to fall back
+    # to the ordinary per-item substitution (which keeps the templated
+    # item's raw text as its `assertion:`).
+    private def whole_template_substituted(condition : String, substitutor : VarSubstitutor) : String?
+      return nil unless ConditionalEvaluator.all_template_conditional?(condition.strip)
+      expr = condition.strip[2..-3].strip
+      begin
+        substitutor.check_strict_undefined(expr)
+      rescue ex : UndefinedVariableError
+        raise ConditionalEvaluator::UndefinedVariableError.new(ex.message)
+      end
+      value = begin
+        substitutor.evaluate_structured_strict(expr)
+      rescue
+        return nil
+      end
+      return nil unless value
+      whole_template_value_text(value, expr)
+    end
+
+    # The condition text a whole-template item renders to: a container is
+    # refused as untrusted, a variable's stored string carries its
+    # trusted tag into the expression compile (real passes
+    # `that: "{{ condstr }}"` where condstr is "x == 5") while a literal
+    # produced by the template itself (`{{ 'x == 5' }}`) does not
+    # (live-verified vs 2.21.6), and a scalar becomes its own condition.
+    private def whole_template_value_text(value : JSON::Any, expr : String) : String?
+      case raw = value.raw
+      when Hash, Array
+        raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+      when String
+        if expr.starts_with?("'") || expr.starts_with?("\"")
+          raise ConditionalEvaluator::UntrustedExpressionError.new(ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE)
+        end
+        raw
+      when Nil
+        raise ConditionalEvaluator::ConditionalBooleanError.new(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE)
+      when Bool
+        raw ? "True" : "False"
+      when Int64
+        raw.to_s
+      when Float64
+        raw.to_s
+      end
     end
 
     # A condition that evaluated false: the first failing `that:` entry
@@ -275,7 +552,15 @@ module Krikri
     # (`lookup('ini', '... default=' + omit)`) bypasses the conditional
     # evaluator's own wrapping; ansible fails it as an expression render
     # error with the that: item as the chain's second Origin.
-    private def evaluate_that(substituted : String) : Bool
+    private def evaluate_that(substituted : String, raw : String) : Bool
+      # Jinja compiles the raw item before anything runs: a truncated or
+      # otherwise unparseable shape (`x ==`, `(x == 5`, `# comment`,
+      # adjacent operands) is real's "Syntax error in expression: ..."
+      # failure, where the hand-rolled evaluator below collapses it to
+      # an empty-operand undefined reference (live-verified vs 2.21.6).
+      # The parse probe only ever REPORTS a syntax failure - a clean
+      # parse falls through to the ordinary evaluation unchanged.
+      KrikriJinja.parse_expression(raw) unless ConditionalEvaluator.all_template_conditional?(raw.strip)
       ConditionalEvaluator.evaluate(substituted, @vars, strict: true, raise_undefined: true)
     rescue ex : PlusMinusOperandError
       raise RenderExpressionError.new("Error rendering expression: #{ex.message}")
@@ -283,11 +568,25 @@ module Krikri
       raise RenderExpressionError.new("Error rendering expression: #{ex.message}")
     end
 
-    private def failure_result(failing : String, failing_index : Int32) : ActionResult
-      fail_msg = msg_argument("fail_msg") || msg_argument("msg") || "Assertion failed"
-      # a bare YAML bool item (`that: [false]`) is reported as the bool itself
-      assertion = failing == "false" ? JSON::Any.new(false) : (failing == "true" ? JSON::Any.new(true) : JSON::Any.new(failing))
+    private def failure_result(failing : JSON::Any, failing_index : Int32) : ActionResult
+      # Ansible's argument spec folds the `msg` alias INTO `fail_msg`
+      # (the alias value wins when both are given - live-verified vs
+      # 2.21.6: `msg: aliasmsg` + `fail_msg: failmsg` fails with
+      # "aliasmsg"), so the alias is consulted first here.
+      fail_msg = msg_argument("msg") || msg_argument("fail_msg") || "Assertion failed"
+      # An empty fail_msg ("" or []) makes real's action fail by raising
+      # its own empty-msg error instead: the registered result's msg is
+      # refilled to "Task failed: Action failed: Unknown error."
+      # (live-verified vs 2.21.6 on both shapes; a non-empty list keeps
+      # its native list shape - issue #1184).
+      empty_fail_msg = (fail_msg.is_a?(String) && fail_msg.empty?) ||
+                       (fail_msg.is_a?(JSON::Any) && fail_msg.raw.is_a?(Array) && fail_msg.as_a.empty?)
+      fail_msg = "Task failed: Action failed: Unknown error." if empty_fail_msg
+      # A bare YAML bool item (`that: [false]`) is reported as the bool
+      # itself; a string item keeps its text, "true"/"false" included.
+      assertion = failing.raw.is_a?(Bool) ? failing : JSON::Any.new(failing.as_s)
       extra = {"assertion" => assertion, "evaluated_to" => JSON::Any.new(false)}
+      extra["_ansible_error_detail_plain"] = JSON::Any.new("Unknown error.") if empty_fail_msg
       # Real assert tags the FAILURE result _ansible_verbose_always too
       # (its action sets it once up front for any non-quiet run), so
       # the default callback dumps the failed assertion pretty-printed
@@ -316,7 +615,7 @@ module Krikri
       # Ansible's registered assert success runs changed, msg, failed
       # (live-verified vs 2.19.11 via `{{ r | to_json }}`).
       ActionResult.final(ActionResult.plugin_result_json(false, false, success_msg, extra,
-        key_order: ["changed", "msg", "failed"]))
+        key_order: ["changed", "msg", "failed"], include_empty_msg: success_msg.is_a?(String) && success_msg.empty?))
     end
 
     # The msg argument Ansible's assert action assigns into result['msg']
@@ -329,6 +628,7 @@ module Krikri
     # and a marked STRING stays the str Ansible keeps.
     private def msg_argument(key : String) : String | JSON::Any?
       raw = @params[key]? || return nil
+      return JSON::Any.new(nil) if raw == Krikri::NONE_SENTINEL
       if raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
         parsed = JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..]) rescue nil
         if parsed

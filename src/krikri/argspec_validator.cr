@@ -503,7 +503,14 @@ module Krikri
       non_string_natives = {} of String => JSON::Any
       params.each do |key, value|
         next if INTERNAL_KEYS.includes?(key)
-        if native = Krikri.non_string_scalar(value)
+        # A NATIVE_TYPED_PREFIX assert msg param (a literal dict/null
+        # `fail_msg:` marked at parse time) carries its native type the
+        # same way - value_kind's JSON probe would otherwise read the
+        # bare `{"a":1}` text as a str and the str_or_list_of_str check
+        # would pass it where real rejects the dict (live-verified vs
+        # 2.21.6).
+        native = Krikri.non_string_scalar(value) || Krikri.native_typed_scalar(value)
+        if native
           non_string_natives[alias_lookup[key]? || key] = native
         end
       end
@@ -1649,6 +1656,7 @@ module Krikri
       when Int64, Int32 then "int"
       when Float64      then "float"
       when Bool         then "bool"
+      when Hash         then "dict"
       else                   "str"
       end
     end
