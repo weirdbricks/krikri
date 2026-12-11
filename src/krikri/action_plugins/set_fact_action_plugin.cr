@@ -36,23 +36,30 @@ module Krikri
 
       facts = Hash(String, JSON::Any).new
 
-      @params.each do |key, value|
-        # execute_action injects its own engine-wire keys into every
-        # action plugin's params (Ansible's _task.args never sees them);
-        # they are not user facts and must not satisfy Ansible's
-        # no-key/value-pairs check either.
-        next if CONTROL_PARAMS.includes?(key) || key == "_verbosity" || key == "_ansible_check_mode"
-        # real validates EVERY fact key with validate_variable_name() in
-        # insertion order and fails on the first invalid one; the raised
-        # AnsibleError contributes no result, so the fatal msg again
-        # carries the "Task failed: " brief prefix (the error block's
-        # cause segment then points at the key's own Origin with Ansible's
-        # help text - see ResultDisplay's emit path).
+      # real walks the fact names ALPHABETICALLY, never in YAML order:
+      # ansible-core 2.21.6 builds every action plugin's args dict from
+      # ChainTemplar#as_dict, whose keys() is `sorted(set(...))`
+      # (_internal/_templating/_chain_templar.py), and set_fact iterates
+      # self._task.args.items() directly. Two observable consequences that
+      # krikri got wrong while it kept the playbook's order (issue #2648,
+      # live-verified vs 2.21.6): with several invalid fact names the
+      # failure names the first one by NAME, not by position in the YAML,
+      # and the `ansible_facts` dict a `register:` hands back carries its
+      # keys sorted (a `{{ r.ansible_facts.keys() | list }}` read saw YAML
+      # order here and alphabetical order on real).
+      fact_keys = @params.keys.reject { |key| control_param?(key) }.sort!
+      fact_keys.each do |key|
+        # real validates EVERY fact key with validate_variable_name() and
+        # fails on the first invalid one; the raised AnsibleError
+        # contributes no result, so the fatal msg again carries the
+        # "Task failed: " brief prefix (the error block's cause segment
+        # then points at the key's own Origin with Ansible's help text -
+        # see ResultDisplay's emit path).
         unless valid_variable_name?(key)
           return ActionResult.final(Krikri.mark_failed_key_order(
             ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name '#{key}'."), FAILED_KEY_ORDER_EXCEPTION_FIRST))
         end
-        facts[key] = coerce(value)
+        facts[key] = coerce(@params[key])
       end
 
       if facts.empty?
@@ -170,6 +177,14 @@ module Krikri
     private def valid_variable_name?(key : String) : Bool
       return false unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
       !JINJA_KEYWORD_KEYS.includes?(key)
+    end
+
+    # execute_action injects its own engine-wire keys into every action
+    # plugin's params (Ansible's _task.args never sees them); they are not
+    # user facts and must not satisfy Ansible's no-key/value-pairs check
+    # either.
+    private def control_param?(key : String) : Bool
+      CONTROL_PARAMS.includes?(key) || key == "_verbosity" || key == "_ansible_check_mode"
     end
 
     private def coerce(value : String) : JSON::Any

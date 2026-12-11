@@ -1,0 +1,100 @@
+
+PLAY [Krikri-playbook-generator: multi-task #14] *******************************
+
+TASK [Set_fact #14.0] **********************************************************
+ok: [localhost]
+
+TASK [Set_stats #14.1] *********************************************************
+[ERROR]: Task failed: Action failed: The 'data' option needs to be a dictionary/hash
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14       notify: Kpg handler
+15     - name: 'Set_stats #14.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The 'data' option needs to be a dictionary/hash"}
+...ignoring
+
+PLAY [Krikri-playbook-generator: set_fact value shapes #2648] ******************
+
+TASK [Set_fact multi-span values #2648] ****************************************
+ok: [localhost]
+
+TASK [Dump multi-span types] ***************************************************
+ok: [localhost] => (item=m_int) => {
+    "msg": "m_int=\"12\" type=str"
+}
+ok: [localhost] => (item=m_float) => {
+    "msg": "m_float=\"1.52\" type=str"
+}
+ok: [localhost] => (item=m_dict) => {
+    "msg": "m_dict=\"{}\" type=str"
+}
+ok: [localhost] => (item=m_list) => {
+    "msg": "m_list=\"[]\" type=str"
+}
+ok: [localhost] => (item=m_text) => {
+    "msg": "m_text=\"pre 1\" type=str"
+}
+ok: [localhost] => (item=m_spaced) => {
+    "msg": "m_spaced=\" 12 \" type=str"
+}
+ok: [localhost] => (item=m_single) => {
+    "msg": "m_single=12 type=int"
+}
+
+TASK [Dump multi-span result] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"m_dict\": \"{}\", \"m_float\": \"1.52\", \"m_int\": \"12\", \"m_list\": \"[]\", \"m_single\": 12, \"m_spaced\": \" 12 \", \"m_text\": \"pre 1\"}}"
+}
+
+TASK [Set_fact key order #2648] ************************************************
+ok: [localhost]
+
+TASK [Dump key order] **********************************************************
+ok: [localhost] => {
+    "msg": "keys=[\"Alpha_2648\", \"beta_2648\", \"zeta_2648\"] result={\"changed\": false, \"failed\": false, \"ansible_facts\": {\"Alpha_2648\": 2, \"beta_2648\": 3, \"zeta_2648\": 1}}"
+}
+
+TASK [Set_fact two invalid names #2648] ****************************************
+[ERROR]: Task failed: Invalid variable name 'aa a'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:64:7
+
+62       ansible.builtin.debug:
+63         msg: "keys={{ kpg_order.ansible_facts.keys() | list | to_json }} result={{ kpg_order | to_json }}"
+64     - name: 'Set_fact two invalid names #2648'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'aa a'.
+Origin: <WORK>/playbook.yml:67:9
+
+65       ansible.builtin.set_fact:
+66         'zz z': 1
+67         'aa a': 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'aa a'."}
+...ignoring
+
+TASK [Set_fact cacheable without facts #2648] **********************************
+[ERROR]: Task failed: No key/value pairs provided, at least one is required for this action to succeed
+Origin: <WORK>/playbook.yml:70:7
+
+68       ignore_errors: true
+69       register: kpg_invalid
+70     - name: 'Set_fact cacheable without facts #2648'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No key/value pairs provided, at least one is required for this action to succeed"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
