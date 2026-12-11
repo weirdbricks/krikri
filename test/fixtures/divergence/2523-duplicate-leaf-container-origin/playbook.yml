@@ -1,0 +1,10 @@
+---
+# adfinis.pkg_mirror's "Configure apt repository" task (tasks/configuration.yml
+# lines 3-16 of the role): its `loop: "{{ pkg_mirror_url_list }}"` resolves a
+# role default that aliases the vars/Debian.yml list, whose `url:` leaves hold
+# the same template text on two items' lines.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - adfinis.pkg_mirror

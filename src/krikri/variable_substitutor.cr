@@ -3191,8 +3191,12 @@ module Krikri
             # scalar, not the `bind__zones_entry_default:` key line
             # (issue #1030, Turgon37.bind; live-verified against 2.21.6).
             # An ambiguous or otherwise unplaceable leaf stays silent the
-            # way an unplaceable whole value does - never mislabel.
-            components = leaf_components(access_subtree(preparing.container, preparing.access), text)
+            # way an unplaceable whole value does - never mislabel - unless
+            # the whole container runs (see
+            # #whole_container_first_leaf_components).
+            scoped = access_subtree(preparing.container, preparing.access)
+            components = leaf_components(scoped, text) ||
+                         whole_container_first_leaf_components(preparing, scoped, name)
             return nil unless components
             return published_var_origin(preparing.host_name, preparing.name, preparing.access + components)
           end
@@ -3390,6 +3394,25 @@ module Krikri
       found = [] of Array(String)
       collect_named_leaf_components(container, pattern, [] of String, found)
       found.first?
+    end
+
+    # The same leaf for the one placement where a text shared by SEVERAL
+    # leaves is not ambiguous: the operation reads the WHOLE container (no
+    # narrowed access and no filter/test/call operand, whose members real
+    # walks only one level deep - issue #2339's `default_mariadb | combine`),
+    # and krikri renders its members in declaration order - the earliest leaf
+    # naming the fact is therefore the access real records first, and the
+    # operation's single block carries it (live-verified against 2.21.6:
+    # adfinis.pkg_mirror's vars/Debian.yml repeats one `url:` template on
+    # three items' lines and real reports the first item's, issue #2523).
+    # Under a narrowed access (#leaf_components's own case) only the reached
+    # member runs, so a text it shares with an unreached sibling still picks
+    # nothing and the read stays silent rather than mislabel.
+    private def self.whole_container_first_leaf_components(preparing : PreparingVar, container : JSON::Any?, name : String) : Array(String)?
+      read_paths = VariableSubstitutor::ExpressionReadPaths
+      return nil unless read_paths.narrowed_read_paths(preparing.name).nil?
+      return nil if read_paths.operand?(preparing.name)
+      named_leaf_components(container, name)
     end
 
     # The subtree *access* - the key/index path the template itself

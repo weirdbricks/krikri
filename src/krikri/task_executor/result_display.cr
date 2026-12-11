@@ -3172,6 +3172,7 @@ module Krikri
       block_hit = nil
       continuation_hit = nil
       block_scalar_hit = nil
+      deferred_scalar_hit = nil
       # A param belongs to THIS task's own mapping. Without the stop, a
       # free-form directive (`debug: var=x`) finds no `var:` on its own
       # lines and picks a LATER task's keyed `var:` instead, reporting
@@ -3245,10 +3246,24 @@ module Krikri
         if want && block_scalar_hit.nil? && block_scalar_holds?(lines, idx, value_start, want)
           block_scalar_hit = idx
         end
+        # A key whose value OPENS ON THE LINES BELOW as one quoted or plain
+        # scalar (`name:` with its template starting on the next line) keeps
+        # nothing but whitespace after the colon, so the inline-text checks
+        # above all miss it and the task's own `name:` - the first key line
+        # that qualifies - won the fallback. Real tags the scalar's VALUE
+        # NODE, whose start mark is that first content line's opening quote
+        # (issue #2523: koichirok.google_chrome's multi-line `package: name:`
+        # template reported the task name's token where real reported the
+        # template's own line).
+        if want && deferred_scalar_hit.nil? && line[value_start..].strip.empty? &&
+           deferred_scalar_holds?(lines, idx, want)
+          deferred_scalar_hit = idx
+        end
         fallback ||= idx
       end
       return block_hit if block_hit
       return continuation_hit if continuation_hit
+      return deferred_scalar_hit if deferred_scalar_hit
       return block_scalar_hit if block_scalar_hit
       # With no key line holding the text being rendered, the fallback is
       # just the first key line that looks like one - and a task's own
@@ -3282,6 +3297,30 @@ module Krikri
       # literally and has no such continuation.
       head = head.chomp("\\") if double_quoted
       !head.empty? && want.size > head.size && want.starts_with?(head)
+    end
+
+    # Whether the `<key>:` line at *key_idx* opens its value on the lines
+    # BELOW as ONE scalar carrying *want* - the multi-line spelling no
+    # inline-text check can reach. The first content line opens the node,
+    # so its own text (with YAML's opening quote dropped) is what *want*
+    # starts with, a folded scalar joining the continuation with a single
+    # space. A block SEQUENCE below the key is #block_sequence_names?'s case
+    # and a block scalar's indicator sits on the key line itself.
+    private def self.deferred_scalar_holds?(lines : Array(String), key_idx : Int32, want : String) : Bool
+      key_indent = lines[key_idx].size - lines[key_idx].lstrip.size
+      ((key_idx + 1)...lines.size).each do |idx|
+        line = lines[idx]
+        stripped = line.strip
+        next if stripped.empty? || stripped.starts_with?("#")
+        break if line.size - line.lstrip.size <= key_indent
+        return false if stripped.starts_with?("- ")
+        head = stripped
+        head = head[1..] if head.size > 1 && (head.starts_with?('\'') || head.starts_with?('"'))
+        head = head.strip
+        return false if head.empty?
+        return want == head || want.starts_with?("#{head} ")
+      end
+      false
     end
 
     # Whether the block scalar opened by the `<key>:` line at *key_idx* holds

@@ -1,0 +1,16 @@
+---
+
+- name: Configure apt repository
+  ansible.builtin.set_fact:
+    name: "{{ item.name }}"
+    types: "{{ item.types | default(['deb']) }}"
+    uris: "{{ item.url }}"
+    suites: "{{ item.suite }}"
+    components: "{{ item.components }}"
+    signed_by: "{{ item.signed_by }}"
+    mode: "0644"
+  loop: "{{ pkg_mirror_url_list }}"
+  register: pkg_mirror_register_apt_repository
+  when:
+    - ansible_os_family == 'Debian'
+    - ansible_distribution_major_version | int >= 13
