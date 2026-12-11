@@ -14,9 +14,13 @@ describe Krikri::PluginHelpers::TextFileIO do
     error.must_equal("'utf-8' codec can't decode byte 0xff in position 3: invalid start byte")
   end
 
-  it "reports an invalid continuation byte at the offending position" do
+  it "reports an invalid continuation byte at the sequence's start" do
+    # CPython blames the SEQUENCE'S START byte, not the bad continuation:
+    # bytes([0xc3, 0x28]).decode('utf-8') says "byte 0xc3 in position 0"
+    # and never names the 0x28 that broke it (verified against CPython
+    # 3.13; issue #2647).
     _, error = Krikri::PluginHelpers::TextFileIO.decode(Bytes[0xc3, 0x28], "utf-8")
-    error.must_equal("'utf-8' codec can't decode byte 0x28 in position 1: invalid continuation byte")
+    error.must_equal("'utf-8' codec can't decode byte 0xc3 in position 0: invalid continuation byte")
   end
 
   it "reports a truncated sequence as unexpected end of data at its start" do
