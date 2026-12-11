@@ -95,6 +95,11 @@ private TMP_DIR = begin
   File.write(File.join(dir, "multi_member_src", "LICENSE"), "license")
   `tar czf #{File.join(dir, "multi_member.tar.gz")} -C #{File.join(dir, "multi_member_src")} hugo README.md LICENSE`
 
+  # The same three members as an UNCOMPRESSED tar - the shape kpg's
+  # 000003-multi-unarchive-chaos row unpacks (issue #2650), where real's
+  # pick_handler lands on TarArchive rather than TgzArchive.
+  `tar cf #{File.join(dir, "multi_member.tar")} -C #{File.join(dir, "multi_member_src")} hugo README.md LICENSE`
+
   # An archive whose member name escapes dest (`../evil.txt`, built with
   # --transform because GNU tar itself strips a ../ prefix it is handed
   # on the command line). tar refuses to EXTRACT such a member ("Member
@@ -1332,6 +1337,25 @@ describe "unarchive plugin" do
     # tar member order depends on filesystem readdir order, not a
     # meaningful contract - sorted here so the assertion is about content.
     result["files"].as_a.map(&.as_s).sort!.must_equal(["./", "./a.txt", "./sub/", "./sub/b.txt"])
+  end
+
+  it "names an uncompressed tar's handler TarArchive and filters list_files by exclude:" do
+    # Real's pick_handler returns the winning CLASS from its fixed handler
+    # list, and res_args['files'] is that handler's own files_in_archive -
+    # so a plain .tar reports TarArchive (its listing probe carries no
+    # compression flag), and a `list_files: true` task's exclude: is
+    # missing from the reported members (issue #2650).
+    dest = fresh_dest("plain-tar-handler")
+    result = PluginSpecHelper.run("unarchive", {
+      "src"        => File.join(TMP_DIR, "multi_member.tar"),
+      "dest"       => dest,
+      "list_files" => "true",
+      "exclude"    => "README.md",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["handler"].as_s.must_equal("TarArchive")
+    result["files"].as_a.map(&.as_s).sort!.must_equal(%w[LICENSE hugo])
   end
 
   it "fetches src: from a URL first when it contains :// (remote_src: true + a URL), Ansible's own documented behavior" do
