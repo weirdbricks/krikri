@@ -70,8 +70,12 @@ describe "add_host hostvars magic variables" do
     groups.has_key?("all").must_equal(true)
 
     entry.has_key?("playbook_dir").must_equal(true)
-    entry.has_key?("inventory_dir").must_equal(true)
-    entry["inventory_file"].as_s.must_equal(File.expand_path(PluginSpecHelper.tmp_path("addhost-hostvars.inv")))
+    # A host add_host CREATED has no inventory source behind it, so real's
+    # InventoryData.add_host leaves both path vars at None - re-measured on
+    # ansible-core 2.21.6 with this playbook (issue #2630; the entry used to
+    # carry this inventory's own path here).
+    entry["inventory_dir"].raw.must_be_nil
+    entry["inventory_file"].raw.must_be_nil
 
     version = entry["ansible_version"].as_h
     version.has_key?("full").must_equal(true)

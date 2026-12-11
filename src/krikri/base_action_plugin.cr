@@ -41,6 +41,31 @@ module Krikri
     result
   end
 
+  # The task failure Ansible's INVENTORY layer produces when an action
+  # plugin hands it an unusable name - add_host's empty host name
+  # (InventoryData.add_host) and its empty group name
+  # (InventoryData.add_group: "Invalid empty/false group name
+  # provided: %s"), group_by's empty key. Real raises an AnsibleError out
+  # of the action's inventory call, which the controller reports as a
+  # plain task failure whose msg ALREADY carries the "Task failed: "
+  # prefix (a single collapsed [ERROR] segment, no "Module failed."
+  # middle) - unlike an AnsibleActionFail raised by the action plugin
+  # itself. *bare* is the AnsibleError text (live-verified vs 2.21.6,
+  # issue #2630: an `add_host: {name: x, groups: [ok, ""]}` registers
+  # `{"changed": false, "failed": true, "exception": "(traceback
+  # unavailable)", "msg": "Task failed: Invalid empty/false group name
+  # provided:"}` - and does so after the host is already in 'all' with
+  # its vars merged).
+  def self.add_host_inventory_failure(bare : String) : JSON::Any
+    JSON.parse({
+      "changed"               => false,
+      "failed"                => true,
+      "msg"                   => "Task failed: #{bare}",
+      "_ansible_error_detail" => bare,
+      "_ansible_action_level" => true,
+    }.to_json)
+  end
+
   # Base class for Action Plugins
   # Action plugins run on the CONTROLLER (local machine) before the module runs on remote
   # They process inputs, read files, render templates, etc.

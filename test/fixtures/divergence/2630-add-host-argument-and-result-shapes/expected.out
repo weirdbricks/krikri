@@ -1,0 +1,91 @@
+
+PLAY [add_host argument and result shapes] *************************************
+
+TASK [Re-add an inventory host with a var] *************************************
+changed: [kpg1]
+
+TASK [Add the same host and group again] ***************************************
+ok: [kpg1]
+
+TASK [Show the re-add results] *************************************************
+ok: [kpg1] => {
+    "msg": [
+        "first={'changed': True, 'failed': False, 'add_host': {'host_name': 'kpg1', 'groups': ['kg1'], 'host_vars': {'ansible_user': 'bob'}}}",
+        "second={'changed': False, 'failed': False, 'add_host': {'host_name': 'kpg1', 'groups': ['kg1'], 'host_vars': {'ansible_user': 'bob'}}}"
+    ]
+}
+
+TASK [Host vars keep their YAML types] *****************************************
+changed: [kpg1]
+
+TASK [Show the native host vars] ***********************************************
+ok: [kpg1] => {
+    "msg": {
+        "add_host": {
+            "groups": [],
+            "host_name": "native1",
+            "host_vars": {
+                "ansible_port": 2222,
+                "none_var": null,
+                "some_bool": true,
+                "some_float": 1.5,
+                "some_int": 5,
+                "some_str": "5"
+            }
+        },
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [Group list with duplicates and whitespace] *******************************
+changed: [kpg1]
+
+TASK [Group string with duplicates and whitespace] *****************************
+changed: [kpg1]
+
+TASK [Show the group source results] *******************************************
+ok: [kpg1] => {
+    "msg": "{'changed': True, 'failed': False, 'add_host': {'host_name': 'listgroup1', 'groups': ['dup', 'dup'], 'host_vars': {}}}|{'changed': True, 'failed': False, 'add_host': {'host_name': 'strgroup1', 'groups': ['a', 'b', 'c'], 'host_vars': {}}}"
+}
+
+TASK [A null groupname wins over the groups after it] **************************
+changed: [kpg1]
+
+TASK [A falsy group literal means no groups] ***********************************
+changed: [kpg1]
+
+TASK [An empty mapping group source is falsy too] ******************************
+changed: [kpg1]
+
+TASK [Show the null and falsy group results] ***********************************
+ok: [kpg1] => {
+    "msg": "{'changed': True, 'failed': False, 'add_host': {'host_name': 'nullgroup1', 'groups': [], 'host_vars': {}}}|{'changed': True, 'failed': False, 'add_host': {'host_name': 'falsygroup1', 'groups': [], 'host_vars': {}}}|{'changed': True, 'failed': False, 'add_host': {'host_name': 'emptymap1', 'groups': [], 'host_vars': {}}}"
+}
+
+TASK [A name with a port] ******************************************************
+changed: [kpg1]
+
+TASK [Show the ported result] **************************************************
+ok: [kpg1] => {
+    "msg": {
+        "add_host": {
+            "groups": [],
+            "host_name": "port1",
+            "host_vars": {
+                "ansible_ssh_port": 2222
+            }
+        },
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [Which groups the added hosts landed in] **********************************
+ok: [kpg1] => {
+    "msg": "kg1=['kpg1'] dup=['listgroup1'] a=['strgroup1'] port1=none"
+}
+
+PLAY RECAP *********************************************************************
+kpg1                       : ok=15   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -4486,13 +4486,32 @@ module Krikri
     end
 
     private def literal_crash_result(bare : String) : JSON::Any
-      JSON.parse({
+      Krikri.add_host_inventory_failure(bare)
+    end
+
+    # add_host's "Groups must be specified as a list." AnsibleActionFail -
+    # the un-prefixed fatal msg plus the two-segment [ERROR] block whose
+    # cause carries the failing param VALUE's own Origin
+    # (emit_task_error_block's _ansible_fail_param branch).
+    private def groups_must_be_a_list_failure(group_key : String) : JSON::Any
+      Krikri.mark_failed_key_order(JSON.parse({
         "changed"               => false,
         "failed"                => true,
-        "msg"                   => "Task failed: #{bare}",
-        "_ansible_error_detail" => bare,
+        "msg"                   => "Groups must be specified as a list.",
         "_ansible_action_level" => true,
-      }.to_json)
+        "_ansible_error_detail" => "Groups must be specified as a list.",
+        "_ansible_fail_param"   => group_key,
+      }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
+    end
+
+    # Whether *raw* is a JSON mapping with no keys - the wire form
+    # stringify_value gives a literal `{}` param, which Python's
+    # truthiness treats like any other empty container.
+    private def empty_json_mapping?(raw : String) : Bool
+      parsed = JSON.parse(raw)
+      parsed.as_h?.try(&.empty?) || false
+    rescue JSON::ParseException
+      false
     end
 
     # convert_bool()-shaped truthiness for a param Ansible reads through
@@ -4597,20 +4616,23 @@ module Krikri
     # those; see NON_STRING_PARAM_PREFIX) - all live-verified vs
     # ansible-core 2.21.6:
     #
-    # - groups/group/groupname (real precedence, first present wins): a
-    #   TRUTHY non-list/non-string fails the task inside the action
-    #   plugin with AnsibleActionFail "Groups must be specified as a
-    #   list." - an un-prefixed fatal msg plus a two-segment [ERROR]
-    #   block whose cause carries the failing param value's own Origin
-    #   (see emit_task_error_block's _ansible_fail_param branch). A falsy
-    #   literal (0/0.0/false) is skipped by the action's `if groups:`
-    #   truthiness check entirely. A LIST whose MEMBERS aren't all
-    #   strings crashes the member loop's `group_name.strip()` at the
-    #   first non-string member - see list_member_attribute_crash. A
-    #   groups failure precedes the non-string-name validation and the
-    #   empty-name crash below (the action handles groups before it
-    #   constructs its AddHost result), while the None-name check is the
-    #   action's first raise and precedes all of them.
+    # - groups/group/groupname (real precedence, FIRST PRESENT wins even
+    #   when the value is None - so a `groupname: ~` means "no groups"
+    #   and the `groups:` after it is never validated at all): a TRUTHY
+    #   non-list/non-string fails the task inside the action plugin with
+    #   AnsibleActionFail "Groups must be specified as a list." - an
+    #   un-prefixed fatal msg plus a two-segment [ERROR] block whose
+    #   cause carries the failing param value's own Origin (see
+    #   emit_task_error_block's _ansible_fail_param branch). A falsy
+    #   source (0/0.0/false, an empty mapping, an empty string) is
+    #   skipped by the action's `if groups:` truthiness check entirely. A
+    #   LIST whose MEMBERS aren't all strings crashes the member loop's
+    #   `group_name.strip()` at the first non-string member - see
+    #   list_member_attribute_crash. A groups failure precedes the
+    #   non-string-name validation and the empty-name crash below (the
+    #   action handles groups before it constructs its AddHost result),
+    #   while the None-name check is the action's first raise and
+    #   precedes all of them.
     # - name/hostname/host (real precedence, the FIRST PRESENT key wins -
     #   args.get returns a present key's value even when it is None or
     #   ""): a None value - the key absent everywhere, a YAML `name:`
@@ -4652,23 +4674,46 @@ module Krikri
         }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
       end
 
-      {"groupname", "groups", "group"}.each do |group_key|
-        raw = params[group_key]? || next
+      group_key : String? = nil
+      group_raw : String? = nil
+      {"groupname", "groups", "group"}.each do |key|
+        if (value = params[key]?)
+          group_key = key
+          group_raw = value
+          break
+        end
+      end
+
+      if key = group_key
+        raw = group_raw || ""
         if raw == Krikri::NONE_SENTINEL
-          next
-        end
-        if Krikri.non_string_scalar(raw)
-          next unless Krikri.python_param_truthy?(raw)
-          return Krikri.mark_failed_key_order(JSON.parse({
-            "changed"               => false,
-            "failed"                => true,
-            "msg"                   => "Groups must be specified as a list.",
-            "_ansible_action_level" => true,
-            "_ansible_error_detail" => "Groups must be specified as a list.",
-            "_ansible_fail_param"   => group_key,
-          }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
-        end
-        if bare = list_member_attribute_crash(raw, "strip")
+          # None is falsy: the action's `if groups:` skips the whole
+          # block, so a `groups:` after a null `groupname:` is never even
+          # type-checked (live-verified vs 2.21.6, issue #2630).
+        elsif native = Krikri.non_string_scalar(raw)
+          # A parser-marked literal: its NATIVE type decides, exactly as
+          # in real's `isinstance(groups, list/str)` chain.
+          case native.raw
+          when Array
+            if bare = list_member_attribute_crash(native.to_json, "strip")
+              return literal_crash_result(bare)
+            end
+          when Hash
+            # An empty mapping is falsy and skips the block; a non-empty
+            # one is neither list nor str (live-verified vs 2.21.6).
+            return groups_must_be_a_list_failure(key) unless native.as_h.empty?
+          when Nil, Bool, Int64, Float64
+            return groups_must_be_a_list_failure(key) if Krikri.python_param_truthy?(raw)
+          end
+          # A marked STRING is a real str: comma-split, never a type error.
+        elsif raw.starts_with?('{')
+          # A literal YAML mapping (stringify_value's yaml.to_json) is
+          # neither a list nor a str. An EMPTY mapping is falsy and skips
+          # the block like any other falsy source; a non-empty one takes
+          # real's AnsibleActionFail (live-verified vs 2.21.6, issue
+          # #2630).
+          return groups_must_be_a_list_failure(key) unless empty_json_mapping?(raw)
+        elsif bare = list_member_attribute_crash(raw, "strip")
           return literal_crash_result(bare)
         end
       end
@@ -4684,7 +4729,7 @@ module Krikri
         # The bare colon carries no trailing space - the name's Python
         # str() renders nothing for an empty string (live-verified
         # byte-for-byte vs 2.21.6).
-        return literal_crash_result("Invalid empty host name provided:")
+        return Krikri.add_host_inventory_failure("Invalid empty host name provided:")
       end
       nil
     end
@@ -4839,15 +4884,16 @@ module Krikri
     # `[name.replace(' ', '-') for name in parent_groups]`, add_host's
     # `group_name.strip()`), so a non-string MEMBER crashes the action -
     # "'<type>' object has no attribute '<attr>'" - at the FIRST such
-    # member in list order (live-verified vs 2.19.11 for
+    # member in list order (live-verified vs 2.21.6 for
     # int/float/bool/nil/dict/list members on both params). Members reach
-    # these hooks as either the parser's JSON array wire (dict members
-    # present - native member types preserved in the JSON itself) or its
-    # comma-joined wire with NON_STRING_MEMBER_PREFIX-marked non-string
-    # members. Returns the bare crash message, or nil when every member
-    # is a string (or the value is a plain string that merely looks like
-    # a list - the same JSON-decode ambiguity the add_host plugin's own
-    # parse_group_names already accepts).
+    # these hooks as either the parser's JSON array wire (a dict/container
+    # member, or any add_host group list - see parse_module_params' own
+    # add_host branch - keeps the native member types in the JSON itself)
+    # or its comma-joined wire with NON_STRING_MEMBER_PREFIX-marked
+    # non-string members. Returns the bare crash message, or nil when
+    # every member is a string (or the value is a plain string that merely
+    # looks like a list - the same JSON-decode ambiguity the add_host
+    # plugin's own parse_group_names already accepts).
     private def list_member_attribute_crash(raw : String, attribute : String) : String?
       if raw.starts_with?('[') && (parsed = (JSON.parse(raw) rescue nil)) && (items = parsed.as_a?)
         items.each do |item|
@@ -5383,7 +5429,7 @@ module Krikri
       failed = hash["failed"]?
       return unless failed
       return unless Krikri.result_failed_flag(JSON::Any.new({"failed" => failed} of String => JSON::Any)) ||
-        (failed.raw.is_a?(Bool) && failed.as_bool)
+                    (failed.raw.is_a?(Bool) && failed.as_bool)
       hash["exception"] = JSON::Any.new("(traceback unavailable)")
     end
 

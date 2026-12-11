@@ -1913,7 +1913,14 @@ module Krikri
     private def enrich_add_host_entry(entry : Hash(String, JSON::Any), host : Host) : Nil
       entry["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
       if inv = @inventory
-        entry["group_names"] = JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
+        # Real's reconcile_inventory puts a host that belongs to no other
+        # group in 'ungrouped', so its group_names reads ["ungrouped"] -
+        # an add_host-created host included (live-verified vs 2.21.6,
+        # issue #2630: a dynamically added host with no groups printed
+        # group_names ["ungrouped"], the same as an inventory host).
+        group_names = inv.groups_for(host.name)
+        group_names = ["ungrouped"] if group_names.empty?
+        entry["group_names"] = JSON::Any.new(group_names.map { |name| JSON::Any.new(name) })
       end
       entry["groups"] = JSON::Any.new(build_groups)
       # Ansible's entry carries the ansible_facts dict form too - an empty
@@ -1921,6 +1928,16 @@ module Krikri
       # vs 2.19.11), the gathered dict otherwise.
       entry["ansible_facts"] = JSON::Any.new(@facts[host.name]? ? facts_dict_for(host.name) : Hash(String, JSON::Any).new)
       apply_path_magic_vars(entry)
+      if host.from_add_host?
+        # Real's InventoryData.add_host writes inventory_file/inventory_dir
+        # as None when there is no current inventory source - which is
+        # exactly the case for a host add_host created, so its hostvars
+        # entry reads null for both however it was added (live-verified vs
+        # 2.21.6, issue #2630). An inventory host that add_host merely
+        # re-adds keeps the values its source gave it.
+        entry["inventory_dir"] = JSON::Any.new(nil)
+        entry["inventory_file"] = JSON::Any.new(nil)
+      end
       entry["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
       entry["ansible_config_file"] = ansible_config_file_magic_var
       if playbook_python = ControllerPython.ansible_python || ControllerPython.executable

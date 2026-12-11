@@ -9575,6 +9575,21 @@ module Krikri
             # _AnsibleTaggedDict/_AnsibleTaggedList) while every demotion
             # site reduces it to the same plain text anything else saw.
             params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"groupname", "groups", "group"}) && value.as_a?
+            # add_host iterates the LIST it is given as-is and only
+            # comma-splits a plain STRING (add_host.py's `if
+            # isinstance(groups, list) ... elif isinstance(groups, str)`)
+            # - so a list like ["a,b"] is ONE group there, where the
+            # generic comma-join below makes it two, and `groups: [""]`
+            # collapses onto the empty STRING that means "no groups at
+            # all" instead of reaching inventory's "Invalid empty/false
+            # group name provided:". NON_STRING_PARAM_PREFIX keeps the
+            # native list reachable for
+            # add_host_literal_type_failure (a non-string MEMBER crashes
+            # its strip()) and for the action plugin's own group parse,
+            # while every demotion site still reduces it to the same
+            # comma-joined text (live-verified vs 2.21.6, issue #2630).
+            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "community.general.flatpak" || module_name == "flatpak") && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # flatpak's name: is type:list (elements:str) and its
             # remote/method/state/executable options are type:str, so a YAML
