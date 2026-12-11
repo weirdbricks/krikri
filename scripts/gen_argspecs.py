@@ -56,6 +56,27 @@ def krikri_modules():
     return plugins, aliases
 
 
+def spec_sources(plugins, aliases):
+    """table key -> the FQCN whose module file carries that key's spec.
+
+    A plugin registered under a BARE name (virt_net, virt_pool: their
+    collection has no namespace in MODULE_SEARCH_COLLECTIONS) has no FQCN of
+    its own to key the table by, and
+    PlaybookParser.resolve_module_name rewrites every spelling - bare or
+    fully-qualified - to that bare name, which is what
+    ArgspecValidator#validate receives and looks up. The only fully-qualified
+    spellings that exist are MODULE_ALIASES keys, so read the spec from the
+    alias's own module file and store it under the resolved bare name
+    (issue #2635: without this the table carried no virt_net entry at all, so
+    a typo'd or wrong-typed virt_net option reached the plugin unvalidated
+    where real ansible rejected it at AnsibleModule construction)."""
+    sources = {fqcn: fqcn for fqcn in plugins}
+    for alias, target in sorted(aliases.items()):
+        if target in plugins and "." not in target:
+            sources[target] = alias
+    return sources
+
+
 def module_file(fqcn):
     ns, col, name = fqcn.split(".", 2)
     for root in COLL_ROOTS:
@@ -553,6 +574,7 @@ def ordered_table(table):
 
 def main():
     plugins, aliases = krikri_modules()
+    sources = spec_sources(plugins, aliases)
     table = {}
     errors = []
     for fqcn in sorted(plugins):
@@ -568,7 +590,7 @@ def main():
         elif fqcn in VIRTUAL and ("options" in VIRTUAL[fqcn] or "supported" in VIRTUAL[fqcn]):
             data = dict(VIRTUAL[fqcn])
         else:
-            data = extract(fqcn)
+            data = extract(sources[fqcn])
             if data is None or "_error" in data:
                 # A fact-delegated module with no module file of its own
                 # (package) still gets an entry: the spec comes from the

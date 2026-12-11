@@ -889,6 +889,22 @@ every invocation, not only at the binary probe. The port mirrors the real
 module's constructor probe, create/clone/snapshot/destroy argv, property
 diff and result shape; see `plugins/zfs.cr`.
 
+### `community.libvirt.virt_net`'s facts/info omit `dhcp_leases` (issue #2635)
+
+- Real's `command: facts`/`info` results carry a `dhcp_leases` list per network: the module calls
+  `network.DHCPLeases()` and registers libvirt's own lease structs (`expirytime` as an epoch
+  integer, `type` 0/1 for ipv4/ipv6, `mac`, `ip`, `prefix`, `hostname`, `clientid`). krikri drives
+  the `virsh` CLI, whose only lease view is `virsh net-dhcp-leases`'s table: its expiry column is a
+  LOCAL-time string (no DST-safe epoch) and it has no `prefix` or `type` field of its own (both
+  would have to be reverse-mapped from `ipv4`/`ipv6` and an `ip/prefix` string). A reconstruction
+  from that table cannot be verified without a live daemon, so the key is deliberately absent
+  rather than guessed. Every other fact key matches real exactly - including skipping
+  `forward_mode`/`domain`/`macaddress` when the network's XML carries no such element, which is
+  what a network without them registers.
+- Consequence: a playbook reading `net.dhcp_leases` sees the key undefined under krikri. Closing
+  it needs a host with a real libvirtd and a live DHCP lease, to compare
+  `virNetworkGetDHCPLeases` against the CLI table entry for entry.
+
 ### Arbitrary Python
 
 - **Role-private custom `lookup_plugins/*.py` lookups run on the controller**
