@@ -1,0 +1,352 @@
+
+PLAY [podman_image call sequence] **********************************************
+
+TASK [image already present] ***************************************************
+ok: [localhost]
+
+TASK [force a re-pull of the present image] ************************************
+changed: [localhost]
+
+TASK [image missing, so pull it] ***********************************************
+changed: [localhost]
+
+TASK [remove a present image] **************************************************
+changed: [localhost]
+
+TASK [remove an image a container still uses] **********************************
+[ERROR]: Task failed: Module failed: Failed to remove image docker.io/library/krikri-2634-inuse:1. Error: image used by 1111222233334444: image is in use by a container
+
+Origin: <WORK>/playbook.yml:36:7
+
+34         state: absent
+35       register: removed
+36     - name: remove an image a container still uses
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to remove image docker.io/library/krikri-2634-inuse:1. Error: image used by 1111222233334444: image is in use by a container\n"}
+...ignoring
+
+TASK [pull false and the image is not here] ************************************
+[ERROR]: Task failed: Module failed: Failed to find image docker.io/library/krikri-2634-nopull:1 locally, image pull set to False
+Origin: <WORK>/playbook.yml:43:7
+
+41       register: inuse
+42       ignore_errors: true
+43     - name: pull false and the image is not here
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find image docker.io/library/krikri-2634-nopull:1 locally, image pull set to False"}
+...ignoring
+
+TASK [build from a Containerfile context] **************************************
+changed: [localhost]
+
+TASK [push it to a directory] **************************************************
+changed: [localhost]
+
+TASK [write a quadlet file] ****************************************************
+changed: [localhost]
+
+TASK [show the present result] *************************************************
+ok: [localhost] => {
+    "present": {
+        "actions": [],
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": [
+            {
+                "Digest": "sha256:aaaa",
+                "Id": "1111222233334444",
+                "Names": [
+                    "stub:1"
+                ]
+            }
+        ],
+        "podman_actions": [
+            "<WORK>/fake-podman image exists docker.io/library/krikri-2634-present:1",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-present:1 --format json",
+            "<WORK>/fake-podman image ls docker.io/library/krikri-2634-present:1 --format json",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-present:1 --format json"
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [show the forced result] **************************************************
+ok: [localhost] => {
+    "forced": {
+        "actions": [
+            "Pulled image docker.io/library/krikri-2634-present:1"
+        ],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": [
+            {
+                "Architecture": "amd64",
+                "Digest": "sha256:bbbb",
+                "Id": "1111222233334444"
+            }
+        ],
+        "podman_actions": [
+            "<WORK>/fake-podman image exists docker.io/library/krikri-2634-present:1",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-present:1 --format json",
+            "<WORK>/fake-podman image ls docker.io/library/krikri-2634-present:1 --format json",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-present:1 --format json",
+            "<WORK>/fake-podman pull docker.io/library/krikri-2634-present:1 -q",
+            "<WORK>/fake-podman inspect 1111222233334444 --format json"
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [show the pulled result] **************************************************
+ok: [localhost] => {
+    "pulled": {
+        "actions": [
+            "Pulled image docker.io/library/krikri-2634-missing:1"
+        ],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": [
+            {
+                "Architecture": "amd64",
+                "Digest": "sha256:bbbb",
+                "Id": "1111222233334444"
+            }
+        ],
+        "podman_actions": [
+            "<WORK>/fake-podman image exists docker.io/library/krikri-2634-missing:1",
+            "<WORK>/fake-podman pull docker.io/library/krikri-2634-missing:1 -q",
+            "<WORK>/fake-podman inspect 1111222233334444 --format json"
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [show the removed result] *************************************************
+ok: [localhost] => {
+    "removed": {
+        "actions": [
+            "Removed image docker.io/library/krikri-2634-absent"
+        ],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": {
+            "state": "Deleted"
+        },
+        "podman_actions": [
+            "<WORK>/fake-podman image exists docker.io/library/krikri-2634-absent:1",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-absent:1 --format json",
+            "<WORK>/fake-podman image ls docker.io/library/krikri-2634-absent:1 --format json",
+            "<WORK>/fake-podman inspect docker.io/library/krikri-2634-absent:1 --format json",
+            "<WORK>/fake-podman image ls --quiet --no-trunc",
+            "<WORK>/fake-podman rmi docker.io/library/krikri-2634-absent:1"
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [show the inuse result] ***************************************************
+ok: [localhost] => {
+    "inuse": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to remove image docker.io/library/krikri-2634-inuse:1. Error: image used by 1111222233334444: image is in use by a container\n"
+    }
+}
+
+TASK [show the nopull result] **************************************************
+ok: [localhost] => {
+    "nopull": {
+        "changed": false,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to find image docker.io/library/krikri-2634-nopull:1 locally, image pull set to False"
+    }
+}
+
+TASK [show the built result] ***************************************************
+ok: [localhost] => {
+    "built": {
+        "actions": [
+            "Built image localhost/krikri-2634-built:1 from <WORK>/ctx"
+        ],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": [
+            {
+                "Architecture": "amd64",
+                "Digest": "sha256:bbbb",
+                "Id": "1111222233334444"
+            }
+        ],
+        "podman_actions": [
+            "<WORK>/fake-podman image exists localhost/krikri-2634-built:1",
+            "<WORK>/fake-podman build -t localhost/krikri-2634-built:1 --format oci --rm --label containerfile.hash=399c98da6fe3e39c63f902fdd192a6e931b60e2f4496dd6f1c2aee6fac62929c <WORK>/ctx",
+            "<WORK>/fake-podman inspect 1111222233334444 --format json"
+        ],
+        "stdout": "STEP 1/1: FROM alpine:3.20\n--> 1111222233334444\n",
+        "stdout_lines": [
+            "STEP 1/1: FROM alpine:3.20",
+            "--> 1111222233334444"
+        ]
+    }
+}
+
+TASK [show the pushed result] **************************************************
+ok: [localhost] => {
+    "pushed": {
+        "actions": [
+            "Pulled image localhost/krikri-2634-built:1",
+            "push localhost/krikri-2634-built:1 dir:<WORK>/pushed"
+        ],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "failed": false,
+        "image": [
+            {
+                "Architecture": "amd64",
+                "Digest": "sha256:bbbb",
+                "Id": "1111222233334444"
+            }
+        ],
+        "podman_actions": [
+            "<WORK>/fake-podman image exists localhost/krikri-2634-built:1",
+            "<WORK>/fake-podman pull localhost/krikri-2634-built:1 -q",
+            "<WORK>/fake-podman inspect 1111222233334444 --format json",
+            "<WORK>/fake-podman push localhost/krikri-2634-built:1 dir:<WORK>/pushed",
+            "<WORK>/fake-podman inspect localhost/krikri-2634-built:1 --format json"
+        ],
+        "stdout": "\nGetting image source signatures\n",
+        "stdout_lines": [
+            "",
+            "Getting image source signatures"
+        ]
+    }
+}
+
+TASK [show the quadlet result] *************************************************
+ok: [localhost] => {
+    "quadlet": {
+        "actions": [],
+        "changed": true,
+        "deprecations": [
+            {
+                "collection_name": "ansible.builtin",
+                "deprecator": {
+                    "resolved_name": "ansible.builtin",
+                    "type": null
+                },
+                "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                "version": "2.24"
+            }
+        ],
+        "diff": {
+            "after": "[Image]\nArch=arm64\nImage=quay.io/org/team/img:2.1\nTLSVerify=false\nVariant=arm/v7\n\n",
+            "before": "\n"
+        },
+        "failed": false,
+        "image": {},
+        "podman_actions": [],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=18   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

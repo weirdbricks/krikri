@@ -43,19 +43,60 @@ describe Krikri::PluginHelpers::PodmanImage do
     end
   end
 
-  describe ".creds_argument" do
-    it "builds user:password creds" do
-      Krikri::PluginHelpers::PodmanImage.creds_argument("user", "pass")
-        .must_equal(" --creds 'user:pass'")
+  # podman_image.py push_image()'s destination formatting, live-verified
+  # against 2.21.6 + containers.podman 1.17.0: the transport rules, the
+  # org-repository rule that appends the image name, and the nil-vs-empty
+  # distinction the module's "Destination must be a full URL" guard turns on
+  # (issue #2634).
+  describe ".push_destination" do
+    it "defaults to the image reference" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1", nil, nil)
+        .must_equal("quay.io/acme/img:1")
     end
 
-    it "builds user-only creds" do
-      Krikri::PluginHelpers::PodmanImage.creds_argument("user", nil)
-        .must_equal(" --creds 'user'")
+    it "keeps a full destination" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "/tmp/pushed", nil).must_equal("/tmp/pushed")
     end
 
-    it "returns empty when no username" do
-      Krikri::PluginHelpers::PodmanImage.creds_argument(nil, "pass").must_equal("")
+    it "appends the image name to an org-only repository" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "quay.io/acme", nil).must_equal("quay.io/acme/quay.io/acme/img:1")
+    end
+
+    it "leaves a single-path destination alone" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "pushed", nil).must_equal("pushed")
+    end
+
+    it "formats the dir transport" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "/tmp/pushed", "dir").must_equal("dir:/tmp/pushed")
+    end
+
+    it "formats the docker transport with a double slash" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "quay.io/other/img:1", "docker").must_equal("docker://quay.io/other/img:1")
+    end
+
+    it "puts the image name inside the ostree destination" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "repo", "ostree").must_equal("ostree:quay.io/acme/img@repo")
+    end
+
+    it "defaults the docker-daemon tag to latest" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "quay.io/other/img", "docker-daemon").must_equal("docker-daemon:quay.io/other/img:latest")
+    end
+
+    it "keeps an explicit docker-daemon tag" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1",
+        "quay.io/other/img:2", "docker-daemon").must_equal("docker-daemon:quay.io/other/img:2")
+    end
+
+    it "passes an explicitly empty destination through" do
+      Krikri::PluginHelpers::PodmanImage.push_destination("quay.io/acme/img", "quay.io/acme/img:1", "", nil)
+        .must_equal("")
     end
   end
 end
@@ -135,6 +176,131 @@ describe "podman_image result shape" do
       keys << "_ansible_core_deprecations"
     end
     keys
+  end
+
+  # Issue #2634: the module's call sequence is part of its RESULT
+  # (podman_actions) and real's find_image() probes four times before
+  # present() decides anything - `image exists`, a discarded `inspect`, the
+  # `image ls --format json` list that becomes the result's `image`, then a
+  # second `inspect` for the arch filter. krikri ran `image ls` + `inspect`
+  # only and concatenated both into `image`. Live-verified against 2.21.6 +
+  # containers.podman 1.17.0.
+  it "reports find_image()'s four probes for a present image", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    skip "alpine image not present locally" unless tag_alpine("docker.io/library/krikri-pi-seq:1")
+    begin
+      result = PluginSpecHelper.run("podman_image", {
+        "name" => "docker.io/library/krikri-pi-seq", "tag" => "1",
+      })
+      reference = "docker.io/library/krikri-pi-seq:1"
+      podman_args(result).must_equal([
+        "image exists #{reference}",
+        "inspect #{reference} --format json",
+        "image ls #{reference} --format json",
+        "inspect #{reference} --format json",
+      ])
+      # `image` is that ls list and nothing else - the old concatenation
+      # appended the inspect output, doubling it. The list's own size depends
+      # on how many names the host's image carries, so it is measured here.
+      result["image"].as_a.size.must_equal(image_ls_entry_count(reference))
+    ensure
+      Process.run("podman", ["rmi", "-f", "docker.io/library/krikri-pi-seq:1"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
+    end
+  end
+
+  # Issue #2634: absent() probes the image AND the plain-ID list, then wraps
+  # the removal in --force only when the task asked for it (krikri passed
+  # `-f` unconditionally, which also removed images still in use - the next
+  # test pins what that changed).
+  it "reports absent()'s probes and an unforced rmi", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    skip "alpine image not present locally" unless tag_alpine("docker.io/library/krikri-pi-seq2:1")
+    begin
+      result = PluginSpecHelper.run("podman_image", {
+        "name" => "docker.io/library/krikri-pi-seq2", "tag" => "1", "state" => "absent",
+      })
+      reference = "docker.io/library/krikri-pi-seq2:1"
+      podman_args(result).must_equal([
+        "image exists #{reference}",
+        "inspect #{reference} --format json",
+        "image ls #{reference} --format json",
+        "inspect #{reference} --format json",
+        "image ls --quiet --no-trunc",
+        "rmi #{reference}",
+      ])
+    ensure
+      Process.run("podman", ["rmi", "-f", "docker.io/library/krikri-pi-seq2:1"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
+    end
+  end
+
+  # Issue #2634: the removal is podman's own `rmi`, so `--force` rides at the
+  # END of the argv and only when the task asked for it - krikri always
+  # passed `-f` in front of the reference, which also removed images a
+  # container still used. Live-verified against 2.21.6 + containers.podman
+  # 1.17.0.
+  it "appends --force to the rmi only when force is set", tags: :docker do
+    skip_unless_live_docker
+    skip "podman not available" unless podman_available?
+    skip "alpine image not present locally" unless tag_alpine("docker.io/library/krikri-pi-seq4:1")
+    begin
+      result = PluginSpecHelper.run("podman_image", {
+        "name" => "docker.io/library/krikri-pi-seq4", "tag" => "1", "state" => "absent", "force" => "true",
+      })
+      reference = "docker.io/library/krikri-pi-seq4:1"
+      podman_args(result).last.must_equal("rmi #{reference} --force")
+    ensure
+      Process.run("podman", ["rmi", "-f", "docker.io/library/krikri-pi-seq4:1"],
+        output: Process::Redirect::Close, error: Process::Redirect::Close)
+    end
+  end
+
+  # Issue #2634: password is no_log, and real's remove_values runs over the
+  # WHOLE result, so a successful `--creds user:password` pull reports the
+  # credential as `user:********` inside podman_actions. Hermetic: the
+  # executable is a stub, so this needs no daemon.
+  it "censors a no_log password inside the reported podman_actions" do
+    stub = PluginSpecHelper.tmp_path("podman-censor-stub")
+    File.write(stub, <<-'SH')
+      #!/bin/sh
+      if [ "$1" = "image" ] && [ "$2" = "exists" ]; then exit 1; fi
+      if [ "$1" = "image" ] && [ "$2" = "ls" ]; then printf '%s\n' '[]'; exit 0; fi
+      if [ "$1" = "pull" ]; then printf '%s\n' '1111222233334444'; exit 0; fi
+      if [ "$1" = "inspect" ]; then printf '%s\n' '[{"Id": "1111222233334444"}]'; exit 0; fi
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+    result = PluginSpecHelper.run("podman_image", {
+      "name"       => "docker.io/library/krikri-pi-censor",
+      "executable" => stub,
+      "username"   => "user",
+      "password"   => "zzqqxx",
+    })
+    result["failed"].as_bool.must_equal(false)
+    result["podman_actions"].as_a.map(&.as_s).must_equal([
+      "#{stub} image exists docker.io/library/krikri-pi-censor:latest",
+      "#{stub} pull docker.io/library/krikri-pi-censor:latest -q --creds user:********",
+      "#{stub} inspect 1111222233334444 --format json",
+    ])
+  end
+
+  # The entry count `podman image ls <ref> --format json` reports on this
+  # host (one per name the image carries), which is what real's `image` key
+  # holds.
+  def image_ls_entry_count(reference : String) : Int32
+    output = IO::Memory.new
+    Process.run("podman", ["image", "ls", reference, "--format", "json"], output: output,
+      error: Process::Redirect::Close)
+    JSON.parse(output.to_s).as_a.size
+  end
+
+  # The recorded command lines without the executable, whose absolute path
+  # depends on the host.
+  def podman_args(result : JSON::Any) : Array(String)
+    result["podman_actions"].as_a.map(&.as_s).map { |line| line.sub(/\A\S*podman /, "") }
   end
 
   it "matches Ansible's absent-and-missing key set and order", tags: :docker do
