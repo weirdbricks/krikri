@@ -6306,13 +6306,6 @@ module Krikri
         TimingProfile.measure("controller.templating", "controller") do
           substitute_measured(text, strict, output, native)
         end
-      rescue e : UndefinedVariableError
-        # The render died on an undefined name, but jinja2 had already
-        # resolved every name its root frame loads - so the top-level facts
-        # this template reads elsewhere still printed their deprecation
-        # ahead of the failure (see #emit_aborted_template_fact_reads).
-        self.class.emit_aborted_template_fact_reads(text, @vars)
-        raise e
       ensure
         self.class.exit_span_memo_scope
         self.class.exit_prepared_value_scope
@@ -6750,16 +6743,37 @@ module Krikri
           # 2.19's lazy render at the same site (live-verified matrix).
           self.class.enter_strict_span
           begin
-            substitute_impl_guarded(text, strict, output, native)
+            render_replaying_frame_reads(text, strict, output, native)
           ensure
             self.class.exit_strict_span
           end
         else
-          substitute_impl_guarded(text, strict, output, native)
+          render_replaying_frame_reads(text, strict, output, native)
         end
       ensure
         VariableSubstitutor::Rerender.exit_retemplating
       end
+    end
+
+    # ansible-core 2.19's marker defers each output node's error to the
+    # template's finalization, so EVERY `{{ }}` expression of a template is
+    # evaluated - a template whose later span reads a top-level fact still
+    # printed that fact's INJECT_FACTS_AS_VARS block even though an earlier
+    # span failed the task (live-verified against 2.21.6, issue #2526: a
+    # role vars value's `{{ ansible_date_time... }}` printed its block while
+    # the preceding `{{ nc_status.versionstring }}` raised). This engine
+    # substitutes span by span and stops at the first failure, so the reads
+    # the whole template would have made are replayed from its own root
+    # frame - here, in the ONE render entry point every caller funnels
+    # through, which is what keeps the block from vanishing on whichever
+    # path happens to raise (a task param's own substitute, the
+    # strict-undefined probe re-rendering a variable's stored value, the
+    # brace re-pass).
+    private def render_replaying_frame_reads(text : String, strict : Bool, output : Bool, native : Bool) : String
+      substitute_impl_guarded(text, strict, output, native)
+    rescue e
+      self.class.emit_aborted_template_fact_reads(text, @vars)
+      raise e
     end
 
     private def substitute_impl_guarded(text : String, strict : Bool = false, output : Bool = false, native : Bool = false) : String

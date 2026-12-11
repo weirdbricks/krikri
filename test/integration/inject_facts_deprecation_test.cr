@@ -4190,3 +4190,59 @@ describe "INJECT_FACTS_AS_VARS deprecation from a set_fact's stored tagged value
     err.must_include("^ column 13")
   end
 end
+
+# Issue #2526 (aalaesar.backup_nextcloud, check mode): ansible-core 2.19's
+# marker defers each output node's error to the template's finalization, so a
+# `{{ }}` span that RAISES does not stop the ones after it from being read -
+# a role vars value whose earlier span dies on a filter (`|from_json` over the
+# empty stdout a check-mode-skipped `command:` registered) still tripped the
+# block for the `{{ ansible_date_time... }}` span that follows it. This engine
+# substitutes span by span and stops at the first failure, so a failed render
+# replays the whole template's root-frame reads - which used to happen only on
+# the paths `substitute` itself ran, not on the strict-undefined probe that
+# re-renders a variable's own stored value.
+describe "INJECT_FACTS_AS_VARS deprecation from a span after one that failed" do
+  it "prints the block for the later span's fact read, Origin'd at the vars file" do
+    dir = PluginSpecHelper.tmp_path("inject-facts-aborted-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    File.write(File.join(dir, "vars_main.yml"), <<-VARS)
+      nc_status: "{{ _nc_status.stdout |from_json }}"
+      nc_archive_name: >-
+        {{ 'nextcloud' }}_nextcloud-{{ nc_status.versionstring }}_{{ ansible_date_time.iso8601_basic_short }}
+      VARS
+    playbook = File.join(dir, "play.yml")
+    File.write(playbook, <<-PLAYBOOK)
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars_files:
+          - vars_main.yml
+        tasks:
+          - name: skipped status call leaves stdout empty
+            ansible.builtin.command: "true"
+            register: _nc_status
+            changed_when: false
+
+          - name: consume the value the failed span belongs to
+            ansible.builtin.set_fact:
+              nc_archive_path: "/opt/backups/{{ nc_archive_name }}"
+      PLAYBOOK
+
+    stdout = IO::Memory.new
+    stderr = IO::Memory.new
+    Process.run(BINARY, ["-i", "localhost,", "--check", playbook], output: stdout, error: stderr, chdir: dir)
+
+    err = stderr.to_s
+    err.must_include("[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change.")
+    # The block is Origin'd at `nc_archive_name`'s own declaration, whose
+    # value is the template that reads the fact - not at the task param that
+    # merely used the variable.
+    err.must_include("vars_main.yml:2:18")
+    err.must_include("2 nc_archive_name: >-")
+    err.must_include("^ column 18")
+    err.must_include("Use `ansible_facts[\"fact_name\"]` (no `ansible_` prefix) instead.")
+    # The failing span's own error is still the task's failure - the replayed
+    # read must not swallow it.
+    stdout.to_s.must_include("The filter plugin 'ansible.builtin.from_json' failed: Expecting value: line 1 column 1 (char 0)")
+  end
+end

@@ -1841,7 +1841,11 @@ module Krikri
       # them under `skipped=`, not `ok=`.
       if result["skipped"]?.try(&.as_bool) == true
         # Same early-output cleanup as the unreachable branch above: real
-        # shows held deprecation blocks ahead of the skip line.
+        # shows the module's own warnings ahead of the skip line (a
+        # check-mode `command:`'s remote_tmp fallback under a become_user
+        # with no creatable home really printed, the module really ran),
+        # and held deprecation blocks after those.
+        ResultDisplay.emit_result_warnings(result)
         ResultDisplay.flush_task_deprecation_capture_for_display
         puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result)).colorize(:cyan)
         @results[host.name]["skipped"] += 1
