@@ -70,6 +70,14 @@ module Krikri
   #   (real's default), env_shebang: `--env-shebang` - all default false
   # - force: `--force` on install and uninstall (real's force only adds
   #   the flag; it does NOT skip the installed check)
+  # - install_dir: `--install-dir <dir>` on install AND uninstall, plus
+  #   real's environ_update of GEM_HOME=<dir> on every command except the
+  #   `<gem> --version` probe (see #apply_gem_home_env)
+  # - bindir: `--bindir <dir>` on install AND uninstall
+  #
+  # Every gem argv element is rendered with Shell.quote_arg (Python
+  # shlex.quote), because real's failure `cmd` is
+  # `' '.join(shlex.quote(arg) for arg in args)`.
   #
   # Verified against real community.general gem.py's own `install`/
   # `uninstall`/`common_opts` source directly (flag order included), via
@@ -79,8 +87,6 @@ module Krikri
   # (issue #1346): install()/uninstall() return immediately under
   # --check, AFTER exists() has run its `gem list` probe, so the task
   # reports the same changed/ok answer without touching the host.
-  #
-  # Not implemented: `install_dir:` (real additionally exports GEM_HOME).
   class GemPlugin < BasePlugin
     def execute : PluginResult
       name = @params["name"]?
@@ -131,6 +137,11 @@ module Krikri
       if probe_error = rubygems_probe(executable)
         return probe_error
       end
+
+      # Real's get_rubygems_environ hands every list/install/uninstall
+      # run_command an environ_update of {"GEM_HOME": install_dir}; the
+      # `<gem> --version` probe above runs without one.
+      apply_gem_home_env(install_dir)
 
       # gem.py declares supports_check_mode=True and both mutating helpers
       # open with `if module.check_mode: return` - so a check-mode task
@@ -225,6 +236,29 @@ module Krikri
       (@params["norc"]?.nil? || true?(@params["norc"]?)) && rubygems_at_least(2, 5, 2)
     end
 
+    # Real's get_rubygems_environ: `install_dir` reaches the gem CLI as an
+    # environment overlay (environ_update={"GEM_HOME": install_dir}) rather
+    # than a prefix, so it is invisible in the `cmd` a failure reports.
+    # krikri already hands a task's `environment:` to the module process'
+    # own env through the `_environment` wire key, so the overlay is merged
+    # in there - the same child env real builds, with no argv and no
+    # command-string prefix to diverge from.
+    #
+    # Without it a gem managed with install_dir is invisible to the
+    # module's own `gem list` idempotency probe (issue #2643: a `state:
+    # absent` task reported ok where real uninstalled it).
+    private def apply_gem_home_env(install_dir : String?) : Nil
+      return unless dir = install_dir
+      existing = @params["_environment"]?
+      env = if existing
+              Hash(String, String).from_json(existing) rescue Hash(String, String).new
+            else
+              Hash(String, String).new
+            end
+      env["GEM_HOME"] = dir
+      @params["_environment"] = env.to_json
+    end
+
     private def rubygems_at_least(major : Int32, minor : Int32, patch : Int32) : Bool
       ver = @rubygems_version
       !ver.nil? && ver >= {major, minor, patch}
@@ -240,16 +274,18 @@ module Krikri
       found
     end
 
-    # Ansible's get_installed_versions: `gem list --norc "^name$"`
-    # (optionally --remote), each line parsed with
+    # Ansible's get_installed_versions: `gem list --norc [--remote
+    # [--source <repository>]] ^name$`, each line parsed with
     # /\S+\s+\((?:default: )?(.+)\)/, versions split on ", ", platform
     # suffixes (everything after the first token) stripped - and then an
     # exact-string membership test for the version param.
     private def list_versions(executable : String?, name : String, remote : Bool) : Array(String)
-      # Real list args_order: list, norc, [--remote], [repository],
-      # ^name$ - the name pattern is an argv element, so the joined cmd
-      # shows it unquoted.
-      cmd = "#{gem_binary(executable)} list#{effective_norc ? " --norc" : ""} #{remote ? "--remote " : ""}^#{name}$"
+      # A `repository:` narrows the REMOTE listing in real (--source is
+      # only appended inside the remote branch), so state=latest asks the
+      # configured gem server rather than rubygems.org.
+      cmd = PluginHelpers::GemCommand.list_command(
+        gem_binary(executable), name, remote, @params["repository"]?, effective_norc
+      )
       result = remote_exec(cmd)
       PluginHelpers::GemCommand.parse_list_versions(result[:stdout])
     end
@@ -278,6 +314,7 @@ module Krikri
         env_shebang: true?(@params["env_shebang"]?),
         build_flags: @params["build_flags"]?,
         force: true?(@params["force"]?),
+        install_dir: @params["install_dir"]?,
       )
 
       result = remote_exec(cmd)
@@ -297,19 +334,42 @@ module Krikri
     private def remove(executable : String?, name : String, version : String?, check_mode : Bool) : PluginResult
       return gem_success(false, name, version) unless installed?(executable, name, version)
 
-      # gem.py's uninstall() short-circuits under --check; main() reports
-      # changed because exists() found the gem. Its follow-up "still
-      # present after gem uninstall" check only runs when uninstall
-      # actually produced command output, so check mode never fails here.
+      # gem.py's uninstall() short-circuits under --check (returning None,
+      # not a run_command tuple), so main()'s follow-up present-check below
+      # is skipped and the task reports changed without touching the host.
       return gem_success(true, name, version) if check_mode
 
-      cmd = PluginHelpers::GemCommand.uninstall_command(gem_binary(executable), name, version, effective_norc, true?(@params["force"]?))
+      cmd = PluginHelpers::GemCommand.uninstall_command(
+        gem_binary(executable), name, version, effective_norc, true?(@params["force"]?),
+        install_dir: @params["install_dir"]?, bindir: @params["bindir"]?,
+      )
       result = remote_exec(cmd)
 
       unless result[:exit_code] == 0
         # Same run_command(check_rc=True) failure shape as install -
         # ansible's uninstall path fails through the very same helper.
         return PluginHelpers::RunCommandFailure.nonzero_exit(cmd, result[:exit_code], result[:stdout], result[:stderr])
+      end
+
+      # `gem uninstall` exits 0 for a gem it refuses to touch - a default
+      # or OS-packaged gem prints "Gem bundler-2.5.22 cannot be uninstalled
+      # because it is a default gem" and leaves the gem listed. Real's
+      # main() re-runs exists() on the uninstall's own output and fails the
+      # task instead of reporting changed; krikri reported changed, so a
+      # `gem: name=bundler state=absent` task was ok=changed here and
+      # fatal+ignored in ansible (issue #2643, live-verified against
+      # ansible-core 2.21.6 + community.general 13.2.0 on a debian trixie
+      # host, rubygems 3.6.7).
+      if installed?(executable, name, version)
+        return PluginResult.new(
+          changed: false, failed: true,
+          msg: "Failed to uninstall gem '#{name}': it is still present after 'gem uninstall'. " \
+               "This usually happens with default or system gems provided by the OS, " \
+               "which cannot be removed with the gem command.",
+          rc: result[:exit_code], stdout: result[:stdout], stderr: result[:stderr],
+          stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
+          stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]),
+        )
       end
 
       gem_success(true, name, version)

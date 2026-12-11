@@ -8,11 +8,33 @@ require "../../src/krikri/plugin_helpers/gem_command"
 # ansible-doc.
 describe Krikri::PluginHelpers::GemCommand do
   describe ".install_command" do
+    # Real's failure `cmd` is `' '.join(shlex.quote(arg) for arg in args)`
+    # (basic.py's _clean_args), so a URL with no shell metacharacter prints
+    # bare - hand-written double quotes diverged byte for byte (issue
+    # #2643, live-verified against gem 3.6.7 in a debian trixie container).
     it "adds --source for repository:" do
       cmd = Krikri::PluginHelpers::GemCommand.install_command(
         "gem", "rake", nil, true, nil, "https://rubygems.example.com", true, false
       )
-      cmd.must_equal(%(gem install --source "https://rubygems.example.com" --user-install --no-document rake))
+      cmd.must_equal(%(gem install --source https://rubygems.example.com --user-install --no-document rake))
+    end
+
+    it "shlex-quotes a --source that needs it" do
+      cmd = Krikri::PluginHelpers::GemCommand.install_command(
+        "gem", "rake", nil, true, nil, "https://example.com/a b", true, false
+      )
+      cmd.must_equal(%(gem install --source 'https://example.com/a b' --user-install --no-document rake))
+    end
+
+    # Real install() appends --install-dir after the user-install flag and
+    # before --bindir; without it a gem the module installed into a private
+    # dir was installed into the default one instead (issue #2643).
+    it "adds --install-dir and --bindir in real's order" do
+      cmd = Krikri::PluginHelpers::GemCommand.install_command(
+        "gem", "rake", nil, false, "/opt/bin", nil, true, true,
+        install_dir: "/opt/gems"
+      )
+      cmd.must_equal(%(gem install --norc --no-user-install --install-dir /opt/gems --bindir /opt/bin --no-document rake))
     end
 
     it "adds --ignore-dependencies only when include_dependencies: is false (default true adds nothing)" do
@@ -32,7 +54,7 @@ describe Krikri::PluginHelpers::GemCommand do
       cmd = Krikri::PluginHelpers::GemCommand.install_command(
         "gem", "rake", "13.0.6", false, "/opt/bin", "https://example.com", false, true
       )
-      cmd.must_equal(%(gem install --norc --version 13.0.6 --source "https://example.com" --ignore-dependencies --no-user-install --bindir "/opt/bin" --no-document rake))
+      cmd.must_equal(%(gem install --norc --version 13.0.6 --source https://example.com --ignore-dependencies --no-user-install --bindir /opt/bin --no-document rake))
     end
 
     # Issue #1345: real's install args_order has no `name` at all - its
@@ -84,6 +106,40 @@ describe Krikri::PluginHelpers::GemCommand do
       Krikri::PluginHelpers::GemCommand.uninstall_command("gem", "rake", "13.0.6", true).must_equal(
         "gem uninstall --norc --version 13.0.6 --executable rake"
       )
+    end
+
+    # Issue #2643: install_dir/bindir ride along in real's uninstall argv
+    # too, between --norc and the version/--all flag. Live-verified
+    # against ansible-core 2.21.6 + community.general 13.2.0:
+    # `gem uninstall --norc --install-dir <dir> --bindir <dir>/bin --all
+    # --executable krikriprobe`.
+    it "adds --install-dir and --bindir between --norc and --all" do
+      Krikri::PluginHelpers::GemCommand.uninstall_command(
+        "gem", "krikriprobe", nil, true, install_dir: "/opt/gems", bindir: "/opt/gems/bin"
+      ).must_equal("gem uninstall --norc --install-dir /opt/gems --bindir /opt/gems/bin --all --executable krikriprobe")
+    end
+  end
+
+  describe ".list_command" do
+    it "matches real's `gem list` argv, shlex-quoting the name pattern" do
+      Krikri::PluginHelpers::GemCommand.list_command("gem", "rake", false, nil, true).must_equal(
+        "gem list --norc '^rake$'"
+      )
+    end
+
+    # --source only rides along with --remote in real's
+    # get_installed_versions, so a `repository:` narrows state=latest's
+    # remote listing (issue #2643).
+    it "adds --source for a remote listing with a repository" do
+      Krikri::PluginHelpers::GemCommand.list_command(
+        "gem", "rake", true, "https://gems.example.com", true
+      ).must_equal("gem list --norc --remote --source https://gems.example.com '^rake$'")
+    end
+
+    it "omits --source for a local listing even with a repository" do
+      Krikri::PluginHelpers::GemCommand.list_command(
+        "gem", "rake", false, "https://gems.example.com", false
+      ).must_equal("gem list '^rake$'")
     end
   end
 

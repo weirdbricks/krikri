@@ -1,0 +1,43 @@
+---
+- name: gem module argv and environment parity
+  hosts: all
+  gather_facts: false
+  vars:
+    fake_gem: "{{ playbook_dir }}/fake-gem"
+    private_gem_dir: "{{ playbook_dir }}/gem-install-dir"
+  tasks:
+    - name: Remove a gem the OS provides as a default gem
+      community.general.gem:
+        executable: '{{ fake_gem }}'
+        name: bundler
+        state: absent
+      register: default_gem_removal
+      ignore_errors: true
+    - name: Show the default-gem removal result
+      ansible.builtin.debug:
+        var: default_gem_removal
+    - name: Install a gem into a private install_dir
+      community.general.gem:
+        executable: '{{ fake_gem }}'
+        install_dir: '{{ private_gem_dir }}'
+        name: nativeprobe
+        state: present
+        user_install: false
+      register: private_install
+      ignore_errors: true
+    - name: Show the private install result
+      ansible.builtin.debug:
+        var: private_install
+    - name: Remove a gem from a private install_dir
+      community.general.gem:
+        bindir: '{{ private_gem_dir }}/bin'
+        executable: '{{ fake_gem }}'
+        install_dir: '{{ private_gem_dir }}'
+        name: krikriprobe
+        state: absent
+        user_install: false
+      register: private_removal
+      ignore_errors: true
+    - name: Show the private removal result
+      ansible.builtin.debug:
+        var: private_removal
