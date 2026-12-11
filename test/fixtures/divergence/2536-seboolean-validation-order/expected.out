@@ -1,0 +1,144 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [missing lib gate names the module interpreter] ***************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (libsemanage-python or python3-libsemanage) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: missing lib gate names the module interpreter
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (libsemanage-python or python3-libsemanage) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+...ignoring
+
+TASK [dump gate] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to import the required Python library (libsemanage-python or python3-libsemanage) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter\"}"
+}
+
+TASK [missing state] ***********************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: state
+Origin: <WORK>/playbook.yml:13:7
+
+11     - name: dump gate
+12       debug: msg="{{ r_gate | to_json }}"
+13     - name: missing state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: state"}
+...ignoring
+
+TASK [dump missing state] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: state\"}"
+}
+
+TASK [missing both] ************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name, state
+Origin: <WORK>/playbook.yml:20:7
+
+18     - name: dump missing state
+19       debug: msg="{{ r_missing_state | to_json }}"
+20     - name: missing both
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name, state"}
+...ignoring
+
+TASK [dump missing both] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name, state\"}"
+}
+
+TASK [bad state beats the library gate] ****************************************
+[ERROR]: Task failed: Module failed: argument 'state' is of type str and we were unable to convert to bool: The value 'krikri_maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:26:7
+
+24     - name: dump missing both
+25       debug: msg="{{ r_missing_both | to_json }}"
+26     - name: bad state beats the library gate
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'state' is of type str and we were unable to convert to bool: The value 'krikri_maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [bad persistent] **********************************************************
+[ERROR]: Task failed: Module failed: argument 'persistent' is of type str and we were unable to convert to bool: The value 'krikri_maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:32:7
+
+30       register: r_bad_state
+31       ignore_errors: true
+32     - name: bad persistent
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'persistent' is of type str and we were unable to convert to bool: The value 'krikri_maybe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [bad ignore beats bad persistent] *****************************************
+[ERROR]: Task failed: Module failed: argument 'ignore_selinux_state' is of type str and we were unable to convert to bool: The value 'krikri_maybe2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:39:7
+
+37       register: r_bad_persistent
+38       ignore_errors: true
+39     - name: bad ignore beats bad persistent
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'ignore_selinux_state' is of type str and we were unable to convert to bool: The value 'krikri_maybe2' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [dict persistent] *********************************************************
+[ERROR]: Task failed: Module failed: argument 'persistent' is of type dict and we were unable to convert to bool: <class 'dict'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:47:7
+
+45       register: r_bad_order
+46       ignore_errors: true
+47     - name: dict persistent
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'persistent' is of type dict and we were unable to convert to bool: <class 'dict'> cannot be converted to a bool"}
+...ignoring
+
+TASK [dump dict persistent] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'persistent' is of type dict and we were unable to convert to bool: <class 'dict'> cannot be converted to a bool\"}"
+}
+
+TASK [null state] **************************************************************
+[ERROR]: Task failed: Module failed: argument 'state' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:56:7
+
+54     - name: dump dict persistent
+55       debug: msg="{{ r_dict_persistent | to_json }}"
+56     - name: null state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'state' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool"}
+...ignoring
+
+TASK [dump null state] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'state' is of type NoneType and we were unable to convert to bool: <class 'NoneType'> cannot be converted to a bool\"}"
+}
+
+TASK [unsupported param] *******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (ansible.posix.seboolean) module: bogus_param. Supported parameters include: ignore_selinux_state, name, persistent, state.
+Origin: <WORK>/playbook.yml:64:7
+
+62     - name: dump null state
+63       debug: msg="{{ r_null_state | to_json }}"
+64     - name: unsupported param
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (ansible.posix.seboolean) module: bogus_param. Supported parameters include: ignore_selinux_state, name, persistent, state."}
+...ignoring
+
+TASK [dump unsupported] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_text' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"Unsupported parameters for (ansible.posix.seboolean) module: bogus_param. Supported parameters include: ignore_selinux_state, name, persistent, state.\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+
