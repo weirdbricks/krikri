@@ -359,6 +359,13 @@ module Krikri
       # path skipped the task and exited 4, so the role's kubectl task
       # never ran on a target this engine supports. See plugins/snap.cr.
       "community.general.snap",
+      # zfs (issue #2531): real executes the module, whose Zfs constructor
+      # probes get_bin_path("zfs"/"zpool", required=True) - on a host
+      # without ZFS utils that is a task failure where the
+      # unavailable-module skip let the play continue. The port is a
+      # full port (see plugins/zfs.cr); the bare spelling resolves
+      # through MODULE_SEARCH_COLLECTIONS.
+      "community.general.zfs",
       # zypper (issue #1850, billyrayvalentine.susefirewall on rocky):
       # real executes the module under --check, and its command builder
       # probes get_bin_path("zypper", required=True) - on a host without
