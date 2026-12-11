@@ -89,10 +89,12 @@ describe "openssh_keypair: cross-device temp-to-dest move" do
   it "generates the keypair at the destination without an EXDEV failure" do
     tmp_dev = `stat -c %d /tmp`.strip
     with_temp_dir do |dir|
-      # The plugin stages its ssh-keygen temp via File.tempname under
-      # the system tempdir (/tmp) and moves it to `path`. When /tmp is
-      # a different device from dir, this is exactly the
-      # konstruktoid.hardening reproduction.
+      # The plugin stages its ssh-keygen temp in module.tmpdir
+      # (remote_tmp, i.e. ~/.ansible/tmp) and moves it to `path` with
+      # BasePlugin#atomic_move. The staging dir is no longer File.tempname
+      # under /tmp (issue #2639 moved it to the path real uses), but a
+      # remote_tmp on another device - the shape konstruktoid.hardening
+      # hit - still has to cross devices here.
       skip("conditional skip") if `stat -c %d #{dir}`.strip == tmp_dev
 
       key_path = File.join(dir, "test_host_key")

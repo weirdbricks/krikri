@@ -1,0 +1,197 @@
+# kpg's openssh_keypair divergence (issue #2639), re-established against
+# ansible-core 2.21.6 + community.crypto 3.1.1. The round's own playbook
+# (000008-multi-openssh_keypair-chaos.yml) only reached the ECDSA size
+# failure, which #1307 already fixed; these are the shapes the generator
+# produces around an EXISTING key, where the module's result dict and its
+# changed/ok/failed verdicts are what a registered result sees.
+#
+# Everything key-shaped is a copy of the shipped fixture keypair, so the
+# transcript's fingerprints and public keys are deterministic.
+- name: 'Krikri-playbook-generator: openssh_keypair #2639'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: Create the work directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work'
+        state: directory
+        mode: '0700'
+
+    - name: Seed the private key copies
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/fixture-ed25519'
+        dest: '{{ playbook_dir }}/work/{{ item }}'
+        mode: '0600'
+      loop:
+        - absent
+        - checkabsent
+        - checkfail
+        - typeswap
+        - corruptpub
+        - comment
+        - drift
+
+    - name: Seed the public key copies
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/fixture-ed25519.pub'
+        dest: '{{ playbook_dir }}/work/{{ item }}.pub'
+        mode: '0644'
+      loop:
+        - absent
+        - checkabsent
+        - checkfail
+        - typeswap
+        - corruptpub
+        - comment
+        - drift
+
+    - name: 'Openssh_keypair absent #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/absent'
+        type: ed25519
+        state: absent
+      register: kpg_absent
+    - name: Dump absent
+      ansible.builtin.debug:
+        msg: "{{ kpg_absent }}"
+
+    - name: 'Openssh_keypair absent again #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/absent'
+        type: ed25519
+        state: absent
+      register: kpg_absent_again
+    - name: Dump absent again
+      ansible.builtin.debug:
+        msg: "{{ kpg_absent_again }}"
+
+    - name: 'Openssh_keypair absent in check mode #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/checkabsent'
+        type: ed25519
+        state: absent
+      check_mode: true
+      register: kpg_absent_check
+    - name: Dump absent in check mode
+      ansible.builtin.debug:
+        msg: "{{ kpg_absent_check }}"
+
+    - name: 'Openssh_keypair generate in check mode #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/missing'
+        type: ed25519
+        comment: checkmode
+      check_mode: true
+      register: kpg_missing_check
+    - name: Dump generate in check mode
+      ansible.builtin.debug:
+        msg: "{{ kpg_missing_check }}"
+
+    - name: 'Openssh_keypair regenerate fail #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/checkfail'
+        type: rsa
+        size: 2048
+        regenerate: fail
+      register: kpg_fail
+      ignore_errors: true
+    - name: Dump regenerate fail
+      ansible.builtin.debug:
+        msg: "{{ kpg_fail }}"
+
+    - name: 'Openssh_keypair type swap #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/typeswap'
+        type: ecdsa
+        size: 256
+      register: kpg_typeswap
+    - name: Dump type swap
+      ansible.builtin.debug:
+        msg: "changed={{ kpg_typeswap.changed }} type={{ kpg_typeswap.type }} size={{ kpg_typeswap.size }} public_key_type={{ kpg_typeswap.public_key.split(' ')[0] }}"
+
+    - name: 'Openssh_keypair force a key without a comment #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/typeswap'
+        type: ecdsa
+        size: 256
+        force: true
+      register: kpg_force
+    - name: Dump the forced key
+      ansible.builtin.debug:
+        msg: "changed={{ kpg_force.changed }} type={{ kpg_force.type }} size={{ kpg_force.size }} comment={{ kpg_force.comment }} public_key_fields={{ kpg_force.public_key.split(' ') | length }} fingerprint_prefix={{ kpg_force.fingerprint.split(':')[0] }}"
+
+    - name: Corrupt the public key
+      ansible.builtin.copy:
+        dest: '{{ playbook_dir }}/work/corruptpub.pub'
+        content: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBogusBogusBogusBogusBogusBogusBogusBogusBo wrong@example\n"
+        mode: '0644'
+
+    - name: 'Openssh_keypair repair a corrupt public key #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/corruptpub'
+        type: ed25519
+      register: kpg_corruptpub
+    - name: Dump repaired public key
+      ansible.builtin.debug:
+        msg: "{{ kpg_corruptpub }}"
+
+    - name: 'Openssh_keypair update the comment #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/comment'
+        type: ed25519
+        comment: rewritten@example
+      register: kpg_comment
+    - name: Dump updated comment
+      ansible.builtin.debug:
+        msg: "{{ kpg_comment }}"
+
+    - name: 'Openssh_keypair keep an already matching comment #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/work/drift'
+        type: ed25519
+        comment: fixture@example
+      register: kpg_drift
+    - name: Dump matching comment
+      ansible.builtin.debug:
+        msg: "{{ kpg_drift }}"
+
+    - name: Read the repaired public key file
+      ansible.builtin.slurp:
+        path: '{{ playbook_dir }}/work/corruptpub.pub'
+      register: kpg_corruptpub_file
+    - name: Dump the repaired public key file
+      ansible.builtin.debug:
+        msg: "{{ kpg_corruptpub_file.content | b64decode }}"
+
+    - name: Read the comment-updated public key file
+      ansible.builtin.slurp:
+        path: '{{ playbook_dir }}/work/comment.pub'
+      register: kpg_comment_file
+    - name: Dump the comment-updated public key file
+      ansible.builtin.debug:
+        msg: "{{ kpg_comment_file.content | b64decode }}"
+
+    - name: Read the untouched-comment public key file
+      ansible.builtin.slurp:
+        path: '{{ playbook_dir }}/work/drift.pub'
+      register: kpg_drift_file
+    - name: Dump the untouched-comment public key file
+      ansible.builtin.debug:
+        msg: "{{ kpg_drift_file.content | b64decode }}"
+
+    - name: 'Openssh_keypair path in a missing directory #2639'
+      community.crypto.openssh_keypair:
+        path: '{{ playbook_dir }}/nodir/id_key'
+      register: kpg_nodir
+      ignore_errors: true
+    - name: Dump the missing-directory failure
+      ansible.builtin.debug:
+        msg: "{{ kpg_nodir }}"
+
+    - name: Stat the check-mode file
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/checkabsent'
+      register: kpg_stat_checkabsent
+    - name: Dump the check-mode file
+      ansible.builtin.debug:
+        msg: "exists={{ kpg_stat_checkabsent.stat.exists }} mode={{ kpg_stat_checkabsent.stat.mode }}"
