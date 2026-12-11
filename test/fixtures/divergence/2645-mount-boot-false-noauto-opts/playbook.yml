@@ -1,0 +1,26 @@
+---
+# issue #2645: mount.py appends `noauto` for boot: false without checking for
+# a duplicate, so `opts: noauto` + `boot: false` lands as `noauto,noauto` in
+# both the fstab line and the returned opts. krikri de-duplicated it.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Mount present with opts already carrying noauto and boot false
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt-noauto"
+        src: tmpfs
+        fstype: tmpfs
+        opts: noauto
+        boot: false
+        fstab: ./fstab
+        state: present
+      register: mounted
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat ./fstab
+      register: fstab
+      changed_when: false
+    - name: Show the result and the fstab
+      ansible.builtin.debug:
+        msg: "opts={{ mounted.opts }} boot={{ mounted.boot }} line={{ fstab.stdout_lines | last }}"

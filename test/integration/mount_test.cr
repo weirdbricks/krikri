@@ -365,8 +365,11 @@ describe "mount plugin" do
     # The state: absent twin of the changed:false fix above: Ansible's
     # fail_json never passes changed, so an unmount failure AFTER
     # remove_fstab_entry edited the file reports changed: false, not the
-    # fstab edit's own changed: true (live-verified vs 2.19.11).
-    fstab = fresh_fstab("absent-umount-fail.fstab", "/ ext4 defaults 0 1\n")
+    # fstab edit's own changed: true (live-verified vs 2.19.11). The seed
+    # line has to be a six-column entry for "/" itself: mount.py only
+    # unmounts once unset_mount() actually dropped a line, so a seed the
+    # remover doesn't match never reaches the umount at all (#2645).
+    fstab = fresh_fstab("absent-umount-fail.fstab", "/dev/sda1 / ext4 defaults 0 1\n")
 
     result = PluginSpecHelper.run("mount", {
       "path" => "/", "state" => "absent", "fstab" => fstab,

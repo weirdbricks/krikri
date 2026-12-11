@@ -1,0 +1,19 @@
+---
+# issue #2645: state: absent only unmounts when the fstab entry actually
+# changed, so a mount point mounted by hand (no fstab entry at all) is left
+# mounted and reports changed: false. krikri unmounted whatever was mounted at
+# the path regardless, which on an unprivileged replay turns a no-op into a
+# failed umount.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Absent for a mount point this fstab does not know about
+      ansible.posix.mount:
+        path: /dev/shm
+        fstab: ./fstab
+        state: absent
+      register: absent
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: "changed={{ absent.changed }} name={{ absent.name }}"
