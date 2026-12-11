@@ -38,9 +38,15 @@ module Krikri
   #   A duration expressed in minutes prints the CONVERTED second count
   #   (`minutes: 1` -> "Pausing for 60 seconds"), not the minutes value.
   class PauseActionPlugin < ActionPlugin
-    # Ansible's Display deduplicates warnings globally - the non-interactive
-    # stdin warning fires once per run even across hosts/tasks.
-    @@stdin_warning_shown = false
+    # The warning real's pause raises when there is no duration to wait on
+    # and stdin cannot be read. It rides the RESULT (`warnings: [...]`, see
+    # execute) instead of being written to stderr here: real's Display
+    # deduplicates the same text run-wide, so two prompt-only pauses in one
+    # play each register their own `warnings` while the `[WARNING]:` line
+    # prints once - and ResultDisplay's result-warning funnel is where
+    # krikri already owns that dedupe and its placement ahead of the ok:
+    # line (live-verified vs 2.21.6, issue #2657).
+    STDIN_WARNING = "Not waiting for response to prompt as stdin is not interactive"
 
     # The console line real appends to a duration-gated pause so the user
     # knows a TTY-less run is just sleeping (pause.py's seconds branch).
@@ -59,9 +65,8 @@ module Krikri
       echo = @params["echo"]? ? Krikri.lenient_boolean_true?(@params["echo"]?) : true
       echo_note = echo ? "" : " (output is hidden)"
 
-      unless wait
-        warn_noninteractive_stdin
-      end
+      warnings = [] of String
+      warnings << STDIN_WARNING unless wait
 
       start = Time.local
       # Only a duration makes the prompt a "wait for N, interruptible" one.
@@ -105,34 +110,25 @@ module Krikri
       # register: and of every LOOPED per-item results[] entry (both
       # strip the prefix).
       extra["_ansible_pause_console"] = JSON::Any.new(console_lines) if console_lines
-      # Registered-shape marker (stripped at register like every
-      # _ansible_* key): pause carries stdout/stderr but Ansible's pause
-      # module does NOT derive *_lines from them (live-verified vs
-      # 2.19.11 - a registered pause result is changed, rc, stderr,
-      # stdout, start, stop, delta, echo, user_input, failed with no
-      # stdout_lines/stderr_lines), so the executor's central
-      # stdout_lines/stderr_lines augmentation must skip it.
-      extra["_ansible_omit_command_lines"] = JSON::Any.new(true)
-      # Ansible 2.19.11's registered pause result order (live-verified via
-      # `{{ r | to_json }}`): changed, rc, stderr, stdout, start, stop,
-      # delta, echo, user_input, failed. The trailing failed is the
-      # executor backfill (this result carries failed unconditionally but
-      # unlisted, so it emits last); msg: "" never serializes.
+      # 2.21.6 derives stdout_lines/stderr_lines for EVERY result carrying
+      # stdout/stderr (ansible._internal._task.UnifiedTaskResult.
+      # as_result_dict), pause included: a registered pause result ends
+      # `..., user_input, stdout_lines: ["Paused for N seconds"],
+      # stderr_lines: []`. The 2.19-era opt-out this plugin used to carry
+      # (`_ansible_omit_command_lines`) suppressed exactly those two keys,
+      # one of the registered-shape divergences issue #2657 found
+      # (live-verified vs 2.21.6).
+      extra["warnings"] = JSON::Any.new(warnings.map { |text| JSON::Any.new(text) }) unless warnings.empty?
+      # Ansible 2.21.6's registered pause result order (live-verified via
+      # `{{ r | to_json }}`): changed, failed, warnings, rc, stderr, stdout,
+      # start, stop, delta, echo, user_input, stdout_lines, stderr_lines.
+      # `failed` and `warnings` lead through ResultShape's LEAD_KEYS (which
+      # this builder's own key_order does not disturb - unlisted keys keep
+      # their built position, so failed stays second and warnings follows
+      # it), and the derived *_lines are appended last; msg: "" never
+      # serializes.
       ActionResult.final(ActionResult.plugin_result_json(false, false, "", extra,
         key_order: ["changed", "rc", "stderr", "stdout", "start", "stop", "delta", "echo", "user_input"]))
-    end
-
-    # Ansible's pause always waits for Enter when no duration is given; with
-    # a non-interactive stdin, display.prompt_until raises
-    # AnsiblePromptNoninteractive and the action warns and continues
-    # immediately (pause.py's AnsiblePromptNoninteractive handler).
-    # Verified vs 2.19.11: `pause: {}` with stdin from /dev/null
-    # prints exactly this on stderr and the task is ok. Warned once per
-    # process, like real.
-    private def warn_noninteractive_stdin : Nil
-      return if @@stdin_warning_shown
-      STDERR.puts "[WARNING]: Not waiting for response to prompt as stdin is not interactive".colorize(:yellow)
-      @@stdin_warning_shown = true
     end
 
     # seconds/minutes are `{'type': int}`-validated BEFORE anything
