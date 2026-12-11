@@ -40,11 +40,36 @@ module Krikri
         {repo_name, nil}
       end
 
-      # --creds argument for pull: "user" alone or "user:password".
-      def self.creds_argument(username : String?, password : String?) : String
-        return "" if username.nil? || username.empty?
-        creds = password && !password.empty? ? "#{username}:#{password}" : username
-        " --creds '#{creds.gsub("'", "'\\''")}'"
+      # podman_image.py push_image()'s destination formatting: an explicit
+      # transport rewrites the dest (`docker://...`, `ostree:<name>@...`,
+      # `<transport>:...`, `docker-daemon:<dest>:latest` when the dest carries
+      # no tag), otherwise a bare `org/repo` dest gets the image name appended
+      # so `dest: quay.io/acme` pushes `quay.io/acme/<image>`. *dest* is nil
+      # when the option was not given (the image reference is the destination
+      # then); an explicit empty string is NOT nil here - the module's own
+      # "Destination must be a full URL ..." guard rejects it.
+      def self.push_destination(name : String, image_name : String, dest : String?, transport : String?) : String
+        destination = dest.nil? ? image_name : dest
+        if transport && !transport.empty?
+          case transport
+          when "docker"
+            "docker://#{destination}"
+          when "ostree"
+            "ostree:#{name}@#{destination}"
+          when "docker-daemon"
+            destination.includes?(':') ? "docker-daemon:#{destination}" : "docker-daemon:#{destination}:latest"
+          else
+            "#{transport}:#{destination}"
+          end
+        else
+          trimmed = destination.rstrip('/')
+          # dest is a repository with an org name only (`quay.io/acme`).
+          if !destination.includes?(':') && !destination.includes?('@') && trimmed.split('/').size == 2
+            "#{trimmed}/#{image_name}"
+          else
+            destination
+          end
+        end
       end
     end
   end

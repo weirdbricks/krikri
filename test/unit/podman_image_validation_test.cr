@@ -103,6 +103,33 @@ describe "podman_image plugin argument validation" do
     expect(str_starts_with?(result["msg"].as_s, "Unsupported parameters for (containers.podman.podman_image) module: retry. ")).must_equal(true)
   end
 
+  # Issue #2634: a build/push_args SUBOPTION typo is rejected by the same
+  # argument-spec pass, and the "Supported parameters include:" list real
+  # prints is that parent option's own suboptions (push_args' dest also
+  # names its `destination` alias). Live-verified vs 2.21.6 +
+  # containers.podman 1.17.0.
+  it "rejects a build suboption with build's own suboption list" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "build" => %({"bogus":1}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unsupported parameters for (containers.podman.podman_image) module: build.bogus. " \
+                                  "Supported parameters include: annotation, cache, container_file, extra_args, file, " \
+                                  "force_rm, format, rm, target, volume.")
+  end
+
+  it "rejects a push_args suboption with push_args' own suboption list" do
+    result = PluginSpecHelper.run("podman_image", {
+      "name" => "krikri/img", "push_args" => %({"bogus2":2}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unsupported parameters for (containers.podman.podman_image) module: push_args.bogus2. " \
+                                  "Supported parameters include: compress, dest, extra_args, format, remove_signatures, " \
+                                  "sign_by, transport (destination).")
+  end
+
   it "rejects unsupported parameters with the all-aliases parenthetical" do
     result = PluginSpecHelper.run("podman_image", {"name" => "krikri/img", "banana" => "x"})
 
