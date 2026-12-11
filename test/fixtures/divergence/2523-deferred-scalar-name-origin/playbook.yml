@@ -1,0 +1,13 @@
+---
+# koichirok.google_chrome's tasks/RedHat.yml, which the role imports only when
+# ansible_os_family is RedHat: its "Ensure google-chrome package is installed"
+# task reads ansible_userspace_architecture inside a `name:` argument written
+# as a quoted scalar that opens on the line BELOW the key.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    google_chrome_download_url: https://dl.google.com/linux/direct/
+    google_chrome_package_name: google-chrome-stable
+  tasks:
+    - import_tasks: roles/koichirok.google_chrome/tasks/RedHat.yml

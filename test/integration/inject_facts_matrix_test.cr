@@ -359,6 +359,83 @@ private INJECT_FACTS_CELLS = {
     flags: [] of String,
     expected: "",
   ),
+
+  # 12. A whole-container read whose leaves hold the SAME template text on two
+  # lines (a list of dicts whose `url:` members are one repeated template).
+  # The operation finalizes every leaf in declaration order and ansible's
+  # shared deprecate tag keeps the FIRST access, so real reports the first
+  # item's `url:` - not the first leaf whose text happens to be unique, which
+  # is what krikri fell back to before (issue #2523:
+  # adfinis.pkg_mirror's vars/Debian.yml repeats one `url:` on two items'
+  # lines and krikri reported the later item's `suite:`).
+  "duplicate leaf text in a whole-container loop source" => InjectFactsCell.new(
+    placement: "duplicate leaf text in a whole-container loop source",
+    playbook: <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        vars:
+          repos:
+            - name: debian
+              url: "https://pkg.example/{{ ansible_distribution | lower }}/"
+              suite: "{{ ansible_distribution_release | lower }}"
+            - name: debian
+              url: "https://pkg.example/{{ ansible_distribution | lower }}/"
+              suite: "{{ ansible_distribution_release | lower }}-updates"
+        tasks:
+          - name: loop the list
+            ansible.builtin.debug:
+              msg: "{{ item.name }}"
+            loop: "{{ repos }}"
+      PLAYBOOK
+    files: {} of String => String,
+    flags: [] of String,
+    expected: INJECT_FACTS_HINT + INJECT_FACTS_DEPRECATION +
+              "Origin: <WORK>/playbook.yml:7:14\n\n" \
+              "5     repos:\n" \
+              "6       - name: debian\n" \
+              "7         url: \"https://pkg.example/{{ ansible_distribution | lower }}/\"\n" \
+              "               ^ column 14\n\n" + INJECT_FACTS_FOOTER,
+  ),
+
+  # 13. A `name:` argument whose value OPENS ON THE LINE BELOW the key (a
+  # quoted multi-line template). The task's own `- name:` opens the mapping
+  # and is the first qualifying `name:` line, so with no inline text to match
+  # krikri fell back to the task name where real tagged the scalar's own
+  # first line (issue #2523: koichirok.google_chrome's `package: name:`
+  # template). `set_fact` keeps the argument verbatim on a capture host that
+  # has no RHEL package manager; its reserved-name warning is real's own.
+  "multi-line name: argument" => InjectFactsCell.new(
+    placement: "multi-line name: argument",
+    playbook: <<-PLAYBOOK,
+      - hosts: localhost
+        connection: local
+        gather_facts: true
+        tasks:
+          - name: a multi-line name parameter
+            ansible.builtin.set_fact:
+              name:
+                '{% if false -%}
+                   a
+                 {%- else -%}
+                   {{ ansible_userspace_architecture }}
+                 {%- endif %}'
+      PLAYBOOK
+    files: {} of String => String,
+    flags: [] of String,
+    expected: "[WARNING]: Found variable using reserved name 'name'.\n" +
+              "Origin: <WORK>/playbook.yml:7:9\n\n" \
+              "5     - name: a multi-line name parameter\n" \
+              "6       ansible.builtin.set_fact:\n" \
+              "7         name:\n" \
+              "          ^ column 9\n\n" +
+              INJECT_FACTS_HINT + INJECT_FACTS_DEPRECATION +
+              "Origin: <WORK>/playbook.yml:8:11\n\n" \
+              "6       ansible.builtin.set_fact:\n" \
+              "7         name:\n" \
+              "8           '{% if false -%}\n" \
+              "            ^ column 11\n\n" + INJECT_FACTS_FOOTER,
+  ),
 }
 
 private def write_inject_facts_cell(dir : String, cell : InjectFactsCell) : Nil
@@ -442,6 +519,16 @@ describe "INJECT_FACTS_AS_VARS trigger matrix" do
 
   it "stays silent for a member no access reaches in a filter operand" do
     run_inject_facts_cell("filter operand sibling").must_equal("")
+  end
+
+  it "attributes a container read to the first leaf even when its text repeats" do
+    run_inject_facts_cell("duplicate leaf text in a whole-container loop source")
+      .must_equal(INJECT_FACTS_CELLS["duplicate leaf text in a whole-container loop source"].expected)
+  end
+
+  it "attributes a name: argument opening below its key to that line" do
+    run_inject_facts_cell("multi-line name: argument")
+      .must_equal(INJECT_FACTS_CELLS["multi-line name: argument"].expected)
   end
 
   # ── pending cells: expected behaviour NOT verified against real ansible ──

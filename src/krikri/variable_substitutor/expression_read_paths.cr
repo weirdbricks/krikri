@@ -169,6 +169,17 @@ module Krikri
         operand_names.try(&.includes?(name)) || false
       end
 
+      # #operand? for the operation in progress: whether the innermost scope
+      # that names *name* hands its container to a filter, a test or a call.
+      def self.operand?(name : String) : Bool
+        return false unless stack = @@scopes[Fiber.current]?
+        stack.reverse_each do |candidate|
+          next unless candidate.mentions?(name)
+          return candidate.operand?(name)
+        end
+        false
+      end
+
       # Whether the operation being evaluated hands back the container at one
       # of *tagged*'s paths as (part of) its RESULT. ansible finalizes a
       # top-level template's result member by member, and every member it

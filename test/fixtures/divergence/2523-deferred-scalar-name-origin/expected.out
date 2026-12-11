@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Check exsistence of google-chrome repository] ****************************
+ok: [localhost]
+
+TASK [Ensure google-chrome package is installed] *******************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'name'.
+Origin: <WORK>/roles/koichirok.google_chrome/tasks/RedHat.yml:11:5
+
+ 9 - name: Ensure google-chrome package is installed
+10   ansible.builtin.set_fact:
+11     name:
+       ^ column 5
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/koichirok.google_chrome/tasks/RedHat.yml:12:7
+
+10   ansible.builtin.set_fact:
+11     name:
+12       '{% if google_chrome_repo_file.stat.exists -%}
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
