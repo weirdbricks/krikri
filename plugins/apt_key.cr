@@ -86,6 +86,8 @@ module Krikri
     # adv ...`, not the bare name - so the resolved path has to survive
     # from execute()'s binary check to the keyserver failure result.
     @apt_key_bin = "apt-key"
+    @curl_bin = "curl"
+    @gpg_bin = "gpg"
 
     # ansible.builtin.apt_key's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.apt_key). Validated at
@@ -113,6 +115,17 @@ module Krikri
           msg: "parameters are mutually exclusive: #{mutex_params.join('|')}")
       end
 
+      # AnsibleModule validates the argument spec (choices included)
+      # before main() runs, so a state: outside absent/present fails
+      # here - ahead of find_needed_binaries - with the module
+      # protocol's choices wording (live-verified vs ansible-core
+      # 2.21.6 on a host with no apt-key at all: the choices error
+      # beats the missing-executable one).
+      if (state_param = @params["state"]?) && !state_param.in?("absent", "present")
+        return PluginResult.new(changed: false, failed: true,
+          msg: "value of state must be one of: absent, present, got: #{state_param}")
+      end
+
       # Ansible's find_needed_binaries(module) runs next - before any
       # keyring work, key_id parsing or url/data handling - resolving
       # `apt-key` and then `gpg` through module.get_bin_path(...,
@@ -128,11 +141,18 @@ module Krikri
       # url: shape and for state: absent with file:/id:.
       %w[apt-key gpg].each do |binary|
         probe = remote_exec("command -v #{binary}")
-        # The probe's stdout is the resolved path import_key's cmd string
-        # is built from.
-        @apt_key_bin = probe[:stdout].strip if binary == "apt-key"
+        # The probes' stdout is the resolved path every later cmd string
+        # is built from (import_key's, and the download's curl too -
+        # PATH-resolved the same way, so a shim curl on PATH is the one
+        # that runs).
+        resolved = probe[:stdout].strip
+        @apt_key_bin = resolved if binary == "apt-key" && !resolved.empty?
+        @gpg_bin = resolved if binary == "gpg" && !resolved.empty?
         next if probe[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true, msg: missing_executable_message(binary))
+      end
+      if curl_probe = remote_exec("command -v curl")
+        @curl_bin = curl_probe[:stdout].strip unless curl_probe[:stdout].strip.empty?
       end
 
       state = @params["state"]?.try(&.downcase) || "present"
@@ -144,9 +164,80 @@ module Krikri
       add_key
     end
 
-    private def keyring_flag : String
+    # The keyring: value the way AnsibleModule's path-type handling leaves
+    # it: a leading `~` expanded against the module process's home, and
+    # an empty string collapsed to no keyring at all (its `if keyring:`
+    # gates treat "" as absent). Ansible passes the result into every
+    # apt-key command string unquoted, so a tilde keyring: lists a
+    # DIFFERENT file than the literal "~..." path - observed live vs
+    # 2.21.6, where the failure cmd names the expanded home path.
+    private def keyring_path : String?
       keyring = @params["keyring"]?
-      keyring ? "--keyring #{shell_single_quote(keyring)} " : ""
+      return nil if keyring.nil? || keyring.empty?
+      expand_tilde(keyring)
+    end
+
+    private def keyring_flag : String
+      if keyring = keyring_path
+        "--keyring #{shell_single_quote(keyring)} "
+      else
+        ""
+      end
+    end
+
+    # The `--keyring <path>` fragment for the DISPLAY cmd strings Ansible
+    # composes unquoted (its all_keys/add_key/remove_key string), or ""
+    # when no keyring: applies.
+    private def keyring_display_flag : String
+      if keyring = keyring_path
+        " --keyring #{keyring}"
+      else
+        ""
+      end
+    end
+
+    # The fail_json shapes apt_key.py builds from its r dict
+    # (`fail_json(msg=..., **r)`): the r built so far rides along -
+    # changed, then id once parse_key_id has run (null when no key id
+    # was ever resolved, the RAW string otherwise), and short_id/fp/
+    # key_id only on success parsing. Before parse_key_id runs r is
+    # {'changed': False} alone, plus id when the failure is the parse
+    # itself. Key order follows r's insertion order.
+    private def invalid_key_id_failure(raw_id : String?) : PluginResult
+      result = PluginResult.new(changed: false, failed: true, msg: "Invalid key_id", id: raw_id)
+      result.key_order = ["changed", "id"]
+      result
+    end
+
+    # apt_key.py's all_keys failure, verbatim: fail_json(msg="Unable to
+    # list public keys", cmd=..., rc=..., stdout=..., stderr=...) - the
+    # cmd composed from the get_bin_path-resolved binary, the raw
+    # (tilde-expanded) keyring: unquoted, exactly like import_key's.
+    private def list_failure(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: "Unable to list public keys",
+        cmd: "#{@apt_key_bin}#{keyring_display_flag} adv --list-public-keys --keyid-format=long",
+        rc: result[:exit_code],
+        stdout: result[:stdout],
+        stderr: result[:stderr],
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(result[:stdout]),
+        stderr_lines: PluginHelpers::AnsibleSplitlines.split(result[:stderr]))
+    end
+
+    # apt_key.py's `error_no_error` verification failures ride the whole
+    # r dict (id/short_id/fp/key_id/before, plus after once the re-list
+    # ran) - built from apt_key_result's failure twin so the key order
+    # matches the exit path's.
+    private def verification_failure(
+      changed : Bool, msg : String, raw_id : String,
+      parsed : NamedTuple(key_id: String, fingerprint: String, short_key_id: String, short_format: Bool),
+      before_keys : Array(String), after_keys : Array(String)?,
+    ) : PluginResult
+      result = PluginResult.new(changed: changed, failed: true, msg: msg,
+        id: raw_id, short_id: parsed[:short_key_id], fp: parsed[:fingerprint],
+        key_id: parsed[:key_id], before: before_keys,
+        key_order: ["changed", "id", "short_id", "fp", "key_id", "before", "after"])
+      result.extra["after"] = JSON.parse(after_keys.to_json) if after_keys
+      result
     end
 
     private def add_key : PluginResult
@@ -160,104 +251,120 @@ module Krikri
       # check-mode run fatal.
       check_mode = true?(@params["_ansible_check_mode"]?)
 
+      # AnsibleModule's `if not key_id:` truthiness gate, mirrored on the
+      # RAW params (its empty-string normalization drives the shapes
+      # below): only a given, non-empty id: skips derivation, and an
+      # absent/empty id: is what r['id'] carries (null vs "") when the
+      # derivation leaves it unresolved.
+      raw_id_param = @params["id"]?
+      key_id = (raw_id_param.nil? || raw_id_param.empty?) ? nil : raw_id_param
+
       url = @params["url"]?
       data = @params["data"]?
-      file_path = @params["file"]?
-
-      key_id = @params["id"]?
-      key_id = nil if key_id.try(&.empty?)
-
-      # Ansible's exact check order: `if not key_id: if keyserver:
-      # fail "Missing key_id, required with keyserver."` happens before
-      # any url:/data:/file: handling.
+      file_raw = @params["file"]?
+      file_path = file_raw ? expand_tilde(file_raw) : nil
       keyserver = @params["keyserver"]?
-      if key_id.nil? && keyserver
-        return PluginResult.new(changed: false, failed: true, msg: "Missing key_id, required with keyserver.")
-      end
 
-      # keyserver: needs no key material at all (Ansible's add path
-      # is `apt-key adv --keyserver ... --recv <id>`), so the url/data/
-      # file requirement below only applies to the material-based paths.
-      # With an explicit id: and no material Ansible still succeeds when
-      # the key is already installed (the docker "verify fingerprint"
-      # idiom), so the failure is deferred to the point an add is needed.
-      has_material = !!(url || data || file_path || keyserver)
-      missing_material = PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: url or data")
-      return missing_material if !has_material && key_id.nil?
-
+      # Ansible's derivation block runs before the state branches and
+      # before parse_key_id - in check mode too: `if not key_id:` it
+      # fails on a keyserver: without id:, downloads url: (check mode
+      # included - the fetch is not gated), then derives the id from
+      # file:/data:. With none of the three given it derives nothing,
+      # and the parse_key_id(None) that follows fails "Invalid key_id"
+      # with id: null (live-verified vs 2.21.6; the old "Missing
+      # required parameter: url or data" wording never existed).
       # File.tempfile, not Random.rand(100000..999999): the old name was
-      # guessable and every consumer of tmp_path (curl -o, cp,
-      # File.write) follows a symlink planted at it. O_EXCL creation
-      # makes a pre-planted path fail loudly instead.
+      # guessable and every consumer of tmp_path (curl -o, the stdin
+      # redirect into apt-key/gpg) follows a symlink planted at it.
+      # O_EXCL creation makes a pre-planted path fail loudly instead.
+      # Ansible keeps url:/data: bytes in memory and file: on disk; the
+      # bytes staged here only feed the same stdin reads, and the
+      # observable command lines are composed per-source below.
       tmp = File.tempfile(".krikri-playbook-apt-key-", nil)
       tmp_path = tmp.path
       tmp.close
-      staged = false
+
+      if key_id.nil?
+        if keyserver
+          return PluginResult.new(changed: false, failed: true, msg: "Missing key_id, required with keyserver.")
+        end
+        if url
+          if failure = download_key_url(url, tmp_path)
+            return failure
+          end
+          data = STAGED_URL_DATA
+        end
+      end
       added = false
       result_after : Array(String)? = nil
       begin
-        if key_id.nil?
-          # No id: given - Ansible derives it from the key material
-          # itself (get_key_id_from_data for url:/data: material,
-          # get_key_id_from_file for file:, first parsed key wins), which
-          # is also what makes its idempotency + post-add verification
-          # work for the common url:-only shape.
-          staged_result = stage_key_material(url, data, file_path, tmp_path)
-          return staged_result if staged_result
-          staged = true
-
+        if key_id.nil? && (file_path || data)
+          if failure = stage_key_material(url, data, file_path, tmp_path, already_downloaded: data == STAGED_URL_DATA)
+            return failure
+          end
           derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
           if derived[:exit_code] != 0
             return key_extraction_failure(file_path, derived)
           end
-          return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless derived_key = derived[:key_id]
-          key_id = derived_key
+          key_id = derived[:key_id]
         end
 
-        parsed = parse_key_id(key_id)
-        return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless parsed
-        raw_id = key_id
+        parsed = key_id ? parse_key_id(key_id) : nil
+        return invalid_key_id_failure(key_id || raw_id_param) unless parsed
+        # parse_key_id only ran on a present key_id, so the raw id the
+        # result carries is that same string.
+        raw_id = key_id || raise "apt_key: parsed key id without a raw id"
 
-        before_keys = all_keys(parsed[:short_format])
-        return PluginResult.new(changed: false, failed: true, msg: "Unable to list public keys") unless before_keys
+        lists = all_keys_list(parsed[:short_format])
+        if failure = lists[:failure]
+          return list_failure(failure)
+        end
+        before_keys = lists[:keys] || raise "apt_key: listing without keys"
 
         unless key_id_in_keys?(parsed, before_keys)
           return apt_key_result(true, raw_id, parsed, before_keys, nil) if check_mode
-          if keyserver
+          if file_path
+            if failure = add_key_from_file(file_path)
+              return failure
+            end
+          elsif keyserver
             if failure = import_key_from_keyserver(keyserver, parsed[:key_id])
               return failure
             end
+          elsif data
+            if failure = stage_key_material(url, data, file_path, tmp_path, already_downloaded: data == STAGED_URL_DATA)
+              return failure
+            end
+            if failure = add_key_from_data(keyring_path, tmp_path)
+              return failure
+            end
+          elsif url
+            # The branch Ansible reaches when an explicit id: rides
+            # along with url: - the download only happens now, after
+            # the listing said the key is missing.
+            if failure = download_key_url(url, tmp_path)
+              return failure
+            end
+            if failure = add_key_from_data(keyring_path, tmp_path)
+              return failure
+            end
           else
-            return missing_material unless has_material
-            unless staged
-              staged_result = stage_key_material(url, data, file_path, tmp_path)
-              return staged_result if staged_result
-            end
-
-            result = remote_exec("apt-key #{keyring_flag}add #{Shell.quote_arg(tmp_path)}")
-            unless result[:exit_code] == 0
-              return PluginResult.new(changed: false, failed: true, msg: "apt-key add failed: #{result[:stderr]}")
-            end
+            return verification_failure(true, "No key to add ... how did i get here?!?!", raw_id, parsed, before_keys, nil)
           end
 
           # Verify it actually landed - apt-key add exits 0 even when the
           # key doesn't show up in the listing (see the class doc's
           # expired-key discussion for the real acandid.jenkins case).
-          after_keys = all_keys(parsed[:short_format])
-          return PluginResult.new(changed: true, failed: true, msg: "Unable to list public keys") unless after_keys
+          relist = all_keys_list(parsed[:short_format])
+          if failure = relist[:failure]
+            return list_failure(failure)
+          end
+          after_keys = relist[:keys] || raise "apt_key: listing without keys"
 
           unless key_id_in_keys?(parsed, after_keys)
-            # Ansible's fail_json(msg=..., **r) carries the whole r dict
-            # (id/short_id/fp/key_id/before/after) along with the message.
-            failure = PluginResult.new(changed: true, failed: true,
-              msg: "apt-key did not return an error, but failed to add the key (check that the id is correct and *not* a subkey)",
-              id: raw_id,
-              short_id: parsed[:short_key_id],
-              fp: parsed[:fingerprint],
-              key_id: parsed[:key_id],
-              before: before_keys)
-            failure.extra["after"] = JSON.parse(after_keys.to_json)
-            return failure
+            return verification_failure(true,
+              "apt-key did not return an error, but failed to add the key (check that the id is correct and *not* a subkey)",
+              raw_id, parsed, before_keys, after_keys)
           end
 
           added = true
@@ -321,7 +428,7 @@ module Krikri
       # shlex-splits it); the exec form quotes the same pieces for the
       # shell remote_exec runs through - well-formed values stay
       # byte-identical, hostile ones only stay safe.
-      keyring = @params["keyring"]?
+      keyring = keyring_path
       cmd = if keyring
               "#{@apt_key_bin} --keyring #{keyring} adv --no-tty --keyserver #{keyserver}"
             else
@@ -379,30 +486,82 @@ module Krikri
     # shell's environment, printed bare (empty output = none set).
     private PROXY_ENV_PROBE = "for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy; do eval \"v=\\${$v}\"; if [ -n \"$v\" ]; then printf '%s' \"$v\"; break; fi; done"
 
-    # Stage the key material (from url:/data:/file:) into tmp_path.
+    # Marker for "the bytes in the staging tempfile are the already-
+    # downloaded url: body" - Ansible keeps that body in a variable
+    # where krikri stages it on disk, so the add path needs to know not
+    # to re-stage it. A sentinel no playbook value can equal.
+    STAGED_URL_DATA = "\0krikri-staged-url-body"
+
+    # Stages the key material (from url:/data:/file:) into tmp_path.
     # Returns the failure result when fetching/reading fails, nil on
-    # success.
-    private def stage_key_material(url : String?, data : String?, file_path : String?, tmp_path : String) : PluginResult?
-      if url
+    # success. file: is copied so the derivation's stdin staging stays
+    # uniform, but a file: nobody can read is NOT a staging failure:
+    # Ansible hands the path itself to gpg (the parse) or to apt-key
+    # (the add), and either child's own error is the task's failure
+    # wording - a cp error would replace both with local noise.
+    private def stage_key_material(
+      url : String?, data : String?, file_path : String?, tmp_path : String, already_downloaded : Bool = false,
+    ) : PluginResult?
+      if url && !already_downloaded && !data
         if failure = download_key_url(url, tmp_path)
           return failure
         end
       elsif d = data
-        File.write(tmp_path, d)
-      else
-        # file: is a path on the TARGET (Ansible's own apt_key:file:
-        # semantics - mrlesmithjr.ansible_es_apm_server copies the key to
-        # /tmp first, then points file: at that path). Stage it into the
-        # same tmp the data:/url: branches use so the rest of the import
-        # path is unchanged. remote_exec's cwd is the target's root, and
-        # a plain cp keeps us from re-reading the file through Crystal.
-        result = remote_exec("cp #{shell_single_quote(file_path || raise "apt_key: file: path is required")} #{Shell.quote_arg(tmp_path)}")
+        unless already_downloaded
+          File.write(tmp_path, d)
+        end
+      elsif fp = file_path
+        result = remote_exec("cp #{shell_single_quote(fp)} #{Shell.quote_arg(tmp_path)}")
         unless result[:exit_code] == 0
-          return PluginResult.new(changed: false, failed: true, msg: "Failed to read key file #{file_path}: #{result[:stderr]}")
+          File.write(tmp_path, "")
         end
       end
 
       nil
+    end
+
+    # Ansible's add_key for the file: branch: `apt-key [--keyring <path>]
+    # add <keyfile>` - the keyfile named RAW in the display cmd (the
+    # resolved binary path, a tilde-expanded keyring: unquoted) and in
+    # the fail_json's own `keyfile` key, with the child's rc/stdout/
+    # stderr riding along, in fail_json's key order.
+    private def add_key_from_file(file_path : String) : PluginResult?
+      result = remote_exec("#{@apt_key_bin} #{keyring_flag}add #{Shell.single_quote(file_path)}")
+      return nil if result[:exit_code] == 0
+
+      failure = PluginResult.new(changed: false, failed: true,
+        msg: "Unable to add a key from file #{file_path}",
+        key_order: ["changed", "msg", "cmd", "rc", "keyfile", "stdout", "stderr", "stdout_lines", "stderr_lines"])
+      failure.extra["cmd"] = JSON::Any.new("#{@apt_key_bin}#{keyring_display_flag} add #{file_path}")
+      failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
+      failure.extra["keyfile"] = JSON::Any.new(file_path)
+      failure.extra["stdout"] = JSON::Any.new(result[:stdout])
+      failure.extra["stderr"] = JSON::Any.new(result[:stderr])
+      failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
+      failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+      failure
+    end
+
+    # Ansible's add_key for the data: branch (url: bodies included once
+    # fetched): `apt-key [--keyring <path>] add -` with the bytes on
+    # stdin, and its failure is "Unable to add a key from binary data"
+    # with the run_command context but no keyfile key.
+    private def add_key_from_data(keyring : String?, tmp_path : String) : PluginResult?
+      display = "#{@apt_key_bin}#{keyring_display_flag} add -"
+      exec_cmd = "#{@apt_key_bin} #{keyring_flag}add - < #{Shell.quote_arg(tmp_path)}"
+      result = remote_exec(exec_cmd)
+      return nil if result[:exit_code] == 0
+
+      failure = PluginResult.new(changed: false, failed: true,
+        msg: "Unable to add a key from binary data",
+        key_order: ["changed", "msg", "cmd", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines"])
+      failure.extra["cmd"] = JSON::Any.new(display)
+      failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
+      failure.extra["stdout"] = JSON::Any.new(result[:stdout])
+      failure.extra["stderr"] = JSON::Any.new(result[:stderr])
+      failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
+      failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+      failure
     end
 
     # Stages the url: key material into *tmp_path*. Returns a failure
@@ -442,11 +601,49 @@ module Krikri
     # handler, including its loop guard (max 10 distinct URLs, max 4
     # visits to one URL, and that handler's HTTPError text).
     private def download_key_url(url : String, tmp_path : String) : PluginResult?
+      # The messages quote mask_url(url) - credentials included in the
+      # url: are shown as **** (ansible's download_key masks before
+      # interpolating; a credentialed key url must never reach the log).
+      masked = masked_url(url)
+
+      # urllib refuses two shapes before any transport, and fetch_url's
+      # branches word each differently (live-verified vs ansible-core
+      # 2.21.6): a url with no scheme at all dies in open_url's ValueError
+      # path, failing STANDALONE with info's status:/url: keys ("unknown
+      # url type: '<url>'", no "Failed to download key at" prefix); a
+      # scheme urllib does not support is a URLError under that prefix;
+      # and a space in the path ("a b") is caught by http.client's
+      # control-character guard as an unknown error. curl's own exit-3 /
+      # exit-1 wording for all three is none of those, so they are
+      # decided here exactly as urllib decides them. The request url
+      # itself is urllib_request_url's unwrap (see below); the guard
+      # reads that same unwrapped text.
+      request_url = urllib_request_url(url)
+      unless request_url =~ /\A[A-Za-z][A-Za-z0-9+.-]*:/
+        failure = PluginResult.new(changed: false, failed: true,
+          msg: "unknown url type: '#{request_url}'",
+          key_order: ["changed", "msg", "status", "url"])
+        failure.extra["status"] = JSON::Any.new(-1_i64)
+        failure.extra["url"] = JSON::Any.new(masked)
+        return failure
+      end
+      scheme = url_scheme(request_url)
+      unless scheme.in?("http", "https", "ftp")
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Failed to download key at #{masked}: Request failed: <urlopen error unknown url type: #{scheme}>")
+      end
+      if bad_path = request_url[/\A[A-Za-z][A-Za-z0-9+.-]*:\/\/[^\/\s]*(\/[^\?#]*)/, 1]?
+        if bad_path.includes?(' ')
+          return PluginResult.new(changed: false, failed: true,
+            msg: "Failed to download key at #{masked}: An unknown error occurred: URL can't contain control characters. '#{bad_path.split('?').first}' (found at least ' ')")
+        end
+      end
+
       insecure_flag = true?(@params["validate_certs"]?, default: true) ? "" : "--insecure "
       current = url
       visited = {} of String => Int32
       loop do
-        result = remote_exec("curl --fail --silent --show-error #{PluginHelpers::FetchUrlFailure.curl_timeout_args} #{insecure_flag}-w '%{http_code} #{PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD} %{redirect_url}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(urllib_request_url(current))}")
+        result = remote_exec("#{@curl_bin} --fail --silent --show-error #{PluginHelpers::FetchUrlFailure.curl_timeout_args} #{insecure_flag}-w '%{http_code} #{PluginHelpers::FetchUrlFailure::CURL_TIME_CONNECT_FIELD} %{redirect_url}' -o #{Shell.quote_arg(tmp_path)} #{shell_single_quote(urllib_request_url(current))}")
         write_out = PluginHelpers::FetchUrlFailure.parse_write_out(result[:stdout])
         code = write_out.code
         location = write_out.rest.empty? ? nil : write_out.rest
@@ -455,7 +652,7 @@ module Krikri
           # Ansible's fetch_url reports an HTTP failure as urllib's
           # "HTTP Error <code>: <phrase>" under "Failed to download key at".
           if result[:exit_code] == 22 && (bad = code) && bad >= 400
-            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: HTTP Error #{bad}: #{HTTP::Status.new(bad).description}")
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: HTTP Error #{bad}: #{HTTP::Status.new(bad).description}")
           end
           # urlopen gives up after fetch_url's 10 seconds (see
           # FetchUrlFailure::TIMEOUT_SECONDS), which curl only does when asked
@@ -466,12 +663,12 @@ module Krikri
           # after 10 seconds has to fail the task here, not fetch the key
           # (issue #2375).
           if msg = PluginHelpers::FetchUrlFailure.curl_timeout_info_msg(result[:exit_code], write_out.time_connect, url_scheme(current))
-            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: #{msg}")
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: #{msg}")
           end
           # Transport failures surface in Ansible as urllib's
           # "Request failed: <urlopen error ...>" with the errno text.
           if reason = {6 => "[Errno -2] Name or service not known", 7 => "[Errno 111] Connection refused"}[result[:exit_code]]?
-            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: Request failed: <urlopen error #{reason}>")
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: <urlopen error #{reason}>")
           end
           # A TLS rejection (curl 60 - bad chain, expired cert, wrong
           # name) is where Ansible reports fetch_url's URLError branch:
@@ -490,7 +687,7 @@ module Krikri
           # URLError branch reports.
           if result[:exit_code] == 60
             if text = python_urlopen_error_text(current)
-              return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: Request failed: #{text}")
+              return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: #{text}")
             end
             # No python there to word it (ansible could not have run on
             # such a target either): rebuild the same shape from curl's
@@ -499,10 +696,36 @@ module Krikri
             # CPython prints - under the line number http_download.cr
             # already pins for want of a live interpreter.
             if reason = curl_ssl_problem_reason(result[:stderr])
-              return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
+              return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Request failed: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: #{reason} (_ssl.c:1147)>")
             end
           end
-          return PluginResult.new(changed: false, failed: true, msg: "Failed to fetch key from #{url}: #{result[:stderr]}")
+          # The remaining transport deaths are fetch_url's OSError /
+          # BadStatusLine branches (live-verified vs 2.21.6): a reset
+          # peer reads "Connection failure: [Errno 104] Connection reset
+          # by peer" - no "Request failed:" prefix - and garbage on the
+          # wire reads "Connection failure: connection was closed before
+          # a valid response was received: <line>". curl 56/18 carry no
+          # errno, so the wording is decided by curl's own stderr shape
+          # (its "(56) Recv failure: Connection reset by peer" is the
+          # same libcurl errno text Python's OSError carries); anything
+          # else falls to fetch_url's unknown-error branch.
+          if result[:exit_code] == 56 && result[:stderr].includes?("Connection reset by peer")
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: Connection failure: [Errno 104] Connection reset by peer")
+          end
+          if result[:exit_code] == 56 && result[:stderr].includes?("Connection closed abruptely")
+            return PluginResult.new(changed: false, failed: true,
+              msg: "Failed to download key at #{masked}: Connection failure: connection was closed before a valid response was received: ")
+          end
+          if result[:exit_code] == 1 && result[:stderr].includes?("Received HTTP/0.9")
+            return PluginResult.new(changed: false, failed: true,
+              msg: "Failed to download key at #{masked}: Connection failure: connection was closed before a valid response was received: ")
+          end
+          if result[:exit_code] == 18 && (partial = curl_partial_line(result[:stderr]))
+            return PluginResult.new(changed: false, failed: true,
+              msg: "Failed to download key at #{masked}: Connection failure: connection was closed before a valid response was received: #{partial}")
+          end
+          return PluginResult.new(changed: false, failed: true,
+            msg: "Failed to download key at #{masked}: An unknown error occurred: #{result[:stderr].strip}")
         end
 
         # urllib's followed-redirect set, http/https/ftp targets only
@@ -514,7 +737,7 @@ module Krikri
             # urllib's HTTPRedirectHandler loop-break HTTPError text:
             # its inf_msg prefix, then the 3xx reason phrase.
             phrase = "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n#{HTTP::Status.new(hop).description}"
-            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: HTTP Error #{hop}: #{phrase}")
+            return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: HTTP Error #{hop}: #{phrase}")
           end
           visited[target] = (visited[target]? || 0) + 1
           current = target
@@ -526,7 +749,7 @@ module Krikri
         # raises HTTPError("<code>: <reason phrase>"), so the task
         # fails here instead of following it.
         if (unfollowed = code) && unfollowed >= 300 && unfollowed < 400
-          return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{url}: HTTP Error #{unfollowed}: #{HTTP::Status.new(unfollowed).description}")
+          return PluginResult.new(changed: false, failed: true, msg: "Failed to download key at #{masked}: HTTP Error #{unfollowed}: #{HTTP::Status.new(unfollowed).description}")
         end
 
         break
@@ -628,6 +851,30 @@ module Krikri
       first[/\Acurl: \(60\) SSL certificate problem: (.+)/, 1]?
     end
 
+    # mask_url's masking: a credentialed netloc's userinfo becomes
+    # "****:****@" (both parts) or "****@" (user only), the rest of the
+    # url untouched. Only a scheme://authority carries userinfo; a
+    # schemeless string has no netloc for urlparse to mask.
+    private def masked_url(url : String) : String
+      match = url.match(/\A([A-Za-z][A-Za-z0-9+.-]*:\/\/)([^\/\?#]*)(.*)\z/m)
+      return url unless match
+      authority = match[2]
+      at = authority.rindex('@')
+      return url unless at
+      userinfo = authority[0, at]
+      masked = userinfo.includes?(':') ? "****:****@" : "****@"
+      "#{match[1]}#{masked}#{authority[(at + 1)..]}#{match[3]}"
+    end
+
+    # The partial status line in curl's exit-18 stderr ("transfer closed
+    # with outstanding read data remaining" carries no line; the
+    # "transfer closed ... <line>" form is the one Python's
+    # BadStatusLine quotes). Returns "" for the line-less form.
+    private def curl_partial_line(stderr : String) : String?
+      return nil unless stderr.includes?("(18)")
+      stderr[/transfer closed.*?\. (.*)/, 1]? || ""
+    end
+
     alias KeyDerivation = NamedTuple(exit_code: Int32, key_id: String?, stdout: String, stderr: String)
 
     # Extracts the first key id from the key material at *path* WITHOUT
@@ -667,9 +914,9 @@ module Krikri
       locale = best_parsable_locale { |command| remote_exec(command) }
       env_prefix = "LANG=#{locale} LC_ALL=#{locale} LC_MESSAGES=#{locale} LANGUAGE=#{locale} "
       command = if stdin_path
-                  "#{env_prefix}gpg --with-colons - < #{Shell.single_quote(stdin_path)}"
+                  "#{env_prefix}#{@gpg_bin} --with-colons - < #{Shell.single_quote(stdin_path)}"
                 else
-                  "#{env_prefix}gpg --with-colons #{Shell.single_quote(path)}"
+                  "#{env_prefix}#{@gpg_bin} --with-colons #{Shell.single_quote(path)}"
                 end
       result = remote_exec(command)
       keys = parse_output_for_keys(result[:stdout])
@@ -738,10 +985,20 @@ module Krikri
     # 8-char id switches the whole module to short-format matching.
     # Returns nil when Ansible would raise ValueError (its caller
     # fails with "Invalid key_id").
+    #
+    # The validity gate is Python's `int(key_id, 16)`, NOT a hex regex:
+    # int() accepts a leading +/- sign, surrounding whitespace, and
+    # single underscores BETWEEN digits (19-char "DEAD_BEEF_CAFE_F00D"
+    # and "+DEADBEEFCAFEF00" both parse in real Ansible and slice to
+    # fingerprint/short parts CONTAINING the underscore/sign - verified
+    # live vs 2.21.6, where both exit ok unchanged). The slices below
+    # cut the uppercased, 0X-stripped string exactly as Python's
+    # `key_id[-16:]`/`key_id[-8:]` do, sign and underscores included.
     private def parse_key_id(raw : String) : NamedTuple(key_id: String, fingerprint: String, short_key_id: String, short_format: Bool)?
+      return nil unless python_int16_parses?(raw)
+
       key_id = raw.upcase
       key_id = key_id[2..] if key_id.starts_with?("0X")
-      return nil if key_id.empty? || !key_id.matches?(/\A[0-9A-F]+\z/)
       return nil unless key_id.size == 8 || key_id.size >= 16
 
       {
@@ -752,6 +1009,21 @@ module Krikri
       }
     end
 
+    # Python's int(s, 16) acceptance, mirrored: optional surrounding
+    # whitespace (str.strip's set), an optional sign, an optional 0x/0X
+    # prefix, hex digits joined by SINGLE underscores (never leading,
+    # trailing, doubled, or adjacent to the prefix/sign). Hex letters
+    # are ASCII-only - int() rejects fullwidth digits even though
+    # str.isdigit-class predicates would accept them.
+    private def python_int16_parses?(raw : String) : Bool
+      s = raw.strip(" \t\n\r\v\f")
+      s = s[1..] if s.starts_with?('+') || s.starts_with?('-')
+      s = s[2..] if s.size >= 2 && s[0].upcase == '0' && (s[1] == 'x' || s[1] == 'X')
+      return false if s.empty?
+      return false unless s.matches?(/\A[0-9A-Fa-f](?:_?[0-9A-Fa-f])*\z/)
+      true
+    end
+
     # Ansible.builtin.apt_key's all_keys, mirrored: every key id in
     # the effective keyring, via `apt-key adv --list-public-keys
     # --keyid-format=long` + parse_output_for_keys - and, like it, the
@@ -760,21 +1032,18 @@ module Krikri
     # before/after arrays of every result, success or failure, which is
     # the shape ansible reports; cowops.debian-mysql's 8-char MySQL id
     # showed krikri's unshortened 16-char ids in those arrays, issue
-    # #1132). Returns nil when the listing itself fails (Ansible fails
-    # the task with "Unable to list public keys"). Returns an empty
-    # list without touching apt-key at all when a keyring: file doesn't
-    # exist yet - see the comment in #key_present? for the
-    # empty-keybox side effect being avoided.
-    private def all_keys(short_format : Bool) : Array(String)?
-      if keyring = @params["keyring"]?
-        exists = remote_exec("test -e #{shell_single_quote(keyring)}")
-        return [] of String if exists[:exit_code] != 0
-      end
+    # #1132). Returns the {:keys, :failure} pair: :failure is set when
+    # the listing itself fails (Ansible fails the task with "Unable to
+    # list public keys" plus the run_command context - see
+    # #list_failure), :keys otherwise. The listing runs through the
+    # get_bin_path-resolved binary exactly like every other apt-key
+    # call; stderr stays captured, never discarded, because the
+    # failure result quotes it.
+    private def all_keys_list(short_format : Bool) : NamedTuple(keys: Array(String)?, failure: NamedTuple(exit_code: Int32, stdout: String, stderr: String)?)
+      result = remote_exec("#{@apt_key_bin} #{keyring_flag}adv --list-public-keys --keyid-format=long")
+      return {keys: nil, failure: result} if result[:exit_code] != 0
 
-      result = remote_exec("apt-key #{keyring_flag}adv --list-public-keys --keyid-format=long 2>/dev/null")
-      return nil if result[:exit_code] != 0
-
-      parse_output_for_keys(result[:stdout], short_format)
+      {keys: parse_output_for_keys(result[:stdout], short_format), failure: nil}
     end
 
     # Ansible.builtin.apt_key compares the wanted id against the
@@ -800,8 +1069,8 @@ module Krikri
       # `apt-key del` (and its after re-list) under check mode.
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      key_id = @params["id"]?
-      key_id = nil if key_id.try(&.empty?)
+      raw_id_param = @params["id"]?
+      key_id = (raw_id_param.nil? || raw_id_param.empty?) ? nil : raw_id_param
 
       # Real apt_key.py's main() derives the key id from url:/data:/file:
       # material BEFORE the state branches (`if not key_id: if keyserver:
@@ -812,46 +1081,55 @@ module Krikri
       # that key without any id: at all - mircomasa.filebeat's temporary
       # elasticsearch-key task is exactly that shape (live-verified vs
       # 2.19.11: it runs ok, changed=false when the key isn't in the
-      # keyring). The derivation reuses the add path's staging + parsing
-      # helpers on the same temporary file.
+      # keyring). With no material either, the derivation leaves the id
+      # unresolved and parse_key_id(None) fails "Invalid key_id" with
+      # id: null (or the raw "" when id: was given empty) - the same
+      # shape the add path takes, no "Missing required parameter" text.
       keyserver = @params["keyserver"]?
       if key_id.nil? && keyserver
         return PluginResult.new(changed: false, failed: true, msg: "Missing key_id, required with keyserver.")
       end
 
-      unless key_id
-        url = @params["url"]?
-        data = @params["data"]?
-        file_path = @params["file"]?
-        return PluginResult.new(changed: false, failed: true, msg: "Missing required parameter: id") unless url || data || file_path
+      url = @params["url"]?
+      data = @params["data"]?
+      file_raw = @params["file"]?
+      file_path = file_raw ? expand_tilde(file_raw) : nil
 
+      unless key_id
         tmp = File.tempfile(".krikri-playbook-apt-key-", nil)
         tmp_path = tmp.path
         tmp.close
         begin
           staged_result = stage_key_material(url, data, file_path, tmp_path)
           return staged_result if staged_result
-          derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
-          if derived[:exit_code] != 0
-            return key_extraction_failure(file_path, derived)
+          if file_path || data
+            derived = file_path ? get_key_id_from_file(file_path) : get_key_id_from_data(tmp_path)
+            if derived[:exit_code] != 0
+              return key_extraction_failure(file_path, derived)
+            end
+            key_id = derived[:key_id]
           end
-          return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless derived_key = derived[:key_id]
-          key_id = derived_key
         ensure
           File.delete(tmp_path) rescue nil
         end
       end
 
-      parsed = parse_key_id(key_id)
-      return PluginResult.new(changed: false, failed: true, msg: "Invalid key_id") unless parsed
+      parsed = key_id ? parse_key_id(key_id) : nil
+      return invalid_key_id_failure(key_id || raw_id_param) unless parsed
+      # Same pairing as the add path: a parsed id only exists when the
+      # raw one does.
+      key_id = key_id || raise "apt_key: parsed key id without a raw id"
 
       # Real apt_key.py's state=absent path: before = all_keys (NOT the
       # `apt-key list` fingerprint text #key_present? used to scan - that
       # helper is only called on Ansible's add path... which never calls it
       # either), membership check via key_id_in_keys?, del by SHORT id,
       # then an after re-list only when a key was actually removed.
-      before_keys = all_keys(parsed[:short_format])
-      return PluginResult.new(changed: false, failed: true, msg: "Unable to list public keys") unless before_keys
+      lists = all_keys_list(parsed[:short_format])
+      if failure = lists[:failure]
+        return list_failure(failure)
+      end
+      before_keys = lists[:keys] || raise "apt_key: listing without keys"
 
       unless key_id_in_keys?(parsed, before_keys)
         return apt_key_result(false, key_id, parsed, before_keys, nil)
@@ -859,15 +1137,34 @@ module Krikri
 
       return apt_key_result(true, key_id, parsed, before_keys, nil) if check_mode
 
-      result = remote_exec("apt-key #{keyring_flag}del #{shell_single_quote(parsed[:short_key_id])}")
+      # Ansible's remove_key: `apt-key [--keyring <path>] del <short_id>`
+      # under the resolved binary, its failure "Unable to remove a key
+      # with id <short_id>" carrying cmd/rc/stdout/stderr - and only the
+      # SHORT id ever reaches the command, whatever form id: arrived in.
+      result = remote_exec("#{@apt_key_bin} #{keyring_flag}del #{Shell.single_quote(parsed[:short_key_id])}")
       unless result[:exit_code] == 0
-        return PluginResult.new(changed: false, failed: true, msg: "apt-key del failed: #{result[:stderr]}")
+        failure = PluginResult.new(changed: false, failed: true,
+          msg: "Unable to remove a key with id #{parsed[:short_key_id]}",
+          key_order: ["changed", "msg", "cmd", "rc", "key_id", "stdout", "stderr", "stdout_lines", "stderr_lines"])
+        failure.extra["cmd"] = JSON::Any.new("#{@apt_key_bin}#{keyring_display_flag} del #{parsed[:short_key_id]}")
+        failure.extra["rc"] = JSON::Any.new(result[:exit_code].to_i64)
+        failure.extra["key_id"] = JSON::Any.new(parsed[:key_id])
+        failure.extra["stdout"] = JSON::Any.new(result[:stdout])
+        failure.extra["stderr"] = JSON::Any.new(result[:stderr])
+        failure.extra["stdout_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stdout]).to_json)
+        failure.extra["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(result[:stderr]).to_json)
+        return failure
       end
 
-      after_keys = all_keys(parsed[:short_format])
-      return PluginResult.new(changed: true, failed: true, msg: "Unable to list public keys") unless after_keys
+      relist = all_keys_list(parsed[:short_format])
+      if failure = relist[:failure]
+        return list_failure(failure)
+      end
+      after_keys = relist[:keys] || raise "apt_key: listing without keys"
       if key_id_in_keys?(parsed, after_keys)
-        return PluginResult.new(changed: true, failed: true, msg: "apt-key did not return an error, but the key was not removed (check that the id is correct and *not* a subkey)")
+        return verification_failure(true,
+          "apt-key did not return an error, but the key was not removed (check that the id is correct and *not* a subkey)",
+          key_id, parsed, before_keys, after_keys)
       end
 
       apt_key_result(true, key_id, parsed, before_keys, after_keys)
