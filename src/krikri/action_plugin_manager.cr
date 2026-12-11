@@ -80,6 +80,18 @@ module Krikri
       "ansible.builtin.add_host", "add_host",
     }
 
+    # The action plugins that need the parser's non-string-literal markers
+    # (NON_STRING_PARAM_PREFIX / NON_STRING_MEMBER_PREFIX) INTACT instead of
+    # the demoted plain text every other action plugin gets - each for a
+    # different reason, so keep their individual rationale at the call site.
+    MARKER_KEPT_MODULES = Set{
+      "ansible.builtin.template", "template",
+      "ansible.builtin.fail", "fail",
+      "ansible.builtin.pause", "pause",
+      "ansible.posix.synchronize", "synchronize",
+      "ansible.builtin.add_host", "add_host",
+    }
+
     def self.skips_module_dispatch?(module_name : String) : Bool
       CONTROLLER_ONLY_MODULES.includes?(module_name)
     end
@@ -144,13 +156,18 @@ module Krikri
       # 2.19.11) and a float truncates (int(1.9) == 1). The demoted text
       # alone makes "true" an unparseable string, so the native type has
       # to survive the trip to the plugin.
+      # add_host: opts out entirely - its host_vars are the task args
+      # VERBATIM (Ansible hands the action the YAML types, so
+      # `ansible_port: 2222` becomes an int host var and `foo: ~` None,
+      # issue #2630), and its group source has to keep both its native
+      # type (a `groups: 0`/false is falsy, a mapping raises) and the
+      # literal-list shape the parser now JSON-encodes.
       # synchronize: opts out for the src/dest native type only - its
       # action plugin mirrors the real action's path-munging crashes on a
       # non-string YAML literal (see
       # SynchronizeActionPlugin#munging_literal_type_failure) and demotes
       # the markers itself once those probes are done.
-      unless module_name == "ansible.builtin.template" || module_name == "ansible.builtin.fail" || module_name == "ansible.builtin.pause" ||
-             module_name == "ansible.posix.synchronize" || module_name == "synchronize"
+      unless MARKER_KEPT_MODULES.includes?(module_name)
         params = Krikri.strip_non_string_param_markers(params)
       end
 

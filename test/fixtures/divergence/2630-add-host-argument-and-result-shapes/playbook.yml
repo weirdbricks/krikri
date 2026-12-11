@@ -1,0 +1,96 @@
+---
+# The add_host argument and result shapes issue #2630's review found
+# divergent against ansible-core 2.21.6. Every task is one shape a kpg
+# add_host chaos playbook (or an ordinary role) produces: re-adding an
+# inventory host, an idempotent re-add, host vars of every YAML type, the
+# group source's list/string/null/falsy forms, and a `host:port` name.
+#
+# One host only, so the BYPASS_HOST_LOOP election (the task runs for the
+# play's first host) never enters the comparison.
+- name: 'add_host argument and result shapes'
+  hosts: kpg
+  gather_facts: false
+  tasks:
+  - name: 'Re-add an inventory host with a var'
+    ansible.builtin.add_host:
+      name: kpg1
+      groups:
+        - kg1
+      ansible_user: bob
+    register: readded
+  - name: 'Add the same host and group again'
+    ansible.builtin.add_host:
+      name: kpg1
+      groups:
+        - kg1
+      ansible_user: bob
+    register: readded_again
+  - name: 'Show the re-add results'
+    ansible.builtin.debug:
+      msg:
+        - "first={{ readded }}"
+        - "second={{ readded_again }}"
+
+  - name: 'Host vars keep their YAML types'
+    ansible.builtin.add_host:
+      name: native1
+      ansible_port: 2222
+      some_int: 5
+      some_float: 1.5
+      some_bool: true
+      some_str: "5"
+      none_var: ~
+    register: native_result
+  - name: 'Show the native host vars'
+    ansible.builtin.debug:
+      msg: "{{ native_result }}"
+
+  - name: 'Group list with duplicates and whitespace'
+    ansible.builtin.add_host:
+      name: listgroup1
+      groups:
+        - dup
+        - dup
+        - " dup "
+    register: list_group_result
+  - name: 'Group string with duplicates and whitespace'
+    ansible.builtin.add_host:
+      name: strgroup1
+      groups: "a, b , c,a"
+    register: str_group_result
+  - name: 'Show the group source results'
+    ansible.builtin.debug:
+      msg: "{{ list_group_result }}|{{ str_group_result }}"
+
+  - name: 'A null groupname wins over the groups after it'
+    ansible.builtin.add_host:
+      name: nullgroup1
+      groupname: ~
+      groups: 5
+    register: null_group_result
+  - name: 'A falsy group literal means no groups'
+    ansible.builtin.add_host:
+      name: falsygroup1
+      groups: 0
+    register: falsy_group_result
+  - name: 'An empty mapping group source is falsy too'
+    ansible.builtin.add_host:
+      name: emptymap1
+      groups: {}
+    register: empty_map_result
+  - name: 'Show the null and falsy group results'
+    ansible.builtin.debug:
+      msg: "{{ null_group_result }}|{{ falsy_group_result }}|{{ empty_map_result }}"
+
+  - name: 'A name with a port'
+    ansible.builtin.add_host:
+      name: port1:2222
+      ansible_ssh_port: 9999
+    register: port_result
+  - name: 'Show the ported result'
+    ansible.builtin.debug:
+      msg: "{{ port_result }}"
+
+  - name: 'Which groups the added hosts landed in'
+    ansible.builtin.debug:
+      msg: "kg1={{ groups['kg1'] | default('none') }} dup={{ groups['dup'] | default('none') }} a={{ groups['a'] | default('none') }} port1={{ groups['port1'] | default('none') }}"

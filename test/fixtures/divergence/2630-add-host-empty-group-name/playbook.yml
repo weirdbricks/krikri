@@ -1,0 +1,26 @@
+---
+# An empty group name reaches real's inventory layer, which rejects it
+# AFTER the host is already in 'all' and its vars are merged - and before
+# the groups that follow it are created (issue #2630).
+- name: 'add_host with an empty group name'
+  hosts: kpg
+  gather_facts: false
+  tasks:
+  - name: 'An empty group name fails the task'
+    ansible.builtin.add_host:
+      name: eg1
+      groups:
+        - kg2
+        - ""
+        - kg3
+      myvar: 7
+    register: empty_group
+    ignore_errors: true
+  - name: 'Show the failure and what it left behind'
+    ansible.builtin.debug:
+      msg:
+        - "result={{ empty_group }}"
+        - "all={{ groups['all'] }}"
+        - "kg2={{ groups['kg2'] | default('none') }}"
+        - "kg3={{ groups['kg3'] | default('none') }}"
+        - "myvar={{ hostvars['eg1'].myvar | default('none') }}"

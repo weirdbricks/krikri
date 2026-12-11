@@ -1,0 +1,29 @@
+
+PLAY [add_host with an empty group name] ***************************************
+
+TASK [An empty group name fails the task] **************************************
+[ERROR]: Task failed: Invalid empty/false group name provided:
+Origin: <WORK>/playbook.yml:9:5
+
+7   gather_facts: false
+8   tasks:
+9   - name: 'An empty group name fails the task'
+      ^ column 5
+
+fatal: [kpg1]: FAILED! => {"changed": false, "msg": "Task failed: Invalid empty/false group name provided:"}
+...ignoring
+
+TASK [Show the failure and what it left behind] ********************************
+ok: [kpg1] => {
+    "msg": [
+        "result={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'Task failed: Invalid empty/false group name provided:'}",
+        "all=['eg1', 'kpg1']",
+        "kg2=['eg1']",
+        "kg3=none",
+        "myvar=7"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+kpg1                       : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
