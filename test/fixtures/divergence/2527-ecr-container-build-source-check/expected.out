@@ -1,0 +1,20 @@
+
+PLAY [geerlingguy.ecr_container_build] *****************************************
+
+TASK [geerlingguy.ecr_container_build : Log into ECR if required.] *************
+skipping: [localhost]
+
+TASK [geerlingguy.ecr_container_build : Build image.] **************************
+[ERROR]: Task failed: Module failed: Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))
+Origin: <WORK>/roles/geerlingguy.ecr_container_build/tasks/main.yml:7:3
+
+5   when: ecr_push or ecr_login_required
+6
+7 - name: Build image.
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error connecting: Error while fetching server API version: ('Connection aborted.', FileNotFoundError(2, 'No such file or directory'))"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
