@@ -375,6 +375,16 @@ module Krikri
       # KNOWN_MISSING.md); the bare spelling resolves through
       # MODULE_SEARCH_COLLECTIONS.
       "community.general.zypper",
+      # zypper_repository (issue #2636, the kpg rotation's own
+      # zypper_repository playbooks): real RUNS the module, so the
+      # unavailable-module skip diverged on every invocation - the
+      # supports_check_mode=False gate skips with its own message where a
+      # conditional skip cannot, and every other run reached
+      # get_zypper_version's get_bin_path("zypper", required=True) probe.
+      # The port is the whole module (see plugins/zypper_repository.cr and
+      # KNOWN_MISSING.md); the bare spelling resolves through
+      # MODULE_SEARCH_COLLECTIONS.
+      "community.general.zypper_repository",
       # community.rabbitmq.rabbitmq_plugin (issue #2228, mrlesmithjr.rabbitmq
       # on rocky): real RUNS the collection module, whose RabbitMqPlugins
       # constructor probes get_bin_path("rabbitmq-plugins", required=True) -

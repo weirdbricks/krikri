@@ -1,0 +1,8 @@
+<?xml version='1.0'?>
+<stream>
+<repo-list>
+<repo alias="oss" name="openSUSE-oss" priority="99" enabled="1" autorefresh="1" gpgcheck="1">
+<url>http://download.opensuse.org/distribution/leap/15.6/repo/oss/</url>
+</repo>
+</repo-list>
+</stream>

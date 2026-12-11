@@ -12610,6 +12610,67 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.general.zypper_repository": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "str"
+   },
+   "repo": {
+    "type": "str"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "absent"
+    ],
+    "default": "present"
+   },
+   "runrefresh": {
+    "type": "bool",
+    "default": false
+   },
+   "description": {
+    "type": "str"
+   },
+   "disable_gpg_check": {
+    "type": "bool",
+    "default": false
+   },
+   "autorefresh": {
+    "aliases": [
+     "refresh"
+    ],
+    "type": "bool",
+    "default": true
+   },
+   "priority": {
+    "type": "int"
+   },
+   "enabled": {
+    "type": "bool",
+    "default": true
+   },
+   "overwrite_multiple": {
+    "type": "bool",
+    "default": false
+   },
+   "auto_import_keys": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [
+   [
+    "state",
+    "runrefresh"
+   ]
+  ],
+  "required_together": []
+ },
  "community.mysql.mysql_db": {
   "mutually_exclusive": [],
   "options": {

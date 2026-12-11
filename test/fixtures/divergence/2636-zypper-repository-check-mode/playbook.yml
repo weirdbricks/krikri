@@ -1,0 +1,31 @@
+# community.general.zypper_repository under --check (issue #2636), from the
+# kpg-playbook generator's zypper_repository rotation. The module declares
+# supports_check_mode=False, so real's AnsibleModule gate answers every task
+# with a skip carrying its own message - after argument-spec validation, which
+# still rejects the typo'd option. The generator's delegate_to/delegate_facts/
+# when/handler scaffolding is dropped; the module arguments and task names are
+# verbatim.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Zypper_repository #0'
+      community.general.zypper_repository:
+        name: yewxfu
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: 'dump #0'
+      ansible.builtin.debug:
+        var: kpg_task_0
+
+    - name: 'Zypper_repository #1'
+      community.general.zypper_repository:
+        autorefresh: false
+        auto_ipmort_keys: true
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: 'dump #1'
+      ansible.builtin.debug:
+        var: kpg_task_1
