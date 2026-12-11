@@ -98,6 +98,21 @@ module Krikri
       state = @params["state"]? || "present"
       check_mode = true?(@params["_ansible_check_mode"]?)
 
+      # lineinfile.py's own order, once its argument_spec is validated and
+      # its empty-regexp/search_string warning queued: it rejects a `path:`
+      # that is a DIRECTORY (`os.path.isdir(b_path)`, which follows
+      # symlinks) with this exact rc/msg BEFORE either state branch runs
+      # its own required-argument checks - so a present task with no
+      # `line:`, or an absent task with no line/regexp/search_string,
+      # against a directory reports "Path ... is a directory !" (rc 256),
+      # not the required-argument message; and a present task against a
+      # directory never reaches the read that used to crash out as
+      # "Plugin execution failed: read (...): Is a directory" instead
+      # (issue #2652's lineinfile parity review).
+      if directory_path?(path)
+        return PluginResult.new(changed: false, failed: true, msg: "Path #{path} is a directory !", rc: 256)
+      end
+
       if error = validate(state, line, regexp, search_string, backrefs)
         return error
       end
@@ -159,6 +174,16 @@ module Krikri
         end
       end
       nil
+    end
+
+    # os.path.isdir(b_path): true only for a directory the process can stat,
+    # and it follows symlinks (a symlink to a directory counts) - the same
+    # answer Python gives, including "False" for a path that does not exist
+    # or cannot be stat'ed.
+    private def directory_path?(path : String) : Bool
+      File.directory?(path)
+    rescue File::Error
+      false
     end
 
     # Parameter validation shared by both states. Also enforces the
@@ -301,12 +326,49 @@ module Krikri
       end
       changed = changed || !!attrs_changed
 
-      # Real lineinfile's diff list: the content entry (before/after text,
-      # file created or modified alike) plus the file-attributes entry.
-      diff = file_module_diff(path, original_content, new_content,
-        attributes_diff_entry(path, attribute_baseline, secontext_baseline, attr_flags_baseline)) if changed && @diff_mode
+      # Real lineinfile's diff payload is a two-entry list - a content entry
+      # plus a file-attributes entry - and it is ALWAYS populated: only the
+      # content entry's before/after TEXT is gated on module._diff (so it
+      # stays "" without --diff, and carries the whole file text with it,
+      # changed or not), while set_fs_attributes_if_different fills in the
+      # attributes entry's before/after whenever an owner/group/mode/
+      # secontext/attributes value differs - --diff or not. Gating the whole
+      # payload on `changed && @diff_mode` therefore lost the registered
+      # result's attribute before/after on every non---diff run (a mode-only
+      # change reported changed with an empty attributes entry, where real
+      # reports {"before": {"mode": "0664"}, "after": {"mode": "0600"}}), and
+      # lost the content text of an UNCHANGED --diff run (issue #2652's
+      # lineinfile parity review).
+      diff = file_module_diff(path,
+        @diff_mode ? original_content : "",
+        @diff_mode ? new_content : "",
+        attributes_diff_entry(path, attribute_baseline, secontext_baseline, attr_flags_baseline))
+
+      # present()'s check-mode early exit: when --check and the destination
+      # still does not exist (create: true, nothing written), real returns
+      # BEFORE check_file_attrs and hands back `diff` as that SINGLE content
+      # dict rather than the two-entry list - so even the payload's SHAPE
+      # differs on this one path.
+      if check_mode && being_created && !File.exists?(path)
+        return check_mode_created_result(path, changed, msg, backup_file, diff.as_a[0])
+      end
 
       line_result(path, state, changed, msg, backup_file, found, !!attrs_changed, diff)
+    end
+
+    # present()'s `if module.check_mode and not os.path.exists(b_dest)`
+    # exit_json: the same keys as the normal present exit, except that
+    # `diff` is the content dict alone (no attribute entry, no list).
+    private def check_mode_created_result(path : String, changed : Bool, msg : String, backup_file : String, content_diff : JSON::Any) : PluginResult
+      PluginResult.new(
+        changed: changed,
+        failed: false,
+        msg: msg,
+        include_empty_msg: true,
+        diff: content_diff,
+        backup: backup_file,
+        key_order: PRESENT_KEY_ORDER
+      )
     end
 
     # Ansible's per-branch msg strings (live-verified against
@@ -335,7 +397,7 @@ module Krikri
     private PRESENT_KEY_ORDER = %w[changed msg backup diff failed]
     private ABSENT_KEY_ORDER  = %w[changed found msg backup diff failed]
 
-    private def line_result(path : String, state : String, changed : Bool, msg : String, backup_file : String, found : Int32, attrs_changed : Bool, diff : JSON::Any?) : PluginResult
+    private def line_result(path : String, state : String, changed : Bool, msg : String, backup_file : String, found : Int32, attrs_changed : Bool, diff : JSON::Any) : PluginResult
       if attrs_changed
         msg += " and " unless msg.empty?
         msg += "ownership, perms or SE linux context changed"
@@ -351,7 +413,7 @@ module Krikri
           failed: false,
           msg: msg,
           include_empty_msg: true,
-          diff: diff || lineinfile_diff(path),
+          diff: diff,
           backup: backup_file,
           found: found,
           key_order: ABSENT_KEY_ORDER
@@ -362,7 +424,7 @@ module Krikri
           failed: false,
           msg: msg,
           include_empty_msg: true,
-          diff: diff || lineinfile_diff(path),
+          diff: diff,
           backup: backup_file,
           key_order: PRESENT_KEY_ORDER
         )
@@ -699,15 +761,6 @@ module Krikri
       true?(@params["backup"]?) && File.exists?(path)
     end
 
-    # Real lineinfile's wire result ALWAYS carries a `diff` key (live-
-    # verified vs 2.19.11, any verbosity - the display layer strips it
-    # below -vvv): a LIST of two entries - a content diff (whose
-    # before/after text is empty for these runs) and a file-attributes
-    # diff (which never carries before/after at all).
-    private def lineinfile_diff(path : String) : JSON::Any
-      file_module_diff(path, "", "")
-    end
-
     # basic.py's set_fs_attributes_if_different order: SELinux context
     # first, then owner/group/mode, then the chattr-style
     # attributes:/attr: flags (mirrors copy.cr's
@@ -728,9 +781,20 @@ module Krikri
       return {false, failure} if failure
       changed = secontext_changed
 
+      # basic.py's own setter order after the context: owner, then group,
+      # then mode (this used to chmod first). The order is observable - a
+      # task whose owner: is rejected leaves the mode untouched in real
+      # Ansible, because set_owner_if_different fails the module before
+      # set_mode_if_different ever runs.
+      owner_changed, failure = apply_owner_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = owner_changed || changed
+
+      group_changed, failure = apply_group_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = group_changed || changed
+
       changed = apply_mode_attr(path, info, check_mode) || changed
-      changed = apply_owner_attr(path, info, check_mode) || changed
-      changed = apply_group_attr(path, info, check_mode) || changed
 
       attr_changed, failure = apply_attr(path, check_mode)
       return {false, failure} if failure
@@ -849,22 +913,68 @@ module Krikri
       mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
     end
 
-    private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : Bool
-      return false unless owner = @params["owner"]?
+    # basic.py's set_owner_if_different / set_group_if_different: look the
+    # name up even in check mode (an unresolvable one fails the task there
+    # too), report changed without touching the file under check mode, and
+    # FAIL the module when the chown/chgrp syscall itself is refused. The
+    # chown used to be `rescue nil`-ed away, so a task real Ansible fails
+    # outright ("chown failed") reported changed: true here and the play
+    # ran on through tasks ansible never reaches (issue #2652's lineinfile
+    # parity review: a non-root task with owner:/group:).
+    private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless owner = @params["owner"]?
       uid = resolve_owner_uid(owner)
-      return false if info.owner_id.to_s == uid.to_s
+      return {false, nil} if info.owner_id.to_s == uid.to_s
+      return {true, nil} if check_mode
 
-      (File.chown(path, uid: uid, gid: -1) rescue nil) unless check_mode
-      true
+      begin
+        File.chown(path, uid: uid, gid: -1)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Owner, ex)}
+      end
+      {true, nil}
     end
 
-    private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : Bool
-      return false unless group = @params["group"]?
+    private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless group = @params["group"]?
       gid = resolve_group_gid(group)
-      return false if info.group_id.to_s == gid.to_s
+      return {false, nil} if info.group_id.to_s == gid.to_s
+      return {true, nil} if check_mode
 
-      (File.chown(path, uid: -1, gid: gid) rescue nil) unless check_mode
-      true
+      begin
+        File.chown(path, uid: -1, gid: gid)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Group, ex)}
+      end
+      {true, nil}
+    end
+
+    # fail_json's shape for a refused chown/chgrp: the bare "chown failed"/
+    # "chgrp failed" msg, that path's stat block grafted on by
+    # fail_json's add_path_info (uid/gid/owner/group/mode/state/size), and -
+    # chown only, basic.py throws the OSError away for chgrp - the str(OSError)
+    # text in the [ERROR] block after the msg.
+    #
+    # The wire result's `exception` key is the "(traceback unavailable)"
+    # projection 2.19+ renders for a module exception summary unless
+    # tracebacks are enabled (ansible/_internal/_templating/_transform.py's
+    # error_summary), never the OSError text itself; that text reaches the
+    # [ERROR] block through the internal `_ansible_error_exception` key,
+    # which the executor strips from the registered result - the convention
+    # ResultDisplay and py_module.cr share.
+    private def attr_syscall_failure(path : String, attr : PluginHelpers::FileAttrs::Attr, ex : File::Error) : PluginResult
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(attr),
+        path: path
+      )
+      failure.extra["exception"] = JSON::Any.new("(traceback unavailable)")
+      if exception = PluginHelpers::FileAttrs.syscall_exception(attr, path, ex)
+        failure.extra["_ansible_error_exception"] = JSON::Any.new(exception)
+      end
+      add_path_info(failure, path)
+      failure
     end
 
     private def write_backup(path : String) : String

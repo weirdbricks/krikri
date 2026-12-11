@@ -1,0 +1,66 @@
+# lineinfile's registered `diff` payload, run WITHOUT --diff (issue #2652).
+#
+# Real lineinfile always returns its diff as a two-entry list - a content
+# entry plus a file-attributes entry - and set_fs_attributes_if_different
+# fills the attributes entry's before/after whenever an owner/group/mode/
+# secontext/attributes value differs, --diff or not. Only the CONTENT entry's
+# before/after text is gated on module._diff, so without --diff the content
+# entry stays "" while a mode-only change still reports
+# {"before": {"mode": "0640"}, "after": {"mode": "0600"}}.
+#
+# krikri computed the whole payload only under `changed && --diff`, so every
+# non---diff run reported the mode change as `changed: true` with an EMPTY
+# attributes entry. The tasks below pin the three shapes that exposes: a
+# mode-only change on state=present, the same on state=absent (which also
+# carries the `found` count), and an untouched run whose payload must stay
+# empty. The seed copies give every task a mode the transcript can pin
+# regardless of the recording host's umask.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: seed a target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\nbeta\n"
+        dest: '{{ playbook_dir }}/mode.txt'
+        mode: '0640'
+
+    - name: 'lineinfile #1 mode drift, no --diff'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/mode.txt'
+        line: alpha
+        mode: '0600'
+      register: mode_drift
+
+    - name: Dump mode drift
+      ansible.builtin.debug:
+        msg: "{{ mode_drift | to_json }}"
+
+    - name: seed an absent-state target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\n"
+        dest: '{{ playbook_dir }}/absent.txt'
+        mode: '0644'
+
+    - name: 'lineinfile #2 no line removed, mode drift, no --diff'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/absent.txt'
+        state: absent
+        regexp: '^zzz-not-here'
+        mode: '0640'
+      register: absent_mode_drift
+
+    - name: Dump absent mode drift
+      ansible.builtin.debug:
+        msg: "{{ absent_mode_drift | to_json }}"
+
+    - name: 'lineinfile #3 untouched, no --diff'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/absent.txt'
+        line: alpha
+      register: untouched
+
+    - name: Dump untouched
+      ansible.builtin.debug:
+        msg: "{{ untouched | to_json }}"
