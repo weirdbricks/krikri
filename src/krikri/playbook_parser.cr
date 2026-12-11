@@ -9337,6 +9337,19 @@ module Krikri
     # is meaningful there - see #parse_module_params.
     DOCKER_CONTAINER_LIST_PARAMS = {"community.docker.docker_container", "docker_container"}
 
+    # The docker_container list wire: a list whose members are all
+    # scalars keeps the historical stringify-then-JSON form, while a
+    # list with dict/nested members (mounts:, networks:,
+    # device_*_bps:) travels as its native JSON - stringifying those
+    # would crush each dict to its to_s text (issue #2529).
+    private def self.docker_container_list_wire(items : Array(YAML::Any)) : String
+      if items.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
+        YAML::Any.new(items).to_json
+      else
+        items.map { |item| stringify_value(item) }.to_json
+      end
+    end
+
     # Whether the YAML-octal rescue for an integer mode:/directory_mode:
     # literal should fire for this module. The rescue exists for the
     # permission-style modules whose argspec declares the option
@@ -9579,7 +9592,7 @@ module Krikri
             entries = value.as_a.map { |item| stringify_value(item) }
             params[key.to_s] = entries.to_json
           elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
-                {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels"}.includes?(key.to_s) && value.as_a?
+                {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
             # community.docker's docker_container takes `command` as an
             # ansible-type `raw` option (a list reaches the daemon as
             # the argv list verbatim; `entrypoint`, `volumes` and
@@ -9594,8 +9607,7 @@ module Krikri
             # containing a comma into two.
             # JSON-encoded here; DockerContainerPlugin's own
             # #literal_list_param decodes it back into an Array(String).
-            docker_list_items = value.as_a.map { |item| stringify_value(item) }
-            params[key.to_s] = docker_list_items.to_json
+            params[key.to_s] = docker_container_list_wire(value.as_a)
           elsif RAW_COMMAND_MODULES.includes?(module_name) && key.to_s == "argv" && value.as_a?
             # `argv:` (command:'s list form, Ansible's own way to
             # avoid shell quoting entirely) has the identical comma-
