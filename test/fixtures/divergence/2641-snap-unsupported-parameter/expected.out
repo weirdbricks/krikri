@@ -1,0 +1,30 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Snap #23.0] **************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.snap) module: clasisc. Supported parameters include: channel, classic, dangerous, name, options, state.
+Origin: <WORK>/playbook.yml:17:7
+
+15     # t0:dangerous); that half is left out because its message is
+16     # unpinnable - see NOTES.md.
+17     - name: 'Snap #23.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.snap) module: clasisc. Supported parameters include: channel, classic, dangerous, name, options, state."}
+...ignoring
+
+TASK [Snap #33.1] **************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:28:7
+
+26     # valid channel/options list beside it (so the unsupported-parameter
+27     # path is not the first error - `name` being missing is).
+28     - name: 'Snap #33.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

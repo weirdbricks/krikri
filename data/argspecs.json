@@ -12096,6 +12096,45 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.general.snap": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "list",
+    "required": true,
+    "elements": "str"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "present",
+     "enabled",
+     "disabled"
+    ],
+    "default": "present"
+   },
+   "classic": {
+    "type": "bool",
+    "default": false
+   },
+   "channel": {
+    "type": "str"
+   },
+   "options": {
+    "type": "list",
+    "elements": "str"
+   },
+   "dangerous": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
  "community.general.sudoers": {
   "mutually_exclusive": [
    [
