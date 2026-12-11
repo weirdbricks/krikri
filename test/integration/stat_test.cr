@@ -74,7 +74,10 @@ describe "stat plugin" do
     result = PluginSpecHelper.run("stat", {"path" => path, "get_selinux_context" => "true"})
     context = result["stat"]["selinux_context"].as_a
 
-    context.size.must_equal(4)
+    # AnsibleModule#selinux_initial_context is [None, None, None] and only
+    # appends a 4th placeholder when the policy is MLS-enabled, so a
+    # non-SELinux host answers THREE nulls (issue #2644).
+    context.size.must_equal(3)
     context.each { |part| falsey?(part.as_s?) }
   end
 
@@ -116,6 +119,16 @@ describe "stat plugin" do
     stat["isreg"].as_bool.must_equal(false)
     stat["lnk_source"].as_s.must_equal(target)
     stat.as_h.has_key?("checksum").must_equal(false)
+
+    # stat.py inserts lnk_source, then lnk_target, then the owner names -
+    # a `{{ r.stat | to_json }}` renders that insertion order verbatim
+    # (issue #2644: krikri emitted pw_name, gr_name, lnk_target,
+    # lnk_source).
+    keys = stat.as_h.keys
+    keys.index!("lnk_source").must_equal(keys.index!("executable") + 1)
+    keys.index!("lnk_target").must_equal(keys.index!("lnk_source") + 1)
+    keys.index!("pw_name").must_equal(keys.index!("lnk_target") + 1)
+    keys.index!("gr_name").must_equal(keys.index!("pw_name") + 1)
   end
 
   # Ansible reports lnk_source as os.path.realpath(b_path), which never
