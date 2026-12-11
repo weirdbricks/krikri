@@ -1,6 +1,15 @@
 
 PLAY [localhost] ***************************************************************
 
+TASK [Seed the target with a known mode] ***************************************
+--- before
++++ after: <WORK>/existing.txt
+@@ -0,0 +1,2 @@
++alpha
++beta
+
+changed: [localhost]
+
 TASK [lineinfile #1 already correct, --diff] ***********************************
 ok: [localhost]
 
@@ -39,5 +48,5 @@ ok: [localhost] => {
 }
 
 PLAY RECAP *********************************************************************
-localhost                  : ok=6    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+localhost                  : ok=7    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
 

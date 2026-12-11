@@ -20,6 +20,17 @@
   connection: local
   gather_facts: false
   tasks:
+    # The case runs under --check and <WORK> is a fresh copy of this case
+    # directory, so seed the target for real with an explicit mode: the
+    # transcript must not encode the recording host's umask (the sibling
+    # attribute-diff-entry case uses the same seed pattern).
+    - name: Seed the target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\nbeta\n"
+        dest: '{{ playbook_dir }}/existing.txt'
+        mode: '0644'
+      check_mode: false
+
     - name: 'lineinfile #1 already correct, --diff'
       ansible.builtin.lineinfile:
         path: '{{ playbook_dir }}/existing.txt'
