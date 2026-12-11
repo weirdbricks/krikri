@@ -3281,7 +3281,7 @@ module Krikri
           executed_count += 1
           merge_ansible_facts(fact_hosts.try(&.[idx]) || host, result, task.module_name.ends_with?("set_fact"), task)
 
-          changed = result["changed"]?.try(&.as_bool) || false
+          changed = Krikri.result_changed_flag(result)
           failed = Krikri.result_failed_flag(result)
           any_changed ||= changed
           any_failed ||= failed
@@ -3860,7 +3860,7 @@ module Krikri
     # Spelled as explicit returns, NOT as one if/elsif expression whose
     # value the method returns: Crystal 1.22.3 miscompiles that shape under
     # `--release` when the return is a nilable tuple with a nilable member
-    # (here `{String?, Int32, Int32}?`; a non-nilable outer tuple, a
+    # (here `{String?, Int32, Float64}?`; a non-nilable outer tuple, a
     # non-nilable member or a plain nilable scalar all compiled correctly).
     # With every condition false it still returned the third branch's tuple,
     # so EVERY task took the attempt-loop path in execute_task: a
@@ -3872,7 +3872,7 @@ module Krikri
     # on debug, same commit. Reproducer reported upstream as
     # crystal-lang/crystal#18046; keep the explicit returns until that is
     # fixed and a release-built corpus replay is green without them.
-    private def retry_plan(task : Task) : {String?, Int32, Int32}?
+    private def retry_plan(task : Task) : {String?, Int32, Float64}?
       if until_condition = task.until_condition
         return {until_condition, task.retries, task.delay}
       end
@@ -3963,7 +3963,7 @@ module Krikri
       item_label : String? = nil,
       attempt_body : Proc(JSON::Any?)? = nil,
       retry_attempts : Int32? = nil,
-      retry_delay : Int32? = nil,
+      retry_delay : Float64? = nil,
     ) : JSON::Any?
       register_name = task.register
       # Real task_executor's attempt loop (task_executor.py): total runs =
@@ -3998,7 +3998,7 @@ module Krikri
       end
       if raw = task.delay_template
         begin
-          delay_value = templated_retry_int(raw, delay_value, "delay", host, vars_context)
+          delay_value = templated_retry_float(raw, delay_value, host, vars_context)
         rescue ex : UndefinedVariableError
           return retry_keyword_failure_result(task, host, vars_context, ex)
         end
@@ -4024,7 +4024,7 @@ module Krikri
       end
       total_runs = 1 + (retries_value < 0 ? 0 : retries_value)
       # Real clamps a negative delay to 1.
-      delay = delay_value < 0 ? 1 : delay_value
+      delay = delay_value < 0 ? 1.0 : delay_value
       result = nil
       attempt = 0
       condition_met = false
@@ -4357,6 +4357,20 @@ module Krikri
     # filter, syntax) keeps the parsed default: failing those here would
     # turn an evaluator coverage gap into a task failure real reports
     # differently.
+    # The delay twin of templated_retry_int: Ansible's delay field is
+    # a float, so a templated fractional delay keeps its fraction.
+    private def templated_retry_float(raw : String, fallback : Float64, host : Host, vars_context : Hash(String, JSON::Any)) : Float64
+      rendered = begin
+        VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
+      rescue e : UndefinedVariableError
+        raise TaskKeywordError.new("delay", e.message)
+      rescue
+        return fallback
+      end
+      stripped = rendered.strip
+      stripped.to_f? || raise KeywordIntError.new("delay", stripped)
+    end
+
     private def templated_retry_int(raw : String, fallback : Int32, keyword : String, host : Host, vars_context : Hash(String, JSON::Any)) : Int32
       rendered = begin
         VarSubstitutor.new(vars: vars_context, host_name: host.name).substitute(raw, strict: true)
@@ -4390,7 +4404,7 @@ module Krikri
       task : Task,
       host : Host,
       vars_context : Hash(String, JSON::Any),
-      plan : {String?, Int32, Int32},
+      plan : {String?, Int32, Float64},
       exec_host : Host = host,
     )
       result = run_until_retries(task, host, vars_context, plan[0], exec_host,
@@ -4431,7 +4445,7 @@ module Krikri
         return
       end
 
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
       # Same rule as the plain and looped paths: a result ansible books
       # as failed never notifies - an until: that ran out of retries on a

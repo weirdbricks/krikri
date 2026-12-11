@@ -51,10 +51,43 @@ module Krikri
   # podman-diff async_status cases), and a hard as_bool cast crashes the
   # executor on it. 0 is falsy, 1 truthy, matching Python.
   def self.result_failed_flag(result : JSON::Any) : Bool
-    case raw = result["failed"]?.try(&.raw)
-    when Bool  then raw
-    when Int64 then raw != 0
-    else            false
+    # Python truthiness of the wire value: the controller converts
+    # `failed` through bool(), so "0"/"yes"/[]-vs-[1] read exactly as
+    # Python reads them (live-verified vs 2.21.6 on async_status job
+    # files; the async launch's integer 0 is the falsy case that
+    # first needed this).
+    value = result["failed"]?
+    return false unless value
+    case raw = value.raw
+    when Nil                     then false
+    when Bool                    then raw
+    when Int64                   then raw != 0
+    when Float64                 then raw != 0.0
+    when String                  then !raw.empty?
+    when Array(JSON::Any)        then !raw.empty?
+    when Hash(String, JSON::Any) then !raw.empty?
+    else                              false
+    end
+  end
+
+  # A result's "changed" verdict read the way Ansible's task-result
+  # `changed` property reads it - Python truthiness of whatever the
+  # wire carried, so an async_status job file's native "yes"/1/"" (or
+  # a module's own non-bool changed) displays and stats exactly as
+  # real does instead of dying on a bool cast (live-verified vs
+  # 2.21.6: changed: "yes" prints `changed:`, "" prints `ok:`).
+  def self.result_changed_flag(result : JSON::Any) : Bool
+    value = result["changed"]?
+    return false unless value
+    case raw = value.raw
+    when Nil                     then false
+    when Bool                    then raw
+    when Int64                   then raw != 0
+    when Float64                 then raw != 0.0
+    when String                  then !raw.empty?
+    when Array(JSON::Any)        then !raw.empty?
+    when Hash(String, JSON::Any) then !raw.empty?
+    else                              false
     end
   end
 
@@ -372,7 +405,7 @@ module Krikri
     # against 2.21.6, issue #2526: the remote_tmp fallback warning a
     # check-mode-skipped `command:` emitted under a become_user with no
     # creatable home still reached the console, and only then the skip).
-    def self.emit_result_warnings(result : JSON::Any) : Nil
+    def self.emit_result_warnings(result : JSON::Any, module_name : String? = nil) : Nil
       result["warnings"]?.try(&.as_a?).try &.each do |warning|
         # ansible-core 2.20's warnings wire form is a WarningSummary event
         # tree ({"event": {"msg": "hello"}, "__ansible_type": "WarningSummary"}),
@@ -384,8 +417,76 @@ module Krikri
             text = eh["msg"]?.try(&.as_s?) || text
           end
         end
+        # A field-conversion warning (the async_status job-file
+        # conversions) prints its full block: the one-line text, the
+        # Origin line, the raw value and the help text, as ONE
+        # display.warning call (trailing blank line included) -
+        # live-verified vs 2.21.6. The raw value rides the sibling
+        # `_ansible_conversion_obj` marker the plugin sets.
+        if text.starts_with?("Value for result key '") &&
+           (obj = result["_ansible_conversion_obj"]?.try(&.as_h?)) &&
+           (entry = obj[text]?)
+          full = conversion_block_text(text, entry)
+          line = "[WARNING]: #{full}"
+          claim_dedupe(@@warned_texts, line) do
+            emit_warning_stderr(line.colorize(:light_magenta).to_s)
+            # A multi-line warning message carries a trailing blank
+            # line (Display adds it for embedded newlines).
+            emit_warning_stderr("")
+          end
+          next
+        end
+        # A non-string leftover item (the deprecations conversion's
+        # raw captured value) crashes the callback's .event read the
+        # way real reports it - and the crash aborts that callback's
+        # whole warnings walk, so the stringified tail item after it
+        # never prints (live-verified vs 2.21.6: the dispatch failure
+        # warning is the last line, no [WARNING]: 123 follows).
+        unless warning.as_s? || warning.as_h?
+          emit_display_warning(callback_dispatch_failure_text(module_name, warning))
+          break
+        end
         emit_display_warning(text)
       end
+    end
+
+    # The full display block for one field-conversion warning: the
+    # one-line text, Origin: <unknown>, the raw obj dump and the
+    # help_text sentence, joined the way Display.warning renders a
+    # multi-line message (one [WARNING] header, blank lines inside).
+    private def self.conversion_block_text(line : String, obj : JSON::Any) : String
+      key = line[/result key '([^']+)'/, 1]? || ""
+      type_name = line[/of type (.+?) was/, 1]? || ""
+      help = if line.includes?("was converted to bool.")
+               "bool"
+             elsif line.includes?("was converted to int.")
+               "int"
+             elsif line.includes?("was converted to list.")
+               "list"
+             else
+               type_name
+             end
+      "#{line}\nOrigin: <unknown>\n\n#{conversion_obj_dump(obj)}\n\nValues for result key '#{key}' must be of type #{help}."
+    end
+
+    private def self.conversion_obj_dump(value : JSON::Any) : String
+      case raw = value.raw
+      when Int64, Float64                            then raw.to_s
+      when String                                    then raw
+      when Hash(String, JSON::Any), Array(JSON::Any) then python_repr(value)
+      when Bool                                      then raw ? "True" : "False"
+      else                                                "None"
+      end
+    end
+
+    # The callback dispatch failure real prints when a warnings item
+    # is not a WarningSummary (its .event read raises): the module
+    # name is the task's, carried on the result by the display call.
+    private def self.callback_dispatch_failure_text(module_name : String?, item : JSON::Any) : String
+      # The callback name follows the verdict (on_ok vs on_failed) and
+      # the module is the task's own action name - hardcoding either
+      # here would misname every other module's leftover item.
+      "Callback dispatch 'v2_runner_on_ok' failed for plugin 'default': '#{AsyncJobs.type_name(item)}' object has no attribute 'event'"
     end
 
     # A loop_control.label that cannot template: ansible-core 2.21's
@@ -1452,13 +1553,13 @@ module Krikri
       # no_log censors it along with the rest of the result, and the
       # oneline callback renders its own, so each of those keeps its own
       # later handling below.
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
       if diff_mode && changed && !failed && !no_log && !Krikri::Oneline.enabled? && result["diff"]?
         display_diff(result["diff"])
       end
 
-      emit_result_warnings(result)
+      emit_result_warnings(result, module_name)
       # The facts gatherer's interpreter-DISCOVERY warnings (controller-side
       # Display warnings in real, never result keys) ride an internal
       # marker on an explicit `setup:` task's result - emit and strip here,
@@ -1522,6 +1623,13 @@ module Krikri
       # deprecations (see module_crash_result?).
       unless module_crash_result?(result)
         result["_ansible_core_deprecations"]?.try(&.as_a?).try &.each do |deprecation|
+          text = deprecation.as_s? || deprecation.to_s
+          emit_core_deprecation(text)
+        end
+        # An async_status job file's converted deprecations print the
+        # same way (the callback walks the result's deprecations after
+        # its warnings).
+        result["_ansible_job_deprecations"]?.try(&.as_a?).try &.each do |deprecation|
           text = deprecation.as_s? || deprecation.to_s
           emit_core_deprecation(text)
         end
@@ -2164,6 +2272,16 @@ module Krikri
       # A plugin whose block text differs from the fatal msg (fetch's slurp
       # failure) hands the block its own text via _ansible_error_detail.
       msg = result["_ansible_error_detail"]?.try(&.as_s?) || msg
+      # An async_status job-file failure hands the block its bare detail
+      # (the module's own msg, or "Unknown error." when it carried none
+      # usable) via _ansible_error_detail_plain: the generic chain below
+      # wraps it in the Module failed. segment, exactly as real's
+      # is_module=false-but-result-failed path does (live-verified vs
+      # 2.21.6 - the fatal dump keeps the file's msg, the block reads
+      # "Module failed: <detail>").
+      if (plain = result["_ansible_error_detail_plain"]?.try(&.as_s?)) && plain
+        msg = plain
+      end
       # failed_when: turned an otherwise successful module result into a
       # failure: real replaces the result's exception with a fixed event, so
       # the block is the action-level chain carrying that wording whatever
@@ -3883,7 +4001,7 @@ module Krikri
     end
 
     def self.display_adhoc_result(host : Host, result : JSON::Any, diff_mode : Bool = false, module_name : String? = nil) : Nil
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
       unreachable = result["unreachable"]?.try(&.as_bool) || false
 
@@ -4283,7 +4401,7 @@ module Krikri
     # toward the host's failure tally - matching Ansible, where an
     # ignored failure doesn't fail the play or the process exit code.
     def self.update_stats(stats : Hash(String, Int32), result : JSON::Any, ignore_errors : Bool = false) : Nil
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
 
       if failed && !ignore_errors
@@ -4557,9 +4675,9 @@ module Krikri
         end
         censored = JSON.parse({
           "censored" => "the output has been hidden due to the fact that 'no_log: true' was specified for this result",
-          "changed"  => result["changed"]?.try(&.as_bool) || false,
+          "changed"  => Krikri.result_changed_flag(result),
         }.to_json)
-        changed = result["changed"]?.try(&.as_bool) || false
+        changed = Krikri.result_changed_flag(result)
         if Krikri.result_failed_flag(result)
           puts "#{host.name} | FAILED! => #{ResultDisplay.dump_oneline_json(censored)}".colorize(:red)
         else
@@ -4568,7 +4686,7 @@ module Krikri
         return
       end
 
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
 
       if result["skipped"]?.try(&.as_bool) && !failed

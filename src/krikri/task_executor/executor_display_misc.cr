@@ -1166,7 +1166,11 @@ module Krikri
     # failed: (or a non-zero rc), which is exactly what Ansible's callback
     # branches on to pick ASYNC FAILED over ASYNC OK.
     private def async_job_failed?(status : JSON::Any) : Bool
-      status["failed"]?.try(&.as_bool?) || (status["rc"]?.try(&.as_i?) || 0) != 0
+      # Real's task-result verdict (live-verified vs 2.21.6): an
+      # explicit `failed:` by Python truthiness, else a native
+      # `rc != 0` - rc "0" fails, 0.0/False pass, a null failed is no
+      # verdict at all. The poll callback branches on the same verdict.
+      AsyncJobs.job_failed?(status)
     end
 
     # Ansible's poll>0 final registered shape (live-verified via
@@ -1187,9 +1191,16 @@ module Krikri
     # `stderr`/`stderr_lines`, an empty one leaves the wrapper's "" and []
     # in place (issue #2122).
     private def async_status_wrapped_result(jid : String, status : JSON::Any, results_file : String? = nil, module_stderr : String? = nil) : JSON::Any
+      # The same merge the async_status plugin performs (the module's
+      # started/finished rules, the action's bool() coercion, the jid
+      # overwrite only for a file with no `started`) - the poll loop
+      # IS an async_status poll, so the shapes must never drift. Our
+      # own job files always carry a bool finished already (the
+      # __async_run writer appends it), so the coercion is identity
+      # here; a started-only-or-unstarted file follows the module rule.
       merged = JSON.parse({
-        "started"        => true,
-        "finished"       => true,
+        "started"        => AsyncJobs.module_started?(status),
+        "finished"       => AsyncJobs.module_finished?(status),
         "stdout"         => "",
         "stderr"         => "",
         "stdout_lines"   => [] of String,
@@ -1197,12 +1208,15 @@ module Krikri
         "ansible_job_id" => jid,
         "results_file"   => results_file || AsyncJobs.status_path(jid),
       }.to_json).as_h
+      if (hash = status.as_h?) && !hash.has_key?("started")
+        merged["ansible_job_id"] = JSON::Any.new(jid)
+      end
       status.as_h.each do |key, value|
+        next if %w[started finished].includes?(key)
         merged[key] = value
       end
-      if (captured = module_stderr) && !captured.empty?
+      if (captured = module_stderr) && !captured.empty? && !status.as_h.has_key?("stderr")
         merged["stderr"] = JSON::Any.new(captured)
-        merged["stderr_lines"] = JSON.parse(PluginHelpers::AnsibleSplitlines.split(captured).to_json)
       end
       JSON::Any.new(merged)
     end

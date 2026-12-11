@@ -56,7 +56,7 @@ module Krikri
   module ResultShape
     extend self
 
-    private LEAD_KEYS = %w[changed failed unreachable skipped warnings deprecations ansible_facts exception finished msg rc diff]
+    private LEAD_KEYS = %w[changed failed unreachable skipped warnings deprecations ansible_facts exception finished msg rc ansible_job_id diff]
 
     # The skip verdict's own body keys: a skipped result carries them
     # right after the declared-field lead (2.21.6: a when:-skipped solo

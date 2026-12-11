@@ -532,7 +532,7 @@ module Krikri
       # silently dropped the second handler ("Load rules" never ran,
       # `augenrules --load` never re-applied the just-regenerated
       # rules).
-      changed = result["changed"]?.try(&.as_bool) == true
+      changed = Krikri.result_changed_flag(result)
       # A handler's own result goes through the same strategy branch as a
       # task's, so a failed handler notifies nothing else either.
       if changed && !Krikri.result_failed_flag(result) && (notify_list = handler.notify)
@@ -643,7 +643,7 @@ module Krikri
             ))
             dump = JSON::Any.new({
               "ansible_loop_var" => JSON::Any.new(loop_var || "item"),
-              "changed"          => JSON::Any.new(result["changed"]?.try(&.as_bool) || false),
+              "changed"          => JSON::Any.new(Krikri.result_changed_flag(result)),
               "msg"              => JSON::Any.new(unreachable_msg),
               "unreachable"      => JSON::Any.new(true),
             })
@@ -671,7 +671,7 @@ module Krikri
         next if result["skipped"]?.try(&.as_bool)
 
         executed_count += 1
-        any_changed ||= result["changed"]?.try(&.as_bool) || false
+        any_changed ||= Krikri.result_changed_flag(result)
         any_failed ||= Krikri.result_failed_flag(result)
         ResultDisplay.display_result(host, result, resolve_task_diff_mode(handler, base_vars_context), item_label: include_item_display_label(handler, item, vars_context, host), ignore_errors: resolve_task_ignore_errors(handler, base_vars_context), no_log: resolve_task_no_log(handler, base_vars_context), module_name: handler.module_name, delegate_target: delegate_display_target(handler, host, base_vars_context), source_task: handler, loop_item: item, loop_var_name: loop_var, loop_index_var: index_var, loop_index: idx)
       end

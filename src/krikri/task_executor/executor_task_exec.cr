@@ -1861,7 +1861,7 @@ module Krikri
       # identical occurrence gets silently skipped once any of these
       # flowed through.
       mark_role_dep_ran(task, host)
-      changed = result["changed"]?.try(&.as_bool) || false
+      changed = Krikri.result_changed_flag(result)
       failed = Krikri.result_failed_flag(result)
       # ansible only reads a task's notify: in its strategy's branch for
       # a result that is none of failed/unreachable/skipped: a task that
@@ -3995,6 +3995,19 @@ module Krikri
         final_params["_ansible_action_facts"] = (!task.delegate_to || task.delegate_facts?).to_s
       end
 
+      # The async_status ACTION plugin computes _async_dir itself from
+      # the shell option (its `ansible_async_dir` var outranks
+      # ANSIBLE_ASYNC_DIR and the ini tier) and hands it to the module
+      # as a reserved param - the plugin process cannot see the play's
+      # vars, so the resolved value rides the wire the same way. Only
+      # when the var is actually set: an unset var leaves the plugin's
+      # own env/ini/default resolution in charge.
+      if PluginManager.simple_plugin_name(task.module_name) == "async_status" &&
+         (async_dir_var = vars_context["ansible_async_dir"]?.try(&.as_s?)) &&
+         !async_dir_var.empty?
+        final_params["_async_dir"] = async_dir_var
+      end
+
       # Binary (invalid-UTF-8) param values - a slurp+b64decode'd authkey
       # templated into `copy: content:` (bloxberg.corosync_pacemaker, issue
       # #835) - cannot ride the JSON wire raw: the plugin process's
@@ -5164,14 +5177,26 @@ module Krikri
       # result (the changed_when/failed_when eval context).
       return JSON::Any.new(result_hash) if omit_command_lines || result_hash.has_key?("_ansible_omit_command_lines")
 
-      if stdout = result_hash["stdout"]?.try(&.as_s)
-        stdout_lines = ansible_splitlines(stdout).map { |line| JSON::Any.new(line) }
-        result_hash["stdout_lines"] = JSON::Any.new(stdout_lines)
+      # Only derive a *_lines companion the result does not already
+      # carry (real's as_result_dict guard): a job file's own
+      # stdout_lines - even null - rides verbatim over the derived
+      # split, and a falsy non-string stdout derives the empty list
+      # while a truthy non-string one crashed earlier in the result
+      # build, never reaching this derivation.
+      if !result_hash.has_key?("stdout_lines") && result_hash.has_key?("stdout")
+        stdout = result_hash["stdout"]
+        text = stdout.as_s? || (Krikri::AsyncJobs.python_truthy?(stdout) ? nil : "")
+        if text
+          result_hash["stdout_lines"] = JSON::Any.new(ansible_splitlines(text).map { |line| JSON::Any.new(line) })
+        end
       end
 
-      if stderr = result_hash["stderr"]?.try(&.as_s)
-        stderr_lines = ansible_splitlines(stderr).map { |line| JSON::Any.new(line) }
-        result_hash["stderr_lines"] = JSON::Any.new(stderr_lines)
+      if !result_hash.has_key?("stderr_lines") && result_hash.has_key?("stderr")
+        stderr = result_hash["stderr"]
+        text = stderr.as_s? || (Krikri::AsyncJobs.python_truthy?(stderr) ? nil : "")
+        if text
+          result_hash["stderr_lines"] = JSON::Any.new(ansible_splitlines(text).map { |line| JSON::Any.new(line) })
+        end
       end
 
       JSON::Any.new(result_hash)
@@ -5206,6 +5231,11 @@ module Krikri
       # The retry loop's "module succeeded, until never matched" marker has
       # to be read BEFORE the blanket _ansible_* strip below.
       no_exception_backfill = result_hash.has_key?("_ansible_no_exception_backfill")
+      # An async_status result's registered order is its ACTION merge
+      # order (the seeded base dict with the job file merged over it),
+      # which the generic field-lead restack would scramble (the
+      # started/stdout block would sink behind the tail) - the plugin
+      # marks exactly those results to keep their wire order.
       result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
       # ansible-core 2.21's UnifiedTaskResult export: `changed` and
       # `failed` are plain bool properties - EVERY exported result carries
@@ -5272,7 +5302,14 @@ module Krikri
     private def backfill_failure_exception(hash : Hash(String, JSON::Any), suppress : Bool = false) : Nil
       return if suppress
       return if hash.has_key?("exception")
-      return if hash["failed"]?.try(&.as_bool?) == false
+      # A native non-bool failed that reads falsy (the async_status
+      # job-file shapes: failed: 0/""/null) is no failure at all, so
+      # no exception placeholder - its truthiness, not its type, is
+      # the verdict (live-verified vs 2.21.6).
+      failed = hash["failed"]?
+      return unless failed
+      return unless Krikri.result_failed_flag(JSON::Any.new({"failed" => failed} of String => JSON::Any)) ||
+        (failed.raw.is_a?(Bool) && failed.as_bool)
       hash["exception"] = JSON::Any.new("(traceback unavailable)")
     end
 

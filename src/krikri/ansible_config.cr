@@ -91,6 +91,14 @@ module Krikri
       end
     end
 
+    # One ini path value unfracked the way every other path setting
+    # here is (~ expansion, {{CWD}}, relative against the config
+    # file's directory) - for consumers that resolve a shell-option
+    # path tier themselves instead of reading it through a getter.
+    def self.resolve_ini_path(value : String) : String
+      resolve_path(value, ini_base_dir)
+    end
+
     private def self.values : Hash(String, String)
       if cached = @@values
         return cached
