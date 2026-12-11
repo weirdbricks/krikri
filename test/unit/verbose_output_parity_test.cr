@@ -110,7 +110,10 @@ describe "verbose output parity" do
       Krikri::RunOptions.verbosity = 1
       result = JSON.parse(%({"changed": false, "rc": 0, "stdout": "hello"}))
       out = capture_output { Krikri::ResultDisplay.display_result(host, result, false, module_name: "ansible.builtin.command") }
-      out.must_equal(%(ok: [localhost] => {"changed": false, "rc": 0, "stdout": "hello"}\n))
+      # 2.21.6 derives stdout_lines for every result carrying stdout before
+      # the callback dumps it (live-verified at -v on a command: task:
+      # `..., "stdout": "hello", "stdout_lines": ["hello"]}`) - issue #2653.
+      out.must_equal(%(ok: [localhost] => {"changed": false, "rc": 0, "stdout": "hello", "stdout_lines": ["hello"]}\n))
     end
 
     it "merges loop keys into a looped ok dump" do

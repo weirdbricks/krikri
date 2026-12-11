@@ -9537,6 +9537,22 @@ module Krikri
             # _AnsibleTaggedDict/_AnsibleTaggedList) while every demotion
             # site reduces it to the same plain text anything else saw.
             params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "community.general.flatpak" || module_name == "flatpak") && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+            # flatpak's name: is type:list (elements:str) and its
+            # remote/method/state/executable options are type:str, so a YAML
+            # mapping/list there fails argspec as a type error - "argument
+            # 'name' is of type dict and we were unable to convert to list:
+            # ..." - or is converted with Python's str() and echoed as the
+            # repr "{'a': 'b'}"/"['a', 'b']" in the choices message and the
+            # executed command ("Executable '{'a': 'b'}' was not found on
+            # the system."). The generic wires below hand the plugin bare
+            # JSON text ("{\"a\":\"b\"}"), indistinguishable from a
+            # user-authored string, so both shapes diverged (live-verified
+            # vs 2.21.6, issue #2653). NON_STRING_PARAM_PREFIX keeps the
+            # native container reachable for FlatpakPlugin's own checks
+            # while every demotion site reduces it to the same plain text
+            # anything else saw - the hostname/dnf seam above.
+            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif module_name == "ansible.builtin.set_fact" && fact_literal_scalar?(value)
             # A literal (non-templated) YAML SCALAR set_fact value keeps its
             # YAML type across the strings-only param wire the same way a

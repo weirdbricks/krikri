@@ -1,0 +1,30 @@
+#!/bin/sh
+# The `flatpak` CLI community.general.flatpak shells out to, answering the
+# three probes the module makes. A corpus case may only read inside its own
+# scratch tree, so nothing is installed: `install`/`update`/`uninstall`
+# just succeed, and the fixed `list` output is what the module's name
+# matching reads.
+case "$1" in
+  --version)
+    echo "Flatpak 1.16.6"
+    exit 0
+    ;;
+  list)
+    case " $* " in
+      *" --columns=application "*)
+        printf 'org.gnome.gedit\ncom.github.PintaProject.Pinta\n'
+        ;;
+      *" --app "*)
+        printf 'org.gnome.gedit\ncom.github.PintaProject.Pinta\n'
+        ;;
+      *)
+        printf 'gedit\torg.gnome.gedit\t51.1\tstable\nPinta\tcom.github.PintaProject.Pinta\t3.1.2\tstable\n'
+        ;;
+    esac
+    exit 0
+    ;;
+  install|update|uninstall)
+    exit 0
+    ;;
+esac
+exit 0

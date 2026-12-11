@@ -273,4 +273,47 @@ describe "flatpak plugin" do
       "Supported parameters include: executable, method, name, no_dependencies, remote, state."
     )
   end
+
+  # AnsibleModule's type checks run in spec declaration order before the
+  # choices checks, and only errors[0] is reported (live-verified against
+  # 2.21.6 + community.general 12.5.0, issue #2653).
+  it "fails a None name with check_type_list's wording" do
+    result = PluginSpecHelper.run("flatpak", {"name" => Krikri::NONE_SENTINEL})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "argument 'name' is of type NoneType and we were unable to convert to list: " \
+      "<class 'NoneType'> cannot be converted to a list")
+  end
+
+  it "fails a dict name with check_type_list's wording ahead of a bad bool" do
+    result = PluginSpecHelper.run("flatpak", {
+      "name"            => Krikri::NON_STRING_PARAM_PREFIX + %({"a": "b"}),
+      "no_dependencies" => "notabool",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "argument 'name' is of type dict and we were unable to convert to list: " \
+      "<class 'dict'> cannot be converted to a list")
+  end
+
+  it "echoes a container-valued method as Python's repr" do
+    result = PluginSpecHelper.run("flatpak", {
+      "name"   => "app",
+      "method" => Krikri::NON_STRING_PARAM_PREFIX + %({"a": "b"}),
+    })
+
+    result["msg"].as_s.must_equal("value of method must be one of: user, system, got: {'a': 'b'}")
+  end
+
+  it "echoes a container-valued executable as Python's repr" do
+    result = PluginSpecHelper.run("flatpak", {
+      "name"       => "app",
+      "executable" => Krikri::NON_STRING_PARAM_PREFIX + %({"a": "b"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Executable '{'a': 'b'}' was not found on the system.")
+  end
 end
