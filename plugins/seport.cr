@@ -26,8 +26,19 @@ module Krikri
   # - setype: required. The SELinux port type to assign.
   # - state: default "present". present adds/reassigns the mapping;
   #   absent removes it (only if it currently belongs to setype).
+  # - reload: default true. Real hands it to seobject's set_reload, i.e.
+  #   whether the running policy is reloaded after the commit; `semanage
+  #   port` always reloads on commit, so it has no CLI equivalent here.
+  # - local: default false. Work with local modifications only: it
+  #   narrows the record set the changed verdict reads, not the write.
   # - ignore_selinux_state: default false. Skips the "SELinux enabled"
   #   pre-check.
+  #
+  # The behaviour below tracks the community.general release krikri's
+  # rounds pin (12.5.0), which decides changed by EXACT membership in the
+  # (setype, proto) entry list; the range-containment rule newer releases
+  # grew (_port_is_covered) would report an already-covered range as ok
+  # where the pinned module reports it changed (issue #2656).
   class SeportPlugin < BasePlugin
     def execute : PluginResult
       ports_param = @params["ports"]?
@@ -35,9 +46,6 @@ module Krikri
 
       proto = @params["proto"]?
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: proto") unless proto
-
-      setype = @params["setype"]?
-      return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: setype") unless setype
 
       setype = @params["setype"]?
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: setype") unless setype
@@ -101,7 +109,16 @@ module Krikri
       ports = ports_param.gsub(/[\[\]"]/, "").split(',').map(&.strip).reject(&.empty?)
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: ports") if ports.empty?
 
-      listing = remote_exec("semanage port -l")
+      # `local: true` narrows WHICH records the changed verdict reads:
+      # real passes it to seobject's get_all_by_type(locallist=local), so
+      # a port the shipped policy already covers is still "changed" for
+      # local: true (live-verified on Rocky 10 with community.general
+      # 12.5.0: `ports: 22, setype: ssh_port_t, local: true` is changed
+      # while the same task with local: false is ok). `semanage port -l
+      # -C` is that same local-only record set - the added record shows
+      # up there and the local listing is empty again once it is deleted.
+      local = true?(@params["local"]?)
+      listing = remote_exec(local ? "semanage port -l -C" : "semanage port -l")
       unless listing[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true, msg: "Failed to list SELinux port mappings: #{listing[:stderr]}")
       end
@@ -114,68 +131,81 @@ module Krikri
       # host and hits the mutation paths' own failure modes (issue #757).
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      # Real seport's queries work on (setype, proto) record lists whose
-      # entries are ports or ranges ("22", "1024-32767"): state=present is
-      # changed when the requested port/range is NOT fully covered by an
-      # entry of the TARGET type (_port_is_covered over
-      # get_all_by_type(setype, proto)), and state=absent is changed only
-      # when the port is an exact entry of the target type. The old
-      # containment-based "current type" lookup took the FIRST listing
-      # line whose range contained the port - on modern EL hosts
-      # reserved_port_t's 1-511 range sorts before ssh_port_t's exact
-      # "22", so an already-mapped port 22 took the modify path (a
-      # same-type semanage no-op that still reported changed), and a port
-      # with no exact record but inside another type's range (4999 inside
-      # unreserved_port_t's 1024-32767) took the modify path real semanage
-      # rejects with "ValueError: Port tcp/4999 is not defined".
+      # Both branches compare the requested text against the (setype,
+      # proto) entry list VERBATIM (`if port in ports_by_type`), never by
+      # range containment: community.general 12.5.0's seport.py has no
+      # _port_is_covered at all - a "20-30" request under
+      # reserved_port_t's "1-511" entry is changed, and a non-numeric
+      # `ports:` entry is compared as text (so state=absent on one is ok,
+      # never a parse failure). The entry strings are exactly what a
+      # `semanage port -l` line lists, one per port/range.
       records = parse_port_records(listing[:stdout])
-      target_records = records.select do |record|
-        record[:proto] == proto && record[:setype] == setype
+      entries = records.select { |record| record[:proto] == proto && record[:setype] == setype }.map { |record| record[:entry] }
+
+      # The add-vs-modify choice is real's semanage_port_get_type(): an
+      # EXACT (low, high, proto) lookup in get_all(), which reads the
+      # WHOLE store even when local: true narrowed the list above - and
+      # real only reaches it on the write path, so a --check run needs no
+      # second read either.
+      all_records = records
+      if local && !check_mode
+        full = remote_exec("semanage port -l")
+        return PluginResult.new(changed: false, failed: true, msg: "Failed to list SELinux port mappings: #{full[:stderr]}") unless full[:exit_code] == 0
+        all_records = parse_port_records(full[:stdout])
       end
 
       changed = false
       ports.each do |port|
+        if state == "absent"
+          # Real's delete branch: nothing to do unless the requested text
+          # is an exact entry of the target type. It never parses the
+          # entry, so a non-numeric one is simply ok.
+          next unless entries.includes?(port)
+          changed = true
+          next if check_mode
+          result = remote_exec("semanage port -d -t #{shell_single_quote(setype)} -p #{shell_single_quote(proto)} #{shell_single_quote(port)}")
+          return mutation_failure(result) unless result[:exit_code] == 0
+          next
+        end
+
+        # state=present: an exact entry of the target type already covers
+        # the request.
+        next if entries.includes?(port)
+        changed = true
+        next if check_mode
+
         request = parse_port_range(port)
         unless request
-          # Real seport's _parse_port_range int() failure, wrapped by
+          # Real's semanage_port_get_type int() parse, reached only on
+          # the write path (a --check run never gets here), wrapped by
           # fail_json's "ExceptionClass: message" prefix.
-          return PluginResult.new(changed: changed, failed: true,
+          return PluginResult.new(changed: false, failed: true,
             msg: "ValueError: invalid literal for int() with base 10: '#{port}'\n")
         end
-
-        if state == "absent"
-          next unless target_records.any? { |record| record[:entry] == port }
-          if check_mode
-            changed = true
-            next
-          end
-          result = remote_exec("semanage port -d -t #{shell_single_quote(setype)} -p #{shell_single_quote(proto)} #{shell_single_quote(port)}")
-          unless result[:exit_code] == 0
-            return PluginResult.new(changed: changed, failed: true, msg: "Failed to remove port #{port}/#{proto} from #{setype}: #{result[:stderr]}")
-          end
-          changed = true
-        else
-          next if target_records.any? { |record| record[:lo] <= request[:lo] && request[:hi] <= record[:hi] }
-          if check_mode
-            changed = true
-            next
-          end
-          # Real seport picks add vs modify from an EXACT (low, high,
-          # proto) record lookup (semanage_port_get_type), never from
-          # range containment: a port with no exact record takes the add
-          # path, which real semanage accepts even for ports an existing
-          # policy range covers.
-          exact = records.find { |record| record[:proto] == proto && record[:lo] == request[:lo] && record[:hi] == request[:hi] }
-          flag = exact ? "-m" : "-a"
-          result = remote_exec("semanage port #{flag} -t #{shell_single_quote(setype)} -p #{shell_single_quote(proto)} #{shell_single_quote(port)}")
-          unless result[:exit_code] == 0
-            return PluginResult.new(changed: changed, failed: true, msg: "Failed to set port #{port}/#{proto} to #{setype}: #{result[:stderr]}")
-          end
-          changed = true
-        end
+        exact = all_records.find { |record| record[:proto] == proto && record[:lo] == request[:lo] && record[:hi] == request[:hi] }
+        flag = exact ? "-m" : "-a"
+        result = remote_exec("semanage port #{flag} -t #{shell_single_quote(setype)} -p #{shell_single_quote(proto)} #{shell_single_quote(port)}")
+        return mutation_failure(result) unless result[:exit_code] == 0
       end
 
-      PluginResult.new(changed: changed, failed: false, msg: "")
+      # exit_json(**result) with seport.py's own dict: the four echoed
+      # params plus changed (issue #2656 - a registered seport result used
+      # to carry only changed/msg, so any later task reading .ports,
+      # .proto, .setype or .state saw an undefined attribute).
+      PluginResult.new(changed: changed, failed: false, msg: "",
+        ports: ports, proto: proto, setype: setype, state: state,
+        key_order: ["ports", "proto", "setype", "state", "changed"])
+    end
+
+    # A failing add/modify/delete, the way real reports it: seport.py's
+    # except clause re-raises libsemanage's own text through fail_json's
+    # "ExceptionClass: message" prefix, and `semanage`'s CLI prints that
+    # same text on its stderr - live-verified against 12.5.0 on Rocky 10,
+    # where both sides report "ValueError: Port tcp/22 is defined in
+    # policy, cannot be deleted\n". fail_json leaves changed false even
+    # when an earlier port of the same task was written.
+    private def mutation_failure(result : NamedTuple(exit_code: Int32, stdout: String, stderr: String)) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: result[:stderr])
     end
 
     # `semanage port -l` prints one type per line, e.g.
