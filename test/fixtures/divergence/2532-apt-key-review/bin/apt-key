@@ -1,0 +1,5 @@
+#!/bin/bash
+# apt-key double: the module resolves it in find_needed_binaries() and
+# lists the (empty) keyring; nothing is ever added because every task
+# below fails before the add, so the double only has to exist.
+exit 0

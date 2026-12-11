@@ -1,0 +1,63 @@
+---
+# apt_key: validation and failure shapes, pinned against ansible-core
+# 2.21.6 with a stub apt-key (see NOTES.md). The plays stop at the first
+# task by design where noted; each play below exercises one shape the
+# krikri plugin used to word differently.
+- hosts: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    # No id: and no material: ansible derives nothing and fails
+    # {"changed": false, "id": null, "msg": "Invalid key_id"} - krikri
+    # used to invent "Missing required parameter: url or data".
+    - name: present with neither id nor material
+      ansible.builtin.apt_key:
+        state: present
+      register: r_no_material
+      ignore_errors: true
+
+    - name: show the no-material result
+      ansible.builtin.debug:
+        var: r_no_material.msg
+
+    # A state: outside the choices fails argument-spec validation -
+    # before find_needed_binaries, before everything.
+    - name: bogus state
+      ansible.builtin.apt_key:
+        state: bogus
+        id: "0011223344556677"
+      register: r_bad_state
+      ignore_errors: true
+
+    - name: show the bad-state result
+      ansible.builtin.debug:
+        var: r_bad_state.msg
+
+    # Credentialed urls are masked in download failures (mask_url);
+    # krikri used to print the secret raw. Port 1 refuses instantly on
+    # both engines so no network is needed.
+    - name: credentialed url refused
+      ansible.builtin.apt_key:
+        url: "http://user:secret@127.0.0.1:1/key.asc"
+        state: present
+      register: r_credentialed
+      ignore_errors: true
+
+    - name: show the credentialed-url result
+      ansible.builtin.debug:
+        var: r_credentialed.msg
+
+    # A schemeless url dies standalone in fetch_url ("unknown url
+    # type: '<url>'", status: -1, url: <masked>) with no
+    # "Failed to download key at" prefix.
+    - name: schemeless url
+      ansible.builtin.apt_key:
+        url: "not a url"
+        state: present
+      register: r_schemeless
+      ignore_errors: true
+
+    - name: show the schemeless result
+      ansible.builtin.debug:
+        var: r_schemeless.msg

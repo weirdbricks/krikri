@@ -255,26 +255,295 @@ describe "apt_key plugin" do
     result["msg"].as_s.must_equal("parameters are mutually exclusive: data|file|keyserver|url")
   end
 
-  it "requires url or data when adding a key" do
+  it "fails with Invalid key_id (and id: null) when adding with no id: and no material (issue #2532)" do
+    # Real apt_key.py derives nothing from nothing, assigns r['id'] =
+    # None, then parse_key_id(None) raises and it fails "Invalid
+    # key_id" carrying that null - there is no "Missing required
+    # parameter: url or data" text in the module (live-verified vs
+    # ansible-core 2.21.6 with a stub apt-key: {"changed": false,
+    # "id": null, "msg": "Invalid key_id"}).
     state = apt_key_spec_state_file
     with_apt_key_shim(state) do |env|
       result = PluginSpecHelper.run("apt_key", {"state" => "present"}, env: env)
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("url or data")
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Invalid key_id")
+      result["id"].raw.must_be_nil
     end
     File.delete(state) rescue nil
   end
 
-  it "requires id when removing a key" do
+  it "fails with Invalid key_id (and id: null) when removing with no id: and no material (issue #2532)" do
+    # The absent branch shares main()'s derivation + parse, so the
+    # same shape: no "Missing required parameter: id" exists in
+    # apt_key.py (live-verified vs 2.21.6).
     state = apt_key_spec_state_file
     with_apt_key_shim(state) do |env|
       result = PluginSpecHelper.run("apt_key", {"state" => "absent"}, env: env)
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("id")
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Invalid key_id")
+      result["id"].raw.must_be_nil
     end
     File.delete(state) rescue nil
+  end
+
+  it "fails with Ansible's 'No key to add' when an explicit id: is not listed and no material is given (issue #2532)" do
+    # With id: given the derivation block is skipped, the key is not
+    # in the listing, and every source branch is empty - apt_key.py's
+    # else clause fails 'No key to add ... how did i get here?!?!'
+    # carrying the whole r dict with changed: true (live-verified vs
+    # 2.21.6 against a stub apt-key listing one other key).
+    state = apt_key_spec_state_file
+    File.write(state, "pub  2048R/#{FAKE_KEY_ID} 2020-01-01\n")
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "state" => "present"}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("No key to add ... how did i get here?!?!")
+      result["id"].as_s.must_equal("0011223344556677")
+      result["before"].as_a.map(&.as_s).must_equal([FAKE_KEY_ID])
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "reports apt-key add failures in Ansible's add_key fail_json shapes (issue #2532)" do
+    # Real add_key fails "Unable to add a key from binary data" (data:/
+    # url: bodies, fed on stdin) / "Unable to add a key from file <path>"
+    # (file:, plus the keyfile key), each carrying cmd (the resolved
+    # binary path), rc and the child's stdout/stderr - never krikri's
+    # old "apt-key add failed: <stderr>" paraphrase. The double's add
+    # exits 1 with fixed streams so every key can be pinned.
+    fail_shim = <<-'SH'
+      #!/bin/bash
+      STATE="${KRIKRI_APT_KEY_STATE:?}"
+      args=("$@")
+      for i in "${!args[@]}"; do
+        case "${args[$i]}" in
+          adv) [ -f "$STATE" ] && cat "$STATE"; exit 0 ;;
+          add) echo 'add-boom-out'; echo 'add-boom-err' >&2; exit 1 ;;
+        esac
+      done
+      exit 1
+      SH
+    state = apt_key_spec_state_file
+    with_apt_key_shim_body(fail_shim, state) do |shim_path, env|
+      result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "data" => VALID_KEY_ASC, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Unable to add a key from binary data")
+      result["cmd"].as_s.must_equal("#{shim_path} add -")
+      result["rc"].as_i.must_equal(1)
+      result["stdout"].as_s.must_equal("add-boom-out\n")
+      result["stderr"].as_s.must_equal("add-boom-err\n")
+      result.as_h.has_key?("keyfile").must_equal(false)
+
+      key_path = PluginSpecHelper.tmp_path("apt-key-add-fail.asc")
+      File.write(key_path, VALID_KEY_ASC)
+      result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "file" => key_path, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to add a key from file #{key_path}")
+      result["cmd"].as_s.must_equal("#{shim_path} add #{key_path}")
+      result["keyfile"].as_s.must_equal(key_path)
+      result["rc"].as_i.must_equal(1)
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "reports apt-key del failures as 'Unable to remove a key with id <short>' with the run_command context (issue #2532)" do
+    # Real remove_key deletes by SHORT id under the resolved binary and
+    # fails with that wording plus cmd/rc/key_id/stdout/stderr - the
+    # old "apt-key del failed: <stderr>" paraphrase never existed.
+    state = apt_key_spec_state_file
+    File.write(state, "pub  2048R/#{FAKE_KEY_ID} 2020-01-01\n")
+    fail_shim = <<-'SH'
+      #!/bin/bash
+      STATE="${KRIKRI_APT_KEY_STATE:?}"
+      args=("$@")
+      for i in "${!args[@]}"; do
+        case "${args[$i]}" in
+          adv) cat "$STATE"; exit 0 ;;
+          del) echo 'del-boom-out'; echo 'del-boom-err' >&2; exit 1 ;;
+        esac
+      done
+      exit 1
+      SH
+    with_apt_key_shim_body(fail_shim, state) do |shim_path, env|
+      result = PluginSpecHelper.run("apt_key", {"id" => FAKE_KEY_ID, "state" => "absent"}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Unable to remove a key with id CAFEF00D")
+      result["cmd"].as_s.must_equal("#{shim_path} del CAFEF00D")
+      result["rc"].as_i.must_equal(1)
+      result["key_id"].as_s.must_equal(FAKE_KEY_ID)
+      result["stdout"].as_s.must_equal("del-boom-out\n")
+      result["stderr"].as_s.must_equal("del-boom-err\n")
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "hands a nonexistent file: to gpg/apt-key itself instead of failing on a staging copy (issue #2532)" do
+    # Ansible never copies file: - gpg --with-colons reads the path in
+    # the derivation (or apt-key add reads it when id: is given), so a
+    # missing file fails with the child's own "can't open" / add
+    # context, never a "Failed to read key file ... cp: cannot stat"
+    # paraphrase (live-verified vs 2.21.6 for both shapes).
+    missing = PluginSpecHelper.tmp_path("apt-key-missing-key.asc")
+    state = apt_key_spec_state_file
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"file" => missing, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to extract key from '#{missing}'")
+      result["stderr"].as_s.must_include("can't open '#{missing}'")
+    end
+    # With id: given, the add reads the missing path itself - the
+    # exit-1 double's failure is add_key's file shape, keyfile key and
+    # all (the default double would exit 0 for a path it cannot parse
+    # and land on the verification message instead).
+    fail_add_shim = <<-'SH'
+      #!/bin/bash
+      STATE="${KRIKRI_APT_KEY_STATE:?}"
+      args=("$@")
+      for i in "${!args[@]}"; do
+        case "${args[$i]}" in
+          adv) [ -f "$STATE" ] && cat "$STATE"; exit 0 ;;
+          add) echo 'gpg: no valid OpenPGP data found.' >&2; exit 1 ;;
+        esac
+      done
+      exit 1
+      SH
+    with_apt_key_shim_body(fail_add_shim, state) do |shim_path, env|
+      result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "file" => missing, "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to add a key from file #{missing}")
+      result["cmd"].as_s.must_equal("#{shim_path} add #{missing}")
+      result["keyfile"].as_s.must_equal(missing)
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "carries the whole r dict on a not-removed verification failure (issue #2532)" do
+    # apt_key.py's del-then-re-list failure is fail_json(msg=error_no_
+    # error % 'the key was not removed', **r) - changed: true, id/
+    # short_id/fp/key_id/before AND after. The old krikri shape was
+    # msg-only with changed: true.
+    state = apt_key_spec_state_file
+    File.write(state, "pub  2048R/#{FAKE_KEY_ID} 2020-01-01\n")
+    noop_del_shim = <<-'SH'
+      #!/bin/bash
+      for a in "$@"; do if [ "$a" = "del" ]; then exit 0; fi; done
+      cat "${KRIKRI_APT_KEY_STATE:?}"
+      exit 0
+      SH
+    with_apt_key_shim_body(noop_del_shim, state) do |_shim_path, env|
+      result = PluginSpecHelper.run("apt_key", {"id" => FAKE_KEY_ID, "state" => "absent"}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("apt-key did not return an error, but the key was not removed (check that the id is correct and *not* a subkey)")
+      result["id"].as_s.must_equal(FAKE_KEY_ID)
+      result["before"].as_a.map(&.as_s).must_equal([FAKE_KEY_ID])
+      result["after"].as_a.map(&.as_s).must_equal([FAKE_KEY_ID])
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "reports a listing failure with Ansible's all_keys context and the resolved binary (issue #2532)" do
+    # Real all_keys fails "Unable to list public keys" with cmd built
+    # from the get_bin_path-resolved apt-key, the tilde-expanded
+    # keyring: unquoted, plus rc/stdout/stderr. The old krikri shape
+    # was msg-only, and its synthetic empty listing for a missing
+    # keyring: file hid this path entirely (live-verified vs 2.21.6:
+    # a tilde keyring: reaches apt-key expanded).
+    state = apt_key_spec_state_file
+    list_fail_shim = <<-'SH'
+      #!/bin/bash
+      echo 'list-boom-out'; echo 'list-boom-err' >&2; exit 3
+      SH
+    with_apt_key_shim_body(list_fail_shim, state) do |shim_path, env|
+      result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Unable to list public keys")
+      result["cmd"].as_s.must_equal("#{shim_path} adv --list-public-keys --keyid-format=long")
+      result["rc"].as_i.must_equal(3)
+      result["stdout"].as_s.must_equal("list-boom-out\n")
+      result["stderr"].as_s.must_equal("list-boom-err\n")
+
+      home = ENV["HOME"]?
+      if home
+        result = PluginSpecHelper.run("apt_key", {"id" => "0011223344556677", "keyring" => "~/nope.gpg", "state" => "present"}, env: env)
+        result["cmd"].as_s.must_equal("#{shim_path} --keyring #{File.join(home.to_s, "nope.gpg")} adv --list-public-keys --keyid-format=long")
+      end
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "accepts Python-int()-parseable ids (sign, underscores, spaces) exactly like parse_key_id (issue #2532)" do
+    # parse_key_id validates with int(key_id, 16), which accepts a
+    # leading sign, surrounding whitespace, and single underscores
+    # between digits - and slices the result verbatim, underscores
+    # and sign included, so none of '+DEADBEEFCAFEF00',
+    # 'DEAD_BEEF_CAFE_F00D' or ' DEADBEEFCAFEF00D ' is the listed key
+    # and each exits ok unchanged with the sliced fp/short_id
+    # (live-verified vs 2.21.6; a hex regex rejected all three).
+    state = apt_key_spec_state_file
+    File.write(state, "pub  2048R/#{FAKE_KEY_ID} 2020-01-01\n")
+    with_apt_key_shim(state) do |env|
+      {"+DEADBEEFCAFEF00" => "FCAFEF00", "DEAD_BEEF_CAFE_F00D" => "AFE_F00D", " DEADBEEFCAFEF00D " => "AFEF00D "}.each do |raw_id, short_id|
+        result = PluginSpecHelper.run("apt_key", {"id" => raw_id, "state" => "absent"}, env: env)
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(false)
+        result["id"].as_s.must_equal(raw_id)
+        result["short_id"].as_s.must_equal(short_id)
+      end
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "words schemeless/unsupported/space urls and masks credentials like fetch_url (issue #2532)" do
+    # fetch_url's branches (live-verified vs 2.21.6): no scheme dies
+    # standalone as "unknown url type: '<url>'" with status: -1 and the
+    # masked url: key; an unsupported scheme is a URLError under the
+    # "Failed to download key at <masked>:" prefix; a space in the path
+    # is http.client's control-character guard. Credentialed urls are
+    # masked in every message (mask_url), never leaked raw.
+    state = apt_key_spec_state_file
+    with_apt_key_shim(state) do |env|
+      result = PluginSpecHelper.run("apt_key", {"url" => "not a url", "state" => "present"}, env: env)
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("unknown url type: 'not a url'")
+      result["status"].as_i.must_equal(-1)
+      result["url"].as_s.must_equal("not a url")
+
+      result = PluginSpecHelper.run("apt_key", {"url" => "foo://127.0.0.1/k", "state" => "present"}, env: env)
+      result["msg"].as_s.must_equal("Failed to download key at foo://127.0.0.1/k: Request failed: <urlopen error unknown url type: foo>")
+
+      result = PluginSpecHelper.run("apt_key", {"url" => "http://127.0.0.1:9/a b", "state" => "present"}, env: env)
+      result["msg"].as_s.must_equal("Failed to download key at http://127.0.0.1:9/a b: An unknown error occurred: URL can't contain control characters. '/a b' (found at least ' ')")
+
+      result = PluginSpecHelper.run("apt_key", {"url" => "http://user:secret@127.0.0.1:9/k", "state" => "present"}, env: env)
+      result["msg"].as_s.must_equal("Failed to download key at http://****:****@127.0.0.1:9/k: Request failed: <urlopen error [Errno 111] Connection refused>")
+      result["msg"].as_s.wont_include("secret")
+    end
+    File.delete(state) rescue nil
+  end
+
+  it "rejects a state: outside the choices with AnsibleModule's wording before any binary lookup (issue #2532)" do
+    # Argument-spec validation (choices) runs before main() - ahead of
+    # find_needed_binaries - so even on a host with no apt-key the
+    # choices error wins (live-verified vs 2.21.6). The bogus state
+    # must never fall through to the add path, which the old downcase
+    # dispatch silently did.
+    without_apt_key_on_path do |env|
+      result = PluginSpecHelper.run("apt_key", {"state" => "bogus", "id" => "0011223344556677"}, env: env)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("value of state must be one of: absent, present, got: bogus")
+    end
   end
 
   it "derives the key id from data: material for state: absent without id: (mircomasa.filebeat shape)" do
@@ -282,8 +551,7 @@ describe "apt_key plugin" do
     # material BEFORE the state branches, so
     # `apt_key: {url: ..., state: absent}` (mircomasa.filebeat's
     # temporary elasticsearch-key task, round 1200473) removes the key
-    # the url points at without any id: - krikri used to fail with
-    # "Missing required parameter: id" instead. With the derived id not
+    # the url points at without any id:. With the derived id not
     # in the (empty) listing the task is ok, changed=false, exactly like
     # ansible-playbook's own run.
     state = apt_key_spec_state_file
