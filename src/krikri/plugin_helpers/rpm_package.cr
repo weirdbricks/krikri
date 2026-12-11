@@ -255,24 +255,50 @@ module Krikri
         FactsGatherer.discover_python_interpreter[0]
       end
 
+      # AnsibleModule's _handle_aliases warn()s "Both option <opt> and
+      # its alias <alias> are set." during argument validation when a
+      # task gives both spellings, and the warning rides EVERY result
+      # (fail_json exits included) in the `warnings` list the controller
+      # appends after the module dict (live-verified vs 2.21.6 for
+      # name+pkg, issue #2538). yumdnf's two aliased options are name/pkg
+      # and update_cache/expire-cache.
+      private def yumdnf_alias_warnings : Array(String)
+        warnings = [] of String
+        warnings << "Both option name and its alias pkg are set." if @params.has_key?("name") && @params.has_key?("pkg")
+        warnings << "Both option update_cache and its alias expire-cache are set." if @params.has_key?("update_cache") && @params.has_key?("expire-cache")
+        warnings
+      end
+
+      private def attach_yumdnf_alias_warnings(result : PluginResult) : PluginResult
+        return result if @backend_resolution_failed
+        warnings = yumdnf_alias_warnings
+        return result if warnings.empty?
+        existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+        texts = existing.map { |entry| entry.as_s? || entry.to_s }
+        warnings.each { |warning| texts << warning unless texts.includes?(warning) }
+        result.extra["warnings"] = JSON::Any.new(texts.map { |text| JSON::Any.new(text) })
+        result
+      end
+
       def finalize_result(result : PluginResult) : PluginResult
-        return result unless attaches_pkg_mgr_fact?
+        return attach_yumdnf_alias_warnings(result) unless attaches_pkg_mgr_fact?
         # A backend-resolution failure never dispatched the backend
         # module, so there is no module payload whose facts could join
         # the action-level one.
-        return result if @backend_resolution_failed
-        return result unless backend_resolved_from_facts? && pkg_mgr_fact_fetched?
-        return result if result.extra.has_key?("ansible_facts")
+        return attach_yumdnf_alias_warnings(result) if @backend_resolution_failed
+        return attach_yumdnf_alias_warnings(result) unless backend_resolved_from_facts? && pkg_mgr_fact_fetched?
+        return attach_yumdnf_alias_warnings(result) if result.extra.has_key?("ansible_facts")
         # With `delegate_to:` and no `delegate_facts: true` real attaches
         # neither fact: the action's pkg_mgr attach is gated on it, and
         # interpreter discovery is stashed in ansible_delegated_vars
         # instead of being propagated onto the result (see
         # action_pkg_mgr_fact_allowed?).
-        return result unless action_pkg_mgr_fact_allowed?
+        return attach_yumdnf_alias_warnings(result) unless action_pkg_mgr_fact_allowed?
         result.extra["ansible_facts"] = module_payload_ansible_facts
         if order = result.key_order
           result.key_order = ["ansible_facts"] + order
         end
+        attach_yumdnf_alias_warnings(result)
         result
       end
 
@@ -451,9 +477,23 @@ module Krikri
       # array form and ansible_facts mirrors real's on-result setup refresh
       # (dropped for a delegated task without delegate_facts: - see
       # #action_pkg_mgr_fact_allowed?).
+      # Real's dnf ACTION plugin resolves its backend BEFORE any module
+      # argument validation and BEFORE the use/use_backend conflict
+      # check's module dispatch: an explicit backend it does not know -
+      # `use_backend: banana`, a non-string `use_backend: 5`, even
+      # `use: banana` from the package action plugin's carry-over - is
+      # not a choices failure, it falls through to the pkg_mgr fact
+      # fetch, and a non-dnf verdict there fails with the same tuple
+      # (live-verified vs 2.21.6, issue #2538: banana/5/null all failed
+      # at the action level on a Debian host while this engine reported
+      # the module choices error). The tuple is built by
+      # #dnf_backend_tuple_failure below so both entry points share it.
       private def dnf_backend_resolution_failure : PluginResult?
         backend = @params["use_backend"]? || "auto"
-        return nil unless backend.in?("auto", "yum")
+        # Explicit valid backends dispatch directly; auto/yum resolve
+        # through the fact, and anything else (banana, 5, null demoted
+        # to "") falls through to the fact fetch like real's.
+        return nil if backend.in?("dnf", "dnf4", "dnf5", "yum4")
         # Real resolves a MISSING pkg_mgr fact on demand here: the action
         # plugin runs `setup` with filter=ansible_pkg_mgr on the target and
         # uses whatever that reports - so a `gather_facts: false` host still
@@ -465,6 +505,16 @@ module Krikri
         # on the machine this plugin executes on.
         fact = pkg_mgr_fact
         return nil if VALID_ACTION_BACKENDS.includes?(fact)
+        dnf_backend_tuple_failure(fact)
+      end
+
+      # The action plugin's "could not detect which major revision"
+      # tuple failure (see #dnf_backend_resolution_failure's comment):
+      # the literal two-element msg (second element carries upstream's
+      # stray `})`), the fetched pkg_mgr fact riding ansible_facts
+      # unless the task is delegated without delegate_facts, and the
+      # _ansible_error_detail twin the [ERROR] block renders.
+      private def dnf_backend_tuple_failure(fact : String) : PluginResult
         msg1 = "Could not detect which major revision of dnf is in use, " \
                "which is required to determine module backend."
         msg2 = "You should manually specify use_backend to tell the module " \
@@ -868,6 +918,142 @@ module Krikri
       # controller's changed: `results, failed, msg, changed`
       # (live-verified vs ansible-core 2.14.18 in a Rocky 9 container; the
       # check lives in the shared module_utils, so dnf and dnf5 fail alike).
+      # Ansible's argspec choices failure for ONE value, the way real
+      # renders it: a plain string as-is, any other typed value by
+      # Python str() (99 -> "99", True -> "True", a list -> "['present']",
+      # an explicit null -> "None"), live-verified vs 2.21.6 (issue
+      # #2538: `state: ~/['present']` choices-failed on real while this
+      # engine demoted them to ""/the JSON text and either passed them
+      # through or printed them bare). Shared by dnf/dnf5/yum.
+      private def yumdnf_state_choices_rejection : PluginResult?
+        return nil unless @params.has_key?("state")
+
+        if explicit_null_param?("state")
+          got = "None"
+        elsif (native = non_string_param("state"))
+          got = native.raw.is_a?(Hash) || native.raw.is_a?(Array) ? python_repr_value(native) : Krikri.python_str_scalar(native)
+        elsif (raw_state = @config["params"]?.try(&.as_h?).try(&.["state"]?)) && !raw_state.as_s?
+          got = python_repr_value(raw_state)
+        elsif (container = Krikri.native_typed_scalar(@params["state"]?))
+          got = python_repr_value(container)
+        else
+          got = @params["state"]? || ""
+        end
+        return nil if ["absent", "installed", "latest", "present", "removed"].includes?(got)
+
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "value of state must be one of: absent, installed, latest, present, removed, got: #{got}"
+        )
+      end
+
+      # Python repr() of a JSON value, the spelling Ansible's own
+      # conversion/choices errors embed (str members single-quoted,
+      # bools True/False, null None).
+      private def python_repr_value(value : JSON::Any) : String
+        case raw = value.raw
+        when Nil                     then "None"
+        when Bool                    then raw ? "True" : "False"
+        when String                  then "'#{raw}'"
+        when Array(JSON::Any)        then "[#{raw.map { |item| python_repr_value(item) }.join(", ")}]"
+        when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "'#{k}': #{python_repr_value(v)}" }.join(", ")}}"
+        else                              raw.to_s
+        end
+      end
+
+      # AnsibleModule's check_type_int for yumdnf's one int option,
+      # lock_timeout (default 30): a plain int, a bool (an int subclass),
+      # an integral float and an integer-shaped string convert; anything
+      # else fails at module setup with the generic conversion message
+      # (live-verified vs 2.21.6, issue #2538: "abc"/1.5/[30]/{a: b}/null
+      # all failed on real while this engine ignored the value and ran
+      # its transaction). The quoted slot names the value the way
+      # Ansible's parameters.py does - `"'abc'"` for a string, `"1.5"`
+      # for a float, `"[30]"`/`"{'a': 'b'}"` for containers, `"None"`
+      # for an explicit null.
+      private def yumdnf_lock_timeout_rejection : PluginResult?
+        return nil unless @params.has_key?("lock_timeout")
+        return nil unless raw = @config["params"]?.try(&.as_h?).try(&.["lock_timeout"]?)
+
+        return lock_timeout_error("NoneType", "None") if explicit_null_param?("lock_timeout")
+
+        native = if (marked = non_string_param("lock_timeout"))
+                   marked
+                 elsif !raw.as_s?
+                   raw
+                 end
+
+        if native
+          case v = native.raw
+          when Bool, Int64, Int32
+            return nil
+          when Float64
+            return nil if v.finite? && v == v.trunc
+            return lock_timeout_error("float", v.to_s)
+          when Array(JSON::Any)
+            return lock_timeout_error("list", python_repr_value(native))
+          when Hash(String, JSON::Any)
+            return lock_timeout_error("dict", python_repr_value(native))
+          when Nil
+            return lock_timeout_error("NoneType", "None")
+          else
+            return nil
+          end
+        end
+
+        text = raw.as_s?
+        return nil if text && text.strip.matches?(/\A[+-]?\d+\z/)
+        return lock_timeout_error("str", "'#{text}'") if text
+
+        nil
+      end
+
+      # AnsibleModule's check_type_list rejects a dict value outright
+      # ("<class 'dict'> cannot be converted to a list"),
+      # live-verified vs 2.21.6 for `name: {a: b}` (issue #2538: real
+      # failed at argspec while this engine demoted the dict to JSON
+      # text and ran its transaction). Only the dict shape is pinned
+      # here - every other non-list value's coercion stays as-is.
+      private def yumdnf_name_dict_rejection : PluginResult?
+        return nil unless native = non_string_param("name") || non_string_param("pkg")
+        return nil unless native.raw.is_a?(Hash)
+
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "argument 'name' is of type dict and we were unable to convert to list: " \
+               "<class 'dict'> cannot be converted to a list"
+        )
+      end
+
+      private def lock_timeout_error(type_name : String, shown : String) : PluginResult
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "argument 'lock_timeout' is of type #{type_name} and we were unable to convert to int: " \
+               "\"#{shown}\" cannot be converted to an int"
+        )
+      end
+
+      # yumdnf.py YumDnf.__init__'s space-separated-name sanity check,
+      # which runs after the autoremove check and before the module body
+      # (the dnf4 bindings probe included): a name containing a space
+      # without any of @ > < = in it fails outright (it looks like a
+      # space-separated package string where the module wants a comma-
+      # separated one or a list). Live-verified vs 2.21.6 (issue #2538:
+      # `name: htop vim` failed on real with this message while this
+      # engine ran its transaction). fail_json carries NO results key.
+      private def yumdnf_space_separated_rejection(names : Array(String)) : PluginResult?
+        return nil unless names.any? { |name| name.includes?(' ') && !name.includes?('@') && !name.includes?('>') && !name.includes?('<') && !name.includes?('=') }
+
+        PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages."
+        )
+      end
+
       private def yumdnf_autoremove_rejection : PluginResult?
         return nil unless true?(@params["autoremove"]?)
         state = @params["state"]?

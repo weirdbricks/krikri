@@ -78,7 +78,7 @@ describe "looped package name rendered as the string '[]'" do
     output = IO::Memory.new
     status = Process.run(BINARY, ["-i", INVENTORY, playbook],
       output: output, error: output, input: IO::Memory.new,
-      env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}"})
+      env: {"PATH" => "#{shim_dir}:#{ENV["PATH"]}", "KRIKRI_DNF_PROBE" => "present"})
     text = output.to_s
 
     # ansible (live, round 29880205) reports the string item through the

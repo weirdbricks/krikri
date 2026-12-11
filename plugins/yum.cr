@@ -102,6 +102,23 @@ module Krikri
         return failure
       end
 
+      # Real's dnf ACTION plugin raises its use/use_backend conflict
+      # before dispatching (same live-verified wording as dnf.cr,
+      # issue #2538).
+      if @params.has_key?("use") && @params.has_key?("use_backend")
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "parameters are mutually exclusive: ('use', 'use_backend')",
+          _ansible_action_level: true,
+          _ansible_error_detail: "parameters are mutually exclusive: ('use', 'use_backend')"
+        )
+      end
+
+      if rejection = yumdnf_mutual_exclusion_rejection
+        return rejection
+      end
+
       # 2.21 dropped the retired `install_repoquery` from the shared
       # yumdnf spec (yum routes to the dnf module, live-verified vs
       # 2.21.6), so it left the supported set here too.
@@ -164,20 +181,45 @@ module Krikri
         )
       end
 
+      if rejection = yumdnf_lock_timeout_rejection
+        return rejection
+      end
+
+      if rejection = yumdnf_name_dict_rejection
+        return rejection
+      end
+
+      if rejection = yumdnf_state_choices_rejection
+        return rejection
+      end
+
       # unsupported-params is reported only after every other spec check
       unsupported_rejection
     end
 
-    def execute : PluginResult
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       if failure = arg_spec_rejection
         return failure
       end
 
+      # yumdnf.py's autoremove and space-separated sanity checks run
+      # before the module body (issue #2538, same live-verified wording
+      # as dnf.cr).
+      if rejection = yumdnf_autoremove_rejection
+        return rejection
+      end
+
+      if rejection = yumdnf_space_separated_rejection(parse_package_names)
+        return rejection
+      end
+
       # A `yum:` task is a redirect to the dnf action plugin (ansible-core
       # 2.17 dropped the yum module; 2.21 ships no yum.py at all), so the
-      # dnf4 module's python-dnf interpreter probe runs for it too - see
-      # probe_python_dnf_bindings.
-      probe_python_dnf_bindings
+      # dnf4 module's python-dnf bindings gate runs for it too - and when
+      # no candidate imports dnf, real fail_jsons there (issue #2538).
+      if gate = python_dnf_bindings_gate
+        return gate
+      end
 
       if list_result = list_query_result
         return list_result

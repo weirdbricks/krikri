@@ -3945,6 +3945,19 @@ module Krikri
       # flags (see debug.cr's own comment on `_verbosity`).
       final_params["_verbosity"] = @verbosity.to_s
 
+      # Spec seam (never set by real playbooks): specs that drive the
+      # real binary against shim binaries thread the dnf bindings
+      # verdict through the environment - mirroring the plugin-side
+      # `_dnf_probe` param the binary-level specs pass - so a
+      # python3-dnf-less spec host can model a dnf-capable target
+      # (issue #2538). Absent env means the real probe runs.
+      if seam = ENV["KRIKRI_DNF_PROBE"]?
+        final_params["_dnf_probe"] = seam
+      end
+      if seam = ENV["KRIKRI_LIBDNF5_PROBE"]?
+        final_params["_libdnf5_probe"] = seam
+      end
+
       # setup:'s discovered_interpreter_python stamp - Ansible emits
       # it on the host's FIRST module invocation that runs interpreter
       # discovery, never after (see first_gather_for_host?); the gate is

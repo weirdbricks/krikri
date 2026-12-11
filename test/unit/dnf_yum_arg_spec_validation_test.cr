@@ -352,3 +352,83 @@ describe "dnf: yumdnf mutual exclusion + autoremove sanity" do
     result["msg"].as_s.must_equal("value of state must be one of: absent, installed, latest, present, removed, got: bogusstate")
   end
 end
+
+# Issue #2538 (live-verified vs ansible-core 2.21.6 on a Debian host):
+# lock_timeout's check_type_int, the dict-name list conversion, the
+# Python-str() rendering of non-string state choices, yumdnf's
+# space-separated-name sanity check, the name/pkg alias both-set
+# warning, and the dnf ACTION plugin's use/use_backend conflict.
+describe "dnf: issue 2538 validation shapes" do
+  it "rejects a non-integer lock_timeout string" do
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": "abc", "use_backend": "dnf"}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(%(argument 'lock_timeout' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int))
+  end
+
+  it "rejects a fractional lock_timeout float" do
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": 1.5, "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal(%(argument 'lock_timeout' is of type float and we were unable to convert to int: "1.5" cannot be converted to an int))
+  end
+
+  it "rejects a container lock_timeout with the python repr" do
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": [30], "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal(%(argument 'lock_timeout' is of type list and we were unable to convert to int: "[30]" cannot be converted to an int))
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": {"a": "b"}, "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal(%(argument 'lock_timeout' is of type dict and we were unable to convert to int: "{'a': 'b'}" cannot be converted to an int))
+  end
+
+  it "rejects an explicit null lock_timeout" do
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": null, "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal(%(argument 'lock_timeout' is of type NoneType and we were unable to convert to int: "None" cannot be converted to an int))
+  end
+
+  it "accepts integral and bool lock_timeout values to the bindings gate" do
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": 45.0, "use_backend": "dnf", "_dnf_probe": "absent"}))
+    result["msg"].as_s.must_include("Could not import the dnf python module")
+    result = run_dnf_raw(%({"name": "bash", "lock_timeout": true, "use_backend": "dnf", "_dnf_probe": "absent"}))
+    result["msg"].as_s.must_include("Could not import the dnf python module")
+  end
+
+  it "rejects a dict name with the list-conversion message" do
+    result = run_dnf_raw(%({"name": {"a": "b"}, "state": "present", "use_backend": "dnf"}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list")
+  end
+
+  it "renders non-string state choices the python way" do
+    result = run_dnf_raw(%({"name": "bash", "state": ["present"], "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal("value of state must be one of: absent, installed, latest, present, removed, got: ['present']")
+    result = run_dnf_raw(%({"name": "bash", "state": null, "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal("value of state must be one of: absent, installed, latest, present, removed, got: None")
+    result = run_dnf_raw(%({"name": "bash", "state": true, "use_backend": "dnf"}))
+    result["msg"].as_s.must_equal("value of state must be one of: absent, installed, latest, present, removed, got: True")
+  end
+
+  it "fails a space-separated name before the bindings probe" do
+    result = run_dnf_raw(%({"name": "bash vim", "state": "present", "use_backend": "dnf", "_dnf_probe": "absent"}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages.")
+    result["results"]?.must_be_nil
+  end
+
+  it "carries the alias both-set warning onto the failure result" do
+    result = run_dnf_raw(%({"pkg": "bash", "name": "vim", "state": "present", "use_backend": "dnf", "_dnf_probe": "absent"}))
+    result["failed"].as_bool.must_equal(true)
+    result["warnings"].as_a.map(&.as_s).must_include("Both option name and its alias pkg are set.")
+  end
+
+  it "fails use together with use_backend at the action level" do
+    result = run_dnf({"name" => "bash", "use" => "dnf", "use_backend" => "dnf"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: ('use', 'use_backend')")
+    result["_ansible_action_level"]?.try(&.as_bool?).must_equal(true)
+  end
+
+  it "fails with the bindings-probe shape (msg/results, no rc) when dnf cannot import" do
+    result = run_dnf_raw(%({"name": "bash", "state": "present", "use_backend": "dnf", "_dnf_probe": "absent"}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Could not import the dnf python module. Please install `python3-dnf` package. (attempted [")
+    result["results"].as_a.must_equal([] of JSON::Any)
+    result["rc"]?.must_be_nil
+  end
+end
