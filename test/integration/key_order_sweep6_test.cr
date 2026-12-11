@@ -347,8 +347,10 @@ describe "openssh_keypair plugin result key order" do
       {"path" => File.join(dir, "id_test"), "type" => "rsa", "size" => "2048"})
 
     result["changed"].as_bool.must_equal(true)
+    # exit_json(**result): the six _result keys, then the controller's
+    # changed. No msg - real never adds one (issue #2639).
     result.as_h.keys.must_equal([
-      "size", "type", "filename", "fingerprint", "public_key", "comment", "changed", "msg",
+      "size", "type", "filename", "fingerprint", "public_key", "comment", "changed",
     ])
   end
 
@@ -360,8 +362,10 @@ describe "openssh_keypair plugin result key order" do
     result = PluginSpecHelper.run("openssh_keypair", params)
 
     result["changed"].as_bool.must_equal(false)
+    # exit_json(**result): the six _result keys, then the controller's
+    # changed. No msg - real never adds one (issue #2639).
     result.as_h.keys.must_equal([
-      "size", "type", "filename", "fingerprint", "public_key", "comment", "changed", "msg",
+      "size", "type", "filename", "fingerprint", "public_key", "comment", "changed",
     ])
   end
 end

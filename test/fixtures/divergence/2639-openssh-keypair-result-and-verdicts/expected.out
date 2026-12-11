@@ -1,0 +1,242 @@
+
+PLAY [Krikri-playbook-generator: openssh_keypair #2639] ************************
+
+TASK [Create the work directory] ***********************************************
+changed: [localhost]
+
+TASK [Seed the private key copies] *********************************************
+changed: [localhost] => (item=absent)
+changed: [localhost] => (item=checkabsent)
+changed: [localhost] => (item=checkfail)
+changed: [localhost] => (item=typeswap)
+changed: [localhost] => (item=corruptpub)
+changed: [localhost] => (item=comment)
+changed: [localhost] => (item=drift)
+
+TASK [Seed the public key copies] **********************************************
+changed: [localhost] => (item=absent)
+changed: [localhost] => (item=checkabsent)
+changed: [localhost] => (item=checkfail)
+changed: [localhost] => (item=typeswap)
+changed: [localhost] => (item=corruptpub)
+changed: [localhost] => (item=comment)
+changed: [localhost] => (item=drift)
+
+TASK [Openssh_keypair absent #2639] ********************************************
+changed: [localhost]
+
+TASK [Dump absent] *************************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": true,
+        "comment": "fixture@example",
+        "failed": false,
+        "filename": "<WORK>/work/absent",
+        "fingerprint": "SHA256:PQAb7kc4nZ/e6bR/k4LP/NWF5XD2b1BQ9PkpI0z26fY",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair absent again #2639] **************************************
+ok: [localhost]
+
+TASK [Dump absent again] *******************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "comment": "",
+        "failed": false,
+        "filename": "<WORK>/work/absent",
+        "fingerprint": "",
+        "public_key": "",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair absent in check mode #2639] ******************************
+changed: [localhost]
+
+TASK [Dump absent in check mode] ***********************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": true,
+        "comment": "fixture@example",
+        "failed": false,
+        "filename": "<WORK>/work/checkabsent",
+        "fingerprint": "SHA256:PQAb7kc4nZ/e6bR/k4LP/NWF5XD2b1BQ9PkpI0z26fY",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair generate in check mode #2639] ****************************
+changed: [localhost]
+
+TASK [Dump generate in check mode] *********************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": true,
+        "comment": "",
+        "failed": false,
+        "filename": "<WORK>/work/missing",
+        "fingerprint": "",
+        "public_key": "",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair regenerate fail #2639] ***********************************
+[ERROR]: Task failed: Module failed: Key has wrong type and/or size. Will not proceed. To force regeneration, call the module with `generate` set to `partial_idempotence`, `full_idempotence` or `always`, or with `force=true`.
+Origin: <WORK>/playbook.yml:90:7
+
+88         msg: "{{ kpg_missing_check }}"
+89
+90     - name: 'Openssh_keypair regenerate fail #2639'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Key has wrong type and/or size. Will not proceed. To force regeneration, call the module with `generate` set to `partial_idempotence`, `full_idempotence` or `always`, or with `force=true`."}
+...ignoring
+
+TASK [Dump regenerate fail] ****************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Key has wrong type and/or size. Will not proceed. To force regeneration, call the module with `generate` set to `partial_idempotence`, `full_idempotence` or `always`, or with `force=true`."
+    }
+}
+
+TASK [Openssh_keypair type swap #2639] *****************************************
+changed: [localhost]
+
+TASK [Dump type swap] **********************************************************
+ok: [localhost] => {
+    "msg": "changed=True type=ecdsa size=256 public_key_type=ecdsa-sha2-nistp256"
+}
+
+TASK [Openssh_keypair force a key without a comment #2639] *********************
+changed: [localhost]
+
+TASK [Dump the forced key] *****************************************************
+ok: [localhost] => {
+    "msg": "changed=True type=ecdsa size=256 comment= public_key_fields=2 fingerprint_prefix=SHA256"
+}
+
+TASK [Corrupt the public key] **************************************************
+changed: [localhost]
+
+TASK [Openssh_keypair repair a corrupt public key #2639] ***********************
+changed: [localhost]
+
+TASK [Dump repaired public key] ************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": true,
+        "comment": "",
+        "failed": false,
+        "filename": "<WORK>/work/corruptpub",
+        "fingerprint": "SHA256:PQAb7kc4nZ/e6bR/k4LP/NWF5XD2b1BQ9PkpI0z26fY",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair update the comment #2639] ********************************
+changed: [localhost]
+
+TASK [Dump updated comment] ****************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": true,
+        "comment": "rewritten@example",
+        "failed": false,
+        "filename": "<WORK>/work/comment",
+        "fingerprint": "SHA256:PQAb7kc4nZ/e6bR/k4LP/NWF5XD2b1BQ9PkpI0z26fY",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Openssh_keypair keep an already matching comment #2639] ******************
+ok: [localhost]
+
+TASK [Dump matching comment] ***************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "comment": "fixture@example",
+        "failed": false,
+        "filename": "<WORK>/work/drift",
+        "fingerprint": "SHA256:PQAb7kc4nZ/e6bR/k4LP/NWF5XD2b1BQ9PkpI0z26fY",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY",
+        "size": 256,
+        "type": "ed25519"
+    }
+}
+
+TASK [Read the repaired public key file] ***************************************
+ok: [localhost]
+
+TASK [Dump the repaired public key file] ***************************************
+ok: [localhost] => {
+    "msg": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY\n"
+}
+
+TASK [Read the comment-updated public key file] ********************************
+ok: [localhost]
+
+TASK [Dump the comment-updated public key file] ********************************
+ok: [localhost] => {
+    "msg": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY rewritten@example\n"
+}
+
+TASK [Read the untouched-comment public key file] ******************************
+ok: [localhost]
+
+TASK [Dump the untouched-comment public key file] ******************************
+ok: [localhost] => {
+    "msg": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDT2DAL35AjWUDtuWkrSzcDfmUqWQUpt91pQSaMTCQpY fixture@example\n"
+}
+
+TASK [Openssh_keypair path in a missing directory #2639] ***********************
+[ERROR]: Task failed: Module failed: The directory <WORK>/nodir does not exist or the file is not a directory
+Origin: <WORK>/playbook.yml:182:7
+
+180         msg: "{{ kpg_drift_file.content | b64decode }}"
+181
+182     - name: 'Openssh_keypair path in a missing directory #2639'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The directory <WORK>/nodir does not exist or the file is not a directory", "name": "<WORK>/nodir"}
+...ignoring
+
+TASK [Dump the missing-directory failure] **************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "The directory <WORK>/nodir does not exist or the file is not a directory",
+        "name": "<WORK>/nodir"
+    }
+}
+
+TASK [Stat the check-mode file] ************************************************
+ok: [localhost]
+
+TASK [Dump the check-mode file] ************************************************
+ok: [localhost] => {
+    "msg": "exists=True mode=0600"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=34   changed=11   unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
