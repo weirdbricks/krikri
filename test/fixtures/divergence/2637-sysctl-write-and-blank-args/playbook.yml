@@ -1,0 +1,105 @@
+# sysctl file-write and blank-argument semantics (issue #2637).
+#
+# ansible.posix.sysctl's write_sysctl() stages the rewritten file with
+# tempfile.mkstemp('.conf', '.ansible_m_sysctl_', dirname(realpath(
+# sysctl_file))) and then calls AnsibleModule#atomic_move, so the task
+# REPLACES the destination inode instead of opening it for writing: a
+# read-only 0444 sysctl_file is rewritten and keeps its mode. krikri wrote
+# the file in place and failed the task with "Permission denied".
+#
+# main()'s blank checks also run on the RAW params, before process()
+# strips them: an explicit "" is "value cannot be blank" / "name cannot
+# be blank", a null `value:` with state: present is "value cannot be
+# None", but a whitespace-only name/value is not a validation error at all
+# - it strips to an empty key/blank value and is written as "=1" /
+# "vm.blank=". krikri tested the PARSED value and failed both.
+#
+# The round's own playbook (000023-multi-sysctl-chaos.yml, kpg___
+# 1794776999) was pruned and its recorded diff keys issue #1306's
+# synchronize deprecation noise, so these are the review's own task
+# shapes for the same option slots: a write into a locked destination,
+# the two whitespace-only forms, and a null value. `sysctl_set: false`
+# keeps the live kernel untouched; only the named file changes.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    conf: '{{ playbook_dir }}/sysctl.conf'
+  tasks:
+    - name: seed a config with a comment and a key
+      ansible.builtin.copy:
+        dest: '{{ conf }}'
+        content: |
+          # keep me
+          vm.other=1
+
+    - name: lock the config read-only
+      ansible.builtin.file:
+        path: '{{ conf }}'
+        mode: '0444'
+
+    - name: 'Sysctl #1 write into a read-only config'
+      ansible.posix.sysctl:
+        name: vm.readonly
+        value: '3'
+        sysctl_file: '{{ conf }}'
+        reload: false
+        sysctl_set: false
+      register: kpg_sysctl_readonly
+      ignore_errors: true
+
+    - name: Dump readonly
+      ansible.builtin.debug:
+        msg: '{{ kpg_sysctl_readonly | to_json }}'
+
+    - name: 'Sysctl #2 whitespace-only value'
+      ansible.posix.sysctl:
+        name: vm.blank
+        value: '   '
+        sysctl_file: '{{ conf }}'
+        reload: false
+        sysctl_set: false
+      register: kpg_sysctl_blank_value
+      ignore_errors: true
+
+    - name: Dump blank value
+      ansible.builtin.debug:
+        msg: '{{ kpg_sysctl_blank_value | to_json }}'
+
+    - name: 'Sysctl #3 whitespace-only name'
+      ansible.posix.sysctl:
+        name: '   '
+        value: '1'
+        sysctl_file: '{{ conf }}'
+        reload: false
+        sysctl_set: false
+      register: kpg_sysctl_blank_name
+      ignore_errors: true
+
+    - name: Dump blank name
+      ansible.builtin.debug:
+        msg: '{{ kpg_sysctl_blank_name | to_json }}'
+
+    - name: 'Sysctl #4 null value with state: present'
+      ansible.posix.sysctl:
+        name: vm.nullvalue
+        value:
+        sysctl_file: '{{ conf }}'
+        reload: false
+        sysctl_set: false
+      register: kpg_sysctl_null_value
+      ignore_errors: true
+
+    - name: Dump null value
+      ansible.builtin.debug:
+        msg: '{{ kpg_sysctl_null_value | to_json }}'
+
+    - name: show the final config
+      ansible.builtin.command: cat {{ conf }}
+      register: kpg_sysctl_file
+      changed_when: false
+
+    - name: Dump final config
+      ansible.builtin.debug:
+        msg: '{{ kpg_sysctl_file.stdout_lines | to_json }}'
