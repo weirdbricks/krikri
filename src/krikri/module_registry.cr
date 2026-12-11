@@ -391,8 +391,10 @@ module Krikri
       # on a host without a RabbitMQ install that is a task failure that
       # stops the host, where the unavailable-module skip let the play
       # continue and ended in exit 4 with every later task diverging too.
-      # The port is the argument-validation + probe surface (see
-      # plugins/rabbitmq_plugin.cr and KNOWN_MISSING.md).
+      # The port is the whole module since issue #2631 (a probe-only port
+      # answered a plain ok on any host that HAS rabbitmq-plugins, where real
+      # lists the enabled plugins and enables/disables them). See
+      # plugins/rabbitmq_plugin.cr and KNOWN_MISSING.md.
       "community.rabbitmq.rabbitmq_plugin",
       # dnf_config_manager (issue #2424, cmusei.silk's cmusei.fixbuf
       # dependency on rocky): "Ensure the crb repository is enabled on

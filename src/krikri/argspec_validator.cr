@@ -2434,13 +2434,30 @@ module Krikri
                    "Got no match for: #{missing.join(", ")}"
           end
         else
-          value = raw == Krikri::NONE_SENTINEL ? "None" : bigint_text(raw)
+          value = raw == Krikri::NONE_SENTINEL ? null_choice_text(spec) : bigint_text(raw)
           unless allowed.includes?(value) || rewrites_to_bool_choice?(name, value, allowed, provided)
             return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{value}"
           end
         end
       end
       nil
+    end
+
+    # How a null choice value reads in the choices message. Ansible runs
+    # _validate_argument_values on the TYPE-CONVERTED parameters, and
+    # check_type_str turns None into "" (validation.py's "approximate
+    # pre-2.19 templating None->empty str equivalency") - but only for a
+    # None the type pass did not skip ("if value is None and not required
+    # and default is None: continue"). So a defaulted str option reports
+    # `got: ` (live-verified vs 2.21.6: community.rabbitmq.rabbitmq_plugin
+    # `state:` with its `enabled` default, and ansible.posix.sysctl), while
+    # one with no default reports the untouched Python repr `got: None`
+    # (ansible.builtin.dnf's defaultless `state:`, issue #2538).
+    private def null_choice_text(spec : JSON::Any) : String
+      required = spec["required"]?.try(&.as_bool?) || false
+      has_default = spec["default"]? != nil
+      return "None" unless required || has_default
+      ""
     end
 
     # Ansible's _validate_argument_values rewrites a value that

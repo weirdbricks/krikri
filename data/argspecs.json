@@ -13790,6 +13790,46 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.rabbitmq.rabbitmq_plugin": {
+  "mutually_exclusive": [],
+  "options": {
+   "names": {
+    "aliases": [
+     "name"
+    ],
+    "type": "str",
+    "required": true
+   },
+   "new_only": {
+    "type": "bool",
+    "default": "no"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "enabled",
+     "disabled"
+    ],
+    "default": "enabled"
+   },
+   "broker_state": {
+    "type": "str",
+    "choices": [
+     "online",
+     "offline"
+    ],
+    "default": "online"
+   },
+   "prefix": {
+    "type": "str",
+    "default": null
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
  "containers.podman.podman_image": {
   "mutually_exclusive": [
    [
