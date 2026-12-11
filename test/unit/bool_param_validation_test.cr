@@ -252,6 +252,10 @@ UNARCHIVE_TAR = begin
 end
 
 CONTEXT = {
+  # assert's required `that` must be present or the missing-required
+  # check (which real runs before bool conversion) masks the quiet
+  # bool error this sweep probes (live-verified vs 2.21.6, #2535).
+  "assert"     => {"that" => "[\"true\"]"},
   "command"    => {"cmd" => "echo hi"},
   "fetch"      => {"src" => "/etc/hostname", "dest" => "/tmp"},
   "file"       => {"path" => "/tmp"},

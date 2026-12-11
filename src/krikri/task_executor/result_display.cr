@@ -2215,7 +2215,9 @@ module Krikri
          msg.starts_with?("Task failed: The filter plugin ") ||
          msg.starts_with?("Task failed: The lookup plugin ") ||
          msg == "Task failed: Encountered untrusted template or expression." ||
-         msg.starts_with?("Task failed: Conditional result"))
+         msg.starts_with?("Task failed: Conditional result") ||
+         msg.starts_with?("Task failed: #{ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE}") ||
+         msg.starts_with?("Task failed: Conditional expressions must be strings."))
         if emit_assert_that_chain(source_task, msg["Task failed: ".size..], idx.to_i, loop_item,
              result["_ansible_that_cause_origin"]?.try(&.as_s?)) &&
            msg.starts_with?("Task failed: Conditional result")
@@ -2635,6 +2637,16 @@ module Krikri
       root = ErrorBlock::Node.new("Task failed.", source_context: task_origin)
       cause = ErrorBlock::Node.new(mid_msg, source_context: item_origin,
         help_text: inner == UNTRUSTED_EXPRESSION_MESSAGE ? UNTRUSTED_EXPRESSION_HELP : nil)
+      # The empty-conditional and must-be-strings classes carry the
+      # ALLOW_BROKEN_CONDITIONALS hint as the cause record's help text:
+      # real folds it onto the caused-by stanza's own line (live-verified
+      # vs 2.21.6: "Empty conditional expressions are not allowed. Broken
+      # conditionals can be temporarily allowed ..."), where the
+      # non-bool class prints it after the block instead.
+      if inner.starts_with?(ConditionalEvaluator::EMPTY_CONDITIONAL_MESSAGE) ||
+         inner.starts_with?("Conditional expressions must be strings.")
+        cause.help_text = "Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option."
+      end
       cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, leaf) if leaf
       ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
     end
@@ -3818,6 +3830,12 @@ module Krikri
           module_failure_chain(root, msg)
         end
       when "fail", "assert", "debug", "reboot"
+        # An assert empty fail_msg refills to the full brief at plugin
+        # level; the block keeps one "Action failed." segment
+        # (live-verified vs 2.21.6).
+        if msg == "Task failed: Action failed: Unknown error."
+          return root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed: Unknown error."))
+        end
         # debug's failed_when rejection is an ACTION-level failure in real
         # ("Task failed: Action failed: fw", live-verified vs 2.19.11) -
         # the action plugin owns the whole result. Reboot's local-connection

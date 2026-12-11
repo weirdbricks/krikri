@@ -141,6 +141,17 @@ module Krikri
     nil
   end
 
+  # The decoded native value behind a NATIVE_TYPED_PREFIX wire string, or
+  # nil for any other shape. Shared so every consumer (argspec
+  # validation, the assert action plugin) reads a marked container the
+  # same way.
+  def self.native_typed_scalar(value : String?) : JSON::Any?
+    return nil unless value && value.starts_with?(NATIVE_TYPED_PREFIX)
+    JSON.parse(value[NATIVE_TYPED_PREFIX.size..])
+  rescue
+    nil
+  end
+
   # Same decode for a NON_STRING_MEMBER_PREFIX-prefixed list member (or a
   # single-member list whose whole wire value carries the member prefix).
   def self.non_string_member_scalar(value : String?) : JSON::Any?
