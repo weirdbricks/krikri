@@ -77,7 +77,7 @@ module Krikri
         return err
       end
 
-      executable = @params["executable"]? || "flatpak"
+      executable = python_str_param("executable") || "flatpak"
       binary = resolve_binary(executable)
       unless binary
         return PluginResult.new(changed: false, failed: true,
@@ -99,22 +99,64 @@ module Krikri
     private def validate_arguments : PluginResult?
       return missing_required_error(["name"]) unless @params.has_key?("name")
 
+      # The type checks precede the choices checks and run in spec
+      # declaration order (name, remote, method, state, no_dependencies,
+      # executable) - only errors[0] is reported, so a `name:` that is None
+      # or a dict fails check_type_list ahead of a bad no_dependencies or
+      # method (live-verified vs 2.21.6, issue #2653).
+      if err = name_type_error
+        return err
+      end
+
       validate_bool_params!
 
-      method = @params["method"]? || "system"
+      method = python_str_param("method") || "system"
       return choices_error("method", METHOD_CHOICES, method) unless METHOD_CHOICES.includes?(method)
 
-      state = @params["state"]? || "present"
+      state = python_str_param("state") || "present"
       return choices_error("state", STATE_CHOICES, state) unless STATE_CHOICES.includes?(state)
 
       validate_unsupported
     end
 
+    # check_type_list: a list passes untouched, a str splits on commas, an
+    # int/float becomes its text, and every other type raises the TypeError
+    # real reports as errors[0]. None and dict are the shapes reachable from
+    # a playbook (a LIST of dicts converts through elements=str instead, see
+    # #parse_names).
+    private def name_type_error : PluginResult?
+      type_name = if explicit_null_param?("name")
+                    "NoneType"
+                  elsif (native = non_string_param("name")) && native.raw.is_a?(Hash)
+                    "dict"
+                  end
+      return nil unless type_name
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'name' is of type #{type_name} and we were unable to convert to list: " \
+             "<class '#{type_name}'> cannot be converted to a list")
+    end
+
+    # Ansible's check_type_str over the wire param: a native scalar keeps the
+    # text it always had, an explicit null reads as "" (real's to_native of
+    # None in a str option - `method:` null reports `got: ` and
+    # `executable:` null reports `Executable ''`), and a YAML list/dict
+    # becomes Python's str() of the container - the repr with single-quoted
+    # strings - where the JSON wire text would otherwise leak into the
+    # choices message and the executed command (issue #2653: `method: {a: b}`
+    # echoes `{'a': 'b'}`, not `{"a":"b"}`).
+    private def python_str_param(key : String) : String?
+      return "" if explicit_null_param?(key)
+      if native = non_string_param(key)
+        return python_repr(native) if native.raw.is_a?(Hash) || native.raw.is_a?(Array)
+      end
+      @params[key]?
+    end
+
     private def apply_state(binary : String) : Nil
-      method = @params["method"]? || "system"
-      state = @params["state"]? || "present"
+      method = python_str_param("method") || "system"
+      state = python_str_param("state") || "present"
       names = parse_names(@params["name"].to_s)
-      remote = @params["remote"]? || "flathub"
+      remote = python_str_param("remote") || "flathub"
       no_dependencies = true?(@params["no_dependencies"]?)
       check_mode = true?(@params["_ansible_check_mode"]?)
 
@@ -292,15 +334,68 @@ module Krikri
       name
     end
 
+    # check_type_str on a list's elements: None reads as "" (real's
+    # `name: [null]` keeps its parsed name empty and installs nothing),
+    # bools as Python's True/False, numbers as their text and a nested
+    # container as its repr (real's `name: [{a: b}]` installs "{'a': 'b'}"
+    # - live-verified, issue #2653).
+    private def python_member_text(value : JSON::Any) : String
+      value.raw.nil? ? "" : python_repr(value)
+    end
+
     private def parse_names(raw : String) : Array(String)
       parsed = JSON.parse(raw) rescue nil
       if array = parsed.try(&.as_a?)
-        return array.map { |entry| entry.as_s? || entry.raw.to_s }
+        return array.map { |entry| entry.as_s? || python_member_text(entry) }
       end
       if text = parsed.try(&.as_s?)
         return text.split(',')
       end
       raw.split(',')
+    end
+
+    # Python's repr() of a container value, for check_type_str's
+    # to_native() of a list/dict param: single-quoted strings, True/False
+    # scalars (the same rules ResultDisplay.python_repr applies, spelled
+    # locally because a plugin binary does not carry the controller's
+    # display layer - hostname.cr keeps its own copy for the same reason).
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        "{#{raw.map { |key, item| "#{python_repr_string(key)}: #{python_repr(item)}" }.join(", ")}}"
+      when Array(JSON::Any)
+        "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
+      when Nil
+        "None"
+      when Bool
+        raw ? "True" : "False"
+      when Int64, Int32, Float64
+        raw.to_s
+      else
+        python_repr_string(raw.as(String))
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?('\'') && !raw.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
     end
 
     # _flatpak_command: `noop` is the module's check-mode branch, which

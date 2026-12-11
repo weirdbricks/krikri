@@ -3,6 +3,10 @@ require "colorize"
 require "../host"
 require "../timing_profile"
 require "../oneline_output"
+# The fatal/verbose status dump derives a result's missing stdout_lines/
+# stderr_lines the way real's TaskResult.as_result_dict does, so it splits
+# on the same Python str.splitlines() boundaries the registered copy uses.
+require "../plugin_helpers/ansible_splitlines"
 require "../interpreter_not_found"
 require "../variable_substitutor/filter_core"
 require "../argspec_validator"
@@ -4130,6 +4134,11 @@ module Krikri
     private def self.clean_for_display(value : JSON::Any, top_level : Bool = true) : JSON::Any
       case raw = value.raw
       when Hash
+        # The pause result opts out of the *_lines derivation real applies
+        # below (its module has stdout/stderr that real never derives a
+        # pair from - see the pause action plugin); read the marker before
+        # the loop strips every `_ansible_*` key.
+        omit_command_lines = top_level && raw.has_key?("_ansible_omit_command_lines")
         cleaned = Hash(String, JSON::Any).new
         raw.each do |key, v|
           # `failed`/`skipped` only leave the TOP-level result (a registered
@@ -4144,11 +4153,40 @@ module Krikri
           next if key.starts_with?("_ansible_")
           cleaned[key] = clean_for_display(v, false)
         end
+        # real's TaskResult.as_result_dict derives a stdout_lines/stderr_lines
+        # companion for every result carrying raw stdout/stderr BEFORE the
+        # callback dumps it, so even a module that never set them itself
+        # prints them on a fatal line - flatpak's "Could not match any
+        # installed flatpaks" fail_json carries only the last flatpak
+        # command's stdout/stderr (issue #2653). The registered copy gets
+        # the same derivation in TaskExecutor#with_command_lines_augmented;
+        # this is the display copy, which had been missing it.
+        derive_command_lines(cleaned) if top_level && !omit_command_lines
         JSON::Any.new(cleaned)
       when Array
         JSON::Any.new(raw.map { |item| clean_for_display(item, false) })
       else
         value
+      end
+    end
+
+    # as_result_dict's splitlines derivation. A string splits on Python's
+    # str.splitlines() boundaries (AnsibleSplitlines), a falsy value reads as
+    # the empty list (`result.get('stdout', None) or ''`), and a truthy
+    # non-string one derives nothing (real crashes building it, which no
+    # module result reaches).
+    private def self.derive_command_lines(cleaned : Hash(String, JSON::Any)) : Nil
+      {"stdout" => "stdout_lines", "stderr" => "stderr_lines"}.each do |source, lines|
+        next if cleaned.has_key?(lines)
+        value = cleaned[source]? || next
+        text = if (string = value.as_s?)
+                 string
+               elsif value.raw.nil? || value.as_bool? == false || value.as_i64? == 0 || value.as_f? == 0.0
+                 ""
+               end
+        next unless text
+        cleaned[lines] = JSON::Any.new(
+          Krikri::PluginHelpers::AnsibleSplitlines.split(text).map { |line| JSON::Any.new(line) })
       end
     end
 
