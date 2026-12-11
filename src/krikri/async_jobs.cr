@@ -1,4 +1,5 @@
 require "json"
+require "./ansible_config"
 
 module Krikri
   # AsyncJobs - shared job-status-file conventions for async:/poll:/
@@ -13,38 +14,62 @@ module Krikri
   module AsyncJobs
     class InvalidJidError < Exception; end
 
-    # Jids are joined into file paths under the async dir, so anything
-    # that isn't a bare, simple job-id-shaped token (generate_jid's and
-    # Ansible's own "j<digits>.<digits>" shape - Ansible builds it as
-    # j<random> in the action plugin and appends ".<pid>" in
-    # async_wrapper - printed verbatim in its ASYNC POLL/OK lines and
-    # stored as the registered ansible_job_id, so we match it for output
-    # parity; or a lookup probe like
-    # "no-such-job-...") is rejected before it can carry "/" or ".." into
-    # the join - a traversal jid would otherwise let an async_status task
-    # read (status mode) or delete (mode: cleanup) an arbitrary
-    # controller-local file.
+    # Ansible joins the jid straight onto the async dir (os.path.join in
+    # async_status.py, the shell's join_path in its action plugin - an
+    # absolute jid REPLACES the dir, and a traversal jid resolves outside
+    # it), so the predicates below deliberately accept every string,
+    # empty included: real answers an empty jid with a still-running
+    # shape (the dir itself "exists" and its read fails as running) and
+    # a "../sentinel" cleanup only deletes that file when it exists.
+    # The guard stays only because the internal writers (launch stub,
+    # __async_run, gather_facts) must never be handed a path-shaped jid
+    # by a bug in this engine - and it names the INTERNAL set it guards,
+    # not the user-facing lookup, which goes through `join_path`.
     JID_PATTERN = /\A[A-Za-z0-9][A-Za-z0-9._-]*\z/
 
     def self.valid_jid?(jid : String) : Bool
       !jid.empty? && JID_PATTERN.matches?(jid)
     end
 
-    # The controller-local async dir, resolved at call time (not require
-    # time) so tests and concurrent processes can redirect it: env
-    # ANSIBLE_ASYNC_DIR when set (the shell plugin's `async_dir` option;
-    # Ansible's own env name and default ~/.ansible_async, confirmed
-    # via `ansible-doc -t shell sh`), else the HOME default. A leading ~
-    # in the configured value is expanded against HOME.
+    # The shell plugin's `async_dir` option as this process resolves it:
+    # the ANSIBLE_ASYNC_DIR env (empty counts as unset, still outranking
+    # the ini), then [defaults] async_dir, then ~/.ansible_async - each
+    # with a leading ~ expanded against HOME, the way the remote
+    # expand_user the action plugin runs does it for a local connection.
+    # A relative value stays relative (real reports "relasync/<jid>"
+    # verbatim for a relative ansible_async_dir), unlike the ini tier's
+    # path resolution against the config file's directory.
     def self.dir : String
       if configured = ENV["ANSIBLE_ASYNC_DIR"]?
         return expand_home(configured) unless configured.empty?
       end
+      if configured = AnsibleConfig.get("defaults", "async_dir").try(&.strip).try { |v| v.empty? ? nil : v }
+        return expand_home(AnsibleConfig.resolve_ini_path(configured))
+      end
       File.join(ENV["HOME"]? || "/tmp", ".ansible_async")
     end
 
-    private def self.expand_home(path : String) : String
-      return path unless path.starts_with?('~')
+    # The async dir the async_status ACTION plugin would report for this
+    # host: an explicit `_async_dir` wire param (the executor resolved
+    # the task's ansible_async_dir var, which outranks the env/ini
+    # tiers) wins verbatim, else the process resolution above. Local
+    # connection only - a remote async_status task runs the join on the
+    # target, where the same param already carries the target-expanded
+    # dir the executor computed there.
+    def self.dir_for(configured : String?) : String
+      if configured && !configured.empty?
+        return expand_home(configured)
+      end
+      dir
+    end
+
+    # os.path.expanduser on the controller: "~" and "~/..." expand
+    # against HOME (left literal when HOME is unset, as expanduser does
+    # with no pw_dir fallback in a bare environment), any other "~..."
+    # form stays literal - the remote expand_user the action plugin
+    # runs would resolve "~user" against the target's passwd entry, a
+    # lookup this engine cannot honestly mirror for a local path.
+    def self.expand_home(path : String) : String
       home = ENV["HOME"]?
       return path if home.nil? || home.empty?
       return home if path == "~"
@@ -52,9 +77,26 @@ module Krikri
       path
     end
 
-    def self.status_path(jid : String) : String
+    # Python's os.path.join(async_dir, jid): an absolute jid replaces
+    # the dir wholesale, an empty one leaves the trailing separator
+    # (which real prints as "<dir>/" in results_file).
+    def self.join_path(base : String, jid : String) : String
+      return jid if jid.starts_with?('/')
+      return "#{base}/" if jid.empty?
+      File.join(base, jid)
+    end
+
+    def self.status_path(jid : String, base : String? = nil) : String
       raise InvalidJidError.new("invalid jid: #{jid}") unless valid_jid?(jid)
-      File.join(dir, jid)
+      base ? join_path(base, jid) : File.join(dir, jid)
+    end
+
+    # The user-facing lookup path: no validity guard, because real
+    # joins whatever jid the playbook wrote (live-verified: an absolute
+    # jid reads that very file, a traversal jid resolves outside the
+    # dir, and an empty one names the dir itself).
+    def self.lookup_path(jid : String, base : String? = nil) : String
+      join_path(base || dir, jid)
     end
 
     def self.config_path(jid : String) : String
@@ -114,12 +156,152 @@ module Krikri
       end
     end
 
+    # The internal writers' read: nil for a missing file AND for one
+    # whose bytes do not parse, because the poll loops treat both as
+    # "not final yet" (the launch stub is the only running signal they
+    # trust). The user-facing async_status lookup reads raw bytes
+    # instead (see `read_job_file`) because real answers an unparsable
+    # file with a still-running shape rather than "could not find job".
     def self.read_status(jid : String) : JSON::Any?
       path = status_path(jid)
       return nil unless File.exists?(path)
       JSON.parse(File.read(path))
     rescue
       nil
+    end
+
+    # What a job-file lookup sees, split the way async_status.py splits
+    # it: the file's existence first (a directory exists - real's
+    # status mode then fails to read it as running, its cleanup mode
+    # dies unlinking it), then its raw bytes. `exists` carries the
+    # first half so a not-found answer never has to re-stat.
+    def self.read_job_file(path : String) : {Bool, String}
+      return {false, ""} unless File.exists?(path)
+      return {true, ""} if File.directory?(path)
+      {true, File.read(path)}
+    rescue
+      {true, ""}
+    end
+
+    # Python truthiness of a JSON value: null/false/0/0.0/""/[]/{} are
+    # falsy, everything else - any non-empty string (even "false"),
+    # any non-zero number - truthy. The async_status action plugin
+    # coerces started/finished through bool() exactly this way, so a
+    # job file's "yes"/2/0.5 all read finished, and its `changed:`
+    # verdict display follows the same rule.
+    def self.python_truthy?(value : JSON::Any) : Bool
+      case raw = value.raw
+      when Nil                     then false
+      when Bool                    then raw
+      when Int64                   then raw != 0
+      when Float64                 then raw != 0.0
+      when String                  then !raw.empty?
+      when Array(JSON::Any)        then !raw.empty?
+      when Hash(String, JSON::Any) then !raw.empty?
+      else                              false
+      end
+    end
+
+    # Python str() of a JSON scalar as real's result export renders it
+    # inside another value (the warnings list's per-item conversion):
+    # bare numbers, True/False/None for the literals.
+    def self.python_str(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      when String  then raw
+      else              python_repr(value)
+      end
+    end
+
+    # Python repr() of a JSON value (the container warnings items and
+    # the non-list `warnings` type name both spell containers this way).
+    def self.python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      when String  then "'#{raw}'"
+      when Hash(String, JSON::Any)
+        "{" + raw.map { |key, entry| "'#{key}': #{python_repr(entry)}" }.join(", ") + "}"
+      when Array(JSON::Any)
+        "[" + raw.map { |entry| python_repr(entry) }.join(", ") + "]"
+      else "None"
+      end
+    end
+
+    # native_type_name() for a JSON value: the spelling real's field
+    # conversion warnings and its `was <class '...'>` messages use.
+    def self.type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when String                  then "str"
+      when Array(JSON::Any)        then "list"
+      when Hash(String, JSON::Any) then "dict"
+      else                              "NoneType"
+      end
+    end
+
+    # Whether the module's printed text becomes a module result at
+    # all: the controller's stdout filter accepts only a line starting
+    # with '{', EXCEPT it also accepts a one-line print it already
+    # parsed - a bare scalar/list print parses as JSON on the first
+    # pass and reaches the module body, which crashes on its key
+    # handling (`crash_detail`). The deserialization failure carrying
+    # module_stdout is reserved for a print whose lines contain BOTH
+    # "started" and "finished" as substrings (live-verified: each key
+    # name alone still crashes in the module, both together never
+    # become a result).
+    def self.module_stdout_unparsable?(text : String) : Bool
+      text.includes?("started") && text.includes?("finished") &&
+        !text.lines.any? { |line| line.strip.starts_with?('{') }
+    end
+
+    # The uncaught-exception str() async_status.py's key handling
+    # raises on a non-dict job file, keyed on which branch of its
+    # `'started' not in data` / `data['finished'] = ...` dance the
+    # value takes: a list holding either key name (or a string
+    # containing either) passes the membership test and dies on item
+    # assignment, every other scalar dies on the membership test
+    # itself - the exact messages real prints for each (live-verified
+    # vs 2.21.6).
+    def self.crash_detail(data : JSON::Any) : String
+      case data.raw
+      when Array(JSON::Any) then "list indices must be integers or slices, not str"
+      when String           then "'str' object does not support item assignment"
+      else                       "argument of type '#{type_name(data)}' is not iterable"
+      end
+    end
+
+    # The one finished verdict every consumer of a job file agrees on:
+    # a file WITHOUT `started` is forced finished (and its
+    # ansible_job_id overwritten with the lookup jid), a file with
+    # `started` but no `finished` is forced not-finished, and a file
+    # with both keeps bool(finished) - Python truthiness, the action
+    # plugin's coercion, never a warning (live-verified vs 2.21.6 for
+    # int/str/float/list/dict/null finished values alike).
+    def self.module_finished?(data : JSON::Any) : Bool
+      hash = data.as_h?
+      return true unless hash
+      return true unless hash.has_key?("started")
+      return false unless hash.has_key?("finished")
+      python_truthy?(hash["finished"])
+    end
+
+    # The started verdict twin: a file without `started` still reports
+    # started (the action base dict seeds it true in status mode), one
+    # with it reports bool(started).
+    def self.module_started?(data : JSON::Any) : Bool
+      hash = data.as_h?
+      return true unless hash
+      return true unless hash.has_key?("started")
+      python_truthy?(hash["started"])
     end
 
     # What ansible-core's async_wrapper leaves in the job file when a job
@@ -157,15 +339,80 @@ module Krikri
       # async_wrapper writes started/finished around the module result;
       # the mv'd module output legitimately carries no such key). Only
       # the explicit stub ({"started": 1, "finished": 0, ...} written
-      # synchronously at launch) means "still running". Before the stub
-      # existed, "file absent" meant running and this key check was the
-      # only signal; now: explicit 0 = running, absent or 1 = finished.
-      case finished = status["finished"]?.try(&.raw)
-      when Nil   then true
-      when Int64 then finished == 1
-      when Bool  then finished
-      else            true
+      # synchronously at launch) means "still running". Both keys
+      # present reads bool(finished) with Python truthiness, so a
+      # stub-shaped "0" string or 0.0 float still counts as running
+      # while an unrelated module result carrying started+finished
+      # only as data follows the module's own rule (module_finished?).
+      hash = status.as_h?
+      return true unless hash
+      return true unless hash.has_key?("started")
+      return true unless hash.has_key?("finished")
+      python_truthy?(hash["finished"])
+    end
+
+    # Whether a job file's own verdict already failed it the way real's
+    # task-result property reads it: an explicit `failed:` wins by
+    # Python truthiness (a null failed is NO verdict, so rc decides),
+    # and only a missing/null failed falls through to `rc != 0` - with
+    # rc compared natively, so "0" != 0 fails while 0.0/False pass
+    # (live-verified vs 2.21.6). Shared by the poll wrapper's ASYNC
+    # FAILED line and the async_status plugin's failed verdict.
+    def self.job_failed?(status : JSON::Any) : Bool
+      hash = status.as_h?
+      return false unless hash
+      if (failed = hash["failed"]?) && !failed.raw.nil?
+        return python_truthy?(failed)
       end
+      return false unless hash.has_key?("rc")
+      rc = hash["rc"]
+      case raw = rc.raw
+      when Nil     then true
+      when Bool    then raw
+      when Int64   then raw != 0
+      when Float64 then raw != 0.0
+      else              true
+      end
+    end
+
+    # The controller's splitlines derivation crash detail for a job
+    # FILE (not the merged dict: the derivation keys on companions the
+    # file itself carried), or nil when it would not crash: a
+    # stdout/stderr that is neither a string nor falsy (null/False/0/
+    # 0.0/""/[]/{} all read as the empty text) with no *_lines
+    # companion in the file crashes with
+    # "'<type>' object has no attribute 'splitlines'" - stdout first,
+    # matching the export order (live-verified vs 2.21.6). A file
+    # stdout with NO file stdout at all cannot crash (the seeded ""
+    # derives fine), so absence is safe.
+    def self.splitlines_crash(file : Hash(String, JSON::Any)) : String?
+      %w[stdout stderr].each do |key|
+        next unless file.has_key?(key)
+        next if file.has_key?("#{key}_lines")
+        value = file[key]
+        next if value.raw.is_a?(String) || !python_truthy?(value)
+        return "'#{type_name(value)}' object has no attribute 'splitlines'"
+      end
+      nil
+    end
+
+    # Removes every job file in the async dir - the suite's sweep
+    # helper (real has no such operation: its cleanup unlinks exactly
+    # one joined path, ALL included). Stray .tmp leftovers from a
+    # crashed write are swept too. Returns the number of files removed.
+    def self.cleanup_all : Int32
+      dir = self.dir
+      return 0 unless Dir.exists?(dir)
+      removed = 0
+      Dir.each_child(dir) do |name|
+        begin
+          File.delete(File.join(dir, name))
+          removed += 1
+        rescue File::Error
+          # A concurrent job's transient file - leave it.
+        end
+      end
+      removed
     end
 
     # Deletes one job's status, config and launch sidecar files
@@ -176,11 +423,22 @@ module Krikri
     # five are removed so a play that cleanups its jobs leaves nothing
     # behind. Cleanup is meant for a finished or abandoned job: removing
     # <jid>.tmp under a still-running worker drops that job's result rather
-    # than keeping it. Returns true when anything was removed.
-    def self.cleanup(jid : String) : Bool
+    # than keeping it. The status file goes through the UNGUARDED join
+    # (real unlinks whatever path the jid resolves to, traversal
+    # included), while the krikri-only sidecars can only ever exist for
+    # a bare job id, so they keep the guard's path forms. Returns true
+    # when anything was removed.
+    def self.cleanup(jid : String, base : String? = nil) : Bool
       removed = false
-      status = status_path(jid)
-      [status, config_path(jid), stderr_path(jid), "#{status}.run", "#{status}.tmp"].each do |path|
+      status = lookup_path(jid, base)
+      sidecars = {} of String => Nil
+      if valid_jid?(jid)
+        sidecars[File.join(dir, "#{jid}.config.json")] = nil
+        sidecars[File.join(dir, "#{jid}.err")] = nil
+        sidecars["#{status}.run"] = nil
+        sidecars["#{status}.tmp"] = nil
+      end
+      ([status] + sidecars.keys).each do |path|
         next unless File.exists?(path)
         begin
           File.delete(path)
@@ -189,24 +447,6 @@ module Krikri
           # Vanished between the exists? check and the delete - counts
           # as cleaned up either way.
         end
-      end
-      removed
-    end
-
-    # Removes every job file in the async dir - Ansible's
-    # async_status mode=cleanup with jid: ALL. ~/.ansible_async
-    # previously grew without bound for the lifetime of the account.
-    # Stray .tmp leftovers from a crashed write are swept too. Returns
-    # the number of files removed.
-    def self.cleanup_all : Int32
-      dir = self.dir
-      return 0 unless Dir.exists?(dir)
-      removed = 0
-      Dir.each_child(dir) do |name|
-        File.delete(File.join(dir, name))
-        removed += 1
-      rescue File::Error
-        # A concurrent job's transient file - leave it.
       end
       removed
     end

@@ -577,7 +577,7 @@ module Krikri
       # fallback is off, which is the whole-run behaviour for every play
       # whose strategy this engine implements (issue #1542).
       @strategy_retry_fallback : Int32 = 0,
-      @strategy_retry_delay : Int32 = 5,
+      @strategy_retry_delay : Float64 = 5.0,
       # See Play#gather_subset - forwarded to the facts plugin, which
       # does the actual family filtering.
       @gather_subset = [] of String,

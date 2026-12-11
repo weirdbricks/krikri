@@ -17,9 +17,22 @@ describe "Krikri.result_failed_flag" do
     Krikri.result_failed_flag(JSON.parse(%({"failed": 1}))).must_equal(true)
   end
 
-  it "absent or non-boolean-non-int values mean not failed" do
+  it "absent or null values mean not failed" do
     Krikri.result_failed_flag(JSON.parse(%({}))).must_equal(false)
     Krikri.result_failed_flag(JSON.parse(%({"failed": null}))).must_equal(false)
-    Krikri.result_failed_flag(JSON.parse(%({"failed": "0"}))).must_equal(false)
+  end
+
+  # The controller reads `failed` through Python truthiness
+  # (live-verified vs 2.21.6 on async_status job files): any non-empty
+  # string - even "0" - fails; only empty containers/strings pass.
+  it "reads other JSON types by Python truthiness" do
+    Krikri.result_failed_flag(JSON.parse(%({"failed": "0"}))).must_equal(true)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": "yes"}))).must_equal(true)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": ""}))).must_equal(false)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": 0.0}))).must_equal(false)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": 2.5}))).must_equal(true)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": []}))).must_equal(false)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": [1]}))).must_equal(true)
+    Krikri.result_failed_flag(JSON.parse(%({"failed": {}}))).must_equal(false)
   end
 end

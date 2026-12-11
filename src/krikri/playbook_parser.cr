@@ -696,7 +696,7 @@ module Krikri
     # until: / retries: / delay: - retry a task until a condition passes.
     property until_condition : String?
     property retries : Int32
-    property delay : Int32
+    property delay : Float64
     # retries:/delay: given as Jinja templates (collivier.xtesting does
     # retries: "{{ ((jenkins_wait | int) / 5) | int }}") cannot become a
     # number at parse time: real ansible templates both per task against
@@ -1235,7 +1235,7 @@ module Krikri
       @index_var = nil
       @until_condition = nil
       @retries = 3
-      @delay = 5
+      @delay = 5.0
       @changed_when = nil
       @failed_when = nil
       @delegate_to = nil
@@ -6002,8 +6002,13 @@ module Krikri
       task.retries_template = retries_raw unless retries_raw.nil? || retries_raw.to_i?
       task.retries_explicit = !retries_raw.nil?
       delay_raw = task_hash["delay"]?.try { |v| safe_yaml_to_string(v) }
-      task.delay = delay_raw.try(&.to_i?) || 5
-      task.delay_template = delay_raw unless delay_raw.nil? || delay_raw.to_i?
+      # Ansible's delay field is a float (isa='float'), so a fractional
+      # delay ("delay: 0.1" - the async_status poll idiom) really
+      # sleeps that long; an int-only parse collapsed it to the
+      # implicit 5s default via the template fallback, which burned
+      # every retry in one tick (live-verified vs 2.21.6).
+      task.delay = delay_raw.try(&.to_f?) || 5.0
+      task.delay_template = delay_raw unless delay_raw.nil? || delay_raw.to_f?
 
       # Parse changed_when / failed_when
       task.changed_when = task_hash["changed_when"]?.try { |v| optional_condition_to_string(v) }

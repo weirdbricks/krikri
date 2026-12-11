@@ -1,0 +1,57 @@
+---
+# async_status against hand-seeded job files: an unparsable file
+# (still-running), an int-finished file (coerced silently, no schema
+# warning), and the unknown-jid shapes in both modes.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed an unparsable job file
+      ansible.builtin.shell: |
+        mkdir -p /tmp/krikri-divergence-2534-async
+        printf 'not json at all' > /tmp/krikri-divergence-2534-async/jseed.1
+      changed_when: false
+
+    - name: Poll the unparsable job
+      ansible.builtin.async_status:
+        jid: jseed.1
+      register: r
+      ignore_errors: true
+
+    - name: Show the unparsable poll
+      ansible.builtin.debug:
+        msg: "{{ r | to_json }}"
+
+    - name: Seed an int-finished job file
+      ansible.builtin.shell: |
+        printf '%s' '{"started": 1, "finished": 1, "changed": true, "rc": 0, "stdout": "hi\n", "stderr": "", "cmd": "echo hi", "msg": ""}' > /tmp/krikri-divergence-2534-async/jseed.1
+      changed_when: false
+
+    - name: Poll the finished job
+      ansible.builtin.async_status:
+        jid: jseed.1
+      register: r2
+
+    - name: Show the finished poll
+      ansible.builtin.debug:
+        msg: "{{ r2 | to_json }}"
+
+    - name: Poll an unknown job
+      ansible.builtin.async_status:
+        jid: jnever.9
+      register: r3
+      ignore_errors: true
+
+    - name: Show the unknown poll
+      ansible.builtin.debug:
+        msg: "{{ r3 | to_json }}"
+
+    - name: Clean up the finished job
+      ansible.builtin.async_status:
+        jid: jseed.1
+        mode: cleanup
+      register: r4
+
+    - name: Show the cleanup
+      ansible.builtin.debug:
+        msg: "{{ r4 | to_json }}"
