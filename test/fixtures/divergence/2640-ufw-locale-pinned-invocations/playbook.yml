@@ -1,0 +1,39 @@
+# community.general.ufw runs every command through its own execute() helper,
+# which passes `environ_update={"LANG": "C"}` - so the `Status: active`,
+# `Logging: on (low)`, `Default: deny (incoming), ...` and `Skipping ...`
+# lines the module parses are always the ENGLISH ones, whatever locale the
+# task's `environment:` hands the module process (ufw is a translated
+# program) (issue #2640).
+#
+# krikri ran the same commands with the task environment untouched, so on a
+# non-English target it read translated text: the result's `msg` carried it
+# verbatim, and the `Status:`/`Logging:`/`Default:` regexes - written for the
+# English wording - stopped matching, flipping `changed` as well.
+#
+# The task below pins the shape without needing a generated locale on the
+# machine: `fakebin/ufw` answers in the language it is handed, and the task
+# environment sets LANG=de_DE.UTF-8, so an engine that fails to pin LANG=C
+# gets "Status: aktiv" back and says so in its result. The recorded
+# `commands:` list stays bare either way (real records the command, not its
+# environment).
+---
+- name: community.general.ufw locale-pinned invocations
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ufw_path: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+  tasks:
+    - name: Enable the firewall with a non-English task locale
+      community.general.ufw:
+        state: enabled
+        logging: 'on'
+      environment:
+        PATH: '{{ ufw_path }}'
+        LANG: de_DE.UTF-8
+      register: locale_pinned
+      ignore_errors: true
+
+    - name: Dump the locale-pinned result
+      ansible.builtin.debug:
+        msg: '{{ locale_pinned }}'

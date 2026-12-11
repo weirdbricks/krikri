@@ -1,0 +1,26 @@
+
+PLAY [community.general.ufw locale-pinned invocations] *************************
+
+TASK [Enable the firewall with a non-English task locale] **********************
+ok: [localhost]
+
+TASK [Dump the locale-pinned result] *******************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "commands": [
+            "<WORK>/fakebin/ufw status verbose",
+            "/usr/bin/grep -h '^### tuple' /lib/ufw/user.rules /lib/ufw/user6.rules /etc/ufw/user.rules /etc/ufw/user6.rules /var/lib/ufw/user.rules /var/lib/ufw/user6.rules",
+            "<WORK>/fakebin/ufw -f enable",
+            "<WORK>/fakebin/ufw logging on",
+            "<WORK>/fakebin/ufw status verbose",
+            "/usr/bin/grep -h '^### tuple' /lib/ufw/user.rules /lib/ufw/user6.rules /etc/ufw/user.rules /etc/ufw/user6.rules /var/lib/ufw/user.rules /var/lib/ufw/user6.rules"
+        ],
+        "failed": false,
+        "msg": "Status: active\nLogging: on (low)\nDefault: deny (incoming), allow (outgoing), disabled (routed)"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
