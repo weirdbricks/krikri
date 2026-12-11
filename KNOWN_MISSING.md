@@ -881,10 +881,12 @@ Ubuntu's own package manager and snap.py supports check mode, so babisk.kubectl'
 `community.general.zypper` came back as a probe-only port for the same class of reason (issue #1850,
 billyrayvalentine.susefirewall on rocky): real RUNS it under `--check` and the missing binary is a
 task failure, which the skip could not reproduce. See `plugins/zypper.cr` and the probe-only entry
-later in this file. `community.rabbitmq.rabbitmq_plugin` came back the same way (issue #2228,
+later in this file. `community.rabbitmq.rabbitmq_plugin` came back that way too (issue #2228,
 mrlesmithjr.rabbitmq on rocky, which this engine does target): real runs the collection module and its
 `get_bin_path("rabbitmq-plugins", required=True)` probe is a task failure that stops the host, where
-the skip let the whole rest of the role run. See `plugins/rabbitmq_plugin.cr`.
+the skip let the whole rest of the role run. It then became a full port with issue #2631, because a
+probe-only port answers a plain ok on every host that HAS `rabbitmq-plugins` (real lists the enabled
+plugins and enables/disables each one); see `plugins/rabbitmq_plugin.cr`.
 `community.rabbitmq.rabbitmq_user` stays unported - this round never reached it.
 `community.general.zfs` came back as a full port with issue #2531: real runs
 the module (check-mode supported), so the unavailable-module skip diverged on
@@ -1539,16 +1541,6 @@ because anyone intends to fix them.
   graceful skip + engine-limit exit 4. Everything after a successful probe is unported (the package/
   pattern/patch/product state machine and its XML result shapes), so on a host WITH zypper krikri
   answers a plain ok where real reports the real work - revisit if a round lands on a SUSE host.
-- `community.rabbitmq.rabbitmq_plugin` (issue #2228) - probe-only port, the same shape again: the
-  AnsibleModule argument validation and `RabbitMqPlugins.__init__`'s
-  `get_bin_path("rabbitmq-plugins", required=True)` probe, including the `prefix:` branch that skips
-  the probe and fails with the module's own `No binary folder in prefix ...`. A host without a
-  RabbitMQ install now fails the task with real's
-  `Failed to find required executable "rabbitmq-plugins" in paths: ...` and drops the host, instead of
-  the graceful skip that let the role's remaining tasks run under engine-limit exit 4. Everything
-  after a successful probe is unported (listing the enabled plugins and enabling/disabling them), so
-  on a host WITH rabbitmq-server krikri answers a plain ok where real reports the real work - revisit
-  if a round lands on one.
 - `community.general.osx_defaults` (issue #2238) - probe-only port, the same shape: the AnsibleModule
   argument validation (including its `required_if` for `value:` under `state: present`) and
   `OSXDefaults.__init__`'s `get_bin_path("defaults", opt_dirs=path)` probe, plus the `plutil` probe that
