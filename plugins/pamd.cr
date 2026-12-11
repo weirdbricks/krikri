@@ -117,11 +117,23 @@ module Krikri
       path = File.join(dir, name)
       check_mode = true?(@params["_ansible_check_mode"]?)
 
-      unless File.exists?(path)
-        return PluginResult.new(changed: false, failed: true, msg: "Unable to open/read PAM module file #{path} with error [Errno 2] No such file or directory: '#{path}'.")
+      content = begin
+        File.read(path)
+      rescue ex : File::Error
+        # The module's own `except OSError` reports Python's OSError str:
+        # "[Errno N] <strerror>: '<path>'". ENOENT is the common one, but a
+        # name that lands on a directory, an unreadable file or a path with a
+        # non-directory component each carry their own errno and strerror, and
+        # real prints whichever the open raised.
+        return open_failure(path, ex.os_error.as?(Errno))
+      rescue ex : IO::Error
+        # open(2) succeeds on a directory and the read is what fails, which
+        # Crystal surfaces as a bare IO::Error; CPython's io refuses at open
+        # with IsADirectoryError, so the transcript real prints is EISDIR.
+        return open_failure(path, File.directory?(path) ? Errno::EISDIR : nil, ex.message)
       end
 
-      lines = parse_lines(File.read(path))
+      lines = parse_lines(content)
 
       changes = apply_state(lines, state, type, control, module_path)
       return changes if changes.is_a?(PluginResult)
@@ -418,6 +430,17 @@ module Krikri
       changes
     end
 
+    # Both insert actions walk over the comment/blank lines next to the anchor
+    # rule, and every branch that inserts RELINKS the doubly linked list
+    # instead of splicing the new rule in: `previous_rule.next = new_rule` (or
+    # `current_rule.next = new_rule`) replaces the link that led to the skipped
+    # lines, so those lines are gone from the file the module writes. Only
+    # insert_before's head case keeps them (`current_rule.prev.next =
+    # new_rule` relinks the last leading comment). Live-verified against
+    # ansible-core 2.21.6 + community.general 12.5.0: `state: after` on a rule
+    # followed by a comment or blank line drops it, and `state: before` whose
+    # preceding real rule is separated by a comment or blank line drops that
+    # too.
     private def insert_before(lines, type, control, module_path, new_type, new_control, new_module_path, module_arguments_raw) : Int32
       new_args = parse_module_arguments(module_arguments_raw)
       changes = 0
@@ -431,8 +454,13 @@ module Krikri
         prev_rule = j >= 0 ? lines[j] : nil
         next if prev_rule && prev_rule.matches?(new_type, new_control, new_module_path)
 
+        insert_at = idx
+        if prev_rule
+          (idx - j - 1).times { lines.delete_at(j + 1) }
+          insert_at = j + 1
+        end
         new_rule = PamdRuleLine.new(new_type, new_control, new_module_path, new_args || [] of String)
-        lines.insert(idx, new_rule)
+        lines.insert(insert_at, new_rule)
         changes += 1
       end
       changes
@@ -451,6 +479,10 @@ module Krikri
         next_rule = j < lines.size ? lines[j] : nil
         next if next_rule && next_rule.matches?(new_type, new_control, new_module_path)
 
+        # Both of real's branches here (a following rule, and the tail) relink
+        # current -> new -> next, so the comment/blank lines walked over are
+        # dropped from the file just like insert_before's.
+        (j - idx - 1).times { lines.delete_at(idx + 1) }
         new_rule = PamdRuleLine.new(new_type, new_control, new_module_path, new_args || [] of String)
         lines.insert(idx + 1, new_rule)
         changes += 1
@@ -528,15 +560,29 @@ module Krikri
 
     # Returns the backup file path ("" when backup: yes wasn't given),
     # so #execute can echo it as the backupdest result field. Naming
-    # matches Ansible's backup_local() helper (used by pamd's
-    # backup): <path>.<file-owner-uid>.<YYYY-MM-DD@HH:MM:SS>~ -
-    # live-verified against Ansible 2026-09-13.
+    # matches Ansible's backup_local() helper (used by pamd's backup):
+    # <path>.<PID>.<YYYY-MM-DD@HH:MM:SS>~ - basic.py's own comment on that
+    # line reads "backups named basename.PID.YYYY-MM-DD@HH:MM:SS~", so the
+    # number between the path and the stamp is the module process's pid, which
+    # is exactly why two runs (and the two engines) can never agree on it and
+    # the round harness masks it. PluginInvocation.serial is the pid-shaped
+    # number the suite's other backup-taking plugins use; this one used to be
+    # the file owner's uid, which is stable and so looked reproducible while
+    # still not being what real reports.
     private def backup(path : String) : String
       return "" unless true?(@params["backup"]?)
       timestamp = Time.local.to_s("%Y-%m-%d@%H:%M:%S")
-      backup_path = "#{path}.#{remote_exec("stat -c %u #{Shell.quote_arg(path)}")[:stdout].strip}.#{timestamp}~"
+      backup_path = "#{path}.#{PluginInvocation.serial}.#{timestamp}~"
       File.copy(path, backup_path)
       backup_path
+    end
+
+    # The module's `except OSError` wording for the service file it could not
+    # open or read.
+    private def open_failure(path : String, errno : Errno?, fallback : String? = nil) : PluginResult
+      detail = errno ? "[Errno #{errno.value}] #{errno.message}: '#{path}'" : (fallback || "OSError")
+      PluginResult.new(changed: false, failed: true,
+        msg: "Unable to open/read PAM module file #{path} with error #{detail}.")
     end
   end
 end
