@@ -330,20 +330,66 @@ module Krikri
     private def run_unmounted(path : String, check_mode : Bool) : PluginResult
       changed, error = ensure_unmounted(path, check_mode)
       return PluginResult.new(changed: false, failed: true, msg: error) if error
-      success_result(changed, path, @params["fstab"]? || DEFAULT_FSTAB, "", include_src_fstype: false)
+      # mount.py's exit_json(**args) echoes src/fstype whenever the task
+      # passed them, for every state - state: unmounted included
+      # (live-verified vs 2.21.6 + ansible.posix 2.1.0, #2645).
+      success_result(changed, path, @params["fstab"]? || DEFAULT_FSTAB, "")
     end
 
+    # state: absent is gated on the fstab edit, not on the mount table:
+    # mount.py only unmounts and removes the mount point directory when
+    # unset_mount() actually dropped a line. A path mounted by hand (no
+    # fstab entry) is therefore left mounted and reports changed: false,
+    # while a path that was in fstab loses its mount point directory even
+    # when nothing was mounted on it (live-verified vs 2.21.6 +
+    # ansible.posix 2.1.0, #2645).
     private def run_absent(path : String, state : String, fstab : String, check_mode : Bool) : PluginResult
       fstab_changed, backup_file = remove_fstab_entry(path, fstab, check_mode)
-      if state == "absent"
-        unmount_changed, error = ensure_unmounted(path, check_mode)
-        # Same fail_json shape as run_present: changed defaults to False
-        # on every real failure, even one after an fstab edit.
-        return PluginResult.new(changed: false, failed: true, msg: error || "mount failed") if error
-      else
-        unmount_changed = false
+      return success_result(fstab_changed, path, fstab, backup_file) unless state == "absent" && fstab_changed
+      return success_result(true, path, fstab, backup_file) if check_mode
+
+      _, error = ensure_unmounted(path, check_mode)
+      # Same fail_json shape as run_present: changed defaults to False on
+      # every real failure, even one after an fstab edit.
+      return PluginResult.new(changed: false, failed: true, msg: error) if error
+
+      if remote_file_exists?(path)
+        if detail = rmdir_path(path)
+          return PluginResult.new(changed: false, failed: true, msg: "Error rmdir #{path}: #{detail}")
+        end
       end
-      success_result(fstab_changed || unmount_changed, path, fstab, backup_file)
+
+      success_result(true, path, fstab, backup_file)
+    end
+
+    # mount.py's `os.rmdir(name)` in state: absent, whose failure is
+    # fail_json("Error rmdir %s: %s") with str(OSError) - e.g.
+    # "[Errno 39] Directory not empty: '/mnt/x'". A local rmdir hands back
+    # the same errno, so the text is rebuilt from it; a remote one only
+    # prints rmdir(1)'s message, so the two failures a mount point can hit
+    # are rebuilt from that. nil on success.
+    private def rmdir_path(path : String) : String?
+      if local_connection?
+        begin
+          Dir.delete(path)
+          return nil
+        rescue error : File::Error
+          if errno = error.os_error
+            return "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+          end
+
+          return error.message.to_s
+        end
+      end
+
+      result = remote_exec("rmdir #{shell_single_quote(path)}")
+      return nil if result[:exit_code] == 0
+
+      stderr = result[:stderr]
+      {"Directory not empty" => 39, "Permission denied" => 13, "No such file or directory" => 2}.each do |message, errno|
+        return "[Errno #{errno}] #{message}: '#{path}'" if stderr.includes?(message)
+      end
+      stderr
     end
 
     # Ansible.posix.mount echoes the effective fstab fields back in
@@ -358,10 +404,10 @@ module Krikri
     # result at all, not an empty string - re-verified 2026-09-29 with
     # state=absent/unmounted tasks passing src but no fstype). The
     # values are threaded through the fields the plugin already
-    # computed to build/edit the fstab entry (desired_fields), not
+    # computed to build/edit the fstab entry (raw_fields), not
     # recomputed.
-    private def result_fields(path : String, fstab : String, backup_file : String, include_src_fstype : Bool = true) : Hash(String, String)
-      desired = desired_fields(path)
+    private def result_fields(path : String, fstab : String, backup_file : String) : Hash(String, String)
+      desired = raw_fields(path)
       fields = {
         "name"        => path,
         "fstab"       => fstab,
@@ -371,14 +417,14 @@ module Krikri
         "dump"        => desired[4],
         "passno"      => desired[5],
       }
-      fields["src"] = desired[0] if include_src_fstype && @params["src"]?
-      fields["fstype"] = desired[2] if include_src_fstype && @params["fstype"]?
+      fields["src"] = desired[0] if @params["src"]?
+      fields["fstype"] = desired[2] if @params["fstype"]?
       fields
     end
 
-    private def success_result(changed : Bool, path : String, fstab : String, backup_file : String, msg : String = "", include_src_fstype : Bool = true) : PluginResult
+    private def success_result(changed : Bool, path : String, fstab : String, backup_file : String, msg : String = "") : PluginResult
       result = PluginResult.new(changed: changed, failed: false, msg: msg)
-      result_fields(path, fstab, backup_file, include_src_fstype).each do |key, value|
+      result_fields(path, fstab, backup_file).each do |key, value|
         result.extra[key] = JSON::Any.new(value)
       end
       # Real mount.py's single success exit is
@@ -432,13 +478,16 @@ module Krikri
       result.extra["_ansible_core_deprecations"] = JSON.parse([CORE_WARNINGS_DEPRECATION_TEXT].to_json)
     end
 
+    # mount.py appends `noauto` for boot: false UNCONDITIONALLY - it splits
+    # args['opts'], appends and rejoins, with no duplicate check - so
+    # `opts: noauto` + `boot: false` really does produce `noauto,noauto` in
+    # both the fstab line and the returned opts (live-verified vs 2.21.6 +
+    # ansible.posix 2.1.0, issue #2645).
     private def desired_opts : String
       opts = @params["opts"]? || "defaults"
       return opts if true?(@params["boot"]?, default: true)
 
-      parts = opts.split(",")
-      parts << "noauto" unless parts.includes?("noauto")
-      parts.join(",")
+      (opts.split(",") << "noauto").join(",")
     end
 
     # mount.py's own noauto handling on Linux/BSD: an explicit `noauto` in
@@ -459,12 +508,9 @@ module Krikri
       result
     end
 
-    # Reads `fstab`, updates (or appends) the line for `path`, and writes
-    # it back only if something actually changed - matching
-    # Ansible's field-by-field comparison (src/fstype/opts/dump/passno),
-    # not a whole-line string comparison, so unrelated formatting in an
-    # existing line (extra whitespace, a trailing comment) isn't churned.
-    private def desired_fields(path : String) : Array(String)
+    # The six fstab fields this task wants, unescaped - the values mount.py
+    # echoes back in its result.
+    private def raw_fields(path : String) : Array(String)
       src = @params["src"]? || ""
       fstype = @params["fstype"]? || ""
       dump = @params["dump"]? || "0"
@@ -472,33 +518,113 @@ module Krikri
       [src, path, fstype, desired_opts, dump, passno]
     end
 
-    private def matches_desired?(fields : Array(String), desired : Array(String)) : Bool
-      fields[0] == desired[0] && fields[2] == desired[2] && fields[3] == desired[3] &&
-        fields[4] == desired[4] && fields[5] == desired[5]
+    # mount.py's _escape_fstab(): a field written to (or compared with) an
+    # fstab line has backslash, space and ampersand escaped, in that order -
+    # the backslash replacement runs first so it never re-escapes the
+    # backslashes it just introduced. Without it a mount point whose name
+    # contains a space is written raw (`/mnt/a b`) where mount.py writes
+    # `/mnt/a\040b` (live-verified vs 2.21.6 + ansible.posix 2.1.0, #2645).
+    private def escape_fstab(value : String) : String
+      value.gsub('\\', "\\134").gsub(' ', "\\040").gsub('&', "\\046")
     end
 
+    private def escaped_fields(path : String) : Array(String)
+      raw_fields(path).map { |value| escape_fstab(value) }
+    end
+
+    # One fstab line, split the way mount.py splits it. dump/passno stay nil
+    # for a 4- or 5-column line: mount.py pre-seeds them with the int 0 and
+    # never overwrites them when the column is absent, and an int never
+    # equals a string arg - so every such line counts as changed and gets
+    # rewritten with all six columns (live-verified, #2645).
+    private record FstabLine, src : String, name : String, fstype : String,
+      opts : String, dump : String?, passno : String?
+
+    # mount.py's writer recognises a 4-, 5- or 6-column Linux line.
+    private def fstab_entry(line : String) : FstabLine?
+      fields = line.split('#').first.strip.split
+      return nil unless {4, 5, 6}.includes?(fields.size)
+
+      FstabLine.new(fields[0], fields[1], fields[2], fields[3], fields[4]?, fields[5]?)
+    end
+
+    # Its remover is stricter: unset_mount only recognises exactly six
+    # columns and counts them on the whole line (a trailing comment makes it
+    # a longer line, so the entry is kept), so a short or commented line for
+    # the same path survives even state: absent.
+    private def fstab_removal_entry(line : String) : FstabLine?
+      stripped = line.strip
+      return nil if stripped.empty? || stripped.starts_with?('#')
+
+      fields = stripped.split
+      return nil unless fields.size == 6
+
+      FstabLine.new(fields[0], fields[1], fields[2], fields[3], fields[4]?, fields[5]?)
+    end
+
+    # mount.py's match test, including its swap special case: every swap
+    # entry shares the `none` destination, so when `src` is given the line
+    # only belongs to this task when the src agrees too - without that, a
+    # task for a second swap file rewrote (or removed) the first one's line
+    # instead (live-verified vs 2.21.6 for present and absent, #2645).
+    private def fstab_line_matches?(line : FstabLine, escaped : Array(String)) : Bool
+      return false unless line.name == escaped[1]
+      return true unless line.name == "none" && line.fstype == "swap"
+
+      src = @params["src"]?
+      src.nil? || line.src == src
+    end
+
+    # mount.py merges field by field, replacing only the ones that differ
+    # from the wanted (escaped) value.
+    private def merge_fstab_line(line : FstabLine, escaped : Array(String)) : {String, Bool}
+      changed = false
+      values = [line.src.as(String?), line.name.as(String?), line.fstype.as(String?), line.opts.as(String?), line.dump, line.passno]
+      merged = values.map_with_index do |value, index|
+        if value == escaped[index]
+          value.as(String)
+        else
+          changed = true
+          escaped[index]
+        end
+      end
+      {merged.join(" "), changed}
+    end
+
+    # Reads `fstab`, updates (or appends) the line for `path`, and writes
+    # it back only if something actually changed - matching
+    # Ansible's field-by-field comparison (src/fstype/opts/dump/passno),
+    # not a whole-line string comparison, so unrelated formatting in an
+    # existing line (extra whitespace, a trailing comment) isn't churned.
     private def set_fstab_entry(path : String, fstab : String, check_mode : Bool) : {Bool, String}
-      desired = desired_fields(path)
+      escaped = escaped_fields(path)
       lines = read_fstab(fstab)
       found = false
       changed = false
 
       new_lines = lines.map do |line|
-        fields = fstab_fields(line)
-        next line unless fields && fields[1] == path
+        entry = fstab_entry(line)
+        next line unless entry && fstab_line_matches?(entry, escaped)
 
         found = true
-        if matches_desired?(fields, desired)
-          line
-        else
-          changed = true
-          desired.join(" ") + "\n"
-        end
+        merged, line_changed = merge_fstab_line(entry, escaped)
+        changed = true if line_changed
+        # mount.py tests the module-wide flag here, not this line's own
+        # result, so once any entry changed every later matching line is
+        # rewritten in its normalised six-column form too.
+        changed ? merged + "\n" : line
       end
 
       unless found
-        new_lines << desired.join(" ") + "\n"
+        new_lines << escaped.join(" ") + "\n"
         changed = true
+      end
+
+      # mount.py terminates every line it writes, including one the original
+      # file ended without a newline - appending an entry after such a line
+      # would otherwise glue the two together.
+      if changed
+        new_lines = new_lines.map { |line| line.ends_with?('\n') ? line : line + "\n" }
       end
 
       persist_fstab(fstab, new_lines, changed, check_mode)
@@ -515,12 +641,13 @@ module Krikri
     end
 
     private def remove_fstab_entry(path : String, fstab : String, check_mode : Bool) : {Bool, String}
+      escaped = escaped_fields(path)
       lines = read_fstab(fstab)
       changed = false
 
       new_lines = lines.reject do |line|
-        fields = fstab_fields(line)
-        matches = fields && fields[1] == path
+        entry = fstab_removal_entry(line)
+        matches = entry && fstab_line_matches?(entry, escaped)
         changed = true if matches
         matches
       end
@@ -573,21 +700,6 @@ module Krikri
         remote_exec("cp #{shell_single_quote(fstab)} #{shell_single_quote(backup_path)}")
       end
       backup_path
-    end
-
-    # Returns {src, name, fstype, opts, dump, passno} for a real fstab
-    # line, or nil for a blank/comment line or one with an unexpected
-    # field count.
-    private def fstab_fields(line : String) : Array(String)?
-      stripped = line.split('#').first.strip
-      return nil if stripped.empty?
-
-      fields = stripped.split
-      return nil unless {4, 5, 6}.includes?(fields.size)
-
-      fields << "0" if fields.size == 4
-      fields << "0" if fields.size == 5
-      fields
     end
 
     private def currently_mounted?(path : String) : Bool

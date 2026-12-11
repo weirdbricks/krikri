@@ -1,0 +1,19 @@
+---
+# issue #2645: mount.py's exit_json(**args) echoes the task's src/fstype in the
+# result of every state, state: unmounted included. krikri dropped both for
+# unmounted.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Unmount a path that is not mounted, passing src and fstype
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt-unmounted"
+        src: /dev/sdz9
+        fstype: ext4
+        fstab: ./fstab
+        state: unmounted
+      register: unmounted
+    - name: Show the result
+      ansible.builtin.debug:
+        msg: "changed={{ unmounted.changed }} src={{ unmounted.src }} fstype={{ unmounted.fstype }} boot={{ unmounted.boot }}"
