@@ -1,0 +1,19 @@
+---
+# Issue #2633: a meta: free-form value carrying k=v pairs. Real's mod_args
+# parses it with parse_kv (meta is not a FREEFORM_ACTION): `foo=bar` becomes
+# a stray task argument and the action is what remains, so clear_facts
+# RUNS. krikri read the whole string as the action name and aborted.
+- name: meta with a k=v argument
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Clear facts with a stray argument
+      ansible.builtin.meta: clear_facts foo=bar
+    - name: Noop with a stray argument
+      ansible.builtin.meta: noop foo=bar baz=qux
+    - name: Only a k=v pair
+      ansible.builtin.meta: foo=bar
+      ignore_errors: true
+    - name: After the metas
+      ansible.builtin.debug:
+        msg: after-the-metas

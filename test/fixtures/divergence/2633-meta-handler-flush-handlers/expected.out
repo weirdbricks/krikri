@@ -1,0 +1,10 @@
+
+PLAY [flush_handlers inside a handler] *****************************************
+
+TASK [Notify the meta handler] *************************************************
+changed: [localhost]
+
+TASK [Force the flush] *********************************************************
+
+RUNNING HANDLER [Inner flush] **************************************************
+[ERROR]: flush_handlers cannot be used as a handler

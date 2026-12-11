@@ -1,0 +1,18 @@
+No config file found; using defaults
+
+PLAY [skipped metas at -v] *****************************************************
+
+TASK [Clear facts when false] **************************************************
+skipping: [localhost] => {"changed": false, "msg": "clear_facts", "skip_reason": "clear_facts conditional evaluated to False, not clearing facts and fact cache for localhost"}
+
+TASK [End host when false] *****************************************************
+skipping: [localhost] => {"changed": false, "msg": "end_host conditional evaluated to false, continuing execution for localhost", "skip_reason": "end_host conditional evaluated to False, continuing execution for localhost"}
+
+TASK [After the metas] *********************************************************
+ok: [localhost] => {
+    "msg": "after-the-metas"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

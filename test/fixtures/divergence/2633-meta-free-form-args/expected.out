@@ -1,0 +1,16 @@
+
+PLAY [meta with a k=v argument] ************************************************
+
+TASK [Clear facts with a stray argument] ***************************************
+
+TASK [Noop with a stray argument] **********************************************
+
+TASK [Only a k=v pair] *********************************************************
+[ERROR]: invalid meta action requested: None
+Origin: <WORK>/playbook.yml:14:7
+
+12     - name: Noop with a stray argument
+13       ansible.builtin.meta: noop foo=bar baz=qux
+14     - name: Only a k=v pair
+         ^ column 7
+

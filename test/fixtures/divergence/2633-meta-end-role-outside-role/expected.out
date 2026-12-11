@@ -1,0 +1,5 @@
+[ERROR]: Cannot execute 'end_role' from outside of a role
+Origin: <unknown>
+
+TASK: meta (end_role)
+

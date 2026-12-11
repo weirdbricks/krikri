@@ -1,0 +1,15 @@
+---
+# Issue #2633: `tags:` on a meta: task. Real's iterator selects tags before
+# the strategy's meta dispatch, so a `tags: never` end_host neither prints
+# a banner nor ends the play on an ordinary invocation - krikri dropped the
+# tag list and ran it.
+- name: tagged meta
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Never end the host
+      ansible.builtin.meta: end_host
+      tags: never
+    - name: After the tagged meta
+      ansible.builtin.debug:
+        msg: after-the-tagged-meta

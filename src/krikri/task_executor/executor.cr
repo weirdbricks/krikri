@@ -662,6 +662,18 @@ module Krikri
       @ended_hosts = Set(String).new
       @cleared_error_hosts = Set(String).new
       @role_ended_hosts = Hash(String, Set(String)).new
+      # The hosts each meta: task has already printed its TASK banner for
+      # - real's linear strategy sends that callback once per host for the
+      # actions it does not treat as run_once (issue #2633).
+      @meta_banner_hosts = Hash(Task, Set(String)).new
+      # The run_once-shaped meta: actions real dispatches for the play's
+      # first host only.
+      @meta_once_dispatched = Set(Task).new
+      # Set while a meta: flush_handlers task's host loop is dispatching it
+      # (see TaskExecutor#run_task_batch) and raised by the flush branch so
+      # the handlers run once every host has been dispatched, like real.
+      @meta_flush_deferred = false
+      @meta_flush_pending = false
       @task_group = Hash(Task, Array(Task)).new
       @grouped_lists = Set(UInt64).new
       @batch_cache = Hash(String, Hash(Task, {JSON::Any?, Hash(String, JSON::Any)})).new

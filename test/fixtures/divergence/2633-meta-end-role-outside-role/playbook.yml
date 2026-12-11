@@ -1,0 +1,13 @@
+---
+# Issue #2633: `meta: end_role` outside any role is the same parse-time
+# refusal, with the task's own repr instead of the handler's - krikri
+# printed a PLAY banner first and dropped the Origin/repr block.
+- name: end_role at play level
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: End the role
+      ansible.builtin.meta: end_role
+    - name: After the meta
+      ansible.builtin.debug:
+        msg: after-the-meta
