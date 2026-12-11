@@ -1216,7 +1216,7 @@ module Krikri
       if msg = check_types(options, provided, non_string_natives, non_string_lists, order)
         return msg
       end
-      if msg = check_choices(options, provided, order)
+      if msg = check_choices(options, provided, non_string_natives, non_string_lists, order)
         return msg
       end
       if msg = check_required_together(entry, provided, defaults)
@@ -2280,7 +2280,7 @@ module Krikri
     # embed repr(value) (the int conversion's, debug's var conversion's).
     # String members/values are single-quoted the way Python's repr does
     # it; everything else goes through python_value_repr.
-    private def python_repr(kind : Symbol, raw : String) : String
+    private def python_repr(kind : Symbol, raw : String, strict_quoting : Bool = false) : String
       return raw unless kind == :list || kind == :dict
       json = JSON.parse(raw) rescue return raw
       String.build do |io|
@@ -2290,21 +2290,27 @@ module Krikri
           json.as_a.each do |item|
             io << ", " unless first
             first = false
-            io << python_repr_value(item)
+            io << python_repr_value(item, strict_quoting)
           end
         else
           json.as_h.each do |k, v|
             io << ", " unless first
             first = false
-            io << "'" << k << "': " << python_repr_value(v)
+            io << "'" << k << "': " << python_repr_value(v, strict_quoting)
           end
         end
         io << (kind == :list ? "]" : "}")
       end
     end
 
-    private def python_repr_value(value : JSON::Any) : String
+    private def python_repr_value(value : JSON::Any, strict_quoting : Bool = false) : String
       if text = value.as_s?
+        # The choices failure names a container value by Python str(),
+        # where string members stay quoted (live-verified: a marked
+        # ['systemd', 1] reports "['systemd', 1]", issue #2537); the
+        # type-conversion error keeps the wire's bare members. A marked
+        # bigint string is a Python int either way, so it stays digits.
+        return "'#{text.gsub("'", "\\'")}'" if strict_quoting && !Krikri.bigint_digits(text)
         return bigint_text(text)
       end
       python_value_repr(value)
@@ -2372,7 +2378,7 @@ module Krikri
       s.matches?(/\A[0-9]+(\.[0-9]+)?\s*[KMGTPE](i)?B?\z/i)
     end
 
-    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), order : Array(String)? = nil) : String?
+    private def check_choices(options : Hash(String, JSON::Any), provided : Hash(String, String), non_string_natives : Hash(String, JSON::Any) = {} of String => JSON::Any, non_string_lists : Hash(String, JSON::Any) = {} of String => JSON::Any, order : Array(String)? = nil) : String? # ameba:disable Metrics/CyclomaticComplexity
       ordered_option_pairs(options, order).each do |name, spec|
         raw = provided[name]?
         next unless raw
@@ -2395,6 +2401,32 @@ module Krikri
           elsif spec["type"]?.try(&.as_s?) == "list"
             raw.split(',')
           end
+        # A list-typed wire value on a NON-list option: Ansible's
+        # _validate_argument_values tests the converted value against the
+        # choices, and a list is never a member of a scalar choices list,
+        # so the failure names the value's Python str() - the repr
+        # "['present']" - never the per-member wording (live-verified vs
+        # 2.21.6 on hostname use: and apt state:). krikri's wire reaches
+        # here as JSON only when a member was natively typed, so a plain
+        # string list falls through to the scalar branch below unchanged.
+        # A native container under a str-typed choices option (hostname's
+        # `use:`) reprs via Python str() in the failure; the marker only
+        # reaches check_choices for the plain-string-list gap, so a marked
+        # whole-value container (NON_STRING_PARAM_PREFIX, caught in
+        # non_string_natives) arrives here as its JSON text - repr it.
+        if native_container = non_string_natives[name]?
+          if native_container.raw.is_a?(Hash) || native_container.raw.is_a?(Array)
+            val = python_repr(native_container.raw.is_a?(Hash) ? :dict : :list, native_container.to_json, strict_quoting: true)
+            return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
+          end
+        end
+        if native_list = non_string_lists[name]?
+          val = python_repr(:list, native_list.to_json, strict_quoting: true)
+          return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
+        elsif json.try(&.as_a?) && spec["type"]?.try(&.as_s?) != "list"
+          val = python_repr(:list, raw, strict_quoting: true)
+          return "value of #{name} must be one of: #{allowed.join(", ")}, got: #{val}" unless allowed.includes?(val)
+        end
         if members
           missing = members.map { |item| bigint_text(item.to_s) }.reject { |item| allowed.includes?(item) }
           unless missing.empty?

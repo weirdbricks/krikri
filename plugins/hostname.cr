@@ -38,16 +38,25 @@
 #   TypeError, live-verified) - replicated as a failure here. A missing
 #   file reads as "" and the write path produces a lone "\n" exactly like
 #   Ansible (live-verified).
-# - generic -> fails: Ansible's Base strategy raises
-#   NotImplementedError on every operation (live-verified raw traceback),
-#   so there is no working behavior to replicate.
+# - generic -> BaseStrategy raises NotImplementedError on the first
+#   read, which Ansible's module-crash wrapper renders as the bare
+#   "Task failed: Module failed." brief (live-verified) - replicated
+#   via PluginResult.module_crash("").
+# - freebsd -> FreeBSDStrategy: `hostname` command read/set around the
+#   hostname= line of /etc/rc.conf.d/hostname (live-verified order:
+#   current set runs before the permanent file write).
+# - openbsd -> OpenBSDStrategy: `hostname` command for the current name,
+#   /etc/myname file for the permanent one (live-verified).
+# - solaris -> SolarisStrategy: permanent read is the svccfg listprop
+#   shell command (its absence fails with the shell's rc=127 text,
+#   live-verified); sets are `hostname -t name` (current) then
+#   `hostname name` (permanent).
 #
 # Out of scope (deliberately, this is a Linux-only engine): use: values
-# freebsd/macos/macosx/darwin/openbsd/solaris select non-Linux platform
-# strategies (genuinely non-Linux). They are rejected with an
-# explicit error rather than silently mis-executed. Note Ansible
-# would actually run them on Linux; that divergence is krikri's
-# Linux-only stance, not an oversight.
+# macos/macosx/darwin select the Darwin strategy; its scutil lookup
+# fails on any Linux host with Ansible's get_bin_path message, which
+# is replicated. (A Linux host carrying a scutil binary would diverge
+# past that point.)
 #
 # Idempotent: compares against the hostname per the selected strategy
 # (auto path on Debian-family: /etc/hostname's content, not the live
@@ -96,15 +105,21 @@ module Krikri
     private USE_CHOICES = %w[alpine debian freebsd generic macos macosx darwin
       openbsd openrc redhat sles solaris systemd]
 
-    def execute : PluginResult
+    def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       # Required param: name (the desired hostname). Ansible checks
       # required arguments before choice validation (live-verified:
       # name-less + invalid-use fails with the missing-name message).
-      desired = @params["name"]?
-      return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: name") unless desired
+      # Presence is the KEY's presence: an explicit null counts as
+      # given and check_type_str converts it to "" (live-verified:
+      # name: null sets the empty hostname in check mode).
+      return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: name") unless @params.has_key?("name")
 
-      use = @params["use"]?
-      return auto_detect_strategy(desired) unless use
+      desired = python_str_param("name")
+
+      unless @params.has_key?("use")
+        return auto_detect_strategy(desired)
+      end
+      use = python_str_param("use")
 
       case use
       when "systemd", "debian"
@@ -118,21 +133,20 @@ module Krikri
       when "sles"
         file_strategy(desired, "/etc/HOSTNAME")
       when "generic"
-        PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "use: generic is broken in Ansible's hostname module (its Base strategy raises NotImplementedError on every operation); failing for parity",
-        )
+        # BaseStrategy.get_permanent_hostname raises NotImplementedError
+        # with no message; Ansible's crash wrapper renders that as the
+        # bare "Task failed: Module failed." brief (live-verified).
+        PluginResult.module_crash("")
       when "macos", "macosx", "darwin"
         # DarwinStrategy.__init__ does get_bin_path('scutil', True) - never
         # present on a Linux host, so Ansible fails with get_bin_path's message
         PluginResult.new(changed: false, failed: true, msg: missing_executable_message("scutil"))
-      when "freebsd", "openbsd", "solaris"
-        PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "use: '#{use}' selects a non-Linux platform strategy, which this Linux-only engine does not implement",
-        )
+      when "freebsd"
+        freebsd_strategy(desired)
+      when "openbsd"
+        openbsd_strategy(desired)
+      when "solaris"
+        solaris_strategy(desired)
       else
         PluginResult.new(
           changed: false,
@@ -168,6 +182,84 @@ module Krikri
     # backfill.
     private HOSTNAME_SUCCESS_KEY_ORDER = ["changed", "name", "ansible_facts", "diff"]
 
+    # Ansible's check_type_str over the wire param: a native scalar keeps
+    # its text ("12345", "True" - the demoted @params already reads that
+    # way), an explicit null becomes "" (why execute tests key presence,
+    # not the demoted value), and a YAML list/dict becomes Python's
+    # str() of the container - the repr with single-quoted strings -
+    # where the comma-joined wire would otherwise read "a,b" or JSON
+    # (live-verified vs 2.21.6: name: [a, b] echoes "['a', 'b']").
+    # A list of plain strings rides the wire indistinguishable from a
+    # comma string, so only a list carrying a marked non-string member
+    # (see debconf's marked_list_members) or a native container param
+    # can be recovered here.
+    private def python_str_param(key : String) : String
+      return "" if explicit_null_param?(key)
+      if native = non_string_param(key)
+        return python_repr(native) if native.raw.is_a?(Hash) || native.raw.is_a?(Array)
+        return @params[key]
+      end
+      if members = marked_list_members(key)
+        return python_repr(JSON::Any.new(members))
+      end
+      @params[key]
+    end
+
+    # The native members of a parser comma-joined list value, read from
+    # the RAW wire - BasePlugin's demotion has already turned the member
+    # markers into plain text by the time a plugin sees @params (the
+    # same seam debconf uses).
+    private def marked_list_members(key : String) : Array(JSON::Any)?
+      raw = @config["params"]?.try(&.as_h?).try { |params| params[key]?.try(&.as_s?) }
+      Krikri.non_string_list_members(raw)
+    end
+
+    # Python's repr() of a container value, for check_type_str's
+    # to_native() of a list/dict param: single-quoted strings,
+    # True/False/None scalars (the same rules ResultDisplay.python_repr
+    # applies, spelled locally because a plugin binary does not carry
+    # the controller's display layer).
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        "{#{raw.map { |k, v| "#{python_repr_string(k)}: #{python_repr(v)}" }.join(", ")}}"
+      when Array(JSON::Any)
+        "[" + raw.map { |v| python_repr(v) }.join(", ") + "]"
+      when Nil
+        "None"
+      when Bool
+        raw ? "True" : "False"
+      when Int64, Int32, Float64
+        raw.to_s
+      when String
+        Krikri.bigint_digits(raw) || python_repr_string(raw)
+      else
+        python_repr_string(raw.as(String))
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?("'") && !raw.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
     private def hostname_success(changed : Bool, name : String, name_before : String?) : PluginResult
       # The facts are built HERE, at call time, not precomputed: Ansible
       # reads the live hostname after its update, so the value must be
@@ -176,7 +268,7 @@ module Krikri
       # run (issue #585). Check mode returns before any set, so it still
       # reads the old live name, as ansible's check mode does.
       hostname_facts = build_facts(name)
-      name_echo = @params["name"].to_s
+      name_echo = python_str_param("name")
       if before = name_before
         PluginResult.new(changed: changed, failed: false, msg: "",
           ansible_facts: hostname_facts,
@@ -196,8 +288,8 @@ module Krikri
     # `-hostname = old` / `+hostname = new` output.
     private def hostname_diff(before_name : String, name : String) : JSON::Any
       JSON.parse({
-        "before" => "hostname = #{before_name}\n",
         "after"  => "hostname = #{name}\n",
+        "before" => "hostname = #{before_name}\n",
       }.to_json)
     end
 
@@ -536,11 +628,11 @@ module Krikri
       end
 
       if permanent.nil?
-        return PluginResult.new(
-          changed: false,
-          failed: true,
-          msg: "Unable to read hostname from /etc/conf.d/hostname: no hostname= line (Ansible crashes here with a TypeError)",
-        )
+        # Ansible builds 'hostname = ' + None in main() and the %s
+        # formatting raises TypeError; the crash wrapper renders the
+        # bare detail (live-verified: the registered msg is the bare
+        # "Task failed: Module failed." brief).
+        return PluginResult.module_crash("")
       end
 
       if permanent == name
@@ -569,6 +661,168 @@ module Krikri
       end
 
       hostname_success(true, name, permanent)
+    end
+
+    # FreeBSDStrategy (use: freebsd) - current name from the `hostname`
+    # command (read before the permanent one, like Ansible's main()),
+    # permanent from /etc/rc.conf.d/hostname's hostname= line (the same
+    # line[10:].strip('"') reader OpenRC uses, "" for a missing file).
+    # Update order is BaseStrategy's: current first (`hostname name`),
+    # then the file write - live-verified: a missing rc.conf.d directory
+    # fails the write AFTER the current set already ran. A file that
+    # exists but has no hostname= line reads back nil in Ansible, so
+    # the diff crashes exactly like the OpenRC case.
+    private def freebsd_strategy(name : String) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      cmd = resolve_required_binary("hostname")
+      return cmd if cmd.is_a?(PluginResult)
+
+      current = read_hostname_command(cmd.as(String))
+      return current if current.is_a?(PluginResult)
+
+      conf_file = "/etc/rc.conf.d/hostname"
+      permanent : String? = nil
+      if File.exists?(conf_file)
+        File.each_line(conf_file) do |line|
+          stripped = line.strip
+          if stripped.starts_with?("hostname=")
+            permanent = stripped[10..].to_s.strip('"')
+            break
+          end
+        end
+      else
+        permanent = ""
+      end
+
+      if permanent.nil?
+        return PluginResult.module_crash("unsupported operand type(s) for +: 'str' and 'NoneType'")
+      end
+
+      changed = current.as(String) != name || permanent != name
+      return hostname_success(false, name, nil) unless changed
+
+      name_before = current.as(String) != name ? current.as(String) : permanent
+      return hostname_success(true, name, name_before) if @check_mode
+
+      if current.as(String) != name
+        result = remote_exec("#{Shell.single_quote(cmd.as(String))} #{Shell.single_quote(name)}")
+        return command_failure(result) if result[:exit_code] != 0
+      end
+
+      begin
+        lines = File.exists?(conf_file) ? File.read(conf_file).lines.map(&.strip) : [] of String
+        replaced = false
+        lines = lines.map do |line|
+          if !replaced && line.starts_with?("hostname=")
+            replaced = true
+            "hostname=\"#{name}\""
+          else
+            line
+          end
+        end
+        lines = ["hostname=\"#{name}\""] if lines.empty?
+        File.write(conf_file, lines.join('\n') + "\n")
+      rescue ex : File::Error
+        return PluginResult.new(changed: false, failed: true,
+          msg: "failed to update hostname: #{python_os_error_message(ex)}")
+      end
+
+      hostname_success(true, name, name_before)
+    end
+
+    # OpenBSDStrategy (use: openbsd) - a FileStrategy over /etc/myname
+    # whose current-name half is the `hostname` command: reads are
+    # `hostname` then the file, updates run current first (`hostname
+    # name`), then the file write. The file read/write failures carry
+    # FileStrategy's "failed to read/update hostname: %s" wording
+    # (live-verified: a missing /etc/myname in real mode fails with
+    # "[Errno 13] Permission denied" here because this host has no
+    # writable /etc/myname - the errno is the target's own).
+    private def openbsd_strategy(name : String) : PluginResult
+      cmd = resolve_required_binary("hostname")
+      return cmd if cmd.is_a?(PluginResult)
+
+      current = read_hostname_command(cmd.as(String))
+      return current if current.is_a?(PluginResult)
+
+      conf_file = "/etc/myname"
+      permanent = File.file?(conf_file) ? File.read(conf_file).strip : ""
+
+      changed = current.as(String) != name || permanent != name
+      return hostname_success(false, name, nil) unless changed
+
+      name_before = current.as(String) != name ? current.as(String) : permanent
+      return hostname_success(true, name, name_before) if @check_mode
+
+      if current.as(String) != name
+        result = remote_exec("#{Shell.single_quote(cmd.as(String))} #{Shell.single_quote(name)}")
+        return command_failure(result) if result[:exit_code] != 0
+      end
+
+      begin
+        File.write(conf_file, name + "\n")
+      rescue ex : File::Error
+        return PluginResult.new(changed: false, failed: true,
+          msg: "failed to update hostname: #{python_os_error_message(ex)}")
+      end
+
+      hostname_success(true, name, name_before)
+    end
+
+    # SolarisStrategy (use: solaris) - current name from `hostname`,
+    # permanent from the svccfg listprop shell command (which Ansible
+    # runs through the shell as one string, so a missing svccfg fails
+    # with the shell's "not found" rc=127 text, live-verified). Update
+    # order is BaseStrategy's: current first (`hostname -t name`), then
+    # permanent (`hostname name`).
+    private def solaris_strategy(name : String) : PluginResult
+      cmd = resolve_required_binary("hostname")
+      return cmd if cmd.is_a?(PluginResult)
+
+      current = read_hostname_command(cmd.as(String))
+      return current if current.is_a?(PluginResult)
+
+      permanent = remote_exec("/bin/sh -c '/usr/sbin/svccfg -s svc:/system/identity:node listprop -o value config/nodename'")
+      return command_failure(permanent) if permanent[:exit_code] != 0
+      permanent_name = permanent[:stdout].strip
+
+      changed = current.as(String) != name || permanent_name != name
+      return hostname_success(false, name, nil) unless changed
+
+      name_before = current.as(String) != name ? current.as(String) : permanent_name
+      return hostname_success(true, name, name_before) if @check_mode
+
+      if current.as(String) != name
+        result = remote_exec("#{Shell.single_quote(cmd.as(String))} -t #{Shell.single_quote(name)}")
+        return command_failure(result) if result[:exit_code] != 0
+      end
+
+      if permanent_name != name
+        result = remote_exec("#{Shell.single_quote(cmd.as(String))} #{Shell.single_quote(name)}")
+        return command_failure(result) if result[:exit_code] != 0
+      end
+
+      hostname_success(true, name, name_before)
+    end
+
+    # Ansible's get_bin_path(required=True) for one of the command
+    # strategies: the resolved path, or the failure result spelling
+    # get_bin_path's message over the directories actually searched
+    # (the same text the systemd/alpine probes above hand-roll).
+    private def resolve_required_binary(name : String) : String | PluginResult
+      found = find_required_binary(name)
+      return found if found
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Failed to find required executable \"#{name}\" in paths: #{@bin_searched_paths}",
+      )
+    end
+
+    # The `hostname` command read every command strategy shares.
+    private def read_hostname_command(cmd : String) : String | PluginResult
+      result = remote_exec(Shell.single_quote(cmd))
+      return command_failure(result) if result[:exit_code] != 0
+      result[:stdout].strip
     end
 
     # Run one of the strategy's hostnamectl reads; returns the stripped

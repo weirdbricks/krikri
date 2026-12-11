@@ -570,7 +570,7 @@ module Krikri
     # One wire param value as the plugin process should see it, recording
     # the native forms the plugins that mirror Ansible's type checking ask
     # about (see #non_string_param and #non_string_param_members).
-    private def demote_wire_param(key : String, value : JSON::Any) : String
+    private def demote_wire_param(key : String, value : JSON::Any) : String # ameba:disable Metrics/CyclomaticComplexity
       # An explicit JSON null on the wire (or the executor's NONE_SENTINEL
       # for a template that natively resolved to Python None) records as a
       # null param and demotes to "" - NOT value.to_s, which would erase
@@ -592,6 +592,15 @@ module Krikri
         # check, a subprocess flag such as cpu_shares, a port) sees the
         # decimal digits (issue #1980).
         digits
+      elsif value.raw.is_a?(Hash) || value.raw.is_a?(Array)
+        # A native container on the JSON wire (a raw-wire spec, or a
+        # whole-span templated value the executor typed): record it for
+        # #non_string_param so a str-typed option reprs it the way
+        # Ansible's check_type_str does, and demote to its JSON text
+        # exactly as value.to_s did before (hostname's name:/use:,
+        # issue #2537).
+        @non_string_params[key] = value
+        value.to_json
       elsif (native = Krikri.non_string_scalar(value.as_s?))
         # A parser-marked non-string YAML literal: demote to the same plain
         # string stringify_value always produced (no plugin that never asks

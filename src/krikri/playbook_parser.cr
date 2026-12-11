@@ -9498,6 +9498,18 @@ module Krikri
             # NATIVE_TYPED_PREFIX - the marker the executor's
             # #execute_set_stats decodes (issue #1242).
             params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+          elsif (module_name == "ansible.builtin.hostname" || module_name == "hostname") && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
+            # hostname's name:/use: are type:str in its argument_spec, so
+            # Ansible's check_type_str converts a YAML mapping/list with
+            # Python str() - the repr "{'a': 'b'}"/"['a', 'b']" - where
+            # the generic wire below would hand the plugin compact JSON
+            # text ("{\"a\":\"b\"}") or a comma-join ("a,b") that no
+            # demotion can tell from a user-authored string (live-verified
+            # vs 2.21.6, issue #2537). NON_STRING_PARAM_PREFIX keeps the
+            # native container reachable for the plugin's python_str_param
+            # while every demotion site reduces it to the same plain text
+            # anything else saw - the same seam add_host's name uses below.
+            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"name", "hostname", "host"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # A dict/list-valued add_host name: Ansible's AddHost result
             # field validation rejects it as non-str, but the generic

@@ -1,0 +1,84 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: explicit null name sets the empty hostname (check mode)
+      ansible.builtin.hostname:
+        name:
+        use: openrc
+      register: r_null
+      ignore_errors: true
+    - name: dump null name
+      debug: msg="{{ r_null | to_json }}"
+
+    - name: dict name reprs like python str (check mode)
+      ansible.builtin.hostname:
+        name: {a: b}
+        use: openrc
+      register: r_dict
+      ignore_errors: true
+    - name: dump dict name
+      debug: msg="{{ r_dict | to_json }}"
+
+    - name: marked list name reprs like python str (check mode)
+      ansible.builtin.hostname:
+        name: [a, 1]
+        use: openrc
+      register: r_list
+      ignore_errors: true
+    - name: dump marked list name
+      debug: msg="{{ r_list | to_json }}"
+
+    - name: dict use fails choices with the repr
+      ansible.builtin.hostname:
+        name: somename
+        use: {a: b}
+      register: r_dict_use
+      ignore_errors: true
+    - name: dump dict use
+      debug: msg="{{ r_dict_use | to_json }}"
+
+    - name: generic strategy crashes bare (check mode)
+      ansible.builtin.hostname:
+        name: somename
+        use: generic
+      register: r_generic
+      ignore_errors: true
+    - name: dump generic
+      debug: msg="{{ r_generic | to_json }}"
+
+    - name: redhat without HOSTNAME entry fails (check mode)
+      ansible.builtin.hostname:
+        name: somename
+        use: redhat
+      register: r_redhat
+      ignore_errors: true
+    - name: dump redhat
+      debug: msg="{{ r_redhat | to_json }}"
+
+    - name: solaris permanent read fails on the missing svccfg (check mode)
+      ansible.builtin.hostname:
+        name: somename
+        use: solaris
+      register: r_solaris
+      ignore_errors: true
+    - name: dump solaris
+      debug: msg="{{ r_solaris | to_json }}"
+
+    - name: freebsd check mode reads the hostname command
+      ansible.builtin.hostname:
+        name: somename
+        use: freebsd
+      register: r_freebsd
+      ignore_errors: true
+    - name: dump freebsd
+      debug: msg="{{ r_freebsd | to_json }}"
+
+    - name: openbsd check mode reads the hostname command
+      ansible.builtin.hostname:
+        name: somename
+        use: openbsd
+      register: r_openbsd
+      ignore_errors: true
+    - name: dump openbsd
+      debug: msg="{{ r_openbsd | to_json }}"

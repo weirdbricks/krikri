@@ -14,7 +14,8 @@ require "file_utils"
 #    macos, macosx, darwin, openbsd, openrc, redhat, sles, solaris,
 #    systemd, got: bogus" - choices in STRATS insertion order)
 #   "missing required arguments: name" (checked before choice validation)
-#   use=generic: raw NotImplementedError traceback (no JSON at all)
+#   use=generic: NotImplementedError rendered by the crash wrapper as
+#    the bare "Task failed: Module failed." brief (2.21.6 live-verified)
 #   use=redhat without a HOSTNAME entry (missing file included, check
 #    mode included): "Unable to locate HOSTNAME entry in
 #    /etc/sysconfig/network"
@@ -131,21 +132,24 @@ describe "hostname plugin - use: parameter coverage" do
       result["msg"].as_s.must_equal("missing required arguments: name")
     end
 
-    it "fails on use: generic - Ansible's Base strategy is a NotImplementedError crash (live-verified)" do
+    it "fails on use: generic - Ansible's Base strategy crash renders bare (live-verified)" do
       with_hostname_shims("x", "x") do |env, log|
         result = PluginSpecHelper.run("hostname", {
           "name" => "web01", "use" => "generic", "_environment" => env,
         })
         result["failed"].as_bool.must_equal(true)
-        result["msg"].as_s.must_include("NotImplementedError")
+        result["msg"].as_s.must_equal("Task failed: Module failed.")
         read_calls(log).must_equal([] of String)
       end
     end
 
-    it "rejects non-Linux strategies explicitly (Linux-only engine)" do
-      result = PluginSpecHelper.run("hostname", {"name" => "web01", "use" => "freebsd"})
-      result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("non-Linux platform strategy")
+    it "runs the freebsd strategy instead of rejecting it (live-verified)" do
+      # Ansible runs FreeBSDStrategy on Linux too: the `hostname`
+      # command read plus the /etc/rc.conf.d/hostname file (check mode
+      # here, so nothing is set or written).
+      result = PluginSpecHelper.run("hostname", {"name" => "web01", "use" => "freebsd", "_ansible_check_mode" => "true"})
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
     end
   end
 
