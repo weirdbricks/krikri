@@ -54,7 +54,7 @@ module Krikri
         "parameter" => {"SET" => 's', "ALTER_SYSTEM" => 'A'},
       }
 
-      # "ALL"/"ALL PRIVILEGES" expands to every privilege real PostgreSQL
+      # "ALL" expands to every privilege real PostgreSQL
       # grants under `GRANT ALL ON <type> ... `for that object type -
       # deliberately excludes `MAINTAIN` for `table`/`sequence` even
       # though it's a real privilege letter above, matching real
@@ -87,16 +87,20 @@ module Krikri
       end
 
       # Splits a comma-separated privs: list into individual privilege
-      # names, expanding "ALL"/"ALL PRIVILEGES" against the set for
-      # *type*. The names themselves are deliberately NOT checked against
-      # it here: community.postgresql only validates privs (against its
-      # global VALID_PRIVS) after it has connected, and a name that is
-      # valid globally but not for this type is refused later, by
-      # #letter_for (or by the server).
+      # names, expanding a lone "ALL" against the set for *type*.
+      # community.postgresql builds its privilege set as
+      # `{pr.upper() for pr in privs.split(',')}` - no stripping, no
+      # dropping of empties - and "ALL PRIVILEGES" is not a member of
+      # its VALID_PRIVS, so it lands in the invalid-privileges message
+      # rather than expanding (verified against real 4.2.0 on PG 17).
+      # The names themselves are deliberately NOT checked against
+      # VALID_PRIVS here: that check only runs after connecting, and a
+      # name valid globally but not for this type is refused later, by
+      # the server, when the built GRANT executes.
       def self.expand_privs(type : String, privs : String) : Array(String)
-        names = privs.split(',').map(&.strip.upcase).reject(&.empty?)
+        names = privs.split(',').map(&.upcase)
 
-        if names.size == 1 && (names[0] == "ALL" || names[0] == "ALL PRIVILEGES")
+        if names.size == 1 && names[0] == "ALL"
           return all_privs(type)
         end
 
@@ -106,6 +110,25 @@ module Krikri
       def self.letter_for(type : String, priv : String) : Char
         (PRIV_LETTERS[type]? || raise "unsupported type for postgresql_privs: #{type.inspect}")[priv]? ||
           raise "unknown #{type} privilege: #{priv.inspect}"
+      end
+
+      # community.postgresql's VALID_DEFAULT_OBJS - which privileges
+      # each ALTER DEFAULT PRIVILEGES object class accepts. An absent
+      # class unions the four non-SCHEMAS sets, matching the module's
+      # VALID_DEFAULT_OBJS.pop('SCHEMAS') before its ALL_DEFAULT
+      # validation.
+      DEFAULT_PRIVS_BY_CLASS = {
+        "TABLES"    => %w[ALL SELECT INSERT UPDATE DELETE TRUNCATE REFERENCES TRIGGER MAINTAIN],
+        "SEQUENCES" => %w[ALL SELECT UPDATE USAGE],
+        "FUNCTIONS" => %w[ALL EXECUTE],
+        "TYPES"     => %w[ALL USAGE],
+        "SCHEMAS"   => %w[CREATE USAGE],
+      }
+
+      def self.default_privs_valid_for(privs : Array(String), classes : Array(String)) : Array(String)
+        classes.select do |cls|
+          privs.all? { |priv| DEFAULT_PRIVS_BY_CLASS[cls].includes?(priv) }
+        end
       end
 
       record Grant, letter : Char, grant_option : Bool

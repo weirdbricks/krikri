@@ -1,0 +1,43 @@
+---
+# postgresql_privs argument-validation review (issue #2528). The exact
+# task shapes are the generator's chaos class for this module; every
+# task stops before any real server is touched, so the case replays
+# in-process on any machine.
+- name: postgresql_privs review cases
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: missing login_db and roles
+      community.postgresql.postgresql_privs:
+        privs: SELECT
+        type: table
+        objs: sometable
+      register: r1
+      ignore_errors: true
+
+    - name: bogus privs against unreachable server
+      community.postgresql.postgresql_privs:
+        login_host: 127.0.0.1
+        login_port: 13399
+        login_db: postgres
+        privs: dfrbzt
+        type: table
+        objs: sometable
+        roles: someuser
+      register: r2
+      ignore_errors: true
+
+    - name: schema not allowed for database
+      community.postgresql.postgresql_privs:
+        login_db: postgres
+        privs: CONNECT
+        type: database
+        objs: postgres
+        roles: someuser
+        schema: public
+      register: r3
+      ignore_errors: true
+
+    - name: debug results
+      ansible.builtin.debug:
+        msg: "{{ [r1.msg, r2.msg, r3.msg] }}"

@@ -110,3 +110,33 @@ describe "postgresql_privs argument validation" do
     msg.starts_with?("unable to connect to database: ").must_equal(true)
   end
 end
+
+describe "postgresql_privs required arguments and trust_input" do
+  it "reports missing login_db and roles together, sorted" do
+    privs_validation_msg({
+      "privs" => "SELECT",
+      "type"  => "table",
+      "objs"  => "sometable",
+    }).must_equal(%(missing required arguments: login_db, roles))
+  end
+
+  it "reports a missing required argument before a bogus type" do
+    privs_validation_msg({
+      "type"  => "bogus",
+      "roles" => "someuser",
+      "privs" => "SELECT",
+      "objs"  => "sometable",
+    }).must_equal(%(missing required arguments: login_db))
+  end
+
+  it "rejects dangerous roles text when trust_input is false, before connecting" do
+    privs_validation_msg({
+      "login_db"    => "postgres",
+      "privs"       => "SELECT",
+      "type"        => "table",
+      "objs"        => "sometable",
+      "roles"       => "alice; DROP TABLE sometable",
+      "trust_input" => "false",
+    }).must_equal(%(Passed input 'alice; DROP TABLE sometable' is potentially dangerous))
+  end
+end

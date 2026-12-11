@@ -179,4 +179,106 @@ describe "postgresql_privs against a real PostgreSQL server at 127.0.0.1:15432" 
       %("target_roles" will be ignored Argument "type: default_privs" is required for usage of "target_roles".),
     ])
   end
+
+  # #2528: real's role routing - implicit roles are emitted bare and
+  # uppercased (version-gated), a missing role with fail_on_role:
+  # false warns and is skipped, and a server rejection is reported
+  # with the built statement named. All verified against
+  # ansible-core 2.21.6 + community.postgresql 4.2.0 on PostgreSQL 17.
+  it "accepts implicit roles in any case and grants them bare" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    run_query_tolerant(%(REVOKE USAGE ON SCHEMA public FROM PUBLIC))
+    grant = run_privs({
+      "db"    => "postgres",
+      "privs" => "USAGE",
+      "type"  => "schema",
+      "objs"  => "public",
+      "roles" => "public",
+    })
+    falsey?(grant["failed"]?.try(&.as_bool)).must_equal(true)
+    grant["queries"].as_a[0].as_s.must_equal(%(GRANT USAGE ON schema "public" TO PUBLIC;))
+
+    current = run_privs({
+      "db"    => "postgres",
+      "privs" => "USAGE",
+      "type"  => "schema",
+      "objs"  => "public",
+      "roles" => "current_user",
+    })
+    falsey?(current["failed"]?.try(&.as_bool)).must_equal(true)
+    current["queries"].as_a[0].as_s.must_equal(%(GRANT USAGE ON schema "public" TO CURRENT_USER;))
+    run_query_tolerant(%(GRANT USAGE ON SCHEMA public TO PUBLIC))
+  end
+
+  it "warns and skips missing roles with fail_on_role false" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    grant = run_privs({
+      "db"           => "postgres",
+      "privs"        => "USAGE",
+      "type"         => "schema",
+      "objs"         => "public",
+      "roles"        => "no-such-role-here",
+      "fail_on_role" => "false",
+    })
+    falsey?(grant["failed"]?.try(&.as_bool)).must_equal(true)
+    grant["changed"].as_bool.must_equal(false)
+    grant["warnings"].as_a.map(&.as_s).must_equal([
+      "Role 'no-such-role-here' does not exist, pass it",
+      "No valid roles provided, nothing to do",
+    ])
+  end
+
+  it "applies the admin_option alias and warns when both spellings are set" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    run_query_tolerant(%(REVOKE USAGE ON SCHEMA public FROM postgres))
+    grant = run_privs({
+      "db"           => "postgres",
+      "privs"        => "USAGE",
+      "type"         => "schema",
+      "objs"         => "public",
+      "roles"        => "postgres",
+      "admin_option" => "false",
+      "grant_option" => "true",
+    })
+    falsey?(grant["failed"]?.try(&.as_bool)).must_equal(true)
+    # The alias wins, as in real: admin_option false revokes the option
+    # despite grant_option true.
+    grant["queries"].as_a[0].as_s.must_include("REVOKE GRANT OPTION FOR")
+    grant["warnings"].as_a.map(&.as_s).must_equal([
+      "Both option grant_option and its alias admin_option are set.",
+    ])
+  end
+
+  it "names the built statement when the server rejects it" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    grant = run_privs({
+      "db"    => "postgres",
+      "privs" => "SELECT",
+      "type"  => "database",
+      "objs"  => "postgres",
+      "roles" => "postgres",
+    })
+    grant["failed"].as_bool.must_equal(true)
+    grant["msg"].as_s.must_equal(%(Cannot execute SQL 'GRANT SELECT ON database "postgres" TO "postgres";': invalid privilege type SELECT for database))
+  end
+
+  it "reports changed by diffing ACLs, including NULL ACL materialization on revoke" do
+    skip "no PostgreSQL server at 127.0.0.1:15432" unless privs_postgres_reachable?
+    # A table with no explicit grants carries a NULL relacl; revoking
+    # a never-held privilege materializes the owner's ACL entry
+    # server-side, so real reports a change even though nothing the
+    # grantee held was removed (verified against real 4.2.0).
+    run_query_tolerant(%(DROP TABLE IF EXISTS public.privs2528_probe))
+    run_query_tolerant(%(CREATE TABLE public.privs2528_probe(id int)))
+    absent = run_privs({
+      "db"    => "postgres",
+      "privs" => "SELECT",
+      "type"  => "table",
+      "objs"  => "privs2528_probe",
+      "roles" => "postgres",
+      "state" => "absent",
+    })
+    absent["changed"].as_bool.must_equal(true)
+    run_query_tolerant(%(DROP TABLE IF EXISTS public.privs2528_probe))
+  end
 end
