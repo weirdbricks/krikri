@@ -50,13 +50,17 @@ describe "apt_repository plugin" do
     result["state"].as_s.must_equal("present")
   end
 
-  it "normalizes whitespace before checking/reporting the repo line" do
+  it "echoes the repo param verbatim in the result, whitespace included" do
     result = PluginSpecHelper.run("apt_repository", {
       "repo"                => "  deb   https://packages.totally-fake-example.com/repo   stable main  ",
       "_ansible_check_mode" => "true",
     })
 
-    result["repo"].as_s.must_equal("deb https://packages.totally-fake-example.com/repo stable main")
+    # Real's exit_json(repo=repo) echoes the param as given; only the
+    # stored/matched line is normalized (live-verified: the extra
+    # spaces and padding are registered back unchanged).
+    result["repo"].as_s.must_equal("  deb   https://packages.totally-fake-example.com/repo   stable main  ")
+    result["changed"].as_bool.must_equal(true)
   end
 
   it "reports it would remove a repository when state: absent and it isn't present (no-op either way, safe even without check mode)" do
@@ -73,14 +77,159 @@ describe "apt_repository plugin" do
     result = PluginSpecHelper.run("apt_repository", {} of String => String)
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("repo")
+    result["msg"].as_s.must_equal("missing required arguments: repo")
   end
 
   it "fails with a clear message for a line that isn't deb/deb-src or ppa:" do
     result = PluginSpecHelper.run("apt_repository", {"repo" => "not a valid repo line"})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("Invalid repository string")
+    result["msg"].as_s.must_equal("Invalid repository string: not a valid repo line")
+  end
+
+  # Real rejects a disabled repo line with the InvalidSource text
+  # built from the stripped line (leading '#' gone, following space
+  # kept - live-verified), and an empty repo with its own message
+  # before any sources file is read.
+  it "rejects a '#'-prefixed repo line with real's InvalidSource text" do
+    result = PluginSpecHelper.run("apt_repository", {"repo" => "# deb https://example.com/repo stable main"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Invalid repository string:  deb https://example.com/repo stable main")
+  end
+
+  it "rejects an empty repo with real's non-empty-value message" do
+    result = PluginSpecHelper.run("apt_repository", {"repo" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Please set argument 'repo' to a non-empty value")
+  end
+
+  # Real _suggest_filename indexes parts[0] unconditionally, so a
+  # bare `deb` crashes the module (live-verified) where a `deb`
+  # state: absent never reaches it.
+  it "crashes like real on a bare 'deb' repo (suggest-filename index)" do
+    sources_list, list_d = scratch_sources("deb-only")
+    dir = File.dirname(sources_list)
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: list index out of range")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "stores a trailing-comment repo line without its comment, like real" do
+    sources_list, list_d = scratch_sources("trailing-comment")
+    dir = File.dirname(sources_list)
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb https://example.com/repo stable main # mine",
+      "filename"        => "trailing-comment",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["repo"].as_s.must_equal("deb https://example.com/repo stable main # mine")
+    File.read(File.join(list_d, "trailing-comment.list")).must_equal("deb https://example.com/repo stable main\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # Real reuses a disabled copy: state: present enables it in place
+  # (changed, no new file, no sources_added - live-verified), and a
+  # whitespace-variant enabled copy already satisfies the add.
+  it "re-enables a disabled copy in place instead of appending a new file" do
+    sources_list, list_d = scratch_sources("disabled-add")
+    dir = File.dirname(sources_list)
+    seed = File.join(list_d, "disabled-seed.list")
+    File.write(seed, "#deb https://example.com/repo stable main\n")
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb https://example.com/repo stable main",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["sources_added"].as_a.must_be_empty
+    File.read(seed).must_equal("deb https://example.com/repo stable main\n")
+    Dir.glob(File.join(list_d, "*.list")).must_equal([seed])
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "matches an enabled whitespace-variant copy already in a file" do
+    sources_list, list_d = scratch_sources("spacey-seed")
+    dir = File.dirname(sources_list)
+    seed = File.join(list_d, "spacey-seed.list")
+    File.write(seed, "deb   https://example.com/repo   stable main\n")
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb https://example.com/repo stable main",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["changed"].as_bool.must_equal(false)
+    File.read(seed).must_equal("deb   https://example.com/repo   stable main\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  # Real's save rewrites a touched file from its parsed lines: a
+  # remove over a trailing-comment seed comes back commented, and
+  # duplicate copies all go (live-verified files).
+  it "removes every copy and rewrites the file in parsed form" do
+    sources_list, list_d = scratch_sources("remove-rewrite")
+    dir = File.dirname(sources_list)
+    seed = File.join(list_d, "remove-rewrite.list")
+    File.write(seed, "deb https://example.com/repo stable main\ndeb https://example.com/repo stable main\ndeb https://example.com/other stable main # keep\n")
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb https://example.com/repo stable main",
+      "state"           => "absent",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(seed).must_equal("deb https://example.com/other stable main # keep\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "does not apply mode to a pre-existing target file" do
+    sources_list, list_d = scratch_sources("mode-existing")
+    dir = File.dirname(sources_list)
+    target = File.join(list_d, "mode-existing.list")
+    File.write(target, "deb https://already-there.example.com/repo stable main\n")
+    File.chmod(target, 0o664)
+
+    result = PluginSpecHelper.run("apt_repository", {
+      "repo"            => "deb https://second.example.com/repo stable main",
+      "filename"        => "mode-existing",
+      "mode"            => "0600",
+      "update_cache"    => "false",
+      "_sources_list"   => sources_list,
+      "_sources_list_d" => list_d,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.info(target).permissions.to_i.must_equal(0o664)
+  ensure
+    FileUtils.rm_rf(dir) if dir
   end
 
   # ppa: shorthand (see plugins/apt_repository.cr's own class doc for the
@@ -105,7 +254,8 @@ describe "apt_repository plugin" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    result["repo"].as_s.must_equal("deb https://ppa.launchpadcontent.net/nginx/stable/ubuntu jammy main")
+    # The result echoes the ppa: param verbatim, not the expanded line.
+    result["repo"].as_s.must_equal("ppa:nginx/stable")
   end
 
   # Issue #1428 (dmitrybelyakov.localcloud-nginx): Ansible's add_source
@@ -190,7 +340,7 @@ SH
 
     result["changed"].as_bool.must_equal(false)
     result["state"].as_s.must_equal("present")
-    result["repo"].as_s.must_equal("deb https://ppa.launchpadcontent.net/nginx/stable/ubuntu jammy main")
+    result["repo"].as_s.must_equal("ppa:nginx/stable")
   end
 
   it "reports a ppa: repository already absent as a no-op (state: absent, no network)" do
@@ -199,7 +349,7 @@ SH
     })
 
     result["changed"].as_bool.must_equal(false)
-    result["repo"].as_s.must_equal("deb https://ppa.launchpadcontent.net/nginx/stable/ubuntu jammy main")
+    result["repo"].as_s.must_equal("ppa:nginx/stable")
   end
 
   # Real Ansible's UbuntuSourcesList does `codename or distro.codename`, so
@@ -228,7 +378,7 @@ SH
     })
 
     result["changed"].as_bool.must_equal(true)
-    result["repo"].as_s.must_equal("deb https://ppa.launchpadcontent.net/nginx/stable/ubuntu #{host_codename} main")
+    result["repo"].as_s.must_equal("ppa:nginx/stable")
   end
 
   # Real apt_repository's sources_added/sources_removed: the full paths

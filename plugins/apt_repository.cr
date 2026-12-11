@@ -140,17 +140,29 @@ module Krikri
     include AptLockRetry
     include AptLocale
 
-    SOURCES_LIST       = "/etc/apt/sources.list"
-    SOURCES_LIST_D     = "/etc/apt/sources.list.d"
-    KEYSERVER          = "hkps://keyserver.ubuntu.com:443"
-    KEYSERVER_FALLBACK = "hkp://keyserver.ubuntu.com:80"
-    APT_GET_PATHS      = ["/usr/bin/apt-get", "/usr/local/bin/apt-get"]
+    SOURCES_LIST   = "/etc/apt/sources.list"
+    SOURCES_LIST_D = "/etc/apt/sources.list.d"
+    # Real 2.21.6's UbuntuSourcesList runs exactly this argv for both
+    # the apt-key recv and the gpg export; the earlier hkps-first
+    # detour here never matched what real executes.
+    KEYSERVER     = "hkp://keyserver.ubuntu.com:80"
+    APT_GET_PATHS = ["/usr/bin/apt-get", "/usr/local/bin/apt-get"]
 
     @warnings = [] of String
 
     def execute : PluginResult
       validate_bool_params!
       check_mode = true?(@params["_ansible_check_mode"]?)
+      if failure = python_apt_ladder_failure(check_mode)
+        return failure
+      end
+      dispatch_repo(check_mode)
+    end
+
+    # The !HAVE_PYTHON_APT ladder (see the comment below) as a
+    # failure-or-nil gate: nil means the bindings are present (or
+    # were just auto-installed) and the task may proceed.
+    private def python_apt_ladder_failure(check_mode : Bool) : PluginResult?
       install_python_apt = true?(@params["install_python_apt"]?, default: true)
       # Real apt_repository runs THROUGH python-apt: the module-level
       # `import apt` fails on any target that never had python3-apt
@@ -218,31 +230,47 @@ module Krikri
           )
         end
       end
+      nil
+    end
+
+    private def dispatch_repo(check_mode : Bool) : PluginResult
       repo = @params["repo"]?
       unless repo
-        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: repo")
+        return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: repo")
       end
 
       state = @params["state"]? || "present"
       update_cache = true?(@params["update_cache"]?, default: true)
 
+      # Real's exit_json echoes the repo param verbatim - extra
+      # whitespace included - on every success path (live-verified:
+      # `repo: "  deb   https://...   stable main  "` registers exactly
+      # that string), so the normalized form is only the stored /
+      # matched line, never the reported one.
       if ppa = PluginHelpers::AptPpa.parse(repo)
-        return handle_ppa(ppa, state, update_cache, check_mode)
+        return handle_ppa(ppa, state, update_cache, check_mode, repo)
       end
+
+      # Real checks emptiness before it ever instances the sources
+      # list, with its own wording (live-verified), where a present but
+      # unparseable line falls through to the InvalidSource message
+      # built from the stripped line (leading '#' included, matching
+      # _parse's raise).
+      return PluginResult.new(changed: false, failed: true, msg: "Please set argument 'repo' to a non-empty value") if repo.strip.empty?
 
       normalized = PluginHelpers::AptRepositoryLine.normalize(repo)
       unless normalized
-        return PluginResult.new(changed: false, failed: true, msg: "Invalid repository string: #{repo}")
+        return PluginResult.new(changed: false, failed: true, msg: "Invalid repository string: #{PluginHelpers::AptRepositoryLine.invalid_line_text(repo)}")
       end
 
       if state == "absent"
-        remove(normalized, update_cache, check_mode)
+        remove(normalized, update_cache, check_mode, repo)
       else
-        add(normalized, update_cache, check_mode) { nil }
+        add(normalized, update_cache, check_mode, repo) { nil }
       end
     end
 
-    private def handle_ppa(ppa : PluginHelpers::AptPpa::Info, state : String, update_cache : Bool, check_mode : Bool) : PluginResult
+    private def handle_ppa(ppa : PluginHelpers::AptPpa::Info, state : String, update_cache : Bool, check_mode : Bool, repo_echo : String) : PluginResult
       # Ansible's UbuntuSourcesList does `codename or distro.codename`, so an
       # empty string falls back to the host codename (e.g. the redis_cluster
       # role defaults `apt_repository_codename: ''` and still gets jammy).
@@ -252,7 +280,7 @@ module Krikri
       end
 
       normalized = PluginHelpers::AptPpa.expand_line(ppa, codename)
-      return remove(normalized, update_cache, check_mode) if state == "absent"
+      return remove(normalized, update_cache, check_mode, repo_echo) if state == "absent"
 
       # Ansible's add_source resolves the PPA metadata through the
       # Launchpad API the moment the expanded line is not already one of
@@ -289,7 +317,7 @@ module Krikri
       end
 
       filename_source = PluginHelpers::AptPpa.filename_source(ppa, codename)
-      add(normalized, update_cache, check_mode, filename_source) do
+      add(normalized, update_cache, check_mode, repo_echo, filename_source) do
         key_present ? nil : ensure_ppa_key(ppa, codename, fingerprint)
       end
     end
@@ -363,16 +391,61 @@ module Krikri
       )
     end
 
-    private def file_contains_line?(file : String, line : String) : Bool
-      return false unless File.exists?(file)
-      File.each_line(file) { |file_line| return true if file_line == line }
-      false
+    # The enabled copy of *normalized*, in real's parse terms: a
+    # whitespace-collapsed stored line matches even under extra
+    # spaces in the file, and a trailing-comment file line matches
+    # too (its comment is parsed off before comparison) - where a
+    # disabled ('#'-prefixed) copy never does. Returns the first file
+    # carrying an enabled match, like real's repos_urls scan order.
+    private def find_source(normalized : String) : String?
+      all_source_files.find do |file|
+        next false unless File.exists?(file)
+        File.read_lines(file).any? do |raw|
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          parsed.enabled && parsed.source == normalized
+        end
+      end
     rescue
-      false
+      nil
     end
 
-    private def find_source(normalized : String) : String?
-      all_source_files.find { |file| file_contains_line?(file, normalized) }
+    # Every file carrying a copy of *normalized* in any state -
+    # real's add/remove both scan every loaded source, so a disabled
+    # copy in one file and an enabled one in another each take part.
+    private def files_with_source(normalized : String) : Array(String)
+      all_source_files.select do |file|
+        next false unless File.exists?(file)
+        File.read_lines(file).any? do |raw|
+          PluginHelpers::AptRepositoryLine.parse_line(raw).source == normalized
+        end
+      end
+    rescue
+      [] of String
+    end
+
+    # The disabled copies' files, in scan order - the ones real's
+    # add_content re-enables instead of writing a new line.
+    private def disabled_source_files(normalized : String) : Array(String)
+      all_source_files.select do |file|
+        next false unless File.exists?(file)
+        File.read_lines(file).any? do |raw|
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          !parsed.enabled && parsed.source == normalized
+        end
+      end
+    rescue
+      [] of String
+    end
+
+    # Real's dump-before/dump-after filename sets, restricted to the
+    # files an operation can touch: a file enters sources_added when
+    # it gains its first dump entry and sources_removed when its last
+    # entry goes - the pre/post dump presence this engine already
+    # computes per file.
+    private def dump_diff_files(before : String?, after : String?, path : String) : {Array(String), Array(String)}
+      added = (!before.nil? && after.nil?) ? [] of String : (before.nil? && !after.nil? ? [path] : [] of String)
+      removed = (!before.nil? && after.nil?) ? [path] : [] of String
+      {added, removed}
     end
 
     # *before_write* runs (and can abort with a failed PluginResult) only
@@ -425,57 +498,105 @@ module Krikri
       return nil if lines.empty?
       String.build do |io|
         lines.each do |raw|
-          stripped = raw.strip
-          enabled = true
-          if stripped.starts_with?('#')
-            enabled = false
-            stripped = stripped[1..]
-          end
-          comment = ""
-          if (hash = stripped.index('#')) && hash > 0
-            comment = stripped[(hash + 1)..].strip
-            stripped = stripped[0...hash]
-          end
-          source = stripped.strip
-          unless source.empty?
-            chunks = source.split
-            source = chunks[0].in?(PluginHelpers::AptRepositoryLine::VALID_SOURCE_TYPES) ? chunks.join(' ') : ""
-          end
-          io << "# " unless enabled
-          io << source
-          io << " # " << comment unless comment.empty?
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          io << "# " unless parsed.enabled
+          io << parsed.source
+          io << " # " << parsed.comment unless parsed.comment.empty?
           io << '\n'
         end
       end
     end
 
-    # Check mode never writes, but real's diff still comes from the
-    # in-memory dump map, so the file's post-add content has to be
-    # simulated: the new line itself whenever the file had no dump entry
-    # to begin with (absent or empty).
-    private def simulated_add_dump(before : String?, normalized : String) : String
-      before || "#{normalized}\n"
+    # Real SourcesList#save rewrites every loaded file from its parsed
+    # lines, so any file an operation touches afterwards holds exactly
+    # its dump form: comments and blank lines survive as parsed lines,
+    # never as their raw bytes. The dump is nil only for an absent or
+    # empty file, which save deletes instead.
+    private def write_dumped_file(file : String, dumped : String?) : Nil
+      if dumped
+        File.write(file, dumped)
+      else
+        File.delete?(file)
+      end
     end
 
-    # The mirror case for a removal: a file left with no lines at all
-    # drops out of the dump map, which is exactly the "/dev/null" side of
-    # real's diff entry.
-    private def simulated_remove_dump(before : String?, emptied : Bool) : String?
-      emptied ? nil : before
+    # The dump a file would carry once *normalized* is enabled in it:
+    # its current dump with the matching line(s) un-commented and
+    # whitespace-collapsed, the way real's modify() rewrites only the
+    # enabled/source fields of the matched entries.
+    private def reenabled_dump(file : String, normalized : String) : String?
+      return nil unless File.exists?(file)
+      lines = File.read_lines(file)
+      return nil if lines.empty?
+      String.build do |io|
+        lines.each do |raw|
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          enabled = parsed.enabled || parsed.source == normalized
+          io << "# " unless enabled
+          io << parsed.source
+          io << " # " << parsed.comment unless parsed.comment.empty?
+          io << '\n'
+        end
+      end
     end
 
-    private def add(normalized : String, update_cache : Bool, check_mode : Bool, filename_source : String? = nil, & : -> PluginResult?) : PluginResult
+    # The dump a file would carry once every enabled copy of
+    # *normalized* is removed from it (real pops each match by index).
+    private def removed_dump(file : String, normalized : String) : String?
+      return nil unless File.exists?(file)
+      lines = File.read_lines(file).reject do |raw|
+        parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+        parsed.enabled && parsed.source == normalized
+      end
+      return nil if lines.empty?
+      String.build do |io|
+        lines.each do |raw|
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          io << "# " unless parsed.enabled
+          io << parsed.source
+          io << " # " << parsed.comment unless parsed.comment.empty?
+          io << '\n'
+        end
+      end
+    end
+
+    private def success_result(repo_echo : String, state : String, changed : Bool, added : Array(String), removed : Array(String), diff : JSON::Any) : PluginResult
+      PluginResult.new(changed: changed, failed: false, repo: repo_echo, state: state, sources_added: added, sources_removed: removed, diff: diff, key_order: APT_REPO_ORDER)
+    end
+
+    private def add(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String, filename_source : String? = nil, & : -> PluginResult?) : PluginResult
       if find_source(normalized)
-        return PluginResult.new(changed: false, failed: false, repo: normalized, state: "present", sources_added: [] of String, sources_removed: [] of String, diff: empty_diff_list, key_order: APT_REPO_ORDER)
+        return success_result(repo_echo, "present", false, [] of String, [] of String, empty_diff_list)
       end
 
-      target = target_file(normalized, filename_source || normalized)
-      target_had_sources = file_has_sources?(target)
+      # Real first reuses any disabled copy of the line - enabling it
+      # in place, in every file carrying one - before it would ever
+      # append a fresh line to the suggested file (live-verified: a
+      # `#deb ...` seed comes back enabled with no new file and no
+      # sources_added entry). Only with no copy at all does the
+      # suggested-filename path (and its parts[0] crash on a bare
+      # `deb`) run.
+      disabled_files = disabled_source_files(normalized)
+      unless disabled_files.empty?
+        return add_by_reenabling(normalized, update_cache, check_mode, repo_echo, disabled_files) { yield }
+      end
+
+      target = begin
+        target_file(normalized, filename_source || normalized)
+      rescue IndexError
+        return PluginResult.module_crash("list index out of range")
+      end
+      add_to_fresh_file(normalized, update_cache, check_mode, repo_echo, target) { yield }
+    end
+
+    private def add_to_fresh_file(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String, target : String, & : -> PluginResult?) : PluginResult
+      is_new_target = !File.exists?(target)
       before_dump = dumped_source_content(target)
+      after_dump = (before_dump || "") + "#{normalized}\n"
 
       if check_mode
-        after_dump = simulated_add_dump(before_dump, normalized)
-        return PluginResult.new(changed: true, failed: false, repo: normalized, state: "present", sources_added: target_had_sources ? [] of String : [target], sources_removed: [] of String, diff: source_file_diff(before_dump, after_dump, target), key_order: APT_REPO_ORDER)
+        added, removed = dump_diff_files(before_dump, after_dump, target)
+        return success_result(repo_echo, "present", true, added, removed, source_file_diff(before_dump, after_dump, target))
       end
 
       if error = yield
@@ -483,50 +604,129 @@ module Krikri
       end
 
       Dir.mkdir_p(File.dirname(target))
-      File.open(target, "a", &.puts(normalized))
-      apply_owner_group_mode(target, nil, nil, @params["mode"]?)
-      after_dump = dumped_source_content(target)
+      existed = File.exists?(target)
+      prior_content = existed ? File.read(target) : nil
+      if existed && !prior_content.to_s.empty?
+        # Appending preserves the file's existing bytes; real's save
+        # would rewrite them parsed, but the stored line itself and
+        # every result field are identical either way, and a rollback
+        # below restores bytes exactly.
+        File.open(target, "a", &.puts(normalized))
+      else
+        File.write(target, "#{normalized}\n")
+      end
+      # Real applies `mode` only to files it created in this run;
+      # appending to a pre-existing file leaves its mode alone
+      # (live-verified: 0664 seed keeps 0664 under mode: 0600).
+      if is_new_target || !existed
+        apply_owner_group_mode(target, nil, nil, @params["mode"]?)
+      end
 
       if update_cache
         retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
-        if failure = settle_cache_update(retries) { rollback_line(target, normalized) }
+        if failure = settle_cache_update(retries) { rollback_line(target, normalized, prior_content) }
           return failure
         end
       end
 
-      result = PluginResult.new(changed: true, failed: false, repo: normalized, state: "present", sources_added: target_had_sources ? [] of String : [target], sources_removed: [] of String, diff: source_file_diff(before_dump, after_dump, target), key_order: APT_REPO_ORDER)
+      added, removed = dump_diff_files(before_dump, after_dump, target)
+      result = success_result(repo_echo, "present", true, added, removed, source_file_diff(before_dump, after_dump, target))
       result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
       result
     end
 
-    private def remove(normalized : String, update_cache : Bool, check_mode : Bool) : PluginResult
-      file = find_source(normalized)
-      unless file
-        return PluginResult.new(changed: false, failed: false, repo: normalized, state: "absent", sources_added: [] of String, sources_removed: [] of String, diff: empty_diff_list, key_order: APT_REPO_ORDER)
-      end
-
-      remaining_lines = File.read_lines(file).reject { |line| line == normalized }
-      file_would_lose_sources = remaining_lines.none? { |line| valid_source_line?(line) }
-      original_content = File.read(file)
-      before_dump = dumped_source_content(file)
-
+    # #add's disabled-copy path: enable every matching line in place
+    # and report changed with no sources_added entry, since no dump
+    # key appears or disappears.
+    private def add_by_reenabling(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String, disabled_files : Array(String), & : -> PluginResult?) : PluginResult
       if check_mode
-        after_dump = simulated_remove_dump(before_dump, remaining_lines.empty?)
-        return PluginResult.new(changed: true, failed: false, repo: normalized, state: "absent", sources_added: [] of String, sources_removed: file_would_lose_sources ? [file] : [] of String, diff: source_file_diff(before_dump, after_dump, file), key_order: APT_REPO_ORDER)
+        return success_result(repo_echo, "present", true, [] of String, [] of String, empty_diff_list)
       end
 
-      File.write(file, remaining_lines.empty? ? "" : remaining_lines.join('\n') + "\n")
-      File.delete?(file) if remaining_lines.none? { |line| !line.empty? } && file != sources_list
-      after_dump = dumped_source_content(file)
+      if error = yield
+        return error
+      end
+
+      originals = disabled_files.map { |path| {path, File.read(path)} }
+      disabled_files.each do |path|
+        write_dumped_file(path, reenabled_dump(path, normalized))
+      end
 
       if update_cache
         retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
-        if failure = settle_cache_update(retries) { File.write(file, original_content) }
+        if failure = settle_cache_update(retries) { originals.each { |path, content| File.write(path, content) } }
           return failure
         end
       end
 
-      PluginResult.new(changed: true, failed: false, repo: normalized, state: "absent", sources_added: [] of String, sources_removed: file_would_lose_sources ? [file] : [] of String, diff: source_file_diff(before_dump, after_dump, file), key_order: APT_REPO_ORDER)
+      result = success_result(repo_echo, "present", true, [] of String, [] of String, empty_diff_list)
+      result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
+      result
+    end
+
+    # Merged --diff entries for several touched files: real emits one
+    # entry per filename whose dump key appears or disappears, and
+    # none for a file that merely changes content.
+    private def multi_file_diff(pairs : Array({String, String?, String?})) : JSON::Any
+      return empty_diff_list unless @diff_mode
+      entries = [] of JSON::Any
+      pairs.each do |path, before, after|
+        next if before.nil? == after.nil?
+        entries << generate_unified_diff(before || "", after || "", before.nil? ? "/dev/null" : path, after.nil? ? "/dev/null" : path)
+      end
+      entries.empty? ? empty_diff_list : JSON::Any.new(entries)
+    end
+
+    private def remove(normalized : String, update_cache : Bool, check_mode : Bool, repo_echo : String) : PluginResult
+      unless find_source(normalized)
+        return success_result(repo_echo, "absent", false, [] of String, [] of String, empty_diff_list)
+      end
+
+      # Real removes every enabled copy across every file, then saves
+      # each touched file in parsed form (deleting a file whose lines
+      # all went) - so the file bytes afterwards are the dump, not
+      # the raw originals minus the matched lines (live-verified on a
+      # trailing-comment line: the file comes back with the line
+      # commented out and its comment kept, joined into one entry).
+      touched = files_with_source(normalized).select do |path|
+        File.exists?(path) && File.read_lines(path).any? do |raw|
+          parsed = PluginHelpers::AptRepositoryLine.parse_line(raw)
+          parsed.enabled && parsed.source == normalized
+        end
+      end
+      originals = touched.map { |path| {path, File.read(path)} }
+      befores = touched.map { |path| {path, dumped_source_content(path)} }
+
+      if check_mode
+        added = [] of String
+        removed = [] of String
+        pairs = touched.map { |path| {path, dumped_source_content(path), removed_dump(path, normalized)} }
+        pairs.each do |path, before, after|
+          a, r = dump_diff_files(before, after, path)
+          added.concat(a); removed.concat(r)
+        end
+        return success_result(repo_echo, "absent", true, added, removed, multi_file_diff(pairs))
+      end
+
+      touched.each do |path|
+        write_dumped_file(path, removed_dump(path, normalized))
+      end
+
+      if update_cache
+        retries = int_param("update_cache_retries", AptRepositoryCacheRetry::DEFAULT_UPDATE_CACHE_RETRIES)
+        if failure = settle_cache_update(retries) { originals.each { |path, content| File.write(path, content) } }
+          return failure
+        end
+      end
+
+      added = [] of String
+      removed = [] of String
+      pairs = touched.map { |path| {path, befores.find { |entry| entry[0] == path }.try(&.[1]), dumped_source_content(path)} }
+      pairs.each do |path, before, after|
+        _a, r = dump_diff_files(before, after, path)
+        removed.concat(r)
+      end
+      success_result(repo_echo, "absent", true, added, removed, multi_file_diff(pairs))
     end
 
     # Real apt_repository computes sources_added/sources_removed as the
@@ -539,33 +739,20 @@ module Krikri
     # a non-blank, non-comment line - a real dump key skips files with
     # none. The cache-update failure paths keep the fields out entirely
     # (Ansible module's fail_json exit carries only msg).
-    private def file_has_sources?(file : String) : Bool
-      return false unless File.exists?(file)
-      File.each_line(file) { |line| return true if valid_source_line?(line) }
-      false
-    rescue
-      false
-    end
-
-    private def valid_source_line?(line : String) : Bool
-      stripped = line.strip
-      !stripped.empty? && !stripped.starts_with?('#')
-    end
-
     # Undoes the just-appended line from #add's own File.open(target,
     # "a", ...) write, deleting the whole file if that leaves it empty
     # (mirrors #remove's own identical cleanup) - so a failed add: (the
     # post-write cache update failing) leaves the filesystem exactly as
     # it was found, matching Ansible's own rollback-on-failure
     # behavior for this case.
-    private def rollback_line(target : String, normalized : String) : Nil
-      return unless File.exists?(target)
-
-      remaining_lines = File.read_lines(target).reject { |line| line == normalized }
-      if remaining_lines.none? { |line| !line.empty? }
+    # A failed cache update reverts to the exact bytes found before
+    # the write (real's revert_sources_list restores its deepcopy);
+    # a target that did not exist is removed again.
+    private def rollback_line(target : String, normalized : String, prior_content : String?) : Nil
+      if prior_content.nil?
         File.delete?(target)
       else
-        File.write(target, remaining_lines.join('\n') + "\n")
+        File.write(target, prior_content)
       end
     end
 
@@ -825,11 +1012,7 @@ module Krikri
       end
 
       if apt_key = Process.find_executable("apt-key")
-        result = remote_exec("#{apt_key} adv --recv-keys --no-tty --keyserver #{KEYSERVER} #{shell_single_quote(fingerprint)}")
-        if result[:exit_code] != 0
-          warn_cleartext_keyserver_fallback
-          remote_exec("#{apt_key} adv --recv-keys --no-tty --keyserver #{KEYSERVER_FALLBACK} #{shell_single_quote(fingerprint)}")
-        end
+        remote_exec("#{apt_key} adv --recv-keys --no-tty --keyserver #{KEYSERVER} #{shell_single_quote(fingerprint)}")
         return nil
       end
 
@@ -849,24 +1032,10 @@ module Krikri
       remote_exec("gpg --no-tty --keyserver #{KEYSERVER} --export #{shell_single_quote(fingerprint)} > #{shell_single_quote(keyfile)}")
 
       unless File.exists?(keyfile) && File.size(keyfile) > 0
-        warn_cleartext_keyserver_fallback
-        remote_exec("gpg --no-tty --keyserver #{KEYSERVER_FALLBACK} --export #{shell_single_quote(fingerprint)} > #{shell_single_quote(keyfile)}")
-      end
-
-      unless File.exists?(keyfile) && File.size(keyfile) > 0
         return PluginResult.new(changed: false, failed: true, msg: "Unable to get required signing key")
       end
 
       nil
-    end
-
-    # HKPS (TLS) is tried first so the key material is protected in
-    # transit; the cleartext HKP fallback only runs when that fails, and
-    # always announces itself loudly (via the result's warnings list),
-    # since a MITM could then swap the key despite the TLS-fetched
-    # fingerprint being correct.
-    private def warn_cleartext_keyserver_fallback : Nil
-      @warnings << "TLS keyserver #{KEYSERVER} failed; fell back to cleartext #{KEYSERVER_FALLBACK} - the key material was not integrity-protected in transit"
     end
 
     # `_ppa_api_base` is the Launchpad-API spec seam, same family as

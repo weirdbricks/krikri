@@ -1,0 +1,38 @@
+---
+# apt_repository argument-validation review (issue #2530). Every task
+# stops at argument validation or the sources-list parse, before any
+# /etc/apt write, so the case replays in-process on any machine.
+- name: apt_repository review cases
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: missing repo
+      ansible.builtin.apt_repository:
+        update_cache: false
+      register: r1
+      ignore_errors: true
+
+    - name: empty repo
+      ansible.builtin.apt_repository:
+        repo: ""
+        update_cache: false
+      register: r2
+      ignore_errors: true
+
+    - name: invalid repo
+      ansible.builtin.apt_repository:
+        repo: not a valid repo line
+        update_cache: false
+      register: r3
+      ignore_errors: true
+
+    - name: disabled repo line
+      ansible.builtin.apt_repository:
+        repo: "# deb https://example.com/repo stable main"
+        update_cache: false
+      register: r4
+      ignore_errors: true
+
+    - name: show all four results
+      ansible.builtin.debug:
+        msg: "{{ [r1, r2, r3, r4] | map(attribute='msg') | list }}"
