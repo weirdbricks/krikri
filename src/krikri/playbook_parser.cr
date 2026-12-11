@@ -9498,6 +9498,21 @@ module Krikri
             # NATIVE_TYPED_PREFIX - the marker the executor's
             # #execute_set_stats decodes (issue #1242).
             params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+          elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
+            # dnf/dnf5/yum's name: is type:list and state: carries
+            # choices over the raw value, so a YAML mapping/list there
+            # fails argspec with the container's type/repr
+            # (live-verified vs 2.21.6, issue #2538: `name: {a: b}` ->
+            # "argument 'name' is of type dict ... cannot be converted
+            # to a list"; `state: [present]` -> "got: ['present']").
+            # The generic wires below (a scalar list comma-joins, a dict
+            # renders bare JSON text) hand the plugin a plain string
+            # indistinguishable from a user-authored one, so the
+            # failure vanished. NON_STRING_PARAM_PREFIX keeps the native
+            # container reachable for the plugin's argspec checks while
+            # every demotion site reduces it to the same plain text
+            # anything else saw - the hostname seam above.
+            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.hostname" || module_name == "hostname") && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # hostname's name:/use: are type:str in its argument_spec, so
             # Ansible's check_type_str converts a YAML mapping/list with

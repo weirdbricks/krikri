@@ -219,6 +219,21 @@ module Krikri
         return failure
       end
 
+      # Real's dnf ACTION plugin raises its use/use_backend conflict
+      # BEFORE dispatching the backend module (live-verified vs 2.21.6,
+      # issue #2538: `use:` + `use_backend:` together failed with the
+      # tuple-quoted message while this engine reported `use` as an
+      # unsupported module parameter). It precedes every argspec check.
+      if @params.has_key?("use") && @params.has_key?("use_backend")
+        return PluginResult.new(
+          changed: false,
+          failed: true,
+          msg: "parameters are mutually exclusive: ('use', 'use_backend')",
+          _ansible_action_level: true,
+          _ansible_error_detail: "parameters are mutually exclusive: ('use', 'use_backend')"
+        )
+      end
+
       # Ansible collects unsupported params but reports them LAST in its
       # check order (mutually_exclusive -> required -> types -> choices ->
       # ... -> unsupported), so a bool-type error beats a typo'd parameter
@@ -267,6 +282,18 @@ module Krikri
         )
       end
 
+      # AnsibleModule's check_type_int for lock_timeout (the shared
+      # spec's one int) fails at module setup, in the same type-check
+      # pass as the bools above - see RpmPackage's helper for the
+      # live-verified 2.21.6 shapes (issue #2538).
+      if rejection = yumdnf_lock_timeout_rejection
+        return rejection
+      end
+
+      if rejection = yumdnf_name_dict_rejection
+        return rejection
+      end
+
       # Ansible validates argument_spec CHOICES before it appends the
       # collected unsupported-parameters error, so an invalid `state` value
       # is what real reports even when the same task also carries an
@@ -277,16 +304,12 @@ module Krikri
       # error even when `list:` would also have produced a result - so it
       # has to sit before the unsupported-params return here (still after
       # the type checks above: types precede choices in Ansible's order).
-      # An omitted state defaults to None, skipping choices validation.
-      if explicit_state = @params["state"]?
-        if explicit_state.is_a?(String) &&
-           !["absent", "installed", "latest", "present", "removed"].includes?(explicit_state)
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "value of state must be one of: absent, installed, latest, present, removed, got: #{explicit_state}"
-          )
-        end
+      # An omitted state defaults to None, skipping choices validation;
+      # an explicit null/list/dict/int/bool state is rendered the way
+      # real's choices check renders it (RpmPackage's helper, issue
+      # #2538).
+      if rejection = yumdnf_state_choices_rejection
+        return rejection
       end
 
       # unsupported-params is reported only after every other spec check
@@ -300,26 +323,16 @@ module Krikri
         return failure
       end
 
-      # use_backend: Ansible's argument spec (dnf.py:
-      # choices=['auto', 'dnf', 'yum', 'yum4', 'dnf4', 'dnf5']) rejects
-      # anything else with the standard choices-validation message
-      # before any module code runs. 'yum'/'yum4'/'dnf4' are accepted
-      # aliases ('yum'/'yum4' for compatibility - the actual yum backend
-      # was removed in ansible-core 2.17), and all choices route to this
-      # plugin's single dnf implementation: krikri has no dnf4/dnf5
-      # backend split to select between, so a valid choice is a no-op
-      # here by design.
-      if use_backend = @params["use_backend"]?
-        valid_backends = ["auto", "dnf", "yum", "yum4", "dnf4", "dnf5"]
-        unless valid_backends.includes?(use_backend)
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "value of use_backend must be one of: #{valid_backends.join(", ")}, got: #{use_backend}"
-          )
-        end
-      end
-
+      # An invalid use_backend choice never reaches this point on a
+      # non-dnf host (the action plugin's fact fetch fails first, see
+      # RpmPackage#dnf_backend_resolution_failure); on a host where the
+      # fact resolved, the backend MODULE's own spec still carries no
+      # use_backend choices failure of its own in real - the action
+      # plugin strips the key before dispatching - so a bogus value
+      # there proceeds to the module. The old choices rejection here
+      # diverged from that (issue #2538), so it is gone: valid choices
+      # remain a no-op routing hint, resolved by #resolve_backend.
+      #
       # yumdnf.py's YumDnf.__init__ sanity check runs after the whole
       # argument-spec validation and before any module body - so even a
       # nameless autoremove task fails with this message on real ansible
@@ -328,11 +341,24 @@ module Krikri
         return rejection
       end
 
+      # yumdnf.py's space-separated-name check runs right after the
+      # autoremove check, still before the module body (issue #2538).
+      if rejection = yumdnf_space_separated_rejection(parse_package_names)
+        return rejection
+      end
+
       # DnfModule.__init__ probes for python-dnf right after yumdnf's own init
-      # check and before run() reaches list: or a transaction - see the
-      # helper's comment for why the probe exists here at all. The dnf5
+      # check and before run() reaches list: or a transaction - and when
+      # no candidate imports it, real fail_jsons there and never reaches
+      # a transaction (see PythonDnfProbe's gate, issue #2538). The dnf5
       # backend is dnf5.py, whose bootstrap is a different ladder entirely.
-      probe_python_dnf_bindings unless @dnf5_backend
+      if @dnf5_backend
+        if gate = libdnf5_import_gate
+          return gate
+        end
+      elsif (gate = python_dnf_bindings_gate)
+        return gate
+      end
 
       if list_result = list_query_result
         return list_result

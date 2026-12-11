@@ -127,16 +127,10 @@ module Krikri
       # argspec choices validation precedes ALL module-body work: an
       # explicit bad state must be reported before list queries or the
       # autoremove sanity check can return first (same live-verified shape
-      # as dnf.cr; non-string values keep the later type-shaped check).
-      if explicit_state = @params["state"]?
-        if explicit_state.is_a?(String) &&
-           !["absent", "installed", "latest", "present", "removed"].includes?(explicit_state)
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "value of state must be one of: absent, installed, latest, present, removed, got: #{explicit_state}"
-          )
-        end
+      # as dnf.cr; non-string values - null/list/dict/int/bool - render
+      # Python-str() in the got slot, issue #2538).
+      if rejection = yumdnf_state_choices_rejection
+        return rejection
       end
 
       # yumdnf.py's YumDnf.__init__ sanity check runs after the whole
@@ -145,6 +139,12 @@ module Krikri
       # instead of reaching the handle_autoremove short-circuit below
       # (which stays correct for the state-absent/omitted case).
       if rejection = yumdnf_autoremove_rejection
+        return rejection
+      end
+
+      # yumdnf.py's space-separated-name check runs right after the
+      # autoremove check, still before the module body (issue #2538).
+      if rejection = yumdnf_space_separated_rejection(parse_package_names)
         return rejection
       end
 
@@ -203,7 +203,9 @@ module Krikri
     # mutual-exclusion, bool-type and list checks all beat a typo'd
     # parameter (see dnf.cr).
     private def arg_spec_rejection : PluginResult?
-      mutual_exclusion_rejection || bool_rejection || null_list_rejection || unsupported_rejection
+      # lock_timeout rides the same int type-check pass as the bools
+      # (issue #2538, see RpmPackage's helper).
+      mutual_exclusion_rejection || bool_rejection || null_list_rejection || yumdnf_lock_timeout_rejection || yumdnf_name_dict_rejection || unsupported_rejection
     end
 
     # Real dnf5's supported set = shared yumdnf_argument_spec + auto_install_module_deps
@@ -319,7 +321,7 @@ module Krikri
     # raw run_command result carries cmd/rc/stdout/stderr around the msg) -
     # the same alphabetical order apt's python3-apt auto-install failure
     # dumps in (apt_lock_retry.cr, issue #522).
-    LIBDNF5_BOOTSTRAP_FAILURE_ORDER = %w[changed cmd msg rc stderr stderr_lines stdout stdout_lines]
+    LIBDNF5_BOOTSTRAP_FAILURE_ORDER = %w[changed msg rc stdout stderr cmd stdout_lines stderr_lines]
 
     # _libdnf5_probe is a spec seam only (never set by real playbooks): the
     # import probe uses absolute interpreter paths, unshimmable via PATH, so
@@ -413,7 +415,7 @@ module Krikri
       )
     end
 
-    LIBDNF5_INTERPRETER_PROBE_CMD = %{for py in /usr/libexec/platform-python /usr/bin/python3 /usr/bin/python; do [ -x "$py" ] && exec "$py" -c 'import sys, os; sys.stdout.write(os.path.realpath(sys.executable) + " (" + sys.version.replace(chr(10), "") + ")")'; done}
+    LIBDNF5_INTERPRETER_PROBE_CMD = %{for py in /usr/libexec/platform-python /usr/bin/python3 /usr/bin/python; do [ -x "$py" ] && exec "$py" -c 'import sys, os; sys.stdout.write(sys.executable + " (" + sys.version.replace(chr(10), "") + ")")'; done}
 
     private def dispatch_state(names : Array(String), state : String) : PluginResult
       options = build_dnf_options

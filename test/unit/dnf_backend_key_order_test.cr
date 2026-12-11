@@ -56,7 +56,7 @@ describe "dnf plugin - per-backend registered key order (round994003)" do
   it "keeps the dnf5 kwargs order (results first) when the backend resolves to dnf5" do
     with_fake_dnf do
       result = PluginSpecHelper.run("dnf",
-        {"name" => "@Development tools", "state" => "present"},
+        {"name" => "@Development tools", "state" => "present", "_libdnf5_probe" => "present"},
         vars: {"ansible_pkg_mgr" => "dnf5"})
 
       result.as_h.keys.must_equal(["results", "changed", "msg", "rc"])
@@ -66,7 +66,7 @@ describe "dnf plugin - per-backend registered key order (round994003)" do
   it "resolves the backend via an explicit use_backend: dnf5" do
     with_fake_dnf do
       result = PluginSpecHelper.run("dnf",
-        {"name" => "@Development tools", "state" => "present", "use_backend" => "dnf5"})
+        {"name" => "@Development tools", "state" => "present", "use_backend" => "dnf5", "_libdnf5_probe" => "present"})
 
       result.as_h.keys.must_equal(["results", "changed", "msg", "rc"])
     end

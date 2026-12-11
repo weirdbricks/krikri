@@ -416,17 +416,21 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
     end
   end
 
-  # dnf.py's argument spec: use_backend choices are
-  # ['auto', 'dnf', 'yum', 'yum4', 'dnf4', 'dnf5'] and Ansible
-  # fails anything else with the standard choices-validation message
-  # before module code runs. Valid choices are accepted, then no-op:
-  # krikri has a single dnf implementation to route to.
+  # use_backend's choice list is enforced by real's dnf ACTION plugin,
+  # which strips the key before dispatching - so a bogus value never
+  # reaches a module choices check: it falls through to the pkg_mgr
+  # fact fetch, and on a dnf-fact host (this spec's vars) the fact
+  # resolves and the task proceeds (live-verified vs 2.21.6, issue
+  # #2538: `use_backend: banana` failed with the detection tuple only
+  # because the host fact was apt). Valid choices are accepted, then
+  # no-op: krikri has a single dnf implementation to route to.
   it "validates use_backend against Ansible's choice list" do
     with_recording_pkg_managers do |log|
       result = PluginSpecHelper.run("dnf", {
-        "name"        => "fake-pkg",
-        "state"       => "present",
-        "use_backend" => "dnf5",
+        "name"           => "fake-pkg",
+        "state"          => "present",
+        "use_backend"    => "dnf5",
+        "_libdnf5_probe" => "present",
       }, vars: {"ansible_pkg_mgr" => "dnf"})
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
       recorded_install_command(log).must_equal("install #{BASELINE_OPTIONS} fake-pkg")
@@ -436,10 +440,8 @@ describe "dnf plugin - parameter coverage (CLI-invocation shape)" do
         "state"       => "present",
         "use_backend" => "portage",
       }, vars: {"ansible_pkg_mgr" => "dnf"})
-      bad["failed"].as_bool.must_equal(true)
-      bad["msg"].as_s.must_equal(
-        "value of use_backend must be one of: auto, dnf, yum, yum4, dnf4, dnf5, got: portage")
-      File.read_lines(log).size.must_equal(1)
+      falsey?(bad["failed"]?.try(&.as_bool)).must_equal(true)
+      File.read_lines(log).size.must_equal(2)
     end
   end
 end

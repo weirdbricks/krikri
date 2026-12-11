@@ -633,7 +633,7 @@ describe "dnf registered shape (round994003 dnf4 backend)" do
 
     work = PluginSpecHelper.tmp_path("dnf994-work")
     FileUtils.rm_rf(work)
-    dumps = run_play_dumps(<<-YAML, {"PATH" => "#{shim_dir}:/usr/bin:/bin"}, work)
+    dumps = run_play_dumps(<<-YAML, {"PATH" => "#{shim_dir}:/usr/bin:/bin", "KRIKRI_DNF_PROBE" => "present"}, work)
     ---
     - hosts: localhost
       gather_facts: false

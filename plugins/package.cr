@@ -172,7 +172,9 @@ module Krikri
       # requests would carry a probe traceback in an async result where real's
       # argspec failure has none.
       package_backend = requested_package_manager || detect_package_manager()
-      probe_python_dnf_bindings if package_backend.in?("dnf", "yum")
+      if package_backend.in?("dnf", "yum") && (gate = python_dnf_bindings_gate)
+        return gate
+      end
 
       # Validate required parameters. `name:` isn't required when
       # update_cache: true is given with nothing else - Ansible's

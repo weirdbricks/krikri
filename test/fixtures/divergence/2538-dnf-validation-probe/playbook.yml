@@ -1,0 +1,144 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: dnf4 backend on a host without python3-dnf
+      ansible.builtin.dnf:
+        name: htop
+        state: present
+        use_backend: dnf
+      register: r_gate
+      ignore_errors: true
+    - name: dump gate
+      debug: msg="{{ r_gate | to_json }}"
+
+    - name: bogus use_backend falls through to the fact fetch
+      ansible.builtin.dnf:
+        name: htop
+        state: present
+        use_backend: banana
+      register: r_bogus
+      ignore_errors: true
+    - name: dump bogus
+      debug: msg="{{ r_bogus | to_json }}"
+
+    - name: use and use_backend together
+      ansible.builtin.dnf:
+        name: htop
+        use: dnf
+        use_backend: dnf
+      register: r_use_both
+      ignore_errors: true
+    - name: dump use both
+      debug: msg="{{ r_use_both | to_json }}"
+
+    - name: dnf5 backend auto-installs libdnf5 first
+      ansible.builtin.dnf:
+        name: htop
+        state: present
+        use_backend: dnf5
+      register: r_dnf5_auto
+      ignore_errors: true
+    - name: dump dnf5 auto
+      debug: msg="{{ r_dnf5_auto | to_json }}"
+
+    - name: dnf5 backend with auto_install_module_deps false
+      ansible.builtin.dnf:
+        name: htop
+        state: present
+        use_backend: dnf5
+        auto_install_module_deps: false
+      register: r_dnf5_noauto
+      ignore_errors: true
+    - name: dump dnf5 noauto
+      debug: msg="{{ r_dnf5_noauto | to_json }}"
+
+    - name: lock_timeout string abc
+      ansible.builtin.dnf:
+        name: htop
+        lock_timeout: abc
+        use_backend: dnf
+      register: r_lock_str
+      ignore_errors: true
+    - name: dump lock str
+      debug: msg="{{ r_lock_str | to_json }}"
+
+    - name: lock_timeout float
+      ansible.builtin.dnf:
+        name: htop
+        lock_timeout: 1.5
+        use_backend: dnf
+      register: r_lock_float
+      ignore_errors: true
+    - name: dump lock float
+      debug: msg="{{ r_lock_float | to_json }}"
+
+    - name: lock_timeout null
+      ansible.builtin.dnf:
+        name: htop
+        lock_timeout:
+        use_backend: dnf
+      register: r_lock_null
+      ignore_errors: true
+    - name: dump lock null
+      debug: msg="{{ r_lock_null | to_json }}"
+
+    - name: dict name
+      ansible.builtin.dnf:
+        name: {a: b}
+        state: present
+        use_backend: dnf
+      register: r_name_dict
+      ignore_errors: true
+    - name: dump name dict
+      debug: msg="{{ r_name_dict | to_json }}"
+
+    - name: list state
+      ansible.builtin.dnf:
+        name: htop
+        state: [present]
+        use_backend: dnf
+      register: r_state_list
+      ignore_errors: true
+    - name: dump state list
+      debug: msg="{{ r_state_list | to_json }}"
+
+    - name: null state
+      ansible.builtin.dnf:
+        name: htop
+        state:
+        use_backend: dnf
+      register: r_state_null
+      ignore_errors: true
+    - name: dump state null
+      debug: msg="{{ r_state_null | to_json }}"
+
+    - name: space separated name
+      ansible.builtin.dnf:
+        name: htop vim
+        state: present
+        use_backend: dnf
+      register: r_space
+      ignore_errors: true
+    - name: dump space
+      debug: msg="{{ r_space | to_json }}"
+
+    - name: name and pkg alias both set
+      ansible.builtin.dnf:
+        pkg: htop
+        name: vim
+        state: present
+        use_backend: dnf
+      register: r_alias
+      ignore_errors: true
+    - name: dump alias
+      debug: msg="{{ r_alias | to_json }}"
+
+    - name: nameless expire-cache alias update
+      ansible.builtin.dnf:
+        expire-cache: true
+        use_backend: dnf
+      register: r_expire
+      ignore_errors: true
+    - name: dump expire
+      debug: msg="{{ r_expire | to_json }}"

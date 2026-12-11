@@ -239,6 +239,7 @@ module PluginSpecHelper
                umask : Int32? = nil, env : Hash(String, String)? = nil,
                collection_version : String? = nil) : JSON::Any
     vars = with_rpm_backend_default(name, vars)
+    params = with_python_dnf_probe_default(name, params)
     binary = File.join(PLUGINS_DIR, name)
     raise "Plugin binary not found: #{binary} (run ./build.sh first)" unless File.exists?(binary)
 
@@ -275,6 +276,7 @@ module PluginSpecHelper
                    umask : Int32? = nil, env : Hash(String, String)? = nil,
                    collection_version : String? = nil) : JSON::Any
     vars = with_rpm_backend_default(name, vars)
+    params = with_python_dnf_probe_default_raw(name, params)
     binary = File.join(PLUGINS_DIR, name)
     raise "Plugin binary not found: #{binary} (run ./build.sh first)" unless File.exists?(binary)
 
@@ -300,6 +302,26 @@ module PluginSpecHelper
   # The dnf/yum specs' default vars (see #run's comment): a resolved dnf
   # backend unless the spec pinned ansible_pkg_mgr itself (an explicit ""
   # means the fact-less wire shape).
+
+  # The dnf4 bindings probe (PythonDnfProbe) fails every dnf/yum/package
+  # task on a host without python3-dnf long before the CLI paths the
+  # specs exercise, so specs model a dnf-capable target by default via
+  # the plugins' `_dnf_probe` seam (issue #2538; the dnf5 twin is
+  # `_libdnf5_probe`, which specs set explicitly). A spec wanting the
+  # real probe verdict passes "_dnf_probe" itself ("absent" models a
+  # python3-dnf-less host exactly).
+  def self.with_python_dnf_probe_default(name : String, params : Hash(String, String)) : Hash(String, String)
+    return params if params.has_key?("_dnf_probe")
+    return params unless name.in?("dnf", "yum", "package")
+    params.merge({"_dnf_probe" => "present"})
+  end
+
+  def self.with_python_dnf_probe_default_raw(name : String, params : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+    return params if params.has_key?("_dnf_probe")
+    return params unless name.in?("dnf", "yum", "package")
+    params.merge({"_dnf_probe" => JSON::Any.new("present")})
+  end
+
   def self.with_rpm_backend_default(name : String, vars : Hash(String, String)) : Hash(String, String)
     return vars if vars.has_key?("ansible_pkg_mgr")
     return vars unless name.in?("dnf", "yum")
