@@ -205,9 +205,14 @@ describe "openssl_pkcs12 plugin result key order" do
     })
 
     result["changed"].as_bool.must_equal(false)
+    # An unchanged export still reports the resulting file mode: real 2.21.6
+    # + community.crypto 3.1.1 answers
+    # {"changed": false, "filename", "privatekey_path", "mode": "0400"} for
+    # this exact rerun (live-verified; issue #2658).
     result.as_h.keys.must_equal([
-      "filename", "privatekey_path", "changed",
+      "filename", "privatekey_path", "changed", "mode",
     ])
+    result["mode"].as_s.must_equal("0400")
   end
 end
 
