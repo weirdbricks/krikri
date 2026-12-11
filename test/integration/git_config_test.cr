@@ -75,8 +75,32 @@ describe "git_config plugin" do
     result = PluginSpecHelper.run("git_config", {"name" => "user.email", "value" => "test@example.com", "scope" => "local", "repo" => repo, "_ansible_check_mode" => "true"})
 
     result["changed"].as_bool.must_equal(true)
+    # Real's check-mode branch only skips the run_command; the exit_json under
+    # it still passes msg='setting changed' (live-verified vs ansible-core
+    # 2.21.6, issue #2642).
+    result["msg"].as_s.must_equal("setting changed")
     status = Process.run("git", ["config", "--local", "--get", "user.email"], chdir: repo)
     status.exit_code.wont_equal(0)
+  end
+
+  # AnsibleModule#run_command treats an invalid cwd per call: the --get-all
+  # read ignores one that is not a directory (ignore_invalid_cwd defaults
+  # True) and runs git in the module's own working directory, while the write
+  # passes ignore_invalid_cwd=False and fails before git runs - with the
+  # bytes repr fail_json formats. krikri used to `cd` unconditionally and died
+  # on the read with bash's own message (live-verified vs ansible-core
+  # 2.21.6, issue #2642).
+  it "reports run_command's invalid-cwd failure for a nonexistent repo" do
+    repo = tmp_path("git-config-invalid-cwd")
+    build_repo(repo)
+    missing = "#{repo}-no-such-directory"
+
+    result = PluginSpecHelper.run("git_config",
+      {"name" => "user.email", "value" => "test@example.com", "scope" => "local", "repo" => missing},
+      chdir: repo)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Provided cwd is not a valid directory: b'#{missing}'")
   end
 
   it "fails when scope: local is given without repo" do

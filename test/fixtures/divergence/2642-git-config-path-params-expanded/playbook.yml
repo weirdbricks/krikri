@@ -1,0 +1,60 @@
+# git_config's `repo` and `file` are type: path, which AnsibleModule expands at
+# validation time (os.path.expanduser(os.path.expandvars(...))), so real ansible
+# lands in the home directory and krikri must too (issue #2642).
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # HOME is the case's own scratch home (`~/...` never reaches a real home),
+    # so seed the repository a `repo: ~/repo` task will write into.
+    - name: Seed a git repository under the scratch home
+      ansible.builtin.command:
+        argv: [/usr/bin/git, init, --quiet, '{{ playbook_dir }}/home/repo']
+      changed_when: false
+
+    - name: 'git_config #1 file scope with ~'
+      community.general.git_config:
+        name: user.tilde
+        value: t1
+        scope: file
+        file: '~/tilde.conf'
+      register: tilde_file
+
+    - name: Dump tilde file
+      ansible.builtin.debug:
+        msg: "{{ tilde_file | to_json }}"
+
+    - name: 'git_config #2 file scope with $HOME'
+      community.general.git_config:
+        name: user.dollar
+        value: t2
+        scope: file
+        file: '$HOME/dollar.conf'
+      register: dollar_file
+
+    - name: Dump dollar file
+      ansible.builtin.debug:
+        msg: "{{ dollar_file | to_json }}"
+
+    - name: 'git_config #3 local scope with ~'
+      community.general.git_config:
+        name: user.tilde
+        value: t3
+        scope: local
+        repo: '~/repo'
+      register: tilde_repo
+
+    - name: Dump tilde repo
+      ansible.builtin.debug:
+        msg: "{{ tilde_repo | to_json }}"
+
+    - name: Read back the expanded targets
+      ansible.builtin.command:
+        argv: [/bin/sh, -c, 'cat "{{ playbook_dir }}/home/tilde.conf" "{{ playbook_dir }}/home/dollar.conf" "{{ playbook_dir }}/home/repo/.git/config"']
+      changed_when: false
+      register: readback
+
+    - name: Dump readback
+      ansible.builtin.debug:
+        msg: "{{ readback.stdout }}"
