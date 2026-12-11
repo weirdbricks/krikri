@@ -1,0 +1,167 @@
+# wait_for's stop/absent wording, pre-flight validation and probe order
+# (issue #2646). Every task is written so the transcript is deterministic -
+# the waits that would spend real time either cannot match (timeout: 0, so
+# Ansible's `while now < end` never probes) or are satisfied on the first
+# check - so no `elapsed` value in this recording depends on wall-clock luck.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Timeout zero on a path that already exists
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+        timeout: 0
+      register: wf_zero_existing
+      ignore_errors: true
+
+    - name: Absent on a path that still exists
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+        state: absent
+        timeout: 0
+      register: wf_absent
+      ignore_errors: true
+
+    - name: Absent with a search_regex on a path that still exists
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+        state: absent
+        search_regex: hello
+        timeout: 0
+      register: wf_absent_regex
+      ignore_errors: true
+
+    - name: Absent with a search_regex on a path that is already gone
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/not-here.txt"
+        state: absent
+        search_regex: hello
+        timeout: 5
+      register: wf_absent_gone
+      ignore_errors: true
+
+    - name: An unusable search_regex
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+        search_regex: '['
+        timeout: 0
+      register: wf_bad_regex
+      ignore_errors: true
+
+    - name: An unusable search_regex with nothing else to wait on
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 1
+        search_regex: '['
+        timeout: 0
+      register: wf_bad_regex_port
+      ignore_errors: true
+
+    # A stat that fails for a reason other than "not there yet" is reported
+    # immediately, so this one gets a real timeout and still costs no wall
+    # clock.
+    - name: A path whose parent is a file
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt/child"
+        timeout: 5
+      register: wf_notdir
+      ignore_errors: true
+
+    - name: A path that is a directory, with a search_regex
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}"
+        search_regex: whatever
+        timeout: 0
+      register: wf_directory
+      ignore_errors: true
+
+    - name: An env-var spelling of a missing path
+      ansible.builtin.wait_for:
+        path: $HOME/missing-file.txt
+        timeout: 0
+      register: wf_env_path
+      ignore_errors: true
+
+    - name: A named-group pattern over a file
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/groups.txt"
+        search_regex: 'user=(?P<who>\w+) id=(?P<num>\d+)'
+        timeout: 5
+      register: wf_named
+
+    - name: A named-group pattern whose optional group never matches
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/optional.txt"
+        search_regex: '(?P<word>optional)(?P<suffix>-missing)?'
+        timeout: 5
+      register: wf_optional
+
+    - name: An unnamed-group pattern over a file
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/groups.txt"
+        search_regex: 'user=(\w+) id=(\d+)'
+        timeout: 5
+      register: wf_unnamed
+
+    - name: Drained with an empty active_connection_states list
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 1
+        state: drained
+        active_connection_states: []
+        timeout: 5
+      register: wf_empty_states
+
+    - name: Drained with an empty exclude_hosts list
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 1
+        state: drained
+        exclude_hosts: []
+        timeout: 5
+      register: wf_empty_exclude
+
+    - name: Drained with no port at all
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        state: drained
+        timeout: 5
+      register: wf_drained_no_port
+      ignore_errors: true
+
+    - name: Check mode with the FQCN spelling
+      ansible.builtin.wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+      check_mode: true
+      register: wf_check_fqcn
+
+    - name: Check mode with the bare spelling
+      wait_for:
+        path: "{{ playbook_dir }}/present.txt"
+      check_mode: true
+      register: wf_check_bare
+
+    # The registered results are printed by field, never whole: a whole dict
+    # would pin add_path_info's uid/gid/owner/group for the replay account.
+    - name: Report what every wait produced
+      ansible.builtin.debug:
+        msg: "{{ item.0 }} => {{ item.1 }}"
+      loop:
+        - [zero_existing, "{{ wf_zero_existing.msg }} / {{ wf_zero_existing.elapsed }}"]
+        - [absent, "{{ wf_absent.msg }} / {{ wf_absent.elapsed }}"]
+        - [absent_regex, "{{ wf_absent_regex.msg }} / {{ wf_absent_regex.elapsed }}"]
+        - [absent_gone, "{{ wf_absent_gone.state }} / {{ wf_absent_gone.elapsed }} / {{ wf_absent_gone.path }}"]
+        - [bad_regex, "{{ wf_bad_regex.msg }}"]
+        - [bad_regex_port, "{{ wf_bad_regex_port.msg }}"]
+        - [notdir, "{{ wf_notdir.msg }} / {{ wf_notdir.elapsed }}"]
+        - [directory, "{{ wf_directory.msg }} / {{ wf_directory.elapsed }}"]
+        - [env_path, "{{ wf_env_path.msg }}"]
+        - [named, "{{ wf_named.match_groups | to_json }} / {{ wf_named.match_groupdict | to_json }}"]
+        - [optional, "{{ wf_optional.match_groups | to_json }} / {{ wf_optional.match_groupdict | to_json }}"]
+        - [unnamed, "{{ wf_unnamed.match_groups | to_json }} / {{ wf_unnamed.match_groupdict | to_json }}"]
+        - [empty_states, "{{ wf_empty_states.state }} / {{ wf_empty_states.elapsed }}"]
+        - [empty_exclude, "{{ wf_empty_exclude.state }} / {{ wf_empty_exclude.elapsed }}"]
+        - [drained_no_port, "{{ wf_drained_no_port.msg }}"]
+        - [check_fqcn, "{{ wf_check_fqcn.msg }} / {{ wf_check_fqcn.skipped }}"]
+        - [check_bare, "{{ wf_check_bare.msg }} / {{ wf_check_bare.skipped }}"]
+      loop_control:
+        label: "{{ item.0 }}"

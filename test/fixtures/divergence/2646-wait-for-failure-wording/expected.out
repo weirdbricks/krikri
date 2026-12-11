@@ -1,0 +1,191 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Timeout zero on a path that already exists] ******************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for file <WORK>/present.txt
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: Timeout zero on a path that already exists
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Timeout when waiting for file <WORK>/present.txt"}
+...ignoring
+
+TASK [Absent on a path that still exists] **************************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for <WORK>/present.txt to be absent.
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15
+16     - name: Absent on a path that still exists
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Timeout when waiting for <WORK>/present.txt to be absent."}
+...ignoring
+
+TASK [Absent with a search_regex on a path that still exists] ******************
+[ERROR]: Task failed: Module failed: Timeout when waiting for <WORK>/present.txt to be absent.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: Absent with a search_regex on a path that still exists
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Timeout when waiting for <WORK>/present.txt to be absent."}
+...ignoring
+
+TASK [Absent with a search_regex on a path that is already gone] ***************
+ok: [localhost]
+
+TASK [An unusable search_regex] ************************************************
+[ERROR]: Task failed: Module failed: Invalid regular expression: unterminated character set at position 0
+Origin: <WORK>/playbook.yml:42:7
+
+40       ignore_errors: true
+41
+42     - name: An unusable search_regex
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid regular expression: unterminated character set at position 0"}
+...ignoring
+
+TASK [An unusable search_regex with nothing else to wait on] *******************
+[ERROR]: Task failed: Module failed: Invalid regular expression: unterminated character set at position 0
+Origin: <WORK>/playbook.yml:50:7
+
+48       ignore_errors: true
+49
+50     - name: An unusable search_regex with nothing else to wait on
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid regular expression: unterminated character set at position 0"}
+...ignoring
+
+TASK [A path whose parent is a file] *******************************************
+[ERROR]: Task failed: Module failed: Failed to stat <WORK>/present.txt/child, Not a directory
+Origin: <WORK>/playbook.yml:62:7
+
+60     # immediately, so this one gets a real timeout and still costs no wall
+61     # clock.
+62     - name: A path whose parent is a file
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Failed to stat <WORK>/present.txt/child, Not a directory"}
+...ignoring
+
+TASK [A path that is a directory, with a search_regex] *************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for search string whatever in <WORK>
+Origin: <WORK>/playbook.yml:69:7
+
+67       ignore_errors: true
+68
+69     - name: A path that is a directory, with a search_regex
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Timeout when waiting for search string whatever in <WORK>"}
+...ignoring
+
+TASK [An env-var spelling of a missing path] ***********************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for file <WORK>/home/missing-file.txt
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76
+77     - name: An env-var spelling of a missing path
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "elapsed": 0, "msg": "Timeout when waiting for file <WORK>/home/missing-file.txt"}
+...ignoring
+
+TASK [A named-group pattern over a file] ***************************************
+ok: [localhost]
+
+TASK [A named-group pattern whose optional group never matches] ****************
+ok: [localhost]
+
+TASK [An unnamed-group pattern over a file] ************************************
+ok: [localhost]
+
+TASK [Drained with an empty active_connection_states list] *********************
+ok: [localhost]
+
+TASK [Drained with an empty exclude_hosts list] ********************************
+ok: [localhost]
+
+TASK [Drained with no port at all] *********************************************
+[ERROR]: Task failed: Module failed: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'
+Origin: <WORK>/playbook.yml:123:7
+
+121       register: wf_empty_exclude
+122
+123     - name: Drained with no port at all
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"}
+...ignoring
+
+TASK [Check mode with the FQCN spelling] ***************************************
+skipping: [localhost]
+
+TASK [Check mode with the bare spelling] ***************************************
+skipping: [localhost]
+
+TASK [Report what every wait produced] *****************************************
+ok: [localhost] => (item=zero_existing) => {
+    "msg": "zero_existing => Timeout when waiting for file <WORK>/present.txt / 0"
+}
+ok: [localhost] => (item=absent) => {
+    "msg": "absent => Timeout when waiting for <WORK>/present.txt to be absent. / 0"
+}
+ok: [localhost] => (item=absent_regex) => {
+    "msg": "absent_regex => Timeout when waiting for <WORK>/present.txt to be absent. / 0"
+}
+ok: [localhost] => (item=absent_gone) => {
+    "msg": "absent_gone => absent / 0 / <WORK>/not-here.txt"
+}
+ok: [localhost] => (item=bad_regex) => {
+    "msg": "bad_regex => Invalid regular expression: unterminated character set at position 0"
+}
+ok: [localhost] => (item=bad_regex_port) => {
+    "msg": "bad_regex_port => Invalid regular expression: unterminated character set at position 0"
+}
+ok: [localhost] => (item=notdir) => {
+    "msg": "notdir => Failed to stat <WORK>/present.txt/child, Not a directory / 0"
+}
+ok: [localhost] => (item=directory) => {
+    "msg": "directory => Timeout when waiting for search string whatever in <WORK> / 0"
+}
+ok: [localhost] => (item=env_path) => {
+    "msg": "env_path => Timeout when waiting for file <WORK>/home/missing-file.txt"
+}
+ok: [localhost] => (item=named) => {
+    "msg": "named => [\"alice\", \"42\"] / {\"who\": \"alice\", \"num\": \"42\"}"
+}
+ok: [localhost] => (item=optional) => {
+    "msg": "optional => [\"optional\", null] / {\"word\": \"optional\", \"suffix\": null}"
+}
+ok: [localhost] => (item=unnamed) => {
+    "msg": "unnamed => [\"alice\", \"42\"] / {}"
+}
+ok: [localhost] => (item=empty_states) => {
+    "msg": "empty_states => drained / 0"
+}
+ok: [localhost] => (item=empty_exclude) => {
+    "msg": "empty_exclude => drained / 0"
+}
+ok: [localhost] => (item=drained_no_port) => {
+    "msg": "drained_no_port => Task failed: Module failed: int() argument must be a string, a bytes-like object or a real number, not 'NoneType'"
+}
+ok: [localhost] => (item=check_fqcn) => {
+    "msg": "check_fqcn => remote module (ansible.builtin.wait_for) does not support check mode / True"
+}
+ok: [localhost] => (item=check_bare) => {
+    "msg": "check_bare => remote module (wait_for) does not support check mode / True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=16   changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=9   
+
