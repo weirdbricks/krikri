@@ -13922,5 +13922,120 @@
     "password"
    ]
   ]
+ },
+ "virt_net": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "aliases": [
+     "network"
+    ],
+    "type": "str"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "active",
+     "inactive",
+     "present",
+     "absent"
+    ]
+   },
+   "command": {
+    "type": "str",
+    "choices": [
+     "create",
+     "status",
+     "start",
+     "stop",
+     "undefine",
+     "destroy",
+     "get_xml",
+     "define",
+     "modify",
+     "list_nets",
+     "facts",
+     "info"
+    ]
+   },
+   "uri": {
+    "type": "str",
+    "default": "qemu:///system"
+   },
+   "xml": {
+    "type": "str"
+   },
+   "autostart": {
+    "type": "bool"
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "command",
+    "create",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "status",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "start",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "stop",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "undefine",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "destroy",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "get_xml",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "define",
+    [
+     "name"
+    ]
+   ],
+   [
+    "command",
+    "modify",
+    [
+     "name"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
  }
 }

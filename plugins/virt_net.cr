@@ -16,10 +16,14 @@ module Krikri
   #
   # Real-module quirks ported deliberately:
   # - argument-spec validation (state/command choices, required_if
-  #   name for the entry commands) fires at AnsibleModule construction
-  #   time - BEFORE the libvirt import probe - so an invalid choice
-  #   fails with parameters.py wording on a host with no libvirt at
-  #   all, never with the import message.
+  #   name for the entry commands, an unsupported or wrong-typed option)
+  #   fires at AnsibleModule construction time - BEFORE the libvirt
+  #   import probe - so an invalid choice fails with parameters.py
+  #   wording on a host with no libvirt at all, never with the import
+  #   message. `virt_net` is a BARE AVAILABLE_PLUGINS entry, so its spec
+  #   is keyed by that bare name in data/argspecs.json
+  #   (scripts/gen_argspecs.py's spec_sources reads it from the
+  #   MODULE_ALIASES FQCN's module file).
   # - `state:` RETURNS before the `command:` and `autostart:` sections
   #   run - `state: active, autostart: yes` (mattgeddes.libvirt_kvm's
   #   own "libvirt networks running state" task, round 410102) never
@@ -29,17 +33,27 @@ module Krikri
   #   no-op (only defines when the network is missing), and
   #   `command: modify` defines it too when missing.
   # - every state branch that changed something registers Ansible's own
-  #   `msg`: `res['msg'] = v.start/destroy/undefine(name)`, i.e. the
-  #   libvirt error code 0 as a NATIVE int, positioned right after
-  #   `changed` (round996005 virt_net_start/virt_net_stop registered
-  #   {changed: true, msg: 0, failed: false}).
+  #   `msg`: `res['msg'] = v.start/destroy/undefine/set_autostart(...)`,
+  #   i.e. the libvirt error code 0 as a NATIVE int, positioned right
+  #   after `changed` (round996005 virt_net_start/virt_net_stop
+  #   registered {changed: true, msg: 0, failed: false}). create(),
+  #   destroy() and the entry-not-found half of undefine() exit from
+  #   INSIDE the method under --check, which is why only those arms drop
+  #   the msg; undefine()'s found arm has no check-mode gate and really
+  #   removes the network under --check too.
   # - modify implements the Ansible module's only supported section: a
   #   single `<host mac=... name=... ip=.../>` DHCP entry added last
   #   (virsh net-update), idempotent on mac; anything else fails with
   #   the Ansible module's "updating this is not supported yet" message.
+  # - facts()/info() register only the fact keys the network's XML
+  #   actually carries: forward_mode/domain/macaddress are each skipped
+  #   when their element is absent, never null. info() also ignores a
+  #   supplied name and registers its dict at the TOP level (`networks`),
+  #   since core() only wraps a NON-dict result under the command key.
   #
   # Not implemented: the facts/info `dhcp_leases` entry (needs a
-  # live-network handle the CLI does not expose in a stable form).
+  # live-network handle the CLI does not expose in a stable form) - see
+  # KNOWN_MISSING.md.
   class VirtNetPlugin < BasePlugin
     private ENTRY_COMMANDS = %w[create status start stop undefine destroy get_xml define modify]
     private HOST_COMMANDS  = %w[list_nets facts info]
@@ -112,7 +126,14 @@ module Krikri
             if res = define_network(uri, xml, check_mode)
               return res
             end
-            changed = true
+            # Ansible REPLACES res here (res = {'changed': True, 'created':
+            # name}), so the defined network's name is registered. Under
+            # --check define_from_xml exits INSIDE the method
+            # (exit_json(changed=True)) before core() gets to that line, so
+            # only a real define carries the created key (issue #2635).
+            res = ok(true)
+            res.extra["created"] = JSON::Any.new(name) unless check_mode
+            return res
           end
         when "inactive"
           if net_exists?(uri, name) && net_state(uri, name) != "inactive"
@@ -125,15 +146,24 @@ module Krikri
         when "absent", "undefined"
           if net_exists?(uri, name)
             if net_state(uri, name) != "inactive"
+              # destroy()'s check-mode branch exits INSIDE the method with
+              # exit_json(changed=True), so a --check run over an ACTIVE
+              # network stops right there - it neither destroys nor
+              # undefines anything.
+              return ok(true) if check_mode
               if res = run!(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-destroy", name), check_mode)
                 return res
               end
             end
             changed = true
-            if res = run!(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-undefine", name), check_mode)
+            # undefine() has no check-mode gate on its found arm, so real
+            # REMOVES the network under --check too (verified against
+            # 2.21.6: only the entry-not-found arm consults check_mode).
+            # Its rc becomes the registered msg in both modes.
+            if res = run!(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-undefine", name), false)
               return res
             end
-            libvirt_rc = JSON::Any.new(0) unless check_mode
+            libvirt_rc = JSON::Any.new(0)
           end
         else
           return fail("unexpected state #{state}")
@@ -154,11 +184,14 @@ module Krikri
                 return res
               end
               res = ok(true)
-              res.extra["created"] = JSON::Any.new(name)
+              # define_from_xml's check-mode branch exits inside the method
+              # with exit_json(changed=True), before core() sets created.
+              res.extra["created"] = JSON::Any.new(name) unless check_mode
               return res
             end
             if command == "modify"
               mod = modify_network(uri, name, xml, check_mode)
+              return mod if mod.is_a?(PluginResult)
               res = ok(mod)
               res.extra["modified"] = JSON::Any.new(name)
               return res
@@ -190,11 +223,20 @@ module Krikri
             return command_result(command, JSON::Any.new(nil))
           when "undefine"
             if net_exists?(uri, name)
-              if res = run!(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-undefine", name), check_mode)
+              # undefine() only gates its entry-NOT-found arm on
+              # check_mode, so a found network is really removed under
+              # --check as well (issue #2635: krikri used to skip it and
+              # leave the network behind).
+              if res = run!(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-undefine", name), false)
                 return res
               end
               return command_result(command, JSON::Any.new(0))
             end
+            # ...and that gated arm answers with a bare
+            # exit_json(changed=found), so --check on a missing network
+            # registers no undefine key at all; outside check mode the
+            # method falls through and core() wraps its None.
+            return ok(false) if check_mode
             return command_result(command, JSON::Any.new(nil))
           when "get_xml"
             rc, stdout_text, err = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-dumpxml", name))
@@ -216,13 +258,21 @@ module Krikri
           case command
           when "list_nets"
             return ok(false, command, JSON::Any.new(list_nets(uri).map { |net| JSON::Any.new(net) }))
-          when "facts", "info"
-            networks = gather_facts(uri, name)
-            if command == "facts"
-              return ok(false, nil, nil, "ansible_facts", JSON::Any.new({"ansible_libvirt_networks" => networks}))
-            else
-              return ok(false, command, JSON::Any.new({"networks" => networks}))
+          when "facts"
+            # Only facts() is handed the name; it looks the network up and
+            # lets EntryNotFound escape to main()'s except, so an unknown
+            # name fails the task instead of answering "unknown" facts.
+            if name && !net_exists?(uri, name)
+              return fail("network #{name} not found")
             end
+            networks = gather_facts(uri, name)
+            return ok(false, nil, nil, "ansible_facts", JSON::Any.new({"ansible_libvirt_networks" => networks}))
+          when "info"
+            # core() calls info() with NO argument (a name is ignored) and
+            # info() returns a dict, so it is registered as
+            # {'networks': ...} at the top level - never wrapped under the
+            # command's own key the way a string/list result is.
+            return ok(false, nil, nil, "networks", gather_facts(uri, nil))
           end
         else
           return fail("Command #{command} not recognized")
@@ -239,7 +289,13 @@ module Krikri
           if res = run!(cmd, check_mode)
             return res
           end
-          return ok(true)
+          # Ansible registers set_autostart()'s return value as msg - the
+          # libvirt rc 0 as a NATIVE int - exactly like the state branches.
+          # Under --check the method exits from INSIDE itself
+          # (exit_json(changed=True)) or returns None, so only a real
+          # toggle carries the key (issue #2635: krikri dropped it in both
+          # modes).
+          return ok(true, nil, nil, nil, nil, check_mode ? nil : JSON::Any.new(0))
         end
         return ok(false)
       end
@@ -299,10 +355,21 @@ module Krikri
       active.nil? ? "inactive" : (active ? "active" : "inactive")
     end
 
+    # Ansible's find_entry(-1) concatenates conn.listNetworks() with
+    # conn.listDefinedNetworks(), so list_nets returns every ACTIVE network
+    # first and only then the inactive ones - a single `net-list --all`
+    # interleaves them in libvirt's own order instead (issue #2635).
     private def list_nets(uri : String) : Array(String)
-      rc, stdout_text, _ = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-list", "--all", "--name"))
+      rc, active_out, _ = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-list", "--name"))
       return [] of String unless rc == 0
-      stdout_text.split("\n").map(&.strip).reject(&.empty?)
+      names = split_net_names(active_out)
+      rc, inactive_out, _ = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-list", "--inactive", "--name"))
+      names += split_net_names(inactive_out) if rc == 0
+      names
+    end
+
+    private def split_net_names(output : String) : Array(String)
+      output.split("\n").map(&.strip).reject(&.empty?)
     end
 
     private def define_network(uri : String, xml : String, check_mode : Bool) : PluginResult?
@@ -319,13 +386,17 @@ module Krikri
 
     # The Ansible module's modify(): finds the DHCP <host> entry with the
     # same mac in the network's XML and adds (ADD_LAST) or rewrites it.
-    # A same-mac host with matching name AND ip is a no-op.
-    private def modify_network(uri : String, name : String, xml : String, check_mode : Bool) : Bool
+    # A same-mac host with matching name AND ip is a no-op. A PluginResult
+    # return is that method's fail_json: 'updating this is not supported
+    # yet <xml>' is raised from INSIDE modify() upstream, so it reaches the
+    # task as the module's own msg - a raise here would instead surface as
+    # krikri's "Plugin execution failed: ..." wrapper (issue #2635).
+    private def modify_network(uri : String, name : String, xml : String, check_mode : Bool) : Bool | PluginResult
       rc, dump, err = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-dumpxml", name))
       raise "Cannot get network XML: #{err.strip}" unless rc == 0
 
       requested = Krikri::PluginHelpers::VirshNet.parse_dhcp_hosts(xml).first?
-      raise "updating this is not supported yet #{xml}" unless requested
+      return fail("updating this is not supported yet #{xml}") unless requested
 
       existing = Krikri::PluginHelpers::VirshNet.parse_dhcp_hosts(dump).find { |host| host.mac == requested.mac }
       if existing && existing.name == requested.name && existing.ip == requested.ip
@@ -333,8 +404,10 @@ module Krikri
       end
 
       cmd = Krikri::PluginHelpers::VirshNet.net_update_command(uri, name, xml, net_state(uri, name) == "active")
-      raise "updating this is not supported yet #{xml}" unless cmd
-      run!(cmd, check_mode)
+      return fail("updating this is not supported yet #{xml}") unless cmd
+      if res = run!(cmd, check_mode)
+        return res
+      end
       true
     end
 
@@ -346,18 +419,35 @@ module Krikri
         rc, dump, _ = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-dumpxml", net))
         xml = rc == 0 ? dump : ""
 
+        # Ansible's facts() assigns the four always-present keys first and
+        # then only sets forward_mode/domain/macaddress when the matching
+        # xpath finds an element (each getter raises ValueError when it
+        # does not, and facts() skips the key on that). A network with no
+        # <forward>/<domain>/<mac> therefore has NO such key - never a null
+        # (issue #2635: `when: net.macaddress is defined` answered
+        # differently on the two engines).
         facts = {
-          "state"      => JSON::Any.new(info[:active].nil? ? "unknown" : (info[:active] == true ? "active" : "inactive")),
           "autostart"  => JSON::Any.new(info[:autostart].nil? ? "unknown" : (info[:autostart] == true ? "yes" : "no")),
           "persistent" => JSON::Any.new(info[:persistent].nil? ? "unknown" : (info[:persistent] == true ? "yes" : "no")),
+          "state"      => JSON::Any.new(info[:active].nil? ? "unknown" : (info[:active] == true ? "active" : "inactive")),
           "bridge"     => (b = info[:bridge]) ? JSON::Any.new(b) : JSON::Any.new(nil),
         } of String => JSON::Any
 
         rc, uuid_out, _ = capture(Krikri::PluginHelpers::VirshNet.virsh(uri, "net-uuid", net))
         facts["uuid"] = JSON::Any.new(rc == 0 ? uuid_out.strip : "")
-        facts["forward_mode"] = (fm = Krikri::PluginHelpers::VirshNet.parse_forward_mode(xml)) ? JSON::Any.new(fm) : JSON::Any.new(nil)
-        facts["domain"] = (dm = Krikri::PluginHelpers::VirshNet.parse_domain(xml)) ? JSON::Any.new(dm) : JSON::Any.new(nil)
-        facts["macaddress"] = (ma = Krikri::PluginHelpers::VirshNet.parse_macaddress(xml)) ? JSON::Any.new(ma) : JSON::Any.new(nil)
+        # Ansible also registers dhcp_leases here (network.DHCPLeases() /
+        # libvirt's own lease structs); the virsh CLI's net-dhcp-leases
+        # table cannot reproduce expirytime, prefix and type faithfully, so
+        # that key stays a documented limit (KNOWN_MISSING.md).
+        if fm = Krikri::PluginHelpers::VirshNet.parse_forward_mode(xml)
+          facts["forward_mode"] = JSON::Any.new(fm)
+        end
+        if dm = Krikri::PluginHelpers::VirshNet.parse_domain(xml)
+          facts["domain"] = JSON::Any.new(dm)
+        end
+        if ma = Krikri::PluginHelpers::VirshNet.parse_macaddress(xml)
+          facts["macaddress"] = JSON::Any.new(ma)
+        end
 
         results[net] = JSON::Any.new(facts)
       end
