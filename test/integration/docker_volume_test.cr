@@ -178,4 +178,51 @@ describe "docker_volume plugin" do
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("The value True for 'a' of labels is not a string or something than can be safely converted to a string!")
   end
+
+  # sanitize_labels()'s `labels[k] = to_text(v)` stringifies a container
+  # value with Python's str() - one quote-and-brace string - and that is
+  # what real sends to the daemon. Handing the container itself over makes
+  # the daemon reject the create with a 500 (issue #2638).
+  it "stringifies container label values the way to_text() does" do
+    host = docker_volume_test_host
+    skip("no reachable docker daemon socket") unless host
+    name = "krikri-spec___vol-labels-#{Process.pid}"
+    begin
+      result = PluginSpecHelper.run("docker_volume", {
+        "name"        => name,
+        "docker_host" => host,
+        "labels"      => %({"nested": {"b": "c"}, "list": [1, 2]}),
+      })
+      result["failed"].as_bool.must_equal(false)
+      labels = result["volume"]["Labels"].as_h
+      labels["nested"].as_s.must_equal("{'b': 'c'}")
+      labels["list"].as_s.must_equal("[1, 2]")
+    ensure
+      PluginSpecHelper.run("docker_volume", {"name" => name, "docker_host" => host, "state" => "absent"})
+    end
+  end
+
+  # validation.py's check_type_dict splits a KEY=VALUE string on commas AND
+  # spaces (outside quotes), drops the quote characters themselves and
+  # requires every field to carry its own "=" - so `a="b c"` is one label
+  # with a space in its value, and `a=b,c` fails. krikri used to split on
+  # commas only and keep the quotes (issue #2638).
+  it "parses a quoted key=value label string like check_type_dict" do
+    host = docker_volume_test_host
+    skip("no reachable docker daemon socket") unless host
+    name = "krikri-spec___vol-kv-#{Process.pid}"
+    begin
+      result = PluginSpecHelper.run("docker_volume", {
+        "name"        => name,
+        "docker_host" => host,
+        "labels"      => %(a="b c" d=e),
+      })
+      result["failed"].as_bool.must_equal(false)
+      labels = result["volume"]["Labels"].as_h
+      labels["a"].as_s.must_equal("b c")
+      labels["d"].as_s.must_equal("e")
+    ensure
+      PluginSpecHelper.run("docker_volume", {"name" => name, "docker_host" => host, "state" => "absent"})
+    end
+  end
 end

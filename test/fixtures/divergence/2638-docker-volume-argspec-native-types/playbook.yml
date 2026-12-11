@@ -1,0 +1,57 @@
+---
+# #2638: docker_volume's own argument-spec checks, over the value each
+# option actually received. These are the shapes issue #2638's A/B sweep
+# against ansible-core 2.21.6 + community.docker 5.2.1 found krikri
+# reporting differently: every one of them fails in AnsibleModule before
+# the module body (so before any daemon connection), and the wrapper names
+# the NATIVE Python type of the value (int/NoneType/float/bool) where
+# krikri always said "str".
+- name: 'Krikri-playbook-generator: multi-task docker_volume argspec'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: 'Docker_volume native int for the dict option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        labels: 5
+      register: kpg_labels_int
+      ignore_errors: true
+
+    - name: 'Docker_volume null for a defaulted dict option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        driver_options:
+      register: kpg_driver_options_null
+      ignore_errors: true
+
+    - name: 'Docker_volume bool for the dict option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        driver_options: true
+      register: kpg_driver_options_bool
+      ignore_errors: true
+
+    - name: 'Docker_volume malformed key=value dict option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        driver_options: 'type=none,device=/tmp,o'
+      register: kpg_driver_options_kv
+      ignore_errors: true
+
+    - name: 'Docker_volume native float for the int option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        timeout: 1.5
+      register: kpg_timeout_float
+      ignore_errors: true
+
+    - name: 'Docker_volume null for a defaulted bool option'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        debug:
+      register: kpg_debug_null
+      ignore_errors: true
+
+    - name: show
+      ansible.builtin.debug:
+        msg: '{{ [kpg_labels_int, kpg_driver_options_null, kpg_driver_options_bool, kpg_driver_options_kv, kpg_timeout_float, kpg_debug_null] }}'
