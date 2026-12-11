@@ -923,6 +923,42 @@ playbook = nil
 begin
   playbook = Krikri::TimingProfile.measure("parse.playbook") { Krikri::PlaybookParser.parse(playbook_file, become_flag, become_user_override) }
 
+  # `meta: end_role` outside a role, or in a handler, is Ansible's own
+  # PARSE-time rejection (helpers.py's load_list_of_tasks, from the
+  # task's/Handler's own load - role context is known there): nothing
+  # runs at all, not even a PLAY banner, and the [ERROR] block goes to
+  # STDERR as `Origin: <unknown>` plus the offending object's own repr
+  # ("TASK: meta (end_role)" / "HANDLER: <name>"), parser-error rc 4.
+  # This engine only attaches a role's name to its tasks/handlers after
+  # RoleLoader expands them, so the checks run here on the fully
+  # flattened lists - before the first banner, which is what makes the
+  # ordering match (issue #2633).
+  playbook.plays.each do |play|
+    play.handlers.each do |handler|
+      next unless handler.meta? && handler.meta_action == "end_role"
+      STDERR.puts "[ERROR]: Cannot execute 'end_role' from a handler".colorize(:red)
+      STDERR.puts "Origin: <unknown>"
+      STDERR.puts ""
+      handler_prefix = handler.role_name ? "#{handler.role_name} : " : ""
+      STDERR.puts "HANDLER: #{handler_prefix}#{handler.name}"
+      STDERR.puts ""
+      STDOUT.flush
+      STDERR.flush
+      exit 4
+    end
+    play.tasks.each do |task|
+      next unless task.meta? && task.meta_action == "end_role" && task.role_name.nil?
+      STDERR.puts "[ERROR]: Cannot execute 'end_role' from outside of a role".colorize(:red)
+      STDERR.puts "Origin: <unknown>"
+      STDERR.puts ""
+      STDERR.puts "TASK: meta (end_role)"
+      STDERR.puts ""
+      STDOUT.flush
+      STDERR.flush
+      exit 4
+    end
+  end
+
   # Reaching here means the playbook parsed. A parse failure was already
   # reported and exited 4 by this block's own rescue - which is exactly
   # what ansible-playbook does for --syntax-check on a broken
@@ -1475,7 +1511,10 @@ end
 if verbosity_level >= 2
   pb_display_name = File.basename(playbook_file)
   Krikri::OutputBanner.banner("PLAYBOOK: #{pb_display_name}")
-  puts "#{playbook.plays.size} plays in #{playbook_file}"
+  # Real echoes the playbook path AS GIVEN on the command line (a
+  # relative one stays relative); playbook_file itself is the expanded
+  # path every resolver needs.
+  puts "#{playbook.plays.size} plays in #{playbook_display_path}"
 end
 
 playbook.plays.each_with_index do |play, _play_index|
@@ -1556,20 +1595,6 @@ playbook.plays.each_with_index do |play, _play_index|
 
   # Get tasks for this play
   tasks_to_run = play.tasks
-
-  # meta: end_role outside any role is Ansible's own parse-time
-  # rejection (helpers.py's load_list_of_tasks, where the role context
-  # is known) - "[ERROR]: Cannot execute 'end_role' from outside of a
-  # role", parser-error exit code 4. This engine attaches role
-  # attributes to a role's tasks only after parsing (RoleLoader#load_role
-  # task.role_name =), so the check runs here on the fully-flattened
-  # list: every play-level end_role task has role_name nil.
-  tasks_to_run.each do |task|
-    if task.meta? && task.meta_action == "end_role" && task.role_name.nil?
-      puts "[ERROR]: Cannot execute 'end_role' from outside of a role".colorize(:red)
-      exit 4
-    end
-  end
 
   # Tag selection: --tags/--skip-tags plus the special tag names and the
   # magic `always`/`never` task tags. Note this runs even with NEITHER

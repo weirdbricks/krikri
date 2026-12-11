@@ -854,6 +854,14 @@ module Krikri
         # exits 1 with no result line at all).
         validate_throttle!(task, active_hosts)
 
+        # real's linear strategy dispatches a meta: flush_handlers for every
+        # host - each dispatch prints its own banner and META: line - and
+        # only then advances its hosts to the handlers. The flush branch
+        # therefore only marks the flush pending here; the handlers run once
+        # this task's host loop is done (below). free/host_pinned run a
+        # host's handlers within that host's own iterator, so they keep the
+        # immediate flush.
+        @meta_flush_deferred = !free_strategy? && task.meta? && task.meta_action == "flush_handlers"
         if task.include_role? && !task.run_once? && active_hosts.size > 1
           # Both include_role: forms run their loaded tasks on every host in
           # lockstep. A dynamic include_role: because Ansible expands it per
@@ -870,6 +878,12 @@ module Krikri
           active_hosts.each { |host| execute_task(task, host) }
         end
 
+        deferred_flush = @meta_flush_deferred
+        @meta_flush_deferred = false
+        if deferred_flush && @meta_flush_pending
+          @meta_flush_pending = false
+          run_handlers
+        end
         puts "" if @adhoc
       end
     end
@@ -1113,6 +1127,14 @@ module Krikri
         # a false `when:` would otherwise turn the abort into a skip
         # (see validate_meta_action).
         validate_meta_action(task)
+        # In the LINEAR strategy every action real does not dispatch per
+        # host is run_once: it breaks the host loop right after the first
+        # dispatch, so the action's own `when:`, its skip line and its
+        # META: line exist for the first host alone - no banner, no line,
+        # nothing for the rest of the play's hosts. free/host_pinned have
+        # no such break (their strategy calls _execute_meta once per host),
+        # so there every action keeps its per-host dispatch (issue #2633).
+        return if !meta_per_host_dispatch?(task) && !free_strategy? && !first_meta_dispatch?(task)
         if meta_ignores_when?(task)
           execute_meta(task, host)
           return
@@ -2248,8 +2270,17 @@ module Krikri
         # result line, so real prints the banner - and, at -vv, the task
         # path - above it (live-verified vs ansible-core 2.21.6).
         if free_strategy? && task.meta?
-          Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(task)}#{render_task_name_for_display(task, host)}]")
-          print_task_path(task)
+          # The lazy banner is printed only when the task name the
+          # callback last rendered changes - i.e. once per task - so a
+          # second host's skip line under the same meta: task repeats no
+          # banner (live-verified vs ansible-core 2.21.6: two hosts of a
+          # when:-false clear_facts show ONE banner, two skipping lines).
+          seen_banner = (@meta_banner_hosts[task] ||= Set(String).new)
+          if seen_banner.empty?
+            seen_banner << host.name
+            Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(task)}#{render_task_name_for_display(task, host)}]")
+            print_task_path(task)
+          end
         end
         # A solo skip's own fact reads (the clause itself, templated no_log:)
         # print before the skipping line - real displays the captured blocks
@@ -2272,6 +2303,14 @@ module Krikri
           # rules: the actions that reject a when: outright print NO
           # skipping line at all, the rest print the meta-shaped dump.
           unless meta_ignores_when?(task)
+            # Real's own order inside _execute_meta: this host's banner
+            # (for the actions it dispatches per host), then the META: vv
+            # line carrying the skip_reason, then the skipped callback's
+            # line (issue #2633).
+            emit_meta_repeat_banner(task, host)
+            if shape = meta_skip_shape(task, host)
+              emit_meta_annotation(shape[1])
+            end
             puts "skipping: [#{host.name}]#{meta_skip_dump(task, host)}".colorize(:cyan)
           end
         else

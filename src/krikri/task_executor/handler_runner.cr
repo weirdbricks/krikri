@@ -436,6 +436,12 @@ module Krikri
                                       host : Host, handler : Task, diff_mode : Bool,
                                       ignore_errors : Bool,
                                       delegate_target : String? = nil) : Nil
+      if result["meta_handler"]?.try(&.as_bool)
+        # A meta: handler produced no result line and takes no recap
+        # bucket in real (its only output is the banner and, at -vv, the
+        # META: line) - nothing to display or count (issue #2633).
+        return
+      end
       if result["handler_unreachable_counted"]?.try(&.as_bool)
         # The unreachable was already booked (fatal report, unreachable
         # stat, host halted) inside TaskExecutor#execute_handler_internal -

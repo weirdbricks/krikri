@@ -7338,7 +7338,12 @@ module Krikri
     # (Ansible consumes them silently - no banners, no recap
     # counters). `reset_connection` drops the host's persistent
     # connection state (daemons + ssh ControlMaster sockets).
-    SUPPORTED_META_ACTIONS = Set{"clear_facts", "flush_handlers", "end_host", "end_play", "clear_host_errors", "noop", "refresh_inventory", "end_batch", "end_role", "reset_connection"}
+    # role_complete is accepted here even though it is not in the meta
+    # module's documented choices: real's strategy has an elif branch for
+    # it, so an explicitly written `meta: role_complete` is a valid (and
+    # inert - only the iterator's own IMPLICIT role-end task does
+    # anything) action, not an invalid-meta abort (issue #2633).
+    SUPPORTED_META_ACTIONS = Set{"clear_facts", "flush_handlers", "end_host", "end_play", "clear_host_errors", "noop", "refresh_inventory", "end_batch", "end_role", "reset_connection", "role_complete"}
 
     private def self.parse_meta_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), meta_yaml : YAML::Any, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", index : Int32 = 0, handler : Bool = false) : Task
       task = Task.new(name, "_meta")
@@ -7366,8 +7371,19 @@ module Krikri
       end
 
       if action = meta_yaml.as_s?
-        action = action.strip
-        task.meta_action = action.empty? ? nil : action
+        task.meta_action = meta_raw_params(action)
+      end
+
+      # `tags:` on a meta: task. This branch never goes through
+      # parse_common_task_attributes, so the tag list was dropped and
+      # TagFilter saw an untagged task: `tags: never` on a `meta:` task
+      # RAN it (and printed its banner) on an ordinary invocation, and
+      # `--tags <its own tag>` excluded it. Real selects tags on the
+      # play iterator before it ever reaches the strategy's meta dispatch,
+      # so a tag-excluded meta prints no banner and takes no effect
+      # (issue #2633).
+      if tags_yaml = task_hash["tags"]?
+        task.tags = flatten_tag_list(tags_yaml)
       end
 
       # `when:` on a meta: task previously wasn't parsed at all - this
@@ -7408,6 +7424,28 @@ module Krikri
       end
 
       task
+    end
+
+    # The meta: action real's strategy reads back (`_raw_params`), from
+    # a free-form value. `meta` is not one of ansible's FREEFORM_ACTIONS,
+    # so mod_args parses the value with parse_kv(check_raw=False): every
+    # token carrying an unescaped '=' becomes an argument and only the
+    # '='-free tokens are joined back into _raw_params (splitter.join_args,
+    # a plain space join). A `meta: clear_facts foo=bar` is therefore
+    # clear_facts with a stray argument real silently ignores,
+    # `meta: foo=bar` leaves no raw text at all (None), and only a
+    # genuinely unrecognized remainder reaches the invalid-meta abort
+    # (issue #2633, live-verified against ansible-core 2.21.6 - including
+    # that an unrendered `{{ var }}` remainder prints back verbatim, since
+    # meta does not template its action).
+    private def self.meta_raw_params(value : String) : String?
+      raw = Array(String).new
+      split_shell_like(strip_line_continuation_tokens(value)).each do |token, _|
+        decoded = decode_kv_escapes(token)
+        next if find_unescaped_kv_separator(decoded)
+        raw << decoded
+      end
+      raw.empty? ? nil : raw.join(" ")
     end
 
     # The Python class name Ansible's mod_args refuses for a non-string,

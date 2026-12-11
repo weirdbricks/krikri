@@ -1,0 +1,17 @@
+---
+# Issue #2633: `meta: flush_handlers` reached from INSIDE a handler run is
+# a run-level AnsibleError in real ("flush_handlers cannot be used as a
+# handler"): the bare [ERROR] line on STDERR, rc 1, no recap.
+- name: flush_handlers inside a handler
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Notify the meta handler
+      ansible.builtin.command: /bin/true
+      changed_when: true
+      notify: Inner flush
+    - name: Force the flush
+      ansible.builtin.meta: flush_handlers
+  handlers:
+    - name: Inner flush
+      ansible.builtin.meta: flush_handlers

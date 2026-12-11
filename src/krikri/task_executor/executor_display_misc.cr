@@ -1836,7 +1836,7 @@ module Krikri
     # Skipped entirely in check mode: most modules refuse to act in check
     # mode anyway, which would otherwise turn every retry loop into a slow,
     # guaranteed-to-fail wait for no reason.
-    private def execute_meta(task : Task, host : Host) : Nil
+    private def execute_meta(task : Task, host : Host, handler_context : Bool = false) : Nil
       # Ansible reads the meta action from the task args' _raw_params
       # at strategy time and raises for anything it doesn't recognize -
       # INCLUDING the literal None Ansible reports when _raw_params is unset
@@ -1848,6 +1848,18 @@ module Krikri
       # vs 2.19.11). See PlaybookParser.parse_meta_task for the parse-time
       # shapes this engine still refuses outright.
       action = validate_meta_action(task)
+      # Real's linear strategy calls _execute_meta once per host, and that
+      # call is what sends the task-start callback - so the actions it does
+      # NOT mark run_once print one TASK banner per host. The run loop
+      # printed this task's first one; this emits the repeats (a handler's
+      # own RUNNING HANDLER banner belongs to HandlerRunner, hence the
+      # handler_context exemption).
+      emit_meta_repeat_banner(task, host) unless handler_context
+      # A `meta: flush_handlers` reached from inside a handler run is a
+      # run-level AnsibleError in real (its flush branch raises when the
+      # host's iterator state is HANDLERS): the bare [ERROR] line on
+      # STDERR, rc 1, no recap. It must not recurse into the flush.
+      abort_meta_handler_flush if handler_context && action == "flush_handlers"
       # Three actions refuse a `when:` outright: real's strategy warns
       # once ("<action> task does not support when conditional") and then
       # never evaluates the conditional, so the action still takes effect
@@ -1861,6 +1873,14 @@ module Krikri
       # across all of those shapes). See warn_meta_when_unsupported for
       # the one shape that does not arrive merged into when_condition.
       warn_meta_when_unsupported(task)
+      # Real's META: vv line prints from _execute_meta itself, i.e. BEFORE
+      # the flush's handlers run and before a play/host ends. end_role is
+      # the exception: its branch rebinds `task` to the IMPLICIT
+      # role_complete task it stops at, and real renders an implicit
+      # task's META line through display.debug (ANSIBLE_DEBUG only) - so
+      # an executed end_role prints nothing at -vv (its SKIP line still
+      # prints, from the not-skipped branch's own task).
+      emit_meta_annotation(meta_action_message(task, host)) unless action == "end_role"
       case action
       when "flush_handlers"
         # Called once per host by the outer per-task host loop in #run,
@@ -1873,7 +1893,16 @@ module Krikri
         # host's notified set after running, so any_notified? is false
         # for the 2nd..Nth host and #run returns immediately without
         # re-printing anything.
-        run_handlers
+        #
+        # A LINEAR strategy dispatch is the exception: real prints every
+        # host's flush banner/META: line before it runs any handler, so the
+        # batch loop defers the actual run until its host loop is done (see
+        # run_task_batch's own @meta_flush_deferred comment) - issue #2633.
+        if @meta_flush_deferred
+          @meta_flush_pending = true
+        else
+          run_handlers
+        end
       when "end_host"
         # Per-host - verified against ansible-playbook: a 2nd host
         # whose own `when:` makes it skip this exact task entirely keeps
@@ -1976,6 +2005,12 @@ module Krikri
         SSHManager.reset_connection(host.name)
       when "noop"
         # Ansible's own doc: "this literally does 'nothing'."
+      when "role_complete"
+        # Real's role_complete branch acts only on the IMPLICIT task the
+        # iterator inserts at a role's end (task.implicit); written
+        # explicitly it is a valid action that does nothing at all - it
+        # still prints its META: vv line and takes no recap bucket, and
+        # its `when:` is never evaluated (see meta_ignores_when?).
       when "refresh_inventory"
         # Ansible's own doc, verified live: refreshing does NOT add
         # hosts to (or remove them from) the CURRENT play's own host
@@ -2016,6 +2051,54 @@ module Krikri
         @facts_dict_cache.delete(host.name)
         @hv_generation += 1
       end
+    end
+
+    # Real's linear strategy calls _execute_meta once per host, and each
+    # call sends v2_playbook_on_task_start - so the actions its own
+    # `pending_run_once = task._get_meta() not in (...)` exempts print one
+    # TASK banner PER HOST (the run loop already printed the first; this
+    # emits the repeats). The run_once-shaped actions (clear_facts,
+    # clear_host_errors, end_play, end_batch, refresh_inventory) break the
+    # host loop after the first host, so their single banner is right.
+    # Under free/host_pinned the default callback prints no meta banner at
+    # all (issue #1500) and a handler's banner belongs to HandlerRunner, so
+    # both are exempt.
+    private def emit_meta_repeat_banner(task : Task, host : Host) : Nil
+      return if free_strategy?
+      return unless meta_per_host_dispatch?(task)
+      seen = (@meta_banner_hosts[task] ||= Set(String).new)
+      if seen.empty?
+        # The run loop's own banner was this task's first.
+        seen << host.name
+        return
+      end
+      return unless seen.add?(host.name)
+      Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{render_task_name_for_display(task, host)}]")
+      print_task_path(task)
+    end
+
+    # The meta actions real's linear strategy does NOT mark run_once -
+    # exactly the ones it dispatches once per host (so one banner, one
+    # META: line and one when: evaluation each). Every other action is
+    # run_once: the strategy breaks its host loop after the first host,
+    # so the action, its conditional and its skip line exist for that host
+    # only however many hosts the play has.
+    private def meta_per_host_dispatch?(task : Task) : Bool
+      case task.meta_action
+      when "noop", "reset_connection", "end_host", "role_complete", "flush_handlers", "end_role" then true
+      else                                                                                            false
+      end
+    end
+
+    # Real's flush_handlers branch raises AnsibleError("flush_handlers
+    # cannot be used as a handler") when the host is already iterating
+    # handlers - a run-level abort: the bare [ERROR] line on STDERR (no
+    # Origin block), rc 1, no recap (issue #2633).
+    private def abort_meta_handler_flush : Nil
+      STDERR.puts "[ERROR]: flush_handlers cannot be used as a handler".colorize(:red)
+      STDOUT.flush
+      STDERR.flush
+      Process.exit(1)
     end
 
     # The strategy-time action check, returning the recognized action.

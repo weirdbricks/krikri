@@ -353,6 +353,15 @@ module Krikri
       # from the same per-host base caches.
       vars_context = build_vars_context(handler, host)
 
+      # A meta: task used as a handler is dispatched by real's strategy
+      # exactly like a task-level one (the RUNNING HANDLER banner replaces
+      # the TASK banner) - it never becomes a module run. Without this the
+      # engine looked for a `_meta` plugin binary and died with an
+      # unhandled Crystal exception for EVERY action (issue #2633).
+      if handler.meta?
+        return execute_meta_handler(handler, host, vars_context)
+      end
+
       # The handler's own when: is now checked inside #execute_handler_
       # plugin_once instead of here - see that method's own comment for
       # why: checking it here, before loop resolution, evaluated it with
@@ -555,6 +564,36 @@ module Krikri
       halt_if_failed(handler, host, Krikri.result_failed_flag(result), ignore_errors: resolve_failure_ignore_errors(handler, result, host: host))
 
       result
+    end
+
+    # A handler whose action is `meta:` - real's _execute_meta with the
+    # handler as the task: the flush_handlers refusal aborts the run, a
+    # skipped when: prints the meta-shaped skipping line (no recap
+    # bucket), and nothing is ever uploaded or displayed as a result.
+    private def execute_meta_handler(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : JSON::Any
+      validate_meta_action(handler)
+      if meta_ignores_when?(handler)
+        warn_meta_when_unsupported(handler)
+        execute_meta(handler, host, handler_context: true)
+        return meta_handler_result
+      end
+      begin
+        passes = when_passes?(handler, vars_context, host, defer_stats: true)
+      rescue ex : WhenEvaluationError
+        # Same fatal shape a task-level meta: gets: real's strategy
+        # evaluates the conditional itself and lets the raise escape the
+        # whole run.
+        raise meta_when_fatal(handler, host, ex)
+      end
+      execute_meta(handler, host, handler_context: true) if passes
+      meta_handler_result
+    end
+
+    # The handler-side twin of a meta: result: no display line, no recap
+    # bucket, nothing for HandlerRunner#record_handler_result to count
+    # (real's meta handler prints only its banner/META line).
+    private def meta_handler_result : JSON::Any
+      JSON.parse(%({"meta_handler": true}))
     end
 
     # Runs *handler*'s module once per *loop_items* entry (item/loop_var

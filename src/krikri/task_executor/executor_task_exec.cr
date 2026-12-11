@@ -2286,7 +2286,28 @@ module Krikri
     # line at all; live-verified vs 2.21.6 for noop/refresh_inventory/
     # reset_connection at task level, inside a when:-false block, and
     # through an inherited block:/role when:).
+    # The actions real's _execute_meta never evaluates a `when:` for.
+    # noop/refresh_inventory/reset_connection additionally WARN about it
+    # (see meta_warns_unsupported_when?); role_complete has no conditional
+    # branch at all in real, so its when: is silently ignored - it is not
+    # one of the three that warn (issue #2633).
     private def meta_ignores_when?(task : Task) : Bool
+      case task.meta_action
+      when "noop", "refresh_inventory", "reset_connection", "role_complete" then true
+      else                                                                       false
+      end
+    end
+
+    # Whether this (task, host) is the run_once-shaped action's single
+    # dispatch (see meta_per_host_dispatch?): true for the first caller,
+    # nil-add for every later host.
+    private def first_meta_dispatch?(task : Task) : Bool
+      @meta_once_dispatched.add?(task)
+    end
+
+    # Real's _cond_not_supported_warn list - exactly the three actions
+    # whose strategy branch warns instead of evaluating the conditional.
+    private def meta_warns_unsupported_when?(task : Task) : Bool
       case task.meta_action
       when "noop", "refresh_inventory", "reset_connection" then true
       else                                                      false
@@ -2314,7 +2335,7 @@ module Krikri
     # is the resulting list real tests for truthiness, not either source).
     private def warn_meta_when_unsupported(task : Task, inherited_when : String? = nil) : Nil
       action = task.meta_action
-      return unless action && meta_ignores_when?(task)
+      return unless action && meta_warns_unsupported_when?(task)
       own = task.when_condition
       own_present = own ? !own.strip.empty? : false
       inherited_present = inherited_when ? !inherited_when.strip.empty? : false
@@ -2323,35 +2344,75 @@ module Krikri
       ResultDisplay.emit_display_warning("#{action} task does not support when conditional")
     end
 
-    # The -v dump real appends to a skipped meta: line - every action
-    # names itself under "msg" and says what was NOT done under
-    # "skip_reason" (live-verified vs 2.19.11 for all six conditional-
-    # capable actions; end_host's msg uniquely carries the lowercase
-    # "evaluated to false" sentence). Actions real rejects outright are
-    # handled by meta_ignores_when?; anything unverified keeps the generic
-    # false_condition shape.
+    # The "msg"/"skip_reason" pair real's skipped meta: result carries -
+    # every conditional-capable action names itself under "msg" and says
+    # what was NOT done under "skip_reason" (live-verified vs 2.21.6 for
+    # all of them; end_host's msg uniquely carries the lowercase
+    # "evaluated to false" sentence). nil for a shape without a known
+    # pair (an unrecognized action, which never gets this far).
+    private def meta_skip_shape(task : Task, host : Host) : {String, String}?
+      case task.meta_action
+      when "flush_handlers"
+        {"flush_handlers", "flush_handlers conditional evaluated to False, not running handlers for #{host.name}"}
+      when "end_play"
+        {"end_play", "end_play conditional evaluated to False, continuing play"}
+      when "end_host"
+        {"end_host conditional evaluated to false, continuing execution for #{host.name}",
+         "end_host conditional evaluated to False, continuing execution for #{host.name}"}
+      when "clear_facts"
+        {"clear_facts", "clear_facts conditional evaluated to False, not clearing facts and fact cache for #{host.name}"}
+      when "clear_host_errors"
+        {"clear_host_errors", "clear_host_errors conditional evaluated to False, not clearing host error state for #{host.name}"}
+      when "end_batch"
+        {"end_batch", "end_batch conditional evaluated to False, continuing current batch"}
+      when "end_role"
+        {"end_role", "end_role conditional evaluated to False, continuing role #{task.role_name} for #{host.name}"}
+      end
+    end
+
+    # The -v dump real appends to a skipped meta: line - the whole cleaned
+    # result, whose "changed": false the old hand-built dump omitted
+    # (issue #2633).
     private def meta_skip_dump(task : Task, host : Host) : String
       return "" unless RunOptions.verbosity >= 1
-      dump = case task.meta_action
-             when "flush_handlers"
-               {"msg" => "flush_handlers", "skip_reason" => "flush_handlers conditional evaluated to False, not running handlers for #{host.name}"}
-             when "end_play"
-               {"msg" => "end_play", "skip_reason" => "end_play conditional evaluated to False, continuing play"}
-             when "end_host"
-               {"msg"         => "end_host conditional evaluated to false, continuing execution for #{host.name}",
-                "skip_reason" => "end_host conditional evaluated to False, continuing execution for #{host.name}"}
-             when "clear_facts"
-               {"msg" => "clear_facts", "skip_reason" => "clear_facts conditional evaluated to False, not clearing facts and fact cache for #{host.name}"}
-             when "clear_host_errors"
-               {"msg" => "clear_host_errors", "skip_reason" => "clear_host_errors conditional evaluated to False, not clearing host error state for #{host.name}"}
-             when "end_batch"
-               {"msg" => "end_batch", "skip_reason" => "end_batch conditional evaluated to False, continuing current batch"}
-             else
-               return Krikri::ResultDisplay.skip_line_suffix(task.when_condition)
-             end
-      json_dump = {} of String => JSON::Any
-      dump.each { |key, value| json_dump[key] = JSON::Any.new(value) }
+      shape = meta_skip_shape(task, host)
+      return Krikri::ResultDisplay.skip_line_suffix(task.when_condition) unless shape
+      msg, reason = shape
+      json_dump = {
+        "changed"     => JSON::Any.new(false),
+        "msg"         => JSON::Any.new(msg),
+        "skip_reason" => JSON::Any.new(reason),
+      }
       " => #{Krikri::ResultDisplay.dump_suffix(JSON::Any.new(json_dump))}"
+    end
+
+    # Real's `META: <header>` annotation - display.vv, so -vv and above,
+    # and the default stdout callback's line only (oneline has no verbose
+    # rendering). The header is the action's own msg, or the skip_reason
+    # when its `when:` skipped it (issue #2633).
+    private def emit_meta_annotation(header : String) : Nil
+      return unless RunOptions.verbosity >= 2
+      return if Krikri::Oneline.enabled?
+      puts "META: #{header}"
+    end
+
+    # The msg real's _execute_meta records for an action that RAN - its
+    # per-action "msg" (or the leftover action name for the branches that
+    # never reassign it), which is exactly what its META: vv line prints.
+    private def meta_action_message(task : Task, host : Host) : String
+      case task.meta_action
+      when "flush_handlers"    then "triggered running handlers for #{host.name}"
+      when "refresh_inventory" then "inventory successfully refreshed"
+      when "clear_facts"       then "facts cleared"
+      when "clear_host_errors" then "cleared host errors"
+      when "end_batch"         then "ending batch"
+      when "end_play"          then "ending play"
+      when "end_host"          then "ending play for #{host.name}"
+      when "end_role"          then "ending role #{task.role_name} for #{host.name}"
+      when "reset_connection"  then "reset connection"
+      when "noop"              then "noop"
+      else                          (task.meta_action || "None")
+      end
     end
 
     private def debug_module?(task : Task) : Bool
