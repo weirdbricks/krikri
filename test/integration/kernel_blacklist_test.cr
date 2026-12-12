@@ -175,4 +175,148 @@ describe "kernel_blacklist plugin" do
     result["output"]["diff"].as_h.must_be_empty
     result["vars"].as_h.has_key?("diff").must_equal(false)
   end
+
+  # issue #2561 (live-verified against Ansible 2.21.6 +
+  # community.general 12.5.0): the module SETS is_blacklisted in its
+  # state handlers instead of re-matching the final lines, so an
+  # empty or trailing-whitespace name reports true after present -
+  # and such an entry never round-trips the stripped match, so every
+  # rerun appends it again.
+  it "reports is_blacklisted true for an empty name and re-appends on rerun" do
+    file = PluginSpecHelper.tmp_path("kernel-blacklist-empty-name.conf")
+    File.delete(file) if File.exists?(file)
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "", "blacklist_file" => file})
+    result["is_blacklisted"].as_bool.must_equal(true)
+    File.read(file).must_equal("blacklist \n")
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "", "blacklist_file" => file})
+    result["changed"].as_bool.must_equal(true)
+    result["is_blacklisted"].as_bool.must_equal(true)
+    File.read(file).must_equal("blacklist\nblacklist \n")
+  end
+
+  it "reports is_blacklisted true for a trailing-space name" do
+    file = PluginSpecHelper.tmp_path("kernel-blacklist-trailing-space.conf")
+    File.delete(file) if File.exists?(file)
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "trail ", "blacklist_file" => file})
+    result["is_blacklisted"].as_bool.must_equal(true)
+    File.read(file).must_equal("blacklist trail \n")
+  end
+
+  # issue #2561: an empty blacklist_file reaches Python's append open
+  # as "" and fails with the wrapped OSError carrying the init-time
+  # state surface - not a generic plugin crash.
+  it "fails with the wrapped Errno-2 surface for an empty blacklist_file" do
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Module failed with exception: [Errno 2] No such file or directory: ''")
+    result["output"]["filename"].as_s.must_equal("")
+    result["output"]["name"].as_s.must_equal("krikri_mod")
+    result["output"].as_h.has_key?("lines").must_equal(false)
+  end
+
+  # issue #2561: a parent path that is a regular file fails the append
+  # open with ENOTDIR, not the ENOENT an earlier reading assumed.
+  it "fails with the wrapped Errno-20 surface when the parent is a file" do
+    parent_file = PluginSpecHelper.tmp_path("kernel-blacklist-parent-file")
+    File.write(parent_file, "x\n")
+    file = File.join(parent_file, "blacklist.conf")
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => file})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Module failed with exception: [Errno 20] Not a directory: '#{file}'")
+  end
+
+  # issue #2561: a directory as the blacklist file fails the read with
+  # the wrapped EISDIR surface.
+  it "fails with the wrapped Errno-21 surface when the blacklist_file is a directory" do
+    dir = PluginSpecHelper.tmp_path("kernel-blacklist-as-dir")
+    FileUtils.mkdir_p(dir) unless Dir.exists?(dir)
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => dir})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Module failed with exception: [Errno 21] Is a directory: '#{dir}'")
+    result["output"]["filename"].as_s.must_equal(dir)
+  end
+
+  # issue #2561: an unreadable existing file fails the read with the
+  # wrapped EACCES surface.
+  it "fails with the wrapped Errno-13 surface for an unreadable blacklist file" do
+    skip("permission bits do not bind root") if PluginSpecHelper.running_as_root?
+    file = PluginSpecHelper.tmp_path("kernel-blacklist-unreadable.conf")
+    File.write(file, "blacklist other\n")
+    File.chmod(file, 0o000)
+    begin
+      result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => file})
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Module failed with exception: [Errno 13] Permission denied: '#{file}'")
+    ensure
+      File.chmod(file, 0o644)
+    end
+  end
+
+  # issue #2561: __quit_module__ backs the file up before rewriting it
+  # and deletes the backup on exit; a write failure skips that cleanup
+  # (the exception bypasses exit_json) and leaves the backup behind,
+  # while the failure result carries the post-state lines surface.
+  it "leaves its backup behind and reports the quit-time surface when the write fails" do
+    skip("permission bits do not bind root") if PluginSpecHelper.running_as_root?
+    file = PluginSpecHelper.tmp_path("kernel-blacklist-readonly-write.conf")
+    File.write(file, "blacklist other\n")
+    File.chmod(file, 0o444)
+    begin
+      result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => file})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Module failed with exception: [Errno 13] Permission denied: '#{file}'")
+      result["lines"].as_a.map(&.as_s).must_equal(["blacklist other", "blacklist krikri_mod"])
+      result["is_blacklisted"].as_bool.must_equal(true)
+      result["output"]["lines"].as_a.map(&.as_s).must_equal(["blacklist other", "blacklist krikri_mod"])
+      backups = Dir.glob("#{file}.*~")
+      backups.size.must_equal(1)
+      File.read(backups.first).must_equal("blacklist other\n")
+      File.info(backups.first).permissions.value.must_equal(0o444)
+      File.read(file).must_equal("blacklist other\n")
+    ensure
+      File.chmod(file, 0o644)
+      Dir.glob("#{file}.*~").each { |backup| File.delete(backup) }
+    end
+  end
+
+  # issue #2561: when the backup itself cannot be created (read-only
+  # directory) the module fails before writing, with
+  # backup_local's own wording, and the file is untouched.
+  it "fails with the backup wording and writes nothing when the backup cannot be made" do
+    skip("permission bits do not bind root") if PluginSpecHelper.running_as_root?
+    dir = PluginSpecHelper.tmp_path("kernel-blacklist-backup-fail-dir")
+    FileUtils.mkdir_p(dir) unless Dir.exists?(dir)
+    file = File.join(dir, "blacklist.conf")
+    File.write(file, "blacklist other\n")
+    File.chmod(dir, 0o555)
+    begin
+      result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => file})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_match(/\AModule failed with exception: Could not make backup of '#{Regex.escape(file)}' to '#{Regex.escape(file)}\.\d+\.\d{4}-\d{2}-\d{2}@\d{2}:\d{2}:\d{2}~'\.\z/)
+      result["lines"].as_a.map(&.as_s).must_equal(["blacklist other", "blacklist krikri_mod"])
+      File.read(file).must_equal("blacklist other\n")
+    ensure
+      File.chmod(dir, 0o755)
+    end
+  end
+
+  it "leaves no backup behind after a successful rewrite" do
+    file = PluginSpecHelper.tmp_path("kernel-blacklist-backup-cleanup.conf")
+    File.write(file, "blacklist other\n")
+
+    result = PluginSpecHelper.run("kernel_blacklist", {"name" => "krikri_mod", "blacklist_file" => file})
+
+    result["changed"].as_bool.must_equal(true)
+    Dir.glob("#{file}.*~").must_be_empty
+  end
 end
