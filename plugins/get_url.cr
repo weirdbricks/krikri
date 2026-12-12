@@ -265,7 +265,22 @@ module Krikri
       return nil unless checksum
 
       algorithm, expected = checksum
-      return nil unless native_checksum(dest, algorithm) == expected
+      begin
+        return nil unless native_checksum(dest, algorithm) == expected
+      rescue ex : UnknownHashAlgorithmError
+        # basic.py's digest_from_file fail_jsons bare (no **result
+        # spread - fail_json(msg=...) against the module's initial
+        # result is exactly what AnsibleModule does with only msg),
+        # so this failure carries no dest/url/elapsed, unlike the
+        # staged-copy verification below which spreads **result. A
+        # shake_* name instead dies as an uncaught TypeError at
+        # .hexdigest() - the module-crash brief (see
+        # checksum_mismatch_result).
+        if ex.message == SHAKE_HEXDIGEST_ERROR
+          return PluginResult.module_crash(SHAKE_HEXDIGEST_ERROR)
+        end
+        return PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+      end
 
       # Real runs set_fs_attributes_if_different even on this skip path and
       # in check mode: it compares owner/group/mode/attributes/secontext
@@ -635,7 +650,20 @@ module Krikri
     # changed=False).
     private def checksum_mismatch_result(tmp_path : String, dest : String, url : String, checksum : {String, String}, elapsed : Int32) : PluginResult?
       algorithm, expected = checksum
-      actual = native_checksum(tmp_path, algorithm)
+      begin
+        actual = native_checksum(tmp_path, algorithm)
+      rescue ex : UnknownHashAlgorithmError
+        # basic.py's digest_from_file fail_jsons bare here too (the
+        # staged copy is removed by the crash handler's tmpdir
+        # cleanup, never by this branch), and a shake_* name dies as
+        # an uncaught TypeError at .hexdigest() - the module-crash
+        # brief, distinguished by the message native_checksum raises.
+        File.delete(tmp_path) if File.exists?(tmp_path)
+        if ex.message == SHAKE_HEXDIGEST_ERROR
+          return PluginResult.module_crash(SHAKE_HEXDIGEST_ERROR)
+        end
+        return PluginResult.new(changed: false, failed: true, msg: ex.message || "")
+      end
       return nil if actual == expected
 
       post_download_failure_result(
@@ -851,8 +879,11 @@ module Krikri
     # fetched or holds no entry for the target - both of Ansible's own
     # fail_json points (get_url.py, before the main download is attempted).
     private def parse_checksum(checksum_param : String, url : String, dest : String) : {String, String} | PluginResult
+      # get_url.py: `algorithm, checksum = checksum.split(':', 1)` - the
+      # name is handed to digest_from_file verbatim, so "SHA1:..." fails
+      # there exactly like "sha257:..." (the dict lookup is exact-name);
+      # only the checksum VALUE is lowercased below.
       algorithm, _, value = checksum_param.partition(":")
-      algorithm = algorithm.downcase
 
       if value.starts_with?("http://") || value.starts_with?("https://") || value.starts_with?("ftp://") || value.starts_with?("file:")
         # Ansible's own is_url() gate is scheme-based too (http,

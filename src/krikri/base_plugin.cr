@@ -379,6 +379,16 @@ module Krikri
   class DockerClientConfigError < Exception
   end
 
+  # A digest name basic.py's digest_from_file has no entry for
+  # (AVAILABLE_HASH_ALGORITHMS[algorithm] KeyError -> fail_json with
+  # "Could not hash file '<path>' with algorithm '<name>'. Available
+  # algorithms: ..."). Raised by the shared #native_checksum so every
+  # caller gets real's failure instead of a silently-wrong digest;
+  # each plugin converts it to its own fail_json shape (get_url's
+  # **result dict, find/stat's choices check).
+  class UnknownHashAlgorithmError < Exception
+  end
+
   lib LibLocale
     LC_ALL = 6
     fun setlocale(category : Int32, locale : UInt8*) : UInt8*
@@ -1451,33 +1461,106 @@ module Krikri
       )
     end
 
-    # Native MD5/SHA1/SHA224/SHA256/SHA384/SHA512 file checksum (no
-    # `md5sum`/`sha1sum`/`sha256sum` subprocess spawn) - streams the
-    # file through OpenSSL's generic EVP digest API rather than loading
-    # it fully into memory.
+    # Hash names basic.py's AVAILABLE_HASH_ALGORITHMS carries on a
+    # stock CPython: hashlib.algorithms_guaranteed, the same fourteen
+    # whose entries the dict in basic.py is built from (every one
+    # constructs on this host too). The ORDER only matters for the
+    # failure message below, which joins this list - real joins its
+    # dict, whose order is Python's per-process set order, so two
+    # real runs already disagree with each other there (the
+    # divergence corpus normalizes it, like the boolean enumeration).
     #
-    # Every algorithm other than md5/sha256 used to silently fall
-    # through to the `else` branch (SHA1) regardless of what was asked
-    # for - get_url:'s own `checksum: "sha384:..."` (geerlingguy.
-    # composer's own "Download Composer installer." task, verifying
-    # against the officially published installer signature) computed a
-    # 40-hex-char SHA1 digest against a 96-hex-char SHA384 expected
-    # value, always reporting "checksum mismatch" regardless of whether
-    # the download was genuinely correct.
+    # shake_128/shake_256 are in real's dict too but have no
+    # length-free hexdigest, so basic.py accepts the name and dies
+    # later at `.hexdigest()` with a TypeError ("hexdigest() missing
+    # required argument 'length' (pos 1)") - an uncaught module crash,
+    # not this fail_json. SHAKE_HEXDIGEST_ERROR is that crash's
+    # wording, raised at the same two points.
+    HASH_ALGORITHMS = %w[
+      blake2b blake2s md5 sha1 sha224 sha256 sha384
+      sha3_224 sha3_256 sha3_384 sha3_512 sha512 shake_128 shake_256
+    ]
+
+    # The OpenSSL EVP spelling of each digestible name above (shake_*
+    # has none - OpenSSL cannot finalize it without an output length,
+    # matching hashlib's length-required hexdigest).
+    HASH_OPENSSL_NAMES = {
+      "md5"      => "MD5",
+      "sha1"     => "SHA1",
+      "sha224"   => "SHA224",
+      "sha256"   => "SHA256",
+      "sha384"   => "SHA384",
+      "sha512"   => "SHA512",
+      "sha3_224" => "SHA3-224",
+      "sha3_256" => "SHA3-256",
+      "sha3_384" => "SHA3-384",
+      "sha3_512" => "SHA3-512",
+      "blake2s"  => "BLAKE2S256",
+      "blake2b"  => "BLAKE2B512",
+    }
+
+    SHAKE_HEXDIGEST_ERROR = "hexdigest() missing required argument 'length' (pos 1)"
+
+    # Native file checksum (no `md5sum`/`sha256sum` subprocess spawn) -
+    # streams the file through OpenSSL's generic EVP digest API rather
+    # than loading it fully into memory.
+    #
+    # The lookup is exact-name, like basic.py's
+    # AVAILABLE_HASH_ALGORITHMS[algorithm]: hashlib does case-fold
+    # (hashlib.new('SHA1') works), the dict does not, and get_url.py
+    # never lowercases the name it split out of `checksum:` - so
+    # "SHA1:..." fails on real and must fail here too, which is why
+    # this helper no longer downcases. Every algorithm other than
+    # md5/sha256 used to silently fall through to the `else` branch
+    # (SHA1) regardless of what was asked for - get_url's own
+    # `checksum: "sha384:..."` (geerlingguy.composer's "Download
+    # Composer installer." task, verifying against the officially
+    # published installer signature) computed a 40-hex-char SHA1
+    # digest against a 96-hex-char SHA384 expected value, always
+    # reporting "checksum mismatch" regardless of whether the
+    # download was genuinely correct - and since the else folded
+    # unknown names onto SHA1 too, `checksum: "sha257:<sha1>"`
+    # verified where real fails (issue #2665).
+    #
+    # Callers pass either a literal ("sha1"/"md5" - always valid) or
+    # a validated name: stat/find gate checksum_algorithm against
+    # their choices list before calling, get_url passes the user's
+    # name through. An unknown name raises UnknownHashAlgorithmError
+    # carrying real's fail_json wording; the caller renders it in its
+    # own result shape, exactly as basic.py's fail_json spreads each
+    # module's own dict.
     protected def native_checksum(path : String, algorithm : String) : String
-      openssl_name = case algorithm.downcase
-                     when "md5"    then "MD5"
-                     when "sha1"   then "SHA1"
-                     when "sha224" then "SHA224"
-                     when "sha256" then "SHA256"
-                     when "sha384" then "SHA384"
-                     when "sha512" then "SHA512"
-                     else               "SHA1"
-                     end
+      # The map is the exact-name gate as well as the OpenSSL spelling:
+      # a name with no entry is precisely the one basic.py's dict has
+      # no entry for. shake_* is checked first because it HAS a dict
+      # entry on real but no OpenSSL spelling here.
+      raise UnknownHashAlgorithmError.new(SHAKE_HEXDIGEST_ERROR) if algorithm.starts_with?("shake_")
+      openssl_name = HASH_OPENSSL_NAMES[algorithm]? ||
+                     raise UnknownHashAlgorithmError.new(unknown_hash_algorithm_message(path, algorithm))
 
       digest = OpenSSL::Digest.new(openssl_name)
       digest.file(path)
       digest.final.hexstring
+    end
+
+    # basic.py's digest_from_file KeyError wording, spelled once so
+    # native_checksum and any future caller fail identically.
+    private def unknown_hash_algorithm_message(path : String, algorithm : String) : String
+      "Could not hash file '#{path}' with algorithm '#{algorithm}'. " \
+      "Available algorithms: #{HASH_ALGORITHMS.join(", ")}"
+    end
+
+    # stat/find's checksum_algorithm choices check, spelled once:
+    # both modules declare the same six choices and the same
+    # "value of checksum_algorithm must be one of: ..., got: <name>"
+    # failure (parameters.py's check_argument_types against the
+    # choices list). Returns the failure message, or nil when the
+    # name is one of the choices - the exact-name test is what makes
+    # "SHA1" invalid there too.
+    protected def checksum_algorithm_choice_error(algorithm : String) : String?
+      choices = %w[md5 sha1 sha224 sha256 sha384 sha512]
+      return nil if choices.includes?(algorithm)
+      "value of checksum_algorithm must be one of: #{choices.join(", ")}, got: #{algorithm}"
     end
 
     # Ansible's AnsibleModule.add_path_info,

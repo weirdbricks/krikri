@@ -182,6 +182,16 @@ module Krikri
         encoding: @params["encoding"]?,
       )
 
+      # find.py declares the same checksum_algorithm choices as stat.py
+      # and parameters.py rejects anything else at module setup - before
+      # the age/size gates below and whether or not get_checksum is set
+      # (live-verified against ansible-core 2.21.6) - which krikri used
+      # to accept by folding the name onto SHA1 in native_checksum
+      # (issue #2665).
+      if error = checksum_algorithm_choice_error(options.algorithm)
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
+
       # Ansible's find fails the whole module when `age:` or `size:`
       # doesn't parse ("banana" etc.); it does NOT silently drop the
       # filter and return unfiltered matches.
