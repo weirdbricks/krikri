@@ -70,6 +70,39 @@ describe CronTable do
       changed.must_equal(false)
     end
 
+    # real find_job's exact-line fallback adopts an identical unmarked
+    # line by inserting the marker above it (changed), instead of
+    # appending a second identical entry below it.
+    it "adopts an identical unmarked line by inserting the marker above it" do
+      original = "0 2 * * * /bin/backup\n"
+      text, changed = CronTable.upsert(original, "backup", "0 2 * * * /bin/backup")
+
+      text.must_equal("#Ansible: backup\n0 2 * * * /bin/backup\n")
+      changed.must_equal(true)
+    end
+
+    # A trailing marker with no line beneath it never matches find_job,
+    # so present appends a fresh block below it and absent leaves the
+    # file (and its marker) untouched.
+    it "leaves a trailing marker alone on state: absent" do
+      original = "#Ansible: tail\n"
+      text, changed = CronTable.upsert(original, "tail", nil)
+
+      text.must_equal(original)
+      changed.must_equal(false)
+    end
+
+    # render() joins splitlines() with LF and appends one newline when
+    # the join is non-empty: CRLF comes back LF (even on a no-op), and
+    # trailing blank lines survive except the last one splitlines ate.
+    it "re-renders CRLF as LF on a no-op" do
+      original = "#Ansible: backup\r\n0 2 * * * /bin/backup\r\n"
+      text, changed = CronTable.upsert(original, "backup", "0 2 * * * /bin/backup")
+
+      text.must_equal("#Ansible: backup\n0 2 * * * /bin/backup\n")
+      changed.must_equal(false)
+    end
+
     it "leaves other entries untouched" do
       original = "#Ansible: a\n* * * * * /bin/a\n#Ansible: b\n* * * * * /bin/b\n#Ansible: c\n* * * * * /bin/c\n"
       text, changed = CronTable.upsert(original, "b", "*/5 * * * * /bin/b")
@@ -165,6 +198,17 @@ describe CronTable do
 
       text.must_equal(original)
       changed.must_equal(false)
+    end
+
+    # add_env is only called for a NEW variable: an existing one is
+    # updated in place even when insertafter names a missing variable.
+    it "updates an existing variable regardless of a missing insertafter target" do
+      original = "PATH=\"/a\"\n"
+      text, changed, missing = CronTable.upsert_env(original, "PATH", "PATH=\"/b\"", "NOPE", nil)
+
+      text.must_equal("PATH=\"/b\"\n")
+      changed.must_equal(true)
+      missing.must_be_nil
     end
 
     it "matches on a strict NAME= line prefix (NAMEX= is not NAME=)" do
