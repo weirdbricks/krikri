@@ -73,6 +73,8 @@ require "json"
 require "openssl"
 require "socket"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/python_codecs"
+require "../src/krikri/plugin_helpers/python_mail_codecs"
 
 module Krikri
   class MailPlugin < BasePlugin
@@ -432,13 +434,22 @@ module Krikri
       "#{t.hour.to_s.rjust(2, '0')}:#{t.minute.to_s.rjust(2, '0')}:#{t.second.to_s.rjust(2, '0')} #{zone}"
     end
 
-    # The SUBJECT is stored as a live Header OBJECT and only encoded at
-    # as_string() time: the us-ascii charset stays raw ASCII (the role
+    # The SUBJECT is stored as a live Header OBJECT; Header.append
+    # encodes eagerly at assignment (verified in CPython source): the us-ascii charset stays raw ASCII (the role
     # corpus's charset: us-ascii case - live verified), while a non-ascii
     # charset like the utf-8 default encodes the WHOLE value even when it
     # is pure ASCII (live-verified: utf-8 subject went out QP-encoded
     # with space->underscore).
     private def encode_subject(value : String, charset : String) : String
+      # Header(subject, charset) encodes eagerly in append(): an
+      # unencodable subject dies here (after EHLO/auth, before MAIL),
+      # except us-ascii which silently retries as utf-8 - both live
+      # verified, so validate through the same two paths Python takes.
+      begin
+        PluginHelpers::PythonMailCodecs.check_header(value, charset)
+      rescue ex : PluginHelpers::PythonMailCodecs::EncodeCrash
+        crash(ex.message.to_s)
+      end
       name = charset.downcase
       if name.in?("us-ascii", "ascii")
         return value
@@ -452,6 +463,12 @@ module Krikri
     # john@example.com" crossed the wire raw); a non-ASCII value becomes
     # a QP encoded word (Header's own __str__).
     private def encode_custom_header(value : String, charset : String) : String
+      # to_native(Header(h_val, charset)) encodes eagerly; an
+      # unencodable value raises inside mail.py's per-header try, so
+      # the caller warns+skips exactly like an unparseable header.
+      # (An ASCII value short-circuits because Header encoding of a
+      # pure-ASCII string cannot fail, whatever the codec.)
+      PluginHelpers::PythonMailCodecs.check_header(value, charset)
       return value if value.ascii_only?
       qp_header_encode(value, charset.downcase)
     end
@@ -525,6 +542,13 @@ module Krikri
 
       io << "--#{boundary}\n"
       text_payload = "#{body}\n\n"
+      # MIMEText(_charset=charset) encodes the body in set_payload -
+      # the second crash point after the subject, still before MAIL.
+      begin
+        PluginHelpers::PythonMailCodecs.check_body(text_payload, charset)
+      rescue ex : PluginHelpers::PythonMailCodecs::EncodeCrash
+        crash(ex.message.to_s)
+      end
       # Charset decides, not content: MIMEText's utf-8 body is BASE64
       # even when the text is pure ASCII (live-verified), us-ascii is
       # 7bit, any other charset rides 8bit raw.
