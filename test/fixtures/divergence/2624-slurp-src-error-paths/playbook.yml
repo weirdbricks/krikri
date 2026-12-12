@@ -1,0 +1,115 @@
+# Issue #2624 - a review of krikri's slurp parity. The kpg rows that filed
+# it (000015/000003/000025-multi-slurp-*.yml) turned out to be co-task
+# artifacts - see NOTES.md - so this case pins the src:/path: failure paths
+# the review itself found diverging on current main: the errno
+# classification of the module's own OSError branch (a symlink loop, a file
+# used as a path component), Ansible's message-chaining punctuation in the
+# [ERROR] block, and a task that gives both the src: option and its path:
+# alias.
+#
+# Every fixture is seeded by the playbook (check_mode: false, so a --check
+# replay seeds too) into a scratch work/ directory: symlinks and
+# permission bits cannot be shipped through the corpus copy. Nothing here
+# depends on the runner's uid.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    w: '{{ playbook_dir }}/work'
+  tasks:
+    - name: Seed the work directory
+      ansible.builtin.file:
+        path: '{{ w }}'
+        state: directory
+        mode: '0755'
+      check_mode: false
+
+    - name: Seed the readable files
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: '{{ w }}/{{ item.name }}'
+        mode: '0644'
+      loop:
+        - name: text.txt
+          content: "floridian-goat\n"
+        - name: empty.txt
+          content: ""
+        - name: component
+          content: "x\n"
+      check_mode: false
+
+    - name: Seed a symlink loop
+      ansible.builtin.shell:
+        cmd: "ln -sfn '{{ w }}/loop.txt' '{{ w }}/loop.txt'"
+      check_mode: false
+
+    - name: 'Slurp #2624.0'
+      ansible.builtin.slurp:
+        src: '{{ w }}/text.txt'
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.0
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"
+
+    - name: 'Slurp #2624.1'
+      ansible.builtin.slurp:
+        path: '{{ w }}/empty.txt'
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.1
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_1 | to_json }}"
+
+    - name: 'Slurp #2624.2'
+      ansible.builtin.slurp:
+        src: '{{ w }}/loop.txt'
+      register: kpg_task_2
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.2
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_2 | to_json }}"
+
+    - name: 'Slurp #2624.3'
+      ansible.builtin.slurp:
+        src: '{{ w }}/component/inner.txt'
+      register: kpg_task_3
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.3
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_3 | to_json }}"
+
+    - name: 'Slurp #2624.4'
+      ansible.builtin.slurp:
+        src: '{{ w }}/nope.'
+      register: kpg_task_4
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.4
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_4 | to_json }}"
+
+    - name: 'Slurp #2624.5'
+      ansible.builtin.slurp:
+        src: ''
+      register: kpg_task_5
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.5
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_5 | to_json }}"
+
+    - name: 'Slurp #2624.6'
+      ansible.builtin.slurp:
+        src: '{{ w }}/text.txt'
+        path: '{{ w }}/empty.txt'
+      register: kpg_task_6
+      ignore_errors: true
+
+    - name: Dump Slurp #2624.6
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_6 | to_json }}"

@@ -24,7 +24,14 @@ require "../src/krikri/base_plugin"
 module Krikri
   class SlurpPlugin < BasePlugin
     def execute : PluginResult
-      src = @params["src"]? || @params["path"]?
+      # AnsibleModule's _handle_aliases runs before the module body and
+      # writes the ALIAS's value over the canonical key (`path` is the last
+      # name the argspec lists), warning that both spellings were given - so
+      # a task with `src:` and `path:` slurps the `path:` file and registers
+      # "Both option src and its alias path are set." (live-verified vs
+      # 2.21.6, issue #2624). This plugin used to prefer `src:` silently.
+      key = @params.has_key?("path") ? "path" : "src"
+      src = @params[key]?
       return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: src") unless src
 
       # slurp's src is a `type: path` argspec option, and Ansible's
@@ -39,38 +46,40 @@ module Krikri
 
       armor = @params["armor"]?.nil? ? true : true?(@params["armor"])
 
-      # Ansible 2.19.11's slurp fails the task with msg "File not found: <src>"
-      # (etc.) in the result dict, but the module process's OSError is what
-      # the [ERROR] block renders, appended to that same text: "File not
-      # found: <src>: [Errno 2] No such file or directory: '<src>'". The
-      # errno wording is CPython's, not Crystal's ("Error opening file with
-      # mode 'r': ..."), so it is spelled out here; _ansible_error_detail
-      # carries the block text and is stripped from every result dump, so
-      # the fatal JSON keeps Ansible's msg verbatim.
-      return PluginResult.new(
-        changed: false, failed: true,
-        msg: "Source is a directory and must be a file: #{src}",
-        _ansible_error_detail: "Source is a directory and must be a file: #{src}: [Errno 21] Is a directory: '#{src}'"
-      ) if Dir.exists?(src)
+      attach_alias_warning(read_result(src, armor))
+    end
 
+    # The read itself, classified the way slurp.py's `except OSError` does:
+    # by the errno the open/read pair answered with. This used to PROBE the
+    # path first (`Dir.exists?(src)`) and rescue only Crystal's
+    # NotFound/AccessDenied classes, which got three shapes wrong on
+    # current main (live-verified vs 2.21.6, issue #2624):
+    #   * a symlink loop made Dir.exists? raise ELOOP out of the plugin, so
+    #     the task died with krikri's own "Plugin execution failed: Unable
+    #     to get file info: ... : Too many levels of symbolic links" instead
+    #     of slurp's "Unable to slurp file: {source}";
+    #   * a path whose parent component is a FILE raises Crystal's
+    #     File::NotFoundError for ENOTDIR, so it read as "File not found"
+    #     where real reports the generic errno branch;
+    #   * an unreadable DIRECTORY was pre-empted as "Source is a directory",
+    #     while real's open() answers EACCES first ("File is not readable").
+    private def read_result(src : String, armor : Bool) : PluginResult
       begin
         bytes = File.read(src).to_slice
-      rescue File::NotFoundError
-        return PluginResult.new(
-          changed: false, failed: true,
-          msg: "File not found: #{src}",
-          _ansible_error_detail: "File not found: #{src}: [Errno 2] No such file or directory: '#{src}'"
-        )
-      rescue File::AccessDeniedError
-        return PluginResult.new(
-          changed: false, failed: true,
-          msg: "File is not readable: #{src}",
-          _ansible_error_detail: "File is not readable: #{src}: [Errno 13] Permission denied: '#{src}'"
-        )
-      rescue ex
-        return PluginResult.new(changed: false, failed: true, msg: "Unable to slurp file: #{src}: #{ex.message}")
+      rescue ex : File::Error
+        return errno_failure(src, ex)
+      rescue IO::Error
+        # open() succeeded and read() answered EISDIR, which Crystal reports
+        # as a plain IO::Error (File::Error is its SUBCLASS, so the rescue
+        # above never sees it) with no errno attached. Real slurp's read()
+        # takes the same errno out of the same open/read/close sequence.
+        return eisdir_failure(src)
       end
 
+      success_result(src, bytes, armor)
+    end
+
+    private def success_result(src : String, bytes : Bytes, armor : Bool) : PluginResult
       # Real slurp's registered result runs content, source, encoding,
       # failed, changed - `changed` LAST and `failed: false` explicitly
       # present (live-verified vs 2.19.11 via `{{ r | to_json }}` on a
@@ -91,6 +100,68 @@ module Krikri
         source: src, encoding: armor ? "base64" : "utf-8",
         failed_flag: false, key_order: SUCCESS_KEY_ORDER
       )
+    end
+
+    # slurp.py's own msg per errno, plus the [ERROR]-block text real renders
+    # from that same OSError (the "Module failed: <msg>: <str(OSError)>"
+    # chain). Anything outside the three named errnos takes upstream's
+    # generic branch, whose msg is the module's own non-f-prefixed literal
+    # `"Unable to slurp file: {source}"` - reproduced verbatim, braces and
+    # all, because that is what real prints (live-verified vs 2.21.6 with a
+    # symlink loop and with a file used as a path component, issue #2624).
+    private def errno_failure(src : String, ex : File::Error) : PluginResult
+      errno = ex.os_error.try(&.value)
+      msg = case errno
+            when Errno::ENOENT.value then "File not found: #{src}"
+            when Errno::EACCES.value then "File is not readable: #{src}"
+            when Errno::EISDIR.value then directory_msg(src)
+            else                          "Unable to slurp file: {source}"
+            end
+
+      failure_result(src, msg, errno, ex.os_error.try(&.message))
+    end
+
+    # The EISDIR shape reached through read() (see #read_result), where
+    # Crystal hands back no errno to quote: strerror's own text for EISDIR.
+    private def eisdir_failure(src : String) : PluginResult
+      failure_result(src, directory_msg(src), Errno::EISDIR.value, "Is a directory")
+    end
+
+    private def directory_msg(src : String) : String
+      "Source is a directory and must be a file: #{src}"
+    end
+
+    # Ansible's message chaining (module_utils/_internal/_text_utils.py
+    # concat_message) joins the module msg to the exception text as
+    # `left.rstrip(". ") + ": " + right`, so a msg that ends in a dot, a
+    # space or (with an empty src:) both loses them in the block while the
+    # fatal JSON keeps the msg verbatim: `src: ""` renders "File not
+    # found:: [Errno 2] No such file or directory: ''" and `src: "/nope."`
+    # renders "File not found: /nope: [Errno 2] ...: '/nope.'"
+    # (live-verified vs 2.21.6, issue #2624). _ansible_error_detail carries
+    # that block text and is stripped from every result dump.
+    private def failure_result(src : String, msg : String, errno : Int32 | UInt16 | UInt32 | Nil, strerror : String?) : PluginResult
+      detail = if errno && strerror
+                 "#{msg.rstrip(". ")}: [Errno #{errno}] #{strerror}: '#{src}'"
+               else
+                 msg
+               end
+      PluginResult.new(changed: false, failed: true, msg: msg, _ansible_error_detail: detail)
+    end
+
+    # AnsibleModule's _handle_aliases warn()s "Both option src and its alias
+    # path are set." when a task gives both spellings, and the warning rides
+    # every result that task produces - success or fail_json (live-verified
+    # vs 2.21.6, issue #2624; same rule rpm_package's yumdnf alias warnings
+    # implement for name/pkg, issue #2538).
+    private def attach_alias_warning(result : PluginResult) : PluginResult
+      return result unless @params.has_key?("src") && @params.has_key?("path")
+      text = "Both option src and its alias path are set."
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map { |entry| entry.as_s? || entry.to_s }
+      return result if texts.includes?(text)
+      result.extra["warnings"] = JSON::Any.new((texts + [text]).map { |entry| JSON::Any.new(entry) })
+      result
     end
 
     # Real raises the refusal while deserializing the MODULE's result, so
