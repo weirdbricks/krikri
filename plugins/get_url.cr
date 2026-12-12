@@ -429,10 +429,11 @@ module Krikri
       # did not exist.
       checksum_dest = File.exists?(dest) ? native_checksum(dest, "sha1") : nil
       changed = !unchanged
+      backup_file = nil
       if unchanged
         File.delete(tmp_path)
       else
-        backup_dest_if_requested(dest)
+        backup_file = backup_dest_if_requested(dest)
         if failure = move_into_place(tmp_path, dest)
           return failure
         end
@@ -453,6 +454,11 @@ module Krikri
         dest: dest, elapsed: elapsed, url: url, src: tmp_path,
         md5sum: native_checksum(dest, "md5"), status_code: status_code,
         key_order: SUCCESS_KEY_ORDER)
+      # get_url.py's tail sets result['backup_file'] only when backup_local
+      # actually made one, and exits with it - so the key is absent from a
+      # registered result that took no backup and present (between md5sum and
+      # the stat block, per SUCCESS_KEY_ORDER) when it did.
+      result.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
       add_path_info(result, dest)
       result
     end
@@ -645,12 +651,17 @@ module Krikri
     # `<path>.<pid>.<YYYY-MM-DD@HH:MM:SS>~` - where the serial stands in
     # for the fresh module process's pid (see PluginInvocation), so two
     # backups of one dest taken in the same second stay distinct. The
-    # timestamp is localtime, as Python's time.strftime uses.
-    private def backup_dest_if_requested(dest : String) : Nil
-      return unless true?(@params["backup"]?)
-      return unless File.exists?(dest)
+    # timestamp is localtime, as Python's time.strftime uses. Returns the
+    # name so the caller can put it in the result's backup_file, which is
+    # where real get_url reports it (get_url.py: `if backup_file:
+    # result['backup_file'] = backup_file`).
+    private def backup_dest_if_requested(dest : String) : String?
+      return nil unless true?(@params["backup"]?)
+      return nil unless File.exists?(dest)
 
-      File.copy(dest, "#{dest}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~")
+      backup_file = "#{dest}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
+      File.copy(dest, backup_file)
+      backup_file
     end
 
     # The final atomic move of the staged download onto dest:.
@@ -989,14 +1000,14 @@ module Krikri
       # the bytes through the same tmp_path so checksum verification,
       # changed-comparison and the atomic move stay shared.
       if ftp = ftp_url_parts(url)
-        return ftp_download(ftp, url, tmp_path, download_options(force, last_mod_time))
+        return ftp_download(ftp, url, tmp_path, download_options(url, force, last_mod_time))
       end
 
       # check_mode's HEAD lives HERE only: urllib's file/ftp handlers
       # ignore the request method and return their content whatever it
       # is, so those branches above stage the real bytes even under
       # --check (see #check_mode_result).
-      PluginHelpers::HTTPDownload.download_with_info(url, tmp_path, download_options(force, last_mod_time, check_mode))
+      PluginHelpers::HTTPDownload.download_with_info(url, tmp_path, download_options(url, force, last_mod_time, check_mode))
     end
 
     # file:// URL to a local path: nil when the URL isn't a file:// URL
@@ -1266,15 +1277,19 @@ module Krikri
       m[5].to_i * 256 + m[6].to_i
     end
 
-    private def download_options(force = false, last_mod_time : Time? = nil, check_mode = false) : PluginHelpers::HTTPDownload::Options
+    private def download_options(url : String, force = false, last_mod_time : Time? = nil, check_mode = false) : PluginHelpers::HTTPDownload::Options
+      http_proxy, https_proxy, no_proxy = proxy_settings
+      username, password = credentials_for(url)
       PluginHelpers::HTTPDownload::Options.new(
         max_redirects: MAX_REDIRECTS,
         connect_timeout: timeout_span,
         read_timeout: timeout_span,
         headers: request_headers(force, last_mod_time),
         verify_tls: true?(@params["validate_certs"]?, default: true),
-        username: @params["url_username"]?,
-        password: @params["url_password"]?,
+        # Resolved by #credentials_for: the url_username/url_password params
+        # (either spelling) first, then the URL's own userinfo.
+        username: username,
+        password: password,
         # Basic auth timing: real get_url's force_basic_auth default is
         # false - an unauthenticated first request, then one retry WITH
         # the header on a 401 challenge. true sends it up front instead.
@@ -1294,7 +1309,80 @@ module Krikri
         # GzipDecodedReader, i.e. ONLY the response side - the request
         # always asks for identity, like urllib.
         decompress: true?(@params["decompress"]?, default: true),
+        # urllib's ProxyHandler: fetch_url sends every request through the
+        # http_proxy/https_proxy env vars of the MODULE process (the task's
+        # environment: overlay over the target's own environment) unless
+        # use_proxy: false, with no_proxy exempting hosts. The download
+        # helper cannot see the task environment, so the values are handed
+        # over here. Missing them made krikri ignore a proxy entirely: a task
+        # whose http_proxy pointed at a closed port still fetched the origin
+        # directly and reported changed where real ansible failed through
+        # the proxy, and a proxied origin that only resolves at the proxy
+        # failed with a DNS error instead of going through it.
+        http_proxy: http_proxy,
+        https_proxy: https_proxy,
+        no_proxy: no_proxy,
       )
+    end
+
+    # The Basic auth credentials a request carries. url_username/url_password
+    # are the canonical option names and `username:`/`password:` their real
+    # argument-spec aliases: AnsibleModule resolves an alias controller-side
+    # (and the validator does too, for its own checks) but the plugin still
+    # receives the caller's OWN spelling in params, so both are read here -
+    # the same way copy/file read attr/attributes. Reading only the canonical
+    # key made a task using the documented alias send no credentials at all
+    # and fail a 401 endpoint real ansible authenticated against.
+    #
+    # With no such params, the URL's own userinfo
+    # (`http://user:pass@host/path`, the form the module's own docs
+    # advertise) supplies them: urllib hands those to its auth handler, so
+    # real get_url authenticates an embedded-credential URL while krikri
+    # previously requested it anonymously and failed the 401. Explicit
+    # params win over the URL, like fetch_url's own arguments.
+    private def credentials_for(url : String) : {String?, String?}
+      username = @params["url_username"]? || @params["username"]?
+      password = @params["url_password"]? || @params["password"]?
+      return {username, password} if username
+
+      begin
+        uri = URI.parse(url)
+      rescue
+        return {username, password}
+      end
+      embedded_user = uri.user
+      return {username, password} if embedded_user.nil? || embedded_user.empty?
+
+      {URI.decode(embedded_user), uri.password.try { |value| URI.decode(value) } || ""}
+    end
+
+    # The task's environment: overlay, read straight out of the wire params
+    # the way remote_rpm_staging reads it: only the specific keys below are
+    # consulted, so a malformed blob degrades to "unset" instead of failing
+    # an unrelated task.
+    private def env_overlay : Hash(String, String)
+      raw = @params["_environment"]?
+      return Hash(String, String).new unless raw
+      Hash(String, String).from_json(raw)
+    rescue
+      Hash(String, String).new
+    end
+
+    # urllib's getproxies_environment: the task environment wins over the
+    # target's own env, and both spellings of each name count. An empty value
+    # means "no proxy for that scheme" in the helper, exactly like urllib
+    # treats an empty var.
+    private def proxy_setting(name : String) : String?
+      overlay = env_overlay
+      overlay[name]? || overlay[name.upcase]? || ENV[name]? || ENV[name.upcase]?
+    end
+
+    # use_proxy: false disables proxy lookup entirely (urllib builds a
+    # ProxyHandler with no proxies for that request), so the three values
+    # stay unset no matter what the environment says.
+    private def proxy_settings : {String?, String?, String?}
+      return {nil, nil, nil} unless true?(@params["use_proxy"]?, default: true)
+      {proxy_setting("http_proxy"), proxy_setting("https_proxy"), proxy_setting("no_proxy")}
     end
 
     # Real get_url runs under the target's own Python, and urllib only

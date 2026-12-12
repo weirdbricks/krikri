@@ -2213,6 +2213,83 @@ describe "get_url plugin" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
+  it "authenticates with the username/password argument-spec aliases" do
+    # `username:`/`password:` are url_argument_spec()'s aliases of
+    # url_username/url_password. AnsibleModule resolves an alias into the
+    # canonical key; krikri's validator resolves it for its own checks but the
+    # plugin still receives the caller's own spelling, so reading only the
+    # canonical key sent no credentials at all and died on the 401 (issue
+    # #2625). copy/file read both spellings for attr/attributes the same way.
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "#{GET_URL_TEST_BASE}/auth.txt", "dest" => dest,
+      "username" => "u1", "password" => "p1",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    File.read(dest).must_equal("secret-authed")
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "authenticates with the credentials embedded in the URL" do
+    # urllib hands a URL's own userinfo (`http://user:pass@host/path`, the form
+    # get_url's documentation advertises) to its auth handler, so real
+    # authenticates such a URL; krikri parsed userinfo only to mask it in the
+    # reported `url:` and requested the file anonymously (issue #2625).
+    dest = File.tempname("get-url-spec")
+    host, port = GET_URL_TEST_ADDRESS.address, GET_URL_TEST_ADDRESS.port
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "http://u1:p1@#{host}:#{port}/auth.txt", "dest" => dest,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(dest).must_equal("secret-authed")
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "reports backup_file when backup: true took a backup" do
+    # get_url.py: `if backup: if os.path.exists(dest): backup_file =
+    # module.backup_local(dest)` ... `if backup_file: result['backup_file'] =
+    # backup_file`. The key's position is fixed by the module's own dict order
+    # too (it follows md5sum), which is why the result's key_order carries it
+    # (issue #2625).
+    dest = File.tempname("get-url-spec")
+    File.write(dest, "stale dest content\n")
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest,
+      "force" => "true", "backup" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    backup_file = result["backup_file"].as_s
+    backup_file.starts_with?(dest).must_equal(true)
+    backup_file.ends_with?("~").must_equal(true)
+    File.read(backup_file).must_equal("stale dest content\n")
+    File.read(dest).must_equal(FILE_CONTENT)
+    keys = result.as_h.keys
+    keys.index!("backup_file").must_equal(keys.index!("md5sum") + 1)
+  ensure
+    if dest
+      File.delete(dest) if File.exists?(dest)
+      Dir.glob("#{dest}.*~").each { |leftover| File.delete(leftover) }
+    end
+  end
+
+  it "reports no backup_file when no backup was taken" do
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {
+      "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "force" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    result["backup_file"]?.must_be_nil
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
   it "requests identity encoding whether or not decompress is set" do
     # urllib's http.client puts `Accept-Encoding: identity` on every
     # request (putrequest) - decompress: only gates urls.py's own
