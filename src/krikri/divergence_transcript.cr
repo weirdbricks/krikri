@@ -13,9 +13,10 @@ module Krikri
     # What a case's scratch directory is rewritten to. The scratch path, the
     # order of convert_bool's boolean enumeration, the values of command/shell's
     # three timing fields, the stamp in npm's own debug-log file name, apt's
-    # cache_update_time, copy's random content-staging path and the recording
-    # machine's name in a missing-library message below are the only normalized
-    # things; everything else in a transcript has to match byte for byte.
+    # cache_update_time, copy's random content-staging path, rsync's racy
+    # sender error classification and the recording machine's name in a
+    # missing-library message below are the only normalized things; everything
+    # else in a transcript has to match byte for byte.
     WORK = "<WORK>"
 
     # command/shell report `start`/`end`/`delta`, and all three are the wall
@@ -51,6 +52,24 @@ module Krikri
     # debug dump (a registered failure printed by a later debug task),
     # where the list ends at `\"` rather than a bare `"`.
     HASH_ALGORITHM_LIST = /(Available algorithms: )([a-z0-9_]+(?:, [a-z0-9_]+)*)(?=\n|\\?"|\z)/
+
+    # rsync's sender classifies the SAME dead ssh as either "unexplained error
+    # (code 255)" when it sees the child's exit status, or "error in rsync
+    # protocol data stream (code 12)" when its next write hits the already
+    # closed pipe first. Which one wins is a race inside rsync between wait()
+    # and EPIPE, so two real ansible runs of issue #2669's case disagree on it
+    # exactly like a replay does. Only the classification and its code are
+    # noise: the "rsync error:" prefix, the io.c location, the sender version
+    # and every other rsync failure (code 23's "some files/attrs were not
+    # transferred", for example) still compare.
+    RSYNC_SENDER_RACE       = /(rsync error: )(?:unexplained error \(code 255\)|error in rsync protocol data stream \(code 12\))(?= at )/
+    RSYNC_SENDER_RACE_LABEL = "<RSYNC_SENDER_ERROR>"
+
+    # The failed result's own rc is that same child status, so it races with
+    # the message above. Mask it only on the result line whose msg has already
+    # been reduced to RSYNC_SENDER_RACE_LABEL; any other rc keeps comparing.
+    RSYNC_SENDER_RC       = /(rsync error: <RSYNC_SENDER_ERROR> at io\.c\(\d+\) \[sender=[^\]]+\]\\n", )"rc": (?:12|255)/
+    RSYNC_SENDER_RC_LABEL = "<RSYNC_SENDER_RC>"
 
     # npm names its debug log after the wall-clock moment it started
     # (`$HOME/.npm/_logs/<stamp>-debug-0.log`) and repeats that path in the
@@ -130,8 +149,9 @@ module Krikri
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
     # boolean enumeration and the available-algorithms list, blank the
     # command timing values, mask npm's
-    # debug-log stamp, mask apt's package-cache mtime, mask the file a
-    # `validate:` command was handed, mask the per-task
+    # debug-log stamp, mask apt's package-cache mtime, mask rsync's racy
+    # sender error classification and the result rc that carries it, mask the
+    # file a `validate:` command was handed, mask the per-task
     # staging directory (and the home it sits under) and hide the recording
     # machine's name. A transcript can name the case directory dozens of times
     # (Origin blocks, `included:` lines, every copied role path) and each run
@@ -143,6 +163,12 @@ module Krikri
       end
       text = text.gsub(HASH_ALGORITHM_LIST) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
+      end
+      text = text.gsub(RSYNC_SENDER_RACE) do |_match, captures|
+        "#{captures[1]}#{RSYNC_SENDER_RACE_LABEL}"
+      end
+      text = text.gsub(RSYNC_SENDER_RC) do |_match, captures|
+        %(#{captures[1]}"rc": #{RSYNC_SENDER_RC_LABEL})
       end
       text = text.gsub(TIMING_FIELD) do |_match, captures|
         "#{captures[1]}#{TIME}#{captures[2]}"

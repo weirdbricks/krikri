@@ -4,7 +4,7 @@ PLAY [target] ******************************************************************
 TASK [ANSISTRANO | RSYNC | Rsync application files to remote shared copy] ******
 [ERROR]: Task failed: Module failed: ssh: connect to host 127.0.0.1 port 1: Connection refused
 rsync: connection unexpectedly closed (0 bytes received so far) [sender]
-rsync error: unexplained error (code 255) at io.c(285) [sender=3.5.0]
+rsync error: <RSYNC_SENDER_ERROR> at io.c(285) [sender=3.5.0]
 
 Origin: <WORK>/playbook.yml:23:7
 
@@ -13,7 +13,7 @@ Origin: <WORK>/playbook.yml:23:7
 23     - name: ANSISTRANO | RSYNC | Rsync application files to remote shared copy
          ^ column 7
 
-fatal: [testhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/rsync --delay-updates -F --compress --delete-after --archive --rsh='/usr/bin/ssh -S none -o Port=1 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' --rsync-path='sudo -u root rsync' --out-format='<<CHANGED>>%i %n%L' <WORK>/ root@127.0.0.1:/var/www/my-app/shared/.shared-copy", "msg": "ssh: connect to host 127.0.0.1 port 1: Connection refused\r\nrsync: connection unexpectedly closed (0 bytes received so far) [sender]\nrsync error: unexplained error (code 255) at io.c(285) [sender=3.5.0]\n", "rc": 255}
+fatal: [testhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/rsync --delay-updates -F --compress --delete-after --archive --rsh='/usr/bin/ssh -S none -o Port=1 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null' --rsync-path='sudo -u root rsync' --out-format='<<CHANGED>>%i %n%L' <WORK>/ root@127.0.0.1:/var/www/my-app/shared/.shared-copy", "msg": "ssh: connect to host 127.0.0.1 port 1: Connection refused\r\nrsync: connection unexpectedly closed (0 bytes received so far) [sender]\nrsync error: <RSYNC_SENDER_ERROR> at io.c(285) [sender=3.5.0]\n", "rc": <RSYNC_SENDER_RC>}
 
 PLAY RECAP *********************************************************************
 testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   

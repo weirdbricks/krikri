@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "krikri-aws-ssm/testing"
+require "../../src/krikri/remote_staging"
 require "../../src/krikri/ssm_settings"
 require "../../src/krikri/ssm_unreachable_msg"
 
@@ -77,11 +78,28 @@ ensure
   delete_ssm_files(playbook, inventory) if playbook && inventory
 end
 
+# The fake agent's "target" is this machine, so the remote staging tree is
+# the real shared /var/tmp one and outlives the test process. A run killed
+# mid-upload (or two racing runs) can leave a plugin file at mode 0664 while
+# its .md5 still matches, so every later run trusts it and execs a
+# non-executable binary. This tree is the suite's own fixture: start and end
+# each describe from empty.
+private def reset_ssm_staging : Nil
+  FileUtils.rm_rf("#{Krikri::RemoteStaging::BASE}-#{Krikri::RemoteStaging.dir_tag(Krikri::SsmSettings::SESSION_OS_USER)}")
+end
+
 describe "aws_ssm connection" do
   # The fake agent's pty shell runs on this machine and stages plugin
   # binaries under the shared ssm-user /var/tmp tree, so these tests must
-  # not overlap with each other.
+  # not overlap with each other. serial! only covers this shard process;
+  # the suite slices per TEST, so without shard_together! sibling tests
+  # land on other shards and their playbook processes race on that one
+  # tree (a concurrent first upload can replace a binary after its
+  # chmod, so a sibling execs it and gets "Permission denied").
   serial!
+  shard_together!
+  before_all { reset_ssm_staging }
+  after_all { reset_ssm_staging }
 
   it "runs a command through a native SSM session" do
     with_ssm_gateway do |gateway|

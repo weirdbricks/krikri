@@ -382,8 +382,14 @@ describe "get_certificate plugin result key order" do
     status.success?.must_equal(true)
 
     # Local TLS endpoint serving that cert (mirrors the live-verification
-    # play); a per-test port keeps parallel workers independent.
-    port = 20000 + (Random::Secure.rand(20000))
+    # play). A random fixed port collided with another test's listener
+    # under the suite's parallel load: the readiness probe then reached
+    # that other process's server, which could close before this test's
+    # get_certificate connected, so the plugin reported "no peer
+    # certificate has been returned" (issue #2669). Let the kernel assign
+    # an unused port and have the server publish it - no two runs, in this
+    # process or another shard, can then share one.
+    port_file = File.join(dir, "port")
     server = File.join(dir, "tlssrv.py")
     File.write(server, <<-PYTHON)
       import ssl, socket, time
@@ -391,8 +397,10 @@ describe "get_certificate plugin result key order" do
       context.load_cert_chain(#{cert.inspect}, #{key.inspect})
       srv = socket.socket()
       srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-      srv.bind(("127.0.0.1", #{port}))
+      srv.bind(("127.0.0.1", 0))
       srv.listen(4)
+      with open(#{port_file.inspect}, "w") as f:
+          f.write(str(srv.getsockname()[1]))
       while True:
           try:
               conn, _ = srv.accept()
@@ -405,9 +413,19 @@ describe "get_certificate plugin result key order" do
     proc = Process.new("python3", [server], output: Process::Redirect::Close,
       error: Process::Redirect::Close)
     begin
-      ready = false
       # Up to 20s for python3 to bind: under the full suite's parallel load a
-      # 5s budget flaked. A ready server breaks out on the first connect.
+      # 5s budget flaked. The port file is written only after listen(), so
+      # its appearance is also the readiness signal.
+      port = 0
+      100.times do
+        if File.exists?(port_file) && !(text = File.read(port_file)).empty?
+          port = text.to_i
+          break if port > 0
+        end
+        sleep 200.milliseconds
+      end
+      (port > 0).must_equal(true, "the TLS server did not publish its port")
+      ready = false
       100.times do
         begin
           TCPSocket.new("127.0.0.1", port).close
@@ -429,7 +447,7 @@ describe "get_certificate plugin result key order" do
       keys.must_equal([
         "changed", "cert", "subject", "expired", "issuer", "not_after",
         "not_before", "serial_number", "signature_algorithm", "version",
-      ])
+      ], result.to_s)
       x509_only_keys = %w[fingerprints public_key_fingerprints public_key public_key_type
         public_key_data key_usage subject_alt_name basic_constraints
         extended_key_usage ocsp_must_staple subject_key_identifier
