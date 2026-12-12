@@ -132,6 +132,14 @@ module Krikri
       manage_dir = @params["manage_dir"]?.nil? || true?(@params["manage_dir"]?)
       exclusive = true?(@params["exclusive"]?)
       path = prepared.path
+      # keyfile() resolves follow: true to the symlink target and performs
+      # every read/write/diff against it, leaving the link itself in place;
+      # follow: false writes through atomic_move, which replaces the link.
+      # (Target shape: ansible.posix 2.2.2, which passes follow on both
+      # keyfile() calls; 2.1.0's no-write call omits it and would keep the
+      # link path in the registered keyfile/before-header.)
+      follow = true?(@params["follow"]?)
+      keyfile = follow ? follow_realpath(path) : path
 
       # key_options: replaces whatever options the key line itself
       # carries (the Ansible module's parsed_options overwrite), so the line
@@ -147,12 +155,15 @@ module Krikri
         key_lines = key_lines.map { |line| apply_comment(line, comment) }
       end
 
-      original_content = File.exists?(path) ? File.read(path) : ""
+      original_content = File.exists?(keyfile) ? File.read(keyfile) : ""
       new_content, changed = PluginHelpers::AuthorizedKeysFile.ensure_keys(original_content, key_lines, state == "present", exclusive)
 
-      diff = keyfile_diff(path, original_content, new_content, changed)
+      diff = keyfile_diff(keyfile, original_content, new_content, changed)
 
-      if error = apply_write(new_content, path, changed, check_mode, manage_dir)
+      # keyfile()'s sshdir comes from the path AS GIVEN even when follow:
+      # resolves the keysfile elsewhere, so manage_dir acts on the link's own
+      # parent, not the target's.
+      if error = apply_write(new_content, keyfile, changed, check_mode, manage_dir, sshdir_path: path)
         return error
       end
 
@@ -180,7 +191,7 @@ module Krikri
       result.extra["user"] = json_string(@params["user"]?)
       result.extra["key"] = JSON::Any.new(key.as(String))
       result.extra["path"] = json_string(@params["path"]?)
-      result.extra["keyfile"] = JSON::Any.new(path)
+      result.extra["keyfile"] = JSON::Any.new(keyfile)
       result.extra["manage_dir"] = JSON::Any.new(manage_dir)
       result.extra["state"] = JSON::Any.new(state)
       result.extra["key_options"] = json_string(@params["key_options"]?)
@@ -335,6 +346,29 @@ module Krikri
       File.join(home, ".ssh", "authorized_keys")
     end
 
+    # Python's os.path.realpath resolves every symlink - including a dangling
+    # final one - while Crystal's File.real_path raises ENOENT in that case.
+    # keyfile() passes the keysfile through realpath for follow: true even
+    # before it exists, so resolve component by component.
+    private def follow_realpath(path : String, depth : Int32 = 0) : String
+      return path if depth > 40
+
+      expanded : String = path
+      expanded = File.expand_path(path) if depth == 0
+      if File.symlink?(expanded)
+        target = File.readlink(expanded)
+        target = File.expand_path(target, File.dirname(expanded)) unless target.starts_with?('/')
+        return follow_realpath(target, depth + 1)
+      end
+
+      dir = File.dirname(expanded)
+      return expanded if dir == expanded
+
+      File.join(follow_realpath(dir, depth + 1), File.basename(expanded))
+    rescue File::Error
+      path
+    end
+
     # Ansible's keyfile() does a real pwd.getpwnam(user) lookup and
     # fails the task when the user isn't in the passwd DB - the lookup
     # also feeds the keyfile's uid/gid ownership, so it runs in normal
@@ -381,18 +415,23 @@ module Krikri
     # the keysfile branch's uncaught os.makedirs("") crash, whose bare
     # OSError text IS the whole failure message (live-verified vs
     # 2.19.11).
-    private def apply_write(new_content : String, path : String, changed : Bool, check_mode : Bool, manage_dir : Bool) : PluginResult?
+    private def apply_write(new_content : String, path : String, changed : Bool, check_mode : Bool, manage_dir : Bool,
+                            sshdir_path : String? = nil) : PluginResult?
       return nil unless changed && !check_mode
 
       uid, gid = owner_uid_gid
-      sshdir = python_dirname(path)
       if manage_dir
-        if failure = manage_sshdir(sshdir, uid, gid)
+        if failure = manage_sshdir(python_dirname(sshdir_path || path), uid, gid)
           return failure
         end
-      elsif !File.exists?(path) && !Dir.exists?(sshdir)
-        if failure = makedirs_basedir(sshdir)
-          return failure
+      else
+        # In the no-manage_dir branch keyfile() creates the keysfile's own
+        # directory (the followed target's), not the given path's.
+        basedir = python_dirname(path)
+        if !File.exists?(path) && !Dir.exists?(basedir)
+          if failure = makedirs_basedir(basedir)
+            return failure
+          end
         end
       end
       if failure = atomic_move_write(path, new_content)

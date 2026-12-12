@@ -108,6 +108,60 @@ describe AuthorizedKeysFile do
       text2.must_equal(text)
       changed2.must_equal(false)
     end
+
+    it "keeps the module's dict semantics for a repeated blob: only its last occurrence survives" do
+      existing = "ssh-ed25519 AAAAC3 first@host\n#{ED25519_KEY}\n"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, "ssh-ed25519 AAAAC3 new@host", true)
+
+      text.must_equal("ssh-ed25519 AAAAC3 new@host\n")
+      changed.must_equal(true)
+    end
+
+    it "is idempotent when the requested key matches the last occurrence of a repeated blob" do
+      existing = "ssh-ed25519 AAAAC3 first@host\n#{ED25519_KEY}\n"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, ED25519_KEY, true)
+
+      text.must_equal(existing)
+      changed.must_equal(false)
+    end
+
+    it "preserves blank lines when it rewrites the file" do
+      existing = "#{ED25519_KEY}\n\n"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, RSA_KEY, true)
+
+      text.must_equal("#{ED25519_KEY}\n\n#{RSA_KEY}\n")
+      changed.must_equal(true)
+    end
+
+    it "keeps repeated option names, which the module's ordered keydict allows" do
+      existing = "no-pty,no-pty #{ED25519_KEY}\n"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, RSA_KEY, true)
+
+      text.must_equal("no-pty,no-pty #{ED25519_KEY}\n#{RSA_KEY}\n")
+      changed.must_equal(true)
+    end
+
+    it "unescapes a YAML \\# in an existing comment, as parsekey does" do
+      existing = "#{ED25519_KEY} foo \\# bar\n"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, RSA_KEY, true)
+
+      text.must_equal("#{ED25519_KEY} foo # bar\n#{RSA_KEY}\n")
+      changed.must_equal(true)
+    end
+
+    it "keeps a skipped last line without a trailing newline, so the next line concatenates onto it" do
+      existing = "#{ED25519_KEY}\n# tail without newline"
+
+      text, changed = AuthorizedKeysFile.ensure(existing, RSA_KEY, true)
+
+      text.must_equal("#{ED25519_KEY}\n# tail without newline#{RSA_KEY}\n")
+      changed.must_equal(true)
+    end
   end
 
   describe ".ensure_keys (exclusive)" do
@@ -129,12 +183,12 @@ describe AuthorizedKeysFile do
       changed.must_equal(false)
     end
 
-    it "keeps lines without a recognizable signature (comments survive exclusive)" do
-      existing = "# a comment\n#{RSA_KEY}\n"
+    it "drops every non-requested entry under exclusive, comments and invalid lines included" do
+      existing = "# a comment\n#{RSA_KEY}\nnot a key\n"
 
       text, _ = AuthorizedKeysFile.ensure_keys(existing, [ED25519_KEY], true, true)
 
-      text.must_equal("# a comment\n#{ED25519_KEY}\n")
+      text.must_equal("#{ED25519_KEY}\n")
     end
   end
 
