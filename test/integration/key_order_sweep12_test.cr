@@ -170,10 +170,14 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
     # realpath) before any LVM command runs - the round's lvg_fail
     # capture. Previously krikri marched into vgcreate and invented its
     # own "Failed to create volume group ..." wording.
-    skip("no vgs binary") unless lvm_tool_available?("vgs")
-
+    # The lookup has to succeed for the device check to be reached: real
+    # lvg runs vgs (check_rc=True) first, and on this box the host's own
+    # vgs fails with the non-root metadata-lock error, which real reports
+    # as the task failure instead of "Device ... not found.".
     tmp = PluginSpecHelper.tmp_path("lvg-fail")
-    FileUtils.mkdir_p(tmp)
+    FileUtils.mkdir_p(File.join(tmp, "bin"))
+    File.write(File.join(tmp, "bin", "vgs"), "#!/bin/sh\nexit 0\n")
+    File.chmod(File.join(tmp, "bin", "vgs"), 0o755)
     missing_pv = File.join(tmp, "nosuch_pv.img")
 
     keys = run_registered_dump12(<<-YAML)
@@ -185,6 +189,8 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               vg: kop_vg_keyorder
               pvs: #{missing_pv}
               state: present
+            environment:
+              PATH: #{File.join(tmp, "bin")}:/usr/local/bin:/usr/bin:/bin
             register: r
             ignore_errors: true
           - copy:

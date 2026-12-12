@@ -1,0 +1,5 @@
+#!/bin/sh
+# A vgs that cannot read the LVM metadata: real lvg's find_vg() runs it with
+# check_rc=True, so this stderr IS the task's failure msg.
+printf '  /run/lock/lvm/P_global:aux: open failed: Permission denied\n' >&2
+exit 5

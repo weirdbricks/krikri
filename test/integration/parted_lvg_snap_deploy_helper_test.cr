@@ -82,7 +82,17 @@ describe "lvg plugin" do
   end
 
   it "fails when pvs is missing for a new volume group" do
-    result = PluginSpecHelper.run("lvg", {"vg" => "krikri-nosuch-vg"})
+    # A vgs that succeeds with an empty listing is what tells the module the
+    # VG is missing; this host's own LVM tools answer with the non-root
+    # metadata-lock failure, which real lvg (correctly) reports as the task
+    # failure instead of "No physical volumes given.".
+    dir = PluginSpecHelper.tmp_path("lvg-no-pvs")
+    FileUtils.mkdir_p(File.join(dir, "bin"))
+    File.write(File.join(dir, "bin", "vgs"), "#!/bin/sh\nexit 0\n")
+    File.chmod(File.join(dir, "bin", "vgs"), 0o755)
+
+    result = PluginSpecHelper.run("lvg", {"vg" => "krikri-nosuch-vg"},
+      env: {"PATH" => "#{File.join(dir, "bin")}:#{ENV["PATH"]? || ""}"})
 
     result["failed"].as_bool.must_equal(true)
     # Real lvg.py (7.1.0+): pvs_required = present-state AND vg missing

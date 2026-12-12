@@ -1,0 +1,59 @@
+# Ansible's type=list/elements=str conversion of `pvs`, which real runs before
+# any LVM command: a plain STRING splits on "," with no trimming, int/float
+# become one element, and a literal YAML list is kept as a list - so a
+# space-separated string is ONE device, "a, b" keeps the leading space, [] is
+# "no physical volumes" and "" is one empty device (my own cwd after
+# os.path.realpath). krikri used to split on whitespace and drop empties.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: a space-separated string is one device
+      community.general.lvg:
+        vg: vg1
+        pvs: dev/a dev/b
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_space
+      ignore_errors: true
+    - debug: msg="{{ r_space.msg }}"
+
+    - name: a comma-separated string keeps each member's leading space
+      community.general.lvg:
+        vg: vg1
+        pvs: dev/a, dev/b
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_comma
+      ignore_errors: true
+    - debug: msg="{{ r_comma.msg }}"
+
+    - name: an empty list is no physical volumes
+      community.general.lvg:
+        vg: vg1
+        pvs: []
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_empty_list
+      ignore_errors: true
+    - debug: msg="{{ r_empty_list.msg }}"
+
+    - name: an empty string is one empty device, i.e. the cwd
+      community.general.lvg:
+        vg: vg1
+        pvs: ""
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_empty_string
+      ignore_errors: true
+    - debug: msg="{{ r_empty_string | to_json }}"
+
+    - name: a literal list with a non-string member
+      community.general.lvg:
+        vg: vg1
+        pvs: [1]
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_int
+      ignore_errors: true
+    - debug: msg="{{ r_int.msg }}"

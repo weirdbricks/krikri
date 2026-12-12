@@ -1,0 +1,4 @@
+#!/bin/sh
+d=${0%/*}/..
+[ -f "$d/vgs.out" ] && cat "$d/vgs.out"
+exit 0
