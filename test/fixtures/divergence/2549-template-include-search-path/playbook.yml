@@ -1,0 +1,18 @@
+---
+- name: template include search path
+  hosts: localhost
+  gather_facts: false
+  vars:
+    setting: on
+  roles:
+    - inc
+  tasks:
+    - name: include resolves through the playbook templates dir first
+      ansible.builtin.template:
+        src: tpl/site.j2
+        dest: "{{ playbook_dir }}/site.txt"
+    - name: missing include reports the search paths it tried
+      ansible.builtin.template:
+        src: pl/miss.j2
+        dest: "{{ playbook_dir }}/miss.txt"
+      ignore_errors: true

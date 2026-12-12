@@ -1,0 +1,5 @@
+---
+- name: role template includes the playbook templates dir
+  ansible.builtin.template:
+    src: role.j2
+    dest: "{{ playbook_dir }}/role.txt"

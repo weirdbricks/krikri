@@ -43,7 +43,8 @@ module Krikri
       unknown_var_filter : Bool = false,
       lookup : String? = nil,
       template_syntax : String? = nil,
-      template_syntax_line : Int32? = nil
+      template_syntax_line : Int32? = nil,
+      template_missing : String? = nil
 
     # The ActionResult the task failure must carry, in real's precedence
     # order: the first shape the observation matches wins.
@@ -61,6 +62,7 @@ module Krikri
         unknown_var_filter_result(obs) ||
         unknown_filter_result(obs) ||
         lookup_result(obs) ||
+        template_missing_result(obs) ||
         template_syntax_result(obs)
     end
 
@@ -166,6 +168,18 @@ module Krikri
     # #1531).
     private def self.lookup_result(obs : Observation) : ActionResult?
       wording = obs.lookup
+      return nil unless wording
+      ActionResult.crash_failure(wording, obs.template_path)
+    end
+
+    # An `{% include %}`/`{% import %}`/`{% extends %}` name no search
+    # path holds: real's Jinja loader raises TemplateNotFound, which the
+    # action plugin lets unwind - the crash shape, the block's bare cause
+    # carrying the wording (already "Error rendering template: ..." as
+    # real words it) and Origin the TEMPLATE file, with no line: the
+    # message is the loader's, not a parser's (live-verified vs 2.21.6).
+    private def self.template_missing_result(obs : Observation) : ActionResult?
+      wording = obs.template_missing
       return nil unless wording
       ActionResult.crash_failure(wording, obs.template_path)
     end
