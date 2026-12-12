@@ -224,13 +224,19 @@ module Krikri
       when Bool    then raw ? "True" : "False"
       when Int64   then raw.to_s
       when Float64 then raw.to_s
-      when String  then "'#{raw}'"
+      when String  then python_repr_string(raw)
       when Hash(String, JSON::Any)
-        "{" + raw.map { |key, entry| "'#{key}': #{python_repr(entry)}" }.join(", ") + "}"
+        "{" + raw.map { |key, entry| "#{python_repr_string(key)}: #{python_repr(entry)}" }.join(", ") + "}"
       when Array(JSON::Any)
         "[" + raw.map { |entry| python_repr(entry) }.join(", ") + "]"
       else "None"
       end
+    end
+
+    # Python escapes control characters in repr, so a raw newline in a
+    # container member cannot leak into the one-line failure text.
+    def self.python_repr_string(raw : String) : String
+      ResultDisplay.python_repr_string(raw)
     end
 
     # native_type_name() for a JSON value: the spelling real's field

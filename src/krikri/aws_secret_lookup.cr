@@ -363,11 +363,17 @@ module Krikri
       when Bool    then raw ? "True" : "False"
       when Int64   then raw.to_s
       when Float64 then raw.to_s
-      when String  then "'#{raw}'"
+      when String  then python_str_repr(raw)
       when Array   then "[#{raw.map { |item| python_repr(item.raw) }.join(", ")}]"
-      when Hash    then "{#{raw.map { |key, item| "'#{key}': #{python_repr(item.raw)}" }.join(", ")}}"
+      when Hash    then "{#{raw.map { |key, item| "#{python_str_repr(key)}: #{python_repr(item.raw)}" }.join(", ")}}"
       else              raw.to_s
       end
+    end
+
+    # Python escapes control characters in repr, so a raw newline in a
+    # container member cannot leak into the one-line failure text.
+    private def self.python_str_repr(raw : String) : String
+      ResultDisplay.python_repr_string(raw)
     end
   end
 end

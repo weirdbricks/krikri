@@ -491,4 +491,31 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     Krikri::VariableSubstitutor::JinjaRenderer.new(v).render(
       "{{ m[ver] }}|{{ m[8.0] }}").must_equal("lib20|lib21")
   end
+
+  it "escapes control characters inside a rendered container repr (issue #2683)" do
+    # Real ansible-core 2.21.6 renders `{{ ['a\\nb'] }}` as `['a\\nb']` -
+    # Python's repr escapes the newline as two characters, while krikri
+    # printed the raw newline inside the quotes, breaking the one-line
+    # result display. Keys escape the same way as values.
+    v = Hash(String, JSON::Any).new
+    v["nl"] = JSON.parse(%(["a\\nb"]))
+    v["tab"] = JSON.parse(%({"k\\t": "v\\t"}))
+    v["both"] = JSON::Any.new([JSON::Any.new(%q(a'b"c))])
+    v["ctl"] = JSON.parse(%(["a\\u0001b"]))
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+
+    lookup.format_value_output(v["nl"]).must_equal(%(['a\\nb']))
+    lookup.format_value_output(v["tab"]).must_equal(%({'k\\t': 'v\\t'}))
+    lookup.format_value_output(v["both"]).must_equal(%(['a\\'b"c']))
+    lookup.format_value_output(v["ctl"]).must_equal(%(['a\\x01b']))
+    lookup.python_repr(JSON.parse(%([{"x\\n": ["y\\r"]}]))).must_equal(%([{'x\\n': ['y\\r']}]))
+
+    # The full template path agrees, and a bare string still renders raw
+    # (only the CONTAINER repr escapes - issue #2683).
+    renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
+    renderer.render("x={{ nl }}").must_equal(%(x=['a\\nb']))
+    renderer.render("x={{ tab }}").must_equal(%(x={'k\\t': 'v\\t'}))
+    v["raw"] = JSON::Any.new("a\\nb")
+    Krikri::VariableSubstitutor::JinjaRenderer.new(v).render("x={{ raw }}").must_equal("x=a\\nb")
+  end
 end

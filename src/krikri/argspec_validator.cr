@@ -1987,15 +1987,18 @@ module Krikri
     # Python repr/str of a non-string, non-dict element value, for the
     # "Value '...' in the sub parameter field ..." wording (real embeds
     # str(value) there).
-    private def python_value_repr(value : JSON::Any) : String
+    private def python_value_repr(value : JSON::Any, strict_quoting : Bool = false) : String
       case raw = value.raw
-      when Nil                     then "None"
-      when Bool                    then raw ? "True" : "False"
-      when Int64                   then raw.to_s
-      when Float64                 then raw.to_s
-      when String                  then bigint_text(raw)
-      when Array(JSON::Any)        then "[#{raw.map { |item| python_value_repr(item) }.join(", ")}]"
-      when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "'#{k}': #{python_value_repr(v)}" }.join(", ")}}"
+      when Nil     then "None"
+      when Bool    then raw ? "True" : "False"
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+        # Strict quoting is Python repr() throughout (real's repr escapes
+        # control characters); bare mode keeps the wire's unquoted members,
+        # but a key still cannot carry a raw newline into the failure text.
+      when String                  then strict_quoting && !Krikri.bigint_digits(raw) ? ResultDisplay.python_repr_string(raw) : bigint_text(raw)
+      when Array(JSON::Any)        then "[#{raw.map { |item| python_value_repr(item, strict_quoting) }.join(", ")}]"
+      when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "#{ResultDisplay.python_repr_string(k)}: #{python_value_repr(v, strict_quoting)}" }.join(", ")}}"
       else                              raw.to_s
       end
     end
@@ -2202,7 +2205,7 @@ module Krikri
           case native.raw
           when Array then python_repr(:list, native.to_json, strict_quoting: true)
           when Hash  then python_repr(:dict, native.to_json, strict_quoting: true)
-          else            python_value_repr(native)
+          else            python_value_repr(native, true)
           end
         elsif kind == :int
           bigint_text(raw)
@@ -2349,7 +2352,7 @@ module Krikri
       else
         kind = element.as_a? ? "list" : "dict"
         "Elements value for option '#{name}' is of type #{kind} and we were unable to convert to int: " \
-        "\"#{python_value_repr(element)}\" cannot be converted to an int"
+        "\"#{python_value_repr(element, true)}\" cannot be converted to an int"
       end
     end
 
@@ -2404,7 +2407,9 @@ module Krikri
           json.as_h.each do |k, v|
             io << ", " unless first
             first = false
-            io << "'" << k << "': " << python_repr_value(v, strict_quoting)
+            # Python's repr escapes control characters in keys too, so a
+            # raw newline cannot leak into the one-line failure text.
+            io << ResultDisplay.python_repr_string(k) << ": " << python_repr_value(v, strict_quoting)
           end
         end
         io << (kind == :list ? "]" : "}")
@@ -2418,10 +2423,10 @@ module Krikri
         # ['systemd', 1] reports "['systemd', 1]", issue #2537); the
         # type-conversion error keeps the wire's bare members. A marked
         # bigint string is a Python int either way, so it stays digits.
-        return "'#{text.gsub("'", "\\'")}'" if strict_quoting && !Krikri.bigint_digits(text)
+        return ResultDisplay.python_repr_string(text) if strict_quoting && !Krikri.bigint_digits(text)
         return bigint_text(text)
       end
-      python_value_repr(value)
+      python_value_repr(value, strict_quoting)
     end
 
     # The bare digits a BIGINT_SENTINEL_PREFIX-marked wire value stands for

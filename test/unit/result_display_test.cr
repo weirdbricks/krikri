@@ -402,4 +402,30 @@ describe Krikri::ResultDisplay do
         "            ^ column 11")
     end
   end
+
+  describe ".python_repr_string" do
+    # Python's repr escapes control characters, so a string nested in a
+    # rendered container never carries a raw newline (issue #2683).
+    it "escapes newline, tab, carriage return and backslash" do
+      Krikri::ResultDisplay.python_repr_string("a\nb").must_equal(%('a\\nb'))
+      Krikri::ResultDisplay.python_repr_string("a\tb").must_equal(%('a\\tb'))
+      Krikri::ResultDisplay.python_repr_string("a\rb").must_equal(%('a\\rb'))
+      Krikri::ResultDisplay.python_repr_string("a\\b").must_equal(%('a\\\\b'))
+    end
+
+    it "escapes other control characters as lowercase hex" do
+      Krikri::ResultDisplay.python_repr_string("a\u0001\u007Fb").must_equal(%('a\\x01\\x7fb'))
+    end
+
+    it "keeps Python's quote choice and escapes the chosen quote" do
+      Krikri::ResultDisplay.python_repr_string("a'b").must_equal(%("a'b"))
+      Krikri::ResultDisplay.python_repr_string(%q(a'b"c)).must_equal(%('a\\'b"c'))
+      Krikri::ResultDisplay.python_repr_string(%q(a"b)).must_equal(%('a"b'))
+    end
+
+    it "escapes control characters inside container members and keys" do
+      Krikri::ResultDisplay.python_repr(JSON.parse(%(["a\\nb"]))).must_equal(%(['a\\nb']))
+      Krikri::ResultDisplay.python_repr(JSON.parse(%({"k\\n": ["v\\t"]}))).must_equal(%({'k\\n': ['v\\t']}))
+    end
+  end
 end
