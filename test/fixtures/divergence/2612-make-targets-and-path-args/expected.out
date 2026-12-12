@@ -1,0 +1,68 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Templated targets list] **************************************************
+changed: [localhost]
+
+TASK [Int jobs echo] ***********************************************************
+changed: [localhost]
+
+TASK [Tilde chdir expansion] ***************************************************
+changed: [localhost]
+
+TASK [Environment variable chdir expansion] ************************************
+changed: [localhost]
+
+TASK [Untrimmed targets string] ************************************************
+[ERROR]: Task failed: Module failed: gmake: *** No rule to make target ' second'.  Stop.
+Origin: <WORK>/playbook.yml:41:7
+
+39       register: mk_env
+40
+41     - name: Untrimmed targets string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "/usr/bin/gmake first ' second'", "msg": "gmake: *** No rule to make target ' second'.  Stop.", "rc": 2, "stderr": "gmake: *** No rule to make target ' second'.  Stop.\n", "stderr_lines": ["gmake: *** No rule to make target ' second'.  Stop."], "stdout": "first-done\n", "stdout_lines": ["first-done"]}
+...ignoring
+
+TASK [Empty targets list] ******************************************************
+changed: [localhost]
+
+TASK [Non-executable make binary] **********************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 13] Permission denied: b'<WORK>/notmake.txt'
+Origin: <WORK>/playbook.yml:54:7
+
+52       register: mk_emptylist
+53
+54     - name: Non-executable make binary
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/notmake.txt first -q", "msg": "Error executing command.", "rc": 13, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Report the registered results] *******************************************
+ok: [localhost] => (item=targets) => {
+    "msg": "targets => {\"changed\": true, \"failed\": false, \"stdout\": \"first-done\\nsecond-done\", \"stderr\": \"\", \"target\": null, \"targets\": [\"first\", \"second\"], \"params\": null, \"chdir\": \"<WORK>/proj\", \"file\": null, \"jobs\": null, \"command\": \"/usr/bin/gmake first second\", \"stdout_lines\": [\"first-done\", \"second-done\"], \"stderr_lines\": []}"
+}
+ok: [localhost] => (item=jobs) => {
+    "msg": "jobs => {\"changed\": true, \"failed\": false, \"stdout\": \"first-done\", \"stderr\": \"\", \"target\": \"first\", \"targets\": null, \"params\": null, \"chdir\": \"<WORK>/proj\", \"file\": null, \"jobs\": 2, \"command\": \"/usr/bin/gmake -j 2 first\", \"stdout_lines\": [\"first-done\"], \"stderr_lines\": []}"
+}
+ok: [localhost] => (item=tilde) => {
+    "msg": "tilde => {\"changed\": true, \"failed\": false, \"stdout\": \"first-done\", \"stderr\": \"\", \"target\": \"first\", \"targets\": null, \"params\": null, \"chdir\": \"<WORK>/home/proj\", \"file\": null, \"jobs\": null, \"command\": \"/usr/bin/gmake first\", \"stdout_lines\": [\"first-done\"], \"stderr_lines\": []}"
+}
+ok: [localhost] => (item=env) => {
+    "msg": "env => {\"changed\": true, \"failed\": false, \"stdout\": \"first-done\", \"stderr\": \"\", \"target\": \"first\", \"targets\": null, \"params\": null, \"chdir\": \"<WORK>/proj\", \"file\": null, \"jobs\": null, \"command\": \"/usr/bin/gmake first\", \"stdout_lines\": [\"first-done\"], \"stderr_lines\": []}"
+}
+ok: [localhost] => (item=untrimmed) => {
+    "msg": "untrimmed => {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"gmake: *** No rule to make target ' second'.  Stop.\", \"rc\": 2, \"cmd\": \"/usr/bin/gmake first ' second'\", \"stdout\": \"first-done\\n\", \"stderr\": \"gmake: *** No rule to make target ' second'.  Stop.\\n\", \"stdout_lines\": [\"first-done\"], \"stderr_lines\": [\"gmake: *** No rule to make target ' second'.  Stop.\"]}"
+}
+ok: [localhost] => (item=emptylist) => {
+    "msg": "emptylist => {\"changed\": true, \"failed\": false, \"stdout\": \"first-done\", \"stderr\": \"\", \"target\": null, \"targets\": [], \"params\": null, \"chdir\": \"<WORK>/proj\", \"file\": null, \"jobs\": null, \"command\": \"/usr/bin/gmake\", \"stdout_lines\": [\"first-done\"], \"stderr_lines\": []}"
+}
+ok: [localhost] => (item=noexec) => {
+    "msg": "noexec => {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error executing command.\", \"rc\": 13, \"stdout\": \"\", \"stderr\": \"\", \"cmd\": \"<WORK>/notmake.txt first -q\", \"stdout_lines\": [], \"stderr_lines\": []}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
