@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in
+  list) echo '{"dependencies":{"foo":{"version":"1.0.0"}}}' ;;
+  outdated) echo 'foo  2.0.0  1.0.0  1.0.0  /srv/project' ;;
+esac
+exit 0

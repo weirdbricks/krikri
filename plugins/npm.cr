@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/get_bin_path"
 require "../src/krikri/plugin_helpers/run_command_failure"
+require "../src/krikri/py_json"
 
 module Krikri
   # Npm plugin - manages Node.js packages via npm. Compatible with (a
@@ -14,11 +15,10 @@ module Krikri
   # yes, unsafe_perm: yes`) silently skipped ("Plugin not available")
   # while Ansible actually installed the package.
   #
-  # Supported parameters (the ones any role benchmarked so far actually
-  # uses): name, version, path, global, production, registry,
-  # executable, ignore_scripts, unsafe_perm, state (present|absent -
-  # `latest`'s own additional `npm outdated`-driven update pass isn't
-  # implemented, no role seen so far uses it).
+  # Supported parameters: name, version, path, global, production,
+  # registry, executable, ignore_scripts, unsafe_perm and every state
+  # (present|absent|latest, the last with its `npm outdated` update
+  # pass).
   #
   # Idempotency: mirrors Ansible's own algorithm exactly - `npm
   # list --json --long [-g]` (from `path` if given), read the
@@ -90,20 +90,17 @@ module Krikri
       end
 
       version = @params["version"]?
-      # community.general 11.2.1 (the sweep environment's, Debian
-      # trixie's ansible package) builds name_version by concatenation -
-      # `self.name + '@' + str(kwargs['version'])` - so a `version:`
-      # without `name:` raises Python's TypeError out of Npm.__init__,
-      # after the executable lookup but before any path handling or npm
-      # command, and reaches the user through the module-crash wrapper
-      # (krikri-playbook-generator's chaos playbook #19, issue #1375).
-      # A later collection switched this to an f-string, which would
-      # render "None@<version>" instead; the sweep's version is the
-      # parity target.
-      if version && !version.empty? && state != "absent" && name.nil?
-        return PluginResult.module_crash("unsupported operand type(s) for +: 'NoneType' and 'str'", include_detail: false)
-      end
-      name_version = version ? "#{name}@#{version}" : name
+      # community.general 12.5.0+ (the pinned parity target) builds
+      # name_version with an f-string - `f"{self.name}@{version}"` - so a
+      # `version:` without `name:` yields the literal "None@<version>"
+      # rather than the TypeError 11.2.1's string concatenation raised.
+      # A version is also ignored for state: absent (the `elif ... else`
+      # in Npm.__init__), so the uninstall targets the bare name.
+      name_version = if version && !version.empty? && state != "absent"
+                       "#{name || "None"}@#{version}"
+                     else
+                       name
+                     end
 
       ci = true?(@params["ci"]?)
       # The same _exec gate as #run_npm: with ci=true Ansible's FIRST call
@@ -145,11 +142,15 @@ module Krikri
         return PluginResult.new(changed: true, failed: false)
       end
 
-      installed, missing = list(exe_parts, name, name_version, global, path)
+      listed = list(exe_parts, name, name_version, global, path)
+      return listed if listed.is_a?(PluginResult)
+      installed, missing = listed
 
       case state
       when "absent"
         handle_absent(exe_parts, name, name_version, global, path, installed)
+      when "latest"
+        handle_latest(exe_parts, name_version, global, path, missing)
       else
         handle_present(exe_parts, name_version, global, path, missing)
       end
@@ -158,19 +159,16 @@ module Krikri
     # Validate the parameter combinations; returns the failure result or
     # nil when the arguments are valid.
     private def validate_npm_args(state : String, name : String?) : PluginResult?
-      # Ansible's own arg-spec requires `name:` when `state:
-      # absent` (uninstalling with no target makes no sense) - the sweep
-      # environment's community.general (11.2.1, Debian trixie's ansible
-      # package) keeps that as required_if wording, and its `path` check
-      # is a module-level explicit one (NOT required_if): "path must be
-      # specified when not using global", fired right after arg-spec
-      # validation, BEFORE the npm binary is even looked up (live-verified
-      # vs the sweep container's module source, general 11.2.1).
+      # Both checks are the pinned collection's required_if entries
+      # ((state, absent, [name]) and (global, False, [path])). The
+      # engine's ArgspecValidator normally reports them before the plugin
+      # runs; a direct invocation (or a task path that skipped argument
+      # validation) has to say the same thing.
       return PluginResult.new(changed: false, failed: true, msg: "state is absent but all of the following are missing: name") if state == "absent" && !name
 
       global = true?(@params["global"]?)
       path = @params["path"]?
-      return PluginResult.new(changed: false, failed: true, msg: "path must be specified when not using global") if !global && !path
+      return PluginResult.new(changed: false, failed: true, msg: "global is False but all of the following are missing: path") if !global && !path
 
       nil
     end
@@ -190,7 +188,7 @@ module Krikri
       PluginResult.new(changed: true, failed: false, key_order: %w[changed])
     end
 
-    # state: present (or latest) - install when anything is missing
+    # state: present - install when anything is missing
     private def handle_present(exe_parts : Array(String), name_version : String?, global : Bool, path : String?, missing : Array(String)) : PluginResult
       # Ansible's own `state: present` branch checks `if missing:`
       # alone - it does NOT require a name_version to be given at all.
@@ -208,6 +206,42 @@ module Krikri
       result = run_npm(exe_parts, ["install"], name_version, global, path)
       return failure(exe_parts, result) unless result[:exit_code] == 0
       PluginResult.new(changed: true, failed: false, key_order: %w[changed])
+    end
+
+    # state: latest - main()'s own branch: install when the list probe
+    # left anything missing, THEN update when `npm outdated` reported a
+    # package behind. The outdated probe runs before the install (main
+    # computes both lists first) and even in check mode; both mutating
+    # commands are predicted, never started.
+    private def handle_latest(exe_parts : Array(String), name_version : String?, global : Bool, path : String?, missing : Array(String)) : PluginResult
+      outdated = outdated_packages(exe_parts, name_version, global, path)
+      changed = false
+      unless missing.empty?
+        result = run_npm(exe_parts, ["install"], name_version, global, path)
+        return failure(exe_parts, result) unless result[:exit_code] == 0
+        changed = true
+      end
+      unless outdated.empty?
+        result = run_npm(exe_parts, ["update"], name_version, global, path)
+        return failure(exe_parts, result) unless result[:exit_code] == 0
+        changed = true
+      end
+      PluginResult.new(changed: changed, failed: false, key_order: %w[changed])
+    end
+
+    # Real list_outdated(): `npm outdated` with check_rc=False (its
+    # stdout is used whatever the exit code) and add_package_name left
+    # True, so the same package spec/flags as install are appended. It
+    # runs even in check mode, which is the only extra command `latest`
+    # adds there. Only emptiness drives the update decision; a line is
+    # dropped only when it is exactly empty - Python's truthiness check
+    # keeps a whitespace-only line, so its first (empty) token counts.
+    private def outdated_packages(exe_parts : Array(String), name_version : String?, global : Bool, path : String?) : Array(String)
+      result = run_npm(exe_parts, ["outdated"], name_version, global, path, mutating: false, include_name: true)
+      result[:stdout].gsub("\r\n", "\n").split('\n').compact_map do |line|
+        next if line.empty?
+        line.split(/\s|@/, 2).first
+      end
     end
 
     # Real _exec with check_rc=True: a started-but-failed command fails
@@ -232,12 +266,29 @@ module Krikri
       true?(@params["_ansible_check_mode"]?)
     end
 
-    private def list(exe_parts : Array(String), name : String?, name_version : String?, global : Bool, path : String?) : {Array(String), Array(String)}
+    private def list(exe_parts : Array(String), name : String?, name_version : String?, global : Bool, path : String?) : {Array(String), Array(String)} | PluginResult
       result = run_npm(exe_parts, ["list", "--json", "--long"], nil, global, path, mutating: false)
       installed = [] of String
       missing = [] of String
 
-      has_dependencies = collect_installed(result[:stdout], installed, missing)
+      # Real list() only converts an EMPTY stdout to "{}"; any other
+      # unparseable payload is json.loads' JSONDecodeError turned into
+      # fail_json, with CPython's own message text (PyJson ports it).
+      begin
+        data = JSON.parse(result[:stdout].empty? ? "{}" : result[:stdout])
+      rescue
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Failed to parse NPM output with error #{PyJson.error_message(result[:stdout])}")
+      end
+
+      begin
+        has_dependencies = collect_installed(data, installed, missing)
+      rescue ex : NpmListShapeError
+        # list() catches ONLY JSONDecodeError, so a syntactically valid
+        # payload of the wrong shape reaches the user as a module crash
+        # with Python's own exception text.
+        return PluginResult.module_crash(ex.message || "", include_detail: false)
+      end
 
       # Ansible's list() splits on whether the probe's JSON has a
       # "dependencies" key: with one it appends the name only when
@@ -251,8 +302,13 @@ module Krikri
       # only the list's emptiness matters - so a placeholder stands in for
       # it.
       if has_dependencies
-        if name_version && !installed.includes?(name_version) && name && !missing.includes?(name)
-          missing << name
+        # `missing.append(self.name)` runs even when name is None (a
+        # `version:` without `name:` makes name_version "None@<v>"),
+        # and unconditionally when name_version is not in installed -
+        # only the entry's presence matters, never its value. Python's
+        # `if self.name_version:` is false for the empty string too.
+        if name_version && !name_version.empty? && !installed.includes?(name_version)
+          missing << (name || "")
         end
       else
         # The placeholder also makes a bare `path:` install over a
@@ -266,25 +322,51 @@ module Krikri
       {installed, missing}
     end
 
+    # A `npm list --json` payload that parsed but whose shape the
+    # `"dependencies" in data` / `.items()` chain cannot handle. Python
+    # raises out of it; the message is what reaches the user.
+    class NpmListShapeError < Exception
+    end
+
     # Parse `npm list --json --long` output into the installed/missing
     # sets, reporting whether the payload carried a "dependencies" key at
-    # all - Ansible's list() branches on exactly that. Malformed/empty
-    # output - treated as nothing installed, matching this codebase's
-    # general "fail closed to a safe no-op read, let the actual
-    # install/uninstall command surface any real error" convention used
-    # elsewhere (pip.cr, etc).
-    private def collect_installed(stdout : String, installed : Array(String), missing : Array(String)) : Bool
-      data = JSON.parse(stdout.empty? ? "{}" : stdout)
-      if deps = data["dependencies"]?.try(&.as_h?)
-        deps.each do |dep, props|
+    # all - Ansible's list() branches on exactly that.
+    private def collect_installed(data : JSON::Any, installed : Array(String), missing : Array(String)) : Bool
+      case raw = data.raw
+      when Hash(String, JSON::Any)
+        return false unless raw.has_key?("dependencies")
+        deps = raw["dependencies"]
+        deps_h = deps.as_h?
+        raise NpmListShapeError.new("'#{python_type(deps)}' object has no attribute 'items'") unless deps_h
+        deps_h.each do |dep, props|
           add_dependency(dep, props.as_h?, installed, missing)
         end
         true
+      when Array(JSON::Any)
+        return false unless raw.any? { |entry| entry.as_s? == "dependencies" }
+        raise NpmListShapeError.new("list indices must be integers or slices, not str")
+      when String
+        return false unless raw.includes?("dependencies")
+        raise NpmListShapeError.new("string indices must be integers, not 'str'")
+      when Nil
+        raise NpmListShapeError.new("argument of type 'NoneType' is not iterable")
       else
-        false
+        raise NpmListShapeError.new("argument of type '#{python_type(data)}' is not iterable")
       end
-    rescue
-      false
+    end
+
+    # The type name CPython's exceptions use for a parsed JSON value.
+    private def python_type(data : JSON::Any) : String
+      case data.raw
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when String                  then "str"
+      when Array(JSON::Any)        then "list"
+      when Hash(String, JSON::Any) then "dict"
+      else                              "object"
+      end
     end
 
     # Classify a single dependency entry from npm list output
@@ -293,7 +375,9 @@ module Krikri
         missing << dep
       else
         installed << dep
-        if props_h && (ver = props_h["version"]?.try(&.as_s?))
+        # Python's `if "version" in props and props["version"]` is false
+        # for an empty version string, which adds no dep@version entry.
+        if props_h && (ver = props_h["version"]?.try(&.as_s?)) && !ver.empty?
           installed << "#{dep}@#{ver}"
         end
       end
@@ -306,14 +390,14 @@ module Krikri
     # (missing/unexecutable binary) surfaces before anything runs as
     # run_command's OSError shape with the SPACE-JOINED raw args as cmd
     # (Ansible's _clean_args - no shell quoting).
-    private def run_npm(exe_parts : Array(String), subcommand : Array(String), name_version : String?, global : Bool, path : String?, mutating : Bool = true) : NamedTuple(exit_code: Int32, stdout: String, stderr: String, args: Array(String))
-      args = build_args(subcommand, name_version, global, mutating)
+    private def run_npm(exe_parts : Array(String), subcommand : Array(String), name_version : String?, global : Bool, path : String?, mutating : Bool = true, include_name : Bool = false) : NamedTuple(exit_code: Int32, stdout: String, stderr: String, args: Array(String))
+      args = build_args(subcommand, name_version, global, mutating, include_name)
 
       # Ansible's _exec gate (`if not self.module.check_mode or
       # (self.module.check_mode and run_in_check_mode)`): only the list
-      # probe runs in check mode - install/uninstall/ci are predicted
-      # (`changed` from the installed-set check) but never started, and
-      # the skipped run still counts as success.
+      # and outdated probes run in check mode - install/uninstall/ci are
+      # predicted (`changed` from the installed-set check) but never
+      # started, and the skipped run still counts as success.
       return {exit_code: 0, stdout: "", stderr: "", args: args} if mutating && check_mode?
 
       cmd = "#{Process.quote(npm_binary)} #{args.map { |arg| Process.quote(arg) }.join(' ')}"
@@ -326,7 +410,7 @@ module Krikri
     # ("exec_args global_ production ignore_scripts unsafe_perm
     # name_version registry no_optional no_bin_links force"), with
     # production gated to install/update/ci commands.
-    private def build_args(subcommand : Array(String), name_version : String?, global : Bool, mutating : Bool) : Array(String)
+    private def build_args(subcommand : Array(String), name_version : String?, global : Bool, mutating : Bool, include_name : Bool = false) : Array(String)
       args = subcommand.dup
       args << "--global" if global
       if mutating
@@ -343,9 +427,12 @@ module Krikri
       else
         # The list probe still carries the truthy-only flags and the
         # registry override (Ansible passes the full param set through
-        # CmdRunner for list too) - but never the package name.
+        # CmdRunner for list too). It omits the package name
+        # (add_package_name=False); the outdated probe is the exception,
+        # passing add_package_name's default True.
         args << "--ignore-scripts" if true?(@params["ignore_scripts"]?)
         args << "--unsafe-perm" if true?(@params["unsafe_perm"]?)
+        args << name_version if include_name && name_version
         if registry = @params["registry"]?
           args << "--registry" << registry
         end
