@@ -1,0 +1,2 @@
+flathub	https://dl.flathub.org/repo/flathub.flatpakrepo
+disabledremote	disabled
