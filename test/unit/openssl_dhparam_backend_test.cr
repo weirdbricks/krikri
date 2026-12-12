@@ -94,6 +94,109 @@ describe "openssl_dhparam backend selection" do
       "select_crypto_backend" => "openssl",
     })
     rerun["changed"].as_bool.must_equal(false)
-    rerun["msg"].as_s.must_equal("DH parameters already valid at #{path}")
+    rerun.as_h.has_key?("msg").must_equal(false)
+  end
+end
+
+# The result/state half of the module, live-diffed against real
+# community.crypto.openssl_dhparam on ansible-core 2.21.6 (issue #2600):
+# dump()'s key set, atomic_move's destination-mode rules, and the
+# cryptography backend's PKCS#3 encoding (p and g only - no optional
+# privateValueLength, which only the openssl CLI adds).
+private def dhparam_pem_integers(path : String) : Int32
+  output = IO::Memory.new
+  Process.run("openssl", ["asn1parse", "-in", path], output: output, error: Process::Redirect::Close)
+  output.to_s.scan(/prim: INTEGER/).size
+end
+
+describe "openssl_dhparam result and file shape" do
+  it "gives a new file the umask-derived mode, not the 0600 temp mode" do
+    work = PluginSpecHelper.tmp_path("dhparam-mode-new")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512"}, umask: 0o22)
+    result["changed"].as_bool.must_equal(true)
+    File.info(path).permissions.value.must_equal(0o644)
+  end
+
+  it "keeps an existing destination's mode when replacing its contents" do
+    work = PluginSpecHelper.tmp_path("dhparam-mode-existing")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+    File.write(path, "not dh params\n")
+    File.chmod(path, 0o440)
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512"}, umask: 0o22)
+    result["changed"].as_bool.must_equal(true)
+    File.info(path).permissions.value.must_equal(0o440)
+  end
+
+  it "reports return_content without a msg key on a fresh generation" do
+    work = PluginSpecHelper.tmp_path("dhparam-return-content")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512", "return_content" => "true"}, umask: 0o22)
+    result["dhparams"].as_s.starts_with?("-----BEGIN DH PARAMETERS-----\n").must_equal(true)
+    result.as_h.has_key?("msg").must_equal(false)
+    # cryptography's PKCS#3 parameters: p and g, no privateValueLength.
+    dhparam_pem_integers(path).must_equal(2)
+  end
+
+  it "keeps the openssl backend's optional privateValueLength, as the CLI writes it" do
+    work = PluginSpecHelper.tmp_path("dhparam-openssl-pem")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+
+    PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512", "select_crypto_backend" => "openssl"}, umask: 0o22)
+    dhparam_pem_integers(path).must_equal(3)
+  end
+
+  it "does not apply attribute drift in check mode" do
+    work = PluginSpecHelper.tmp_path("dhparam-check-attrs")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+    PluginSpecHelper.run("openssl_dhparam", {"path" => path, "size" => "512"}, umask: 0o22)
+    File.chmod(path, 0o600)
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512", "mode" => "0400", "_ansible_check_mode" => "true"},
+      umask: 0o22)
+    result["changed"].as_bool.must_equal(true)
+    File.info(path).permissions.value.must_equal(0o600)
+  end
+
+  it "reports size, filename and a null dhparams for state=absent" do
+    work = PluginSpecHelper.tmp_path("dhparam-absent-shape")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+    File.write(path, "old params\n")
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "state" => "absent", "return_content" => "true"}, umask: 0o22)
+    result["changed"].as_bool.must_equal(true)
+    result["size"].as_i.must_equal(4096)
+    result["filename"].as_s.must_equal(path)
+    result["dhparams"].raw.must_be_nil
+    result.as_h.has_key?("msg").must_equal(false)
+    File.exists?(path).must_equal(false)
+  end
+
+  it "names a backup like Ansible's backup_local and reports it" do
+    work = PluginSpecHelper.tmp_path("dhparam-backup-name")
+    Dir.mkdir_p(work)
+    path = File.join(work, "dh.pem")
+    File.write(path, "old params\n")
+
+    result = PluginSpecHelper.run("openssl_dhparam",
+      {"path" => path, "size" => "512", "backup" => "true"}, umask: 0o22)
+    backup = result["backup_file"].as_s
+    assert_match(/\A#{Regex.escape(path)}\.\d+\.\d{4}-\d{2}-\d{2}@\d{2}:\d{2}:\d{2}~\z/, backup)
+    File.exists?(backup).must_equal(true)
   end
 end

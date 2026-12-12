@@ -1,0 +1,116 @@
+---
+- name: Kpg dhparam parity
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Seed an existing destination with a restrictive mode
+      ansible.builtin.copy:
+        content: "not dh params\n"
+        dest: existing.pem
+        mode: "0600"
+
+    - name: Check mode reports the mode drift without applying it
+      community.crypto.openssl_dhparam:
+        path: existing.pem
+        size: 512
+        mode: "0400"
+      check_mode: true
+      register: drift
+
+    - name: Report the check-mode outcome
+      ansible.builtin.debug:
+        msg: "changed={{ drift.changed }} has_msg={{ 'msg' in drift }}"
+
+    - name: Read the destination's mode after the check run
+      ansible.builtin.stat:
+        path: existing.pem
+      register: existing_stat
+
+    - name: Report the untouched mode
+      ansible.builtin.debug:
+        msg: "mode={{ existing_stat.stat.mode }}"
+
+    - name: Generate new params with the default backend and mode
+      community.crypto.openssl_dhparam:
+        path: generated.pem
+        size: 512
+        return_content: true
+      register: generated
+
+    - name: Report the generated result's stable shape
+      ansible.builtin.debug:
+        msg: >-
+          changed={{ generated.changed }} size={{ generated.size }}
+          filename={{ generated.filename }} has_msg={{ 'msg' in generated }}
+          has_dh={{ generated.dhparams is defined }}
+          prefix={{ generated.dhparams[:27] }}
+
+    - name: Read the generated file's mode
+      ansible.builtin.stat:
+        path: generated.pem
+      register: generated_stat
+
+    - name: Report the generated mode
+      ansible.builtin.debug:
+        msg: "mode={{ generated_stat.stat.mode }}"
+
+    - name: Rerun over the now-valid file
+      community.crypto.openssl_dhparam:
+        path: generated.pem
+        size: 512
+        backup: true
+        return_content: true
+      register: idem
+
+    - name: Report the idempotent result shape
+      ansible.builtin.debug:
+        msg: "changed={{ idem.changed }} has_backup={{ 'backup_file' in idem }} has_msg={{ 'msg' in idem }}"
+
+    - name: Seed a file that must be backed up before regeneration
+      ansible.builtin.copy:
+        content: "old params\n"
+        dest: backed.pem
+        mode: "0600"
+
+    - name: Regenerate it with backup enabled
+      community.crypto.openssl_dhparam:
+        path: backed.pem
+        size: 512
+        backup: true
+      register: backed
+
+    - name: Report the backup result shape
+      ansible.builtin.debug:
+        msg: "changed={{ backed.changed }} has_backup={{ 'backup_file' in backed }} tilde={{ backed.backup_file.endswith('~') }} has_msg={{ 'msg' in backed }}"
+
+    - name: Remove the generated file
+      community.crypto.openssl_dhparam:
+        path: generated.pem
+        state: absent
+        return_content: true
+      register: gone
+
+    - name: Report the absent result shape
+      ansible.builtin.debug:
+        msg: "changed={{ gone.changed }} size={{ gone.size }} filename={{ gone.filename }} has_msg={{ 'msg' in gone }} dh_is_none={{ gone.dhparams is none }}"
+
+    - name: Remove it again
+      community.crypto.openssl_dhparam:
+        path: generated.pem
+        state: absent
+        return_content: true
+      register: gone_again
+
+    - name: Report the already-absent result shape
+      ansible.builtin.debug:
+        msg: "changed={{ gone_again.changed }} dh_is_none={{ gone_again.dhparams is none }}"
+
+    - name: Fail on a missing parent directory
+      community.crypto.openssl_dhparam:
+        path: missing/dh.pem
+      register: bad
+      ignore_errors: true
+
+    - name: Report the missing-parent failure shape
+      ansible.builtin.debug:
+        msg: "failed={{ bad.failed }} name={{ bad.name }} has_msg={{ 'msg' in bad }}"

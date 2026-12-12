@@ -20,6 +20,7 @@ module Krikri
     fun dh_generate_parameters_ex = DH_generate_parameters_ex(DH*, Int32, Int32, Void*) : Int32
     fun dh_bits = DH_bits(DH*) : Int32
     fun dh_check = DH_check(DH*, Int32*) : Int32
+    fun dh_set_length = DH_set_length(DH*, LibC::Long) : Int32
     fun pem_write_bio_dhparams = PEM_write_bio_DHparams(LibCrypto::Bio*, DH*) : Int32
     fun pem_read_bio_dhparams = PEM_read_bio_DHparams(LibCrypto::Bio*, Void**, Void*, Void*) : DH*
   end
@@ -64,12 +65,12 @@ module Krikri
       "unsafe_writes"         => [] of String,
     }
 
-    # Live-verified against ansible-core 2.19.11 (community.crypto
-    # 3.1.1) via `{{ r | to_json }}` dumps, identical on changed,
-    # unchanged, check-mode and state=absent runs (Ansible emits no msg key
-    # at all here; krikri's msg stays unlisted and trails, per the
-    # get_url convention for keys Ansible doesn't emit).
-    SUCCESS_KEY_ORDER = %w[size filename changed failed warnings]
+    # Live-verified against ansible-core 2.21.6 (community.crypto 3.1.1):
+    # dump() always reports size/filename/changed, adds backup_file when a
+    # backup was taken and dhparams (the file's content, or null when it is
+    # absent) when return_content is true. exit_json here carries no msg -
+    # a successful openssl_dhparam result has no such key at all.
+    SUCCESS_KEY_ORDER = %w[size filename changed backup_file dhparams failed warnings]
 
     def execute : PluginResult
       if err = validate_arguments
@@ -84,11 +85,16 @@ module Krikri
 
       base_dir = File.dirname(path)
       unless Dir.exists?(base_dir)
-        return PluginResult.new(changed: false, failed: true, msg: "The directory '#{base_dir}' does not exist or the file is not a directory")
+        # The real module's pre-generation isdir check fail_json's with
+        # name=base_dir beside the msg (openssl_dhparam.py), so the failure
+        # JSON carries a "name" key too.
+        return PluginResult.new(changed: false, failed: true,
+          msg: "The directory '#{base_dir}' does not exist or the file is not a directory",
+          name: base_dir)
       end
 
       if state == "absent"
-        return remove(path, check_mode)
+        return remove(path, size, check_mode)
       end
 
       # Real backend selection (state=present): auto prefers the
@@ -115,11 +121,14 @@ module Krikri
       valid = !force && File.exists?(path) && params_valid?(path, size)
 
       if valid
-        changed = apply_attrs(path)
-        return PluginResult.new(changed: changed, failed: false, msg: "DH parameters already valid at #{path}", key_order: SUCCESS_KEY_ORDER, size: size, filename: path)
+        # check() only COMPARES the file-common attributes in check mode;
+        # set_fs_attributes_if_different is a no-op there, so a check run
+        # reports the drift without chmod/chown-ing the destination.
+        changed = check_mode ? check_mode_attrs_differ?(path, File.info(path)) : apply_attrs(path)
+        return success_result(changed, path, size)
       end
 
-      return PluginResult.new(changed: true, failed: false, msg: "Would generate DH parameters at #{path} (check mode)", key_order: SUCCESS_KEY_ORDER, size: size, filename: path) if check_mode
+      return success_result(true, path, size) if check_mode
 
       if backend == "cryptography"
         # cryptography's dh.generate_parameters raises ValueError for
@@ -153,6 +162,14 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "DH key generation failed")
       end
 
+      # cryptography's PKCS#3 parameter_bytes has no optional
+      # privateValueLength field; OpenSSL's PEM writer emits one whenever
+      # DH_generate_parameters_ex left a nonzero length on the object
+      # (125 bits for 512-bit params). Clear it so the default
+      # (cryptography) backend's file matches real's, while the explicit
+      # openssl backend below keeps it as the CLI does.
+      LibCryptoPki.dh_set_length(dh, 0)
+
       bio = LibCrypto.BIO_new(PluginHelpers::LibCryptoPkey.bio_s_mem)
       raise "BIO_new failed" if bio.null?
       begin
@@ -168,16 +185,10 @@ module Krikri
         LibCryptoPki.dh_free(dh)
       end
 
-      tmp = File.tempname("dhparam", dir: File.dirname(path))
-      File.write(tmp, pem, perm: 0o600)
-      begin
-        backup(path)
-        File.rename(tmp, path)
-      ensure
-        File.delete(tmp) if File.exists?(tmp)
-      end
+      backup_file = backup(path)
+      write_generated(path, pem)
       apply_attrs(path)
-      PluginResult.new(changed: true, failed: false, msg: "Generated DH parameters at #{path}", key_order: SUCCESS_KEY_ORDER, size: size, filename: path)
+      success_result(true, path, size, backup_file)
     end
 
     BIO_CTRL_INFO = 3
@@ -235,14 +246,22 @@ module Krikri
       nil
     end
 
-    private def remove(path : String, check_mode : Bool) : PluginResult
+    private def remove(path : String, size : Int32, check_mode : Bool) : PluginResult
       exists = File.exists?(path)
-      return PluginResult.new(changed: exists, failed: false, msg: exists ? "Would remove #{path} (check mode)" : "#{path} already absent", key_order: SUCCESS_KEY_ORDER) if check_mode
-      return PluginResult.new(changed: false, failed: false, msg: "#{path} already absent", key_order: SUCCESS_KEY_ORDER) unless exists
+      # check() reports the would-be removal without touching a file or
+      # taking a backup (the real module returns from its check branch
+      # before remove()). dump() still reads the current file for
+      # return_content, hence the content on this result.
+      return success_result(exists, path, size) if check_mode
+      return success_result(false, path, size) unless exists
 
-      backup(path)
-      File.delete(path)
-      PluginResult.new(changed: true, failed: false, msg: "Removed #{path}", key_order: SUCCESS_KEY_ORDER)
+      backup_file = backup(path)
+      begin
+        File.delete(path)
+      rescue ex : File::Error
+        return PluginResult.new(changed: false, failed: true, msg: ex.message || "Failed to remove #{path}")
+      end
+      success_result(true, path, size, backup_file)
     end
 
     # Mirrors DHParameterOpenSSL#_check_params_valid, natively: parse the
@@ -316,16 +335,10 @@ module Krikri
         LibCryptoPki.dh_free(dh)
       end
 
-      tmp = File.tempname("dhparam", dir: File.dirname(path))
-      File.write(tmp, pem, perm: 0o600)
-      begin
-        backup(path)
-        File.rename(tmp, path)
-      ensure
-        File.delete(tmp) if File.exists?(tmp)
-      end
+      backup_file = backup(path)
+      write_generated(path, pem)
       apply_attrs(path)
-      PluginResult.new(changed: true, failed: false, msg: "Generated DH parameters at #{path}", key_order: SUCCESS_KEY_ORDER, size: size, filename: path)
+      success_result(true, path, size, backup_file)
     end
 
     private def cli_failure_stderr(size : Int32) : String
@@ -349,19 +362,61 @@ module Krikri
       end
     end
 
+    # The success shape AnsibleModule's exit_json sends from dump(): no msg,
+    # and dhparams only when return_content asked for it (null when the file
+    # does not exist, which is what state=absent's real run reports after
+    # the delete).
+    private def success_result(changed : Bool, path : String, size : Int32, backup_file : String? = nil) : PluginResult
+      res = PluginResult.new(changed: changed, failed: false, key_order: SUCCESS_KEY_ORDER, size: size, filename: path)
+      res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+      if true?(@params["return_content"]?)
+        content = File.exists?(path) ? File.read(path) : nil
+        res.extra["dhparams"] = content.nil? ? JSON::Any.new(nil) : JSON::Any.new(content)
+      end
+      res
+    end
+
+    # community.crypto's write_file + AnsibleModule#atomic_move: the temp is
+    # created 0600, then a REPLACED destination keeps its own mode/owner
+    # (atomic_move's keep_dest_attrs copystat), while a NEW destination is
+    # chmodded to 0666 & ~umask. krikri used to leave every generated file
+    # at the 0600 temp mode, diverging on both shapes.
+    private def write_generated(path : String, pem : String) : Nil
+      tmp = File.tempname("dhparam", dir: File.dirname(path))
+      File.write(tmp, pem, perm: 0o600)
+      begin
+        if File.exists?(path)
+          info = File.info(path)
+          File.chmod(tmp, info.permissions.value)
+          begin
+            File.chown(tmp, uid: info.owner_id.to_i, gid: info.group_id.to_i)
+          rescue File::Error
+            # atomic_move swallows EPERM from the copystat chown too.
+          end
+        else
+          File.chmod(tmp, 0o666 & ~creation_umask)
+        end
+        File.rename(tmp, path)
+      ensure
+        File.delete(tmp) if File.exists?(tmp)
+      end
+    end
+
     private def apply_attrs(path : String) : Bool
       before = File.info(path).permissions.value
-      apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
+      apply_owner_group_mode(path, file_attr_param("owner"), file_attr_param("group"), file_attr_param("mode"))
       File.info(path).permissions.value != before
     rescue
       false
     end
 
-    private def backup(path : String) : Nil
-      return unless true?(@params["backup"]?)
-      return unless File.exists?(path)
-      timestamp = Time.local.to_s("%Y-%m-%d@%H:%M~")
-      File.copy(path, "#{path}.#{timestamp}")
+    # Ansible's backup_local: "<path>.<pid>.<YYYY-MM-DD@HH:MM:SS>~"
+    private def backup(path : String) : String?
+      return nil unless true?(@params["backup"]?)
+      return nil unless File.exists?(path)
+      dest = "#{path}.#{PluginInvocation.serial}.#{Time.local.to_s("%Y-%m-%d@%H:%M:%S")}~"
+      File.copy(path, dest)
+      dest
     end
   end
 end

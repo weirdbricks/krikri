@@ -1,0 +1,93 @@
+
+PLAY [Kpg dhparam parity] ******************************************************
+
+TASK [Seed an existing destination with a restrictive mode] ********************
+changed: [localhost]
+
+TASK [Check mode reports the mode drift without applying it] *******************
+changed: [localhost]
+
+TASK [Report the check-mode outcome] *******************************************
+ok: [localhost] => {
+    "msg": "changed=True has_msg=False"
+}
+
+TASK [Read the destination's mode after the check run] *************************
+ok: [localhost]
+
+TASK [Report the untouched mode] ***********************************************
+ok: [localhost] => {
+    "msg": "mode=0600"
+}
+
+TASK [Generate new params with the default backend and mode] *******************
+changed: [localhost]
+
+TASK [Report the generated result's stable shape] ******************************
+ok: [localhost] => {
+    "msg": "changed=True size=512 filename=generated.pem has_msg=False has_dh=True prefix=-----BEGIN DH PARAMETERS---"
+}
+
+TASK [Read the generated file's mode] ******************************************
+ok: [localhost]
+
+TASK [Report the generated mode] ***********************************************
+ok: [localhost] => {
+    "msg": "mode=0644"
+}
+
+TASK [Rerun over the now-valid file] *******************************************
+ok: [localhost]
+
+TASK [Report the idempotent result shape] **************************************
+ok: [localhost] => {
+    "msg": "changed=False has_backup=False has_msg=False"
+}
+
+TASK [Seed a file that must be backed up before regeneration] ******************
+changed: [localhost]
+
+TASK [Regenerate it with backup enabled] ***************************************
+changed: [localhost]
+
+TASK [Report the backup result shape] ******************************************
+ok: [localhost] => {
+    "msg": "changed=True has_backup=True tilde=True has_msg=False"
+}
+
+TASK [Remove the generated file] ***********************************************
+changed: [localhost]
+
+TASK [Report the absent result shape] ******************************************
+ok: [localhost] => {
+    "msg": "changed=True size=4096 filename=generated.pem has_msg=False dh_is_none=True"
+}
+
+TASK [Remove it again] *********************************************************
+ok: [localhost]
+
+TASK [Report the already-absent result shape] **********************************
+ok: [localhost] => {
+    "msg": "changed=False dh_is_none=True"
+}
+
+TASK [Fail on a missing parent directory] **************************************
+[ERROR]: Task failed: Module failed: The directory 'missing' does not exist or the file is not a directory
+Origin: <WORK>/playbook.yml:108:7
+
+106         msg: "changed={{ gone_again.changed }} dh_is_none={{ gone_again.dhparams is none }}"
+107
+108     - name: Fail on a missing parent directory
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The directory 'missing' does not exist or the file is not a directory", "name": "missing"}
+...ignoring
+
+TASK [Report the missing-parent failure shape] *********************************
+ok: [localhost] => {
+    "msg": "failed=True name=missing has_msg=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
