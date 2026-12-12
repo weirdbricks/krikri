@@ -626,6 +626,48 @@ describe Krikri::PlaybookParser do
       end
     end
 
+    it "names a non-string register literal's YAML type (issue #2673)" do
+      # Live-verified vs ansible-core 2.21.6: register: goes through the
+      # same validate_variable_name, so `register: 1` refuses "of type
+      # 'int'", a bool renders 'True' (and refuses even though "true"
+      # reads as an identifier - the check requires a str), a list drops
+      # the name, a projection dict's int key refuses by type, and
+      # `register: null` is no register at all (the task runs).
+      {
+        "1"        => "Invalid variable name '1' of type 'int'.",
+        "true"     => "Invalid variable name 'True' of type 'bool'.",
+        "1.5"      => "Invalid variable name '1.5' of type 'float'.",
+        "[foo]"    => "Invalid variable name of type 'list'.",
+        "{1: bar}" => "Invalid variable name '1' of type 'int'.",
+      }.each do |literal, refusal|
+        assert_raises_message(Krikri::InvalidRegisterError,
+          "Invalid 'register' specified: #{refusal} " \
+          "Variable names must be strings starting with a letter or underscore character, " \
+          "and contain only letters, numbers and underscores.") do
+          Krikri::PlaybookParser.parse_string(<<-YAML
+            - hosts: all
+              tasks:
+                - name: bad register
+                  ansible.builtin.debug:
+                    msg: hi
+                  register: #{literal}
+            YAML
+          )
+        end
+      end
+      # register: null never refuses - real's _validate_register returns
+      # on a None value and the task runs unregistered.
+      Krikri::PlaybookParser.parse_string(<<-YAML
+        - hosts: all
+          tasks:
+            - name: null register
+              ansible.builtin.debug:
+                msg: hi
+              register: null
+        YAML
+      )
+    end
+
     it "renders ansible's [ERROR] + Origin + caused-by block for an invalid register: value" do
       # parse_string has no source file, so the exception carries no
       # render there - the Origin block only exists when the playbook is

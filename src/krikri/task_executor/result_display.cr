@@ -2387,7 +2387,7 @@ module Krikri
       # from the offending value's own origin tag): template:'s
       # `#jinja2:` directive TypeError reports against the TEMPLATE file,
       # with no line/column (round 1500121, apolloclark.packetbeat).
-      if result["_ansible_action_level"]?.try(&.as_bool?) == true
+      if result["_ansible_action_level"]?.try(&.as_bool?) == true && !result["_ansible_varname_key"]?
         root = ErrorBlock::Node.new("Task failed.", source_context: origin)
         cause = ErrorBlock::Node.new(msg)
         # An action plugin that fails the controller-side src lookup
@@ -2448,20 +2448,57 @@ module Krikri
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
         return
       end
-      # set_fact's validate_variable_name failure: Ansible's cause carries
-      # the invalid key's own Origin (the mapping key inside the task)
-      # plus a fixed help_text paragraph, so the chain cannot collapse.
-      if (match = msg.match(/\ATask failed: Invalid variable name '(.*)'\.\z/)) &&
-         source_task.module_name.try { |name| name.split(".").last } == "set_fact"
-        key = match[1]
-        inner = "Invalid variable name '#{key}'."
+      # set_fact's (and set_stats' `data` keys') validate_variable_name
+      # failure: Ansible's cause carries the invalid key's own Origin
+      # (the mapping key inside the task) plus a fixed help_text
+      # paragraph, so the chain cannot collapse. A non-string YAML key
+      # (issue #2673) arrives marked - `_ansible_varname_key` on the
+      # result names its type class: "origin" for the loader-tagged
+      # types (int/float/date/datetime - the key's Origin, located by
+      # the key's own text), "unknown" for a bool key (real's loader
+      # passes bool singletons untagged, so the cause prints
+      # `Origin: <unknown>` plus the key's text), and "none" for a None
+      # key (no Origin block at all; the help text joins the cause line
+      # - ErrorBlock renders a Node with help_text and no
+      # source_context exactly that way). The inner text is the msg's
+      # own validate text, which already carries the type name.
+      # The msg reaching here may be the bare detail ("Invalid variable
+      # name ...", handed over via _ansible_error_detail by set_stats'
+      # executor-side failure) rather than the fatal msg's
+      # "Task failed: "-prefixed form - accept both.
+      if msg.match(/\A(?:Task failed: )?Invalid variable name /) &&
+         (short = source_task.module_name.try { |name| name.split(".").last }) &&
+         (short == "set_fact" || short == "set_stats")
+        inner = msg.sub(/\ATask failed: /, "")
         root = ErrorBlock::Node.new("Task failed.", source_context: origin)
-        if key_origin = mapping_key_origin(source_task, key)
-          cause = ErrorBlock::Node.new(inner, source_context: key_origin,
-            help_text: "Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.")
-        else
-          cause = ErrorBlock::Node.new(inner)
-        end
+        help = "Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores."
+        key_kind = result["_ansible_varname_key"]?.try(&.as_s?)
+        key_text = result["_ansible_varname_text"]?.try(&.as_s?)
+        key_written = result["_ansible_varname_written"]?.try(&.as_s?)
+        cause = case key_kind
+                when "unknown"
+                  ErrorBlock::Node.new(inner, source_context: "Origin: <unknown>\n\n#{key_text}", help_text: help)
+                when "none"
+                  ErrorBlock::Node.new(inner, help_text: help)
+                else
+                  # The scan text is the key's AS-WRITTEN spelling, never
+                  # its rendered value: a rendered "1" would match an
+                  # earlier literal {1: 2} task's key line and point the
+                  # cause at the wrong task (issue #2673 - the templated
+                  # "{{ 1 }}" key's Origin is its own template text).
+                  # A marker-keyed failure carries no such spelling (the
+                  # plugin rendered it), so the quoted display name is
+                  # the scan fallback - exact for literal keys, and for
+                  # templated ones the scan's needle set includes the
+                  # rendered text inside the template braces.
+                  quoted = inner.match(/Invalid variable name '(.*)'(?: of type .*)?\.\z/)
+                  scan_text = key_written || key_text || (quoted ? quoted[1] : inner)
+                  if (key_origin = mapping_key_origin(source_task, scan_text))
+                    ErrorBlock::Node.new(inner, source_context: key_origin, help_text: help)
+                  else
+                    ErrorBlock::Node.new(inner)
+                  end
+                end
         ErrorBlock.emit(root.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
         return
       end
@@ -2848,8 +2885,12 @@ module Krikri
         line = lines[idx]
         at = needles.compact_map { |needle| line.index(needle) }.min?
         next unless at
-        # only a mapping key: nothing but whitespace before it
-        next unless line[0...at].strip.empty?
+        before = line[0...at]
+        # Only a mapping key: nothing but whitespace before it (block
+        # style), or a flow-mapping opener/separator (issue #2673:
+        # `set_fact: {1: 2}` / `{10: 1, 2: 2}` - real's per-key Origin
+        # points at the key inside the flow mapping).
+        next unless before.strip.empty? || before.rstrip.ends_with?('{') || before.rstrip.ends_with?(',')
         return ErrorBlock.origin_context(path, idx + 1, at + 1)
       end
       nil

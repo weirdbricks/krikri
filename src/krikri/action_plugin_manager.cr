@@ -85,6 +85,7 @@ module Krikri
     # the demoted plain text every other action plugin gets - each for a
     # different reason, so keep their individual rationale at the call site.
     MARKER_KEPT_MODULES = Set{
+      "ansible.builtin.set_fact", "set_fact",
       "ansible.builtin.template", "template",
       "ansible.builtin.fail", "fail",
       "ansible.builtin.pause", "pause",
@@ -167,6 +168,11 @@ module Krikri
       # non-string YAML literal (see
       # SynchronizeActionPlugin#munging_literal_type_failure) and demotes
       # the markers itself once those probes are done.
+      # set_fact: opts out because its plugin decodes NATIVE_TYPED_PREFIX
+      # values itself (cacheable:/fact values) and, since issue #2673,
+      # reads each fact key's native YAML type behind
+      # VARNAME_KEY_TYPE_PREFIX - the demotion would erase both before
+      # validate_variable_name's refusal could name the key's type.
       unless MARKER_KEPT_MODULES.includes?(module_name)
         params = Krikri.strip_non_string_param_markers(params)
       end

@@ -113,6 +113,167 @@ module Krikri
   # real user data effectively impossible.
   BINARY_WIRE_PREFIX = "\u{E000}binary:"
 
+  # Prefix marking a param KEY (set_fact/set_stats args only) whose YAML
+  # literal was NOT a string: the JSON encoding of the key's native value
+  # rides behind the key's plain text in Task#params' Hash(String, String)
+  # wire, so `set_fact: {1: 2}` keeps the int-ness the wire's string keys
+  # would otherwise erase (issue #2673). ansible-core's
+  # validate_variable_name names that type in its refusal ("Invalid
+  # variable name '1' of type 'int'." - and bool/None keys render
+  # 'True'/'None' through Python str(), never the YAML spellings
+  # "true"/"" Crystal's YAML::Any#to_s gives here), and real's cause
+  # segment only carries the key's Origin for the types its YAML loader
+  # tags with one (int/float/date/datetime keys do; bool/None keys lose
+  # the tag when the loader's bool/None singletons pass through, so real
+  # prints `Origin: <unknown>` plus the key's own text for those, and a
+  # bare same-line help text with no Origin at all for None). Scoped to
+  # the two action plugins that call validate_variable_name on their arg
+  # keys (set_fact's fact names, set_stats' `data` keys): every other
+  # module's params keep the plain stringified keys they always had, so
+  # nothing else on the wire changes. The native payload is JSON text,
+  # which every demotion site already treats as plain key text, so a
+  # marker that reaches a consumer which never asks still reads as the
+  # key's string form.
+  VARNAME_KEY_TYPE_PREFIX = "\u{E000}varnamekey:"
+
+  # The JSON::Any behind a VARNAME_KEY_TYPE_PREFIX-marked param key, or
+  # nil for a plain string key. The payload is the key's YAML native
+  # value (int/float/bool/null, or a date/datetime rendered as its ISO
+  # text - JSON has no date type); the type NAME for a date-shaped
+  # payload comes from #varname_key_date_type.
+  def self.varname_key_native(key : String) : JSON::Any?
+    return nil unless key.starts_with?(VARNAME_KEY_TYPE_PREFIX)
+    body = key[VARNAME_KEY_TYPE_PREFIX.size..]
+    if sep = body.index('\u{E001}')
+      body = body[0...sep]
+    end
+    JSON.parse(body)
+  rescue
+    nil
+  end
+
+  # Marks a param key with its native YAML value's JSON encoding (see
+  # VARNAME_KEY_TYPE_PREFIX). A Time key (a YAML date/datetime mapping
+  # key) has no JSON form, so its ISO text rides as a JSON string and
+  # #varname_key_date_type tells it apart from a quoted string key.
+  def self.varname_key_marked(text : String, native : JSON::Any, written : String? = nil) : String
+    marked = VARNAME_KEY_TYPE_PREFIX + native.to_json + "\u{E001}" + text
+    written ? marked + "\u{E002}" + written : marked
+  end
+
+  # The key's AS-WRITTEN spelling behind a marked key (the raw YAML key
+  # text, template braces included), or nil when the marker carries none
+  # (a literal key - its wire text IS its written spelling - or an
+  # unmarked key). The cause-Origin scan needs the written spelling: a
+  # templated "{{ 1 }}" key rendered to "1" would otherwise match an
+  # earlier literal {1: 2} task's key line (issue #2673).
+  def self.varname_key_written(key : String) : String?
+    return nil unless key.starts_with?(VARNAME_KEY_TYPE_PREFIX)
+    sep = key.index('\u{E002}')
+    sep ? key[(sep + 1)..] : nil
+  end
+
+  # The key text behind a marked key (its plain wire spelling), or the
+  # key itself when unmarked.
+  def self.varname_key_text(key : String) : String
+    return key unless key.starts_with?(VARNAME_KEY_TYPE_PREFIX)
+    sep = key.index('\u{E001}')
+    return key[VARNAME_KEY_TYPE_PREFIX.size..] unless sep
+    text = key[(sep + 1)..]
+    written_at = text.index('\u{E002}')
+    written_at ? text[0...written_at] : text
+  end
+
+  # ansible-core's native_type_name() spelling for a non-string variable
+  # name (`of type '<this>'` in validate_variable_name's refusal), or nil
+  # for a string key - a string name never carries a type suffix there.
+  # A date/datetime payload is a name only when the key was a YAML Time
+  # (#varname_key_date_type); a quoted ISO string stays a string.
+  def self.varname_key_type_name(native : JSON::Any, key_text : String = "") : String?
+    # Decide from the payload value (the key's native JSON form - a
+    # YAML Time key's payload is its ISO text), never the wire text:
+    # python_yaml_time_text renders a bare date as exactly
+    # "YYYY-MM-DD" and a timestamp with a time part after it.
+    if (text = native.as_s?) && text.matches?(/\A\d{4}-\d{2}-\d{2}/)
+      return varname_key_date_type(text)
+    end
+    case native.raw
+    when Nil          then "NoneType"
+    when Bool         then "bool"
+    when Int64, Int32 then "int"
+    when Float64      then "float"
+    when Hash         then "dict"
+    when Array        then "list"
+    when String
+      # A bigint-sentinel payload is an int too wide for Int64 (see
+      # yaml_bigint.cr); any other string payload is a plain string
+      # name, which never carries a type suffix.
+      bigint_digits(native.as_s) ? "int" : nil
+    end
+  end
+
+  # 'date' / 'datetime' for a YAML Time mapping key (live-verified vs
+  # ansible-core 2.21.6: `set_fact: {2026-01-01: 1}` refuses with
+  # "Invalid variable name of type 'date'.", a timestamp with
+  # 'datetime'), nil for any other key text. The payload key text is the
+  # ISO rendering the parser stored: a bare date is date-only, anything
+  # carrying a 'T' time part is a datetime.
+  def self.varname_key_date_type(key_text : String) : String?
+    # A midnight datetime's ISO payload ("2026-01-01T00:00:00") carries
+    # a time part even though python_yaml_time_text renders a bare
+    # date/date-at-midnight identically - but the payload here is the
+    # marker's JSON form, whose bare-date rendering is date-only, so a
+    # 'T' separator OR any time text past the date means datetime. A
+    # space-separated clock ("2026-01-01 05:00:00") counts too - PyYAML
+    # resolves it to a datetime, never a date.
+    return nil unless key_text.matches?(/\A\d{4}-\d{2}-\d{2}/)
+    # A bare date's payload is exactly "YYYY-MM-DD"; anything longer
+    # carries a time part (a timestamp). Deciding from the payload -
+    # not the wire text, whose Crystal Time rendering appends
+    # " 00:00:00 UTC" even to a bare date - keeps 'date' for dates
+    # (live-verified vs 2.21.6).
+    key_text.size > 10 ? "datetime" : "date" # a time part (even 'T00:00:00') pushes past the 10-char date
+  end
+
+  # Separator + JSON payload suffix on set_stats' `data` param value (see
+  # VARNAME_KEY_TYPE_PREFIX): the `data` mapping's OWN keys are what
+  # set_stats' action validates (its `for (k, v) in data.items()` loop),
+  # and they travel inside the NATIVE_TYPED_PREFIX JSON value, whose keys
+  # Crystal's JSON text can only carry as strings - so each sub-key's
+  # native YAML value rides behind this suffix as
+  # {wire_text: native_json|{"$time": iso_text}} (issue #2673). The
+  # executor's set_stats decoder splits it back off before the JSON
+  # payload is parsed, so every other consumer of the value is untouched.
+  DATA_KEY_TYPES_SUFFIX = "\u{E001}datakeytypes:"
+
+  # The set_stats `data` value's key-type suffix payload, or nil when the
+  # value carries none (every non-literal shape). The payload is a JSON
+  # object mapping each wire key text to its native JSON value, with a
+  # YAML Time key recorded as {"$time": "<iso text>"}.
+  def self.data_key_types(value : String) : Hash(String, JSON::Any)?
+    at = value.index(DATA_KEY_TYPES_SUFFIX)
+    return nil unless at
+    parsed = JSON.parse(value[(at + DATA_KEY_TYPES_SUFFIX.size)..])
+    parsed.as_h?
+  rescue
+    nil
+  end
+
+  # ansible-core validate_variable_name's refusal text for one name,
+  # spelled exactly as utils/vars.py builds it (live-verified vs
+  # 2.21.6): scalar str/int/float/bool/None names are shown as
+  # `'<str(name)>'` and every non-string name gains ` of type '<type>'`;
+  # any other type (date/datetime/list/dict) is shown as a bare
+  # "Invalid variable name of type '<type>'.", with no name at all. The
+  # caller supplies the already-rendered display name and type name (or
+  # nil for a string name); quoting goes through ResultDisplay's
+  # Python-repr string, which is what f'{name!r}' does to the str()
+  # text here.
+  def self.invalid_variable_name_text(display : String, type_name : String?, repr_string : String -> String) : String
+    shown = type_name && !%w[int float bool NoneType].includes?(type_name) ? "Invalid variable name of type '#{type_name}'." : "Invalid variable name #{repr_string.call(display)}#{type_name ? " of type '#{type_name}'" : ""}."
+    shown
+  end
+
   # Executor-side encode: passes valid-UTF-8 text through untouched (the
   # common case - no behavior change), base64-wraps everything else.
   def self.encode_binary_wire_value(value : String) : String
@@ -250,11 +411,18 @@ module Krikri
   # the text they always did. Returns the same hash object when nothing is
   # marked (the common case - no copying).
   def self.strip_non_string_param_markers(params : Hash(String, String)) : Hash(String, String)
-    return params unless params.each_value.any? do |v|
-                           v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX)
-                         end
-    params.transform_values do |value|
-      strip_non_string_markers_in_value(value)
+    value_marked = params.each_value.any? do |v|
+      v.includes?(NON_STRING_PARAM_PREFIX) || v.includes?(NON_STRING_MEMBER_PREFIX)
+    end
+    key_marked = params.each_key.any? { |k| k.starts_with?(VARNAME_KEY_TYPE_PREFIX) }
+    return params unless value_marked || key_marked
+    stripped = value_marked ? params.transform_values { |value| strip_non_string_markers_in_value(value) } : params
+    return stripped unless key_marked
+    # A VARNAME_KEY_TYPE_PREFIX key demotes to its plain wire text (see
+    # the prefix's comment): consumers that never ask for the native key
+    # type see exactly the stringified key they always did.
+    stripped.each_with_object(Hash(String, String).new) do |(key, value), demoted|
+      demoted[varname_key_text(key)] = value
     end
   end
 

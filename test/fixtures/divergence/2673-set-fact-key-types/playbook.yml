@@ -1,0 +1,61 @@
+# Hand-written for issue #2673 (no generator/real-role source exists: the
+# krikri-playbook-generator only ever writes string fact keys, so no round
+# can reach a non-string key). Each task is the verbatim hand-written YAML
+# the issue names. See NOTES.md.
+---
+- name: 'set_fact non-string keys #2673'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Set_fact int key #2673'
+      ansible.builtin.set_fact:
+        1: 2
+      ignore_errors: true
+    - name: 'Set_fact bool key #2673'
+      ansible.builtin.set_fact:
+        true: 2
+      ignore_errors: true
+    - name: 'Set_fact null key #2673'
+      ansible.builtin.set_fact:
+        null: 2
+      ignore_errors: true
+    - name: 'Set_fact float key #2673'
+      ansible.builtin.set_fact:
+        1.5: 2
+      ignore_errors: true
+    - name: 'Set_fact string int key #2673'
+      ansible.builtin.set_fact:
+        '1': 2
+      ignore_errors: true
+    - name: 'Set_fact two int keys #2673'
+      ansible.builtin.set_fact:
+        10: 1
+        2: 2
+      ignore_errors: true
+    - name: 'Set_fact templated int key #2673'
+      ansible.builtin.set_fact:
+        "{{ 1 }}": 2
+      ignore_errors: true
+    - name: 'Set_fact templated bool key #2673'
+      ansible.builtin.set_fact:
+        "{{ true }}": 2
+      ignore_errors: true
+    - name: 'Set_fact templated none key #2673'
+      ansible.builtin.set_fact:
+        "{{ none }}": 2
+      ignore_errors: true
+    - name: 'Set_stats int data key #2673'
+      ansible.builtin.set_stats:
+        data:
+          1: 2
+      ignore_errors: true
+    - name: 'Set_stats bool data key #2673'
+      ansible.builtin.set_stats:
+        data:
+          true: 2
+      ignore_errors: true
+    - name: 'Set_stats null data key #2673'
+      ansible.builtin.set_stats:
+        data:
+          null: 2
+      ignore_errors: true

@@ -1564,7 +1564,38 @@ module Krikri
       aggregate = set_stats_boolean(params["aggregate"]?, default: true)
       per_host = set_stats_boolean(params["per_host"]?, default: false)
 
+      # set_stats validates every `data` key with validate_variable_name
+      # in insertion order, after `aggregate`/`per_host` are read (real's
+      # loop order - a bad bool option therefore fails first). A
+      # non-string YAML sub-key's type rides the DATA_KEY_TYPES_SUFFIX
+      # payload the parser appended to the `data` value (issue #2673):
+      # the refusal text is real's, and the marker keys travel on the
+      # result for ResultDisplay's cause segment (bool/None keys print
+      # `Origin: <unknown>` there, exactly as set_fact's do).
+      key_types = (raw_data = params["data"]?) ? Krikri.data_key_types(raw_data) : nil
       data.as_h.each do |key, value|
+        if native = key_types.try(&.[key]?)
+          type_name = if native.as_h? && native.as_h.has_key?("$time")
+                        Krikri.varname_key_date_type(native.as_h["$time"].as_s) || "date"
+                      else
+                        Krikri.varname_key_type_name(native, key)
+                      end
+          display = case raw = native.raw
+                    when Bool then raw ? "True" : "False"
+                    when Nil  then "None"
+                    else           key
+                    end
+          invalid = Krikri.invalid_variable_name_text(display, type_name, ->(text : String) { ResultDisplay.python_repr_string(text) })
+          return JSON.parse({
+            "changed"               => false,
+            "failed"                => true,
+            "msg"                   => "Task failed: #{invalid}",
+            "_ansible_action_level" => true,
+            "_ansible_error_detail" => invalid,
+            "_ansible_varname_key"  => type_name == "NoneType" ? "none" : (type_name == "bool" ? "unknown" : "origin"),
+            "_ansible_varname_text" => display,
+          }.to_json)
+        end
         CustomStats.set(key, value, aggregate, host.name, per_host)
       end
 
@@ -1586,7 +1617,14 @@ module Krikri
     # that merely looks like JSON - Ansible rejects that one.
     private def set_stats_data(raw : String) : JSON::Any?
       return nil unless raw.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-      JSON.parse(raw[Krikri::NATIVE_TYPED_PREFIX.size..])
+      # The DATA_KEY_TYPES_SUFFIX payload (issue #2673) is not part of
+      # the JSON document - split it off before parsing, exactly like
+      # every other consumer of this marked value.
+      body = raw[Krikri::NATIVE_TYPED_PREFIX.size..]
+      if at = body.index(Krikri::DATA_KEY_TYPES_SUFFIX)
+        body = body[0...at]
+      end
+      JSON.parse(body)
     rescue JSON::ParseException
       nil
     end

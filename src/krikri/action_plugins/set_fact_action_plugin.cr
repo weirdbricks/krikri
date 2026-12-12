@@ -47,7 +47,26 @@ module Krikri
       # and the `ansible_facts` dict a `register:` hands back carries its
       # keys sorted (a `{{ r.ansible_facts.keys() | list }}` read saw YAML
       # order here and alphabetical order on real).
-      fact_keys = @params.keys.reject { |key| control_param?(key) }.sort!
+      # Issue #2673: a key's native YAML type rides behind
+      # VARNAME_KEY_TYPE_PREFIX on the wire key (see param_sentinels.cr).
+      # Valid keys are never marked (a marked key is non-string by
+      # construction), so the marker only changes the refusal: its type
+      # name joins the text ("'1' of type 'int'"), its bool/None display
+      # renders through Python str() ('True'/'None', never the YAML
+      # "true"/"" spellings), and real's cause segment drops the key's
+      # Origin for bool/None keys - encoded on the result for
+      # ResultDisplay ("unknown" = the bodyless Origin: <unknown> plus
+      # the key's text, "none" = help text on the message line with no
+      # Origin at all). Ordering is real's sorted() over the NATIVE
+      # keys: same-type non-string keys sort numerically among
+      # themselves (2 before 10) while a mixed-type sort crashes in
+      # real's finalization before this plugin ever runs - that crash is
+      # deliberately not modelled here (nondeterministic operand order),
+      # so the demoted-text sort below is the only order a mixed
+      # valid+invalid set of DIFFERENT native types can reach, and it
+      # matches real's for the homogeneous sets real can actually sort.
+      raw_fact_keys = @params.keys.reject { |key| control_param?(Krikri.varname_key_text(key)) }
+      fact_keys = raw_fact_keys.sort_by { |key| fact_key_sort_key(key) }
       fact_keys.each do |key|
         # real validates EVERY fact key with validate_variable_name() and
         # fails on the first invalid one; the raised AnsibleError
@@ -55,9 +74,14 @@ module Krikri
         # "Task failed: " brief prefix (the error block's cause segment
         # then points at the key's own Origin with Ansible's help text -
         # see ResultDisplay's emit path).
-        unless valid_variable_name?(key)
+        native = Krikri.varname_key_native(key)
+        text = Krikri.varname_key_text(key)
+        unless native || valid_variable_name?(key)
           return ActionResult.final(Krikri.mark_failed_key_order(
             ActionResult.plugin_result_json(false, true, "Task failed: Invalid variable name '#{key}'."), FAILED_KEY_ORDER_EXCEPTION_FIRST))
+        end
+        if native
+          return native_key_failure(key, native, text)
         end
         facts[key] = coerce(@params[key])
       end
@@ -88,6 +112,42 @@ module Krikri
       # changed (live-verified vs 2.19.11 via `{{ r | to_json }}`).
       ActionResult.final(ActionResult.plugin_result_json(false, false, "", extra,
         key_order: ["ansible_facts", "failed", "changed"]))
+    end
+
+    # The sort tuple for one fact key (see the ordering comment in
+    # #execute): same-type non-string keys order numerically, string
+    # keys after them by text.
+    private def fact_key_sort_key(key : String) : {Int32, Float64, String}
+      text = Krikri.varname_key_text(key)
+      native = Krikri.varname_key_native(key)
+      return {5, 0.0, key} unless native
+      case native.raw
+      when Int64, Int32 then {0, native.as_i64.to_f, text}
+      when Float64      then {1, native.as_f, text}
+      when Bool         then {2, native.as_bool ? 1.0 : 0.0, text}
+      when Nil          then {3, 0.0, text}
+      else                   {4, 0.0, text}
+      end
+    end
+
+    # The validate_variable_name failure for one marked (non-string)
+    # fact key: real's refusal text plus the marker keys ResultDisplay's
+    # cause segment reads (see the ordering comment in #execute).
+    private def native_key_failure(key : String, native : JSON::Any, text : String) : ActionResult
+      type_name = Krikri.varname_key_type_name(native, text)
+      display = case raw = native.raw
+                when Bool then raw ? "True" : "False"
+                when Nil  then "None"
+                else           text
+                end
+      invalid = Krikri.invalid_variable_name_text(display, type_name, ->(t : String) { ResultDisplay.python_repr_string(t) })
+      extra = {
+        "_ansible_varname_key"     => JSON::Any.new(type_name == "NoneType" ? "none" : (type_name == "bool" ? "unknown" : "origin")),
+        "_ansible_varname_text"    => JSON::Any.new(display),
+        "_ansible_varname_written" => JSON::Any.new(Krikri.varname_key_written(key) || text),
+      }
+      ActionResult.final(Krikri.mark_failed_key_order(
+        ActionResult.plugin_result_json(false, true, "Task failed: #{invalid}", extra), FAILED_KEY_ORDER_EXCEPTION_FIRST))
     end
 
     # boolean(..., strict=True)'s verdict for a value #strict_boolean_error
