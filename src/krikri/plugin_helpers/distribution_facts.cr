@@ -229,7 +229,7 @@ module Krikri
       # - first success sets variety/path/parsed and stops; if NOTHING
       #   parses the file_* facts stay unset (Ansible's own
       #   behavior - the keys are simply never written).
-      def self.distribution_file_facts(distro_id : String) : Hash(String, String | Bool)?
+      def self.distribution_file_facts(distro_id : String, debian_version_content : String? = nil) : Hash(String, String | Bool)?
         OSDIST_LIST.each do |name, path|
           content = File.exists?(path) ? File.read(path).strip("\"' \n\t") : ""
           # allowempty: VMwareESX and Arch's /etc/arch-release may be empty
@@ -260,16 +260,7 @@ module Krikri
               # so "parsed" is exactly "refine_debian matched".
               if overrides = refine_debian(content)
                 parsed = true
-                # Only the Debian/Raspbian branch reports a minor version in
-                # real, and it greps /etc/debian_version for it. Every other
-                # distro (Rocky included) has no such key, so synthesizing one
-                # from VERSION_ID printed an extra line in buluma.debug's
-                # `debug: var: vars` transcript (issue #2290).
-                if overrides["ansible_distribution"]? == "Debian" &&
-                   (debian_version = read_debian_version) &&
-                   (m = debian_version.match(/(\d+)\.(\d+)/))
-                  overrides["ansible_distribution_minor_version"] = m[2]
-                end
+                apply_debian_minor_version(overrides, content, debian_version_content || read_debian_version)
               end
             when "Amazon"
               if content.includes?("Amazon")
@@ -364,6 +355,35 @@ module Krikri
           namespaced[key.starts_with?("ansible_") ? key : "ansible_#{key}"] = value
         end
         namespaced
+      end
+
+      # Debian/Raspbian-only minor version from /etc/debian_version plus the
+      # full version real derives from it. Real's parse sets only the minor;
+      # its generic guess is already the fuller string because
+      # distro.version(best=True) reads /etc/debian_version for Debian, so
+      # krikri's parse - which supplies the version itself - must append the
+      # minor or it stays at the bare os-release VERSION_ID ("13" where real
+      # ansible-core 2.21.6 on Debian trixie reports "13.7", issue #2679).
+      # Appending only when the current version is exactly the matching
+      # major keeps derivatives whose version is unrelated (LMDE's "7"
+      # against a 13.x debian_version) and versions already carrying a
+      # minor untouched, so rolling/other distros cannot regress here.
+      #
+      # Every other distro (Rocky included) has no minor key at all in real,
+      # so synthesizing one from VERSION_ID printed an extra line in
+      # buluma.debug's `debug: var: vars` transcript (issue #2290).
+      def self.apply_debian_minor_version(overrides : Hash(String, String), content : String, debian_version : String?) : Nil
+        return unless overrides["ansible_distribution"]? == "Debian"
+        return unless debian_version
+        m = debian_version.match(/(\d+)\.(\d+)/)
+        return unless m
+        overrides["ansible_distribution_minor_version"] = m[2]
+        current = overrides["ansible_distribution_version"]? ||
+                  content.match(/VERSION_ID="?([^"\n]+)"?/).try(&.[1])
+        if current && current == m[1] && !m[2].empty?
+          overrides["ansible_distribution_version"] = "#{current}.#{m[2]}"
+        end
+        nil
       end
 
       # /etc/debian_version's first line, or nil when the file is not there -

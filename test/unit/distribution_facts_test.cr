@@ -88,6 +88,50 @@ describe Krikri::PluginHelpers::DistributionFacts do
     end
   end
 
+  describe ".apply_debian_minor_version" do
+    # Real ansible-core 2.21.6 on Debian trixie (VERSION_ID="13",
+    # /etc/debian_version "13.7") reports distribution_version "13.7" -
+    # its generic guess uses distro.version(best=True), which reads
+    # /etc/debian_version for Debian, while its file parse sets only the
+    # minor. Krikri's parse supplies the version itself, so it must append
+    # the minor (issue #2679) - pinning "13.7" here, not bare "13".
+    it "appends the /etc/debian_version minor to a bare Debian major version" do
+      overrides = {"ansible_distribution" => "Debian"} of String => String
+      content = "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nVERSION_ID=\"13\"\nID=debian\n"
+      Krikri::PluginHelpers::DistributionFacts.apply_debian_minor_version(overrides, content, "13.7")
+      overrides["ansible_distribution_version"].must_equal("13.7")
+      overrides["ansible_distribution_minor_version"].must_equal("7")
+    end
+
+    it "leaves a derivative version unrelated to debian_version untouched" do
+      overrides = {"ansible_distribution" => "Debian"} of String => String
+      content = "PRETTY_NAME=\"LMDE 7 (gigi)\"\nVERSION_ID=\"7\"\nID=linuxmint\n"
+      Krikri::PluginHelpers::DistributionFacts.apply_debian_minor_version(overrides, content, "13.0")
+      overrides.has_key?("ansible_distribution_version").must_equal(false)
+      overrides["ansible_distribution_minor_version"].must_equal("0")
+    end
+
+    it "does not append when the version already carries a minor" do
+      overrides = {"ansible_distribution" => "Debian", "ansible_distribution_version" => "13.7"} of String => String
+      Krikri::PluginHelpers::DistributionFacts.apply_debian_minor_version(overrides, "VERSION_ID=\"13.7\"\n", "13.7")
+      overrides["ansible_distribution_version"].must_equal("13.7")
+    end
+
+    it "sets no minor and no version without a debian_version" do
+      overrides = {"ansible_distribution" => "Debian"} of String => String
+      Krikri::PluginHelpers::DistributionFacts.apply_debian_minor_version(overrides, "VERSION_ID=\"13\"\n", nil)
+      overrides.has_key?("ansible_distribution_minor_version").must_equal(false)
+      overrides.has_key?("ansible_distribution_version").must_equal(false)
+    end
+
+    it "does not touch non-Debian branches (rolling/other distros)" do
+      overrides = {"ansible_distribution" => "Ubuntu", "ansible_distribution_version" => "22.04"} of String => String
+      Krikri::PluginHelpers::DistributionFacts.apply_debian_minor_version(overrides, "VERSION_ID=\"22.04\"\n", "13.7")
+      overrides["ansible_distribution_version"].must_equal("22.04")
+      overrides.has_key?("ansible_distribution_minor_version").must_equal(false)
+    end
+  end
+
   describe ".namespaced_file_facts" do
     # A RedHat-family parse (Rocky's /etc/redhat-release) is the shape that
     # used to leak bare keys into the fact store and make an author var named
