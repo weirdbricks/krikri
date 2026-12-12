@@ -220,6 +220,7 @@ module Krikri
     INVENTORY = "inventory.ini"
     FLAGS     = "flags.txt"
     ENV_FILE  = "env.txt"
+    UMASK     = "umask.txt"
 
     # The case's recorded result, not part of its input. Never copied into a
     # scratch run and never fed back into a capture.
@@ -232,6 +233,26 @@ module Krikri
       path = File.join(case_dir, FLAGS)
       return [] of String unless File.exists?(path)
       File.read_lines(path).map(&.strip).reject(&.empty?)
+    end
+
+    # A module's new file is 0666 & ~umask, and the corpus runs under
+    # whatever umask its developer's shell has - so a case that pins that
+    # mode (archive's dest, issue #2545) states the umask it needs here, as
+    # one octal line. Returned nil for the usual umask-independent case.
+    def self.umask(case_dir : String) : Int32?
+      path = File.join(case_dir, UMASK)
+      return unless File.exists?(path)
+      File.read(path).strip.to_i?(base: 8)
+    end
+
+    # The command/argv pair that runs *binary* under *umask*. The umask is
+    # applied to the engine child only, never to the suite process, whose
+    # process-wide umask would leak across worker fibers - the same
+    # `/bin/sh -c` wrapper PluginSpecHelper uses. A case without umask.txt
+    # runs the plain command.
+    def self.run_command(binary : String, args : Array(String), umask : Int32?) : {String, Array(String)}
+      return {binary, args} unless umask
+      {"/bin/sh", ["-c", "umask #{umask.to_s(8).rjust(3, '0')} && exec \"$0\" \"$@\"", binary] + args}
     end
 
     # Copy a case's INPUT (everything but RECORDED) into *work_dir*, which must

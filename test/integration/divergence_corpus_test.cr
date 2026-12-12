@@ -87,10 +87,15 @@ private def replay_divergence_case(issue : Int32, slug : String) : String
   # optional flags.txt/inventory.ini decide the argv, HOME is the case's own
   # scratch dir (a `~/...` path must never reach the developer's real home),
   # an optional env.txt may move the case's own environment, and the
-  # fact-gathering env vars are cleared.
-  Process.run(
+  # fact-gathering env vars are cleared. An optional umask.txt applies that
+  # umask to the engine child only.
+  command, args = Krikri::DivergenceCase.run_command(
     DIVERGENCE_BINARY,
     Krikri::DivergenceCase.run_args(dir),
+    Krikri::DivergenceCase.umask(dir))
+  Process.run(
+    command,
+    args,
     output: stdout,
     error: stderr,
     chdir: dir,

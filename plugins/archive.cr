@@ -840,9 +840,12 @@ module Krikri
       # changed forever (issue #912). A dest that does not exist yet is
       # created at open(2)'s 0666 & ~umask with this process's own
       # context - the same file real's tarfile/zipfile call creates.
+      # The perm is explicit because Crystal's File.open defaults to 0644,
+      # which drops the umask's group-write bit: under umask 002 real's
+      # tarfile/zipfile left 0664 but krikri left 0644 (issue #2545).
       begin
         File.open(tmp_dest, "r") do |source|
-          File.open(dest, "w") { |target| IO.copy(source, target) }
+          File.open(dest, "w", 0o666) { |target| IO.copy(source, target) }
         end
       rescue ex : File::Error
         File.delete?(tmp_dest)

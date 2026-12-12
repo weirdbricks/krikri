@@ -87,11 +87,13 @@ end
 
 # Run the ansible binary in the scratch copy and return its streams plus exit
 # status. `env` carries the scratch HOME, the cleared fact-gathering variables
-# and the PYTHONPATH pin.
-def capture_run(work_dir : String, args : Array(String), env : Hash(String, String?)) : {String, String, Int32}
+# and the PYTHONPATH pin; `umask` is the case's own umask.txt, applied to this
+# child only so both the recording and every replay see the same file modes.
+def capture_run(work_dir : String, args : Array(String), env : Hash(String, String?), umask : Int32? = nil) : {String, String, Int32}
   stdout = IO::Memory.new
   stderr = IO::Memory.new
-  status = Process.run(capture_ansible_bin, args,
+  command, argv = Krikri::DivergenceCase.run_command(capture_ansible_bin, args, umask)
+  status = Process.run(command, argv,
     output: stdout, error: stderr, chdir: work_dir, env: env)
   {stdout.to_s, stderr.to_s, status.exit_code}
 rescue ex : File::NotFoundError | File::Error
@@ -138,7 +140,8 @@ begin
     exit 2
   end
 
-  stdout, stderr, rc = capture_run(work, Krikri::DivergenceCase.run_args(work), env)
+  stdout, stderr, rc = capture_run(work, Krikri::DivergenceCase.run_args(work), env,
+    Krikri::DivergenceCase.umask(work))
   transcript = Krikri::DivergenceTranscript.combine(stdout, stderr, work)
   expected_path = File.join(case_dir, "expected.out")
   File.write(expected_path, transcript)
