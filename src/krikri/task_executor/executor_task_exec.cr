@@ -1434,24 +1434,127 @@ module Krikri
         Process.exit(1)
       end
 
-      # Ansible's group_by.py: the key is ONE group name (spaces become `-`,
-      # never split on commas) and parents defaults to ["all"]; its
-      # result is exactly {changed, add_group, parent_groups} (the strategy
-      # then flips changed to true when the group or host membership is
-      # new). The registered result carries no msg/groups keys.
-      group_name = key.gsub(' ', '-')
+      # Ansible's group_by.py: the key is ONE group name (never split on
+      # commas) and parents defaults to ["all"]; its result is exactly
+      # {changed, add_group, parent_groups}, with spaces dashed in those
+      # two reported fields only. The name it hands the inventory is the
+      # RAW key - Group()'s to_safe_group_name then keeps it verbatim
+      # under its `never` default and merely warns - so a key
+      # `web grp tier` creates a group literally named `web grp tier`
+      # (`group_names`/`groups` report it that way) while the registered
+      # result says `web-grp-tier` (live-verified vs 2.21.6).
+      add_group_name = key.gsub(' ', '-')
       explicit_parents = params["parents"]?.try(&.split(",").map(&.strip).reject(&.empty?))
       parent_names = (explicit_parents || ["all"]).map(&.gsub(' ', '-'))
 
       changed = false
+      group_name = key
+      unless inventory.groups.has_key?(group_name)
+        group_name = safe_group_name(group_name)
+        inventory.get_or_create_group(group_name)
+      end
       group = inventory.get_or_create_group(group_name)
-      unless group.hosts.has_key?(host.name)
+
+      # Real's add_dynamic_group creates a missing parent group (a change
+      # in its own right) before linking the child under it, so naming a
+      # brand-new parent for a group the host already belongs to still
+      # prints `changed:` (live-verified vs 2.21.6).
+      parent_names.each do |parent_name|
+        next if inventory.groups.has_key?(parent_name)
+        inventory.get_or_create_group(safe_group_name(parent_name))
+        changed = true
+      end
+      parent_names.each do |parent_name|
+        parent = inventory.groups[parent_name]?
+        next unless parent
+        # add_child_group's own graph guards: a self-edge and any edge
+        # that would close a cycle fail the task instead of being stored
+        # (live-verified vs 2.21.6 with `key: all`, whose default
+        # parents: [all] is a self-edge, and with a key whose parent is
+        # already one of its children).
+        if parent_name == group_name
+          return Krikri.add_host_inventory_failure("can't add group to itself")
+        end
+        if group_reaches?(inventory, group_name, parent_name)
+          return Krikri.add_host_inventory_failure(
+            "Adding group '#{group_name}' as child to '#{parent_name}' creates a recursive dependency loop.")
+        end
+        # krikri's inventory resolves 'all' implicitly (get_hosts and
+        # build_groups special-case it) and every inventory-sourced
+        # group is an 'all' child in real, so that one edge already
+        # holds - materializing it would report a change real does not
+        # see, whether the parent came from the default or was written
+        # out (`parents: [all]`, live-verified vs 2.21.6).
+        next if parent_name == "all"
+        new_link = !parent.children.includes?(group_name)
+        parent.add_child(group_name)
+        changed = true if new_link
+      end
+
+      # Transitive membership: a key naming a parent group the host only
+      # reaches through one of its children is NOT a change in real
+      # (group.get_hosts() already lists the host), and real's own
+      # group.add_host is skipped there (live-verified vs 2.21.6).
+      unless inventory.hosts_in_group(group_name).any? { |member| member.name == host.name }
         group.add_host(host)
         changed = true
       end
-      explicit_parents.try &.each { |parent_name| inventory.get_or_create_group(parent_name.gsub(' ', '-')).add_child(group_name) }
 
-      JSON.parse({"changed" => changed, "add_group" => group_name, "parent_groups" => parent_names, "failed" => false}.to_json)
+      JSON.parse({"changed" => changed, "add_group" => add_group_name, "parent_groups" => parent_names, "failed" => false}.to_json)
+    end
+
+    # ansible-core's INVALID_VARIABLE_NAMES (`^[\d\W]|[^\w]`, with
+    # Python's Unicode-aware \w, hence UCP) and the two
+    # to_safe_group_name warnings. Only a NEWLY created group runs the
+    # check, which is why the caller passes a name here only when it is
+    # about to add that group.
+    private GROUP_NAME_INVALID_CHARS = Regex.new("(*UCP)^[\\d\\W]|[^\\w]")
+    private GROUP_NAME_KEPT_WARNING = "Invalid characters were found in group names but not replaced, use -vvvv to see details"
+    private GROUP_NAME_REPLACED_WARNING = "Invalid characters were found in group names and automatically replaced, use -vvvv to see details"
+
+    # ansible.cfg's [defaults] force_valid_group_names / the
+    # ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS override; documented values
+    # are always|never|ignore|silently, default `never`.
+    private def transform_invalid_group_chars : String
+      raw = ENV["ANSIBLE_TRANSFORM_INVALID_GROUP_CHARS"]? ||
+            Krikri::AnsibleConfig.get("defaults", "force_valid_group_names") ||
+            "never"
+      raw.strip.downcase
+    end
+
+    # The name a NEW group is stored under: real's to_safe_group_name
+    # replaces invalid characters only under always/silently and
+    # otherwise keeps the name as given, warning unless silenced.
+    # ResultDisplay's shared dedupe prints the line once per run, exactly
+    # like the Display.warning that raised it.
+    private def safe_group_name(name : String) : String
+      return name unless GROUP_NAME_INVALID_CHARS.matches?(name)
+
+      case transform_invalid_group_chars
+      when "always"
+        ResultDisplay.emit_display_warning(GROUP_NAME_REPLACED_WARNING)
+        name.gsub(GROUP_NAME_INVALID_CHARS, "_")
+      when "silently"
+        name.gsub(GROUP_NAME_INVALID_CHARS, "_")
+      when "ignore"
+        name
+      else
+        ResultDisplay.emit_display_warning(GROUP_NAME_KEPT_WARNING)
+        name
+      end
+    end
+
+    # Whether *target* is reachable from *group_name* through children
+    # links - the graph test behind add_child_group's
+    # recursive-dependency refusal.
+    private def group_reaches?(inventory : Inventory, group_name : String, target : String,
+                               seen = Set(String).new) : Bool
+      return false unless seen.add?(group_name)
+      children = inventory.groups[group_name]?.try(&.children) || return false
+
+      children.any? do |child|
+        child == target || group_reaches?(inventory, child, target, seen)
+      end
     end
 
     # set_stats: - same "no uploaded plugin binary" category as
