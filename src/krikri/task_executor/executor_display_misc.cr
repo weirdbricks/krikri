@@ -1072,8 +1072,8 @@ module Krikri
         # async_wrapper end() dict carries none; the old "Job started:
         # <jid>" msg key is not something Ansible's LOCAL shape produces).
         # Ansible's registered result also carries ansible_facts + warnings
-        # from interpreter discovery on that first module contact - no
-        # krikri equivalent, a known set gap.
+        # from interpreter discovery on that first module contact; the
+        # caller stamps them (issue #2680).
         return JSON.parse({
           "failed"         => false,
           "started"        => true,

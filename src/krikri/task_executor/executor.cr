@@ -132,6 +132,11 @@ module Krikri
     # whether its /bin/sh words the miss the way dash does. One ssh round
     # trip per pair for the play.
     @interpreter_probe_cache = {} of String => {Bool, Bool}
+    # Per-connection-key discovery outcomes (issue #2680): real caches the
+    # discovered interpreter per connection, so a decorated module contact
+    # marks its key here and later contacts on the same connection - a
+    # looped task's items, a retried attempt - never re-discover.
+    @interpreter_discovery_done = Set(String).new
     # Per-host connection-keyword failures caught for the implicit
     # Gathering Facts task (a PlayContext post-validation error, see
     # gather_connection_password_failure): the report prints ansible's

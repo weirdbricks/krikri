@@ -1,0 +1,33 @@
+
+PLAY [Delegated hostvars carry extra vars and the discovery fact] **************
+
+TASK [First module contact on the delegate] ************************************
+changed: [k2680main -> k2680helper]
+
+TASK [Read the delegated result and both hostvars views] ***********************
+ok: [k2680main] => {
+    "msg": [
+        "r_facts={\"discovered_interpreter_python\": \"/usr/bin/python3.13\"}",
+        "r_warnings=[\"Host 'k2680main' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered.\"]",
+        "hv_extra=EXTRAVAL2680",
+        "hv_main_extra=EXTRAVAL2680",
+        "hv_facts={\"discovered_interpreter_python\": \"/usr/bin/python3.13\"}",
+        "hv_disc=/usr/bin/python3.13"
+    ]
+}
+
+TASK [Read the delegate set itself] ********************************************
+ok: [k2680main -> k2680helper] => {
+    "msg": [
+        "dv_extra=EXTRAVAL2680",
+        "dv_facts={\"discovered_interpreter_python\": \"/usr/bin/python3.13\"}",
+        "dv_disc=/usr/bin/python3.13",
+        "dv_hv_extra=EXTRAVAL2680",
+        "dv_hv_facts={\"discovered_interpreter_python\": \"/usr/bin/python3.13\"}"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+k2680main                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'k2680main' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

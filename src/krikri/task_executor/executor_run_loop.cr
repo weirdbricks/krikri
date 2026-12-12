@@ -3037,6 +3037,7 @@ module Krikri
         # an undefined value, 2.19-parity strictness fails the task on it.
         interpreted = attach_batch_step_invocation(task, steps[idx], interpreted, InvocationInjection.enabled?(vars_context))
         interpreted = shape_script_result(task, interpreted)
+        interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
         cache[task] = {apply_batch_build_changed_failed_when(task, interpreted, vars_context, host), vars_context}
       end
     end
@@ -4952,7 +4953,10 @@ module Krikri
         # hosts take the SSH fire-and-forget path inside execute_async
         # (needs the substitutor/become_user context the local path
         # re-derives itself).
-        return apply_changed_failed_when(task, execute_async(task, exec_host, config, dispatch_vars, substitutor, substituted_become_user, context_first: exec_host == host), vars_context, host)
+        async_result = execute_async(task, exec_host, config, dispatch_vars, substitutor, substituted_become_user, context_first: exec_host == host)
+        poll_value = task.poll_seconds || AnsibleConfig.poll_interval
+        async_wrapped = !poll_value.nil? && poll_value > 0
+        return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, async_result, async_wrapped), vars_context, host)
       end
 
       # The arbitrary-Python-module runner: an unavailable module with a
@@ -4974,7 +4978,7 @@ module Krikri
         # controller-side result would carry under the setting's
         # resolution (see InvocationInjection).
         result = InvocationInjection.strip(result) unless InvocationInjection.enabled?(vars_context)
-        return apply_changed_failed_when(task, result, vars_context, host)
+        return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)
       end
 
       # An unported module family that imports a client library at MODULE
@@ -5005,7 +5009,7 @@ module Krikri
           perform_skip(task, host, item_label, defer_stats: defer_loop_stats, defer_display: false, item: nil)
           return nil
         end
-        return apply_changed_failed_when(task, result, vars_context, host)
+        return apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)
       end
 
       result = PluginManager.execute_plugin(
@@ -5030,7 +5034,7 @@ module Krikri
         exec_host.connection_host)
       result = shape_script_result(task, result)
       result = attach_invocation(task, substituted_params, result, InvocationInjection.enabled?(vars_context))
-      apply_changed_failed_when(task, result, vars_context, host)
+      apply_changed_failed_when(task, stamp_interpreter_discovery(task, host, exec_host, vars_context, result), vars_context, host)
     end
 
     # One definition, shared with the batcher's own raw exclusion

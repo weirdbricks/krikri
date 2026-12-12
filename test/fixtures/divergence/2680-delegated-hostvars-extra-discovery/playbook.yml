@@ -1,0 +1,28 @@
+---
+- name: 'Delegated hostvars carry extra vars and the discovery fact'
+  hosts: k2680main
+  gather_facts: false
+  tasks:
+  - name: 'First module contact on the delegate'
+    ansible.builtin.shell: echo hi
+    delegate_to: k2680helper
+    delegate_facts: true
+    register: r_delegated
+  - name: 'Read the delegated result and both hostvars views'
+    ansible.builtin.debug:
+      msg:
+        - "r_facts={{ r_delegated.ansible_facts | default('MISSING') | to_json }}"
+        - "r_warnings={{ r_delegated.warnings | default('MISSING') | to_json }}"
+        - "hv_extra={{ hostvars['k2680helper'].k2680_extra }}"
+        - "hv_main_extra={{ hostvars['k2680main'].k2680_extra }}"
+        - "hv_facts={{ hostvars['k2680helper'].ansible_facts | default('MISSING') | to_json }}"
+        - "hv_disc={{ hostvars['k2680helper'].ansible_facts.discovered_interpreter_python }}"
+  - name: 'Read the delegate set itself'
+    ansible.builtin.debug:
+      msg:
+        - "dv_extra={{ ansible_delegated_vars['k2680helper'].k2680_extra }}"
+        - "dv_facts={{ ansible_delegated_vars['k2680helper'].ansible_facts | default('MISSING') | to_json }}"
+        - "dv_disc={{ ansible_delegated_vars['k2680helper'].ansible_facts.discovered_interpreter_python }}"
+        - "dv_hv_extra={{ ansible_delegated_vars['k2680helper'].hostvars['k2680helper'].k2680_extra }}"
+        - "dv_hv_facts={{ ansible_delegated_vars['k2680helper'].hostvars['k2680helper'].ansible_facts | default('MISSING') | to_json }}"
+    delegate_to: k2680helper

@@ -707,6 +707,122 @@ module Krikri
       store.nil? || (store["ansible_python"]?.nil? && store["discovered_interpreter_python"]?.nil?)
     end
 
+    # Real stamps `ansible_facts.discovered_interpreter_python` and the
+    # discovery warning onto the FIRST module result per connection
+    # (issue #2680): the fact lands on the result only when the task was
+    # not delegated, or carried `delegate_facts: true`, while the warning
+    # rides every decorated result - a delegated-without-facts result
+    # keeps the warning but no fact, and the fact is then stored only on
+    # whichever store the fact_host rule names. Setup/gather_facts tasks
+    # already carry both from the gatherer, so they are left untouched.
+    private def stamp_interpreter_discovery(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any, async_wrapped : Bool = false) : JSON::Any
+      return result unless interpreter_discovery_applies?(task, vars_context)
+      # A polled async result is the async_status action's own dict, not
+      # the module's: real keeps the warning there but never nests the
+      # fact in it, while the fact still reaches the host's fact store
+      # (live-verified vs 2.21.6).
+      stamp_fact = !task.delegate_to || task.delegate_facts?
+      stamp = next_interpreter_discovery_stamp(task, host, exec_host, vars_context, stamp_fact)
+      return result unless stamp
+      facts_result, warnings, display_warnings = stamp
+      hash = result.as_h?.try(&.dup) || return result
+      if stamp_fact
+        # The fact host is the delegate under delegate_facts, the origin
+        # otherwise - the same store merge_ansible_facts will write to.
+        fact_host = (task.delegate_facts? && task.delegate_to) ? exec_host : host
+        store = (@facts[fact_host.name] ||= {} of String => JSON::Any)
+        store["discovered_interpreter_python"] = JSON::Any.new(facts_result)
+        unless async_wrapped
+          existing = hash["ansible_facts"]?.try(&.as_h?)
+          merged = (existing ? existing.dup : Hash(String, JSON::Any).new)
+          merged["discovered_interpreter_python"] = JSON::Any.new(facts_result)
+          hash["ansible_facts"] = JSON::Any.new(merged)
+        end
+      end
+      existing_warnings = hash["warnings"]?.try(&.as_a?).try(&.dup) || [] of JSON::Any
+      texts = existing_warnings.map { |entry| entry.as_s? || entry.to_s }
+      warnings.each do |warning|
+        next if texts.includes?(warning)
+        texts << warning
+        existing_warnings << JSON::Any.new(warning)
+      end
+      hash["warnings"] = JSON::Any.new(existing_warnings) unless existing_warnings.empty?
+      hash["_ansible_discovery_warning"] = JSON.parse(display_warnings.to_json) unless display_warnings.empty?
+      stamped = JSON::Any.new(hash)
+      @hv_generation += 1 if hash.has_key?("ansible_facts") || (stamp_fact && async_wrapped)
+      stamped
+    end
+
+    private def interpreter_discovery_applies?(task : Task, vars_context : Hash(String, JSON::Any)) : Bool
+      name = (task.action_name || task.module_name).split(".").last
+      return false if name.in?("raw", "script", "setup", "gather_facts", "debug", "assert", "fail", "pause", "set_fact", "set_stats", "group_by", "add_host", "reboot")
+      return false if ActionPluginManager.skips_module_dispatch?(task.module_name)
+      return false if PluginManager.controller_only?(task.module_name)
+      return false if task.unavailable_module
+      return false if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
+      return false if action_plugin_source_for(task)
+      true
+    rescue
+      false
+    end
+
+    private def discovered_stored_for?(host_name : String) : Bool
+      store = @facts[host_name]?
+      return true if store.try(&.has_key?("discovered_interpreter_python"))
+      @set_facts[host_name]?.try(&.has_key?("discovered_interpreter_python")) == true
+    end
+
+    private def next_interpreter_discovery_stamp(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), stamp_fact : Bool) : {String, Array(String), Array(String)}?
+      # The store this task's fact will land in is the gate: a delegated
+      # task without delegate_facts stamps nothing anywhere real caches
+      # from, so the next contact on that connection discovers again.
+      fact_host_name = (task.delegate_facts? && task.delegate_to) ? exec_host.name : host.name
+      return nil if discovered_stored_for?(fact_host_name)
+      key = interpreter_discovery_key(host, exec_host, vars_context) || return nil
+      return nil if @interpreter_discovery_done.includes?(key)
+      raw = vars_context["ansible_python_interpreter"]?
+      configured = nil
+      if raw
+        begin
+          configured = render_task_var_value(raw, vars_context, host.name).as_s?
+        rescue
+          return nil
+        end
+      end
+      return nil if configured && !configured.empty? && !configured.starts_with?("auto")
+      silent = configured.try(&.ends_with?("auto_silent")) == true
+      interpreter, found_any = FactsGatherer.discover_python_interpreter
+      warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent)
+      @interpreter_discovery_done << key if stamp_fact
+      {interpreter, warnings, display_warnings}
+    end
+
+    private def interpreter_discovery_key(host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any)) : String?
+      if exec_host != host
+        delegate_name = exec_host.name
+        delegate = literal_delegate_host(delegate_name)
+        stem = delegate_name
+        if delegate
+          %w[ansible_host ansible_ssh_host ansible_port ansible_ssh_port ansible_user ansible_ssh_user ansible_connection].each do |key|
+            stem = "#{stem}|#{key}=#{delegate.vars[key]?.try(&.to_json) || "-"}"
+          end
+        end
+        "delegate:#{stem}"
+      else
+        connection = (vars_context["ansible_connection"]?.try(&.as_s?) || "smart").downcase
+        if PluginManager.local_connection?(exec_host, vars_context)
+          "local"
+        elsif connection == "local"
+          "local"
+        else
+          conn = ConnectionSettings.resolve(host, vars_context)
+          "ssh:#{conn.conn_host}|#{conn.port}|#{conn.user}"
+        end
+      end
+    rescue
+      nil
+    end
+
     # Show execution recap
     private def merge_ansible_facts(host : Host, result : JSON::Any, high_precedence : Bool = false, task : Task? = nil) : Nil
       # Real applies a task's ansible_facts (and its set_fact value) only

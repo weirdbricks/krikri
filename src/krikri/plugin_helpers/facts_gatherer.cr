@@ -430,6 +430,19 @@ module Krikri
       parse_discovery_output(capture_merged("/bin/sh", ["-c", bootstrap]))
     end
 
+    # The {result-warnings, display-warnings} pair for one discovery run:
+    # the result copy is the bare message, the display copy carries the
+    # doclink help text, and an `auto_silent` run warns in neither shape.
+    def discovery_warning_messages(host_name : String, interpreter : String, found_any : Bool, silent : Bool) : {Array(String), Array(String)}
+      return {[] of String, [] of String} if silent
+      unless found_any
+        message = "No python interpreters found for host '#{host_name}' (tried #{interpreter_fallback_repr})."
+        return {[message], [message]}
+      end
+      message = "Host '#{host_name}' is using the discovered Python interpreter at '#{interpreter}', but future installation of another Python interpreter could cause a different interpreter to be discovered."
+      {[message], ["#{message} See https://docs.ansible.com/ansible-core/#{ANSIBLE_DOC_VERSION}/reference_appendices/interpreter_discovery.html for more information."]}
+    end
+
     # The FOUND/ENDFOUND parsing half of discover_interpreter: only
     # absolute paths count (ansible's `if interp.startswith('/')`), the
     # first one wins, and output that does not match the bootstrap
@@ -4044,13 +4057,13 @@ module Krikri
         python_bin, found_any = discover_python_interpreter
         discovered_interpreter = python_bin
         if !found_any
-          message = "No python interpreters found for host '#{host_name}' (tried #{interpreter_fallback_repr})."
-          discovery_warning_msgs << message
-          discovery_warnings << message
+          messages, displays = discovery_warning_messages(host_name, python_bin, false, false)
+          discovery_warning_msgs.concat(messages)
+          discovery_warnings.concat(displays)
         elsif first_gather
-          message = "Host '#{host_name}' is using the discovered Python interpreter at '#{python_bin}', but future installation of another Python interpreter could cause a different interpreter to be discovered."
-          discovery_warning_msgs << message
-          discovery_warnings << "#{message} See https://docs.ansible.com/ansible-core/#{ANSIBLE_DOC_VERSION}/reference_appendices/interpreter_discovery.html for more information."
+          messages, displays = discovery_warning_messages(host_name, python_bin, true, false)
+          discovery_warning_msgs.concat(messages)
+          discovery_warnings.concat(displays)
         end
         if interpreter_missing?(python_bin)
           return missing_interpreter_failure(python_bin)
