@@ -133,3 +133,98 @@ describe "set_fact cacheable/keys match Ansible 2.19.11 validation" do
     output.wont_include("Invalid variable name")
   end
 end
+
+describe "set_fact non-string keys name their YAML type (issue #2673)" do
+  # Live-verified vs ansible-core 2.21.6: validate_variable_name names a
+  # non-string key's type ('1' of type 'int', 'True' of type 'bool',
+  # 'None' of type 'NoneType', '1.5' of type 'float'), bool/null display
+  # through Python str() (never the YAML "true"/"" spellings - null used
+  # to report '' here), a bool cause prints `Origin: <unknown>` plus the
+  # key text, and a None cause joins the help text to the message line
+  # with no Origin at all. A quoted '1' stays typeless, and same-type
+  # multi-key order is real's numeric sorted() (2 before 10), not YAML
+  # order. The full byte transcripts live in the divergence corpus case
+  # 2673-set-fact-key-types; these assertions pin the residual shapes
+  # the corpus cannot carry (a date key names no display at all, a
+  # templated key's Origin is its own template line).
+  it "names int bool null float date and bigint keys with their types" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: sf int
+            set_fact: {1: 2}
+            ignore_errors: true
+          - name: sf bool
+            set_fact: {true: 2}
+            ignore_errors: true
+          - name: sf null
+            set_fact: {null: 2}
+            ignore_errors: true
+          - name: sf float
+            set_fact: {1.5: 2}
+            ignore_errors: true
+          - name: sf date
+            set_fact: {2026-01-01: 2}
+            ignore_errors: true
+          - name: sf big
+            set_fact: {99999999999999999999999: 2}
+            ignore_errors: true
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("[ERROR]: Task failed: Invalid variable name '1' of type 'int'.")
+    output.must_include("[ERROR]: Task failed: Invalid variable name 'True' of type 'bool'.")
+    output.must_include("Invalid variable name 'True' of type 'bool'.\nOrigin: <unknown>\n\nTrue\n")
+    output.must_include("[ERROR]: Task failed: Invalid variable name 'None' of type 'NoneType'.")
+    output.must_include("Invalid variable name 'None' of type 'NoneType'. Variable names must be strings starting")
+    output.must_include("[ERROR]: Task failed: Invalid variable name '1.5' of type 'float'.")
+    output.must_include("[ERROR]: Task failed: Invalid variable name of type 'date'.")
+    output.must_include("[ERROR]: Task failed: Invalid variable name '99999999999999999999999' of type 'int'.")
+    output.wont_include("Invalid variable name 'true' of type")
+    output.wont_include("Invalid variable name '' of type")
+  end
+
+  it "keeps a quoted numeric key typeless and orders same-type keys numerically" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: sf strnum
+            set_fact: {'1': 2}
+            ignore_errors: true
+          - name: sf two ints
+            set_fact: {10: 1, 2: 2}
+            ignore_errors: true
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("[ERROR]: Task failed: Invalid variable name '1'.")
+    output.wont_include("Invalid variable name '1' of type")
+    output.must_include("[ERROR]: Task failed: Invalid variable name '2' of type 'int'.")
+  end
+
+  it "names a templated key's rendered type at the template's own Origin" do
+    status, output = run_playbook(<<-YAML)
+      - hosts: localhost
+        connection: local
+        gather_facts: false
+        tasks:
+          - name: sf literal first
+            set_fact: {1: 2}
+            ignore_errors: true
+          - name: sf templated
+            set_fact: {"{{ 1 }}": 2}
+            ignore_errors: true
+      YAML
+
+    status.success?.must_equal(true)
+    output.must_include("[ERROR]: Task failed: Invalid variable name '1' of type 'int'.")
+    # The templated task's cause points at its own "{{ 1 }}" line, not
+    # at the earlier literal {1: 2} task's key: the excerpt under the
+    # second cause shows the template text itself.
+    output.must_include(%("{{ 1 }}": 2))
+  end
+end

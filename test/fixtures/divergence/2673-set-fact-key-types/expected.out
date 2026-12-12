@@ -1,0 +1,285 @@
+
+PLAY [set_fact non-string keys #2673] ******************************************
+
+TASK [Set_fact int key #2673] **************************************************
+[ERROR]: Task failed: Invalid variable name '1' of type 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: 'Set_fact int key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '1' of type 'int'.
+Origin: <WORK>/playbook.yml:12:9
+
+10     - name: 'Set_fact int key #2673'
+11       ansible.builtin.set_fact:
+12         1: 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '1' of type 'int'."}
+...ignoring
+
+TASK [Set_fact bool key #2673] *************************************************
+[ERROR]: Task failed: Invalid variable name 'True' of type 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         1: 2
+13       ignore_errors: true
+14     - name: 'Set_fact bool key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'True' of type 'bool'.
+Origin: <unknown>
+
+True
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'True' of type 'bool'."}
+...ignoring
+
+TASK [Set_fact null key #2673] *************************************************
+[ERROR]: Task failed: Invalid variable name 'None' of type 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         true: 2
+17       ignore_errors: true
+18     - name: 'Set_fact null key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'None' of type 'NoneType'. Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'None' of type 'NoneType'."}
+...ignoring
+
+TASK [Set_fact float key #2673] ************************************************
+[ERROR]: Task failed: Invalid variable name '1.5' of type 'float'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:22:7
+
+20         null: 2
+21       ignore_errors: true
+22     - name: 'Set_fact float key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '1.5' of type 'float'.
+Origin: <WORK>/playbook.yml:24:9
+
+22     - name: 'Set_fact float key #2673'
+23       ansible.builtin.set_fact:
+24         1.5: 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '1.5' of type 'float'."}
+...ignoring
+
+TASK [Set_fact string int key #2673] *******************************************
+[ERROR]: Task failed: Invalid variable name '1'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         1.5: 2
+25       ignore_errors: true
+26     - name: 'Set_fact string int key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '1'.
+Origin: <WORK>/playbook.yml:28:9
+
+26     - name: 'Set_fact string int key #2673'
+27       ansible.builtin.set_fact:
+28         '1': 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '1'."}
+...ignoring
+
+TASK [Set_fact two int keys #2673] *********************************************
+[ERROR]: Task failed: Invalid variable name '2' of type 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28         '1': 2
+29       ignore_errors: true
+30     - name: 'Set_fact two int keys #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '2' of type 'int'.
+Origin: <WORK>/playbook.yml:33:9
+
+31       ansible.builtin.set_fact:
+32         10: 1
+33         2: 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '2' of type 'int'."}
+...ignoring
+
+TASK [Set_fact templated int key #2673] ****************************************
+[ERROR]: Task failed: Invalid variable name '1' of type 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33         2: 2
+34       ignore_errors: true
+35     - name: 'Set_fact templated int key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '1' of type 'int'.
+Origin: <WORK>/playbook.yml:37:9
+
+35     - name: 'Set_fact templated int key #2673'
+36       ansible.builtin.set_fact:
+37         "{{ 1 }}": 2
+           ^ column 9
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '1' of type 'int'."}
+...ignoring
+
+TASK [Set_fact templated bool key #2673] ***************************************
+[ERROR]: Task failed: Invalid variable name 'True' of type 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         "{{ 1 }}": 2
+38       ignore_errors: true
+39     - name: 'Set_fact templated bool key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'True' of type 'bool'.
+Origin: <unknown>
+
+True
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'True' of type 'bool'."}
+...ignoring
+
+TASK [Set_fact templated none key #2673] ***************************************
+[ERROR]: Task failed: Invalid variable name 'None' of type 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:43:7
+
+41         "{{ true }}": 2
+42       ignore_errors: true
+43     - name: 'Set_fact templated none key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'None' of type 'NoneType'. Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'None' of type 'NoneType'."}
+...ignoring
+
+TASK [Set_stats int data key #2673] ********************************************
+[ERROR]: Task failed: Invalid variable name '1' of type 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45         "{{ none }}": 2
+46       ignore_errors: true
+47     - name: 'Set_stats int data key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name '1' of type 'int'.
+Origin: <WORK>/playbook.yml:50:11
+
+48       ansible.builtin.set_stats:
+49         data:
+50           1: 2
+             ^ column 11
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name '1' of type 'int'."}
+...ignoring
+
+TASK [Set_stats bool data key #2673] *******************************************
+[ERROR]: Task failed: Invalid variable name 'True' of type 'bool'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50           1: 2
+51       ignore_errors: true
+52     - name: 'Set_stats bool data key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'True' of type 'bool'.
+Origin: <unknown>
+
+True
+
+Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'True' of type 'bool'."}
+...ignoring
+
+TASK [Set_stats null data key #2673] *******************************************
+[ERROR]: Task failed: Invalid variable name 'None' of type 'NoneType'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55           true: 2
+56       ignore_errors: true
+57     - name: 'Set_stats null data key #2673'
+         ^ column 7
+
+<<< caused by >>>
+
+Invalid variable name 'None' of type 'NoneType'. Variable names must be strings starting with a letter or underscore character, and contain only letters, numbers and underscores.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Invalid variable name 'None' of type 'NoneType'."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=12  
+

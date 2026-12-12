@@ -2564,15 +2564,44 @@ module Krikri
     # RAW: Ansible never templates a register: value, so
     # `register: '{{ var }}'` is rejected whatever var resolves to
     # (webbylab.sources, round 900914).
-    def self.validate_register_name(value : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, prefix : String = "") : Nil
-      return if register_identifier?(value)
+    def self.validate_register_name(value : String, source_file : String? = nil, source_map : YamlSourceMap? = nil, prefix : String = "", native : YAML::Any? = nil) : Nil
+      # A register: dict is Ansible's projection form (`register: {foo:
+      # bar}` binds foo to bar's lookup); its KEYS are validated by
+      # validate_variable_name too, at their own positions (live-verified
+      # vs 2.21.6). A valid dict returns here and keeps the projections,
+      # whose execution this engine models separately.
+      # register: null is no register at all in real (`if value is
+      # None: return` in Task._validate_register) - the task runs, it
+      # does not refuse.
+      return if native && native.raw.nil?
+      if native && (mapping = native.as_h?)
+        mapping.each_key do |key|
+          validate_register_name(register_key_text(key), source_file, source_map, prefix, key)
+        end
+        return
+      end
+      # A non-string native is always invalid (validate_variable_name
+      # requires isinstance str) even when its text happens to read as an
+      # identifier - `register: true` stringifies to "true", which the
+      # identifier test alone would wave through.
+      early_type = register_name_type(native, value)[0]
+      return if early_type.nil? && register_identifier?(value)
 
       # ansible-core's validate_variable_name reports the rejected name as
       # f'name {str(name)!r}', so a backslash in it prints doubled
       # (devnullcake.redhat-subscription's `register: registration\`,
-      # issue #1218) and a name holding ' switches to double quotes.
-      quoted = ResultDisplay.python_repr_string(value)
-      message = "Invalid 'register' specified: Invalid variable name #{quoted}. " \
+      # issue #1218) and a name holding ' switches to double quotes. A
+      # non-string literal additionally names its type (issue #2673):
+      # `register: 1` refuses "...'1' of type 'int'.", a list/dict/date
+      # value drops the name entirely ("Invalid variable name of type
+      # 'list'."). Bool/None literals lose their YAML Origin tag in real
+      # (the loader's singletons carry none), so their segments print
+      # `Origin: <unknown>` plus the value, and a None value prints no
+      # Origin block at all with the help text on the message line
+      # (live-verified vs 2.21.6 for every type).
+      type_name, display = register_name_type(native, value)
+      invalid = Krikri.invalid_variable_name_text(display, type_name, ->(text : String) { ResultDisplay.python_repr_string(text) })
+      message = "Invalid 'register' specified: #{invalid} " \
                 "Variable names must be strings starting with a letter or underscore character, " \
                 "and contain only letters, numbers and underscores."
       # Ansible prints the Origin of the register VALUE (the opening
@@ -2584,16 +2613,62 @@ module Krikri
       render = nil
       if source_file && source_map && (pos = source_map.at?("#{prefix}/register"))
         origin = ErrorBlock.origin_context(File.expand_path(source_file), pos[0], pos[1])
-        cause_node = ErrorBlock::Node.new(
-          "Invalid variable name #{quoted}.",
-          source_context: origin,
-          help_text: "Variable names must be strings starting with a letter or underscore character, " \
-                     "and contain only letters, numbers and underscores.")
-        node = ErrorBlock::Node.new("Invalid 'register' specified.", source_context: origin)
+        help = "Variable names must be strings starting with a letter or underscore character, " \
+               "and contain only letters, numbers and underscores."
+        cause_node = case type_name
+                     when "bool"
+                       ErrorBlock::Node.new(invalid, source_context: "Origin: <unknown>\n\n#{display}", help_text: help)
+                     when "NoneType"
+                       ErrorBlock::Node.new("#{invalid} #{help}")
+                     else
+                       ErrorBlock::Node.new(invalid, source_context: origin, help_text: help)
+                     end
+        node = if type_name == "bool"
+                 ErrorBlock::Node.new("Invalid 'register' specified.", source_context: "Origin: <unknown>\n\n#{display}")
+               else
+                 ErrorBlock::Node.new("Invalid 'register' specified.", source_context: origin)
+               end
         node.with_chain(ErrorBlock::DIRECT_CAUSE, true, cause_node)
         render = "[ERROR]: " + ErrorBlock.format_event(node)
       end
       raise InvalidRegisterError.new(message, render)
+    end
+
+    # The wire text of one register-projection key: its Python str()
+    # spelling for the scalar key types (bool -> "True"), the YAML text
+    # otherwise (a date key cannot be a projection name anyway - it
+    # refuses by type).
+    private def self.register_key_text(key : YAML::Any) : String
+      case raw = key.raw
+      when Bool then raw ? "True" : "False"
+      when Nil  then "None"
+      else           key.to_s
+      end
+    end
+
+    # validate_variable_name's (type name, display text) for a register
+    # literal: a string value has no type name and displays as itself;
+    # a non-string scalar displays through Python str() (bool -> "True",
+    # None -> "None") and names its native type; a container or a YAML
+    # timestamp names 'list'/'dict'/'date'/'datetime' and displays
+    # nothing (the refusal drops its name entirely).
+    private def self.register_name_type(native : YAML::Any?, value : String) : {String?, String}
+      return {nil, value} unless native
+      case raw = native.raw
+      when Int64, Int32 then {"int", raw.to_s}
+      when Float64      then {"float", PyDump.py_float_repr(raw).downcase}
+      when Bool         then {"bool", raw ? "True" : "False"}
+      when Nil          then {"NoneType", "None"}
+      when Time
+        # A bare date renders date-only through Python's str(); any
+        # time part (even midnight) is a datetime - decide from the
+        # Python text, never Crystal's Time#to_s (which appends a UTC
+        # suffix to a bare date too).
+        {Krikri.python_yaml_time_text(raw).size > 10 ? "datetime" : "date", value}
+      when Array then {"list", value}
+      when Hash  then {"dict", value}
+      else            {nil, value}
+      end
     end
 
     # Python's str.isidentifier semantics, which is what Ansible's
@@ -5644,7 +5719,7 @@ module Krikri
       parse_common_task_attributes(task, task_hash, play, handler ? "Handler" : "Task", source_file, source_map, source_prefix, index)
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, index), v)
         register_value
       end
       # Task's own check_mode: wins; unset falls back to the ambient
@@ -7016,7 +7091,7 @@ module Krikri
       # raised "'<name>' is undefined" (issue #1081).
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
         register_value
       end
 
@@ -7044,7 +7119,7 @@ module Krikri
       # is registered like any other task's).
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
         register_value
       end
       task
@@ -7205,7 +7280,7 @@ module Krikri
       # reference raised "'vars_result.results' is undefined".
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
         register_value
       end
 
@@ -8779,7 +8854,7 @@ module Krikri
       # `when:` referencing the name failed with "'x' is undefined".
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
         register_value
       end
 
@@ -9182,7 +9257,7 @@ module Krikri
       # `when:` referencing the name failed with "'x' is undefined".
       task.register = task_hash["register"]?.try do |v|
         register_value = safe_yaml_to_string(v)
-        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index))
+        validate_register_name(register_value, source_file, source_map, task_source_prefix(source_prefix, source_index), v)
         register_value
       end
       parse_include_apply(task, role_args["apply"]?, source_file, source_map, source_prefix, source_index, action)
@@ -9470,6 +9545,70 @@ module Krikri
       Krikri::NON_STRING_PARAM_PREFIX + value.to_json
     end
 
+    # The wire key for one module param (see the VARNAME_KEY_TYPE_PREFIX
+    # comment in param_sentinels.cr, issue #2673): set_fact's arg keys are
+    # fact names real validates with validate_variable_name, so a
+    # non-string YAML key keeps its native type behind the marker;
+    # set_stats' own arg keys (data/per_host/aggregate) are option names,
+    # validated by its argspec instead, so they stay plain - the keys
+    # set_stats validates are the sub-keys INSIDE `data:`, recorded by
+    # #stats_data_key_types_json. Every other module's keys stay plain
+    # stringified, exactly as before.
+    private def self.param_wire_key(key : YAML::Any, module_name : String) : String
+      text = key.to_s
+      return text unless module_name == "ansible.builtin.set_fact"
+      case raw = key.raw
+      when String
+        # A too-wide integer literal arrives as a bigint-sentinel STRING
+        # (yaml_bigint.cr) - it IS an int to real, so it marks as one,
+        # payload digits and all, rather than falling through unmarked
+        # with the sentinel text as its wire key (issue #2673).
+        if digits = Krikri.bigint_digits(raw)
+          Krikri.varname_key_marked(digits, JSON::Any.new(digits.to_i64? || 0_i64))
+        else
+          text
+        end
+      when Time
+        # A YAML date/datetime key: no JSON form, so the payload is its
+        # ISO text as a JSON string and the type name ('date' vs
+        # 'datetime') is re-derived from that text at the refusal site.
+        Krikri.varname_key_marked(text, JSON::Any.new(Krikri.python_yaml_time_text(raw)))
+      when Int64, Int32, Float64, Bool, Nil
+        Krikri.varname_key_marked(text, JSON::Any.new(raw))
+      else
+        text
+      end
+    end
+
+    # set_stats' `data:` sub-keys' native YAML values, as the JSON
+    # payload behind Krikri::DATA_KEY_TYPES_SUFFIX on the `data` param
+    # value (issue #2673): set_stats' action validates every `data` key
+    # with validate_variable_name, but the sub-keys travel inside the
+    # param's NATIVE_TYPED_PREFIX JSON payload, whose keys can only be
+    # strings - so a non-string sub-key's type records here, keyed by its
+    # wire text. A YAML Time sub-key records as {"$time": iso} (JSON has
+    # no date type); a container sub-key records its JSON shape, which
+    # validate_variable_name reports by type alone.
+    private def self.stats_data_key_types_json(data : YAML::Any) : String
+      payload = Hash(String, JSON::Any).new
+      data.as_h.each do |key, _|
+        case raw = key.raw
+        when String then next
+        when Time
+          payload[key.to_s] = JSON.parse({"$time" => Krikri.python_yaml_time_text(raw)}.to_json)
+        when Int64, Int32, Float64, Bool, Nil
+          payload[key.to_s] = JSON::Any.new(raw)
+        else
+          begin
+            payload[key.to_s] = Vault.yaml_value_to_json(key)
+          rescue
+            next
+          end
+        end
+      end
+      payload.to_json
+    end
+
     private def self.parse_module_params(yaml : YAML::Any, module_name : String) : Hash(String, String)
       params = Hash(String, String).new
 
@@ -9477,6 +9616,18 @@ module Krikri
       if yaml.as_h?
         # Hash format: key-value pairs
         yaml.as_h.each do |key, value|
+          # The wire key for this param (issue #2673): for the two
+          # action plugins whose arg keys real validates as variable
+          # names (set_fact's fact names, set_stats' `data:` sub-keys -
+          # the latter ride the `data` param's native JSON payload, see
+          # #stats_data_key_types_json), a non-string YAML key keeps its
+          # native type behind VARNAME_KEY_TYPE_PREFIX so the plugin's
+          # validate_variable_name refusal can name it ('1' of type
+          # 'int', 'True' of type 'bool', ...). Every other module keeps
+          # the plain stringified key it always had: real's arg
+          # finalization sorts keys across types and crashes
+          # nondeterministically there, a shape no validate call names.
+          param_key = param_wire_key(key, module_name)
           if module_name == "ansible.builtin.assert" && key.to_s == "that"
             # `that:` is a list of independent condition strings (or, per
             # Ansible, a single bare string) - stringify_value's own
@@ -9493,7 +9644,7 @@ module Krikri
             # keeps the string shape real keeps.
             conditions = value.as_a?.try(&.map { |item| marked_list_member(item) }) ||
                          [value.raw.is_a?(String) ? stringify_value(value) : Krikri::NON_STRING_MEMBER_PREFIX + value.to_json]
-            params[key.to_s] = conditions.to_json
+            params[param_key] = conditions.to_json
           elsif module_name == "ansible.builtin.set_fact" && (value.as_a? || value.as_h?)
             # A literal list/dict-valued fact (`set_fact: my_list: ["a",
             # "b"]`, not a `{{ }}`-templated one) hits the exact same
@@ -9509,12 +9660,12 @@ module Krikri
             # items at all, and ran the task once with `item` undefined.
             # JSON-encoding here (like "that:") gives coerce's existing
             # leading-bracket check something real to detect.
-            params[key.to_s] = value.to_json
+            params[param_key] = value.to_json
           elsif module_name == "ansible.builtin.debug" && key.to_s == "msg" && (value.raw.is_a?(Int64) || value.raw.is_a?(Int32) || value.raw.is_a?(Float64) || value.raw.is_a?(Bool))
             # debug: msg: 1 / true / 1.5 prints the native YAML scalar (real
             # templates msg through the native-typing Templar); the strings-only
             # wire would otherwise turn it into "1"/"true"
-            params[key.to_s] = fact_literal_wire_value(value)
+            params[param_key] = fact_literal_wire_value(value)
           elsif module_name == "ansible.builtin.debug" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # debug: msg: <list-or-dict> keeps the container native the same
             # way the scalar branch above does: Ansible's debug action puts
@@ -9527,7 +9678,7 @@ module Krikri
             # Templated WHOLE values (`msg: "{{ list_var }}"`) are never
             # marked here - the executor's whole-span structural evaluation
             # owns their type, as for every other module.
-            params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
           elsif module_name == "ansible.builtin.assert" && key.to_s.in?({"fail_msg", "msg", "success_msg"}) && (value.as_a? || value.as_h? || value.raw.nil?)
             # assert's fail_msg/msg/success_msg (spec type
             # str_or_list_of_str) keep a LIST native the same way debug's
@@ -9542,7 +9693,7 @@ module Krikri
             # stays the string Ansible keeps. Templated WHOLE values are
             # never marked here - the executor's whole-span structural
             # evaluation owns their type, as for debug's msg.
-            params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
           elsif module_name == "ansible.builtin.fail" && key.to_s == "msg" && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # fail: msg keeps CONTAINER literals native too: Ansible's fail
             # action puts the task arg into result['msg'] verbatim, so
@@ -9559,7 +9710,7 @@ module Krikri
             # that never asks. Placed ahead of the generic
             # empty-list/dict-member-list/JSON branches so every fail msg
             # container takes this wire. Templated values are never marked.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif module_name.split('.').last == "uri" && key.to_s == "body" && (value.as_h? || value.as_a?)
             # uri.py hands a non-string body to json.dumps and only takes a
             # str verbatim, but the generic wire below flattens a mapping
@@ -9571,7 +9722,7 @@ module Krikri
             # reachable for plugins/uri.cr while every other body_format
             # (and the argspec checks) still sees the previous plain JSON
             # text (issue #1489).
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif module_name.split('.').last == "copy" && key.to_s == "content" && (value.as_h? || value.as_a?)
             # ansible-core's copy ACTION plugin json.dumps'es a dict/list
             # content before anything writes it (copy.py's `isinstance(
@@ -9584,7 +9735,7 @@ module Krikri
             # NON_STRING_PARAM_PREFIX keeps it reachable for
             # plugins/copy.cr while the argspec checks still see the
             # previous plain text (issue #1959).
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.set_stats" || module_name == "set_stats") && key.to_s == "data" && value.as_h?
             # set_stats is a controller-side ACTION plugin, and its `data`
             # is templated natively before the dict-shape check: a YAML
@@ -9594,7 +9745,11 @@ module Krikri
             # both shapes to the same JSON text, so the mapping rides
             # NATIVE_TYPED_PREFIX - the marker the executor's
             # #execute_set_stats decodes (issue #1242).
-            params[key.to_s] = Krikri::NATIVE_TYPED_PREFIX + value.to_json
+            # value.to_json would crash on a bool/null sub-key ("Can't
+            # convert Bool to a JSON object key") and drop the whole
+            # task; the recursive converter stringifies sub-keys instead
+            # (issue #2673) - the native sub-key types ride the suffix.
+            params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Vault.yaml_value_to_json(value).to_json + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
           elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
             # dnf/dnf5/yum's name: is type:list and state: carries
             # choices over the raw value, so a YAML mapping/list there
@@ -9609,7 +9764,7 @@ module Krikri
             # container reachable for the plugin's argspec checks while
             # every demotion site reduces it to the same plain text
             # anything else saw - the hostname seam above.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.hostname" || module_name == "hostname") && key.to_s.in?({"name", "use"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # hostname's name:/use: are type:str in its argument_spec, so
             # Ansible's check_type_str converts a YAML mapping/list with
@@ -9621,7 +9776,7 @@ module Krikri
             # native container reachable for the plugin's python_str_param
             # while every demotion site reduces it to the same plain text
             # anything else saw - the same seam add_host's name uses below.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"name", "hostname", "host"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # A dict/list-valued add_host name: Ansible's AddHost result
             # field validation rejects it as non-str, but the generic
@@ -9633,7 +9788,7 @@ module Krikri
             # `name: {a: b}` / `name: [a, b]` fail with
             # _AnsibleTaggedDict/_AnsibleTaggedList) while every demotion
             # site reduces it to the same plain text anything else saw.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.add_host" || module_name == "add_host") && key.to_s.in?({"groupname", "groups", "group"}) && value.as_a?
             # add_host iterates the LIST it is given as-is and only
             # comma-splits a plain STRING (add_host.py's `if
@@ -9648,7 +9803,7 @@ module Krikri
             # its strip()) and for the action plugin's own group parse,
             # while every demotion site still reduces it to the same
             # comma-joined text (live-verified vs 2.21.6, issue #2630).
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "community.general.flatpak" || module_name == "flatpak") && key.to_s.in?({"name", "remote", "method", "state", "executable", "no_dependencies"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array))
             # flatpak's name: is type:list (elements:str) and its
             # remote/method/state/executable options are type:str, so a YAML
@@ -9664,7 +9819,7 @@ module Krikri
             # native container reachable for FlatpakPlugin's own checks
             # while every demotion site reduces it to the same plain text
             # anything else saw - the hostname/dnf seam above.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif module_name == "ansible.builtin.set_fact" && fact_literal_scalar?(value)
             # A literal (non-templated) YAML SCALAR set_fact value keeps its
             # YAML type across the strings-only param wire the same way a
@@ -9684,7 +9839,7 @@ module Krikri
             # string. Templated values (any `{{`/`{%`/`{#` marker) are NOT
             # prefixed - they stay raw template text for the executor's own
             # whole-span structural evaluation, which owns their type.
-            params[key.to_s] = fact_literal_wire_value(value)
+            params[param_key] = fact_literal_wire_value(value)
           elsif (module_name == "ansible.mysql.mysql_db" || module_name == "community.mysql.mysql_db") && key.to_s == "name" && value.as_a?
             # `name:` is `type='list', elements='str'` in Ansible's
             # mysql_db (a multi-database run is a single task), so the
@@ -9695,7 +9850,7 @@ module Krikri
             # back into an Array(String) on the plugin side, the same
             # wire mysql_query's own `query:` list uses.
             names = value.as_a.map { |item| stringify_value(item) }
-            params[key.to_s] = names.to_json
+            params[param_key] = names.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") && key.to_s == "query" && value.as_a?
             # `query:` as a list of independent SQL statements (dev-sec
             # mysql_hardening's own "Ensure that there are no users
@@ -9711,7 +9866,7 @@ module Krikri
             # (mysql_query.py's own pre-connection check) instead of
             # stringifying the member and running it as SQL.
             statements = value.as_a.map { |item| marked_list_member(item) }
-            params[key.to_s] = statements.to_json
+            params[param_key] = statements.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") && key.to_s == "query" && value.as_h?
             # A mapping `query:` is rejected by mysql_query.py's own type
             # check ("the query option value must be a string or list,
@@ -9720,7 +9875,7 @@ module Krikri
             # exactly like a user-written SQL string, so the container
             # rides the whole-value marker instead (live-verified
             # ansible-core 2.21.6 + ansible.mysql 5.2.0).
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") &&
                 (key.to_s == "positional_args" || key.to_s == "named_args") &&
                 (value.as_a? || value.as_h?)
@@ -9738,7 +9893,7 @@ module Krikri
             # would equally fuse on every comma inside an SQL-bound
             # value. JSON-encoded here; MysqlQueryPlugin#bind_arguments
             # decodes it back on the plugin side.
-            params[key.to_s] =
+            params[param_key] =
               if list = value.as_a?
                 list.map { |item| stringify_value(item) }.to_json
               else
@@ -9758,7 +9913,7 @@ module Krikri
             # IniFilePlugin#parse_values_list decodes it back into an
             # Array(String) on the plugin side.
             entries = value.as_a.map { |item| stringify_value(item) }
-            params[key.to_s] = entries.to_json
+            params[param_key] = entries.to_json
           elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
                 {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
             # community.docker's docker_container takes `command` as an
@@ -9775,7 +9930,7 @@ module Krikri
             # containing a comma into two.
             # JSON-encoded here; DockerContainerPlugin's own
             # #literal_list_param decodes it back into an Array(String).
-            params[key.to_s] = docker_container_list_wire(value.as_a)
+            params[param_key] = docker_container_list_wire(value.as_a)
           elsif RAW_COMMAND_MODULES.includes?(module_name) && key.to_s == "argv" && value.as_a?
             # `argv:` (command:'s list form, Ansible's own way to
             # avoid shell quoting entirely) has the identical comma-
@@ -9787,7 +9942,7 @@ module Krikri
             # Array branch below. JSON-encoded here; command.cr's own
             # #parse_argv_list decodes it back into an Array(String).
             argv_items = value.as_a.map { |item| stringify_value(item) }
-            params[key.to_s] = argv_items.to_json
+            params[param_key] = argv_items.to_json
           elsif value.as_a?.try(&.empty?)
             # A literal empty-list param value (any module, any key -
             # Ansible keeps a literal YAML `[]` a natively-typed
@@ -9813,7 +9968,7 @@ module Krikri
             # literal and templated empty containers arrive
             # indistinguishable - and each plugin's own leading-bracket
             # JSON branch decodes both to no elements.
-            params[key.to_s] = "[]"
+            params[param_key] = "[]"
           elsif (scalar_container_wire = scalar_option_container_wire(module_name, key.to_s, value))
             # A non-string YAML container given to an option whose argspec
             # type is a scalar one - see #scalar_option_container_wire for
@@ -9821,7 +9976,7 @@ module Krikri
             # types carry it natively under NON_STRING_PARAM_PREFIX. Ahead of
             # the generic list branches below, whose comma-join/JSON wires
             # both erase the container shape the checkers report on.
-            params[key.to_s] = scalar_container_wire
+            params[param_key] = scalar_container_wire
           elsif (list = value.as_a?) && list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
             # A literal list carrying dict or nested-list members:
             # Ansible keeps every member natively typed (group_by's
@@ -9832,7 +9987,7 @@ module Krikri
             # dict-member case already took, now extended to nested-list
             # members (previously flattened away by stringify_value's
             # join).
-            params[key.to_s] = value.to_json
+            params[param_key] = value.to_json
           elsif (list = value.as_a?) && !list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
             # A literal non-empty YAML list without dict members - the
             # generic comma-joined wire form every list param already
@@ -9853,7 +10008,7 @@ module Krikri
             # (its JSON payload would carry commas and break the
             # comma-join invariant) and keeps its native type there;
             # dict members do the same.
-            params[key.to_s] = list.map { |item| marked_list_member(item) }.join(",")
+            params[param_key] = list.map { |item| marked_list_member(item) }.join(",")
           elsif key.to_s.in?({"mode", "directory_mode"}) && (raw = value.raw).is_a?(Int64 | Int32) && mode_octal_rescue_applies?(module_name, key.to_s)
             # `mode: 0770` (unquoted, no string quotes - the way most
             # real playbooks write it) is genuinely ambiguous YAML: 1.1's
@@ -9892,7 +10047,7 @@ module Krikri
             # own config file to an unreadable 1200 instead of 0640 -
             # found immediately after the fix above, on the very next
             # task in the same real-host round.
-            params[key.to_s] = "0" + raw.to_s(8)
+            params[param_key] = "0" + raw.to_s(8)
           elsif value.raw.nil?
             # A literal YAML null param value (`key:` with no value) is
             # Python None in ansible-core - NOT an empty string. The
@@ -9903,7 +10058,7 @@ module Krikri
             # templated case), and the executor-side readers that mirror
             # Ansible's falsy/None checks treat it accordingly. Templated
             # values are never touched here.
-            params[key.to_s] = NONE_SENTINEL
+            params[param_key] = NONE_SENTINEL
           elsif value.raw.is_a?(Int64 | Int32 | Float64 | Bool)
             # A non-string scalar literal (`dest: 89`, `follow: true`,
             # `ratio: 1.5`) keeps its YAML type across the strings-only
@@ -9919,9 +10074,9 @@ module Krikri
             # Templated values are never marked; the mode: octal branch
             # above keeps precedence, since those plugins need the original
             # digit text, not the pre-resolved int.
-            params[key.to_s] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           else
-            params[key.to_s] = Vault.maybe_decrypt(stringify_value(value))
+            params[param_key] = Vault.maybe_decrypt(stringify_value(value))
           end
         end
       elsif yaml.as_s?

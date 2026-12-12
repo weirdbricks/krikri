@@ -4010,7 +4010,18 @@ module Krikri
     # flat substitution - the dict-ness survives either way.
     private def native_typed_marked_container_value(substitutor : VarSubstitutor, stripped_value : String) : String?
       return nil unless stripped_value.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
-      native_typed_container_value(substitutor, stripped_value[Krikri::NATIVE_TYPED_PREFIX.size..])
+      body = stripped_value[Krikri::NATIVE_TYPED_PREFIX.size..]
+      # set_stats' `data` payload carries its sub-keys' native types
+      # behind DATA_KEY_TYPES_SUFFIX (issue #2673) - not part of the JSON
+      # document, and it must survive the leaf retyping so
+      # #execute_set_stats still sees it.
+      suffix = ""
+      if at = body.index(Krikri::DATA_KEY_TYPES_SUFFIX)
+        suffix = body[at..]
+        body = body[0...at]
+      end
+      typed = native_typed_container_value(substitutor, body)
+      typed ? typed + suffix : nil
     end
 
     # The JSON container a wire value carries: a parse-time literal
@@ -4766,7 +4777,31 @@ module Krikri
           substituted_value = Krikri::NATIVE_TYPED_PREFIX + substituted_value.to_json
         end
 
-        rendered_key = substitutor.substitute(key)
+        # A set_fact key templated to a non-string (`"{{ 1 }}"` /
+        # `"{{ true }}"` / `"{{ none }}"`) re-marks HERE, after rendering:
+        # substitute() returns the flat text ("1"/"True"/""), which is
+        # indistinguishable from a string key of the same spelling, so
+        # the whole-span structured value's native type rides the
+        # substituted result as a VARNAME_KEY_TYPE_PREFIX key - the same
+        # marker the parser puts on a literal non-string YAML key - and
+        # SetFactActionPlugin's validate_variable_name refusal can name
+        # the type real names (issue #2673; a mixed text key stays a
+        # string, exactly as real's native typing keeps it). A literal
+        # marked key has no template, so its marker passes through.
+        rendered_key = if (native_key = Krikri.varname_key_native(key))
+                         substituted_key = substitutor.substitute(key)
+                         Krikri.varname_key_marked(Krikri.varname_key_text(substituted_key), native_key)
+                       elsif native_containers && VariableSubstitutor::Rerender.whole_span_exact?(key)
+                         structured_key = VariableSubstitutor::Rerender.whole_span_structured(substitutor.vars, key)
+                         if structured_key && !structured_key.raw.is_a?(String)
+                           text = substitutor.substitute(key)
+                           Krikri.varname_key_marked(Krikri.varname_key_text(text), structured_key, key)
+                         else
+                           substitutor.substitute(key)
+                         end
+                       else
+                         substitutor.substitute(key)
+                       end
         # set_fact stores the VALUE a `vars`-dict read produced, and that
         # object still carries ansible-core's _DEPRECATE_VARS tag - so a
         # later template read of the stored fact warns again. Record (or
