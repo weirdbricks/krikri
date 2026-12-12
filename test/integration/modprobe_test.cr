@@ -31,6 +31,34 @@ private def loaded_module_name : String?
   File.read("/proc/modules").each_line.map { |line| line.split.first? }.to_a.compact.first?
 end
 
+# A scratch /etc/modules-load.d plus /etc/modprobe.d for the persistent
+# specs. The plugin's own env overrides point it here so the suite never
+# writes to the host's /etc; the file contents are seeded as the raw text
+# python's readlines() would return (newlines included).
+private def seed_persistent_dirs(
+  load_files : Hash(String, Array(String)) = {} of String => Array(String),
+  probe_files : Hash(String, Array(String)) = {} of String => Array(String),
+) : Tuple(String, String)
+  load_dir = PluginSpecHelper.tmp_path("modprobe-load-d")
+  probe_dir = PluginSpecHelper.tmp_path("modprobe-conf-d")
+  {load_dir, probe_dir}.each { |dir| Dir.mkdir_p(dir) }
+  load_files.each { |name, lines| File.write(File.join(load_dir, name), lines.join) }
+  probe_files.each { |name, lines| File.write(File.join(probe_dir, name), lines.join) }
+  {load_dir, probe_dir}
+end
+
+private def run_persistent(loaded : String, params : Hash(String, String),
+                           load_dir : String, probe_dir : String) : JSON::Any
+  PluginSpecHelper.run(
+    "modprobe",
+    {"name" => loaded, "state" => "present", "_environment" => modprobe_env}.merge(params),
+    env: {
+      "KRIKRI_MODPROBE_MODULES_LOAD_DIR" => load_dir,
+      "KRIKRI_MODPROBE_MODPROBE_DIR"     => probe_dir,
+    }
+  )
+end
+
 describe "modprobe plugin" do
   before_each do
     Dir.mkdir_p(fake_modprobe_dir)
@@ -219,5 +247,125 @@ describe "modprobe plugin" do
     result["name"].as_s.must_equal("krikri-notamodule")
     result["params"].as_s.must_equal("numdummies=2")
     result["state"].as_s.must_equal("absent")
+  end
+
+  # Issue #2547: `persistent:` was accepted and then ignored, so real
+  # ansible's changed verdict, its /etc/modules-load.d +
+  # /etc/modprobe.d writes and check mode's would-write verdict never
+  # happened here. The two directories are redirected to the spec's own
+  # scratch path so the suite never touches the host's /etc.
+  describe "persistent" do
+    it "writes the modules-load entry when persistent: present" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs
+
+      result = run_persistent(loaded, {"persistent" => "present"}, load_dir, probe_dir)
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["changed"].as_bool.must_equal(true)
+      File.read(File.join(load_dir, "#{loaded}.conf")).must_equal("#{loaded}\n")
+      # params: "" equals the recorded set (none), so real never writes an
+      # options file at all here.
+      Dir.children(probe_dir).must_be_empty
+    end
+
+    it "reports no change on a second persistent: present run" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs
+
+      2.times do |run|
+        result = run_persistent(loaded, {"persistent" => "present"}, load_dir, probe_dir)
+        falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+        result["changed"].as_bool.must_equal(run.zero?)
+      end
+    end
+
+    it "records params as one options line per token and compares them as a set" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs
+
+      run_persistent(loaded, {"persistent" => "present", "params" => "b=2 a=1"}, load_dir, probe_dir)
+
+      File.read(File.join(probe_dir, "#{loaded}.conf"))
+        .must_equal("options #{loaded} b=2\noptions #{loaded} a=1\n")
+
+      # params_is_set() compares the requested tokens as a SET, so the
+      # same two tokens in another order are not a change.
+      result = run_persistent(loaded, {"persistent" => "present", "params" => "a=1 b=2"}, load_dir, probe_dir)
+      result["changed"].as_bool.must_equal(false)
+    end
+
+    it "rewrites changed params and comments the same module's line out of every modprobe.d file" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs(probe_files: {
+        "zz.conf" => ["options #{loaded} old=1\n", "keep=1\n"],
+      })
+
+      result = run_persistent(loaded, {"persistent" => "present", "params" => "new=2"}, load_dir, probe_dir)
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(File.join(probe_dir, "#{loaded}.conf")).must_equal("options #{loaded} new=2\n")
+      # disable_old_params() runs before the options file is rewritten, so
+      # an entry found in another modprobe.d file is commented out in
+      # place - with readlines()+"\n".join()'s blank line after it.
+      File.read(File.join(probe_dir, "zz.conf")).must_equal("#options #{loaded} old=1\n\nkeep=1\n")
+    end
+
+    it "reports changed in check mode without touching either directory" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs
+
+      result = run_persistent(loaded, {"persistent" => "present", "_ansible_check_mode" => "true"}, load_dir, probe_dir)
+
+      result["changed"].as_bool.must_equal(true)
+      Dir.children(load_dir).must_be_empty
+      Dir.children(probe_dir).must_be_empty
+    end
+
+    it "comments the module and its options lines out for persistent: absent" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs(
+        load_files: {"#{loaded}.conf" => ["#{loaded}\n", "other\n"]},
+        probe_files: {"zz.conf" => ["options #{loaded} a=1\n", "options other x=1\n"]}
+      )
+
+      result = run_persistent(loaded, {"persistent" => "absent"}, load_dir, probe_dir)
+
+      result["changed"].as_bool.must_equal(true)
+      # readlines()+"\n".join() keeps each line's own newline, so a
+      # multi-line file comes back with a blank line after every entry -
+      # the same bytes real leaves (and the host-state oracle hashes).
+      File.read(File.join(load_dir, "#{loaded}.conf")).must_equal("##{loaded}\n\nother\n")
+      File.read(File.join(probe_dir, "zz.conf")).must_equal("#options #{loaded} a=1\n\noptions other x=1\n")
+    end
+
+    it "reports no change for persistent: absent when nothing is recorded" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs
+
+      result = run_persistent(loaded, {"persistent" => "absent"}, load_dir, probe_dir)
+
+      result["changed"].as_bool.must_equal(false)
+      Dir.children(load_dir).must_be_empty
+      Dir.children(probe_dir).must_be_empty
+    end
+
+    it "leaves both directories alone for the default persistent: disabled" do
+      loaded = loaded_module_name
+      skip "no loaded modules visible in /proc/modules" unless loaded
+      load_dir, probe_dir = seed_persistent_dirs(load_files: {"#{loaded}.conf" => ["#{loaded}\n"]})
+
+      result = run_persistent(loaded, {} of String => String, load_dir, probe_dir)
+
+      result["changed"].as_bool.must_equal(false)
+      File.read(File.join(load_dir, "#{loaded}.conf")).must_equal("#{loaded}\n")
+    end
   end
 end

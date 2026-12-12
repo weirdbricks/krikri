@@ -1,0 +1,26 @@
+# A parity review of community.general.modprobe's option surface (issue
+# #2547): `persistent: present` records the module under
+# /etc/modules-load.d (and its params under /etc/modprobe.d) so the load
+# survives a reboot, and real modprobe.py marks the task `changed` for
+# that write even in check mode - the check-mode gate skips the write,
+# not the verdict. krikri accepted the option and then ignored it, so the
+# same task came back `ok`.
+#
+# Check mode is what makes this expressible from a playbook: the real
+# (non-check) run's files under /etc are a host mutation no in-process
+# replay may make. `state: absent` plus a name nothing has recorded keeps
+# the state half a no-op, so the task's only possible change is the
+# persistent one - no kernel state needed. pathbin/ holds a stand-in
+# modprobe: the module resolves the binary through the MODULE process's
+# PATH (which environment: replaces) before it reads any state.
+- name: 'Issue #2547 modprobe persistent in check mode'
+  hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+  tasks:
+    - name: 'persistent: present records the module for the next boot'
+      community.general.modprobe:
+        name: krikri2547_notamodule
+        state: absent
+        persistent: present
