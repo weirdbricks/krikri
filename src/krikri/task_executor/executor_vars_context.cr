@@ -4452,6 +4452,21 @@ module Krikri
         # way (issue #1959).
         copy_content_param = copy_content_module && key == "content"
         begin
+          # fail's `msg:` keeps a literal list/dict so the action can put it
+          # into result['msg'] verbatim (see parse_module_params's fail
+          # branch), and Ansible templates such a container ELEMENT BY
+          # ELEMENT: a whole-span `{{ expr }}` item keeps its native type
+          # (`msg: ["x", "{{ 1 + 1 }}", "{{ false }}"]` fails with
+          # {'msg': ['x', 2, False]}), a block-tag-only item becomes None,
+          # mixed text its rendered string. The generic substitution below
+          # renders the whole marked JSON as one template, which collapsed
+          # every leaf to its TEXT ("['x', '2', 'False']"). Render the
+          # leaves here and put the marker back for FailActionPlugin.
+          if key == "msg" && module_name == "ansible.builtin.fail" &&
+             (fail_msg_container = marked_json_container(stripped_value))
+            result[key] = Krikri::NON_STRING_PARAM_PREFIX + render_json_container_leaves(substitutor, fail_msg_container).to_json
+            next
+          end
           # A literal mapping/list uri body: Ansible templates each
           # mapping value natively before json.dumps, so a whole-span int
           # leaf stays an unquoted JSON number. Rendering the container
