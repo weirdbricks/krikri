@@ -745,6 +745,178 @@ describe "replace plugin" do
     File.read(target).must_equal("alpha\nBETA\n")
   end
 
+  # basic.py's setter order and failure propagation (issue #2672, the
+  # lineinfile #2652 shape): a refused chown/chgrp fails the module with
+  # the bare "chown failed"/"chgrp failed" msg plus fail_json's stat
+  # block - it used to swallow the refusal, report changed and leave
+  # mode: to run first. /proc/version refuses chown for every caller and
+  # its stat block is host-independent; the task itself runs as the
+  # suite's own user (unprivileged here), so these reproduce in-process.
+  it "fails with chown failed and the stat block when the chown is refused, leaving mode: untouched (issue #2672)" do
+    skip "a root chown of a procfs file is not refused on every kernel" if PluginSpecHelper.running_as_root?
+    return unless File.exists?("/proc/version")
+
+    result = PluginSpecHelper.run("replace", {"path" => "/proc/version", "regexp" => "^zzz-not-here", "replace" => "x", "owner" => "nobody", "mode" => "0600"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chown failed")
+    result["path"].as_s.must_equal("/proc/version")
+    result["uid"].as_i64.must_equal(0)
+    result["owner"].as_s.must_equal("root")
+    result["mode"].as_s.must_equal("0444")
+    result["state"].as_s.must_equal("file")
+    result["exception"].as_s.must_equal("[Errno 1] Operation not permitted: b'/proc/version'")
+  end
+
+  it "fails with the bare chgrp failed (no errno detail) when the chgrp is refused (issue #2672)" do
+    skip "a root chgrp of a procfs file is not refused on every kernel" if PluginSpecHelper.running_as_root?
+    return unless File.exists?("/proc/version")
+
+    result = PluginSpecHelper.run("replace", {"path" => "/proc/version", "regexp" => "^zzz-not-here", "replace" => "x", "group" => "adm"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chgrp failed")
+    result["path"].as_s.must_equal("/proc/version")
+    result["mode"].as_s.must_equal("0444")
+    # basic.py's set_group_if_different passes no exception=, so the wire
+    # carries only the projection's "(traceback unavailable)" placeholder
+    # (or no exception key where the projection leaves it absent).
+    exception = result["exception"]?.try(&.as_s?)
+    exception.must_equal("(traceback unavailable)") if exception
+  end
+
+  # An unresolvable owner:/group: name fails before ANY setter below it
+  # runs - here mode: must stay at 0644 - and the failure carries the
+  # same stat block (fail_json(path=..., ...), live-verified against
+  # ansible-core 2.21.6). The name is deliberately unresolvable on every
+  # host; the walk also resolves it under --check before the gate.
+  it "fails with the lookup message and the stat block for an unresolvable owner:, leaving mode: untouched (issue #2672)" do
+    path = fresh_file("lookup-owner.conf", "a=1\n")
+    File.chmod(path, 0o644)
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "owner" => "nosuchuser2672", "mode" => "0600"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser2672")
+    result["path"].as_s.must_equal(path)
+    result["mode"].as_s.must_equal("0644")
+    result["state"].as_s.must_equal("file")
+    (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o644)
+  end
+
+  it "fails with the lookup message for an explicit empty group: (issue #2672)" do
+    path = fresh_file("lookup-group-empty.conf", "a=1\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "group" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chgrp failed: failed to look up group ")
+    result["path"].as_s.must_equal(path)
+    result["mode"].as_s.wont_be_empty
+  end
+
+  it "fails on an unresolvable owner: under check mode too (name looked up before the gate) (issue #2672)" do
+    path = fresh_file("lookup-owner-check.conf", "a=1\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "owner" => "nosuchuser2672", "_ansible_check_mode" => "true"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user nosuchuser2672")
+    result["path"].as_s.must_equal(path)
+  end
+
+  # A --check run never reaches the syscall, so a refused chown there is
+  # only would-be drift: changed, never a failure (live-verified).
+  it "reports changed (not failed) for a refused chown under check mode (issue #2672)" do
+    skip "a root chown of a procfs file is not refused on every kernel" if PluginSpecHelper.running_as_root?
+    return unless File.exists?("/proc/version")
+
+    result = PluginSpecHelper.run("replace", {"path" => "/proc/version", "regexp" => "^zzz-not-here", "replace" => "x", "owner" => "nobody", "_ansible_check_mode" => "true"})
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
+  end
+
+  # The mode setter runs AFTER owner/group (basic.py order): an invalid
+  # symbolic mode: fails with its own msg/details even though the old
+  # engine shelled it to chmod(1) and swallowed the refusal as ok.
+  it "fails on an invalid symbolic mode: with basic.py's message and details (issue #2672)" do
+    path = fresh_file("bogus-mode.conf", "a=1\n")
+    File.chmod(path, 0o644)
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "mode" => "u+q"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+    result["details"].as_s.must_equal("bad symbolic permission for mode: u+q")
+    result["path"].as_s.must_equal(path)
+    result["mode"].as_s.must_equal("0644")
+    (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o644)
+  end
+
+  # Symbolic modes resolve against the current bits (lineinfile's #983
+  # shape): go-rwx on a 0644 file lands at 0600 and reports the suffix.
+  it "applies a symbolic mode: against the file's current bits (issue #2672)" do
+    path = fresh_file("symbolic-mode.conf", "a=1\n")
+    File.chmod(path, 0o644)
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "mode" => "go-rwx"})
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
+    (File.info(path, follow_symlinks: false).permissions.value & 0o777).must_equal(0o600)
+  end
+
+  # attributes:/attr: - chattr flags, the LAST setter. A '-'-prefixed
+  # request reports changed on every run (ansible/ansible#33745),
+  # including in check mode where nothing is written; the attr: alias
+  # takes the same path. Mirrors lineinfile/copy's attr: pins.
+  it "applies attributes: via chattr and reports changed on every run for a '-'-prefixed request (issue #2672)" do
+    skip "filesystem rejects chattr flag operations" unless PluginSpecHelper.chattr_clear_supported?
+    path = fresh_file("attr-clear.conf", "a=1\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attributes" => "-i"})
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
+
+    warm = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attr" => "-i"})
+    warm["failed"]?.try(&.as_bool?).must_be_nil
+    warm["changed"].as_bool.must_equal(true)
+  end
+
+  it "reports the would-be attributes: drift under check mode without writing (issue #2672)" do
+    skip "filesystem rejects chattr flag operations" unless PluginSpecHelper.chattr_clear_supported?
+    path = fresh_file("attr-check.conf", "a=1\n")
+
+    result = PluginSpecHelper.run("replace", {"path" => path, "regexp" => "^zzz-not-here", "replace" => "x", "attributes" => "-i", "_ansible_check_mode" => "true"})
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("ownership, perms or SE linux context changed")
+  end
+
+  # seuser:/serole:/setype:/selevel: on a host without SELinux are a true
+  # no-op (set_context_if_different opens with the selinux_enabled gate):
+  # accepted, and the task's changed verdict comes only from the content.
+  it "accepts seuser:/serole:/setype:/selevel: as a no-op when SELinux is not enabled (issue #2672)" do
+    skip "SELinux is enabled on this host" if Dir.exists?("/sys/fs/selinux")
+    path = fresh_file("selinux-noop.conf", "a=1\n")
+
+    result = PluginSpecHelper.run("replace", {
+      "path" => path, "regexp" => "^zzz-not-here", "replace" => "x",
+      "seuser" => "system_u", "serole" => "object_r", "setype" => "etc_t", "selevel" => "s0",
+    })
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("")
+    File.read(path).must_equal("a=1\n")
+  end
+
   it "reports an unreadable file with replace.py's message chain" do
     # replace.py re-raises the OpenError as a NEW exception; basic.py's
     # fail_json then joins that text to its direct cause with

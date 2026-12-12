@@ -380,7 +380,23 @@ module Krikri
       # drift is detected, not skipped: a --check replace task whose regexp
       # matches nothing but whose mode: drifts is "changed" in real Ansible
       # (issue #1161).
-      attr_changed = @check_mode ? would_change_attributes(path) : apply_attributes(path)
+      attr_changed, attr_failure = begin
+        apply_file_attrs(path, @check_mode)
+      rescue InvalidModeError
+        # basic.py's set_mode_if_different rejects a mode: that is neither
+        # octal nor valid chmod(1) symbolic syntax with this exact msg,
+        # after the owner/group setters have already run - the old
+        # Process.run("chmod") swallow reported ok on it instead.
+        {false, mode_failure(path)}
+      rescue ex : OwnerLookupFailure
+        # The check-mode would-be walk resolves names too (basic.py looks
+        # the name up before its check-mode gate), so an unresolvable
+        # owner:/group: fails there exactly as in a real run; returning
+        # the exception to run_and_capture instead would drop the stat
+        # block fail_json's add_path_info grafts onto the failure.
+        {false, lookup_failure(path, ex.message || "owner lookup failed")}
+      end
+      return attr_failure if attr_failure
 
       # Ansible's result carries ONLY rc/msg/changed (+diff in diff mode,
       # +backup_file when a backup was actually taken) - no path echo,
@@ -841,98 +857,221 @@ module Krikri
       end
     end
 
-    # Applies mode if given; returns whether it changed. owner/group would
-    # require resolving a name to uid/gid (getpwnam), which is only
-    # meaningful for the local user of a local connection - the role's
-    # replace tasks (os_hardening's yum gpgcheck) only request mode.
-    private def apply_attributes(path : String) : Bool
-      before = File.info?(path, follow_symlinks: false)
+    # basic.py's set_fs_attributes_if_different order, which replace.py's
+    # check_file_attrs walks at module exit even on an unchanged result:
+    # SELinux context, then owner, then group, then mode, then the
+    # chattr-style attributes:/attr: flags. The order is observable - a
+    # task whose owner: is refused leaves the mode untouched in real
+    # Ansible because set_owner_if_different fails the module before
+    # set_mode_if_different runs, and a task whose group: name cannot be
+    # resolved has already had its owner: applied (issue #2672; same
+    # shape lineinfile.cr's apply_file_attrs takes for #2652).
+    #
+    # replace.py passes NO diff dict, so no attribute diff entry is
+    # recorded here. The walk runs under check mode too (issue #1161),
+    # each setter reporting its would-be drift and skipping its write.
+    # Returns {changed, failure}.
+    private def apply_file_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      info = File.info?(path, follow_symlinks: false)
+      return {false, nil} unless info
 
-      mode = @params["mode"]?
-      if mode
-        begin
-          # copy.cr's own mode convention: any all-digit string parses as
-          # octal (leading zero or not); a symbolic mode (u+x) shells to a
-          # real `chmod`.
-          if mode =~ /\A0?[0-7]{3,4}\z/
-            File.chmod(path, mode.to_i(8))
-          else
-            Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
-          end
-        rescue File::Error
-          # Mode setting failed, continue anyway
+      secontext_changed, failure = apply_secontext(path, check_mode)
+      return {false, failure} if failure
+      changed = secontext_changed
+
+      owner_changed, failure = apply_owner_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = owner_changed || changed
+
+      group_changed, failure = apply_group_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = group_changed || changed
+
+      changed = apply_mode_attr(path, info, check_mode) || changed
+
+      attr_changed, failure = apply_attr(path, check_mode)
+      return {false, failure} if failure
+      changed = changed || attr_changed
+
+      {changed, nil}
+    end
+
+    # seuser:/serole:/setype:/selevel: - the SELinux file context, applied
+    # through BasePlugin's shared helpers (the same ones file, copy,
+    # template and lineinfile use), so a context change is DETECTED and
+    # counted as changed instead of blindly re-applied, "_default"
+    # resolves through matchpathcon, and the parts merge into the file's
+    # current context the way basic.py's set_context_if_different does.
+    # Returns {changed, failure}; the failure is that fail_json's shape
+    # (msg='invalid selinux context: <err>', path, cur_context,
+    # new_context, input_was). On a non-SELinux host
+    # pending_secontext_change is nil and the params are a true no-op.
+    private def apply_secontext(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless pending = pending_secontext_change(path)
+      current, desired = pending
+
+      # set_context_if_different returns changed BEFORE calling
+      # lsetfilecon in check mode, so a --check run reports the pending
+      # context change and writes nothing.
+      return {true, nil} if check_mode
+
+      if err = set_selinux_context(path, desired)
+        return {false, selinux_context_failure(path, err, current, desired, secontext_input_was)}
+      end
+
+      {true, nil}
+    end
+
+    # basic.py's set_owner_if_different: look the name up even in check
+    # mode (an unresolvable one fails the task there too), report changed
+    # without touching the file under check mode, and FAIL the module
+    # when the chown syscall itself is refused. The old swallow reported
+    # changed: true on a refused chown where real fails outright
+    # ("chown failed", issue #2672 - the lineinfile #2652 shape). A
+    # present value, explicit empty string included, is always resolved
+    # (round900811 kilip.chezmoi).
+    private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless owner = file_attr_param("owner")
+      uid = resolve_owner_uid(owner)
+      return {false, nil} if info.owner_id.to_s == uid.to_s
+      return {true, nil} if check_mode
+
+      begin
+        File.chown(path, uid: uid, gid: -1)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Owner, ex)}
+      end
+      {true, nil}
+    end
+
+    # basic.py's set_group_if_different, mirroring apply_owner_attr
+    # above: a refused chgrp fails with the bare "chgrp failed" (basic.py
+    # throws the OSError away for the group setter, unlike chown).
+    private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless group = file_attr_param("group")
+      gid = resolve_group_gid(group)
+      return {false, nil} if info.group_id.to_s == gid.to_s
+      return {true, nil} if check_mode
+
+      begin
+        File.chown(path, uid: -1, gid: gid)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Group, ex)}
+      end
+      {true, nil}
+    end
+
+    # basic.py's set_mode_if_different: a symbolic mode: resolves against
+    # the file's CURRENT bits and reports changed only when the octal
+    # target actually differs. A refused chmod is only a warning there
+    # (it logs and carries on), unlike the chown/chgrp setters above.
+    private def apply_mode_attr(path : String, info : File::Info, check_mode : Bool) : Bool
+      return false unless mode = file_attr_param("mode")
+
+      current = lstat_mode_bits(path) || (info.permissions.value.to_i & 0o7777)
+      target = mode =~ /\A0?[0-7]{1,4}\z/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
+      return false if current == target
+
+      (File.chmod(path, target) rescue nil) unless check_mode
+      true
+    end
+
+    # Applies the attributes:/attr: param via the real chattr binary and
+    # fails the task (like Ansible's fail_json(msg='chattr failed')) when
+    # chattr exits nonzero. A host without chattr reports ok (see
+    # BasePlugin#chattr_binary); attr_changed?/current_attr_flags/attr_args
+    # are BasePlugin's shared helpers, the same ones lineinfile/copy/file
+    # ride, including the non-converging '-'-prefixed quirk (the last
+    # setter, so an immutable file cannot break the setters before it).
+    private def apply_attr(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless attr_changed?(path)
+      chattr = chattr_binary || return {false, nil}
+
+      parsed = attr_args
+      return {false, nil} unless parsed
+      mod, flags = parsed
+
+      unless check_mode
+        result = remote_exec("#{shell_single_quote(chattr)} #{mod}#{flags} #{shell_single_quote(path)}")
+        if result[:exit_code] != 0 || !result[:stderr].strip.empty?
+          return {false, PluginResult.new(changed: false, failed: true, msg: "chattr failed - Error while setting attributes: #{result[:stdout]}#{result[:stderr]}")}
         end
       end
 
-      uid = -1
-      gid = -1
-
-      # A present owner:/group: value (explicit empty string included)
-      # is always resolved - and an unresolvable name fails the task
-      # like Ansible's basic.py (round900811 kilip.chezmoi) -
-      # instead of the old `&&`-short-circuit that silently skipped the
-      # chown whenever the lookup came back empty.
-      if owner = @params["owner"]?
-        uid = resolve_owner_uid(owner)
-      end
-
-      if group = @params["group"]?
-        gid = resolve_group_gid(group)
-      end
-
-      File.chown(path, uid: uid, gid: gid) if uid != -1 || gid != -1
-
-      after = File.info?(path, follow_symlinks: false)
-      return false unless before && after
-      before.permissions != after.permissions ||
-        before.owner_id != after.owner_id ||
-        before.group_id != after.group_id
-    rescue File::Error
-      # A chown/chmod failure (e.g. not running as root/owner) shouldn't
-      # fail the whole task - matches copy.cr's own identical rescue.
-      false
+      {true, nil}
     end
 
-    # Check-mode mirror of apply_attributes: reports whether the task's
-    # mode:/owner:/group: WOULD change the file, without touching it -
-    # real replace.py's check_file_attrs runs in check mode too, and
-    # basic.py's set_mode_if_different/set_owner_if_different/
-    # set_group_if_different each "return True" at their `if
-    # self.check_mode` gate (live-verified vs 2.21.6: a --check replace
-    # whose regexp matches nothing but whose mode: drifts answers
-    # changed=true, msg "ownership, perms or SE linux context changed").
-    # Owner/group names resolve before the mode arithmetic so an
-    # unresolvable name still fails the task like the non-check path
-    # (basic.py looks the name up before its own check-mode gate); a mode
-    # string this engine cannot resolve neither applies (the non-check
-    # chmod(1) subprocess just no-ops) nor drifts.
-    private def would_change_attributes(path : String) : Bool
-      info = File.info?(path, follow_symlinks: false)
-      return false unless info
-
-      changed = false
-
-      if owner = @params["owner"]?
-        changed = info.owner_id.to_i != resolve_owner_uid(owner) || changed
+    # fail_json's shape for a refused chown/chgrp: the bare "chown
+    # failed"/"chgrp failed" msg, the path, that path's stat block
+    # grafted on by fail_json's add_path_info (uid/gid/owner/group/mode/
+    # state/size), and - chown only, basic.py throws the OSError away
+    # for chgrp - the str(OSError) text under `exception`, which the
+    # engine's projection turns into the registered placeholder (see
+    # PluginManager.normalize_module_result, issue #2671).
+    private def attr_syscall_failure(path : String, attr : PluginHelpers::FileAttrs::Attr, ex : File::Error) : PluginResult
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(attr),
+        path: path
+      )
+      if exception = PluginHelpers::FileAttrs.syscall_exception(attr, path, ex)
+        failure.extra["exception"] = JSON::Any.new(exception)
       end
+      add_path_info(failure, path)
+      failure
+    end
 
-      if group = @params["group"]?
-        changed = info.group_id.to_i != resolve_group_gid(group) || changed
+    # fail_json's shape for an unresolvable owner:/group: NAME, raised by
+    # the shared resolvers as OwnerLookupFailure: basic.py fails with
+    # fail_json(path=..., msg='chown failed: failed to look up user X'),
+    # so the stat block rides along exactly as on a refused syscall.
+    private def lookup_failure(path : String, msg : String) : PluginResult
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: msg,
+        path: path
+      )
+      add_path_info(failure, path)
+      failure
+    end
+
+    # fail_json's shape for a mode: that is neither octal nor valid
+    # symbolic form: basic.py's set_mode_if_different fails with
+    # msg="mode must be in octal or symbolic form", details=<the
+    # ValueError's text> and the path's stat block. The offending clause
+    # is spelled in details the way _symbolic_mode_to_octal names it
+    # ("bad symbolic permission for mode: <clause>").
+    private def mode_failure(path : String) : PluginResult
+      mode = file_attr_param("mode") || ""
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "mode must be in octal or symbolic form",
+        path: path
+      )
+      failure.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{bad_mode_clause(mode)}")
+      add_path_info(failure, path)
+      failure
+    end
+
+    # The comma clause _symbolic_mode_to_octal would name in its
+    # ValueError - the mode verbatim when no single clause is at fault
+    # (an out-of-range octal spelling such as "888").
+    private def bad_mode_clause(mode_str : String) : String
+      return mode_str if mode_str =~ /\A0?[0-7]{1,4}\z/
+      mode_str.split(',').each do |raw|
+        clause = raw.strip
+        next if clause.empty?
+        parts = clause.split(/[+=-]/, remove_empty: true)
+        users = parts.shift? || ""
+        users = "ugo" if users.empty? || users == "a"
+        unless users.matches?(/\A[ugo]+\z/) && parts.all? { |perm| perm.matches?(/\A[rwxXstugo]*\z/) }
+          return clause
+        end
       end
-
-      if mode = @params["mode"]?
-        current = info.permissions.value.to_i & 0o7777
-        target = if mode =~ /\A0?[0-7]{3,4}\z/
-                   mode.to_i(8)
-                 else
-                   resolve_symbolic_mode(current, mode)
-                 end
-        changed = current != target || changed
-      end
-
-      changed
-    rescue InvalidModeError
-      false
+      mode_str
     end
 
     # Backup of the original file before any write - lineinfile.cr's own
@@ -981,7 +1120,7 @@ module Krikri
         # read-only path (0440) could not be opened for writing by its own
         # non-root owner.
         # apply_task_mode: false - the task's numeric mode: must NOT be
-        # settled onto the temp, or apply_attributes below
+        # settled onto the temp, or apply_file_attrs below
         # sees no drift after the rename and the result msg loses real
         # replace.py's "and ownership, perms or SE linux context changed"
         # suffix (Ansible's atomic_move preserves the DEST's mode, and
