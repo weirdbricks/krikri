@@ -314,14 +314,20 @@ module Krikri
     # change both the task list and the facts, HOME decides where `~` points
     # (a case may use `~/...`, and must never write into the real home
     # directory), PATH is pinned for the reason above, and the docker daemon
-    # selectors are cleared for the reason in DOCKER_ENV. The case's own
-    # env.txt overrides go on top, so a case may need a different PATH than
-    # the harness default (see DivergenceCase.env_overrides).
+    # selectors are cleared for the reason in DOCKER_ENV. PYTHONHASHSEED is
+    # pinned to 0 so CPython's per-process string-hash randomization cannot
+    # reorder set iteration between the recording and a replay (issue
+    # #2670): two real runs of the same play otherwise disagree on any output
+    # built from set order. The case's own env.txt overrides go on top, so a
+    # case may need a different PATH than the harness default (see
+    # DivergenceCase.env_overrides) - and a case that deliberately exercises
+    # hash randomization may likewise set its own PYTHONHASHSEED there.
     def self.env(home_dir : String, case_dir : String) : Hash(String, String?)
       env = {
         "ANSIBLE_NOCOLOR"                 => "1",
         "HOME"                            => home_dir,
         "PATH"                            => CASE_PATH,
+        "PYTHONHASHSEED"                  => "0",
         "ANSIBLE_GATHERING"               => nil,
         "ANSIBLE_CACHE_PLUGIN"            => nil,
         "ANSIBLE_CACHE_PLUGIN_CONNECTION" => nil,
