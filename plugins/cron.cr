@@ -78,10 +78,27 @@ module Krikri
 
     def execute : PluginResult
       result = execute_impl
-      if warning = cron_file_warning
-        result.extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
+      warnings = [] of String
+      if cron_warning = cron_file_warning
+        warnings << cron_warning
       end
+      warnings << "Job should not contain line breaks" if job_line_break_warning?(result)
+      result.extra["warnings"] = JSON::Any.new(warnings.map { |warn_text| JSON::Any.new(warn_text) }) unless warnings.empty?
       result
+    end
+
+    # Real main(): an interior line break in the rendered `job` (after
+    # the leading/trailing strip) emits a module warning. Asked only of
+    # a successful non-env run - the warning rides on the exit, and a
+    # failed task's warning shape is the fail_json one.
+    private def job_line_break_warning?(result : PluginResult) : Bool
+      return false if result.failed?
+      return false if true?(@params["env"]?)
+      return false unless (@params["state"]? || "present") == "present"
+      job = @params["job"]?
+      return false unless job
+      stripped = job.strip("\r\n")
+      stripped.includes?('\r') || stripped.includes?('\n')
     end
 
     # cron.py main(): module.warn when the cron_file basename falls outside
@@ -152,6 +169,14 @@ module Krikri
       if value_param = @params["value"]?
         @params["job"] = value_param
       end
+      # `dom`/`dow` alias `day`/`weekday` too, and an alias present in the
+      # params overwrites the canonical name exactly like `value:` does.
+      if dom_param = @params["dom"]?
+        @params["day"] = dom_param
+      end
+      if dow_param = @params["dow"]?
+        @params["weekday"] = dow_param
+      end
 
       nil
     end
@@ -205,7 +230,7 @@ module Krikri
     # Returns the failure result, or nil.
     private def validate_present_params(state : String, job : String?, env : Bool, insertafter : String?, insertbefore : String?) : PluginResult?
       if special_time_conflict?
-        return PluginResult.new(changed: false, failed: true, msg: "You must specify time and date fields or special time.")
+        return PluginResult.new(changed: false, failed: true, msg: "You cannot combine special_time with any of the time or day/date parameters.")
       end
       return nil unless state == "present"
       return PluginResult.new(changed: false, failed: true, msg: "You must specify 'job' to install a new cron job or variable") unless job
@@ -231,28 +256,16 @@ module Krikri
 
       # A removal that leaves nothing but blank lines unlinks the file
       # instead of writing an empty one.
-      if emptied = removal_empties_file(cron_file, name, state, original_content, new_content, check_mode)
+      if emptied = removal_empties_file(raw_cron_file, cron_file, name, state, original_content, new_content, check_mode)
         return emptied
       end
 
+      changed = with_terminating_newline_changed?(original_content, changed)
       backup_file, failure = persist_file(cron_file, original_content, new_content, changed, check_mode)
       return failure if failure
 
-      result = PluginResult.new(
-        changed: changed,
-        failed: false,
-        msg: changed ? "Cron entry #{state == "present" ? "added/updated" : "removed"}" : "Cron entry already up to date",
-        diff: changed ? cron_diff(original_content, new_content, cron_file) : nil,
-        name: name,
-        cron_file: cron_file,
-        state: state,
-        jobs: PluginHelpers::CronTable.job_names(new_content),
-        envs: PluginHelpers::CronTable.env_names(new_content),
-        # Ansible 2.19.11 registered cron result (live-verified, changed and
-        # unchanged identical): jobs, envs, changed, failed.
-        key_order: ["jobs", "envs", "changed"]
-      )
-      report_backup(result, backup_file)
+      report_backup(success_result(changed, new_content, raw_cron_file,
+        changed ? cron_diff(original_content, new_content, cron_file) : nil), backup_file)
     end
 
     private def execute_user_crontab(name : String) : PluginResult
@@ -273,21 +286,12 @@ module Krikri
 
       new_content, changed = PluginHelpers::CronTable.upsert(original_content, name, new_line)
 
+      changed = with_terminating_newline_changed?(original_content, changed)
       backup_file, failure = persist_user_crontab(crontab_target, original_content, new_content, changed, check_mode)
       return failure if failure
 
-      result = PluginResult.new(
-        changed: changed,
-        failed: false,
-        msg: changed ? "Cron entry #{state == "present" ? "added/updated" : "removed"}" : "Cron entry already up to date",
-        diff: changed ? cron_diff(original_content, new_content, cron_diff_header(target_user)) : nil,
-        name: name,
-        state: state,
-        jobs: PluginHelpers::CronTable.job_names(new_content),
-        envs: PluginHelpers::CronTable.env_names(new_content),
-        key_order: ["jobs", "envs", "changed"]
-      )
-      report_backup(result, backup_file)
+      report_backup(success_result(changed, new_content, nil,
+        changed ? cron_diff(original_content, new_content, cron_diff_header(target_user)) : nil), backup_file)
     end
 
     private def execute_env_file(raw_cron_file : String, name : String, job : String?, state : String, insertafter : String?, insertbefore : String?) : PluginResult
@@ -300,22 +304,12 @@ module Krikri
       )
       return missing_insert_target(missing_target) if missing_target
 
+      changed = with_terminating_newline_changed?(original_content, changed)
       backup_file, failure = persist_file(cron_file, original_content, new_content, changed, check_mode)
       return failure if failure
 
-      result = PluginResult.new(
-        changed: changed,
-        failed: false,
-        msg: changed ? "Cron environment variable #{state == "present" ? "added/updated" : "removed"}" : "Cron environment variable already up to date",
-        diff: changed ? cron_diff(original_content, new_content, cron_file) : nil,
-        name: name,
-        cron_file: cron_file,
-        state: state,
-        jobs: PluginHelpers::CronTable.job_names(new_content),
-        envs: PluginHelpers::CronTable.env_names(new_content),
-        key_order: ["jobs", "envs", "changed"]
-      )
-      report_backup(result, backup_file)
+      report_backup(success_result(changed, new_content, raw_cron_file,
+        changed ? cron_diff(original_content, new_content, cron_file) : nil), backup_file)
     end
 
     private def execute_env_user_crontab(name : String, job : String?, state : String, insertafter : String?, insertbefore : String?) : PluginResult
@@ -331,21 +325,12 @@ module Krikri
       )
       return missing_insert_target(missing_target) if missing_target
 
+      changed = with_terminating_newline_changed?(original_content, changed)
       backup_file, failure = persist_user_crontab(crontab_target, original_content, new_content, changed, check_mode)
       return failure if failure
 
-      result = PluginResult.new(
-        changed: changed,
-        failed: false,
-        msg: changed ? "Cron environment variable #{state == "present" ? "added/updated" : "removed"}" : "Cron environment variable already up to date",
-        diff: changed ? cron_diff(original_content, new_content, cron_diff_header(target_user)) : nil,
-        name: name,
-        state: state,
-        jobs: PluginHelpers::CronTable.job_names(new_content),
-        envs: PluginHelpers::CronTable.env_names(new_content),
-        key_order: ["jobs", "envs", "changed"]
-      )
-      report_backup(result, backup_file)
+      report_backup(success_result(changed, new_content, nil,
+        changed ? cron_diff(original_content, new_content, cron_diff_header(target_user)) : nil), backup_file)
     end
 
     # Applies a computed change to a cron.d-style file: backup first
@@ -353,7 +338,7 @@ module Krikri
     private def persist_file(path : String, original_content : String, new_content : String, changed : Bool, check_mode : Bool) : {String?, PluginResult?}
       return {nil, nil} if !changed || check_mode
 
-      backup_file = should_backup? ? write_backup(original_content) : nil
+      backup_file = should_backup? ? write_backup(PluginHelpers::CronTable.render_text(original_content)) : nil
       dir = File.dirname(path)
       Dir.mkdir_p(dir) unless Dir.exists?(dir)
       File.write(path, new_content)
@@ -365,7 +350,7 @@ module Krikri
     private def persist_user_crontab(crontab_target : String, original_content : String, new_content : String, changed : Bool, check_mode : Bool) : {String?, PluginResult?}
       return {nil, nil} if !changed || check_mode
 
-      backup_file = should_backup? ? write_backup(original_content) : nil
+      backup_file = should_backup? ? write_backup(PluginHelpers::CronTable.render_text(original_content)) : nil
       failure = install_user_crontab(crontab_target, new_content)
       return {backup_file, failure} if failure
       {backup_file, nil}
@@ -415,27 +400,67 @@ module Krikri
     # A state=absent removal that leaves the cron_file: with nothing but
     # blank lines - the point where cron.py stops writing and unlinks the
     # file instead.
-    private def entry_removal_empties?(original_content : String, name : String, new_content : String) : Bool
-      PluginHelpers::CronTable.job_names(original_content).includes?(name) &&
-        new_content.lines.all? { |line| line.strip.empty? }
+    private def entry_removal_empties?(new_content : String) : Bool
+      lines = PluginHelpers::CronTable.split_lines(new_content)
+      lines.all? { |line| line.strip.empty? }
     end
 
-    # cron.py's early exit once that removal has emptied the cron_file:
-    # unlink it and return before the jobs/envs result is built, with the
-    # diff's after side pointing at /dev/null (live-verified against
-    # 2.21.6 --diff). nil when the file still has content to write.
-    private def removal_empties_file(cron_file : String, name : String, state : String,
+    # cron.py's early exit once a state=absent removal has emptied the
+    # cron_file: unlink it and return before the jobs/envs result is
+    # built, with the diff's after side pointing at /dev/null. Without
+    # diff mode the early exit still carries an empty diff dict - the
+    # fallback in that branch of main(), unlike the payload it builds
+    # only under _diff (live-verified against 2.21.6:
+    # no --diff -> no diff key; --diff -> the /dev/null payload).
+    private def removal_empties_file(raw_cron_file : String, cron_file : String, name : String, state : String,
                                      original_content : String, new_content : String, check_mode : Bool) : PluginResult?
-      return nil unless state == "absent" && entry_removal_empties?(original_content, name, new_content)
+      return nil unless state == "absent"
+      found, _, _ = PluginHelpers::CronTable.find_job(PluginHelpers::CronTable.split_lines(original_content), name)
+      return nil unless found
+      return nil unless entry_removal_empties?(new_content)
       removed = check_mode ? File.exists?(cron_file) : File.delete?(cron_file)
       PluginResult.new(
         changed: removed,
         failed: false,
-        cron_file: cron_file,
+        cron_file: raw_cron_file,
         state: state,
-        diff: cron_diff(original_content, "", cron_file, "/dev/null"),
+        diff: removal_diff(original_content, cron_file),
         key_order: ["changed", "cron_file", "state", "diff"]
       )
+    end
+
+    # the /dev/null after-header payload under --diff, the empty dict
+    # main() falls back to without it.
+    private def removal_diff(original_content : String, cron_file : String) : JSON::Any
+      cron_diff(original_content, "", cron_file, "/dev/null") || JSON::Any.new(Hash(String, JSON::Any).new)
+    end
+
+    # main()'s closing rule: a run that changed nothing still reports
+    # changed when the existing crontab lacks a terminating newline
+    # (render() appends one when it writes it back).
+    private def with_terminating_newline_changed?(original_content : String, changed : Bool) : Bool
+      return true if changed
+      return false if original_content.empty?
+      !(original_content.ends_with?('\r') || original_content.ends_with?('\n'))
+    end
+
+    # The success exit: jobs/envs lists first (res_args is built in that
+    # order), then changed, with diff/backup_file/cron_file appended by
+    # main() in that order. `cron_file:` echoes the PARAMETER the task
+    # gave (a relative name stays relative), not the resolved path -
+    # the resolved path is only the diff header. No msg, no name/state.
+    private def success_result(changed : Bool, new_content : String, raw_cron_file : String?, diff : JSON::Any?) : PluginResult
+      result = PluginResult.new(
+        changed: changed,
+        failed: false,
+        diff: diff,
+        jobs: PluginHelpers::CronTable.job_names(new_content),
+        envs: PluginHelpers::CronTable.env_names(new_content),
+        cron_file: raw_cron_file,
+        key_order: ["jobs", "envs", "changed", "diff", "backup_file", "cron_file"]
+      )
+      result.extra.delete("cron_file") unless raw_cron_file
+      result
     end
 
     # env: true renders NAME="value" (state: absent needs no decl, hence

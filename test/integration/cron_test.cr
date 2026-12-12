@@ -713,6 +713,81 @@ describe "cron plugin" do
       diff["after"].as_s.must_equal("MAILTO=\"root\"\n")
     end
 
+    # Real cron.py's success result carries no msg/name/state: jobs and
+    # envs first, then changed, then (only when given) cron_file echoing
+    # the raw parameter - a relative name stays relative.
+    it "registers jobs/envs/changed with the raw cron_file echoed" do
+      path = tmp_path("cron-result-shape.txt")
+      File.delete(path) if File.exists?(path)
+
+      result = PluginSpecHelper.run("cron", {
+        "name" => "shape job", "job" => "/bin/true",
+        "cron_file" => path, "user" => "root",
+      })
+
+      result["msg"]?.must_be_nil
+      result["name"]?.must_be_nil
+      result["state"]?.must_be_nil
+      result["cron_file"].as_s.must_equal(path)
+      result["jobs"].as_a.map(&.as_s).must_equal(["shape job"])
+
+      # Check mode reads the resolved /etc/cron.d path's (absent) file
+      # without writing, so the raw echo is observable with no privilege.
+      relative = PluginSpecHelper.run("cron", {
+        "name" => "rel job", "job" => "/bin/true",
+        "cron_file" => "krikri-spec-relative-absent", "user" => "root",
+        "_ansible_check_mode" => "true",
+      })
+      relative["cron_file"].as_s.must_equal("krikri-spec-relative-absent")
+    end
+
+    # dom/dow are the argument_spec's aliases for day/weekday.
+    it "honors the dom: and dow: aliases" do
+      path = tmp_path("cron-aliases.txt")
+      File.delete(path) if File.exists?(path)
+
+      PluginSpecHelper.run("cron", {
+        "name" => "alias job", "job" => "/bin/true", "dom" => "15", "dow" => "2",
+        "cron_file" => path, "user" => "root",
+      })
+
+      File.read(path).must_include("* * 15 * 2 root /bin/true")
+    end
+
+    # An existing crontab without a terminating newline reports changed
+    # on an otherwise no-op run (main()'s closing rule), and a CRLF
+    # no-op keeps changed=false while render() normalizes the endings
+    # only when it actually writes.
+    it "reports changed for a missing terminating newline on a no-op" do
+      path = tmp_path("cron-no-newline.txt")
+      File.write(path, "#Ansible: j\n0 2 * * * root /bin/true")
+
+      result = PluginSpecHelper.run("cron", {
+        "name" => "j", "job" => "/bin/true", "minute" => "0", "hour" => "2",
+        "cron_file" => path, "user" => "root",
+      })
+
+      result["changed"].as_bool.must_equal(true)
+      File.read(path).must_equal("#Ansible: j\n0 2 * * * root /bin/true\n")
+    end
+
+    # Removing the only entry exits early: with _ansible_diff off the
+    # result still carries diff={} (main()'s fallback dict).
+    it "carries an empty diff dict on the emptied-file exit without diff mode" do
+      path = tmp_path("cron-remove-nodiff.txt")
+      File.write(path, "#Ansible: gone\n* * * * * root /bin/true\n")
+
+      result = PluginSpecHelper.run("cron", {
+        "name" => "gone", "state" => "absent", "cron_file" => path, "user" => "root",
+      })
+
+      result["changed"].as_bool.must_equal(true)
+      File.exists?(path).must_equal(false)
+      result["diff"].as_h.empty?.must_equal(true)
+      result["cron_file"].as_s.must_equal(path)
+      result["state"].as_s.must_equal("absent")
+    end
+
     it "unlinks the emptied cron_file and names /dev/null as the after header" do
       path = tmp_path("cron-diff-remove.txt")
       File.write(path, "#Ansible: gone\n* * * * * root /bin/true\n")
