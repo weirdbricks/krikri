@@ -265,14 +265,18 @@ module Krikri
       end
 
       # additional_parameter_handling's src gate, after the state default
-      # has been applied: src: only ever belongs to a link.
+      # has been applied: src: only ever belongs to a link. fail_json
+      # carries path=, so an existing path's stat block rides along - the
+      # same merge the recurse gate above does.
       if @params["src"]? && !state.in?("link", "hard")
-        return PluginResult.new(
+        result = PluginResult.new(
           changed: false,
           failed: true,
           msg: "src option requires state to be 'link' or 'hard'",
           path: path
         )
+        add_path_info(result, path)
+        return result
       end
 
       # A path that is PRESENT but resolves to '' must fail like
@@ -301,36 +305,29 @@ module Krikri
         return empty_path_failure
       end
 
-      decorate_exit_result(dispatch_state_rescued(state, path), state, path)
+      decorate_exit_result(dispatch_state_rescued(state, path), path)
     end
 
     # The decoration AnsibleModule's exit path applies to whatever the
-    # state handler returned: the resolved state: echo, the add_path_info
-    # stat merge, and the warnings collected along the way.
-    private def decorate_exit_result(result : PluginResult, state : String, path : String) : PluginResult
-      # Ansible's file module always echoes the resolved state:
-      # back in its result (dev-sec os_hardening's own molecule test
-      # verifies a `register:`'d file: task's `.state` directly:
-      # `result_test_netrc.state == 'file'`) - added centrally here
-      # rather than in every handle_* branch above, since none of them
-      # need to know their own state value to do their actual job.
-      # state=touch is excluded from the echo: Ansible NEVER emits
-      # "state": "touch" (live-verified against ansible-core 2.19.4 for
-      # all four touch shapes - existing/new x real/check). An existing
-      # path's state arrives via add_path_info below ("file"/...), and a
-      # path that doesn't exist at exit time (check mode, new file) gets
-      # NO state key at all - echoing the resolved "touch" used to leak
-      # into exactly that shape.
-      result.extra["state"] = JSON::Any.new(state) unless state == "touch" || result.failed? || result.extra.has_key?("state")
-
+    # state handler returned: the add_path_info stat merge and the warnings
+    # collected along the way.
+    private def decorate_exit_result(result : PluginResult, path : String) : PluginResult
+      # NO resolved-state echo here: file.py never writes one itself. Every
+      # "state" in a real result comes from add_path_info below (which keys
+      # on the path still existing at module-exit time, so a dangling
+      # symlink gets none - its target is what os.path.exists stats), or
+      # from the handler's own dict (ensure_absent's state: absent). An
+      # echo would invent "state": "link" on a link whose target is gone
+      # and "state": "directory"/"hard" on check-mode paths that were never
+      # created.
+      #
       # Ansible's AnsibleModule.add_path_info
       # merges the file-common stat fields (uid/gid/owner/group/mode/
       # state/size) into EVERY result whose path still exists at module
       # exit time - so a state=absent --check on an existing file reports
-      # the file's PRE-removal stats with state "file" (this overwrites
-      # the resolved-state echo above, exactly like Ansible's own
-      # exit-time overwrite does), while the same task for Ansible reports
-      # only state "absent" (the path is gone by exit time). No checksum
+      # the file's PRE-removal stats with state "file", while the same task
+      # in a real run reports only the handler's own state "absent" (the
+      # path is gone by exit time). No checksum
       # here ever - Ansible's file module result has no checksum
       # field for any state, file or otherwise.
       #
@@ -493,10 +490,21 @@ module Krikri
 
       basename = @params["_original_basename"]?
       if basename.nil? || basename.empty?
-        basename = @params["src"]?.try { |src| File.basename(expand_tilde(src)) }
+        basename = @params["src"]?.try { |src| posix_basename(expand_tilde(src)) }
       end
       return nil if basename.nil? || basename.empty?
       File.join(path, basename)
+    end
+
+    # Python's os.path.basename, which file.py's directory rewrite keys on:
+    # it simply takes the last '/'-separated component, so a src: with a
+    # trailing slash (".../adir/") answers "" and the rewrite is skipped -
+    # while Crystal's File.basename strips that slash and would hand the
+    # rewrite a basename real never sees (a `path: <dir> src: <dir>/`
+    # state=hard then stopped being real's inode-equal no-op).
+    private def posix_basename(path : String) : String
+      return "" if path.empty?
+      path.split('/', remove_empty: false).last
     end
 
     # Raw lstat errno, or nil when the lstat succeeds. Crystal's
@@ -666,31 +674,31 @@ module Krikri
     # Handle state=directory
     private def handle_directory(path : String) : PluginResult
       validate_timestamps!
-      # Check if directory exists. A symlink to a directory counts only
-      # when it is FOLLOWED: ensure_directory resolves such a link and
-      # updates the target, while follow: false leaves the link itself,
-      # which the prev_state check below then rejects.
-      exists = Dir.exists?(path) && (follow_symlinks? || !File.symlink?(path))
-
-      return update_existing_directory(path) if exists
-
-      # Ansible's ensure_directory builds initial_diff(path, 'directory',
-      # prev_state) before either of its branches, and get_state() is what
-      # supplies prev_state.
-      prev_state = path_state(path)
 
       # ensure_directory resolves a FOLLOWED symlink before it decides
       # anything: real reassigns both `path` and prev_state to the link's
       # target, and a broken link resolves to its (missing) target rather
       # than to itself, which is why this engine then CREATES that target.
-      # The Dir.exists? branch above already covers a link whose target is
-      # a directory - real handles it as the attribute update it is.
+      # Doing it up front is what makes a link to an EXISTING directory
+      # report (and diff) the target's path, mode and state "directory" -
+      # resolving only after the update branch left the link's own 0777
+      # lstat in the result while the setters had already chmod'ed through
+      # it (issue #2554).
+      prev_state = path_state(path)
       if follow_symlinks? && prev_state == "link"
         if target = resolved_link_target(path)
           path = target
           prev_state = path_state(path)
         end
       end
+
+      # Check if directory exists. A symlink to a directory counts only
+      # when it is FOLLOWED: the resolution above has already replaced a
+      # followed link with its target, while follow: false leaves the link
+      # itself, which the prev_state check below then rejects.
+      exists = Dir.exists?(path) && (follow_symlinks? || !File.symlink?(path))
+
+      return update_existing_directory(path) if exists
 
       # ensure_directory's `elif prev_state != 'directory'` branch: a path
       # that already exists as something else fails BEFORE any mkdir, and
@@ -715,6 +723,11 @@ module Krikri
           changed: true,
           failed: false,
           msg: "",
+          # ensure_directory's check-mode return is its own literal dict -
+          # {'path': path, 'changed': True, 'diff': diff} - so the path
+          # echoes even though nothing exists yet (and add_path_info
+          # therefore merges no stat fields, leaving no "state" key).
+          path: path,
           # The check-mode return happens right after that seeding, so only
           # the state transition diffs - no mode:/owner: entry even when
           # they were requested (issue #1482).
@@ -1044,7 +1057,7 @@ module Krikri
 
       # initial_diff(path, 'link', prev_state): the state pair for a
       # non-link dest, before/after src for a re-point.
-      diff_data = link_diff(path, prev_state, current_target, src)
+      diff_pair = link_diff_pair(path, prev_state, current_target, src)
 
       # Link doesn't exist or points to wrong target
       if @check_mode
@@ -1060,7 +1073,10 @@ module Krikri
           msg: "",
           dest: path,
           src: src,
-          diff: diff_data,
+          # A dest that exists (a wrong-target link) still runs real's
+          # setters under --check, so their entries belong in the diff; a
+          # genuinely missing dest returns before load_file_common_arguments.
+          diff: link_diff_json(diff_pair, path, attributes: File.exists?(path)),
           key_order: SUCCESS_KEY_ORDER
         )
       end
@@ -1076,7 +1092,7 @@ module Krikri
         return failure
       end
 
-      created_link_result(path, src, diff_data)
+      created_link_result(path, src, diff_pair)
     end
 
     # ensure_symlink's src handling up to and including its force gates, in
@@ -1160,6 +1176,14 @@ module Krikri
       attrs_changed = update_attributes_if_needed(path, is_directory: false, skip_mode: skip_link_mode_compare?)
       changed = attrs_changed
 
+      # ensure_symlink still returns its initial_diff on this path (real's
+      # set_fs_attributes_if_different is handed it), so --diff's registered
+      # result carries at least the {"path": ...} pair even when nothing
+      # changes - and even when the link dangles. Built before the apply,
+      # against the followed stat the setters see (load_file_common_arguments
+      # resolves a link's path).
+      diff_data = link_diff_json(link_settled_diff_pair(path), path, attributes: true)
+
       # Ansible's file.py skips fs attributes and warns when follow is
       # true and the link's target is missing (update_attributes_if_needed
       # already reports nothing to do for a dangling follow link, since
@@ -1175,10 +1199,20 @@ module Krikri
         msg: "",
         dest: path,
         src: src,
+        diff: diff_data,
         key_order: SUCCESS_KEY_ORDER
       )
       attach_dangling_follow_warning(result, path) unless @check_mode
       result
+    end
+
+    # file.py's initial_diff(path, 'link', 'link') for an already-correct
+    # link: the seeded {"path": ...} pair, no state pair (same state) and no
+    # src pair. A dangling link still gets it (initial_diff never stats).
+    private def link_settled_diff_pair(path : String) : LinkDiff?
+      return nil unless @diff_mode
+      skeleton = attribute_diff_skeleton(path)
+      {before: skeleton[:before], after: skeleton[:after]}
     end
 
     # ensure_symlink ends in Ansible's set_fs_attributes_if_different just
@@ -1202,7 +1236,11 @@ module Krikri
       !@check_mode
     end
 
-    private def created_link_result(path : String, src : String, diff_data : JSON::Any?) : PluginResult
+    private def created_link_result(path : String, src : String, diff_pair : LinkDiff?) : PluginResult
+      # The setters' diff entries, read before the apply below changes the
+      # very mode/owner they compare.
+      diff_data = link_diff_json(diff_pair, path, attributes: true)
+
       # Apply attributes - Ansible's file module defaults follow: to
       # true for every state (including state: link), so it follows the
       # dest symlink and chowns the TARGET, not the link itself; a chown
@@ -1259,7 +1297,7 @@ module Krikri
     # ensure_symlink's initial_diff(path, 'link', prev_state): the state
     # pair only when the dest was not already a link, else the src change a
     # re-point records.
-    private def link_diff(path : String, prev_state : String, current_target : String?, src : String) : JSON::Any?
+    private def link_diff_pair(path : String, prev_state : String, current_target : String?, src : String) : LinkDiff?
       return nil unless @diff_mode
       skeleton = attribute_diff_skeleton(path)
       before = skeleton[:before]
@@ -1271,7 +1309,25 @@ module Krikri
         before["state"] = JSON::Any.new(prev_state)
         after["state"] = JSON::Any.new("link")
       end
-      generate_attribute_diff(before, after)
+      {before: before, after: after}
+    end
+
+    # The diff JSON for a link operation: the pair's own entries, then the
+    # attribute setters' ones. ensure_symlink only reaches the setters for a
+    # dest that exists and is not a followed DANGLING link (that path warns
+    # and skips them) - and it reads them through the followed stat, like
+    # load_file_common_arguments. The setters record a mode entry even when
+    # their chmod is later swallowed (a follow: false link's 0777 bits), so
+    # no skip_mode here: that only decides the changed verdict.
+    private def link_diff_json(pair : LinkDiff?, path : String, attributes : Bool) : JSON::Any?
+      pair.try do |link_diff|
+        if attributes && !dangling_follow_link?(path)
+          if info = follow_symlinks? ? stat_follow(path) : lstat(path)
+            append_attribute_diff_entries(link_diff[:before], link_diff[:after], info, path)
+          end
+        end
+        generate_attribute_diff(link_diff[:before], link_diff[:after])
+      end
     end
 
     # ensure_hardlink's src setup checks: src: is only required when the
@@ -1302,9 +1358,10 @@ module Krikri
       nil
     end
 
-    # ensure_hardlink's own "nothing to do" branch: prev_state hard with
-    # the same inode, or a link already pointing at src. Only the
-    # attribute/timestamp setters run from there.
+    # ensure_hardlink's own "nothing to do" verdicts: prev_state hard with
+    # the same inode, or a symlink already spelling exactly the requested
+    # src (real compares the raw readlink). Only the attribute/timestamp
+    # setters run from there.
     private def hard_link_settled?(path : String, src : String, prev_state : String) : Bool
       case prev_state
       when "hard" then same_inode?(path, src)
@@ -1313,24 +1370,67 @@ module Krikri
       end
     end
 
+    # Real compares inodes with os.stat, i.e. THROUGH the links, so a src:
+    # that is itself a symlink compares its target's inode (lstat would see
+    # the symlink's own; a hard-linked dest is never a symlink, so only the
+    # src side can differ).
     private def same_inode?(path : String, src : String) : Bool
-      dest_stat = lstat(path)
-      src_stat = lstat(src)
+      dest_stat = stat_follow(path)
+      src_stat = stat_follow(src)
       !!(dest_stat && src_stat && dest_stat.st_ino == src_stat.st_ino)
+    end
+
+    # A before/after diff pair, still open for the setters' own entries.
+    private alias HardLinkDiff = NamedTuple(before: Hash(String, JSON::Any), after: Hash(String, JSON::Any))
+
+    # The same pair for state=link's diffs.
+    private alias LinkDiff = NamedTuple(before: Hash(String, JSON::Any), after: Hash(String, JSON::Any))
+
+    # file.py's initial_diff(path, 'hard', prev_state): the path pair, the
+    # state pair whenever the dest was not already a hard link, and - for a
+    # dest that is a symlink - the src it pointed at before and the src it
+    # is being repointed to.
+    private def hard_link_diff_pair(path : String, prev_state : String, src : String?) : HardLinkDiff?
+      return nil unless @diff_mode
+      skeleton = attribute_diff_skeleton(path)
+      before = skeleton[:before]
+      after = skeleton[:after]
+      unless prev_state == "hard"
+        before["state"] = JSON::Any.new(prev_state)
+        after["state"] = JSON::Any.new("hard")
+      end
+      if prev_state == "link" && src && (current = try_readlink(path)) != src
+        before["src"] = JSON::Any.new(current) if current
+        after["src"] = JSON::Any.new(src)
+      end
+      {before: before, after: after}
+    end
+
+    # The setters' entries, added while real applies them - against the
+    # FOLLOWED stat, because load_file_common_arguments resolves a symlink
+    # dest's path when follow: (the file module's default) is on. Called
+    # before the apply so the before side is still the old value.
+    private def append_hard_link_attribute_diff(pair : HardLinkDiff, path : String) : JSON::Any
+      if info = stat_follow(path)
+        append_attribute_diff_entries(pair[:before], pair[:after], info, path)
+      end
+      generate_attribute_diff(pair[:before], pair[:after])
     end
 
     # The already-linked verdict: Ansible's result echoes dest/src in check
     # mode too (same result dict as the run path, live-verified vs
-    # 2.19.11 via a registered `debug: msg="{{ h.dest }}"`).
-    private def hard_link_existing_result(path : String, src : String?) : PluginResult
+    # 2.19.11 via a registered `debug: msg="{{ h.dest }}"`), and carries
+    # the diff initial_diff seeded even when nothing changes.
+    private def hard_link_existing_result(path : String, src : String?, changed : Bool, diff_pair : HardLinkDiff?) : PluginResult
       # Ansible still runs the owner:/group: lookup on the linked dest
       # and fails it when the name is unknown (its
       # check_file_absent_if_check_mode only skips paths that don't
       # exist) - issue #1041's check-mode class.
       check_mode_owner_group_lookup!(path) if @check_mode
       attrs_changed = update_attributes_if_needed(path, is_directory: false)
+      diff_data = diff_pair.try { |pair| append_hard_link_attribute_diff(pair, path) }
       apply_file_attributes(path) if attrs_changed && !@check_mode
-      changed = update_times(path) || attrs_changed
+      changed = update_times(path) || attrs_changed || changed
 
       PluginResult.new(
         changed: changed,
@@ -1338,111 +1438,276 @@ module Krikri
         msg: "",
         dest: path,
         src: src,
+        diff: diff_data,
         key_order: SUCCESS_KEY_ORDER
       )
     end
 
-    # Handle state=hard (hard link)
+    # A refused ensure_hardlink conversion: fail_json(msg=..., dest=path,
+    # src=src), so add_path_info merges the dest's own stat block - the
+    # dest still exists, which is why every one of these refusals reports
+    # it (execute's central merge does that part).
+    private def hard_link_conflict(path : String, src : String, msg : String) : PluginResult
+      PluginResult.new(changed: false, failed: true, msg: msg, dest: path, src: src)
+    end
+
+    # ensure_hardlink's atomic replacement, used for every previous state
+    # but absent: the new hard link is made under a temporary name in the
+    # dest's own directory and renamed over it. A DIRECTORY dest is
+    # os.unlink'd first, which fails (EISDIR on an empty directory real
+    # still refuses to rmdir) with "Error while replacing: ...".
+    private def replace_hard_link(path : String, src : String, prev_state : String) : PluginResult?
+      temporary = File.join(File.dirname(path), ".#{Process.pid}.#{Time.utc.to_unix_f}.tmp")
+      begin
+        if prev_state == "directory" && File.exists?(path)
+          begin
+            File.delete(path)
+          rescue File::NotFoundError
+          rescue ex : File::Error
+            return hard_link_unlink_failure(path, ex)
+          end
+        end
+        File.link(src, temporary)
+        File.rename(temporary, path)
+        nil
+      rescue ex : File::Error
+        File.delete?(temporary)
+        hard_link_replacement_failure(temporary, path, src, ex)
+      end
+    end
+
+    # os.unlink's own OSError names the one path it was handed, unlike the
+    # two-name "src -> temp" text a failed os.link inside the replacement
+    # reports.
+    private def hard_link_unlink_failure(path : String, ex : File::Error) : PluginResult
+      errno = ex.os_error.try(&.value)
+      detail = errno ? oserror_text(errno, path) : (ex.message || "OSError")
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Error while replacing: #{detail}",
+        path: path
+      )
+    end
+
+    # os.link/os.rename inside the replacement: the OSError repr carries the
+    # two names the call was handed.
+    private def hard_link_replacement_failure(temporary : String, path : String, src : String, ex : File::Error) : PluginResult
+      errno = ex.os_error.try(&.value)
+      detail = errno ? "#{oserror_text(errno, src)} -> b'#{temporary}'" : (ex.message || "OSError")
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Error while replacing: #{detail}",
+        path: path
+      )
+    end
+
+    # ensure_hardlink's prev_state switch up to (not including) the
+    # replacement: nil means "go ahead and link", a PluginResult is one of
+    # real's refusals or its directory inode-equal no-op. Every branch
+    # reaching here has a real change to make - an inode-equal or
+    # same-readlink dest was already answered by hard_link_settled?.
+    private def hard_link_refusal(path : String, src : String, prev_state : String) : PluginResult?
+      case prev_state
+      when "absent", "link"
+        nil
+      when "hard"
+        hard_link_conflict(path, src, "Cannot link, different hard link exists at destination") unless true?(@params["force"]?)
+      when "file"
+        hard_link_conflict(path, src, "Cannot link, #{prev_state} exists at destination") unless true?(@params["force"]?)
+      when "directory"
+        hard_link_directory_refusal(path, src)
+      else
+        PluginResult.new(changed: false, failed: true, msg: "unexpected position reached", dest: path, src: src)
+      end
+    end
+
+    # ensure_hardlink's directory branch: a dest holding the SAME inode is
+    # a bare {'path': ..., 'changed': False} no-op returned before the
+    # attribute pass; any other directory converts only with force:.
+    private def hard_link_directory_refusal(path : String, src : String) : PluginResult?
+      return nil unless File.exists?(path)
+      if same_inode?(path, src)
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          msg: "",
+          path: path,
+          key_order: SUCCESS_KEY_ORDER
+        )
+      end
+      hard_link_conflict(path, src, "Cannot link: different hard link exists at destination") unless true?(@params["force"]?)
+    end
+
+    # The link-making half of ensure_hardlink. A fresh link gets os.link
+    # directly, and file.py rewrites a follow:ed symlink src to the
+    # readlink it names first (used as-is, so a relative one stays relative
+    # to the module's cwd, exactly like real); every other previous state
+    # goes through the atomic temporary-name replacement.
+    private def create_or_replace_hard_link(path : String, src : String, prev_state : String) : PluginResult?
+      return replace_hard_link(path, src, prev_state) unless prev_state == "absent"
+      begin
+        link_src = follow_symlinks? && File.symlink?(src) ? File.readlink(src) : src
+        File.link(link_src, path)
+        nil
+      rescue ex : File::Error
+        link_creation_failure(path, src, ex)
+      end
+    end
+
+    # Handle state=hard (hard link).
+    #
+    # file.py's ensure_hardlink, branch for branch. Unlike state=link, a
+    # dest that already exists in another form is NOT silently replaced:
+    # only a symlink is repointed without force: - a regular file or a
+    # different hard link is refused, and a directory gets its own colon
+    # variant. Each refusal is fail_json(msg=..., dest=, src=), so the
+    # dest's stat block rides along, and check mode does NOT get to skip
+    # those refusals (they run before its early return).
     private def handle_hard_link(path : String) : PluginResult
       validate_timestamps!
       prev_state = path_state(path)
       if failure = hard_link_src_failure(path, prev_state)
         return failure
       end
+
       # hard_link_src_failure only lets a missing src: through for an
       # already-hard-linked dest, which then has nothing to link.
       raw_src = @params["src"]?
-      return hard_link_existing_result(path, nil) if raw_src.nil?
+      if raw_src.nil?
+        return hard_link_existing_result(path, nil, false, hard_link_diff_pair(path, prev_state, nil))
+      end
       src = expand_tilde(raw_src)
+      if hard_link_settled?(path, src, prev_state)
+        return hard_link_existing_result(path, src, false, hard_link_diff_pair(path, prev_state, src))
+      end
+      if refusal = hard_link_refusal(path, src, prev_state)
+        return refusal
+      end
 
-      return hard_link_existing_result(path, src) if hard_link_settled?(path, src, prev_state)
+      diff_pair = hard_link_diff_pair(path, prev_state, src)
+      unless @check_mode
+        if failure = create_or_replace_hard_link(path, src, prev_state)
+          return failure
+        end
+      end
 
-      # Hard link doesn't exist
-      if @check_mode
-        check_mode_owner_group_lookup!(path)
+      # file.py's check-mode early return: an absent dest exits with just
+      # the changed verdict and initial_diff - no attribute pass, and no
+      # stat block (there is nothing to stat).
+      if @check_mode && !File.exists?(path)
         return PluginResult.new(
           changed: true,
           failed: false,
           msg: "",
           dest: path,
           src: src,
+          diff: diff_pair.try { |pair| generate_attribute_diff(pair[:before], pair[:after]) },
           key_order: SUCCESS_KEY_ORDER
         )
       end
 
-      # Check if dest exists
-      if File.exists?(path)
-        force = true?(@params["force"]?)
-        unless force
-          return PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Path exists. Use force=yes to overwrite."
-          )
-        end
-        File.delete?(path)
-      end
-
-      # Create hard link
-      begin
-        File.link(src, path)
-      rescue ex : File::Error
-        return link_creation_failure(path, src, ex)
-      end
-
-      apply_file_attributes(path)
-      update_times(path)
-
-      PluginResult.new(
-        changed: true,
-        failed: false,
-        msg: "",
-        dest: path,
-        src: src,
-        key_order: SUCCESS_KEY_ORDER
-      )
+      hard_link_existing_result(path, src, true, diff_pair)
     end
 
     # Handle state=touch
     private def handle_touch(path : String) : PluginResult
       validate_timestamps!
-      exists = File.exists?(path)
       prev_state = path_state(path)
+      # execute_touch branches on get_state(), NOT os.path.exists: a
+      # dangling symlink is prev_state "link", so real never opens (and so
+      # never creates) the missing target.
+      prev_state == "absent" ? touch_create(path, prev_state) : touch_existing(path, prev_state)
+    end
 
-      if exists
-        # File exists - Ansible's own idempotency here: touching
-        # only actually changes mtime/atime to "now" when
-        # modification_time:/access_time: isn't `preserve` (its default,
-        # with no param at all, IS "now" - always changed then), so
-        # `modification_time: preserve` + `access_time: preserve` (dev-sec
-        # os_hardening's own way of using state=touch as a pure
-        # create-if-missing-else-fix-attributes op) must be genuinely
-        # idempotent on a second run, not unconditionally bump the
-        # timestamps to now and report changed regardless.
-        attrs_changed = update_attributes_if_needed(path, is_directory: false)
-        diff_data = touch_diff(path, prev_state)
-        apply_file_attributes(path) if attrs_changed && !@check_mode
-        times_changed = update_times(path, default_now: true)
-        changed = attrs_changed || times_changed
-
-        # Real file: never carries msg on a success path (its result is
-        # changed/dest/gid/... attribute fields only), so the wire result
-        # omits msg entirely - "File touched" used to leak into both the
-        # ad-hoc JSON dump and the playbook-style msg display line.
-        # state=touch specifically reports under `dest`, not `path` (live-
-        # verified against ansible-core 2.19.4 - touch is the one file:
-        # state that uses dest, unlike file/directory/link/absent below).
-        return PluginResult.new(
-          changed: changed,
-          failed: false,
-          msg: "",
-          diff: diff_data,
-          dest: path,
-          key_order: SUCCESS_KEY_ORDER
-        )
+    # execute_touch's already-existing branch (a dangling symlink included:
+    # its get_state is "link"). Ansible's own idempotency lives here:
+    # touching only actually changes mtime/atime to "now" when
+    # modification_time:/access_time: isn't `preserve` (its default, with no
+    # param at all, IS "now" - always changed then), so
+    # `modification_time: preserve` + `access_time: preserve` (dev-sec
+    # os_hardening's own way of using state=touch as a pure
+    # create-if-missing-else-fix-attributes op) must be genuinely idempotent
+    # on a second run, not unconditionally bump the timestamps to now and
+    # report changed regardless.
+    private def touch_existing(path : String, prev_state : String) : PluginResult
+      attr_path = touch_attribute_path(path)
+      if crash = touch_setter_crash(attr_path)
+        return crash
       end
 
-      # File doesn't exist, create it
+      attrs_changed = update_attributes_if_needed(path, is_directory: false)
+      attrs_changed = true if touch_check_mode_setter_change?(attr_path)
+      diff_data = touch_diff(path, prev_state)
+      apply_file_attributes(path) if attrs_changed && !@check_mode
+      if failure = touch_time_failure(attr_path)
+        return failure
+      end
+
+      # Real file: never carries msg on a success path (its result is
+      # changed/dest/gid/... attribute fields only), so the wire result
+      # omits msg entirely - "File touched" used to leak into both the
+      # ad-hoc JSON dump and the playbook-style msg display line.
+      # state=touch specifically reports under `dest`, not `path` (live-
+      # verified against ansible-core 2.19.4 - touch is the one file:
+      # state that uses dest, unlike file/directory/link/absent below).
+      PluginResult.new(
+        changed: attrs_changed || update_times(path, default_now: true),
+        failed: false,
+        msg: "",
+        diff: diff_data,
+        dest: path,
+        key_order: SUCCESS_KEY_ORDER
+      )
+    end
+
+    # basic.py's setters lstat their (resolved) path before doing anything,
+    # so a mode:/owner:/group: over a missing target is an uncaught
+    # FileNotFoundError - a module crash, not a task result - while a
+    # follow: false dangling link lstats fine and only its os.stat misses
+    # (silently, inside the chmod).
+    private def touch_setter_crash(attr_path : String) : PluginResult?
+      return nil if @check_mode || !touch_attribute_requested?
+      errno = lstat_raw_errno(attr_path)
+      return nil unless errno
+      PluginResult.module_crash(oserror_text(errno.value, attr_path), include_detail: false)
+    end
+
+    # ...and the setters check mode skips (check_file_absent_if_check_mode
+    # answers True before their own stat) still report the change they would
+    # have made.
+    private def touch_check_mode_setter_change?(attr_path : String) : Bool
+      return false unless @check_mode && touch_attribute_requested?
+      !stat_follow_errno(attr_path).nil?
+    end
+
+    private def touch_attribute_requested? : Bool
+      !!(requested_attr("owner") || requested_attr("group") || @params["mode"]?)
+    end
+
+    # update_timestamp_for_file stats the resolved path and fails the task
+    # (naming that path) when it cannot - only a touch preserving BOTH
+    # timestamps skips the stat entirely.
+    private def touch_time_failure(attr_path : String) : PluginResult?
+      return nil unless touch_times_requested?
+      errno = stat_follow_errno(attr_path)
+      return nil unless errno
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Error while updating modification or access time: #{oserror_text(errno.value, attr_path)}",
+        path: attr_path
+      )
+    end
+
+    # execute_touch's prev_state "absent" branch. Python's open() defaults to
+    # 0666 (the process umask then trims it); Crystal's File.open defaults
+    # its perm to 0644, so the explicit 0666 here is what makes a fresh touch
+    # follow the umask like Ansible (umask 002 -> 0664, umask 022 -> 0644).
+    # On an EXISTING path the perm arg is ignored by open(2), so a touch
+    # never rewrites an existing file's mode.
+    private def touch_create(path : String, prev_state : String) : PluginResult
       if @check_mode
         # Ansible's check-mode touch on an absent path reports
         # changed + dest only - no stat fields (nothing exists to stat),
@@ -1457,12 +1722,6 @@ module Krikri
         )
       end
 
-      # Create file. Python's open() defaults to 0666 (the process umask
-      # then trims it); Crystal's File.open defaults its perm to 0644, so
-      # the explicit 0666 here is what makes a fresh touch follow the
-      # umask like Ansible (umask 002 -> 0664, umask 022 -> 0644).
-      # On an EXISTING path the perm arg is ignored by open(2), so a
-      # touch never rewrites an existing file's mode.
       # On failure Ansible's file module fails with the plain
       # "Error, could not touch target." plus the path echo
       # (fail_json(msg=..., path=path)) - no errno suffix on any
@@ -1509,6 +1768,36 @@ module Krikri
         dest: path,
         key_order: SUCCESS_KEY_ORDER
       )
+    end
+
+    # The path file.py's load_file_common_arguments hands every attribute
+    # setter: the task path itself, or - with follow: (the default) and a
+    # symlink dest - its target, which a lenient os.path.realpath names even
+    # when it is missing.
+    private def touch_attribute_path(path : String) : String
+      return path unless follow_symlinks? && File.symlink?(path)
+      resolved_link_target(path) || path
+    end
+
+    # The raw stat errno of a followed path, nil when it stats.
+    private def stat_follow_errno(path : String) : Errno?
+      stat = LibC::Stat.new
+      return nil if LibC.stat(path, pointerof(stat)) == 0
+      Errno.value
+    end
+
+    # The raw lstat errno, ENOENT included (lstat_errno above folds it into
+    # "no error" for the EACCES warning).
+    private def lstat_raw_errno(path : String) : Errno?
+      stat = LibC::Stat.new
+      return nil if LibC.lstat(path, pointerof(stat)) == 0
+      Errno.value
+    end
+
+    # execute_touch's timestamps are "now" unless told otherwise, so only a
+    # touch preserving BOTH axes reaches update_timestamp_for_file's stat.
+    private def touch_times_requested? : Bool
+      @params["modification_time"]? != "preserve" || @params["access_time"]? != "preserve"
     end
 
     # Ansible's execute_touch unwinds a failed attribute apply by removing the
@@ -1560,12 +1849,16 @@ module Krikri
       prev_state = path_state(path)
 
       if prev_state == "absent"
-        # Path doesn't exist, nothing to do
+        # Path doesn't exist, nothing to do. ensure_absent's own result
+        # dict carries state: "absent" - the one state file.py writes
+        # itself rather than leaving it to add_path_info (which merges
+        # nothing here, the path being gone).
         return PluginResult.new(
           changed: false,
           failed: false,
           msg: "",
           path: path,
+          state: "absent",
           key_order: ABSENT_KEY_ORDER
         )
       end
@@ -1583,6 +1876,7 @@ module Krikri
           failed: false,
           diff: diff_data,
           path: path,
+          state: "absent",
           key_order: ABSENT_KEY_ORDER
         )
         # Check mode does NOT remove - the file still exists at module
@@ -1642,6 +1936,7 @@ module Krikri
         failed: false,
         diff: diff_data,
         path: path,
+        state: "absent",
         key_order: ABSENT_KEY_ORDER
       )
     end
@@ -2731,10 +3026,15 @@ module Krikri
     # changed result).
     private def touch_diff(path : String, prev_state : String) : JSON::Any?
       return nil unless @diff_mode
-      diff = get_attribute_diff(path, prev_state)
+      # execute_touch hands the setters file_args['path'], which
+      # load_file_common_arguments resolved through a followed symlink - so
+      # a touch of a link diffs its TARGET's mode/times against the link's
+      # own path (issue #2554: before.mode was the link's 0777 instead of
+      # the target's bits).
+      diff = get_attribute_diff(path, prev_state, follow: follow_symlinks?)
       return nil unless diff
 
-      info = lstat(path)
+      info = follow_symlinks? ? stat_follow(path) : lstat(path)
       return diff unless info
       append_touch_time_diff(diff["before"].as_h, diff["after"].as_h, info)
       diff
@@ -2803,10 +3103,16 @@ module Krikri
     # also the raw numeric uid/gid, never the resolved name:
     # diff['before']['owner'] = orig_uid (an int) in
     # set_owner_if_different/set_group_if_different.
-    private def get_attribute_diff(path : String, prev_state : String? = nil, new_state : String = "touch") : JSON::Any?
+    private def get_attribute_diff(path : String, prev_state : String? = nil, new_state : String = "touch", follow : Bool = false, skip_mode : Bool = false) : JSON::Any?
       return nil unless @diff_mode
-      info = lstat(path)
-      return nil unless info
+      # basic.py reads a followed symlink's target here (load_file_common_arguments
+      # resolved file_args['path']), while the seeded path stays the task's own.
+      info = follow ? stat_follow(path) : lstat(path)
+      # initial_diff() seeds the pair before anything is stat'ed, so a
+      # requested transition still diffs when the (followed) target is
+      # missing - only a caller with neither a transition nor a stat gets
+      # nothing.
+      return nil unless info || prev_state
 
       # path first, then the secontext entry when a context change is
       # pending (basic.py's set_context_if_different runs before owner/
@@ -2825,6 +3131,17 @@ module Krikri
         after["state"] = JSON::Any.new(new_state)
       end
 
+      append_attribute_diff_entries(before, after, info, path, skip_mode) if info
+      generate_attribute_diff(before, after)
+    end
+
+    # basic.py's attribute setters as diff entries, in their own run order:
+    # one before/after pair per attribute that actually differs. Shared by
+    # get_attribute_diff and state=hard's diff, which seeds its own
+    # path/state/src entries first (file.py runs initial_diff before any
+    # setter, so the setters' entries always land after those) and reads
+    # the stat through a followed link, like load_file_common_arguments.
+    private def append_attribute_diff_entries(before : Hash(String, JSON::Any), after : Hash(String, JSON::Any), info : LibC::Stat, path : String, skip_mode : Bool = false) : Nil
       # Get current owner
       if owner = requested_attr("owner")
         if owner_changed?(info.st_uid, owner)
@@ -2849,7 +3166,7 @@ module Krikri
       # computed against the current stat), not the task's raw string -
       # a task `mode: "640"` diffs against "0640".
       if mode = @params["mode"]?
-        if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode: false)
+        if mode_param_changed?(info.st_mode.to_i32, mode, skip_mode: skip_mode)
           current_bits = info.st_mode.to_i32 & 0o7777
           target_bits = mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current_bits, mode)
           before["mode"] = JSON::Any.new("0#{current_bits.to_s(8).rjust(3, '0')}")
@@ -2858,7 +3175,6 @@ module Krikri
       end
 
       append_attr_diff(before, after, path)
-      generate_attribute_diff(before, after)
     end
 
     # attr:/attributes: - Ansible's set_attributes_if_different records
