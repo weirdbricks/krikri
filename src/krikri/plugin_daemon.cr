@@ -214,6 +214,7 @@ module Krikri
             hash["failed"] = JSON::Any.new(!(rc.nil? || rc == 0))
           end
           hash["changed"] = JSON::Any.new(false) if !hash.has_key?("changed") && !hash["failed"].as_bool?
+          project_batch_exception(hash)
         end
 
         results[index.to_s] = parsed
@@ -223,6 +224,24 @@ module Krikri
       end
 
       {"results" => results}.to_json
+    end
+
+    # The caught-exception projection normalize_module_result does
+    # controller-side must happen here too: the controller re-
+    # normalizes daemon-batch results (executor_run_loop's
+    # try_daemon_batch), but a STALE pre-fix daemon binary resident
+    # on a remote host would otherwise hand the raw OSError text
+    # back and the controller's re-normalization is the only thing
+    # standing between it and register:. Projecting in the daemon
+    # makes the batch wire itself carry real's shape whoever
+    # parsed it (issue #2671).
+    private def self.project_batch_exception(hash : Hash(String, JSON::Any)) : Nil
+      return unless hash["failed"]?.try(&.as_bool?)
+      detail = hash["exception"]?.try(&.as_s?)
+      return unless detail && !detail.empty? && detail != "(traceback unavailable)"
+
+      hash["_ansible_error_exception"] = JSON::Any.new(detail)
+      hash["exception"] = JSON::Any.new("(traceback unavailable)")
     end
   end
 end

@@ -5600,6 +5600,20 @@ module Krikri
             result_hash["failed"] = JSON::Any.new(false)
             result_hash["changed"] = JSON::Any.new(false) unless result_hash.has_key?("changed")
           end
+          # A python action plugin's returned dict bypasses
+          # normalize_module_result, so project a genuine string
+          # `exception` here the same way: real 2.21.6 registers the
+          # literal placeholder for an action returning one verbatim,
+          # and the [ERROR] chain is the bare Action failed chain, never
+          # the module-failure join (live-verified vs 2.21.6, issue
+          # #2671) - the text is dropped, not routed to the module-chain
+          # display key.
+          if (result_hash = result.as_h?) && result_hash["failed"]?.try(&.as_bool?)
+            detail = result_hash["exception"]?.try(&.as_s?)
+            if detail && !detail.empty? && detail != "(traceback unavailable)"
+              result_hash["exception"] = JSON::Any.new("(traceback unavailable)")
+            end
+          end
           # Ansible's task executor classifies EVERY dict the action layer
           # returns (AnsibleActionCapturedError.maybe_raise_on_result on
           # _execute's result): a failed dict WITHOUT an exception summary is

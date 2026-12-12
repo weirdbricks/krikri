@@ -5365,6 +5365,21 @@ module Krikri
       # started/stdout block would sink behind the tail) - the plugin
       # marks exactly those results to keep their wire order.
       result_hash.reject! { |key, _| key.starts_with?("_ansible_") }
+      # Backstop for the module-exception projection: any result that
+      # reached register: without passing normalize_module_result (a
+      # python action plugin's returned dict, a loop aggregate built in
+      # the executor, a controller-side builder) must still register
+      # real 2.21.6's literal placeholder, never a genuine exception
+      # string it happened to carry (issue #2671). The display twin was
+      # already consumed by the [ERROR] block above, so replacing the
+      # value in place (key order preserved) is all that remains.
+      failed_now = result_hash["failed"]?
+      if failed_now && Krikri.result_failed_flag(JSON::Any.new({"failed" => failed_now} of String => JSON::Any))
+        detail = result_hash["exception"]?.try(&.as_s?)
+        if detail && !detail.empty? && detail != "(traceback unavailable)"
+          result_hash["exception"] = JSON::Any.new("(traceback unavailable)")
+        end
+      end
       # ansible-core 2.21's UnifiedTaskResult export: `changed` and
       # `failed` are plain bool properties - EVERY exported result carries
       # both (false included; live-verified on when:-skipped solo and
