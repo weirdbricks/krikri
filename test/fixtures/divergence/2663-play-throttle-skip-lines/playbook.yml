@@ -1,0 +1,19 @@
+# The round's generated chaos playbook carried a typo'd play-level
+# `throttle:` alongside when:-guarded tasks. Real converts the keyword as
+# the strategy queues each task - before that task's own when: is ever
+# evaluated - so the run ends at the first guarded task's banner. The guard
+# is spelled `false` here because the round's own condition depended on a
+# host fact the generated play never gathered.
+- hosts: h1,target2
+  gather_facts: false
+  throttle: kpg-many
+  tasks:
+  - name: 'Guarded block'
+    when: false
+    block:
+    - name: 'First guarded task'
+      ansible.builtin.command: echo one
+    - name: 'Second guarded task'
+      ansible.builtin.command: echo two
+  - name: 'Never reached'
+    ansible.builtin.command: echo three

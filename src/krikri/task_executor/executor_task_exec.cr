@@ -1944,6 +1944,13 @@ module Krikri
 
         emit_action_plugin_import_deprecations(nested_task)
         Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(nested_task)}#{render_task_name_for_display(nested_task, host)}]")
+        # Real queues every child of a when:-false block too, and converts
+        # its throttle as it does - before the worker ever post-validates
+        # the rest of the keywords or evaluates the inherited conditional.
+        # So a bad `throttle:` ends the run at this child's banner, exactly
+        # like the unskipped path in run_task_batch, instead of the
+        # `skipping:` line printing first (issue #2663).
+        validate_throttle!(nested_task, [host])
         # Real post-validates the skipped child's play context - become:
         # included - before its conditional, so a fact read templating that
         # keyword prints its deprecation block here, ahead of the block's

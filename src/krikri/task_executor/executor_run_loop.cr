@@ -851,8 +851,16 @@ module Krikri
         # unconvertible value takes the whole run down here, whatever the
         # task would have done (live-verified vs 2.21.6: a play-level
         # `throttle: kpg-many` prints the first task's banner and then
-        # exits 1 with no result line at all).
-        validate_throttle!(task, active_hosts)
+        # exits 1 with no result line at all). The dispatch points whose
+        # banner lives elsewhere (a when:-false block's children, an
+        # include_tasks:) convert at that banner instead - see
+        # print_skipped_tasks and execute_include_tasks_multi.
+        #
+        # A static import_role: is no task of its own in real - it expands
+        # to the role's tasks, each queued (and converted) under its own
+        # banner - so the wrapper must not convert ahead of the children
+        # whose banner real shows.
+        validate_throttle!(task, active_hosts) unless task.include_role? && task.is_static_import?
 
         # real's linear strategy dispatches a meta: flush_handlers for every
         # host - each dispatch prints its own banner and META: line - and
@@ -6903,6 +6911,11 @@ module Krikri
       end
       inherited.check_mode = task.include_apply_check_mode
       inherited.check_mode_expr = task.include_apply_check_mode_expr
+      # `throttle:` is parent-inherited in real too, and every task a static
+      # import_role: expands to is queued (and converted) under its own
+      # banner - so the statement's effective value has to reach the loaded
+      # tasks instead of leaving them with none (issue #2663).
+      inherited.throttle_value = task.throttle_value
       inherited
     end
 
@@ -7222,6 +7235,12 @@ module Krikri
           Krikri::OutputBanner.banner("#{task_banner_kind} [#{task_role_prefix(nested_task)}#{render_task_name_for_display(nested_task, host)}]")
           print_task_path(nested_task)
         end
+        # The same queue-time conversion run_task_batch performs: this
+        # per-host list runs the tasks a single-host include_role:/
+        # import_role: loaded (and a block's children), which real queues
+        # under their own banners before evaluating any of their keywords
+        # - so a bad `throttle:` ends the run here (issue #2663).
+        validate_throttle!(nested_task, [host])
         execute_task(nested_task, host)
       end
     end

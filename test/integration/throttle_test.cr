@@ -16,11 +16,18 @@ private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-ex
 
 # The binary's streams plus the playbook's own (now deleted) path, which
 # the stderr Origin line carries - the file itself is gone by the time
-# the assertions run, so only its text matters.
-private def run_throttle_playbook(body : String, env : Hash(String, String)? = nil) : {Int32, String, String, String}
+# the assertions run, so only its text matters. *files* are extra playbook
+# inputs (a role's tasks, an include's file), written relative to the same
+# scratch directory.
+private def run_throttle_playbook(body : String, env : Hash(String, String)? = nil, files : Hash(String, String)? = nil) : {Int32, String, String, String}
   dir = File.tempname("throttle").tap { |path| Dir.mkdir(path) }
   playbook = File.join(dir, "pb.yml")
   File.write(playbook, body)
+  files.try(&.each do |relative, content|
+    target = File.join(dir, relative)
+    Dir.mkdir_p(File.dirname(target))
+    File.write(target, content)
+  end)
   stdout = IO::Memory.new
   stderr = IO::Memory.new
   status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: stdout, error: stderr, chdir: dir, env: env)
@@ -100,6 +107,116 @@ describe "throttle:" do
     # The block's own value wins over the play's, so the Origin points at
     # the block's throttle: line.
     stderr.must_include "Origin: #{path}:9:17"
+  end
+
+  # A when:-false block's children are queued exactly like any other task -
+  # real prints their banners and converts their throttle BEFORE their
+  # inherited condition is evaluated - so the run ends at the first child's
+  # banner, not after the skipping: lines (issue #2663).
+  it "aborts at a when:false block's first child, before its skipping line" do
+    code, stdout, stderr, path = run_throttle_playbook(<<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        throttle: kpg-many
+        tasks:
+          - name: outer
+            when: false
+            block:
+              - name: one
+                ansible.builtin.debug:
+                  msg: one
+              - name: two
+                ansible.builtin.debug:
+                  msg: two
+          - name: after
+            ansible.builtin.debug:
+              msg: after
+      YAML
+
+    code.must_equal 1
+    stdout.must_include "TASK [one]"
+    stdout.wont_include "skipping:"
+    stdout.wont_include "TASK [two]"
+    stdout.wont_include "TASK [after]"
+    stdout.wont_include "PLAY RECAP"
+    stderr.must_include "Failed to convert the throttle value to an integer: " \
+                        "invalid literal for int() with base 10: 'kpg-many'"
+    stderr.must_include "Origin: #{path}:3:13"
+  end
+
+  # The include_tasks: statement is a queued task of its own, so real dies at
+  # its banner - the per-host skipping: lines for the include's condition are
+  # printed by a later step that must never run (issue #2663).
+  it "aborts at a when:false include_tasks:, before its skipping line" do
+    include_file = "- name: included\n  ansible.builtin.debug:\n    msg: included\n"
+    code, stdout, stderr, path = run_throttle_playbook(<<-YAML, files: {"inc.yml" => include_file})
+      - hosts: localhost
+        gather_facts: false
+        throttle: kpg-many
+        tasks:
+          - name: incl
+            ansible.builtin.include_tasks: inc.yml
+            when: false
+          - name: after
+            ansible.builtin.debug:
+              msg: after
+      YAML
+
+    code.must_equal 1
+    stdout.must_include "TASK [incl]"
+    stdout.wont_include "skipping:"
+    stdout.wont_include "TASK [after]"
+    stdout.wont_include "PLAY RECAP"
+    stderr.must_include "invalid literal for int() with base 10: 'kpg-many'"
+    stderr.must_include "Origin: #{path}:3:13"
+  end
+
+  it "aborts a looped when:false include_tasks:, before its per-item skipping lines" do
+    include_file = "- name: included\n  ansible.builtin.debug:\n    msg: included\n"
+    code, stdout, stderr, path = run_throttle_playbook(<<-YAML, files: {"inc.yml" => include_file})
+      - hosts: localhost
+        gather_facts: false
+        throttle: kpg-many
+        tasks:
+          - name: incl
+            ansible.builtin.include_tasks: inc.yml
+            loop: [1, 2]
+            when: false
+          - name: after
+            ansible.builtin.debug:
+              msg: after
+      YAML
+
+    code.must_equal 1
+    stdout.must_include "TASK [incl]"
+    stdout.wont_include "skipping:"
+    stdout.wont_include "TASK [after]"
+    stderr.must_include "invalid literal for int() with base 10: 'kpg-many'"
+    stderr.must_include "Origin: #{path}:3:13"
+  end
+
+  # A static import_role: is not a queued task in real - it expands to the
+  # role's own tasks, each queued under its own banner - so the wrapper's
+  # value has to reach them and fail at the first one, banner first.
+  it "aborts a static import_role: at its first role task's banner" do
+    role_tasks = "- name: role task\n  ansible.builtin.debug:\n    msg: hi\n"
+    code, stdout, stderr, path = run_throttle_playbook(<<-YAML, files: {"roles/r/tasks/main.yml" => role_tasks})
+      - hosts: localhost
+        gather_facts: false
+        throttle: kpg-many
+        tasks:
+          - name: impl
+            ansible.builtin.import_role:
+              name: r
+      YAML
+
+    code.must_equal 1
+    stdout.must_include "TASK [r : role task]"
+    stdout.wont_include "skipping:"
+    stdout.wont_include "ok:"
+    stdout.wont_include "PLAY RECAP"
+    stderr.must_include "invalid literal for int() with base 10: 'kpg-many'"
+    stderr.must_include "Origin: #{path}:3:13"
   end
 
   it "keeps running when a templated throttle renders to an integer" do

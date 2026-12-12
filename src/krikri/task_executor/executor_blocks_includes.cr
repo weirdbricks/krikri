@@ -196,6 +196,12 @@ module Krikri
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
       print_task_path(task)
 
+      # Real converts the include task's `throttle:` as it queues it,
+      # before the when: that would skip the include - so a bad value ends
+      # the run at this banner rather than after the `skipping:` lines the
+      # include's hosts print (issue #2663).
+      validate_throttle!(task, hosts)
+
       skip_conditions = Hash(String, String).new
       run_hosts, skip_hosts = partition_include_by_when(task, hosts, skip_conditions)
 
@@ -3077,6 +3083,11 @@ module Krikri
       Krikri::OutputBanner.banner("TASK [#{task_role_prefix(task)}#{include_display_name}]")
       Krikri::ProfileTasks.record_task_start(task, include_display_name)
       print_task_path(task)
+
+      # Same queue-time conversion as the non-looped include above: its
+      # per-item `skipping:` lines must not reach the terminal first
+      # (issue #2663).
+      validate_throttle!(task, hosts)
 
       deferred = [] of DeferredInclude
       hosts.each { |host| execute_include_tasks(task, host, deferred) }
