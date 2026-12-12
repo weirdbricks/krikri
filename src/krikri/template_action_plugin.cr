@@ -114,6 +114,20 @@ module Krikri
     # inner Origin (see @render_error_template_syntax).
     @render_error_template_syntax_line : Int32? = nil
 
+    # Set when this render could not resolve an `{% include %}`/
+    # `{% import %}`/`{% extends %}` name anywhere on Ansible's template
+    # search path. Jinja2's FileSystemLoader raises TemplateNotFound whose
+    # TEXT lists every path it tried ("'x.j2' not found in search paths:
+    # '/p/templates', '/p', ..."), real wraps that as "Error rendering
+    # template: <text>", and the [ERROR] block's cause points at the
+    # TEMPLATE file - so the wording is built here, from the loader that
+    # actually tried those paths (see #template_missing_wording).
+    @render_error_template_missing : String? = nil
+
+    # The search-path loader this render's engine resolves includes
+    # through, kept so a not-found include can name the paths it tried.
+    @template_loader : TemplateSearchPathLoader? = nil
+
     # Set when the template's own leading `#jinja2:` directive line
     # failed Ansible's literal_eval/type validation (see
     # #extract_jinja2_directive): the crash's Origin is the TEMPLATE
@@ -289,6 +303,7 @@ module Krikri
           lookup: @render_error_lookup,
           template_syntax: @render_error_template_syntax,
           template_syntax_line: @render_error_template_syntax_line,
+          template_missing: @render_error_template_missing,
         ))
       end
 
@@ -501,6 +516,7 @@ module Krikri
       # needs this render's own engine and scope up front (see
       # #prepare_frame_gate).
       template_loader = build_template_loader(template_path)
+      @template_loader = template_loader
       @loaded_template_files = template_loader.try(&.resolved_templates) || [] of String
       engine = KrikriJinja.derive_engine(
         template_loader, options,
@@ -609,6 +625,16 @@ module Krikri
         @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
       end
       @render_error_undefined = ex.kind == KrikriJinja::ErrorKind::Undefined
+      # An include/import/extends whose name no search-path entry holds:
+      # real's Jinja loader raises TemplateNotFound carrying the path list,
+      # and the action plugin lets it unwind - the block's cause is that
+      # wording at the TEMPLATE file's Origin, not the engine's own "line
+      # N: template "x" not found" (live-verified vs 2.21.6).
+      if ex.kind == KrikriJinja::ErrorKind::Loader
+        if (missing = ex.template_name) && (loader = @template_loader)
+          @render_error_template_missing = template_missing_wording(missing, loader.paths)
+        end
+      end
       @render_error = ansible_wording(ex, line_prefix: !@render_error_undefined)
       # A failed render still trips what the top-level frame's prologue
       # resolved before the failure (see #emit_template_deprecation_probes).
@@ -1841,28 +1867,71 @@ module Krikri
       end
     end
 
-    # Loader rooted at the template's own directory plus its role's
-    # templates/ ancestors, matching Ansible's role template search
-    # path (the engine's default loader searches only the CWD).
+    # Loader holding Ansible's own template search path for an
+    # `{% include %}`/`{% import %}`/`{% extends %}` name. The engine's
+    # default loader searches only the CWD, so the action plugin hands it
+    # this one; the ORDER is what decides which of two same-named files
+    # wins, so it is built exactly the way ansible-core's template action
+    # does (`plugins/action/template.py`):
+    #
+    #   searchpath = task_vars.get('ansible_search_path', [])
+    #   searchpath.extend([self._loader._basedir, os.path.dirname(source)])
+    #   for p in searchpath: [p/templates, p]
+    #
+    # A play task's `ansible_search_path` is just the playbook dir, so its
+    # `templates/` subdir comes BEFORE the template's own directory - a
+    # `{% include "inc.j2" %}` inside `<pb>/roles/r/templates/x.j2` resolves
+    # to `<pb>/templates/inc.j2` when both exist (live-verified vs 2.21.6).
+    # A role task's list adds the role root and its tasks/ dir, which is
+    # how a role template can include a file shipped in the playbook's own
+    # templates/ dir at all. Duplicates are kept: real's TemplateNotFound
+    # message prints the list verbatim, duplicates and all.
     private def build_template_loader(template_path : String) : TemplateSearchPathLoader?
-      tpl_dir = File.dirname(File.expand_path(template_path))
-      return nil unless tpl_dir.starts_with?("/")
+      source_dir = File.dirname(File.expand_path(template_path))
+      return nil unless source_dir.starts_with?("/")
 
-      searchpaths = [tpl_dir]
-      dir = tpl_dir
-      templates_root = File.basename(tpl_dir) == "templates" ? tpl_dir : nil
-      while templates_root.nil? && (dir = File.dirname(dir)) != "/" && dir.split("/").includes?("templates")
-        searchpaths << dir
-        if File.basename(dir) == "templates"
-          templates_root = dir
-          break
+      stack = [] of String
+      if paths = @vars["ansible_search_path"]?.try(&.as_a?)
+        paths.each do |entry|
+          if value = entry.as_s?
+            stack << value
+          end
         end
       end
-      if templates_root
-        role_root = File.dirname(templates_root)
-        searchpaths << role_root unless searchpaths.includes?(role_root)
+      # Ansible appends its DataLoader basedir unconditionally - which
+      # duplicates the playbook dir a play task's own stack already holds,
+      # exactly as real's list does.
+      if basedir = playbook_basedir
+        stack << basedir
+      end
+      stack << source_dir
+
+      searchpaths = [] of String
+      stack.each do |entry|
+        expanded = File.expand_path(entry)
+        searchpaths << File.join(expanded, "templates")
+        searchpaths << expanded
       end
       TemplateSearchPathLoader.new(searchpaths)
+    end
+
+    # Ansible's `self._loader._basedir`: the directory the playbook was
+    # loaded from (`playbook_dir` in the task vars).
+    private def playbook_basedir : String?
+      dir = @vars["playbook_dir"]?.try(&.as_s?)
+      dir && !dir.empty? ? dir : nil
+    end
+
+    # Jinja2's FileSystemLoader wording for a name no search path holds:
+    # `f"{template!r} not found in search {plural}: {paths_str}"` with
+    # `paths_str = ", ".join(repr(p) for p in self.searchpath)`, which
+    # ansible-core wraps as "Error rendering template: <that>". Python's
+    # repr() of a path is that same single-quoted form here: every search
+    # path is an absolute filesystem path, with no quote to escape.
+    private def template_missing_wording(name : String, paths : Array(String)) : String
+      plural = paths.size == 1 ? "path" : "paths"
+      listed = paths.map { |path| "'#{path}'" }.join(", ")
+      "Error rendering template: '#{name}' not found in search #{plural}: #{listed}"
     end
 
     # Ansible's own wording for a strict-undefined failure is

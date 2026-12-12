@@ -1,0 +1,31 @@
+
+PLAY [template include search path] ********************************************
+
+TASK [inc : role template includes the playbook templates dir] *****************
+changed: [localhost]
+
+TASK [include resolves through the playbook templates dir first] ***************
+changed: [localhost]
+
+TASK [missing include reports the search paths it tried] ***********************
+[ERROR]: Task failed: Error rendering template: 'nothere.j2' not found in search paths: '<WORK>/templates', '<WORK>', '<WORK>/templates', '<WORK>', '<WORK>/pl/templates', '<WORK>/pl'
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12         src: tpl/site.j2
+13         dest: "{{ playbook_dir }}/site.txt"
+14     - name: missing include reports the search paths it tried
+         ^ column 7
+
+<<< caused by >>>
+
+Error rendering template: 'nothere.j2' not found in search paths: '<WORK>/templates', '<WORK>', '<WORK>/templates', '<WORK>', '<WORK>/pl/templates', '<WORK>/pl'
+Origin: <WORK>/pl/miss.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error rendering template: 'nothere.j2' not found in search paths: '<WORK>/templates', '<WORK>', '<WORK>/templates', '<WORK>', '<WORK>/pl/templates', '<WORK>/pl'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
