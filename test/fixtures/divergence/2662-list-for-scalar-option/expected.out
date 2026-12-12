@@ -1,0 +1,103 @@
+
+PLAY [Container values for scalar module options] ******************************
+
+TASK [State is a list of one valid choice] *************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, directory, file, hard, link, touch, got: ['present']
+Origin: <WORK>/playbook.yml:18:7
+
+16   gather_facts: false
+17   tasks:
+18     - name: State is a list of one valid choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, directory, file, hard, link, touch, got: ['present']"}
+...ignoring
+
+TASK [State is a mapping] ******************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, directory, file, hard, link, touch, got: {'a': 'b'}
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: State is a mapping
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, directory, file, hard, link, touch, got: {'a': 'b'}"}
+...ignoring
+
+TASK [Force is a list] *********************************************************
+[ERROR]: Task failed: Module failed: argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: Force is a list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool"}
+...ignoring
+
+TASK [Timeout is a list] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'timeout' is of type list and we were unable to convert to int: "[30]" cannot be converted to an int
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: Timeout is a list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'timeout' is of type list and we were unable to convert to int: \"[30]\" cannot be converted to an int"}
+...ignoring
+
+TASK [Headers is a list] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'headers' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict
+Origin: <WORK>/playbook.yml:47:7
+
+45       ignore_errors: true
+46
+47     - name: Headers is a list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'headers' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict"}
+...ignoring
+
+TASK [Chdir is a list] *********************************************************
+[ERROR]: Task failed: Module failed: Unable to change directory before execution: [Errno 2] No such file or directory: b"['/tmp']"
+Origin: <WORK>/playbook.yml:54:7
+
+52       ignore_errors: true
+53
+54     - name: Chdir is a list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["echo", "hi"], "delta": null, "end": null, "msg": "Unable to change directory before execution.", "start": null, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Var is a list] ***********************************************************
+[ERROR]: Task failed: argument 'var' is of type list and we were unable to convert to _check_type_str_no_conversion: '['a']' is not a string and conversion is not allowed
+Origin: <WORK>/playbook.yml:61:7
+
+59       ignore_errors: true
+60
+61     - name: Var is a list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "argument 'var' is of type list and we were unable to convert to _check_type_str_no_conversion: '['a']' is not a string and conversion is not allowed"}
+...ignoring
+
+TASK [Dump each registered failure message] ************************************
+ok: [localhost] => {
+    "msg": [
+        "value of state must be one of: absent, directory, file, hard, link, touch, got: ['present']",
+        "value of state must be one of: absent, directory, file, hard, link, touch, got: {'a': 'b'}",
+        "argument 'force' is of type list and we were unable to convert to bool: <class 'list'> cannot be converted to a bool",
+        "argument 'timeout' is of type list and we were unable to convert to int: \"[30]\" cannot be converted to an int",
+        "argument 'headers' is of type list and we were unable to convert to dict: <class 'list'> cannot be converted to a dict",
+        "Unable to change directory before execution.",
+        "argument 'var' is of type list and we were unable to convert to _check_type_str_no_conversion: '['a']' is not a string and conversion is not allowed"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

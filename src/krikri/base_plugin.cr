@@ -555,7 +555,17 @@ module Krikri
     # shows the OSError text too (Python bytes repr of the path).
     protected def chdir_error_detail(path : String) : String
       errno = File.exists?(path) ? "[Errno 20] Not a directory" : "[Errno 2] No such file or directory"
-      "Unable to change directory before execution: #{errno}: b'#{path}'"
+      "Unable to change directory before execution: #{errno}: #{python_bytes_repr(path)}"
+    end
+
+    # Python's repr of a bytes object, which is how os.chdir's OSError
+    # filename reaches the message: single-quoted unless the path contains a
+    # single quote (and no double quote), where CPython switches to double
+    # quotes - `command: chdir: [/tmp]` renders the converted str arg as
+    # b"['/tmp']" (live-verified vs 2.21.6).
+    protected def python_bytes_repr(path : String) : String
+      quote = path.includes?('\'') && !path.includes?('"') ? '"' : '\''
+      "b#{quote}#{path}#{quote}"
     end
 
     # The task's chdir: as Ansible sees it. Ansible gates EVERY chdir: use on
@@ -1587,6 +1597,13 @@ module Krikri
     # literal-path case too - not just the glob one.
     protected def path_or_glob_exists?(path : String) : Bool
       !Dir.glob(path).empty?
+    rescue
+      # Python's glob treats an unmatched '[' as a literal character, where
+      # Crystal's Dir.glob raises "unterminated character set" - a path that
+      # carries one (a converted container, `creates: ['/tmp/x']`, issue
+      # #2662) must reach Ansible's exists/does-not-exist verdict, not crash
+      # the plugin process.
+      File.exists?(path)
     end
 
     # Helper to check if a parameter is truthy - Ansible's own
