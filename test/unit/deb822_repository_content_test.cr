@@ -15,18 +15,18 @@ describe Krikri::PluginHelpers::Deb822RepositoryContent do
       # return value against the identical params - not derived from
       # source alone.
       fields = {
-        "allow_insecure"  => "Allow-Insecure: no",
-        "components"      => "Components: main",
-        "date_max_future" => "Date-Max-Future: 86400",
-        "enabled"         => "Enabled: yes",
-        "languages"       => "Languages: en",
-        "name"            => "X-Repolib-Name: krikri-playbook-spec-test",
-        "pdiffs"          => "Pdiffs: no",
-        "suites"          => "Suites: stable",
-        "targets"         => "Targets: deb",
-        "trusted"         => "Trusted: yes",
-        "types"           => "Types: deb",
-        "uris"            => "URIs: https://example.com/repo",
+        "allow_insecure"  => "no",
+        "components"      => "main",
+        "date_max_future" => "86400",
+        "enabled"         => "yes",
+        "languages"       => "en",
+        "name"            => "krikri-playbook-spec-test",
+        "pdiffs"          => "no",
+        "suites"          => "stable",
+        "targets"         => "deb",
+        "trusted"         => "yes",
+        "types"           => "deb",
+        "uris"            => "https://example.com/repo",
       }
 
       Krikri::PluginHelpers::Deb822RepositoryContent.render(fields).must_equal(
@@ -46,10 +46,28 @@ describe Krikri::PluginHelpers::Deb822RepositoryContent do
     end
 
     it "omits fields not given, without leaving gaps" do
-      fields = {"types" => "Types: deb", "uris" => "URIs: https://example.com/repo", "suites" => "Suites: stable", "name" => "X-Repolib-Name: x"}
+      fields = {"types" => "deb", "uris" => "https://example.com/repo", "suites" => "stable", "name" => "x"}
 
       Krikri::PluginHelpers::Deb822RepositoryContent.render(fields).must_equal(
         "X-Repolib-Name: x\nSuites: stable\nTypes: deb\nURIs: https://example.com/repo\n"
+      )
+    end
+
+    # python-debian's Deb822.dump writes "Field:" with no trailing space
+    # when the value is empty or itself starts with a newline (a folded
+    # multi-line block) - the shape a local key path / fingerprint never
+    # needs but an empty signed_by: and the inline key do.
+    it "leaves no trailing space after the colon for an empty or newline-led value" do
+      fields = {
+        "name"      => "empty-and-folded",
+        "signed_by" => "",
+        "suites"    => "\n    -----BEGIN PGP PUBLIC KEY BLOCK-----\n    .",
+      }
+
+      Krikri::PluginHelpers::Deb822RepositoryContent.render(fields).must_equal(
+        "X-Repolib-Name: empty-and-folded\n" \
+        "Signed-By:\n" \
+        "Suites:\n    -----BEGIN PGP PUBLIC KEY BLOCK-----\n    .\n"
       )
     end
   end

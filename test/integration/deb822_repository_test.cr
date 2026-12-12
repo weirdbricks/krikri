@@ -269,7 +269,9 @@ describe "deb822_repository plugin" do
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     end
 
-    it "handles an empty signed_by gracefully" do
+    it "renders an empty signed_by as a bare Signed-By: line, like Deb822.dump" do
+      # An empty value is not "no Signed-By": the module stores the empty
+      # string and python-debian's dump omits the space after the colon.
       result = PluginSpecHelper.run("deb822_repository", {
         "name"                => "test-empty-owner-repo",
         "uris"                => "https://example.com/repo",
@@ -279,6 +281,172 @@ describe "deb822_repository plugin" do
       })
 
       falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["repo"].as_s.must_equal(
+        "X-Repolib-Name: test-empty-owner-repo\nSigned-By:\nSuites: stable\nTypes: deb\nURIs: https://example.com/repo\n"
+      )
+    end
+
+    it "keeps a fingerprint list verbatim - only a file and a URL are special-cased" do
+      result = PluginSpecHelper.run("deb822_repository", {
+        "name"                => "test-verbatim-fingerprint-repo",
+        "uris"                => "https://example.com/repo",
+        "signed_by"           => "AAAA BBBB, CCCC",
+        "_ansible_check_mode" => "true",
+      })
+
+      result["repo"].as_s.must_include("Signed-By: AAAA BBBB, CCCC")
+    end
+
+    it "reports a local key file's path as key_filename and in Signed-By" do
+      dir = PluginSpecHelper.tmp_path("deb822-local-key-#{Random::Secure.hex(4)}")
+      FileUtils.mkdir_p(dir)
+      key = File.join(dir, "repo.asc")
+      File.write(key, "-----BEGIN PGP PUBLIC KEY BLOCK-----\n")
+
+      result = PluginSpecHelper.run("deb822_repository", {
+        "name"                => "test-local-key-repo",
+        "uris"                => "https://example.com/repo",
+        "signed_by"           => key,
+        "_ansible_check_mode" => "true",
+      })
+
+      result["key_filename"].as_s.must_equal(key)
+      result["repo"].as_s.must_include("Signed-By: #{key}")
+    end
+  end
+
+  # The write path the corpus case cannot reach: a real module writes
+  # under /etc/apt, which needs root, so these specs point the plugin at
+  # their own scratch tree through the same internal overrides
+  # apt_repository's specs use (_sources_list_d/_keyrings_dir).
+  describe "scratch tree write path" do
+    private def require_python3_debian
+      probe = Process.run("python3", {"-c", "from debian.deb822 import Deb822"}, error: Process::Redirect::Close)
+      skip "python3-debian not installed on this host" unless probe.success?
+    end
+
+    private def scratch_tree
+      dir = PluginSpecHelper.tmp_path("deb822-scratch-#{Random::Secure.hex(4)}")
+      sources = File.join(dir, "sources.list.d")
+      keyrings = File.join(dir, "keyrings")
+      FileUtils.mkdir_p(sources)
+      FileUtils.mkdir_p(keyrings)
+      {sources, keyrings}
+    end
+
+    private def run_with_tree(params : Hash(String, String), sources : String, keyrings : String)
+      PluginSpecHelper.run("deb822_repository", params.merge({
+        "_sources_list_d" => sources,
+        "_keyrings_dir"   => keyrings,
+      }))
+    end
+
+    it "applies mode: to a pre-existing file whose content already matches and reports changed" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      target = File.join(sources, "scratch-mode.sources")
+      File.write(target, "X-Repolib-Name: scratch-mode\nTypes: deb\nURIs: http://example.org/debian\n")
+      File.chmod(target, 0o644)
+
+      result = run_with_tree({
+        "name" => "scratch-mode",
+        "uris" => "http://example.org/debian",
+        "mode" => "0600",
+      }, sources, keyrings)
+
+      result["changed"].as_bool.must_equal(true)
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      (File.info(target).permissions.value & 0o777).must_equal(0o600)
+    end
+
+    it "reports an unchanged second run as ok once content and mode both match" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      params = {"name" => "scratch-idem", "uris" => "http://example.org/debian"}
+
+      first = run_with_tree(params, sources, keyrings)
+      second = run_with_tree(params, sources, keyrings)
+
+      first["changed"].as_bool.must_equal(true)
+      second["changed"].as_bool.must_equal(false)
+      # exit_json's add_path_info: the dest's stat block rides the result.
+      (File.info(File.join(sources, "scratch-idem.sources")).permissions.value & 0o777).must_equal(0o644)
+      second["mode"].as_s.must_equal("0644")
+      second["state"].as_s.must_equal("file")
+    end
+
+    it "reports a mode drift as changed in check mode without chmodding" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      target = File.join(sources, "scratch-mode-check.sources")
+      File.write(target, "X-Repolib-Name: scratch-mode-check\nTypes: deb\nURIs: http://example.org/debian\n")
+      File.chmod(target, 0o644)
+
+      result = run_with_tree({
+        "name"                => "scratch-mode-check",
+        "uris"                => "http://example.org/debian",
+        "mode"                => "0600",
+        "_ansible_check_mode" => "true",
+      }, sources, keyrings)
+
+      result["changed"].as_bool.must_equal(true)
+      (File.info(target).permissions.value & 0o777).must_equal(0o644)
+    end
+
+    it "fails with real's mode error AFTER writing the file, like set_mode_if_different" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+
+      result = run_with_tree({
+        "name" => "scratch-bad-mode",
+        "uris" => "http://example.org/debian",
+        "mode" => "zzz",
+      }, sources, keyrings)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+      result["details"].as_s.must_equal("bad symbolic permission for mode: zzz")
+      result["path"].as_s.must_equal(File.join(sources, "scratch-bad-mode.sources"))
+      File.exists?(result["path"].as_s).must_equal(true)
+    end
+
+    it "state=absent --check reports the still-present file's stat block and leaves it" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+      target = File.join(sources, "scratch-absent.sources")
+      File.write(target, "X-Repolib-Name: scratch-absent\nTypes: deb\n")
+
+      result = run_with_tree({
+        "name"                => "scratch-absent",
+        "state"               => "absent",
+        "_ansible_check_mode" => "true",
+      }, sources, keyrings)
+
+      result["changed"].as_bool.must_equal(true)
+      result["repo"].raw.must_be_nil
+      result["dest"].as_s.must_equal(target)
+      result["key_filename"].as_s.must_equal(File.join(keyrings, "scratch-absent.gpg"))
+      File.exists?(target).must_equal(true)
+      (result["size"].as_i > 0).must_equal(true)
+    end
+
+    it "reports a failed signed_by URL download as real's uncaught module crash" do
+      require_python3_debian
+      sources, keyrings = scratch_tree
+
+      result = run_with_tree({
+        "name" => "scratch-url-fail",
+        "uris" => "http://example.org/debian",
+        # Nothing listens on port 1: the download fails instantly with
+        # urllib's "Connection refused", the way a typo'd key URL does.
+        "signed_by" => "http://127.0.0.1:1/repo.asc",
+      }, sources, keyrings)
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Task failed: Module failed: Could not fetch signed_by key: <urlopen error [Errno 111] Connection refused>"
+      )
     end
   end
 

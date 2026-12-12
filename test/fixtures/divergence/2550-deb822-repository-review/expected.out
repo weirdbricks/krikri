@@ -1,0 +1,32 @@
+
+PLAY [deb822_repository review cases] ******************************************
+
+TASK [every field, check mode] *************************************************
+changed: [localhost]
+
+TASK [local key file, check mode] **********************************************
+changed: [localhost]
+
+TASK [fingerprint list, check mode] ********************************************
+changed: [localhost]
+
+TASK [empty signed_by, check mode] *********************************************
+changed: [localhost]
+
+TASK [show rendered repos] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        "all: changed=True key_filename=",
+        "Allow-Insecure: no\nAllow-Weak: yes\nArchitectures: amd64 i386\nBy-Hash: yes\nCheck-Date: no\nCheck-Valid-Until: yes\nComponents: main contrib non-free\nDate-Max-Future: 7\nEnabled: yes\nInrelease-Path: ./inrelease\nLanguages: en de\nX-Repolib-Name: review-all\nPdiffs: no\nSuites: stable stable-updates\nTargets: Packages Sources\nTrusted: no\nTypes: deb deb-src\nURIs: http://deb.example.org/debian http://mirror.example.org/debian\n",
+        "keyfile: changed=True key_filename=<WORK>/deb822-test.asc",
+        "Components: main\nX-Repolib-Name: review-keyfile\nSigned-By: <WORK>/deb822-test.asc\nSuites: stable\nTypes: deb\nURIs: http://example.org/debian\n",
+        "fingerprints: changed=True",
+        "Components: main\nX-Repolib-Name: review-fingerprints\nSigned-By: AAAA BBBB, CCCC\nSuites: stable\nTypes: deb\nURIs: http://example.org/debian\n",
+        "empty: changed=True",
+        "Components: main\nX-Repolib-Name: review-empty-key\nSigned-By:\nSuites: stable\nTypes: deb\nURIs: http://example.org/debian\n"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
