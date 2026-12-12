@@ -1,0 +1,65 @@
+# A recursive `src:` directory copy under --check writes nothing, and
+# directory_mode applies to EVERY directory the copy creates
+# (issue #2555).
+#
+# copy.py's action returns `changed: true` per file before any write in
+# check mode and runs the file module (compare-only) per directory, so a
+# --check run leaves the target untouched. krikri built the whole tree
+# during --check. And a `src: tree` (no trailing "/") creates `dest` AND
+# `dest/tree` from one makedirs call, which real chmods to directory_mode -
+# krikri left the created dest at the umask default.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the source tree
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - src_tree
+        - src_tree/sub
+
+    - name: Seed the source files
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+      loop:
+        - {content: "a\n", dest: src_tree/a.txt}
+        - {content: "b\n", dest: src_tree/sub/b.txt}
+
+    - name: 'copy #1 check-mode tree copy'
+      ansible.builtin.copy:
+        src: src_tree
+        dest: dest_tree
+        directory_mode: '0700'
+      check_mode: true
+
+    - name: Stat the dest after the check-mode run
+      ansible.builtin.stat:
+        path: dest_tree
+      register: checked
+
+    - name: Report what check mode left behind
+      ansible.builtin.debug:
+        msg: "dest_tree exists after --check: {{ checked.stat.exists }}"
+
+    - name: 'copy #2 real tree copy'
+      ansible.builtin.copy:
+        src: src_tree
+        dest: dest_tree
+        directory_mode: '0700'
+
+    - name: Stat every directory the copy created
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - dest_tree
+        - dest_tree/src_tree
+        - dest_tree/src_tree/sub
+      register: dirs
+
+    - name: Report the created directory modes
+      ansible.builtin.debug:
+        msg: "{{ dirs.results | map(attribute='stat.mode') | list }}"

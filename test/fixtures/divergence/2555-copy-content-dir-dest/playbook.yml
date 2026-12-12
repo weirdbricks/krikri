@@ -1,0 +1,41 @@
+# `content:` with a directory dest is refused by copy's ACTION plugin
+# (issue #2555).
+#
+# copy.py's `_run` rejects a dest that ends with "/" before anything else
+# runs, and _copy_file rejects an existing directory, both returning a
+# failed RESULT from the controller-side action plugin rather than raising.
+# Real therefore prints "[ERROR]: Task failed: Action failed: ..." and
+# registers a dict with no `diff` key for the trailing-slash route and an
+# empty one for the existing-directory route; krikri reported both as
+# "Module failed:" and always carried "diff": [].
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the destination directory
+      ansible.builtin.file:
+        path: dir
+        state: directory
+
+    - name: 'copy #1 content to a trailing-slash dest'
+      ansible.builtin.copy:
+        content: "x\n"
+        dest: dir/
+      register: trailing
+      ignore_errors: true
+
+    - name: Dump trailing-slash failure
+      ansible.builtin.debug:
+        msg: "{{ trailing | to_json }}"
+
+    - name: 'copy #2 content to an existing directory'
+      ansible.builtin.copy:
+        content: "x\n"
+        dest: dir
+      register: existing
+      ignore_errors: true
+
+    - name: Dump existing-directory failure
+      ansible.builtin.debug:
+        msg: "{{ existing | to_json }}"
