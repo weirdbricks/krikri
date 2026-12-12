@@ -4,6 +4,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/run_command_failure"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
 
 module Krikri
   # community.general.flatpak_remote - manage flatpak repository remotes
@@ -65,20 +66,44 @@ module Krikri
 
     def execute : PluginResult
       if err = validate_arguments
-        return err
+        return refusal_for(err) || err
       end
 
       executable = @params["executable"]? || "flatpak"
       binary = resolve_binary(executable)
       unless binary
-        return PluginResult.new(changed: false, failed: true,
+        missing = PluginResult.new(changed: false, failed: true,
           msg: "Executable '#{executable}' was not found on the system.")
+        return refusal_for(missing) || missing
       end
 
       apply_state(binary)
-      success_result
+      result = success_result
+      refusal_for(result) || result
     rescue ex : CommandFailure
-      ex.result
+      refusal_for(ex.result) || ex.result
+    end
+
+    # ansible-core 2.21 serializes every module response through its strict
+    # profile JSON: an undecodable byte anywhere in the result (raw flatpak
+    # output, the command line, the msg) fails the task with the
+    # serializer's refusal instead of shipping the bytes. Real walks the
+    # result dict in insertion order, so the failure's cmd precedes its
+    # streams and the success's command precedes them too.
+    private def refusal_for(result : PluginResult) : PluginResult?
+      candidates = [] of String
+      ["cmd", "command", "stdout", "stderr"].each do |key|
+        if text = result.extra[key]?.try(&.as_s?)
+          candidates << text
+        end
+      end
+      candidates << result.msg
+      candidates.each do |text|
+        if refusal = PluginHelpers::StrictUtf8Response.refusal_result(text.to_slice)
+          return refusal
+        end
+      end
+      nil
     end
 
     # AnsibleModule validation, in arg_spec.ArgumentSpecValidator validate
@@ -166,7 +191,7 @@ module Krikri
     private def remote_exists(binary, name, method) : Bool
       output = flatpak_command([binary, "remote-list", "--show-disabled", "--#{method}"], false)
       output.each_line.any? do |line|
-        listed = line.split(/\s+/).reject(&.empty?)
+        listed = listed_columns(line)
         !listed.empty? && listed[0] == name
       end
     end
@@ -176,7 +201,7 @@ module Krikri
     private def remote_enabled(binary, name, method) : Bool
       output = flatpak_command([binary, "remote-list", "--show-disabled", "--#{method}"], false)
       output.each_line.each do |line|
-        listed = line.split(/\s+/).reject(&.empty?)
+        listed = listed_columns(line)
         next if listed.empty?
         next unless listed[0] == name
         return listed.size == 1 || !listed[1].split(",").includes?("disabled")
@@ -184,27 +209,61 @@ module Krikri
       false
     end
 
+    # Python's str.split() over run_command's surrogateescape-decoded
+    # output: an undecodable byte is a lone, non-whitespace surrogate there,
+    # so scrubbing each invalid byte to the (also non-whitespace) U+FFFD
+    # keeps the column split identical while handing Crystal's regex a
+    # valid UTF-8 subject (it raises on the raw bytes).
+    private def listed_columns(line : String) : Array(String)
+      line = line.scrub unless line.valid_encoding?
+      line.split(/\s+/).reject(&.empty?)
+    end
+
     # _flatpak_command: `noop` is the module's check-mode branch - it
     # records the command and a zero rc without executing anything.
     private def flatpak_command(argv : Array(String), noop : Bool) : String
+      # exit_json's `command` is the argv as the module built it: real
+      # records it BEFORE run_command's own per-word expansion.
       @command = argv.join(" ")
       if noop
         @rc = 0
         return ""
       end
 
-      cmd = argv.map { |arg| Process.quote(arg) }.join(" ")
-      result = remote_exec(cmd)
+      # run_command (expand_user_and_vars, on by default) expands every argv
+      # word with os.path.expanduser(os.path.expandvars) before the exec - a
+      # `~/repo` name or `$HOME/...` URL reaches flatpak expanded. The
+      # non-zero-exit `cmd` carries those expanded words too, through
+      # _clean_args (heuristic password censoring + shlex quoting), which is
+      # why a credential-bearing URL is echoed censored.
+      expanded = argv.map { |arg| expand_tilde(expand_dollar_vars(arg)) }
+      result = remote_exec(expanded.map { |arg| Process.quote(arg) }.join(" "))
       stdout = result[:stdout]
       stderr = result[:stderr]
       @rc = result[:exit_code]
       @stdout = stdout
       @stderr = stderr
       if @rc != 0
-        raise CommandFailure.new(
-          PluginHelpers::RunCommandFailure.nonzero_exit(cmd, @rc, stdout, stderr))
+        cmd = PluginHelpers::RunCommandFailure.clean_args(expanded)
+        raise CommandFailure.new(nonzero_failure(cmd, @rc, stdout, stderr))
       end
       stdout
+    end
+
+    # A non-zero exit under run_command(check_rc=True) fails with
+    # stderr.rstrip() as msg. When that is empty (a silent or signal-killed
+    # flatpak), ansible-core 2.21's task-result build refills the message
+    # with its own "Unknown error." brief: the registered result carries the
+    # composed "Task failed: Module failed: ..." text and the [ERROR] block
+    # the bare detail (the plain-detail marker), exactly as assert's empty
+    # fail_msg and async_status's msgless job file already do.
+    private def nonzero_failure(cmd : String, rc : Int32, stdout : String, stderr : String) : PluginResult
+      failure = PluginHelpers::RunCommandFailure.nonzero_exit(cmd, rc, stdout, stderr)
+      return failure unless failure.msg.empty?
+
+      failure.msg = "Task failed: Module failed: Unknown error."
+      failure.extra["_ansible_error_detail_plain"] = JSON::Any.new("Unknown error.")
+      failure
     end
 
     private def success_result : PluginResult
@@ -241,7 +300,10 @@ module Krikri
           [ -n "$d" ] || continue
           case "$exe" in
             /*) candidate="$exe" ;;
-            *) candidate="$d/$exe" ;;
+            # os.path.join(d, exe): a directory already ending in "/" does
+            # not gain a second one (a PATH entry like "/opt/tools/" must
+            # resolve to "/opt/tools/flatpak", not "/opt/tools//flatpak").
+            *) candidate="${d%/}/$exe" ;;
           esac
           if [ -z "$found" ] && [ -f "$candidate" ] && [ -x "$candidate" ]; then found="$candidate"; fi
         done

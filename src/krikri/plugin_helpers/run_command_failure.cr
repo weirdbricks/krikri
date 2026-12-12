@@ -114,7 +114,10 @@ module Krikri
 
           rendered << HeuristicLogSanitize.sanitize(arg)
         end
-        rendered.map { |arg| Shell.quote_arg(arg) }.join(' ')
+        # Python's shlex.quote escapes an embedded apostrophe as '"'"',
+        # where Shell.quote_arg's POSIX '\'' spelling is equivalent to a
+        # shell but not byte-identical in the reported cmd.
+        rendered.map { |arg| Process.quote(arg) }.join(' ')
       end
 
       # run_command's generic `except Exception` branch: a Popen failure
