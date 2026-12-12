@@ -108,12 +108,18 @@ describe "Krikri::FactsGatherer unknown-parameter failures (facts_gather_param_v
     first["failed"].as_bool.must_equal(true)
     first["changed"].as_bool.must_equal(false)
     first["ansible_facts"].as_h.keys.must_equal(["discovered_interpreter_python"])
-    first["ansible_facts"].as_h["discovered_interpreter_python"].as_s.wont_be_empty
+    stamp = first["ansible_facts"].as_h["discovered_interpreter_python"].as_s
+    stamp.wont_be_empty
     first.as_h.has_key?("failed_modules").must_equal(false)
-    # The module's own fail_json payload carries no
-    # deprecations/warnings/exception keys - those belong to the async_status
-    # copy the action wrapper reports for a failed parallel gather.
-    first.as_h.has_key?("warnings").must_equal(false)
+    # Live-verified vs 2.21.6: a failed direct setup: task whose invocation
+    # ran discovery reports the bare discovery note in its `warnings` list
+    # (the registered result keeps it) and the doclink-bearing
+    # controller-side line on the marker.
+    first["warnings"].as_a.map(&.as_s).must_equal([
+      "Host 'testhost' is using the discovered Python interpreter at '#{stamp}', " \
+      "but future installation of another Python interpreter could cause a different interpreter to be discovered.",
+    ])
+    first["_ansible_discovery_warning"].as_a.first.as_s.must_include(" See https://")
 
     # A later setup: task never runs discovery (real caches the discovered
     # interpreter in the host's facts), so its failure carries no stamp.
@@ -121,6 +127,70 @@ describe "Krikri::FactsGatherer unknown-parameter failures (facts_gather_param_v
       config({"bogus" => flag("true")}, module_name: "ansible.builtin.setup")))
     later["failed"].as_bool.must_equal(true)
     later.as_h.has_key?("ansible_facts").must_equal(false)
+    later.as_h.has_key?("warnings").must_equal(false)
+    later.as_h.has_key?("_ansible_discovery_warning").must_equal(false)
+  end
+
+  # Real's setup module fails from INSIDE the fact module for a rejected
+  # gather_subset token or an unconvertible gather_timeout, so the action
+  # wraps those exactly like an argument-spec rejection (issue #2551).
+  it "wraps a rejected gather_subset token the way the action plugin does" do
+    result = JSON.parse(Krikri::FactsGatherer.run(config({"gather_subset" => JSON.parse(%(["bogus"]))})))
+
+    result["failed"].as_bool.must_equal(true)
+    result["ansible_facts"].as_h.must_be_empty
+    result["msg"].as_s.must_equal("The following modules failed to execute: ansible.legacy.setup.")
+    failed = result["failed_modules"].as_h["ansible.legacy.setup"].as_h
+    failed["msg"].as_s.starts_with?("Bad subset 'bogus' given to Ansible.").must_equal(true)
+    failed["exception"].as_s.must_equal("(traceback unavailable)")
+    failed["failed"].as_bool.must_equal(true)
+  end
+
+  it "wraps an unconvertible gather_timeout the way the action plugin does" do
+    result = JSON.parse(Krikri::FactsGatherer.run(config({"gather_timeout" => flag("abc")})))
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("The following modules failed to execute: ansible.legacy.setup.")
+    result["failed_modules"].as_h["ansible.legacy.setup"].as_h["msg"].as_s.must_equal(
+      "argument 'gather_timeout' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int")
+  end
+
+  it "reports a non-numeric gather_timeout the way Ansible's int checker does" do
+    float = JSON.parse(Krikri::FactsGatherer.run(config({"gather_timeout" => JSON.parse("1.5")})))
+    float["failed_modules"].as_h["ansible.legacy.setup"].as_h["msg"].as_s.must_equal(
+      "argument 'gather_timeout' is of type float and we were unable to convert to int: \"1.5\" cannot be converted to an int")
+
+    list = JSON.parse(Krikri::FactsGatherer.run(config({"gather_timeout" => JSON.parse("[1]")})))
+    list["failed_modules"].as_h["ansible.legacy.setup"].as_h["msg"].as_s.must_equal(
+      "argument 'gather_timeout' is of type list and we were unable to convert to int: \"[1]\" cannot be converted to an int")
+
+    # A null option never reaches the module through the gather_facts action
+    # (it strips Nones), so it gathers; a direct setup: task passes it on.
+    null = JSON.parse(Krikri::FactsGatherer.run(config({"gather_timeout" => JSON::Any.new(Krikri::NONE_SENTINEL)})))
+    expect(falsey?(null["failed"]?.try(&.as_bool))).must_equal(true)
+    direct = JSON.parse(Krikri::FactsGatherer.run(
+      config({"gather_timeout" => JSON::Any.new(Krikri::NONE_SENTINEL)}, module_name: "ansible.builtin.setup")))
+    direct["msg"].as_s.must_equal(
+      "argument 'gather_timeout' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int")
+  end
+
+  it "reports a dict gather_subset/filter the way Ansible's list checker does" do
+    subset = JSON.parse(Krikri::FactsGatherer.run(config({"gather_subset" => JSON.parse(%({"a": "b"}))})))
+    subset["failed_modules"].as_h["ansible.legacy.setup"].as_h["msg"].as_s.must_equal(
+      "argument 'gather_subset' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list")
+
+    filter = JSON.parse(Krikri::FactsGatherer.run(config({"filter" => JSON.parse(%({"a": "b"}))})))
+    filter["failed_modules"].as_h["ansible.legacy.setup"].as_h["msg"].as_s.must_equal(
+      "argument 'filter' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list")
+  end
+
+  it "fails a direct setup task on a rejected subset without the action wrapper" do
+    result = JSON.parse(Krikri::FactsGatherer.run(
+      config({"gather_subset" => JSON.parse(%(["bogus"]))}, module_name: "ansible.builtin.setup")))
+
+    result["failed"].as_bool.must_equal(true)
+    result.as_h.has_key?("failed_modules").must_equal(false)
+    result["msg"].as_s.starts_with?("Bad subset 'bogus' given to Ansible.").must_equal(true)
   end
 
   it "sorts several unknown parameters like Ansible's UnsupportedError" do

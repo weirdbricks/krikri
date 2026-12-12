@@ -262,6 +262,40 @@ describe Krikri::FactsGatherer do
     end
   end
 
+  describe "#parse_lsb_release_binary" do
+    # Ansible's LSBFactCollector asks `lsb_release -a` FIRST and only parses
+    # /etc/lsb-release when that is absent or fails (lsb.py). Debian and
+    # LMDE ship the binary without the file, so krikri reported ansible_lsb
+    # as {} there where real reports the release info (issue #2551).
+    it "parses lsb_release -a's Key: value lines" do
+      output = "Distributor ID:\tLinuxmint\nDescription:\tLMDE 7 (gigi)\nRelease:\t7\nCodename:\tgigi\n"
+      Krikri::FactsGatherer.parse_lsb_release_binary(output).must_equal({
+        "id"          => "Linuxmint",
+        "description" => "LMDE 7 (gigi)",
+        "release"     => "7",
+        "codename"    => "gigi",
+      })
+    end
+
+    it "lets Release: overwrite LSB Version:'s release, like Ansible's elif chain" do
+      output = "LSB Version:\t1.0\nDistributor ID:\tUbuntu\nRelease:\t22.04\nCodename:\tjammy\n"
+      Krikri::FactsGatherer.parse_lsb_release_binary(output)["release"].must_equal("22.04")
+    end
+
+    it "strips Ansible's STRIP_QUOTES set from every value" do
+      output = "Distributor ID:\t\"Debian\"\nRelease:\t'12'\nCodename:\tbookworm\\\\\n"
+      facts = Krikri::FactsGatherer.parse_lsb_release_binary(output)
+      facts["id"].must_equal("Debian")
+      facts["release"].must_equal("12")
+      facts["codename"].must_equal("bookworm")
+    end
+
+    it "skips lines without a colon" do
+      Krikri::FactsGatherer.parse_lsb_release_binary("no colon here\nDistributor ID:\tDebian\n")
+        .must_equal({"id" => "Debian"})
+    end
+  end
+
   describe "#darwin_distribution_facts" do
     # Issue #2105: macOS has no /etc/os-release, so the Linux distribution
     # walk produced no os_family/distribution at all. Ansible's Darwin

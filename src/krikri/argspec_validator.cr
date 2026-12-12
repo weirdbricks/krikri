@@ -43,6 +43,10 @@ module Krikri
   module ArgspecValidator
     extend self
 
+    # The fact-gathering modules whose option errors the facts gatherer
+    # reproduces itself (see #validate).
+    FACTS_MODULE_NAMES = %w[setup gather_facts facts ansible.builtin.setup ansible.legacy.setup ansible.builtin.gather_facts ansible.legacy.gather_facts]
+
     # Kept out of validation: engine-internal wire keys Ansible's module
     # never sees (real strips the _ansible_* namespace generically; the
     # others are krikri's own bookkeeping keys).
@@ -326,6 +330,15 @@ module Krikri
         msg.starts_with?("missing parameter(s) required by ")
     end
 
+    # setup's option errors are the fact module's own fail_json, and the
+    # facts gatherer emulates that module whole: it runs interpreter
+    # discovery first (whose controller-side warning and
+    # discovered_interpreter_python stamp ride the failed result) and, when
+    # the gather_facts action invoked it, books the failure under
+    # failed_modules (issue #2551). A controller-side spec rejection here
+    # would preempt both, so setup/gather_facts stay out of this validator;
+    # the gatherer reproduces Ansible's conversion messages itself.
+    #
     # Validates one module invocation's params against the real spec.
     # action_name is the module spelling AS WRITTEN in the task (real
     # prints that in the Unsupported-parameters message, except for the
@@ -342,6 +355,7 @@ module Krikri
       entry = table[module_name]?
       return nil unless entry
       return nil if entry["no_validate"]?
+      return nil if FACTS_MODULE_NAMES.includes?(module_name)
 
       outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment)
 
