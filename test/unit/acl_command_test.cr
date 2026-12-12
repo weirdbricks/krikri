@@ -37,6 +37,22 @@ describe Krikri::PluginHelpers::AclCommand do
     it "leaves an unrecognized type as nil (flows through to setfacl and fails there, like Ansible)" do
       Krikri::PluginHelpers::AclCommand.split_entry("bogus:joe:r--").must_equal({nil, nil, "joe", "r--"})
     end
+
+    it "keeps a trailing empty section, so `user:nobody:` still unpacks to three parts" do
+      Krikri::PluginHelpers::AclCommand.split_entry("user:nobody:").must_equal({nil, "user", "nobody", ""})
+    end
+
+    it "raises Python's unpack errors where real's `t, e, p = a` does (module crash, not a result)" do
+      err = assert_raises(Krikri::PluginHelpers::AclCommand::UnpackError) do
+        Krikri::PluginHelpers::AclCommand.split_entry("user:nobody:rw:x")
+      end
+      err.message.must_equal("too many values to unpack (expected 3)")
+
+      err = assert_raises(Krikri::PluginHelpers::AclCommand::UnpackError) do
+        Krikri::PluginHelpers::AclCommand.split_entry("d:x")
+      end
+      err.message.must_equal("not enough values to unpack (expected 3, got 1)")
+    end
   end
 
   describe ".build_entry" do
@@ -59,6 +75,12 @@ describe Krikri::PluginHelpers::AclCommand do
   end
 
   describe ".build_command" do
+    it "puts the NFSv4 get query on nfs4_getfacl, keeping real's --omit-header (its append is outside the Linux branch)" do
+      Krikri::PluginHelpers::AclCommand.build_command("get", "/f", true, false, false, "default", true).must_equal(
+        ["nfs4_getfacl", "--omit-header", "/f"]
+      )
+    end
+
     it "builds the get query as getfacl --absolute-names --omit-header <path>" do
       Krikri::PluginHelpers::AclCommand.build_command("get", "/etc/foo.conf", true, false, false, "default").must_equal(
         ["getfacl", "--absolute-names", "--omit-header", "/etc/foo.conf"]
