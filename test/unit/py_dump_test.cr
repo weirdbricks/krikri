@@ -9,6 +9,9 @@ describe Krikri::PyDump do
     Krikri::PyDump.json(v).must_equal(%({"b": 2, "a": "\\u00e9"}))
     Krikri::PyDump.json(v, 4, true).must_equal("{\n    \"a\": \"\\u00e9\",\n    \"b\": 2\n}")
     Krikri::PyDump.json(JSON.parse("[]"), 4, true).must_equal("[]")
+    # ensure_ascii=False is json.dumps' own switch (the default callback's
+    # _dump_results for custom stats passes it).
+    Krikri::PyDump.json(v, 1, true, false).must_equal("{\n \"a\": \"é\",\n \"b\": 2\n}")
   end
 
   it "dumps yaml like PyYAML" do

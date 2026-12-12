@@ -1888,30 +1888,39 @@ unless start_at_task && start_at_pending || Krikri::Oneline.enabled?
   puts ""
 end
 
-# The profile_tasks aggregate callback's TASKS RECAP block - after PLAY
-# RECAP, and STILL printed under the oneline stdout callback (which
-# suppresses PLAY RECAP itself but not this aggregate callback's own
-# banner, live-verified).
-Krikri::ProfileTasks.print_recap unless start_at_task && start_at_pending
-
 # set_stats: custom stats block - ansible-playbook only prints this
 # when show_custom_stats is enabled (ansible.cfg [defaults] show_custom_stats,
 # or its ANSIBLE_SHOW_CUSTOM_STATS env var override) - off by default. This
 # codebase has no ansible.cfg INI parsing, so only the env var override is
 # honored; the ansible.cfg file setting itself is not read.
+#
+# It belongs to the default stdout callback's own v2_playbook_on_stats,
+# which runs before the profile_tasks aggregate callback's TASKS RECAP
+# (both are called from the same stats event, stdout callback first) - so
+# it has to be emitted here, not after print_recap.
 show_custom_stats = ["true", "yes", "1", "on"].includes?(ENV["ANSIBLE_SHOW_CUSTOM_STATS"]?.try(&.downcase) || "")
 # The block is default-callback output, so the oneline stdout callback
 # suppresses it along with the rest of the recap surface.
 if show_custom_stats && !Krikri::CustomStats.empty? && !Krikri::Oneline.enabled?
-  puts "CUSTOM STATS: ".colorize(:cyan).bold
-  unless Krikri::CustomStats.global.empty?
-    puts "\t#{Krikri::CustomStats.global.to_json}"
+  # Sorted host buckets first, then the `_run` bucket under a RUN: label -
+  # real's `for k in sorted(stats.custom.keys())` with `_run` skipped there
+  # and printed last. Neither the banner nor the lines take a color.
+  Krikri::OutputBanner.banner("CUSTOM STATS:")
+  Krikri::CustomStats.per_host_data.keys.sort!.each do |host_name|
+    puts "\t#{host_name}: #{Krikri::CustomStats.dump(Krikri::CustomStats.per_host_data[host_name])}"
   end
-  Krikri::CustomStats.per_host_data.each do |host_name, host_stats|
-    puts "\t#{host_name}: #{host_stats.to_json}"
+  unless Krikri::CustomStats.global.empty?
+    puts ""
+    puts "\tRUN: #{Krikri::CustomStats.dump(Krikri::CustomStats.global)}"
   end
   puts ""
 end
+
+# The profile_tasks aggregate callback's TASKS RECAP block - after PLAY
+# RECAP and the custom stats block, and STILL printed under the oneline
+# stdout callback (which suppresses PLAY RECAP itself but not this
+# aggregate callback's own banner, live-verified).
+Krikri::ProfileTasks.print_recap unless start_at_task && start_at_pending
 
 # Deliberately NOT `combined_results.values.any? { failed > 0 }` - the
 # recap's own "failed" stat is a historical count that never decreases

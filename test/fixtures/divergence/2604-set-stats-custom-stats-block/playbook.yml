@@ -1,0 +1,70 @@
+# Hand-written for issue #2604: the kpg playbook rounds only ever compare
+# the task lines, which for set_stats are identical, so this case pins the
+# ONE place its effect is visible - the `CUSTOM STATS:` block the default
+# callback prints at the end of the run when show_custom_stats is on
+# (env.txt) - plus the aggregation rules that decide what that block says.
+# See NOTES.md.
+---
+- name: 'set_stats custom stats block #2604'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Count up #2604'
+      ansible.builtin.set_stats:
+        data:
+          counter: 5
+    - name: 'Count up again #2604'
+      ansible.builtin.set_stats:
+        data:
+          counter: 7
+    - name: 'Concatenate strings #2604'
+      ansible.builtin.set_stats:
+        data:
+          word: ab
+    - name: 'Concatenate strings again #2604'
+      ansible.builtin.set_stats:
+        data:
+          word: cd
+    - name: 'Append to a list #2604'
+      ansible.builtin.set_stats:
+        data:
+          items: [1, 2]
+    - name: 'Append to a list again #2604'
+      ansible.builtin.set_stats:
+        data:
+          items: [3]
+    - name: 'Merge a mapping #2604'
+      ansible.builtin.set_stats:
+        data:
+          mapping:
+            a: 1
+            nested:
+              x: 1
+            list: [1]
+    - name: 'Merge a mapping again #2604'
+      ansible.builtin.set_stats:
+        data:
+          mapping:
+            b: 2
+            nested:
+              y: 2
+            list: [2]
+    - name: 'Keep the first value of a mismatched type #2604'
+      ansible.builtin.set_stats:
+        data:
+          mismatched: 1
+    - name: 'Keep the first value of a mismatched type again #2604'
+      ansible.builtin.set_stats:
+        data:
+          mismatched: one
+    - name: 'Replace without aggregation #2604'
+      ansible.builtin.set_stats:
+        data:
+          counter: 100
+        aggregate: false
+    - name: 'Per-host bucket #2604'
+      ansible.builtin.set_stats:
+        data:
+          per_host_counter: 3
+          unicode: "héllo"
+        per_host: true
