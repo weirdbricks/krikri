@@ -24,17 +24,21 @@ module Krikri
   #   - a `mount`-binary fallback runs only when a dynamic source was
   #     requested, `mount_binary` is set, and no dynamic source actually
   #     yielded entries (on Linux /proc/mounts always does, so it does not
-  #     run);
+  #     run); an explicitly listed `mount` source always runs it, and a
+  #     binary that get_bin_path cannot resolve (or that exits non-zero)
+  #     fails the module with Ansible's message;
   #   - `devices:` / `fstypes:` are fnmatch pattern lists (default ["*"])
-  #     matched case-sensitively against the device and fstype;
+  #     matched case-sensitively against the device and fstype; an empty
+  #     member is a pattern that matches no device, not a missing filter;
   #   - size/inode statistics come from statvfs, mirrored here with the
   #     same `stat -f` fields the setup gatherer uses, and are OMITTED for
   #     a mount statvfs can't read (f_frsize == 0, e.g. autofs) rather
   #     than zero-filled;
   #   - an fstab `device: UUID=...` is resolved to a real device path
-  #     (blkid --uuid) with the raw uuid carried in the `uuid` field; a
-  #     plain device gets its uuid looked up best-effort (/dev/disk/by-uuid
-  #     scan, then `lsblk --paths`).
+  #     (blkid --uuid) only for the device filter and the uuid lookup: the
+  #     raw uuid is carried in the `uuid` field and the returned `device`
+  #     keeps the fstab text verbatim; a plain device gets its uuid looked
+  #     up best-effort (/dev/disk/by-uuid scan, then `lsblk --paths`).
   #
   # Deliberately NOT implemented (out of this repo's Linux/posix target
   # scope, same stance as service_facts' missing upstart/chkconfig/OpenRC
@@ -68,6 +72,13 @@ module Krikri
     STATIC_SOURCES   = ["/etc/fstab", "/etc/vfstab", "/etc/filesystems"]
     MOUNT_BINARY_CMD = "mount"
 
+    # Ansible's fail_json from inside the collection pass (an empty
+    # `sources` entry, an unresolvable or failing `mount_binary`): a module
+    # result with real's msg, not the engine-crash wording a bare raise
+    # would produce.
+    private class CollectionFailure < Exception
+    end
+
     def execute : PluginResult
       validate_bool_params!
       if failure = main_arg_failure
@@ -75,11 +86,15 @@ module Krikri
       end
       devices = pattern_list("devices")
       fstypes = pattern_list("fstypes")
-      sources = get_sources
       mount_binary = @params["mount_binary"]?
 
       warnings = [] of String
-      entries = collect_mount_entries(sources, mount_binary, devices, fstypes)
+      begin
+        sources = get_sources(warnings)
+        entries = collect_mount_entries(sources, mount_binary, devices, fstypes)
+      rescue ex : CollectionFailure
+        return PluginResult.new(changed: false, failed: true, msg: ex.message || "mount_facts failed")
+      end
 
       mount_points, aggregate = dedup(entries, warnings)
 
@@ -191,7 +206,11 @@ module Krikri
 
     # ----- source resolution (mirrors get_sources() in the Ansible module) -----
 
-    private def get_sources : Array(String)
+    # Returns the expanded source list, warning there about repeated
+    # entries. Real checks for repeats AFTER expanding the all/static/
+    # dynamic aliases, so `sources: [all, /proc/mounts]` reports /proc/mounts
+    # twice and warns.
+    private def get_sources(warnings : Array(String)) : Array(String)
       requested = pattern_list("sources")
       requested = ["all"] if requested.empty?
 
@@ -199,7 +218,7 @@ module Krikri
       requested.each do |source|
         if source.empty?
           # Ansible module fails before any gathering on an empty entry.
-          raise ArgumentError.new("sources contains an empty string")
+          raise CollectionFailure.new("sources contains an empty string")
         end
         if source == "dynamic" || source == "all"
           sources.concat(DYNAMIC_SOURCES)
@@ -209,21 +228,31 @@ module Krikri
         end
         sources << source unless {"static", "dynamic", "all"}.includes?(source)
       end
+
+      if sources.size != sources.uniq.size
+        warnings << "mount_facts option 'sources' contains duplicate entries, repeat sources will be ignored: " \
+                    "#{python_list_repr(sources)}"
+      end
       sources
     end
 
     # A list-typed param (devices/fstypes/sources) arrives as either a
     # JSON-array string (executor wire format) or a comma-separated
     # string; ONLY valid JSON is parsed - never a Python-repr repair pass,
-    # matching every other *_facts/list param in this tree.
+    # matching every other *_facts/list param in this tree. An empty member
+    # is a real (never-matching) fnmatch pattern, not a missing value - a
+    # `devices: ['']` filter matches nothing in Ansible, and an empty
+    # `sources` entry fails the module - so members are kept verbatim.
     private def pattern_list(key : String) : Array(String)
       raw = @params[key]?
-      return [] of String if raw.nil? || raw.strip.empty?
+      # An explicit null is None in Ansible, which the argument spec turns
+      # back into the option's default rather than an empty entry.
+      return [] of String if raw.nil? || explicit_null_param?(key)
 
       if raw.strip.starts_with?('[')
-        (Array(String).from_json(raw) rescue nil).try { |a| return a.reject(&.strip.empty?) }
+        (Array(String).from_json(raw) rescue nil).try { |a| return a }
       end
-      raw.split(",").map(&.strip).reject(&.empty?)
+      raw.split(",").map(&.strip)
     end
 
     # ----- collection over sources (mirrors gen_mounts_by_source +
@@ -301,10 +330,34 @@ module Krikri
     end
 
     # The Linux `mount` binary dialect: "device on mount type fstype (opts)".
+    # Ansible resolves it with get_bin_path(required=True) and fails the
+    # module when it is missing or exits non-zero, so this cannot quietly
+    # fall back to "no mounts found".
     private def read_mount_binary(mount_binary : String?) : Array({fields: Hash(String, JSON::Any), line: String})
-      cmd = mount_binary.nil? || mount_binary.empty? ? MOUNT_BINARY_CMD : mount_binary
-      output = run_capture(cmd, nil)
-      return [] of {fields: Hash(String, JSON::Any), line: String} unless output
+      # The option's argspec default is "mount", so only an ABSENT option
+      # falls back to it - an explicit empty string is resolved (and fails)
+      # as the empty name, exactly like get_bin_path.
+      requested = mount_binary.nil? ? MOUNT_BINARY_CMD : mount_binary
+      binary = if requested.starts_with?('/')
+                 # get_bin_path joins each search directory with the name,
+                 # and os.path.join discards the directory for an absolute
+                 # name, so `mount_binary: /sbin/mount` resolves to itself.
+                 File.file?(requested) && File.executable?(requested) ? requested : nil
+               else
+                 find_required_binary(requested)
+               end
+      raise CollectionFailure.new(missing_executable_message(requested)) unless binary
+
+      io = IO::Memory.new
+      status = Process.run(binary, output: io, error: Process::Redirect::Close)
+      unless status.success?
+        # CalledProcessError's own wording (the message real interpolates);
+        # check_output is handed the resolved path as a plain string, so the
+        # command is quoted without a list wrapper.
+        raise CollectionFailure.new("Failed to execute #{binary}: " \
+                                    "Command '#{binary}' returned non-zero exit status #{status.exit_code}.")
+      end
+      output = io.to_s
       out = [] of {fields: Hash(String, JSON::Any), line: String}
       output.each_line do |line|
         m = line.match(/^(?<device>\S+) on (?<mount>\S+) type (?<fstype>\S+) \((?<options>.+)\)$/)
@@ -352,17 +405,20 @@ module Krikri
         device = fields["device"].as_s
         fstype = fields["fstype"].as_s
 
+        # mount_facts.py resolves a fstab `UUID=<u>` device to its path for
+        # the device filter and the uuid lookup only; the returned entry
+        # keeps the parsed field verbatim, so its `device` is still
+        # "UUID=<u>" (live-verified against 2.21.6).
+        lookup_device = device
         uuid = nil.as(String?)
         if device.starts_with?("UUID=")
           if raw_uuid = device.split("=", 2)[1]?
             uuid = raw_uuid
-            resolved = blkid_uuid(raw_uuid)
-            device = resolved || device
-            fields["device"] = JSON::Any.new(device)
+            lookup_device = blkid_uuid(raw_uuid) || device
           end
         end
 
-        next unless devices.empty? || devices.any? { |pat| fnmatch?(device, pat) }
+        next unless devices.empty? || devices.any? { |pat| fnmatch?(lookup_device, pat) }
         next unless fstypes.empty? || fstypes.any? { |pat| fnmatch?(fstype, pat) }
 
         if stats = get_mount_size(fields["mount"].as_s)
@@ -465,10 +521,13 @@ module Krikri
       } of String => Int64
     end
 
+    # blkid's stdout is used for the device filter exactly as Ansible's
+    # check_output hands it over - trailing newline included - so an exact
+    # `devices: /dev/sda1` pattern does not match a UUID= fstab entry.
     private def blkid_uuid(uuid : String) : String?
       return nil unless executable?("blkid")
       out = run_capture("blkid", ["--uuid", uuid])
-      out && !out.strip.empty? ? out.strip : nil
+      out && !out.strip.empty? ? out : nil
     end
 
     # Best-effort partition uuid for a plain device path: scan
@@ -532,9 +591,12 @@ module Krikri
 
     # Python fnmatch.fnmatchcase semantics (posix, case-sensitive): only
     # `*`, `?`, and `[seq]` (with `[!seq]` negation) are special; every
-    # other character is literal.
+    # other character is literal. fnmatch.translate wraps the pattern in
+    # `(?s:...)\Z`, so `*` spans newlines and the whole string must match -
+    # PCRE's `$` would accept a trailing newline, which a blkid-resolved
+    # `UUID=` device actually carries.
     private def fnmatch?(value : String, pattern : String) : Bool
-      /^#{fnmatch_to_regex(pattern)}$/.matches?(value)
+      /(?s:\A#{fnmatch_to_regex(pattern)}\z)/.matches?(value)
     end
 
     private def fnmatch_to_regex(pattern : String) : String

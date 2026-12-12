@@ -128,3 +128,95 @@ describe "mount_facts: mount_facts.py main() argument guards" do
     end
   end
 end
+
+# ansible.builtin.mount_facts reads whichever file `sources:` names, so a
+# pinned fixture file (and a fake `blkid` on PATH) makes every one of these
+# assertions host-independent - unlike the /proc/mounts-driven specs above.
+describe "mount_facts: mount_facts.py collection semantics" do
+  private def fixture_fstab(content : String) : String
+    path = PluginSpecHelper.tmp_path("mount-facts-#{Random::Secure.hex(4)}.fstab")
+    File.write(path, content)
+    path
+  end
+
+  # blkid --uuid <u> names the device on its own line; Ansible reads that
+  # through subprocess.check_output, whose text stdout keeps the newline.
+  private def fake_blkid_dir : String
+    dir = PluginSpecHelper.tmp_path("mount-facts-fake-bin-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    script = File.join(dir, "blkid")
+    File.write(script, "#!/bin/sh\nprintf '/dev/krikri-fakedisk\\n'\n")
+    File.chmod(script, 0o755)
+    dir
+  end
+
+  it "keeps the fstab UUID= device text while the device filter sees the resolved path" do
+    fstab = fixture_fstab("UUID=fixture-uuid /nonexistent/2591-alpha ext4 defaults 0 0\n")
+    path = "#{fake_blkid_dir}:#{ENV["PATH"]? || ""}"
+
+    # The resolved path carries blkid's trailing newline, so an exact
+    # pattern misses it exactly like Ansible's fnmatch does.
+    exact = PluginSpecHelper.run("mount_facts",
+      {"sources" => [fstab].to_json, "devices" => ["/dev/krikri-fakedisk"].to_json},
+      env: {"PATH" => path})
+    exact["ansible_facts"]["mount_points"].as_h.must_be_empty
+
+    glob = PluginSpecHelper.run("mount_facts",
+      {"sources" => [fstab].to_json, "devices" => ["/dev/krikri-fakedisk*"].to_json},
+      env: {"PATH" => path})
+    entry = glob["ansible_facts"]["mount_points"].as_h["/nonexistent/2591-alpha"]
+    # The parsed field is never rewritten: real resolves the device only
+    # for the filter and publishes the fstab text itself.
+    entry["device"].as_s.must_equal("UUID=fixture-uuid")
+    entry["uuid"].as_s.must_equal("fixture-uuid")
+  end
+
+  it "treats an empty devices or fstypes member as a pattern that matches nothing" do
+    fstab = fixture_fstab("/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw 0 0\n")
+    {"devices", "fstypes"}.each do |key|
+      result = PluginSpecHelper.run("mount_facts",
+        {"sources" => [fstab].to_json, key => [""].to_json})
+      result["ansible_facts"]["mount_points"].as_h.must_be_empty
+    end
+  end
+
+  it "warns about duplicate sources after expanding the all alias" do
+    # Real checks the EXPANDED source list, so `all` plus an explicit
+    # /proc/mounts lists every default source and then /proc/mounts again.
+    result = PluginSpecHelper.run("mount_facts", {"sources" => ["all", "/proc/mounts"].to_json})
+    result["warnings"].as_a.map(&.as_s).first.must_equal(
+      "mount_facts option 'sources' contains duplicate entries, repeat sources will be ignored: " +
+      "['/etc/mtab', '/proc/mounts', '/etc/mnttab', '/etc/fstab', '/etc/vfstab', '/etc/filesystems', '/proc/mounts']")
+  end
+
+  it "warns about a source file listed twice" do
+    fstab = fixture_fstab("/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw 0 0\n")
+    result = PluginSpecHelper.run("mount_facts", {"sources" => [fstab, fstab].to_json})
+    result["warnings"].as_a.map(&.as_s).must_equal(
+      ["mount_facts option 'sources' contains duplicate entries, repeat sources will be ignored: " +
+       "['#{fstab}', '#{fstab}']"])
+  end
+
+  it "fails an empty sources entry with Ansible's message" do
+    result = PluginSpecHelper.run("mount_facts", {"sources" => [""].to_json})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("sources contains an empty string")
+  end
+
+  it "fails an unresolvable mount_binary with get_bin_path's message" do
+    result = PluginSpecHelper.run("mount_facts",
+      {"sources" => ["mount"].to_json, "mount_binary" => "no-such-mount-binary-2591"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.starts_with?(%(Failed to find required executable "no-such-mount-binary-2591" in paths: ))
+      .must_equal(true)
+  end
+
+  it "fails a mount_binary that exits non-zero with check_output's message" do
+    skip "no /bin/false on this host" unless File.exists?("/bin/false")
+    result = PluginSpecHelper.run("mount_facts",
+      {"sources" => ["mount"].to_json, "mount_binary" => "/bin/false"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Failed to execute /bin/false: Command '/bin/false' returned non-zero exit status 1.")
+  end
+end

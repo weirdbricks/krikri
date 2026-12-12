@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Collect every entry from the pinned fstab] *******************************
+ok: [localhost]
+
+TASK [Filter to one exact plain device] ****************************************
+ok: [localhost]
+
+TASK [Filter by an empty device pattern] ***************************************
+ok: [localhost]
+
+TASK [Collect with the same source listed twice] *******************************
+ok: [localhost]
+
+TASK [Report every collected entry] ********************************************
+ok: [localhost] => {
+    "msg": "{\"mount_points\": {\"/nonexistent/2591-alpha\": {\"device\": \"UUID=2591-fixture-uuid\", \"mount\": \"/nonexistent/2591-alpha\", \"fstype\": \"ext4\", \"options\": \"defaults\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"UUID=2591-fixture-uuid /nonexistent/2591-alpha ext4 defaults 0 0\"}, \"uuid\": \"2591-fixture-uuid\"}, \"/nonexistent/2591-beta\": {\"device\": \"/dev/krikri-fixture0\", \"mount\": \"/nonexistent/2591-beta\", \"fstype\": \"xfs\", \"options\": \"rw,noatime,nofail\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw,noatime,nofail 0 0\"}, \"uuid\": null}, \"/nonexistent/2591-gamma\": {\"device\": \"fuse.example:/export\", \"mount\": \"/nonexistent/2591-gamma\", \"fstype\": \"fuse.sshfs\", \"options\": \"ro,nosuid,nodev,user=alice,gid=100\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"fuse.example:/export /nonexistent/2591-gamma fuse.sshfs ro,nosuid,nodev,user=alice,gid=100\"}, \"uuid\": null}, \"/nonexistent/2591-delta\": {\"device\": \"tmpfs\", \"mount\": \"/nonexistent/2591-delta\", \"fstype\": \"tmpfs\", \"options\": \"size=1m,mode=0755\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"tmpfs /nonexistent/2591-delta tmpfs size=1m,mode=0755\"}, \"uuid\": null}, \"/nonexistent/2591-eps\": {\"device\": \"/dev/krikri-fixture1\", \"mount\": \"/nonexistent/2591-eps\", \"fstype\": \"vfat\", \"options\": \"0\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture1 /nonexistent/2591-eps vfat 0\"}, \"uuid\": null}, \"/nonexistent/2591-zeta\": {\"device\": \"/dev/krikri-fixture2\", \"mount\": \"/nonexistent/2591-zeta\", \"fstype\": \"ext4\", \"options\": \"rw\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture2 /nonexistent/2591-zeta ext4 rw\"}, \"uuid\": null}}, \"aggregate_mounts\": [{\"device\": \"UUID=2591-fixture-uuid\", \"mount\": \"/nonexistent/2591-alpha\", \"fstype\": \"ext4\", \"options\": \"defaults\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"UUID=2591-fixture-uuid /nonexistent/2591-alpha ext4 defaults 0 0\"}, \"uuid\": \"2591-fixture-uuid\"}, {\"device\": \"/dev/krikri-fixture0\", \"mount\": \"/nonexistent/2591-beta\", \"fstype\": \"xfs\", \"options\": \"rw,noatime,nofail\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw,noatime,nofail 0 0\"}, \"uuid\": null}, {\"device\": \"fuse.example:/export\", \"mount\": \"/nonexistent/2591-gamma\", \"fstype\": \"fuse.sshfs\", \"options\": \"ro,nosuid,nodev,user=alice,gid=100\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"fuse.example:/export /nonexistent/2591-gamma fuse.sshfs ro,nosuid,nodev,user=alice,gid=100\"}, \"uuid\": null}, {\"device\": \"tmpfs\", \"mount\": \"/nonexistent/2591-delta\", \"fstype\": \"tmpfs\", \"options\": \"size=1m,mode=0755\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"tmpfs /nonexistent/2591-delta tmpfs size=1m,mode=0755\"}, \"uuid\": null}, {\"device\": \"/dev/krikri-fixture1\", \"mount\": \"/nonexistent/2591-eps\", \"fstype\": \"vfat\", \"options\": \"0\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture1 /nonexistent/2591-eps vfat 0\"}, \"uuid\": null}, {\"device\": \"/dev/krikri-fixture2\", \"mount\": \"/nonexistent/2591-zeta\", \"fstype\": \"ext4\", \"options\": \"rw\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture2 /nonexistent/2591-zeta ext4 rw\"}, \"uuid\": null}]}"
+}
+
+TASK [Report the exact-device filter] ******************************************
+ok: [localhost] => {
+    "msg": "{\"mount_points\": {\"/nonexistent/2591-beta\": {\"device\": \"/dev/krikri-fixture0\", \"mount\": \"/nonexistent/2591-beta\", \"fstype\": \"xfs\", \"options\": \"rw,noatime,nofail\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw,noatime,nofail 0 0\"}, \"uuid\": null}}, \"aggregate_mounts\": []}"
+}
+
+TASK [Report the empty-pattern filter] *****************************************
+ok: [localhost] => {
+    "msg": "{\"mount_points\": {}, \"aggregate_mounts\": []}"
+}
+
+TASK [Report the duplicate-source run] *****************************************
+ok: [localhost] => {
+    "msg": "{\"mount_points\": {\"/nonexistent/2591-alpha\": {\"device\": \"UUID=2591-fixture-uuid\", \"mount\": \"/nonexistent/2591-alpha\", \"fstype\": \"ext4\", \"options\": \"defaults\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"UUID=2591-fixture-uuid /nonexistent/2591-alpha ext4 defaults 0 0\"}, \"uuid\": \"2591-fixture-uuid\"}, \"/nonexistent/2591-beta\": {\"device\": \"/dev/krikri-fixture0\", \"mount\": \"/nonexistent/2591-beta\", \"fstype\": \"xfs\", \"options\": \"rw,noatime,nofail\", \"dump\": 0, \"passno\": 0, \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw,noatime,nofail 0 0\"}, \"uuid\": null}, \"/nonexistent/2591-gamma\": {\"device\": \"fuse.example:/export\", \"mount\": \"/nonexistent/2591-gamma\", \"fstype\": \"fuse.sshfs\", \"options\": \"ro,nosuid,nodev,user=alice,gid=100\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"fuse.example:/export /nonexistent/2591-gamma fuse.sshfs ro,nosuid,nodev,user=alice,gid=100\"}, \"uuid\": null}, \"/nonexistent/2591-delta\": {\"device\": \"tmpfs\", \"mount\": \"/nonexistent/2591-delta\", \"fstype\": \"tmpfs\", \"options\": \"size=1m,mode=0755\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"tmpfs /nonexistent/2591-delta tmpfs size=1m,mode=0755\"}, \"uuid\": null}, \"/nonexistent/2591-eps\": {\"device\": \"/dev/krikri-fixture1\", \"mount\": \"/nonexistent/2591-eps\", \"fstype\": \"vfat\", \"options\": \"0\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture1 /nonexistent/2591-eps vfat 0\"}, \"uuid\": null}, \"/nonexistent/2591-zeta\": {\"device\": \"/dev/krikri-fixture2\", \"mount\": \"/nonexistent/2591-zeta\", \"fstype\": \"ext4\", \"options\": \"rw\", \"ansible_context\": {\"source\": \"<WORK>/fstab.txt\", \"source_data\": \"/dev/krikri-fixture2 /nonexistent/2591-zeta ext4 rw\"}, \"uuid\": null}}, \"aggregate_mounts\": []}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: mount_facts option 'sources' contains duplicate entries, repeat sources will be ignored: ['<WORK>/fstab.txt', '<WORK>/fstab.txt']

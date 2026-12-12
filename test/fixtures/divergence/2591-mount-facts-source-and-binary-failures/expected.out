@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [A missing mount binary fails] ********************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "no-such-mount-binary-2591" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: A missing mount binary fails
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"no-such-mount-binary-2591\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [A mount binary that exits non-zero fails] ********************************
+[ERROR]: Task failed: Module failed: Failed to execute /bin/false: Command '/bin/false' returned non-zero exit status 1.
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: A mount binary that exits non-zero fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to execute /bin/false: Command '/bin/false' returned non-zero exit status 1."}
+...ignoring
+
+TASK [An empty sources entry fails] ********************************************
+[ERROR]: Task failed: Module failed: sources contains an empty string
+Origin: <WORK>/playbook.yml:23:7
+
+21       ignore_errors: true
+22
+23     - name: An empty sources entry fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "sources contains an empty string"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
