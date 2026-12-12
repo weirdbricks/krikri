@@ -86,4 +86,47 @@ describe "get_certificate connection errors" do
       "Failed to get cert via proxy 192.0.2.1:81 from example.com:443, error: timed out")
     (elapsed < 8.seconds).must_equal(true)
   end
+
+  # set_ciphers fires after the connect, so a listening socket is enough to
+  # reach the module's own SSLError text: Python formats the exception's args
+  # tuple into fail_json's `error:` tail.
+  it "reports a cipher list OpenSSL cannot resolve the way ssl.set_ciphers does" do
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.local_address.port
+
+    begin
+      result = PluginSpecHelper.run("get_certificate", {
+        "host"    => "127.0.0.1",
+        "port"    => port.to_s,
+        "ciphers" => "NOT-A-CIPHER",
+      })
+    ensure
+      server.close
+    end
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Failed to get cert from 127.0.0.1:#{port}, error: ('No cipher can be selected.',)")
+  end
+
+  # tls_ctx_options entries resolve through getattr(ssl, name) and must be
+  # integers (ssl's own IntFlag/IntEnum members included); an unknown name
+  # fails the module after the connect.
+  it "reports a tls_ctx_options name ssl does not expose as an int" do
+    server = TCPServer.new("127.0.0.1", 0)
+    port = server.local_address.port
+
+    begin
+      result = PluginSpecHelper.run("get_certificate", {
+        "host"            => "127.0.0.1",
+        "port"            => port.to_s,
+        "tls_ctx_options" => "OP_NOT_A_REAL_OPTION",
+      })
+    ensure
+      server.close
+    end
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Failed to determine the numeric value for OP_NOT_A_REAL_OPTION")
+  end
 end
