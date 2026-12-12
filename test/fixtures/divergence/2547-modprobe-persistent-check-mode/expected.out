@@ -1,0 +1,9 @@
+
+PLAY [Issue #2547 modprobe persistent in check mode] ***************************
+
+TASK [persistent: present records the module for the next boot] ****************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
