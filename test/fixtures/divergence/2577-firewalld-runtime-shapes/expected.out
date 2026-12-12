@@ -1,0 +1,529 @@
+
+PLAY [kpg_targets] *************************************************************
+
+TASK [service enabled] *********************************************************
+changed: [target]
+
+TASK [dump service enabled] ****************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed service nfs to enabled"
+}
+
+TASK [service enabled again] ***************************************************
+ok: [target]
+
+TASK [dump service enabled again] **********************************************
+ok: [target] => {
+    "msg": "failed=False changed=False msg=Non-permanent operation"
+}
+
+TASK [service disabled] ********************************************************
+changed: [target]
+
+TASK [dump service disabled] ***************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed service ssh to disabled"
+}
+
+TASK [undefined service] *******************************************************
+[ERROR]: Task failed: Module failed: ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': 'kop_nosuch_svc' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+38
+39     - name: undefined service
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': 'kop_nosuch_svc' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)"}
+...ignoring
+
+TASK [dump undefined service] **************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': 'kop_nosuch_svc' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)"
+}
+
+TASK [port enabled] ************************************************************
+changed: [target]
+
+TASK [dump port enabled] *******************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port 8080/tcp to enabled"
+}
+
+TASK [port disabled] ***********************************************************
+changed: [target]
+
+TASK [dump port disabled] ******************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port 80/tcp to disabled"
+}
+
+TASK [port without protocol] ***************************************************
+[ERROR]: Task failed: Module failed: improper port format (missing protocol?)
+Origin: <WORK>/playbook.yml:67:7
+
+65         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+66
+67     - name: port without protocol
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "improper port format (missing protocol?)"}
+...ignoring
+
+TASK [dump port without protocol] **********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=improper port format (missing protocol?)"
+}
+
+TASK [protocol enabled] ********************************************************
+changed: [target]
+
+TASK [dump protocol enabled] ***************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed protocol gre to enabled"
+}
+
+TASK [icmp block enabled] ******************************************************
+changed: [target]
+
+TASK [dump icmp block enabled] *************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed icmp-block echo-request to enabled"
+}
+
+TASK [undefined icmp block] ****************************************************
+[ERROR]: Task failed: Module failed: ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_ICMPTYPE: ffttre Non-permanent operation
+Origin: <WORK>/playbook.yml:95:7
+
+93         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+94
+95     - name: undefined icmp block
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_ICMPTYPE: ffttre Non-permanent operation"}
+...ignoring
+
+TASK [dump undefined icmp block] ***********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_ICMPTYPE: ffttre Non-permanent operation"
+}
+
+TASK [source enabled] **********************************************************
+changed: [target]
+
+TASK [dump source enabled] *****************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Added 192.0.2.0/24 to zone public"
+}
+
+TASK [source disabled] *********************************************************
+changed: [target]
+
+TASK [dump source disabled] ****************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Removed 172.16.30.0/24 from zone public"
+}
+
+TASK [masquerade true enabled] *************************************************
+changed: [target]
+
+TASK [dump masquerade true enabled] ********************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Added masquerade to zone public"
+}
+
+TASK [masquerade false enabled] ************************************************
+changed: [target]
+
+TASK [dump masquerade false enabled] *******************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Removed masquerade from zone public"
+}
+
+TASK [masquerade false disabled] ***********************************************
+changed: [target]
+
+TASK [dump masquerade false disabled] ******************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Added masquerade to zone public"
+}
+
+TASK [forward true enabled] ****************************************************
+ok: [target]
+
+TASK [dump forward true enabled] ***********************************************
+ok: [target] => {
+    "msg": "failed=False changed=False msg=Non-permanent operation"
+}
+
+TASK [forward false enabled] ***************************************************
+changed: [target]
+
+TASK [dump forward false enabled] **********************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Removed forward from zone work"
+}
+
+TASK [icmp block inversion true enabled] ***************************************
+changed: [target]
+
+TASK [dump icmp block inversion true enabled] **********************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed icmp-block-inversion True to enabled"
+}
+
+TASK [icmp block inversion false enabled] **************************************
+changed: [target]
+
+TASK [dump icmp block inversion false enabled] *********************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed icmp-block-inversion False to enabled"
+}
+
+TASK [interface enabled] *******************************************************
+changed: [target]
+
+TASK [dump interface enabled] **************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed eth9 to zone public"
+}
+
+TASK [interface disabled] ******************************************************
+changed: [target]
+
+TASK [dump interface disabled] *************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Removed eth0 from zone public"
+}
+
+TASK [rich rule enabled] *******************************************************
+changed: [target]
+
+TASK [dump rich rule enabled] **************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed rich_rule rule family=\"ipv4\" source address=\"203.0.113.0/24\" reject to enabled"
+}
+
+TASK [port forward enabled] ****************************************************
+changed: [target]
+
+TASK [dump port forward enabled] ***********************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port_forward port=8443:proto=tcp:toport=443:toaddr= to enabled"
+}
+
+TASK [port forward with toaddr enabled] ****************************************
+changed: [target]
+
+TASK [dump port forward with toaddr enabled] ***********************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port_forward port=9443:proto=tcp:toport=443:toaddr=192.0.2.10 to enabled"
+}
+
+TASK [two port forwards] *******************************************************
+[ERROR]: Task failed: Module failed: Only one port forward supported at a time
+Origin: <WORK>/playbook.yml:242:7
+
+240         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+241
+242     - name: two port forwards
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Only one port forward supported at a time"}
+...ignoring
+
+TASK [dump two port forwards] **************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Only one port forward supported at a time"
+}
+
+TASK [port forward missing toport] *********************************************
+[ERROR]: Task failed: Module failed: toport must be specified for port forward
+Origin: <WORK>/playbook.yml:258:7
+
+256         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+257
+258     - name: port forward missing toport
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "toport must be specified for port forward"}
+...ignoring
+
+TASK [dump port forward missing toport] ****************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=toport must be specified for port forward"
+}
+
+TASK [zone state present on a non-permanent request] ***************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:270:7
+
+268         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+269
+270     - name: zone state present on a non-permanent request
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump zone state present] *************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [target on a non-permanent request] ***************************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:280:7
+
+278         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+279
+280     - name: target on a non-permanent request
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump target] *************************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [zone only, enabled, no things] *******************************************
+ok: [target]
+
+TASK [dump zone only] **********************************************************
+ok: [target] => {
+    "msg": "failed=False changed=False msg="
+}
+
+TASK [port padded] *************************************************************
+ok: [target]
+
+TASK [dump port padded] ********************************************************
+ok: [target] => {
+    "msg": "failed=False changed=False msg=Non-permanent operation"
+}
+
+TASK [port three parts] ********************************************************
+[ERROR]: Task failed: Module failed: too many values to unpack (expected 2)
+Origin: <WORK>/playbook.yml:311:7
+
+309         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+310
+311     - name: port three parts
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: too many values to unpack (expected 2)"}
+...ignoring
+
+TASK [dump port three parts] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Task failed: Module failed: too many values to unpack (expected 2)"
+}
+
+TASK [port empty port part] ****************************************************
+changed: [target]
+
+TASK [dump port empty port part] ***********************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port /tcp to enabled"
+}
+
+TASK [empty service with state present] ****************************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:331:7
+
+329         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+330
+331     - name: empty service with state present
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump empty service with state present] ***********************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [false masquerade with state present] *************************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:341:7
+
+339         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+340
+341     - name: false masquerade with state present
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump false masquerade with state present] ********************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [false inversion with state present] **************************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:351:7
+
+349         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+350
+351     - name: false inversion with state present
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump false inversion with state present] *********************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [false forward with state absent] *****************************************
+[ERROR]: Task failed: Module failed: Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'.
+Origin: <WORK>/playbook.yml:361:7
+
+359         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+360
+361     - name: false forward with state absent
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."}
+...ignoring
+
+TASK [dump false forward with state absent] ************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Zone operations must be permanent. Make sure you didn't set the 'permanent' flag to 'false' or the 'immediate' flag to 'true'."
+}
+
+TASK [empty service enabled] ***************************************************
+[ERROR]: Task failed: Module failed: ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': '' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)
+Origin: <WORK>/playbook.yml:372:7
+
+370         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+371
+372     - name: empty service enabled
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': '' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)"}
+...ignoring
+
+TASK [dump empty service enabled] **********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=ERROR: Exception caught: org.fedoraproject.FirewallD1.Exception: INVALID_SERVICE: Zone 'public': '' not among existing services Non-permanent operation, Services are defined by port/tcp relationship and named as they are in /etc/services (on most systems)"
+}
+
+TASK [empty port forward list] *************************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:382:7
+
+380         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+381
+382     - name: empty port forward list
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [dump empty port forward list] ********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=Task failed: Module failed: list index out of range"
+}
+
+TASK [port forward as dict] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'port_forward' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:392:7
+
+390         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+391
+392     - name: port forward as dict
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "argument 'port_forward' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump port forward as dict] ***********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=argument 'port_forward' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"
+}
+
+TASK [bad proto choice] ********************************************************
+changed: [target]
+
+TASK [dump bad proto choice] ***************************************************
+ok: [target] => {
+    "msg": "failed=False changed=True msg=Non-permanent operation, Changed port_forward port=8080:proto=sctp:toport=443:toaddr= to enabled"
+}
+
+TASK [timeout string] **********************************************************
+[ERROR]: Task failed: Module failed: argument 'timeout' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:414:7
+
+412         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+413
+414     - name: timeout string
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "argument 'timeout' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump timeout string] *****************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=argument 'timeout' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"
+}
+
+TASK [target invalid choice] ***************************************************
+[ERROR]: Task failed: Module failed: value of target must be one of: default, ACCEPT, DROP, %%REJECT%%, got: REJECT
+Origin: <WORK>/playbook.yml:425:7
+
+423         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+424
+425     - name: target invalid choice
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "value of target must be one of: default, ACCEPT, DROP, %%REJECT%%, got: REJECT"}
+...ignoring
+
+TASK [dump target invalid choice] **********************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=value of target must be one of: default, ACCEPT, DROP, %%REJECT%%, got: REJECT"
+}
+
+TASK [port forward port missing] ***********************************************
+[ERROR]: Task failed: Module failed: port must be specified for port forward
+Origin: <WORK>/playbook.yml:437:7
+
+435         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+436
+437     - name: port forward port missing
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "port must be specified for port forward"}
+...ignoring
+
+TASK [dump port forward port missing] ******************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=port must be specified for port forward"
+}
+
+TASK [port forward proto missing] **********************************************
+[ERROR]: Task failed: Module failed: proto udp/tcp must be specified for port forward
+Origin: <WORK>/playbook.yml:449:7
+
+447         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+448
+449     - name: port forward proto missing
+          ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "proto udp/tcp must be specified for port forward"}
+...ignoring
+
+TASK [dump port forward proto missing] *****************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=proto udp/tcp must be specified for port forward"
+}
+
+PLAY RECAP *********************************************************************
+target                     : ok=88   changed=21   unreachable=0    failed=0    skipped=0    rescued=0    ignored=19  
+

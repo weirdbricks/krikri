@@ -136,6 +136,13 @@ module Krikri
     # "ERROR: Exception caught: <exception>[ <joined msgs>]".
     @msgs = [] of String
     @fw_offline = false
+    # main() appends the offline note ONCE at the very end; a falsy thing's
+    # transaction and the zone transaction after it both finalize through
+    # #firewalld_success, so the note must not be added per call - and must
+    # not be added by the earlier one at all, or it would sit between the two
+    # context msgs instead of after both.
+    @offline_note_emitted = false
+    @deferring_to_zone = false
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       state = @params["state"]?
@@ -170,12 +177,11 @@ module Krikri
         end
       end
 
-      zone = resolve_zone
-      unless zone
-        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: zone (and no default zone could be determined)")
-      end
-
-      if validation_error = validate_permanent_immediate(zone)
+      # main() validates offline/permanent/immediate BEFORE it resolves
+      # the zone or parses the thing params, so a daemon-less host reports
+      # "firewall is not currently running..." even when no default zone
+      # could be derived.
+      if validation_error = validate_permanent_immediate
         return validation_error
       end
 
@@ -189,46 +195,158 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "parameters are mutually exclusive: icmp_block|icmp_block_inversion|service|protocol|port|port_forward|rich_rule|interface|forward|masquerade|source|target")
       end
 
-      if target = @params["target"]?
-        return run_target(zone, state, target)
-      end
+      # main()'s "Verify required params" block parses `port` and
+      # `port_forward` before any transaction (and therefore before the
+      # default zone is resolved): a malformed port or an empty/broken
+      # port_forward fails first.
+      port, port_protocol, port_error = parse_port
+      return port_error if port_error
 
-      # Ansible's own validation ("absent and present state can
-      # only be used in zone level operations" - verified live against
-      # a `ansible-playbook`/`ansible.posix.firewalld` run):
-      # `present`/`absent` are only valid for zone-level operations -
-      # in the Ansible module's main() that means a bare zone: with NO
-      # "thing" param at all (ZoneTransaction: creates/deletes the zone
-      # itself - round900593 Thulium-Drake.firewalld found this engine
-      # rejecting exactly that) or `target:` (handled above). Any other
-      # "thing" - service/port/rich_rule/port_forward/etc - requires
-      # `enabled`/`disabled` instead. Found live testing `port_forward:`
-      # against Ansible in a round-34 host round: this plugin
-      # previously accepted `present`/`absent` as silent synonyms for
-      # every thing, more lenient than Ansible rather than matching
-      # it.
-      if state == "present" || state == "absent"
-        thing_present = (PluginHelpers::FirewalldCommand::SUPPORTED_THINGS + ["port_forward"]).any? { |key| @params[key]? }
-        return run_zone_transaction(zone, state) unless thing_present
+      port_forward, port_forward_error = parse_port_forward
+      return port_forward_error if port_forward_error
+
+      # main()'s `modification = any([...])` uses Python TRUTHINESS, not
+      # key presence: `service: ''` and `masquerade: false` do not count
+      # as the "thing" that makes present/absent illegal. A falsy thing
+      # therefore runs its own (usually no-op) transaction and then the
+      # zone transaction, exactly as real's flow does.
+      modification = modification_requested?(port, port_forward)
+      target = @params["target"]?
+      if modification && (state == "present" || state == "absent") && target.nil?
         return PluginResult.new(changed: false, failed: true, msg: "absent and present state can only be used in zone level operations")
       end
 
-      if port_forward = @params["port_forward"]?
-        return run_port_forward(zone, state, port_forward)
-      end
-
-      if thing = PluginHelpers::FirewalldCommand.thing(@params)
-        key, value = thing
-        return run(zone, state, key, value)
-      end
+      thing = PluginHelpers::FirewalldCommand.thing(@params)
+      zone_due = !modification && (state == "present" || state == "absent")
 
       # Zero "things" is NOT an error: verified live, Ansible with
       # only zone+state (enabled, permanent) succeeds as a no-op
       # (changed=false) - its transaction list is simply empty, so the
       # msgs list stays empty too and exit_json(msg='') keeps the EMPTY
       # msg key (an explicit kwarg). Only the offline note can occupy it
-      # (see #firewalld_success).
-      firewalld_success(false)
+      # (see #firewalld_success). No transaction means main() never
+      # resolves the default zone either.
+      unless target || port_forward || thing || zone_due
+        return firewalld_success(false)
+      end
+
+      zone = resolve_zone
+      unless zone
+        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: zone (and no default zone could be determined)")
+      end
+
+      if target
+        return run_target(zone, state, target)
+      end
+
+      # A falsy thing's transaction runs before the zone transaction; on
+      # success main() keeps its msgs but the zone transaction's own
+      # `changed` wins. A check-mode would-change inside the thing
+      # transaction exits immediately (changed only, no msgs) and never
+      # reaches the zone transaction.
+      deferred : PluginResult? = nil
+      @deferring_to_zone = zone_due
+      begin
+        if port_forward
+          deferred = run_port_forward(zone, state, port_forward)
+        elsif thing
+          key, value = thing
+          value = "#{port}/#{port_protocol}" if key == "port"
+          deferred = run(zone, state, key, value)
+        end
+      ensure
+        @deferring_to_zone = false
+      end
+      if deferred
+        return deferred if deferred.failed?
+        if zone_due && deferred.msg.empty? && !deferred.include_empty_msg?
+          return deferred
+        end
+      end
+      return run_zone_transaction(zone, state) if zone_due
+
+      deferred || firewalld_success(false)
+    end
+
+    # main()'s port block, verbatim:
+    #   if '/' in port: port, port_protocol = port.strip().split('/')
+    #   if not port_protocol: fail 'improper port format (missing protocol?)'
+    # The value is stripped as a WHOLE (inner spaces survive) and split on
+    # every '/', so a second slash raises Python's unpack ValueError, which
+    # AnsibleModule surfaces as a module crash.
+    private def parse_port : {String?, String?, PluginResult?}
+      raw = @params["port"]?
+      return {nil, nil, nil} unless raw
+
+      port : String? = nil
+      port_protocol : String? = nil
+      if raw.includes?('/')
+        parts = raw.strip.split('/', remove_empty: false)
+        unless parts.size == 2
+          return {nil, nil, PluginResult.module_crash("too many values to unpack (expected 2)")}
+        end
+        port = parts[0]
+        port_protocol = parts[1]
+      end
+      if port_protocol.nil? || port_protocol.empty?
+        return {nil, nil, PluginResult.new(changed: false, failed: true, msg: "improper port format (missing protocol?)")}
+      end
+      {port, port_protocol, nil}
+    end
+
+    # main()'s port_forward block: more than one entry fails, an EMPTY list
+    # raises IndexError at `[0]` (module crash), and port/proto/toport are
+    # checked in that order before the modification guard.
+    private def parse_port_forward : {JSON::Any?, PluginResult?}
+      raw = @params["port_forward"]?
+      return {nil, nil} unless raw
+
+      entries = JSON.parse(raw).as_a
+      if entries.size > 1
+        return {nil, PluginResult.new(changed: false, failed: true, msg: "Only one port forward supported at a time")}
+      end
+      if entries.empty?
+        return {nil, PluginResult.module_crash("list index out of range")}
+      end
+
+      entry = entries[0]
+      unless entry["port"]?
+        return {nil, PluginResult.new(changed: false, failed: true, msg: "port must be specified for port forward")}
+      end
+      unless entry["proto"]?
+        return {nil, PluginResult.new(changed: false, failed: true, msg: "proto udp/tcp must be specified for port forward")}
+      end
+      unless entry["toport"]?
+        return {nil, PluginResult.new(changed: false, failed: true, msg: "toport must be specified for port forward")}
+      end
+      {entry, nil}
+    end
+
+    # main()'s `modification = any([icmp_block, icmp_block_inversion,
+    # service, protocol, port, port_forward, rich_rule, interface, forward,
+    # masquerade, source, target])`, evaluated on the PARSED port (nil when
+    # the param held no '/', '' for a '/tcp' value) and the FIRST
+    # port_forward entry.
+    private def modification_requested?(port : String?, port_forward : JSON::Any?) : Bool
+      return true if port_forward
+      return true if port && !port.empty?
+      return true if %w[icmp_block service protocol rich_rule source interface].any? { |key| !(@params[key]? || "").empty? }
+      return true if %w[icmp_block_inversion forward masquerade].any? { |key| bool_thing_true?(key) }
+      !(@params["target"]? || "").empty?
+    end
+
+    # The firewalld options whose value is a Python bool (type: bool), whose
+    # expected state real's main() derives from the value rather than from
+    # `state` alone.
+    private def bool_thing?(key : String) : Bool
+      %w[icmp_block_inversion forward masquerade].includes?(key)
+    end
+
+    # The Python bool value of one of the three `type: bool` things.
+    private def bool_thing_true?(key : String) : Bool
+      value = @params[key]?
+      return false unless value
+      !false?(value)
     end
 
     # Ansible never includes a `zone` key in any firewalld result
@@ -239,7 +357,8 @@ module Krikri
     # exit_json(changed=changed, msg=', '.join(msgs)) with the empty-msg
     # key kept only when msgs is empty (an explicit msg='' kwarg).
     private def firewalld_success(changed : Bool) : PluginResult
-      if @fw_offline
+      if @fw_offline && !@offline_note_emitted && !@deferring_to_zone
+        @offline_note_emitted = true
         @msgs << "(offline operation: only on-disk configs were altered)"
       end
       if @msgs.empty?
@@ -304,9 +423,9 @@ module Krikri
     # messages come from main() after the transaction returns, while
     # source/interface/masquerade/forward carry their own
     # enabled_msg/disabled_msg inside the transaction itself. nil for the
-    # things real composes no change line for (icmp_block_inversion,
-    # target).
-    private def thing_changed_msg(zone : String, key : String, value : String, want_present : Bool) : String?
+    # things real composes no change line for (target), and the inversion's
+    # own bool-valued line below.
+    private def thing_changed_msg(zone : String, key : String, value : String, want_present : Bool, desired_state : String) : String?
       state = want_present ? "enabled" : "disabled"
       # main()'s own "Changed <thing> <value> to <state>" lines...
       value_msgs = {
@@ -319,10 +438,13 @@ module Krikri
         # enabled_msg/disabled_msg (appended inside run(), before main()'s
         # tail). icmp_block_inversion sets neither; target is composed by
         # #run_target and port_forward by #run_port_forward.
-        "source"     => want_present ? "Added #{value} to zone #{zone}" : "Removed #{value} from zone #{zone}",
-        "interface"  => want_present ? "Changed #{value} to zone #{zone}" : "Removed #{value} from zone #{zone}",
-        "masquerade" => want_present ? "Added masquerade to zone #{zone}" : "Removed masquerade from zone #{zone}",
-        "forward"    => want_present ? "Added forward to zone #{zone}" : "Removed forward from zone #{zone}",
+        "source" => want_present ? "Added #{value} to zone #{zone}" : "Removed #{value} from zone #{zone}",
+        # main()'s own inversion line renders the PYTHON bool of the user's
+        # value (True/False) and the user's state, not the derived one.
+        "icmp_block_inversion" => "Changed icmp-block-inversion #{bool_thing_true?(key) ? "True" : "False"} to #{desired_state}",
+        "interface"            => want_present ? "Changed #{value} to zone #{zone}" : "Removed #{value} from zone #{zone}",
+        "masquerade"           => want_present ? "Added masquerade to zone #{zone}" : "Removed masquerade from zone #{zone}",
+        "forward"              => want_present ? "Added forward to zone #{zone}" : "Removed forward from zone #{zone}",
       }
       value_msgs[key]?
     end
@@ -416,12 +538,8 @@ module Krikri
     # in that order, matching the Ansible module's own error-message
     # order), `toaddr` optional and simply omitted from the compound
     # value when absent.
-    private def run_port_forward(zone : String, state : String, raw : String) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
-      entries = JSON.parse(raw).as_a
-      return PluginResult.new(changed: false, failed: true, msg: "Only one port forward supported at a time") if entries.size > 1
-      return firewalld_success(false) if entries.empty?
-
-      built = PluginHelpers::FirewalldCommand.port_forward_value(entries[0])
+    private def run_port_forward(zone : String, state : String, entry : JSON::Any) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      built = PluginHelpers::FirewalldCommand.port_forward_value(entry)
       return PluginResult.new(changed: false, failed: true, msg: built[:error] || "invalid port_forward value") unless value = built[:value]
 
       want_present = state == "enabled"
@@ -438,7 +556,7 @@ module Krikri
       if @do_permanent
         content = read_zone_xml(zone)
         return firewalld_exception_failure("INVALID_ZONE: #{zone}") unless content
-        element, attrs = PluginHelpers::FirewalldCommand.forward_port_element(entries[0])
+        element, attrs = PluginHelpers::FirewalldCommand.forward_port_element(entry)
         permanent_plan = {content: content, element: element, attrs: attrs,
                           present: PluginHelpers::FirewalldCommand.zone_query(content, element, attrs)}
       end
@@ -470,7 +588,6 @@ module Krikri
       # detail line comes from main(), keyed on the ORIGINAL dict values
       # with toaddr always spelled out (empty when absent).
       if changed
-        entry = entries[0]
         toaddr = entry["toaddr"]?.try(&.to_s) || ""
         compound = "port=#{entry["port"]}:proto=#{entry["proto"]}:toport=#{entry["toport"]}:toaddr=#{toaddr}"
         @msgs << "Changed port_forward #{compound} to #{state}"
@@ -479,7 +596,16 @@ module Krikri
     end
 
     private def run(zone : String, state : String, key : String, value : String) : PluginResult # ameba:disable Metrics/CyclomaticComplexity
-      want_present = state == "enabled"
+      # For the three `type: bool` things real derives the transaction's
+      # desired state from the VALUE: `expected_state = 'enabled' if
+      # (desired_state == 'enabled') == <value> else 'disabled'`. So
+      # `masquerade: false, state: enabled` disables, and `state: disabled,
+      # masquerade: false` enables.
+      want_present = if bool_thing?(key)
+                       (state == "enabled") == bool_thing_true?(key)
+                     else
+                       state == "enabled"
+                     end
       check_mode = true?(@params["_ansible_check_mode"]?)
       runtime_present : Bool? = nil
       rich_permanent_present : Bool? = nil
@@ -574,7 +700,7 @@ module Krikri
         end
       end
 
-      if changed && (detail = thing_changed_msg(zone, key, value, want_present))
+      if changed && (detail = thing_changed_msg(zone, key, value, want_present, state))
         @msgs << detail
       end
       firewalld_success(changed)
@@ -703,7 +829,7 @@ module Krikri
     # request is valid and this plugin can service it (permanent-only,
     # offline-style - covers every case this plugin's own
     # `firewall-offline-cmd`-based implementation actually supports).
-    private def validate_permanent_immediate(zone : String) : PluginResult?
+    private def validate_permanent_immediate : PluginResult?
       permanent = true?(@params["permanent"]?)
       immediate = true?(@params["immediate"]?)
       offline_param = true?(@params["offline"]?)
