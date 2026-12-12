@@ -299,4 +299,129 @@ describe "community.general.mail plugin" do
     # key).
     result["warnings"].as_a.map(&.as_s).must_equal(["Skipping header 'X-Broken header', unable to parse"])
   end
+  # Charset validation mirrors mail.py's eager Header/MIMEText encodes,
+  # which run after EHLO/auth but before MAIL FROM (live-verified vs
+  # ansible-playbook 2.21.6 over a local sink: EHLO crossed the wire,
+  # MAIL never did). Crashes ride the module-crash chain, not rc=1.
+  it "crashes on an unencodable body under us-ascii like real" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "us-ascii",
+      "subject" => "Hello subject",
+      "body"    => "caf\u00e9 end",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: 'ascii' codec can't encode character " \
+      "'\\xe9' in position 3: ordinal not in range(128)")
+    result["rc"]?.must_be_nil
+    transcript = server.transcript.join("\n").downcase
+    transcript.must_include("ehlo")
+    transcript.wont_include("mail from")
+  end
+
+  it "crashes on an unknown charset with the lowered LookupError wording" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "OQDjLy",
+      "subject" => "Hello",
+      "body"    => "body",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: unknown encoding: oqdjly")
+    result["rc"]?.must_be_nil
+    server.transcript.join("\n").downcase.wont_include("mail from")
+  end
+
+  it "crashes on an unencodable subject under iso-8859-1 like real" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "iso-8859-1",
+      "subject" => "Value \u20ac here",
+      "body"    => "plain ascii body",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: 'latin-1' codec can't encode character " \
+      "'\\u20ac' in position 6: ordinal not in range(256)")
+    result["rc"]?.must_be_nil
+    server.transcript.join("\n").downcase.wont_include("mail from")
+  end
+
+  it "coalesces an adjacent unencodable run in the position wording" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "us-ascii",
+      "subject" => "plain",
+      "body"    => "123456789012\u00e9\u00fc rest",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+    })
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: 'ascii' codec can't encode characters " \
+      "in position 12-13: ordinal not in range(128)")
+  end
+
+  it "still delivers a valid utf-8 message with non-ASCII content" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "utf-8",
+      "subject" => "Caf\u00e9 subject",
+      "body"    => "caf\u00e9 body \u20ac",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+    })
+    (result["failed"]?.nil? || result["failed"].as_bool == false).must_equal(true)
+    result["msg"].as_s.must_equal("Mail sent successfully")
+    payload = server.data_parts.join
+    payload.must_include(%(Content-Type: text/plain; charset="utf-8"))
+    payload.must_include(Base64.strict_encode("caf\u00e9 body \u20ac\n\n"))
+  end
+
+  it "skips an unencodable custom header with a warning, like real" do
+    server = FakeSMTP.new("ok")
+    server.start
+    result = run_mail({
+      "host"    => "127.0.0.1",
+      "port"    => server.port.to_s,
+      "secure"  => "never",
+      "charset" => "iso-8859-1",
+      "subject" => "ok",
+      "body"    => "ok",
+      "from"    => "a@example.com",
+      "to"      => "b@example.com",
+      "headers" => "X-Test=caf\u20ac",
+    })
+    (result["failed"]?.nil? || result["failed"].as_bool == false).must_equal(true)
+    result["msg"].as_s.must_equal("Mail sent successfully")
+    result["warnings"].as_a.map(&.as_s)
+      .must_equal(["Skipping header 'X-Test=caf\u20ac', unable to parse"])
+    server.transcript.join("\n").wont_include("X-Test")
+  end
 end
