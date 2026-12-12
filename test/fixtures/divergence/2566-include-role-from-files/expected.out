@@ -1,0 +1,55 @@
+
+PLAY [include_role from files] *************************************************
+
+TASK [defaults_from, vars_from and handlers_from] ******************************
+included: fromrole for testhost
+
+TASK [fromrole : show the files that were loaded] ******************************
+ok: [testhost] => {
+    "msg": "default=from-alt-defaults main_only=absent alt_only=alt-defaults-only var=from-alt-vars"
+}
+
+TASK [notify the handler handlers_from loaded] *********************************
+included: fromrole for testhost
+
+TASK [fromrole : notify the alt handler] ***************************************
+changed: [testhost] => {
+    "msg": "notifying"
+}
+
+TASK [flush handlers] **********************************************************
+
+RUNNING HANDLER [fromrole : alt handler] ***************************************
+ok: [testhost] => {
+    "msg": "alt handler ran"
+}
+
+TASK [from files are templated before the role is compiled] ********************
+included: fromrole for testhost
+
+TASK [fromrole : show the files that were loaded] ******************************
+ok: [testhost] => {
+    "msg": "default=from-alt-defaults main_only=absent alt_only=alt-defaults-only var=from-alt-vars"
+}
+
+TASK [looped include loads every role before any of them runs] *****************
+included: fromrole for testhost => (item=fromrole)
+included: secondrole for testhost => (item=secondrole)
+
+TASK [fromrole : fromrole main task] *******************************************
+ok: [testhost] => {
+    "msg": "main task from-main-defaults"
+}
+
+TASK [secondrole : secondrole main task] ***************************************
+ok: [testhost] => {
+    "msg": "second role"
+}
+
+TASK [missing handlers_from file] **********************************************
+[ERROR]: Could not find specified file in role: handlers/nope
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Could not find specified file in role: handlers/nope"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=11   changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,4 @@
+---
+- name: secondrole main task
+  ansible.builtin.debug:
+    msg: second role

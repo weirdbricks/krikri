@@ -199,8 +199,11 @@ module Krikri
 
       # vars_from: templated the same way tasks_from is just above (issue
       # #128 - the key was parsed but never used, so vars/<name> was
-      # never loaded).
+      # never loaded). defaults_from:/handlers_from: resolve like it
+      # (issue #2566).
       vars_from = render_role_arg(task.include_role_vars_from, play)
+      defaults_from = render_role_arg(task.include_role_defaults_from, play)
+      handlers_from = render_role_arg(task.include_role_handlers_from, play)
 
       begin
         RoleLoader.load_single_role(
@@ -215,7 +218,9 @@ module Krikri
           child_parent_names,
           child_parent_paths,
           child_parent_defaults,
-          vars_from: vars_from
+          vars_from: vars_from,
+          defaults_from: defaults_from,
+          handlers_from: handlers_from
         )[0]
       rescue
         nil
