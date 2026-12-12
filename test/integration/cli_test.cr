@@ -2524,63 +2524,72 @@ describe "krikri-playbook CLI (--check mode)" do
   end
 
   it "skips a same-user become entirely, matching Ansible, and rejects an invalid become_user without shelling out" do
-    inventory = File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
-    status, output = run_playbook("test-become-quick.yml", [] of String, inventory: inventory)
+    # The unit spec that wipes this user's staging tree mid-run
+    # (plugin_manager_local_connection_test) takes the same cross-process
+    # staging lock, whose mutex also serializes the two in this process:
+    # without it, that wipe landed between this run's staging copy and the
+    # mode assertion below (or the exec itself) under the full suite's
+    # parallel load (issue #2681). This describe is not exclusive!, so a
+    # process-local tag could not help - the wiper runs in a sibling shard.
+    PluginSpecHelper.with_ssm_staging_lock do
+      inventory = File.join(__DIR__, "..", "fixtures", "inventory-testservers-local.ini")
+      status, output = run_playbook("test-become-quick.yml", [] of String, inventory: inventory)
 
-    status.success?.must_equal(true)
-    output.must_include("bad_user_failed=True")
+      status.success?.must_equal(true)
+      output.must_include("bad_user_failed=True")
 
-    # become_user: "{{ current_user.stdout }}" is an escalation to the
-    # user already running this process - Ansible does NOT wrap that
-    # in sudo at all (`_low_level_execute_command`'s BECOME_ALLOW_SAME_
-    # USER gate), so SUDO_USER is never set in the child. This engine
-    # used to wrap it unconditionally, which meant every `become: true`
-    # task failed outright on a host with no sudo installed - a minimal
-    # container or slimmed cloud image - where Ansible succeeds.
-    # ansible-core 2.19.11's debug callback JSON-escapes the msg
-    # value, so the empty trailing var ends at the closing quote of the
-    # "msg": "..." line (the old $-anchored regex predates the escaped
-    # display and can never match real output).
-    output.must_match(/current_user=\S+ became_sudo_user="/m)
-    output.must_include("become smoke test complete!")
+      # become_user: "{{ current_user.stdout }}" is an escalation to the
+      # user already running this process - Ansible does NOT wrap that
+      # in sudo at all (`_low_level_execute_command`'s BECOME_ALLOW_SAME_
+      # USER gate), so SUDO_USER is never set in the child. This engine
+      # used to wrap it unconditionally, which meant every `become: true`
+      # task failed outright on a host with no sudo installed - a minimal
+      # container or slimmed cloud image - where Ansible succeeds.
+      # ansible-core 2.19.11's debug callback JSON-escapes the msg
+      # value, so the empty trailing var ends at the closing quote of the
+      # "msg": "..." line (the old $-anchored regex predates the escaped
+      # display and can never match real output).
+      output.must_match(/current_user=\S+ became_sudo_user="/m)
+      output.must_include("become smoke test complete!")
 
-    # ANSIBLE_BECOME_ALLOW_SAME_USER is Ansible's own opt-out from
-    # that gate, and forcing it back on is what still exercises the sudo
-    # wrapping itself: sudo always sets SUDO_USER in the child when it
-    # actually wraps a command, so this only passes if become: really
-    # executed the plugin through sudo - not a no-op that happened not to
-    # error.
-    status, forced = run_playbook(
-      "test-become-quick.yml", [] of String, inventory: inventory,
-      env: {"ANSIBLE_BECOME_ALLOW_SAME_USER" => "1"}
-    )
+      # ANSIBLE_BECOME_ALLOW_SAME_USER is Ansible's own opt-out from
+      # that gate, and forcing it back on is what still exercises the sudo
+      # wrapping itself: sudo always sets SUDO_USER in the child when it
+      # actually wraps a command, so this only passes if become: really
+      # executed the plugin through sudo - not a no-op that happened not to
+      # error.
+      status, forced = run_playbook(
+        "test-become-quick.yml", [] of String, inventory: inventory,
+        env: {"ANSIBLE_BECOME_ALLOW_SAME_USER" => "1"}
+      )
 
-    status.success?.must_equal(true)
-    match = forced.match(/current_user=(\S+) became_sudo_user=([^\s"]+)/)
-    match.wont_be_nil
-    (match || raise "unexpected nil")[1].must_equal((match || raise "unexpected nil")[2])
+      status.success?.must_equal(true)
+      match = forced.match(/current_user=(\S+) became_sudo_user=([^\s"]+)/)
+      match.wont_be_nil
+      (match || raise "unexpected nil")[1].must_equal((match || raise "unexpected nil")[2])
 
-    # Real bug found benchmarking geerlingguy.solr's own "Ensure core
-    # configuration directories exist." task (become_user: solr,
-    # krikri-playbook installed under /root/...): execute_local_plugin
-    # always ran the compiled plugin binary straight from wherever
-    # krikri-playbook itself lives, which broke the moment that install
-    # directory wasn't traversable by become_user (a root-owned
-    # /root/... install is a common real-world case) - `sudo: Sorry,
-    # user root is not allowed to execute '/root/.../plugins/command'
-    # as solr`, really a plain EACCES on /root's own 0700 mode, not an
-    # actual sudoers policy denial. A become: task must stage a
-    # world-traversable copy of the plugin binary at the staging dir
-    # before sudo-ing to it, which the forced run above exercises. The
-    # staging dir is the per-user /var/tmp/.krikri-playbook-<user>-<hash>
-    # one (PluginManager.remote_plugin_dir) - the old fixed
-    # /var/tmp/.krikri-playbook path this used to assert only existed as
-    # a stale leftover from a pre-hardening engine on dev machines, so
-    # this passed locally and failed on any fresh CI container.
-    current_user = (match || raise "unexpected nil")[1]
-    staged_command_plugin = File.join(Krikri::PluginManager.remote_plugin_dir(current_user), "command")
-    File.exists?(staged_command_plugin).must_equal(true)
-    (File.info(staged_command_plugin).permissions.value & 0o777).must_equal(0o755)
+      # Real bug found benchmarking geerlingguy.solr's own "Ensure core
+      # configuration directories exist." task (become_user: solr,
+      # krikri-playbook installed under /root/...): execute_local_plugin
+      # always ran the compiled plugin binary straight from wherever
+      # krikri-playbook itself lives, which broke the moment that install
+      # directory wasn't traversable by become_user (a root-owned
+      # /root/... install is a common real-world case) - `sudo: Sorry,
+      # user root is not allowed to execute '/root/.../plugins/command'
+      # as solr`, really a plain EACCES on /root's own 0700 mode, not an
+      # actual sudoers policy denial. A become: task must stage a
+      # world-traversable copy of the plugin binary at the staging dir
+      # before sudo-ing to it, which the forced run above exercises. The
+      # staging dir is the per-user /var/tmp/.krikri-playbook-<user>-<hash>
+      # one (PluginManager.remote_plugin_dir) - the old fixed
+      # /var/tmp/.krikri-playbook path this used to assert only existed as
+      # a stale leftover from a pre-hardening engine on dev machines, so
+      # this passed locally and failed on any fresh CI container.
+      current_user = (match || raise "unexpected nil")[1]
+      staged_command_plugin = File.join(Krikri::PluginManager.remote_plugin_dir(current_user), "command")
+      File.exists?(staged_command_plugin).must_equal(true)
+      (File.info(staged_command_plugin).permissions.value & 0o777).must_equal(0o755)
+    end
   end
 
   it "keeps register:/set_fact:/include_vars: visible across tasks, and role_defaults from leaking past their own role, through build_vars_context's per-host caching (SUGGESTED_PERFORMANCE_IMPROVEMENTS.md item #1)" do

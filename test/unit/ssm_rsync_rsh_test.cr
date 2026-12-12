@@ -51,7 +51,31 @@ ensure
 end
 
 describe "Krikri::SsmRsyncRsh" do
-  serial!
+  # exclusive!, not serial!: these tests rewrite the process ENV
+  # (KRIKRI_SSM_RSYNC_SETTINGS/TIMEOUT) around a call that reads it, and a
+  # parallel fiber in this process reading a half-restored value made the
+  # pipe fall back to the 255 transport verdict (and a 2s idle window expire
+  # during a gateway spin-up stretched by load) - the expected 3/126/124
+  # then arrived as 255, a different example each run (issue #2681).
+  exclusive!
+  # The fake agent's "target" is this machine, so the bridge lands in the
+  # same shared ssm-user staging tree the SSM connection suite resets:
+  # shard processes must not overlap here or a sibling's reset deletes the
+  # bridge mid-transfer (the same flock that suite takes).
+  # State shared with after_all must be class level: the two hooks run on
+  # different spec instances (lib/minitest spec.cr).
+  @@ssm_staging_locked = false
+
+  before_all do
+    PluginSpecHelper.acquire_ssm_staging_lock
+    @@ssm_staging_locked = true
+  end
+  after_all do
+    if @@ssm_staging_locked
+      @@ssm_staging_locked = false
+      PluginSpecHelper.release_ssm_staging_lock
+    end
+  end
 
   before_each do
     Krikri::SsmRegistry.close_all

@@ -140,6 +140,68 @@ module PluginSpecHelper
   STATE_MUTEX = Minitest::Gate::STATE_MUTEX
   ENV_MUTEX   = STATE_MUTEX
 
+  # Cross-process lock for the shared /var/tmp/.krikri-playbook-<tag>
+  # staging trees (an flock on a lockfile in /var/tmp), taken by the tests
+  # that wipe or assert on those trees. serial!/exclusive! only order
+  # fibers inside one shard process: the suite slices per test across OS
+  # processes, and every shard's fake-SSM "target" (and local become) is
+  # this machine, so two shards share the one tree and one shard's reset
+  # can delete a plugin binary while another shard's playbook is about to
+  # exec it ("plugins/shell: not found", issue #2681). The lock spans a
+  # whole describe (before_all..after_all) or a whole test: the depth
+  # counter keeps a nested acquisition in the same process from
+  # self-deadlocking, and the flock poll sleeps OUTSIDE the mutex so a
+  # contender yields its fiber instead of parking the holder behind it.
+  @@staging_lock_mutex = Mutex.new
+  @@staging_lock_file : File? = nil
+  @@staging_lock_depth = 0
+
+  def self.with_ssm_staging_lock(&)
+    acquire_ssm_staging_lock
+    begin
+      yield
+    ensure
+      release_ssm_staging_lock
+    end
+  end
+
+  def self.acquire_ssm_staging_lock : Nil
+    loop do
+      acquired = @@staging_lock_mutex.synchronize do
+        if @@staging_lock_file
+          @@staging_lock_depth += 1
+          true
+        else
+          file = File.open("/var/tmp/.krikri-test-staging.lock", "w")
+          if LibC.flock(file.fd, LibC::FlockOp::EX | LibC::FlockOp::NB) == 0
+            @@staging_lock_file = file
+            @@staging_lock_depth = 1
+            true
+          else
+            file.close
+            false
+          end
+        end
+      end
+      return if acquired
+      sleep 25.milliseconds
+    end
+  end
+
+  def self.release_ssm_staging_lock : Nil
+    @@staging_lock_mutex.synchronize do
+      if (file = @@staging_lock_file)
+        @@staging_lock_depth -= 1
+        if @@staging_lock_depth <= 0
+          @@staging_lock_file = nil
+          @@staging_lock_depth = 0
+          LibC.flock(file.fd, LibC::FlockOp::UN)
+          file.close
+        end
+      end
+    end
+  end
+
   # Runs `binary` with `config_json` on stdin, streaming stdout into
   # `output`. Crystal 1.21's Process.run has no timeout parameter anymore,
   # so this watchdog kills a plugin that runs past 60s and turns it into a
