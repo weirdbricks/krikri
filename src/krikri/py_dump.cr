@@ -9,11 +9,13 @@ module Krikri
   # edge cases, flow/block selection and 80-column wrapping.
   module PyDump
     # ---- json.dumps -----------------------------------------------------
-    def self.json(value : JSON::Any, indent : Int32? = nil, sort_keys : Bool = false) : String
-      String.build { |io| write_json(io, value, indent, sort_keys, 0) }
+    def self.json(value : JSON::Any, indent : Int32? = nil, sort_keys : Bool = false,
+                  ensure_ascii : Bool = true) : String
+      String.build { |io| write_json(io, value, indent, sort_keys, 0, ensure_ascii) }
     end
 
-    private def self.write_json(io : IO, value : JSON::Any, indent : Int32?, sort_keys : Bool, level : Int32) : Nil
+    private def self.write_json(io : IO, value : JSON::Any, indent : Int32?, sort_keys : Bool,
+                                level : Int32, ensure_ascii : Bool) : Nil
       case raw = value.raw
       when Nil   then io << "null"
       when Bool  then io << (raw ? "true" : "false")
@@ -26,14 +28,15 @@ module Krikri
         if digits = Krikri.bigint_digits(raw)
           io << digits
         else
-          json_string(io, raw)
+          json_string(io, raw, ensure_ascii)
         end
-      when Array then write_json_array(io, raw, indent, sort_keys, level)
-      when Hash  then write_json_object(io, raw, indent, sort_keys, level)
+      when Array then write_json_array(io, raw, indent, sort_keys, level, ensure_ascii)
+      when Hash  then write_json_object(io, raw, indent, sort_keys, level, ensure_ascii)
       end
     end
 
-    private def self.write_json_array(io : IO, raw : Array(JSON::Any), indent : Int32?, sort_keys : Bool, level : Int32) : Nil
+    private def self.write_json_array(io : IO, raw : Array(JSON::Any), indent : Int32?, sort_keys : Bool,
+                                      level : Int32, ensure_ascii : Bool) : Nil
       if raw.empty?
         io << "[]"
         return
@@ -43,7 +46,7 @@ module Krikri
         io << "["
         raw.each_with_index do |item, idx|
           io << ", " if idx > 0
-          write_json(io, item, indent, sort_keys, level + 1)
+          write_json(io, item, indent, sort_keys, level + 1, ensure_ascii)
         end
         io << "]"
         return
@@ -52,13 +55,14 @@ module Krikri
       io << "[\n"
       raw.each_with_index do |item, idx|
         io << " " * (indent * (level + 1))
-        write_json(io, item, indent, sort_keys, level + 1)
+        write_json(io, item, indent, sort_keys, level + 1, ensure_ascii)
         io << (idx == raw.size - 1 ? "\n" : ",\n")
       end
       io << " " * (indent * level) << "]"
     end
 
-    private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), indent : Int32?, sort_keys : Bool, level : Int32) : Nil
+    private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), indent : Int32?, sort_keys : Bool,
+                                       level : Int32, ensure_ascii : Bool) : Nil
       if raw.empty?
         io << "{}"
         return
@@ -71,9 +75,9 @@ module Krikri
         io << "{"
         pairs.each_with_index do |(k, v), idx|
           io << ", " if idx > 0
-          json_string(io, k)
+          json_string(io, k, ensure_ascii)
           io << ": "
-          write_json(io, v, indent, sort_keys, level + 1)
+          write_json(io, v, indent, sort_keys, level + 1, ensure_ascii)
         end
         io << "}"
         return
@@ -82,16 +86,17 @@ module Krikri
       io << "{\n"
       pairs.each_with_index do |(k, v), idx|
         io << " " * (indent * (level + 1))
-        json_string(io, k)
+        json_string(io, k, ensure_ascii)
         io << ": "
-        write_json(io, v, indent, sort_keys, level + 1)
+        write_json(io, v, indent, sort_keys, level + 1, ensure_ascii)
         io << (idx == pairs.size - 1 ? "\n" : ",\n")
       end
       io << " " * (indent * level) << "}"
     end
 
-    # json.dumps(ensure_ascii=True) string encoding
-    private def self.json_string(io : IO, text : String) : Nil
+    # json.dumps string encoding: ensure_ascii=True escapes every non-ASCII
+    # codepoint, ensure_ascii=False writes the UTF-8 text through.
+    private def self.json_string(io : IO, text : String, ensure_ascii : Bool) : Nil
       io << '"'
       text.each_char do |char|
         case char
@@ -105,21 +110,31 @@ module Krikri
         else
           code = char.ord
           if code < 0x20
-            io << "\\u" << code.to_s(16).rjust(4, '0')
-          elsif code > 0x7e && code != 0x7f
-            if code > 0xFFFF
-              v = code - 0x10000
-              io << "\\u" << (0xD800 | (v >> 10)).to_s(16).rjust(4, '0')
-              io << "\\u" << (0xDC00 | (v & 0x3FF)).to_s(16).rjust(4, '0')
-            else
-              io << "\\u" << code.to_s(16).rjust(4, '0')
-            end
+            write_unicode_escape(io, code)
+          elsif escapes_non_ascii?(code, ensure_ascii)
+            write_unicode_escape(io, code)
           else
             io << char
           end
         end
       end
       io << '"'
+    end
+
+    # json.dumps escapes every codepoint above 0x7e except DEL (0x7f,
+    # written through as-is) and only when ensure_ascii is on.
+    private def self.escapes_non_ascii?(code : Int32, ensure_ascii : Bool) : Bool
+      ensure_ascii && code > 0x7e && code != 0x7f
+    end
+
+    private def self.write_unicode_escape(io : IO, code : Int32) : Nil
+      if code > 0xFFFF
+        v = code - 0x10000
+        io << "\\u" << (0xD800 | (v >> 10)).to_s(16).rjust(4, '0')
+        io << "\\u" << (0xDC00 | (v & 0x3FF)).to_s(16).rjust(4, '0')
+      else
+        io << "\\u" << code.to_s(16).rjust(4, '0')
+      end
     end
 
     # Python repr(float)
