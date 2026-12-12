@@ -256,6 +256,24 @@ end
 # aws_ssm async become-password spec.
 describe "a local become staging dir wiped mid-run (issue #1109)" do
   exclusive!
+  # exclusive! quiesces only this process. The wipe below also runs under
+  # the cross-process staging lock (taken by the become spec that asserts
+  # on this same tree), so it cannot land between that spec's staging copy
+  # and its exec/assert in a sibling shard (issue #2681).
+  # State shared with after_all must be class level: the two hooks run on
+  # different spec instances (lib/minitest spec.cr).
+  @@ssm_staging_locked = false
+
+  before_all do
+    PluginSpecHelper.acquire_ssm_staging_lock
+    @@ssm_staging_locked = true
+  end
+  after_all do
+    if @@ssm_staging_locked
+      @@ssm_staging_locked = false
+      PluginSpecHelper.release_ssm_staging_lock
+    end
+  end
 
   it "re-stages the plugin binary and completes the run instead of failing the task" do
     # become_user is pinned to the invoking user (what the issue's repro

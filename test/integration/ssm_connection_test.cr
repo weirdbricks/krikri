@@ -98,8 +98,29 @@ describe "aws_ssm connection" do
   # chmod, so a sibling execs it and gets "Permission denied").
   serial!
   shard_together!
-  before_all { reset_ssm_staging }
-  after_all { reset_ssm_staging }
+  # shard_together! keeps this suite on one shard process, but the other
+  # shards run their own fake-target suites (ssm_rsync_rsh_test) against
+  # the SAME ssm-user tree: their work there deleted a plugin binary after
+  # this suite had uploaded it and before the become task exec'd it
+  # ("/var/tmp/.krikri-playbook-ssm-user-.../plugins/shell: not found",
+  # issue #2681). The flock both suites take serializes them across
+  # processes for the whole describe, resets included.
+  # State shared with after_all must be class level: the two hooks run on
+  # different spec instances (lib/minitest spec.cr).
+  @@ssm_staging_locked = false
+
+  before_all do
+    PluginSpecHelper.acquire_ssm_staging_lock
+    @@ssm_staging_locked = true
+    reset_ssm_staging
+  end
+  after_all do
+    reset_ssm_staging
+    if @@ssm_staging_locked
+      @@ssm_staging_locked = false
+      PluginSpecHelper.release_ssm_staging_lock
+    end
+  end
 
   it "runs a command through a native SSM session" do
     with_ssm_gateway do |gateway|
