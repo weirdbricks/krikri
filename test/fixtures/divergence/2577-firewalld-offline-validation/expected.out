@@ -1,0 +1,125 @@
+
+PLAY [kpg_targets] *************************************************************
+
+TASK [immediate defaults true when permanent is absent] ************************
+[ERROR]: Task failed: Module failed: firewall is not currently running, unable to perform immediate actions without a running firewall daemon
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     PATH: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+10   tasks:
+11     - name: immediate defaults true when permanent is absent
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "firewall is not currently running, unable to perform immediate actions without a running firewall daemon"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=firewall is not currently running, unable to perform immediate actions without a running firewall daemon"
+}
+
+TASK [explicit immediate without a daemon] *************************************
+[ERROR]: Task failed: Module failed: firewall is not currently running, unable to perform immediate actions without a running firewall daemon
+Origin: <WORK>/playbook.yml:20:7
+
+18         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+19
+20     - name: explicit immediate without a daemon
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "firewall is not currently running, unable to perform immediate actions without a running firewall daemon"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=firewall is not currently running, unable to perform immediate actions without a running firewall daemon"
+}
+
+TASK [permanent and immediate together without a daemon] ***********************
+[ERROR]: Task failed: Module failed: firewall is not currently running, unable to perform immediate actions without a running firewall daemon
+Origin: <WORK>/playbook.yml:30:7
+
+28         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+29
+30     - name: permanent and immediate together without a daemon
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "firewall is not currently running, unable to perform immediate actions without a running firewall daemon"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=firewall is not currently running, unable to perform immediate actions without a running firewall daemon"
+}
+
+TASK [offline without permanent] ***********************************************
+[ERROR]: Task failed: Module failed: offline cannot be enabled unless permanent changes are allowed
+Origin: <WORK>/playbook.yml:41:7
+
+39         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+40
+41     - name: offline without permanent
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "offline cannot be enabled unless permanent changes are allowed"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=offline cannot be enabled unless permanent changes are allowed"
+}
+
+TASK [zone present without a daemon] *******************************************
+[ERROR]: Task failed: Module failed: firewall is not currently running, unable to perform immediate actions without a running firewall daemon
+Origin: <WORK>/playbook.yml:51:7
+
+49         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+50
+51     - name: zone present without a daemon
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "firewall is not currently running, unable to perform immediate actions without a running firewall daemon"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=firewall is not currently running, unable to perform immediate actions without a running firewall daemon"
+}
+
+TASK [target change without a daemon] ******************************************
+[ERROR]: Task failed: Module failed: firewall is not currently running, unable to perform immediate actions without a running firewall daemon
+Origin: <WORK>/playbook.yml:60:7
+
+58         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+59
+60     - name: target change without a daemon
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "firewall is not currently running, unable to perform immediate actions without a running firewall daemon"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=firewall is not currently running, unable to perform immediate actions without a running firewall daemon"
+}
+
+TASK [a malformed port after a valid permanent-only request] *******************
+[ERROR]: Task failed: Module failed: improper port format (missing protocol?)
+Origin: <WORK>/playbook.yml:72:7
+
+70         msg: "failed={{ r.failed }} changed={{ r.changed }} msg={{ r.msg | default('<unset>') }}"
+71
+72     - name: a malformed port after a valid permanent-only request
+         ^ column 7
+
+fatal: [target]: FAILED! => {"changed": false, "msg": "improper port format (missing protocol?)"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [target] => {
+    "msg": "failed=True changed=False msg=improper port format (missing protocol?)"
+}
+
+PLAY RECAP *********************************************************************
+target                     : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=7   
+

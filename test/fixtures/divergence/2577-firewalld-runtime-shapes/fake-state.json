@@ -1,0 +1,44 @@
+{
+  "default_zone": "public",
+  "zones": {
+    "public": {
+      "services": ["dhcpv6-client", "ssh"],
+      "ports": [["22", "tcp"], ["80", "tcp"]],
+      "protocols": ["icmp"],
+      "sources": ["172.16.30.0/24"],
+      "interfaces": ["eth0"],
+      "rich_rules": [],
+      "icmp_blocks": [],
+      "masquerade": false,
+      "forward": false,
+      "icmp_block_inversion": false,
+      "forward_ports": []
+    },
+    "trusted": {
+      "services": [],
+      "ports": [],
+      "protocols": [],
+      "sources": [],
+      "interfaces": [],
+      "rich_rules": [],
+      "icmp_blocks": ["echo-request"],
+      "masquerade": false,
+      "forward": false,
+      "icmp_block_inversion": true,
+      "forward_ports": []
+    },
+    "work": {
+      "services": ["dns"],
+      "ports": [["514", "udp"]],
+      "protocols": ["ipv6-icmp"],
+      "sources": [],
+      "interfaces": ["eth1", "eth2"],
+      "rich_rules": [],
+      "icmp_blocks": [],
+      "masquerade": true,
+      "forward": true,
+      "icmp_block_inversion": false,
+      "forward_ports": [["80", "tcp", "8080", ""]]
+    }
+  }
+}
