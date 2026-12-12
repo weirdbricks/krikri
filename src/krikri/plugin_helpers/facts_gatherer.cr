@@ -207,16 +207,7 @@ module Krikri
 
     # The failure Ansible's fact module produces for an unknown parameter,
     # and - when the gather_facts action is the caller - the failed_modules
-    # wrapper it puts around it. Real's setup module dies in AnsibleModule
-    # setup before it can gather anything, so the module result carries
-    # changed/failed/msg plus the always-present
-    # deprecations/exception/warnings keys, the discovery warning in
-    # `warnings` and the discovered interpreter in `ansible_facts` when
-    # discovery ran for this gather; only the async (parallel) copy adds
-    # the job id and the async-status `finished` flag. A direct setup: task
-    # (no wrapper) gets the bare module payload instead: the discovery
-    # stamp when it ran discovery, changed/failed/msg, and none of the
-    # async or action-level keys.
+    # wrapper it puts around it (see #module_failure_result for the shapes).
     private def unsupported_params_failure(
       unsupported : Array(String),
       invoked_as : String,
@@ -240,6 +231,38 @@ module Krikri
                    end
       message = "Unsupported parameters for (#{print_name}) module: #{unsupported.join(", ")}. " \
                 "Supported parameters include: #{SETUP_OPTIONS.join(", ")}."
+      module_failure_result(message, invoked_as, async: async, jid: jid, discovered: discovered,
+        warnings: warnings, discovery_warnings: discovery_warnings)
+    end
+
+    # The result of a fact module that FAILED. Whatever killed it - an
+    # argument spec rejection, a gather_subset token get_collector_names
+    # refuses, a gather_timeout that cannot be converted - real's setup
+    # module reports it as its own failed module result, and the
+    # gather_facts ACTION books that under `failed_modules` with "The
+    # following modules failed to execute: ansible.legacy.setup." instead
+    # of surfacing the module's fail_json (live-verified vs 2.21.6 on an
+    # explicit gather_facts: task, serial and in check mode; issue #933
+    # covered the argument-spec half, issue #2551 the rest).
+    #
+    # The module result carries changed/failed/msg plus the
+    # always-present deprecations/exception/warnings keys, the discovery
+    # note in `warnings` and the discovered interpreter in `ansible_facts`
+    # when this gather ran discovery; only the async (parallel) copy adds
+    # the job id and the async-status `finished` flag. A direct setup:
+    # task is the module itself, so it gets the bare module payload
+    # instead: the discovery stamp and warnings when it ran discovery,
+    # changed/failed/msg, and none of the async or action-level keys.
+    private def module_failure_result(
+      message : String,
+      invoked_as : String,
+      async : Bool,
+      jid : String?,
+      discovered : String?,
+      warnings : Array(String),
+      discovery_warnings : Array(String),
+    ) : String
+      wrapper = invoked_as.split('.').last == "gather_facts"
 
       module_result = {} of String => JSON::Any
       if path = discovered
@@ -262,18 +285,20 @@ module Krikri
       module_result["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning) })
 
       unless wrapper
-        # A direct setup: task's result is the module's own argument-spec
-        # failure, so it carries the interpreter that task discovered (when
-        # it ran discovery) but neither the async-status keys nor an
-        # action-level failed_modules wrapper (live-verified vs 2.21.6:
-        # `setup: bogus: true` dumps {"ansible_facts":
+        # Live-verified vs 2.21.6: a direct `setup: {bogus: true}` task with
+        # discovery still to do dumps {"ansible_facts":
         # {"discovered_interpreter_python": ...}, "changed": false,
-        # "msg": ...}).
+        # "msg": ..., "warnings": [...]} - the registered result keeps both
+        # the discovery stamp and the bare discovery note (the displayed
+        # fatal line pops `warnings`), and none of the async-status or
+        # action-level keys.
         direct = {} of String => JSON::Any
         direct["ansible_facts"] = module_result["ansible_facts"] if module_result.has_key?("ansible_facts")
         direct["changed"] = JSON::Any.new(false)
         direct["failed"] = JSON::Any.new(true)
         direct["msg"] = JSON::Any.new(message)
+        direct["warnings"] = module_result["warnings"] unless warnings.empty?
+        direct["_ansible_discovery_warning"] = JSON.parse(discovery_warnings.to_json) unless discovery_warnings.empty?
         return direct.to_json
       end
 
@@ -284,6 +309,10 @@ module Krikri
       result["failed"] = JSON::Any.new(true)
       result["failed_modules"] = JSON::Any.new({"ansible.legacy.setup" => JSON::Any.new(module_result)})
       result["msg"] = JSON::Any.new(failed_modules_msg)
+      # The action's own result keeps the failed module's warnings - real's
+      # display lifts them onto the task result too - while the
+      # controller-side [WARNING] line with its doclink rides the marker.
+      result["warnings"] = module_result["warnings"] unless warnings.empty?
       unless discovery_warnings.empty?
         result["_ansible_discovery_warning"] = JSON.parse(discovery_warnings.to_json)
       end
@@ -919,6 +948,56 @@ module Krikri
       PluginHelpers::Getfqdn.from_getent_hosts(output)
     end
 
+    # Ansible's LSBFactCollector asks the `lsb_release -a` BINARY first and
+    # only falls back to parsing /etc/lsb-release when the binary is absent
+    # or exits non-zero (module_utils/facts/system/lsb.py). krikri parsed the
+    # file alone, so every host that ships lsb_release without the file -
+    # Debian and LMDE with the lsb-release package - reported ansible_lsb as
+    # an empty dict where ansible-playbook reports id/description/release/
+    # codename (issue #2551; roles gate on `ansible_lsb.codename`).
+    # The `-a` output is `Key: value` lines; LSB Version sets `release` too
+    # and is overwritten by the later Release: line, exactly like Ansible's
+    # elif chain, and every value has Ansible's quote/backslash set stripped.
+    def parse_lsb_release_binary(output : String) : Hash(String, String)
+      lsb_facts = {} of String => String
+      output.each_line do |line|
+        next unless line.includes?(':')
+        value = line.split(':', 2)[1].strip
+        if line.includes?("LSB Version:")
+          lsb_facts["release"] = value
+        elsif line.includes?("Distributor ID:")
+          lsb_facts["id"] = value
+        elsif line.includes?("Description:")
+          lsb_facts["description"] = value
+        elsif line.includes?("Release:")
+          lsb_facts["release"] = value
+        elsif line.includes?("Codename:")
+          lsb_facts["codename"] = value
+        end
+      end
+      # LSBFactCollector::STRIP_QUOTES = r'\'\"\\'
+      strip_set = "'\"\\"
+      lsb_facts.each { |key, value| lsb_facts[key] = value.strip(strip_set) }
+      lsb_facts
+    end
+
+    # The binary's facts when it is installed and succeeds, else the
+    # /etc/lsb-release parse - Ansible's own order, including the
+    # major_release every source then derives.
+    private def lsb_release_facts : Hash(String, String)
+      lsb_facts = {} of String => String
+      if path = find_fact_binary("lsb_release")
+        output = IO::Memory.new
+        status = Process.run(path, ["-a"], output: output, error: Process::Redirect::Close)
+        lsb_facts = parse_lsb_release_binary(output.to_s) if status.success?
+      end
+      lsb_facts = parse_lsb_release(File.read("/etc/lsb-release")) if lsb_facts.empty? && File.exists?("/etc/lsb-release")
+      if release = lsb_facts["release"]?
+        lsb_facts["major_release"] = release.partition('.').first
+      end
+      lsb_facts
+    end
+
     # Parse an /etc/lsb-release payload into the ansible_lsb dict as a pure
     # function so it's testable without the real file (extracted from
     # #gather_os_facts, same shape as #parse_container_env).
@@ -1148,8 +1227,7 @@ module Krikri
       # fails evaluating the second clause ('dict' object has no
       # attribute 'id', since lsb_facts has no 'id' key at all on
       # Debian), krikri silently skipped instead.
-      lsb_content = File.exists?("/etc/lsb-release") ? File.read("/etc/lsb-release") : ""
-      facts["ansible_lsb"] = parse_lsb_release(lsb_content)
+      facts["ansible_lsb"] = lsb_release_facts
 
       facts["ansible_pkg_mgr"] = detect_pkg_mgr
 
@@ -3839,6 +3917,26 @@ module Krikri
       filtered
     end
 
+    # The Python str() of a natively-typed scalar, or nil for a string (the
+    # caller already read it) and for a container - Ansible's list checker
+    # only converts scalars, everything else fails #list_conversion_error.
+    private def non_string_scalar_text(raw : JSON::Any) : String?
+      case raw.raw
+      when Int64, Float64, Bool then AsyncJobs.python_str(raw)
+      end
+    end
+
+    # Ansible's list checker rejects a value that is not a list or a string
+    # with its own TypeError wording (live-verified vs 2.21.6: a dict
+    # `gather_subset:` fails "argument 'gather_subset' is of type dict and
+    # we were unable to convert to list: <class 'dict'> cannot be converted
+    # to a list"); numbers and booleans stringify and pass, so only the
+    # container shapes reach here.
+    private def list_conversion_error(name : String, python_type : String) : String
+      "argument '#{name}' is of type #{python_type} and we were unable to convert to list: " \
+      "<class '#{python_type}'> cannot be converted to a list"
+    end
+
     # Python fnmatch.translate's glob dialect: *, ?, [seq], [!seq] -
     # an unterminated [ is a literal. Case-sensitive (posix fnmatch).
     def fnmatch_to_regex(pattern : String) : Regex
@@ -3887,40 +3985,16 @@ module Krikri
     # gather_timeout=10, no filter, fact_path=/etc/ansible/facts.d).
     def run(config : JSON::Any?) : String
       params = Krikri.restore_native_param_values(config.try(&.["params"]?))
-
-      # gather_subset: comma-separated in string form (type=list in
-      # Ansible's argument spec, whose check_type_list splits on ','
-      # WITHOUT stripping - live-verified: "network, virtual" with a
-      # space FAILS the Ansible module with "Bad subset ' virtual'"), an
-      # actual list when the playbook passed YAML list form, or the
-      # JSON-rendered form of a native list: a `setup:
-      # {gather_subset: "{{ list_var }}"}` task is a whole-single-span
-      # param whose native list typing this engine's task-param wire
-      # format loses (it re-serializes the list as JSON text in a
-      # String field), so that JSON form has to be recovered here
-      # before falling back to the ordinary comma-split Ansible's
-      # own argspec does for a genuinely scalar string. Only valid JSON
-      # counts (same precedent as apt.cr/package.cr's name parsing): a
-      # Python-repr-looking string keeps the comma-split, matching
-      # Ansible.
-      requested_subset = ["all"]
-      params.try(&.["gather_subset"]?).try do |raw|
-        if list = raw.as_a?
-          requested_subset = list.compact_map(&.as_s?)
-        else
-          raw.as_s?.try do |subset_string|
-            trimmed = subset_string.strip
-            parsed_list = if trimmed.starts_with?('[') && trimmed.ends_with?(']')
-                            Array(String).from_json(trimmed) rescue nil
-                          end
-            requested_subset = parsed_list || subset_string.split(',').reject(&.empty?)
-          end
-        end
+      invoked_as = params.try(&.["_module_name"]?).try(&.as_s?) || ""
+      # The gather_facts action drops every task arg whose value is None
+      # before it builds the fact module's arguments (`mod_args = dict((k,
+      # v) for k, v in mod_args.items() if v is not None)`), so a null
+      # option never reaches setup's argument spec and the gather
+      # succeeds; a direct setup: task passes the None straight through
+      # and its spec rejects it (live-verified vs 2.21.6).
+      if invoked_as.split('.').last == "gather_facts" && (hash = params.try(&.as_h?))
+        params = JSON::Any.new(hash.reject { |_, value| python_none_param?(value) })
       end
-
-      gather_timeout = parse_gather_timeout(params)
-      filter_spec = parse_filter_spec(params)
-      fact_path = params.try(&.["fact_path"]?).try(&.as_s?) || DEFAULT_FACT_PATH
 
       first_gather = params.try(&.["_first_gather"]?).try(&.as_s?) == "true"
       # discover_interpreter names the host from task_vars['inventory_hostname'],
@@ -3983,19 +4057,6 @@ module Krikri
         end
       end
 
-      # Every task arg the gather_facts action does not consume goes
-      # straight into the argument spec of the fact module it runs
-      # (ansible.legacy.setup), so a typo'd or unknown key fails INSIDE
-      # that module and the action books it as "The following modules
-      # failed to execute: ansible.legacy.setup." with the module's own
-      # failure under failed_modules - not as a plain module failure.
-      # krikri used to ignore unknown keys and report ok where real failed
-      # (issue #933). Discovery has already run at this point, exactly as
-      # it does in real before the module's argument spec is consulted, so
-      # the failure carries the discovery warning and the discovered
-      # interpreter like any other first-gather result (live-verified vs
-      # 2.21.6, serial and parallel).
-      invoked_as = params.try(&.["_module_name"]?).try(&.as_s?) || ""
       # Ansible's gather_facts action runs each fact module under
       # async_wrapper whenever `parallel:` (or the ansible_facts_parallel
       # var, which wins) resolves truthy, and the job file async_wrapper
@@ -4008,26 +4069,99 @@ module Krikri
       # only real's).
       async = params.try(&.["_ansible_gather_async"]?).try(&.as_s?) == "true"
       async_jid = async ? AsyncJobs.generate_jid : nil
-      unsupported = unsupported_setup_params(params, invoked_as)
-      unless unsupported.empty?
-        return unsupported_params_failure(
-          unsupported,
-          invoked_as,
-          async: async,
-          # Real's failed-module payload reports the jid of the job file
-          # async_wrapper wrote for this very gather, so the two have to
-          # be the same string.
-          jid: async_jid,
-          # Only a gather that actually stamps the discovery result carries
-          # it (see the first_gather gate on the success path below).
-          discovered: first_gather ? discovered_interpreter : nil,
-          warnings: discovery_warning_msgs,
-          discovery_warnings: discovery_warnings,
-        )
-      end
+      # The name real's Unsupported-parameters message prints is the
+      # spelling the task WROTE - a bare `setup:` stays "setup" where the
+      # resolved module name is "ansible.builtin.setup" (the executor
+      # forwards both, issue #2159).
+      invoked_print_name = params.try(&.["_ansible_action_name"]?).try(&.as_s?) || invoked_as
 
-      facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin,
-        ssh_session: ssh_session(params, python_bin))
+      # Every argument-spec failure the fact module can raise - an option
+      # it cannot convert, an unknown gather_subset token - happens INSIDE
+      # the module in real, i.e. after interpreter discovery, so the
+      # failure carries the discovery stamp and warning like any other
+      # first-gather result and is booked the way the gather_facts action
+      # books a failed fact module. Converting the options in spec order
+      # (gather_subset, gather_timeout, filter, fact_path) also decides
+      # which of several bad options is reported, like the module does.
+      begin
+        # gather_subset: comma-separated in string form (type=list in
+        # Ansible's argument spec, whose check_type_list splits on ','
+        # WITHOUT stripping - live-verified: "network, virtual" with a
+        # space FAILS the Ansible module with "Bad subset ' virtual'"), an
+        # actual list when the playbook passed YAML list form, or the
+        # JSON-rendered form of a native list: a `setup:
+        # {gather_subset: "{{ list_var }}"}` task is a whole-single-span
+        # param whose native list typing this engine's task-param wire
+        # format loses (it re-serializes the list as JSON text in a
+        # String field), so that JSON form has to be recovered here
+        # before falling back to the ordinary comma-split Ansible's
+        # own argspec does for a genuinely scalar string. Only valid JSON
+        # counts (same precedent as apt.cr/package.cr's name parsing): a
+        # Python-repr-looking string keeps the comma-split, matching
+        # Ansible.
+        requested_subset = ["all"]
+        params.try(&.["gather_subset"]?).try do |raw|
+          if raw.as_h?
+            raise BadSubsetError.new(list_conversion_error("gather_subset", "dict"))
+          end
+          if list = raw.as_a?
+            requested_subset = list.compact_map(&.as_s?)
+          else
+            # A natively-typed scalar (int/float/bool) converts to its Python
+            # str() first, exactly like the list checker: `gather_subset: 1`
+            # reaches get_collector_names as "1" and fails "Bad subset '1'"
+            # (live-verified vs 2.21.6).
+            if subset_string = raw.as_s? || non_string_scalar_text(raw)
+              trimmed = subset_string.strip
+              parsed_list = if trimmed.starts_with?('[') && trimmed.ends_with?(']')
+                              Array(String).from_json(trimmed) rescue nil
+                            end
+              requested_subset = parsed_list || subset_string.split(',').reject(&.empty?)
+            end
+          end
+        end
+
+        filter_spec = parse_filter_spec(params)
+        fact_path = params.try(&.["fact_path"]?).try(&.as_s?) || DEFAULT_FACT_PATH
+        gather_timeout = parse_gather_timeout(params)
+
+        # Every task arg the gather_facts action does not consume goes
+        # straight into the argument spec of the fact module it runs
+        # (ansible.legacy.setup), so a typo'd or unknown key fails INSIDE
+        # that module and the action books it as "The following modules
+        # failed to execute: ansible.legacy.setup." with the module's own
+        # failure under failed_modules - not as a plain module failure.
+        # krikri used to ignore unknown keys and report ok where real
+        # failed (issue #933). Discovery has already run at this point,
+        # exactly as it does in real before the module's argument spec is
+        # consulted, so the failure carries the discovery warning and the
+        # discovered interpreter like any other first-gather result
+        # (live-verified vs 2.21.6, serial and parallel).
+        unsupported = unsupported_setup_params(params, invoked_as)
+        unless unsupported.empty?
+          return unsupported_params_failure(
+            unsupported,
+            invoked_print_name,
+            async: async,
+            # Real's failed-module payload reports the jid of the job file
+            # async_wrapper wrote for this very gather, so the two have to
+            # be the same string.
+            jid: async_jid,
+            # Only a gather that actually stamps the discovery result carries
+            # it (see the first_gather gate on the success path below).
+            discovered: first_gather ? discovered_interpreter : nil,
+            warnings: discovery_warning_msgs,
+            discovery_warnings: discovery_warnings,
+          )
+        end
+
+        facts = gather_facts(requested_subset, gather_timeout, fact_path, python_interpreter: python_bin,
+          ssh_session: ssh_session(params, python_bin))
+      rescue ex : BadSubsetError
+        return module_failure_result(ex.message || "", invoked_as, async: async, jid: async_jid,
+          discovered: first_gather ? discovered_interpreter : nil,
+          warnings: discovery_warning_msgs, discovery_warnings: discovery_warnings)
+      end
 
       # Ansible's own meta facts - every setup result carries the
       # requested subset list and module_setup under ansible_facts
@@ -4064,24 +4198,22 @@ module Krikri
 
       # Ansible 2.19.11's registered setup/gather_facts result key order -
       # live-verified via `{{ r.keys() | list | to_json }}` on a
-      # registered setup: task: ansible_facts, failed, changed (warnings,
-      # when the module produced any, trails - krikri's gatherer emits
-      # none). The registered tail is failed BEFORE changed here, unlike
-      # the executor-backfilled modules where failed lands after every
+      # registered setup: task: ansible_facts, failed, changed. The
+      # registered tail is failed BEFORE changed here, unlike the
+      # executor-backfilled modules where failed lands after every
       # wire key - setup's wire carries both itself, in this order.
       result = JSON.parse({
         "ansible_facts" => facts,
         "failed"        => false,
         "changed"       => false,
       }.to_json).as_h
+      # A first gather that ran discovery keeps the note in the result's
+      # own `warnings` list, bare - the registered shape real reports
+      # (`r1.warnings`); the controller-side [WARNING] line adds the
+      # doclink from the marker.
+      result["warnings"] = JSON.parse(discovery_warning_msgs.to_json) unless discovery_warning_msgs.empty?
       result["_ansible_discovery_warning"] = JSON.parse(discovery_warnings.to_json) unless discovery_warnings.empty?
       result.to_json
-    rescue ex : BadSubsetError
-      {
-        "changed" => false,
-        "failed"  => true,
-        "msg"     => ex.message,
-      }.to_json
     rescue ex
       STDERR.puts ex.backtrace.join("\n")
       {
@@ -4150,24 +4282,35 @@ module Krikri
       nil
     end
 
-    # gather_timeout - type=int in Ansible's argument spec: arrives
-    # as a JSON number or a numeric string; anything else fails the
-    # module with the exact shape real check_type_int produces
-    # (live-verified: `gather_timeout: "abc"` -> "argument
-    # 'gather_timeout' is of type str and we were unable to convert to
-    # int: ..."). Absent means Ansible's 10-second default.
+    # gather_timeout - type=int in Ansible's argument spec. Real's
+    # check_type_int accepts a Python int (and a bool, an int subclass) and
+    # a string int() can parse; every other value fails the module with
+    # `argument 'gather_timeout' is of type <py type> and we were unable to
+    # convert to int: "<repr(value)>" cannot be converted to an int`
+    # (live-verified vs 2.21.6: a float, a list, None and a non-numeric
+    # string all report it; `true` gathers). Absent means Ansible's
+    # 10-second default.
     private def parse_gather_timeout(params : JSON::Any?) : Int64?
       raw = params.try(&.["gather_timeout"]?) || return nil
-      if n = raw.as_i64?
-        return n
+      if python_none_param?(raw)
+        raise BadSubsetError.new("argument 'gather_timeout' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int")
       end
-      if s = raw.as_s?
-        if n = s.strip.to_i64?
+      case value = raw.raw
+      when Int64
+        value
+      when Bool
+        value ? 1_i64 : 0_i64
+      when Float64
+        return value.to_i64 if value.finite? && value == value.trunc
+        raise BadSubsetError.new("argument 'gather_timeout' is of type float and we were unable to convert to int: \"#{AsyncJobs.python_repr(raw)}\" cannot be converted to an int")
+      when String
+        if n = value.strip.to_i64?
           return n
         end
-        raise BadSubsetError.new("argument 'gather_timeout' is of type str and we were unable to convert to int: \"'#{s}'\" cannot be converted to an int")
+        raise BadSubsetError.new("argument 'gather_timeout' is of type str and we were unable to convert to int: \"'#{value}'\" cannot be converted to an int")
+      else
+        raise BadSubsetError.new("argument 'gather_timeout' is of type #{AsyncJobs.type_name(raw)} and we were unable to convert to int: \"#{AsyncJobs.python_repr(raw)}\" cannot be converted to an int")
       end
-      nil
     end
 
     # filter - type=list in Ansible's argument spec: a plain string
@@ -4176,10 +4319,13 @@ module Krikri
     # an empty spec "no filter" exactly as live-verified.
     private def parse_filter_spec(params : JSON::Any?) : Array(String)
       raw = params.try(&.["filter"]?) || return [] of String
+      if raw.as_h?
+        raise BadSubsetError.new(list_conversion_error("filter", "dict"))
+      end
       if list = raw.as_a?
         return list.compact_map(&.as_s?).reject(&.empty?)
       end
-      if s = raw.as_s?
+      if s = raw.as_s? || non_string_scalar_text(raw)
         return s.split(',').reject(&.empty?)
       end
       [] of String

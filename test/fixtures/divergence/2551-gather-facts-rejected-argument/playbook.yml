@@ -1,0 +1,25 @@
+---
+# The kpg generator's chaos mode hands gather_facts a value its fact
+# module's argument spec rejects (a bad gather_subset token, a
+# gather_timeout that is not an int), which is what issue #2551's
+# divergent kpg rows hit.
+- name: gather_facts rejects its arguments
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: gather an unknown subset
+      ansible.builtin.gather_facts:
+        gather_subset: [bogus]
+      register: bad_subset
+      ignore_errors: true
+    - name: show the rejected subset result
+      ansible.builtin.debug:
+        var: bad_subset
+    - name: gather with an unconvertible timeout
+      ansible.builtin.gather_facts:
+        gather_timeout: abc
+      register: bad_timeout
+      ignore_errors: true
+    - name: show the rejected timeout result
+      ansible.builtin.debug:
+        var: bad_timeout

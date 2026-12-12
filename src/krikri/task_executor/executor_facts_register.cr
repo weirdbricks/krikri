@@ -709,6 +709,18 @@ module Krikri
 
     # Show execution recap
     private def merge_ansible_facts(host : Host, result : JSON::Any, high_precedence : Bool = false, task : Task? = nil) : Nil
+      # Real applies a task's ansible_facts (and its set_fact value) only
+      # when the result is neither failed, unreachable nor skipped: the
+      # strategy's `register_host_variables` walk sits in the success branch
+      # of `_process_pending_results` (plugins/strategy/__init__.py), so a
+      # module that returns facts AND fails shows them in its result but
+      # never stores them - live-verified vs 2.21.6 with
+      # `setup: {gather_subset: [min]}` + `failed_when: true` (a later
+      # `ansible_facts.distribution is defined` answers False) and with
+      # `set_fact:` + `failed_when: true`. krikri merged them, so a failing
+      # gather left its `discovered_interpreter_python` behind and the next
+      # gather skipped the discovery real would run again (issue #2551).
+      return if facts_discarded?(result)
       return unless ansible_facts = result["ansible_facts"]?
       return unless facts_hash = ansible_facts.as_h?
 
@@ -798,6 +810,16 @@ module Krikri
       end
       @facts_dict_cache.delete(host.name)
       @hv_generation += 1
+    end
+
+    # Whether this result's facts belong to the host at all (see
+    # #merge_ansible_facts): a failed, unreachable or skipped task's facts
+    # never do. `failed` is read AFTER changed_when:/failed_when:, the
+    # verdict real's strategy branches on.
+    private def facts_discarded?(result : JSON::Any) : Bool
+      return true if Krikri.result_failed_flag(result)
+      return true if result["skipped"]?.try(&.as_bool?) == true
+      result["unreachable"]?.try(&.as_bool?) == true
     end
 
     # `register:` and `set_fact:` share ONE precedence tier in Ansible (its

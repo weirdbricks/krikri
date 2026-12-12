@@ -413,6 +413,13 @@ module Krikri
     # check-mode-skipped `command:` emitted under a become_user with no
     # creatable home still reached the console, and only then the skip).
     def self.emit_result_warnings(result : JSON::Any, module_name : String? = nil) : Nil
+      # The facts gatherer puts its interpreter-discovery note in the
+      # result's `warnings` list bare, while the controller-side line for
+      # the same note - printed from the sibling marker - carries the
+      # "See https://..." help text. Real shows ONE [WARNING] line for it
+      # (Display dedups the two per message), so the bare copy is skipped
+      # here and the marker's fuller line is the one that prints.
+      discovery_notes = result["_ansible_discovery_warning"]?.try(&.as_a?).try(&.compact_map(&.as_s?)) || [] of String
       result["warnings"]?.try(&.as_a?).try &.each do |warning|
         # ansible-core 2.20's warnings wire form is a WarningSummary event
         # tree ({"event": {"msg": "hello"}, "__ansible_type": "WarningSummary"}),
@@ -424,6 +431,7 @@ module Krikri
             text = eh["msg"]?.try(&.as_s?) || text
           end
         end
+        next if discovery_notes.any? { |note| note.starts_with?(text) }
         # A field-conversion warning (the async_status job-file
         # conversions) prints its full block: the one-line text, the
         # Origin line, the raw value and the help text, as ONE
