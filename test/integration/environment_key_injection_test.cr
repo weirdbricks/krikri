@@ -1,4 +1,14 @@
 require "../minitest_helper"
+require "../../src/krikri/base_plugin"
+
+# Probe plugin for the daemon-isolation case below: echoes the PATH
+# its own process sees, the same direct ENV read a native plugin's
+# get_bin_path-style lookup makes (issue #2677).
+private class EnvProbePlugin < Krikri::BasePlugin
+  def execute : Krikri::PluginResult
+    Krikri::PluginResult.new(changed: false, failed: false, msg: ENV["PATH"]? || "")
+  end
+end
 
 # Regression: `with_environment` (src/krikri/base_plugin.cr) interpolated the
 # task `environment:` KEY unquoted into the `export #{key}='#{value}'` prefix
@@ -62,5 +72,63 @@ describe "environment: key validation (command injection regression)" do
 
     result["failed"]?.try(&.as_bool).wont_equal(true)
     result["ansible_facts"]["getent_passwd"].as_h.has_key?("root").must_equal(true)
+  end
+
+  # Issue #2677: the task `environment:` overlay now applies to the
+  # native plugin process itself (BasePlugin#run_and_capture), not only to
+  # children spawned through #remote_exec. The `make` plugin resolves
+  # its binary through the plugin process's own ENV["PATH"] (a direct
+  # read, the same shape a real module's get_bin_path makes of
+  # os.environ), so a task PATH naming no `make` must fail exactly as
+  # real Ansible's does (live-verified vs ansible-core 2.21.6: "Failed
+  # to find required executable \"make\" in paths:
+  # /nonexistent-k2677-bin:/sbin:/usr/sbin:/usr/local/sbin").
+  it "a native plugin's own PATH lookup sees the task environment (issue #2677)" do
+    result = PluginSpecHelper.run("make", {
+      "chdir"        => "/tmp",
+      "_environment" => %({"PATH": "/nonexistent-k2677-bin"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(%(Failed to find required executable "make" in paths: /nonexistent-k2677-bin:/sbin:/usr/sbin:/usr/local/sbin))
+  end
+
+  # The daemon-isolation half of the same fix: PluginDaemon.serve
+  # constructs one plugin object per request in one long-lived
+  # process, so a task's overlay must be undone when its run ends
+  # (BasePlugin#restore_task_environment_overlay, driven by
+  # run_and_capture's ensure) - otherwise the next task the daemon
+  # serves inherits the previous task's PATH. Pinned here at the
+  # BasePlugin seam the daemon actually drives, with a probe plugin
+  # that reads the process env the same way make.cr's which_bin does:
+  # run with an overlay, and the process PATH is restored;
+  # a second request with no environment starts un-overlaid.
+  it "the overlay is restored after a run (daemon isolation)" do
+    saved_path = ENV["PATH"]?
+    config = JSON.parse({
+      "host"   => {"name" => "localhost", "user" => ENV["USER"]? || "root", "port" => 22},
+      "params" => {"_environment" => %({"PATH": "/nonexistent-k2677-bin"})},
+      "vars"   => {} of String => String,
+    }.to_json)
+
+    plugin = EnvProbePlugin.new(config)
+    output = plugin.run_and_capture
+    JSON.parse(output)["msg"].as_s.must_equal("/nonexistent-k2677-bin")
+    ENV["PATH"]?.must_equal(saved_path)
+
+    config2 = JSON.parse({
+      "host"   => {"name" => "localhost", "user" => ENV["USER"]? || "root", "port" => 22},
+      "params" => {} of String => String,
+      "vars"   => {} of String => String,
+    }.to_json)
+    plugin2 = EnvProbePlugin.new(config2)
+    JSON.parse(plugin2.run_and_capture)["msg"].as_s.must_equal(saved_path || "")
+    ENV["PATH"]?.must_equal(saved_path)
+  ensure
+    if saved_path
+      ENV["PATH"] = saved_path
+    else
+      ENV.delete("PATH")
+    end
   end
 end
