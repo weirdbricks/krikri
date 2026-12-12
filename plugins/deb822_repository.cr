@@ -1,6 +1,7 @@
 #!/usr/bin/env crystal
 
 require "json"
+require "digest/sha256"
 require "http/client"
 require "uri"
 require "../src/krikri/base_plugin"
@@ -63,11 +64,15 @@ module Krikri
   #   stored. OR inline ASCII-armored GPG key text, detected by its
   #   "-----BEGIN PGP" leading bytes and rendered as a Deb822 folded
   #   multi-line value (indented continuation lines, matching
-  #   Ansible's own format_multiline). OR a key fingerprint (40 hex chars),
-  #   space-normalized and emitted literally on one line.
+  #   Ansible's own format_multiline). OR one or more key fingerprints,
+  #   written through verbatim (commas, spacing and all - the module only
+  #   special-cases a path and a URL, everything else is a plain string).
   # - state: present (default) | absent
   # - mode: applied to the resulting file (default "0644", matching
-  #   Ansible's own module default)
+  #   Ansible's own module default) - and, like
+  #   AnsibleModule.set_mode_if_different, applied on EVERY run, so a
+  #   pre-existing file whose content already matches but whose mode
+  #   drifted still reports changed (and gets chmodded).
   #
   # Idempotency: compares the fully-rendered file content against
   # whatever's already on disk at the target path - matching
@@ -112,7 +117,22 @@ module Krikri
     # Real deb822_repository's success dict insertion order (both exits).
     DEB822_ORDER = %w[repo changed dest key_filename]
 
+    BOOL_PARAMS = %w[allow_downgrade_to_insecure allow_insecure allow_weak by_hash check_date
+      check_valid_until enabled pdiffs trusted]
+    LIST_PARAMS = %w[types uris suites components architectures languages targets exclude include]
+
     @slug : String = ""
+
+    # Stand-ins for the module's /etc/apt constants, for specs that own a
+    # scratch tree the way apt_repository's _sources_list/_sources_list_d
+    # do - the real write path needs root.
+    private def sources_list_d : String
+      @params["_sources_list_d"]? || SOURCES_LIST_D
+    end
+
+    private def keyrings_dir : String
+      @params["_keyrings_dir"]? || KEYRINGS_DIR
+    end
 
     def execute : PluginResult
       validate_bool_params!
@@ -176,7 +196,7 @@ module Krikri
 
       state = @params["state"]? || "present"
       @slug = slug_for(name)
-      target = File.join(SOURCES_LIST_D, "#{@slug}.sources")
+      target = File.join(sources_list_d, "#{@slug}.sources")
       check_mode = true?(@params["_ansible_check_mode"]?)
 
       if state == "absent"
@@ -279,67 +299,53 @@ module Krikri
     # Ansible never writes a filename containing a space.
     private def slug_for(name : String) : String
       legacy = name.downcase.gsub(/[_\s]+/, "-").gsub(/[^a-z0-9-]/, "")
-      return legacy if File.exists?(File.join(SOURCES_LIST_D, "#{legacy}.sources"))
+      return legacy if File.exists?(File.join(sources_list_d, "#{legacy}.sources"))
       name.gsub(' ', "-")
     end
 
-    BOOL_FIELDS = {
-      "trusted" => "Trusted", "enabled" => "Enabled", "allow_insecure" => "Allow-Insecure",
-      "allow_downgrade_to_insecure" => "Allow-Downgrade-To-Insecure", "allow_weak" => "Allow-Weak",
-      "pdiffs" => "Pdiffs", "by_hash" => "By-Hash", "check_date" => "Check-Date",
-      "check_valid_until" => "Check-Valid-Until",
-    }
-    LIST_FIELDS = {
-      "types" => "Types", "uris" => "URIs", "suites" => "Suites", "components" => "Components",
-      "architectures" => "Architectures", "languages" => "Languages", "targets" => "Targets",
-      "exclude" => "Exclude", "include" => "Include",
-    }
-
-    # Ansible.builtin.deb822_repository writes fields in ALPHABETICAL
-    # ORDER BY THE UNDERLYING PARAM NAME, not by field name and not in
-    # any fixed/declared order (`for key, value in sorted(params.items())`)
-    # - verified directly against a ansible-playbook -vvv run's own
-    # `repo:` return value, not assumed from source alone. This matters
-    # for idempotency: a file Ansible itself wrote and a file this
-    # plugin writes must line up byte-for-byte, or a warm rerun against
-    # an already-real-Ansible-managed file would spuriously report
-    # changed every time on line-order alone even though nothing
-    # meaningful differs. Bool fields (all `type: bool` in the real
-    # module's own argument_spec) are written as literal "yes"/"no" -
-    # real APT's own deb822 sources parser (and this codebase's own
-    # `true?`) both already understand "yes"/"no"/"true"/"false"
-    # interchangeably, so round-tripping an already-boolean-ish param
-    # value through `true?` first (rather than assuming it always
-    # arrives as literal "true"/"false") stays correct either way.
-    private def render_content(check_mode : Bool = false) : String
+    # The params the module turns into Deb822 fields, in the value shapes
+    # its own `for key, value in sorted(params.items())` loop produces:
+    # bools become literal yes/no (real APT's deb822 parser, and this
+    # codebase's own `true?`, both read yes/no and true/false
+    # interchangeably), lists are space-joined, and an explicit null is
+    # skipped entirely (`if value is None: continue`) - never written as
+    # "no" or as an empty field.
+    private def build_values(signed_by_value : String?) : Hash(String, String)
       n = @params["name"]? || raise "deb822_repository: name is required"
-      fields = {} of String => String
+      values = {} of String => String
 
-      add_bool_fields(fields)
-      add_list_fields(fields)
-      add_scalar_fields(fields, n, check_mode)
+      add_bool_values(values)
+      add_list_values(values)
+      # date_max_future is `type: int`, so the module writes
+      # str(int(value)): the wire text "007" reaches the file as "7".
+      if param_given?("date_max_future") && (raw = @params["date_max_future"]?)
+        values["date_max_future"] = raw.to_i64?.try(&.to_s) || raw
+      end
+      values["inrelease_path"] = @params["inrelease_path"] if param_given?("inrelease_path")
+      values["name"] = n
+      values["signed_by"] = signed_by_value if signed_by_value
 
-      PluginHelpers::Deb822RepositoryContent.render(fields)
+      # Ansible's `if value.count('\n') > 0: value = format_multiline(value)`
+      # applies to EVERY field, not just the inline key: any value with a
+      # newline in it becomes a Deb822 folded continuation block.
+      values.each do |param, value|
+        values[param] = format_multiline(value) if value.includes?('\n')
+      end
+
+      values
     end
 
-    # Bool fields (all `type: bool` in the Ansible module's own
-    # argument_spec) are written as literal "yes"/"no" - real APT's own
-    # deb822 sources parser (and this codebase's own `true?`) both
-    # already understand "yes"/"no"/"true"/"false" interchangeably, so
-    # round-tripping an already-boolean-ish param value through `true?`
-    # first (rather than assuming it always arrives as literal
-    # "true"/"false") stays correct either way.
-    private def add_bool_fields(fields : Hash(String, String)) : Nil
-      BOOL_FIELDS.each do |param, field|
-        fields[param] = "#{field}: #{true?(@params[param]?) ? "yes" : "no"}" if @params[param]?
+    private def add_bool_values(values : Hash(String, String)) : Nil
+      BOOL_PARAMS.each do |param|
+        values[param] = "#{true?(@params[param]?) ? "yes" : "no"}" if param_given?(param)
       end
     end
 
-    private def add_list_fields(fields : Hash(String, String)) : Nil
-      LIST_FIELDS.each do |param, field|
+    private def add_list_values(values : Hash(String, String)) : Nil
+      LIST_PARAMS.each do |param|
         default = param == "types" ? "deb" : nil
-        value = @params[param]? || default
-        fields[param] = "#{field}: #{parse_list_param(value).join(' ')}" if value
+        value = param_given?(param) ? @params[param]? : default
+        values[param] = parse_list_param(value).join(' ') if value
       end
     end
 
@@ -366,94 +372,12 @@ module Krikri
       raw.split(",").map(&.strip).reject(&.empty?)
     end
 
-    # The remaining single-value fields: date_max_future, the X-Repolib-
-    # Name header and the resolved Signed-By value
-    private def add_scalar_fields(fields : Hash(String, String), n : String, check_mode : Bool) : Nil
-      if date_max_future = @params["date_max_future"]?
-        fields["date_max_future"] = "Date-Max-Future: #{date_max_future}"
-      end
-      if (irp = @params["inrelease_path"]?) && !irp.empty?
-        fields["inrelease_path"] = "Inrelease-Path: #{irp}"
-      end
-      fields["name"] = "X-Repolib-Name: #{n}"
-      if (sb = resolve_signed_by(check_mode)) && !sb.empty?
-        fields["signed_by"] = sb.starts_with?('\n') ? "Signed-By:#{sb}" : "Signed-By: #{sb}"
-      end
-    end
-
-    private def resolve_signed_by(check_mode : Bool = false) : String?
-      raw = @params["signed_by"]?
-      return nil unless raw
-
-      # 1. Local path — return unchanged (matches Ansible's own
-      #    os.path.isfile(v) branch).
-      return raw if File.exists?(raw)
-
-      # 2. URL — fetch (redirect-aware), store as .asc (armored) or .gpg
-      #    (binary) under /etc/apt/keyrings/<slug>{.asc,.gpg}, return the
-      #    local path for Signed-By:
-      if (scheme = URI.parse(raw).scheme) && %w[http https].includes?(scheme.downcase)
-        return resolve_url_signed_by(@slug, raw, check_mode)
-      end
-
-      # 3. Inline ASCII-armored GPG key text — render as Deb822 folded
-      #    multi-line value (indented with 4 spaces on each continuation
-      #    line, matching Ansible's own format_multiline output).
-      if raw.lstrip.starts_with?("-----BEGIN PGP")
-        return format_inline_key(raw)
-      end
-
-      # 4. Key fingerprint(s) — space-normalize (commas → spaces, collapse
-      #    whitespace runs) and emit on one line.
-      raw.gsub(',', ' ').split.join(' ')
-    end
-
-    private def resolve_url_signed_by(slug : String, url : String, check_mode : Bool) : String
-      keyring_path_asc = File.join(KEYRINGS_DIR, "#{slug}.asc")
-      keyring_path_gpg = File.join(KEYRINGS_DIR, "#{slug}.gpg")
-
-      # In check mode, skip the network download entirely — just return
-      # the expected keyring path based on any existing file (default to
-      # .asc since we can't know whether the remote key is armored without
-      # fetching it). The content diff against a non-existent keyring will
-      # correctly show "changed=true".
-      if check_mode
-        return keyring_path_asc unless File.exists?(keyring_path_gpg)
-        return keyring_path_gpg
-      end
-
-      Dir.mkdir_p(KEYRINGS_DIR)
-      File.chmod(KEYRINGS_DIR, 0o755) if File.exists?(KEYRINGS_DIR)
-
-      # Download to a temp file to detect armored vs binary content
-      tmp_path = "#{KEYRINGS_DIR}/.#{slug}.#{Process.pid}.tmp"
-      download_binary(url, tmp_path)
-
-      # Detect ASCII-armored content by checking the first bytes
-      armored = File.open(tmp_path, "r") { |fval| (fval.gets(60) || "").starts_with?("-----BEGIN PGP") }
-
-      ext = armored ? ".asc" : ".gpg"
-      keyring_path = File.join(KEYRINGS_DIR, "#{slug}#{ext}")
-
-      # Check if the keyring content actually changed (idempotency) —
-      # avoids rewriting the keyring on every run when the key hasn't
-      # changed upstream.
-      changed = !File.exists?(keyring_path) || File.read(keyring_path) != File.read(tmp_path)
-      if changed
-        File.rename(tmp_path, keyring_path)
-        File.chmod(keyring_path, 0o644)
-      else
-        File.delete(tmp_path) if File.exists?(tmp_path)
-      end
-
-      keyring_path
-    end
-
-    private def format_inline_key(raw : String) : String
-      # Ansible's own format_multiline: strips whitespace, replaces
-      # empty lines with '.', indents each line with 4 spaces, then
-      # prepends a leading newline so the whole block becomes a Deb822
-      # folded continuation value after "Signed-By:".
+    # Ansible's own format_multiline: strips whitespace, replaces
+    # empty lines with '.', indents each line with 4 spaces, then
+    # prepends a leading newline so the whole block becomes a Deb822
+    # folded continuation value after "Signed-By:" (or whichever field
+    # carried the newline).
+    private def format_multiline(raw : String) : String
       folded = raw.strip.lines.map do |line|
         stripped = line.strip
         "    #{(stripped.empty? ? "." : stripped)}"
@@ -461,7 +385,76 @@ module Krikri
       "\n" + folded.join("\n")
     end
 
-    # Binary-safe download with redirect following — response.body_io
+    # The Signed-By value plus what the module reports as key_filename,
+    # following write_signed_by_key's return tuple:
+    # {value, key_filename, changed, failure}.
+    private def resolve_signed_by(check_mode : Bool) : {String?, String?, Bool, PluginResult?}
+      raw = @params["signed_by"]?
+      return {nil, nil, false, nil} if raw.nil? || explicit_null_param?("signed_by")
+
+      # 1. Local path - os.path.isfile's branch returns the path as BOTH
+      #    the value and key_filename (the module hands the caller the
+      #    file it "wrote", even though it wrote nothing).
+      return {raw, raw, false, nil} if File.file?(raw)
+
+      # 2. URL - fetched (redirect-aware), stored as .asc (armored) or
+      #    .gpg (binary) under /etc/apt/keyrings/<slug>{.asc,.gpg},
+      #    returning the local path for Signed-By:.
+      if url_signed_by?(raw)
+        value, changed, failure = fetch_url_signed_by(raw, check_mode)
+        return {nil, nil, false, failure} if failure
+        return {value, value, changed, nil}
+      end
+
+      # 3. Not a file, not a URL: inline ASCII-armored key text, a key
+      #    fingerprint or anything else the module simply passes through
+      #    verbatim (write_signed_by_key's last branch) - commas and
+      #    spacing are never normalized, and an empty string still
+      #    renders an empty Signed-By: line.
+      {raw, nil, false, nil}
+    end
+
+    private def url_signed_by?(raw : String) : Bool
+      scheme = URI.parse(raw).scheme
+      !scheme.nil? && %w[http https].includes?(scheme.downcase)
+    end
+
+    # write_signed_by_key's URL branch. Ansible downloads even in check
+    # mode (the KEYRING WRITE is what it skips), so a broken URL fails a
+    # --check run and the .asc/.gpg choice follows the payload's real
+    # bytes instead of a guess.
+    private def fetch_url_signed_by(url : String, check_mode : Bool) : {String?, Bool, PluginResult?}
+      tmp = signed_by_temp_path
+      begin
+        download_binary(url, tmp)
+      rescue ex
+        File.delete(tmp) if File.exists?(tmp)
+        return {nil, false, fetch_failure(ex)}
+      end
+
+      if File.exists?(tmp) && File.size(tmp) == 0
+        File.delete(tmp)
+        return {url, false, nil}
+      end
+
+      # is_armored() looks for the marker anywhere in the payload.
+      armored = File.read(tmp).includes?("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+      filename = File.join(keyrings_dir, "#{@slug}.#{armored ? "asc" : "gpg"}")
+
+      changed = false
+      if !File.exists?(filename) || sha256_of(filename) != sha256_of(tmp)
+        ensure_keyrings_dir(check_mode)
+        atomic_move(tmp, filename) unless check_mode
+        changed = true
+      end
+      File.delete(tmp) if File.exists?(tmp)
+
+      mode_changed, mode_failure = set_mode_if_different(filename, "0644", check_mode)
+      return {nil, false, mode_failure} if mode_failure
+      {filename, changed || mode_changed, nil}
+    end
+
+    # binary-safe download with redirect following — response.body_io
     # streamed straight to disk. Delegates to the shared HTTPDownload
     # helper (also used by get_url.cr) so the two plugins share one
     # redirect-tracking implementation and can't drift apart. Many real
@@ -471,10 +464,93 @@ module Krikri
       PluginHelpers::HTTPDownload.download(url, dest)
     end
 
+    # The module stages the key with tempfile.mkstemp(dir=module.tmpdir):
+    # under the remote tmp dir when it resolved, else the system temp dir
+    # (and #atomic_move's EXDEV fallback covers the cross-device rename).
+    private def signed_by_temp_path : String
+      dir = module_remote_tmp || Dir.tempdir
+      Dir.mkdir_p(dir)
+      File.join(dir, "deb822-signed-by-#{Process.pid}-#{Random::Secure.hex(6)}.tmp")
+    end
+
+    private def sha256_of(path : String) : String?
+      Digest::SHA256.hexdigest(File.read(path))
+    rescue File::Error
+      nil
+    end
+
+    # The RuntimeError the module raises when open_url fails. Ansible's
+    # 2.21 exception chain renders it as "<RuntimeError>: <cause>", with
+    # the left side's trailing period stripped - and because it is an
+    # UNCAUGHT exception rather than a fail_json, the task reports it as
+    # the module crash brief: "Could not fetch signed_by key: <urllib
+    # text>".
+    #
+    # HTTPDownload's FetchError carries fetch_url's own info['msg'] text
+    # ("Request failed: ..." for a urllib URLError, "Connection failure:
+    # ..." for an OSError); the module uses open_url, whose exception str
+    # is the bare urllib text, so that wrapper prefix comes back off.
+    private def fetch_failure(ex : Exception) : PluginResult
+      detail = case ex
+               when PluginHelpers::HTTPDownload::FetchError
+                 case ex.kind
+                 when PluginHelpers::HTTPDownload::FetchError::Kind::HttpError
+                   ex.info_msg
+                 when PluginHelpers::HTTPDownload::FetchError::Kind::UrlError
+                   ex.info_msg.sub(/\ARequest failed: /, "")
+                 else
+                   ex.info_msg.sub(/\AConnection failure: /, "")
+                 end
+               else
+                 ex.message || ""
+               end
+      PluginResult.module_crash("Could not fetch signed_by key: #{detail}")
+    end
+
+    # Ansible's ensure_keyrings_dir: create /etc/apt/keyrings 0755 when
+    # missing (never in check mode) and reconcile its attributes - both
+    # count as a change.
+    private def ensure_keyrings_dir(check_mode : Bool) : Bool
+      dir = keyrings_dir
+      changed = false
+      unless Dir.exists?(dir)
+        Dir.mkdir_p(dir) unless check_mode
+        changed = true
+      end
+      if Dir.exists?(dir)
+        begin
+          if File.info(dir).permissions.value != 0o755
+            File.chmod(dir, 0o755) unless check_mode
+            changed = true
+          end
+        rescue File::Error
+        end
+      end
+      changed
+    end
+
     private def add(target : String, check_mode : Bool) : PluginResult
-      new_content = render_content(check_mode)
+      signed_by_value, key_filename, key_changed, failure = resolve_signed_by(check_mode)
+      return failure if failure
+
+      new_content = PluginHelpers::Deb822RepositoryContent.render(build_values(signed_by_value))
       existing = File.exists?(target) ? File.read(target) : nil
-      changed = existing != new_content
+      content_changed = existing != new_content
+
+      if content_changed && !check_mode
+        Dir.mkdir_p(sources_list_d)
+        # atomic_move's fresh-dest mode is 0666 & ~umask (Crystal's
+        # File.write default is 0644), which is what a task whose mode:
+        # never lands - an invalid one, or an explicit null - leaves
+        # behind and reports in its result's stat block.
+        File.write(target, new_content, perm: 0o666)
+      end
+
+      # set_mode_if_different runs on EVERY exit, not just when the
+      # content moved: a file whose bytes already match but whose mode
+      # drifted is still a change real reports (and chmods).
+      mode_changed, mode_failure = set_mode_if_different(target, sources_mode, check_mode)
+      return mode_failure if mode_failure
 
       # ansible-core 2.19.11 deb822_repository exits (both success
       # exits, present AND absent, live-verified in check mode via
@@ -482,49 +558,97 @@ module Krikri
       #   exit_json(repo=repo, changed=changed, dest=sources_filename,
       #             key_filename=signed_by_filename)
       # - no msg, and `repo` FIRST (it is the file content). key_filename
-      # is the downloaded keyring path only when signed_by was a URL
-      # (a local path or inline key leaves it None); the absent exit
-      # leaves it at the last probed ext, i.e. always
-      # /etc/apt/keyrings/<slug>.gpg.
-      if check_mode
-        return PluginResult.new(changed: changed, failed: false, repo: new_content, dest: target,
-          key_filename: url_keyring_filename, key_order: DEB822_ORDER)
+      # is the downloaded keyring path when signed_by was a URL or a
+      # local file, None for an inline key or fingerprint.
+      result = PluginResult.new(changed: content_changed || key_changed || mode_changed,
+        failed: false, repo: new_content, dest: target,
+        key_filename: key_filename, key_order: DEB822_ORDER)
+      # exit_json's add_path_info graft: the dest's stat block rides the
+      # result whenever the file exists at exit time.
+      add_path_info(result, target)
+      result
+    end
+
+    # `mode` is `type: raw` with a "0644" default; an explicit null makes
+    # the module skip set_mode_if_different entirely.
+    private def sources_mode : String?
+      return nil if explicit_null_param?("mode")
+      @params["mode"]? || "0644"
+    end
+
+    # AnsibleModule.set_mode_if_different, as the deb822 module calls it
+    # (always, with the task's mode and check_mode honoured). Returns
+    # {changed, failure}.
+    private def set_mode_if_different(path : String, mode : String?, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless mode
+      # check_file_absent_if_check_mode: a --check run against a file that
+      # is not there yet is a change without ever parsing the mode.
+      return {true, nil} if check_mode && !File.exists?(path)
+
+      prev = lstat_mode_bits(path)
+      return {false, nil} unless prev
+
+      target = begin
+        if numeric = python_octal_mode(mode)
+          numeric
+        elsif !valid_symbolic_mode?(mode)
+          raise InvalidModeError.new("mode must be in octal or symbolic form")
+        else
+          resolve_symbolic_mode(prev, mode)
+        end
+      rescue InvalidModeError
+        return {false, mode_failure(path, mode)}
       end
 
-      unless changed
-        return PluginResult.new(changed: false, failed: false, repo: new_content, dest: target,
-          key_filename: url_keyring_filename, key_order: DEB822_ORDER)
+      return {false, nil} if target == prev
+      return {true, nil} if check_mode
+
+      begin
+        File.chmod(path, target)
+      rescue ex : File::Error
+        return {false, PluginResult.module_crash(PluginHelpers::FileAttrs.os_error_text(ex, path))}
       end
-
-      Dir.mkdir_p(SOURCES_LIST_D)
-      File.write(target, new_content)
-      apply_owner_group_mode(target, nil, nil, @params["mode"]? || "0644")
-
-      PluginResult.new(changed: true, failed: false, repo: new_content, dest: target,
-        key_filename: url_keyring_filename, key_order: DEB822_ORDER)
+      {true, nil}
     end
 
-    # key_filename for the present-path exit: a real path only when
-    # signed_by was a URL (the module then hands back the keyring it
-    # downloaded); any other signed_by form leaves it None.
-    private def url_keyring_filename : String?
-      return nil unless url_signed_by?
-      keyring_filename
+    # basic.py's _symbolic_mode_to_octal validation: USERS_RE ^[ugo]+$
+    # (an empty user list, or "a", means all) and PERMS_RE
+    # ^[rwxXstugo]*$ for each operator-separated permission section. A
+    # clause with no operator still has its user list checked ("zzz"
+    # fails), which resolve_symbolic_mode's narrower per-clause check
+    # lets through.
+    private def valid_symbolic_mode?(mode : String) : Bool
+      mode.split(',').each do |clause|
+        sections = clause.split(/[+=-]/, remove_empty: false)
+        users = sections.shift? || ""
+        users = "ugo" if users.empty? || users == "a"
+        return false unless users.matches?(/\A[ugo]+\z/)
+        sections.each do |perms|
+          return false unless perms.matches?(/\A[rwxXstugo]*\z/)
+        end
+      end
+      true
     end
 
-    private def url_signed_by? : Bool
-      raw = @params["signed_by"]?
-      return false unless raw
-      scheme = URI.parse(raw).scheme
-      !scheme.nil? && %w[http https].includes?(scheme.downcase)
+    # basic.py's int(mode, 8): an all-octal string is that many bits,
+    # leading zero or not, and a "0o"/"0O" prefix is accepted. Anything
+    # else is a symbolic mode.
+    private def python_octal_mode(mode : String) : Int32?
+      text = mode.strip
+      text = text[2..] if text.starts_with?("0o") || text.starts_with?("0O")
+      return nil if text.empty?
+      text.to_i?(8)
     end
 
-    # The keyring path the URL download produced (prefer the binary .gpg
-    # the way resolve_url_signed_by's own check-mode guess does).
-    private def keyring_filename : String
-      gpg = File.join(KEYRINGS_DIR, "#{@slug}.gpg")
-      asc = File.join(KEYRINGS_DIR, "#{@slug}.asc")
-      File.exists?(gpg) ? gpg : asc
+    # fail_json(path=..., msg='mode must be in octal or symbolic form',
+    # details=to_native(e)) - the ValueError's own text lands in
+    # `details`, while the [ERROR] block carries the msg alone.
+    private def mode_failure(path : String, mode : String) : PluginResult
+      result = PluginResult.new(changed: false, failed: true, msg: "mode must be in octal or symbolic form")
+      result.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{mode}")
+      result.extra["path"] = JSON::Any.new(path)
+      add_path_info(result, path)
+      result
     end
 
     private def remove(target : String, check_mode : Bool) : PluginResult
@@ -540,7 +664,7 @@ module Krikri
       # /etc/apt/keyrings/) - independently of whether the .sources file
       # itself exists - and reports changed if either side was removed.
       {"asc", "gpg"}.each do |ext|
-        keyring = File.join(KEYRINGS_DIR, "#{@slug}.#{ext}")
+        keyring = File.join(keyrings_dir, "#{@slug}.#{ext}")
         next unless File.exists?(keyring)
         File.delete(keyring) unless check_mode
         changed = true
@@ -551,8 +675,12 @@ module Krikri
       # key_filename left at the last probed ext (.gpg) even when
       # nothing existed - the "already absent" no-op carries the SAME
       # shape, no msg.
-      PluginResult.new(changed: changed, failed: false, repo: nil, dest: target,
-        key_filename: File.join(KEYRINGS_DIR, "#{@slug}.gpg"), key_order: DEB822_ORDER)
+      result = PluginResult.new(changed: changed, failed: false, repo: nil, dest: target,
+        key_filename: File.join(keyrings_dir, "#{@slug}.gpg"), key_order: DEB822_ORDER)
+      # A --check run exits before deleting anything, so add_path_info
+      # still reports the .sources file's stats.
+      add_path_info(result, target)
+      result
     end
   end
 end

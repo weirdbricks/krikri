@@ -1,0 +1,71 @@
+# deb822_repository review (issue #2550). Every task is check-mode against
+# a scratch-free name, so nothing here touches /etc/apt - the reported
+# `repo` field is the rendered file either engine would write.
+- name: deb822_repository review cases
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: every field, check mode
+      ansible.builtin.deb822_repository:
+        name: review-all
+        types: [deb, deb-src]
+        uris: [http://deb.example.org/debian, http://mirror.example.org/debian]
+        suites: [stable, stable-updates]
+        components: [main, contrib, non-free]
+        architectures: [amd64, i386]
+        languages: [en, de]
+        targets: [Packages, Sources]
+        enabled: true
+        trusted: no
+        allow_insecure: false
+        allow_weak: yes
+        pdiffs: no
+        by_hash: yes
+        check_date: false
+        check_valid_until: yes
+        date_max_future: "007"
+        inrelease_path: ./inrelease
+      register: r1
+      check_mode: true
+
+    - name: local key file, check mode
+      ansible.builtin.deb822_repository:
+        name: review-keyfile
+        uris: http://example.org/debian
+        suites: stable
+        components: main
+        signed_by: "{{ playbook_dir }}/deb822-test.asc"
+      register: r2
+      check_mode: true
+
+    - name: fingerprint list, check mode
+      ansible.builtin.deb822_repository:
+        name: review-fingerprints
+        uris: http://example.org/debian
+        suites: stable
+        components: main
+        signed_by: "AAAA BBBB, CCCC"
+      register: r3
+      check_mode: true
+
+    - name: empty signed_by, check mode
+      ansible.builtin.deb822_repository:
+        name: review-empty-key
+        uris: http://example.org/debian
+        suites: stable
+        components: main
+        signed_by: ""
+      register: r4
+      check_mode: true
+
+    - name: show rendered repos
+      ansible.builtin.debug:
+        msg:
+          - "all: changed={{ r1.changed }} key_filename={{ r1.key_filename }}"
+          - "{{ r1.repo }}"
+          - "keyfile: changed={{ r2.changed }} key_filename={{ r2.key_filename }}"
+          - "{{ r2.repo }}"
+          - "fingerprints: changed={{ r3.changed }}"
+          - "{{ r3.repo }}"
+          - "empty: changed={{ r4.changed }}"
+          - "{{ r4.repo }}"

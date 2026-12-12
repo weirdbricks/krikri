@@ -200,6 +200,39 @@ describe "deb822_repository param coverage" do
     )
   end
 
+  it "writes date_max_future as the int it is, not the wire text" do
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                => "param-audit-int-format",
+      "uris"                => "https://example.com/repo",
+      "date_max_future"     => "007",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["repo"].as_s.must_include("Date-Max-Future: 7\n")
+  end
+
+  it "renders an empty inrelease_path as a bare Inrelease-Path: line" do
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                => "param-audit-empty-inrelease",
+      "uris"                => "https://example.com/repo",
+      "inrelease_path"      => "",
+      "_ansible_check_mode" => "true",
+    })
+
+    result["repo"].as_s.must_include("Inrelease-Path:\n")
+  end
+
+  it "skips an explicit-null param instead of writing a field for it" do
+    result = PluginSpecHelper.run("deb822_repository", {
+      "name"                => "param-audit-null-bool",
+      "uris"                => "https://example.com/repo",
+      "trusted"             => Krikri::NONE_SENTINEL,
+      "_ansible_check_mode" => "true",
+    })
+
+    result["repo"].as_s.wont_include("Trusted:")
+  end
+
   it "normalizes a name with spaces into the Ansible module's filename slug" do
     result = PluginSpecHelper.run("deb822_repository", {
       "name"                => "Param Audit Slug",

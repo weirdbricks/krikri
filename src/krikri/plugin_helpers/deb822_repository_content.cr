@@ -14,11 +14,31 @@ module Krikri
     # up byte-for-byte, or a warm rerun against an already-real-Ansible-
     # managed file would spuriously report changed on line-order alone.
     module Deb822RepositoryContent
-      # *fields* is {param_name => rendered_line}, already formatted by
-      # the caller (bool -> "yes"/"no", lists space-joined, etc) - this
-      # just handles the sort-by-param-name + join.
-      def self.render(fields : Hash(String, String)) : String
-        fields.to_a.sort_by(&.first).map(&.last).join('\n') + '\n'
+      # python-debian's Deb822.dump() field label, from the module's own
+      # format_field_name: X-Repolib-Name / URIs are special-cased, every
+      # other param is param.replace('_', '-').title().
+      def self.field_name(param : String) : String
+        case param
+        when "name" then "X-Repolib-Name"
+        when "uris" then "URIs"
+        else
+          param.gsub('_', '-').split('-').map(&.capitalize).join('-')
+        end
+      end
+
+      # *values* is {param_name => field value}, already converted by the
+      # caller (bool -> "yes"/"no", lists space-joined, multi-line values
+      # folded, etc). The spacing is Deb822.dump's own: a value that is
+      # empty or starts with a newline gets NO space after the colon
+      # ("Signed-By:" on its own line), every other value does.
+      def self.render(values : Hash(String, String)) : String
+        String.build do |io|
+          values.to_a.sort_by(&.first).each do |(param, value)|
+            io << field_name(param) << ':'
+            io << ' ' unless value.empty? || value.starts_with?('\n')
+            io << value << '\n'
+          end
+        end
       end
     end
   end
