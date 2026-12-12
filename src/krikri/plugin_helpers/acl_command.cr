@@ -9,6 +9,15 @@ module Krikri
     # and cross-checked against the actual setfacl 2.3.2 --test output
     # (see test/unit/acl_command_test.cr's notes).
     module AclCommand
+      # Real's `t, e, p = a` unpack raises ValueError whenever the entry
+      # keeps a section count other than three after the optional
+      # d/default shift - a 3-colon state: present entry without that
+      # prefix ("user:joe:rw:x") has four, and a 1-colon state: absent one
+      # with it ("d:x") has one. The module then crashes, so the message is
+      # Python's own unpack text.
+      class UnpackError < Exception
+      end
+
       # Splits an `entry:` shorthand string into its parts - mirrors
       # real acl.py's split_entry: an optional leading `d`/`default`
       # section (when the entry starts with a 'd') marks a default ACL
@@ -19,8 +28,12 @@ module Krikri
       # through to setfacl as-is and fails there, matching
       # Ansible's behavior for a garbage entry string).
       def self.split_entry(entry : String) : {Bool?, String?, String?, String?}
+        # remove_empty: false - Python's str.split(':') keeps trailing empty
+        # sections, so `user::` unpacks to three parts (and collapses back to
+        # `user:` through build_entry's falsy-permissions rule) instead of
+        # reporting an unpack crash.
         parts = Array(String?).new
-        entry.split(':').each { |part| parts << part }
+        entry.split(':', remove_empty: false).each { |part| parts << part }
         d = nil
         if entry.downcase.starts_with?('d')
           d = true
@@ -28,6 +41,9 @@ module Krikri
         end
 
         parts << nil if parts.size == 2
+        if parts.size != 3
+          raise UnpackError.new(parts.size > 3 ? "too many values to unpack (expected 3)" : "not enough values to unpack (expected 3, got #{parts.size})")
+        end
 
         t = parts[0]?.try(&.downcase)
         e = parts[1]?
@@ -91,9 +107,12 @@ module Krikri
         else # get
           cmd = [use_nfsv4_acls ? "nfs4_getfacl" : "getfacl"]
           unless use_nfsv4_acls
-            # prevents absolute-path warnings and removes headers
-            cmd << "--absolute-names" << "--omit-header"
+            # prevents absolute-path warnings
+            cmd << "--absolute-names"
           end
+          # real appends --omit-header outside the Linux branch, so the
+          # NFSv4 query carries it too
+          cmd << "--omit-header"
         end
 
         if recursive && !use_nfsv4_acls

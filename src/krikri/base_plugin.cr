@@ -770,7 +770,12 @@ module Krikri
     # AnsibleModule does (the import runs first, then its collected
     # deprecations ride along with the fail_json exit too).
     def finalize_result(result : PluginResult) : PluginResult
-      attach_module_utils_import_deprecations(result)
+      # An uncaught module exception rebuilds the result from
+      # {failed, exception} alone, so the import deprecations' registered
+      # ENTRIES never reach it - but their console lines were emitted at
+      # import time, before the crash, and still print.
+      attach_module_utils_import_deprecations(result,
+        result_entries: !ModuleCrashWording.crash_msg?(result.msg))
     end
 
     # Reproduces the deprecated module_utils imports a native plugin's real
@@ -784,7 +789,8 @@ module Krikri
     # answers each imported name once per run. Only the release line that
     # still carries those imports gets them (ModuleUtilsDeprecations' own
     # 2.1.x-vs-2.2.x gate, fed by resolved_collection_version).
-    private def attach_module_utils_import_deprecations(result : PluginResult) : PluginResult
+    private def attach_module_utils_import_deprecations(result : PluginResult,
+                                                        result_entries : Bool = true) : PluginResult
       # The module a table entry is keyed by is the one this binary
       # implements: the executor's own `_module_name` (the task's spelling)
       # when it is there, else the plugin binary's file name - every plugin
@@ -794,12 +800,14 @@ module Krikri
       return result if texts.empty?
 
       entries = ModuleUtilsDeprecations.text_import_deprecation_result_entries(module_name, resolved_collection_version)
-      existing_entries = result.extra["deprecations"]?.try(&.as_a?) || [] of JSON::Any
-      fresh_entries = entries.reject do |entry|
-        existing_entries.any? { |present| present["msg"]?.try(&.as_s?) == entry["msg"].as_s }
-      end
-      unless fresh_entries.empty?
-        result.extra["deprecations"] = JSON::Any.new(fresh_entries + existing_entries.to_a)
+      if result_entries
+        existing_entries = result.extra["deprecations"]?.try(&.as_a?) || [] of JSON::Any
+        fresh_entries = entries.reject do |entry|
+          existing_entries.any? { |present| present["msg"]?.try(&.as_s?) == entry["msg"].as_s }
+        end
+        unless fresh_entries.empty?
+          result.extra["deprecations"] = JSON::Any.new(fresh_entries + existing_entries.to_a)
+        end
       end
 
       existing_texts = result.extra["_ansible_core_deprecations"]?.try(&.as_a?) || [] of JSON::Any
