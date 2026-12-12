@@ -1345,7 +1345,7 @@ module Krikri
             # A file that exists but fails to parse is the same per-item
             # action-failure shape as the missing file above - the same
             # two failure classes the non-looped display treats alike.
-            display_include_vars_item_failure(task, host, item_context, item, item_label, "include_vars: could not parse #{path}: #{ex.message}", loop_index)
+            display_include_vars_item_failure(task, host, item_context, item, item_label, include_vars_parse_failure_message(path, ex), loop_index)
             failed = true
             item_results << JSON::Any.new({"item" => item, "changed" => JSON::Any.new(false), "failed" => JSON::Any.new(true), "ansible_facts" => include_vars_failure_facts(name_key)} of String => JSON::Any)
             next
@@ -1353,6 +1353,9 @@ module Krikri
           # ansible-core warns on the file's reserved top-level keys as
           # include_vars loads it, before the task's own result line.
           PlaybookParser.warn_reserved_toplevel_vars_file(path)
+          record_include_var_origins(host, path, loaded)
+          item_behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+          loaded = include_vars_apply_hash_behaviour(item_behaviour, item_context, name_key, loaded)
 
           store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
           if store_key = include_vars_store_key(task, name_key)
@@ -1360,7 +1363,6 @@ module Krikri
           elsif name_key.nil?
             loaded.each { |key, value| store[key] = value }
           end
-          record_include_var_origins(host, path, loaded)
           @hv_generation += 1
           vars_context = item_context
 
@@ -1620,13 +1622,16 @@ module Krikri
         return
       rescue ex
         display_include_vars_load_failure(task, host, vars_context,
-          "include_vars: could not parse #{path}: #{ex.message}",
+          include_vars_parse_failure_message(path, ex),
           first_found_item, first_found_item_label)
         return
       end
       # ansible-core warns on the file's reserved top-level keys as
       # include_vars loads it, before the task's own result line.
       PlaybookParser.warn_reserved_toplevel_vars_file(path)
+      record_include_var_origins(host, path, loaded)
+      behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+      loaded = include_vars_apply_hash_behaviour(behaviour, vars_context, name_key, loaded)
 
       store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
       if store_key = include_vars_store_key(task, name_key)
@@ -1634,7 +1639,6 @@ module Krikri
       elsif name_key.nil?
         loaded.each { |key, value| store[key] = value }
       end
-      record_include_var_origins(host, path, loaded)
       @hv_generation += 1
 
       # A non-looped `include_vars: ... register: some_var` - same
@@ -1721,11 +1725,11 @@ module Krikri
 
       dir = resolve_include_vars_dir_path(task, candidate)
       unless dir
-        finish_include_vars_failure(task, host, "#{candidate} directory does not exist")
+        finish_include_vars_failure(task, host, "#{include_vars_dir_error_path(task, candidate)} directory does not exist")
         return
       end
       unless File.directory?(dir)
-        finish_include_vars_failure(task, host, "#{candidate} is not a directory")
+        finish_include_vars_failure(task, host, "#{dir} is not a directory")
         return
       end
 
@@ -1764,27 +1768,16 @@ module Krikri
         end
       end
 
-      files = [] of String
-      if err = collect_include_vars_dir_files(dir, depth, 1, extensions, files_matching,
-           ignore_patterns, task.include_vars_ignore_unknown_extensions || false, files)
-        finish_include_vars_failure(task, host, err)
+      combined = Hash(String, JSON::Any).new
+      included = [] of String
+      if failure = load_include_vars_dir_files(host, dir, depth, 1, extensions, files_matching,
+           ignore_patterns, task.include_vars_ignore_unknown_extensions || false, combined, included)
+        message, loaded_paths = failure
+        finish_include_vars_failure(task, host, message, loaded_paths)
         return
       end
-
-      combined = Hash(String, JSON::Any).new
-      files.each do |path|
-        loaded = begin
-          RoleLoader.load_vars_file(path)
-        rescue ex
-          finish_include_vars_failure(task, host, "include_vars: could not parse #{path}: #{ex.message}")
-          return
-        end
-        # ansible-core warns on each dir file's reserved top-level keys as
-        # it loads them, before the task's own result line.
-        PlaybookParser.warn_reserved_toplevel_vars_file(path)
-        loaded.each { |key, value| combined[key] = value }
-        record_include_var_origins(host, path, loaded)
-      end
+      behaviour = task.include_vars_hash_behaviour.try { |raw| substitutor.substitute(raw, strict: true).strip }
+      combined = include_vars_apply_hash_behaviour(behaviour, vars_context, name_key, combined)
 
       store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
       if store_key = include_vars_store_key(task, name_key)
@@ -1819,12 +1812,19 @@ module Krikri
     # mirrors Ansible's _traverse_dir_depth (walk results sorted by
     # root path, files within each dir sorted; depth 0 = unlimited, the
     # top dir itself is depth 1). `level` starts at 1 for the top dir.
-    # Returns the first error message encountered, or nil when every
-    # candidate file was accepted (matches are appended to `files`).
-    private def collect_include_vars_dir_files(current : String, depth : Int32, level : Int32,
-                                               extensions : Array(String), files_matching : Regex?,
-                                               ignore_patterns : Array(Regex), ignore_unknown_extensions : Bool,
-                                               files : Array(String)) : String?
+    #
+    # The walk and the load are FUSED because real interleaves them
+    # (_traverse_dir_depth yielding into _load_files_in_dir): a rejection
+    # (unknown extension, a file that is not a dict) fails the task with
+    # the paths already appended in ansible_included_var_files, while the
+    # values those paths loaded are dropped - real's run() breaks out of
+    # its root loop before results.update, so ansible_facts stays empty.
+    # Returns {real's message, included-so-far} on the first rejection,
+    # nil when every candidate was accepted.
+    private def load_include_vars_dir_files(host : Host, current : String, depth : Int32, level : Int32,
+                                            extensions : Array(String), files_matching : Regex?,
+                                            ignore_patterns : Array(Regex), ignore_unknown_extensions : Bool,
+                                            combined : Hash(String, JSON::Any), included : Array(String)) : {String, Array(String)}?
       subdirs = [] of String
       Dir.children(current).sort.each do |entry|
         path = File.join(current, entry)
@@ -1838,20 +1838,108 @@ module Krikri
         unless extensions.includes?(ext)
           # Ansible's default: an unknown-extension candidate file
           # fails the whole task - only ignore_unknown_extensions: true
-          # skips it silently.
+          # skips it silently. The message carries Python's repr of the
+          # full path, single quotes included.
           next if ignore_unknown_extensions
-          return "'#{path}' does not have a valid extension: #{extensions.join(", ")}"
+          return {"#{ResultDisplay.python_repr_string(path)} does not have a valid extension: #{extensions.join(", ")}", included.dup}
         end
-        files << path
+        loaded = begin
+          RoleLoader.load_include_vars_file(path)
+        rescue ex : RoleLoader::VarsFileNotDictError
+          return {ex.message || "#{ResultDisplay.python_repr_string(path)} must be stored as a dictionary/hash", included.dup}
+        rescue ex
+          return {include_vars_parse_failure_message(path, ex), included.dup}
+        end
+        # ansible-core warns on each dir file's reserved top-level keys as
+        # it loads them, before the task's own result line.
+        PlaybookParser.warn_reserved_toplevel_vars_file(path)
+        loaded.each { |key, value| combined[key] = value }
+        record_include_var_origins(host, path, loaded)
+        included << path
       end
       return nil if depth != 0 && level >= depth
       subdirs.each do |sub|
-        if err = collect_include_vars_dir_files(sub, depth, level + 1, extensions, files_matching,
-             ignore_patterns, ignore_unknown_extensions, files)
+        if err = load_include_vars_dir_files(host, sub, depth, level + 1, extensions, files_matching,
+             ignore_patterns, ignore_unknown_extensions, combined, included)
           return err
         end
       end
       nil
+    end
+
+    # The path real's _set_root_dir builds for a dir: argument, which is
+    # what its two directory failures name: without a role it joins the
+    # including file's own directory onto the argument, so the message is
+    # always absolute; inside a role, a `vars/`-prefixed argument is used
+    # as written only when that path exists, and everything else lands
+    # under the role's vars/ directory.
+    private def include_vars_dir_error_path(task : Task, candidate : String) : String
+      return candidate if candidate.starts_with?("/")
+      if role_dir = task.role_path
+        if candidate.split('/').first? == "vars"
+          joined = File.join(role_dir, candidate)
+          return File.exists?(joined) ? joined : candidate
+        end
+        return File.join(role_dir, "vars", candidate)
+      end
+      # A plain task's Origin is its own file's position, and krikri-playbook
+      # runs with the invocation directory as cwd otherwise.
+      if source = task.source_file
+        return File.expand_path(candidate, File.dirname(source))
+      end
+      File.expand_path(candidate)
+    end
+
+    # real's include_vars action, after a successful load:
+    #
+    #     if self.hash_behaviour is not None and self.hash_behaviour != C.DEFAULT_HASH_BEHAVIOUR:
+    #         existing = {k: v for k, v in task_vars.items() if k in results}
+    #         results = combine_vars(existing, results, merge=self.hash_behaviour == 'merge')
+    #
+    # so `hash_behaviour: merge` keeps the nested mappings a variable
+    # already held where the loaded file does not override them, while
+    # `replace` leaves the freshly loaded dict alone. real's own comparison
+    # against C.DEFAULT_HASH_BEHAVIOUR only suppresses this branch when the
+    # project configured merge globally, and that configuration merges every
+    # variable layer instead (which krikri does not model) - so merging on
+    # the argument alone reproduces real's OBSERVED result under both
+    # settings.
+    # `results` is the loaded dict, or that dict wrapped under `name:`, so
+    # with a name the merge happens between the whole named variable and
+    # the file, and without one it happens per colliding key. krikri's
+    # task vars context stands in for real's task_vars.
+    private def include_vars_apply_hash_behaviour(behaviour : String?, vars_context : Hash(String, JSON::Any),
+                                                  name_key : String?, loaded : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
+      return loaded unless behaviour == "merge"
+      if name_key
+        existing = vars_context[name_key]?
+        return loaded unless existing
+        return include_vars_deep_merge(existing, JSON::Any.new(loaded)).as_h
+      end
+      loaded.each_key do |key|
+        existing = vars_context[key]?
+        next unless existing
+        loaded[key] = include_vars_deep_merge(existing, loaded[key])
+      end
+      loaded
+    end
+
+    # ansible's combine_vars(a, b, merge=True): b wins at every leaf, but a
+    # key both sides hold as a mapping recurses, so a's nested keys survive
+    # wherever b has none.
+    private def include_vars_deep_merge(existing : JSON::Any, loaded : JSON::Any) : JSON::Any
+      loaded_hash = loaded.as_h?
+      existing_hash = existing.as_h?
+      return loaded unless loaded_hash && existing_hash
+      merged = existing_hash.dup
+      loaded_hash.each do |key, value|
+        merged[key] = if (previous = existing_hash[key]?) && previous.as_h? && value.as_h?
+                        include_vars_deep_merge(previous, value)
+                      else
+                        value
+                      end
+      end
+      JSON::Any.new(merged)
     end
 
     # resolve_include_vars_path's directory counterpart - same search
@@ -1969,7 +2057,11 @@ module Krikri
       } of String => JSON::Any))
     end
 
-    private def finish_include_vars_failure(task : Task, host : Host, message : String) : Nil
+    # `included_files` carries the paths a dir: walk had already loaded when
+    # it rejected a later candidate - real's failure result lists them in
+    # ansible_included_var_files even though their values are discarded.
+    private def finish_include_vars_failure(task : Task, host : Host, message : String,
+                                            included_files : Array(String) = [] of String) : Nil
       # Ansible's own failed_when: override applies to include_vars:'s
       # OWN file-not-found failure exactly as to any module result - the
       # include_vars action's failure is an ordinary task result dict
@@ -2004,11 +2096,11 @@ module Krikri
       end
 
       if suppressed
-        include_vars_suppressed_success(task, host, include_vars_failure_detail(task, message))
+        include_vars_suppressed_success(task, host, include_vars_failure_detail(task, message), included_files)
         return
       end
 
-      display_include_vars_failure(task, host, message)
+      display_include_vars_failure(task, host, message, included_files)
       # ignore_errors: on a failed include_vars: - matching
       # Ansible's own strategy/__init__.py, which counts this as `ok`
       # AND `ignored`, never `failed`, and never halts the host. Found
@@ -2066,6 +2158,38 @@ module Krikri
       include_vars_failure_stats(task, host)
     end
 
+    # Which failures are the include_vars ACTION's own (real raises an
+    # AnsibleError inside run(), so the result carries `message:` under a
+    # bare "Task failed: Action failed: Unknown error." block) rather than
+    # an args-templating failure, which gets the "Finalization of task
+    # args ... failed: Error while resolving value for '<key>'" chain.
+    # The dir: walk's rejections are action failures: its extension check,
+    # its not-a-directory check and _load_files' "must be stored as a
+    # dictionary/hash" all run in the action plugin, after templating.
+    private def include_vars_action_failure?(message : String) : Bool
+      message.starts_with?("include_vars: file not found: ") ||
+        message.starts_with?("include_vars: falsy file not found: ") ||
+        message.starts_with?("include_vars: could not parse ") ||
+        message.starts_with?("include_vars: not a dictionary: ") ||
+        message.ends_with?(" directory does not exist") ||
+        message.ends_with?(" is not a directory") ||
+        message.ends_with?(" must be stored as a dictionary/hash") ||
+        message.includes?(" does not have a valid extension: ")
+    end
+
+    # The `message:` real's action builds for a file it could not parse:
+    # AnsibleYAMLParserError's str(), i.e. the YAML error layer's own
+    # heuristic message (see YamlSyntaxError#ansible_message) - never the
+    # path or libyaml's positions, and never libyaml's context-last
+    # ordering.
+    private def include_vars_parse_failure_message(path : String, ex : Exception) : String
+      detail = case ex
+               when YamlSyntaxError then ex.ansible_message
+               else                                      ex.message || "invalid YAML"
+               end
+      "include_vars: could not parse #{path}: #{detail}"
+    end
+
     # The `message:` value Ansible's own failed include_vars: result
     # carries, or nil when the failure is not a load failure (the
     # undefined-var finalization shape carries no `message` key).
@@ -2074,12 +2198,19 @@ module Krikri
         include_vars_file_not_found_message(task, message.sub("include_vars: file not found: ", ""))
       elsif message.starts_with?("include_vars: falsy file not found: ")
         include_vars_file_not_found_message(task, message.sub("include_vars: falsy file not found: ", ""), falsy_native: true)
-      elsif message.ends_with?(" directory does not exist")
-        message
       elsif message.starts_with?("include_vars: not a dictionary: ")
         message.sub("include_vars: not a dictionary: ", "")
+      elsif message.ends_with?(" directory does not exist") ||
+            message.ends_with?(" is not a directory") ||
+            message.ends_with?(" must be stored as a dictionary/hash") ||
+            message.includes?(" does not have a valid extension: ")
+        # Already AnsibleError's own str(): reported verbatim.
+        message
       elsif message.starts_with?("include_vars: could not parse ")
-        # PyYAML's MarkedYAMLError text: "<While context> <problem>."
+        # YamlSyntaxError#ansible_message is already AnsibleYAMLParserError's
+        # own str() text (its heuristics ran on the offending line); the
+        # libyaml reordering below only serves error texts that reach here
+        # without one.
         raw = message.sub(/\Ainclude_vars: could not parse [^:]*: /, "")
         if m = raw.match(/\A(.*?) at line \d+, column \d+, (while [^,]*?) at line \d+, column \d+\z/)
           "YAML parsing failed: #{m[2].capitalize} #{m[1]}."
@@ -2093,7 +2224,8 @@ module Krikri
     # defines the `name:` var as an empty hash and registers a
     # changed:false / failed:false result - Ansible's own shapes
     # (see finish_include_vars_failure's history note).
-    private def include_vars_suppressed_success(task : Task, host : Host, detail : String? = nil) : Nil
+    private def include_vars_suppressed_success(task : Task, host : Host, detail : String? = nil,
+                                                included_files : Array(String) = [] of String) : Nil
       store = (@included_vars[host.name] ||= Hash(String, JSON::Any).new)
       name_key, _ = include_vars_name_shape(task)
       if store_key = include_vars_store_key(task, name_key)
@@ -2113,7 +2245,7 @@ module Krikri
           registered = Hash(String, JSON::Any).new
           registered["failed"] = JSON::Any.new(false)
           registered["message"] = JSON::Any.new(detail) if detail
-          registered["ansible_included_var_files"] = JSON::Any.new([] of JSON::Any)
+          registered["ansible_included_var_files"] = JSON::Any.new(included_files.map { |path| JSON::Any.new(path) })
           registered["ansible_facts"] = include_vars_wrapped_facts(name_key, Hash(String, JSON::Any).new)
           registered["changed"] = JSON::Any.new(false)
           registered["failed_when_result"] = JSON::Any.new(false)
@@ -2166,7 +2298,8 @@ module Krikri
     # reaches this display (every load-failure path pre-empts it before
     # calling), and the undefined-var finalization path must keep its own
     # shape - Ansible's args templating fails before the action ever runs.
-    private def display_include_vars_failure(task : Task, host : Host, message : String) : Nil
+    private def display_include_vars_failure(task : Task, host : Host, message : String,
+                                             included_files : Array(String) = [] of String) : Nil
       name_key, _ = include_vars_name_shape(task)
       h = Hash(String, JSON::Any).new
       if message == "include_vars: null file"
@@ -2190,10 +2323,12 @@ module Krikri
         h["warnings"] = JSON::Any.new(["Invalid request to find a file that matches a \"null\" value"].map { |text| JSON::Any.new(text) })
         Krikri.mark_failed_key_order(JSON::Any.new(h), FAILED_KEY_ORDER_INCLUDE_VARS)
         result = JSON::Any.new(h)
-      elsif message.starts_with?("include_vars: file not found: ") || message.starts_with?("include_vars: falsy file not found: ") || message.starts_with?("include_vars: could not parse ") || message.starts_with?("include_vars: not a dictionary: ") || message.ends_with?(" directory does not exist")
+      elsif include_vars_action_failure?(message)
         detail = include_vars_failure_detail(task, message) || message
         h["ansible_facts"] = include_vars_wrapped_facts(name_key, Hash(String, JSON::Any).new)
-        h["ansible_included_var_files"] = JSON::Any.new([] of JSON::Any)
+        # A dir: walk keeps the paths it had already loaded, even though
+        # their values are discarded with the rest of the failed load.
+        h["ansible_included_var_files"] = JSON::Any.new(included_files.map { |path| JSON::Any.new(path) })
         h["changed"] = JSON::Any.new(false)
         h["failed"] = JSON::Any.new(true)
         h["message"] = JSON::Any.new(detail)
