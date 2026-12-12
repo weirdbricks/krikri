@@ -639,6 +639,12 @@ module Krikri
       end
     end
 
+    # The process environment this plugin's task overrode (see
+    # #apply_task_environment_overlay), saved before the overlay so the
+    # daemon's next request starts from the process's own environment
+    # again. Empty when the task carried no `environment:`.
+    @task_env_saved = Hash(String, String?).new
+
     def initialize(@config : JSON::Any)
       @host = Host.from_json(@config["host"])
 
@@ -660,6 +666,65 @@ module Krikri
 
       # Check for diff mode
       @diff_mode = true?(@params["_ansible_diff"]?)
+    end
+
+    # Real Ansible hands a task's `environment:` dict to the MODULE
+    # PROCESS's own environment (live-verified vs 2.21.6: a `getent` task
+    # with `environment: {PATH: "/nonexistent"}` fails to find `getent`
+    # because the module's get_bin_path reads the overwritten PATH), so
+    # every value the plugin itself reads - a direct `ENV[...]` lookup,
+    # a bare `Process.new`/`Process.run` with no explicit `env:`, a
+    # backtick shell-out - must see the overlay exactly as a child
+    # spawned through #remote_exec already does. The executor forwards
+    # the dict as the `_environment` param (see build_plugin_config);
+    # executing a python plugin merges it into the child python's env
+    # (py_module.cr), but a native plugin runs in THIS process, so the
+    # overlay is applied to this process's ENV at the top of
+    # #run_and_capture (and setup/gather_facts' overrides of it),
+    # before any plugin body can observe a stale value - inside that
+    # method rather than #initialize so the key validation's
+    # ArgumentError lands in the same rescued failure shape every
+    # other plugin-side validation failure takes, instead of crashing
+    # the driver before #run_and_capture_result's rescues. The saved
+    # values let the persistent daemon restore the process environment
+    # between requests (see #restore_task_environment_overlay) - a
+    # one-shot process exits right after, so restoring there only
+    # matters for the daemon.
+    protected def apply_task_environment_overlay : Nil
+      env_json = @params["_environment"]?
+      return unless env_json
+
+      overlay = Hash(String, String).from_json(env_json)
+      overlay.each_key do |key|
+        unless key.matches?(/\A[A-Za-z_][A-Za-z0-9_]*\z/)
+          raise ArgumentError.new(
+            "Invalid environment variable name #{key.inspect} in task " \
+            "environment: keys must match [A-Za-z_][A-Za-z0-9_]*"
+          )
+        end
+      end
+      overlay.each do |key, value|
+        @task_env_saved[key] = ENV[key]?
+        ENV[key] = value
+      end
+    end
+
+    # Undoes #apply_task_environment_overlay: re-sets each overridden
+    # key to its pre-task value, deleting a key the task set but the
+    # process environment never had. The daemon calls this after every
+    # request (see PluginDaemon.serve's dispatch) so one task's
+    # `environment:` cannot leak into the next task a long-lived daemon
+    # serves - real Ansible runs every module in a fresh process, so it
+    # never has to.
+    def restore_task_environment_overlay : Nil
+      @task_env_saved.each do |key, value|
+        if value.nil?
+          ENV.delete(key)
+        else
+          ENV[key] = value
+        end
+      end
+      @task_env_saved.clear
     end
 
     # Abstract method - must be implemented by subclasses
@@ -888,6 +953,28 @@ module Krikri
     # around this, so every existing one-shot call site (every plugin's
     # own driver trailer) is unaffected.
     def run_and_capture : String
+      begin
+        begin
+          apply_task_environment_overlay
+        rescue ex : ArgumentError
+          # The overlay's key validation (see #apply_task_environment_overlay):
+          # an invalid key must become the same failed result #task_environment
+          # raised into before this overlay existed, not crash the driver.
+          # finalize_result runs so module-utils import deprecations ride
+          # along exactly as they did on the old #task_environment path. The
+          # rescue wraps ONLY the overlay call: an ArgumentError raised by
+          # the plugin body itself keeps the pre-existing generic rescue
+          # shape in #run_and_capture_result.
+          remote_tmp_warning = remote_tmp_init_warning
+          return finalize_result(attach_remote_tmp_warning(PluginResult.new(changed: false, failed: true, msg: ex.message || "Invalid environment variable name"), remote_tmp_warning)).to_json
+        end
+        run_and_capture_inner
+      ensure
+        restore_task_environment_overlay
+      end
+    end
+
+    private def run_and_capture_inner : String
       # The sentinel wire rewrite: X509CertInfo.json_int marks integers
       # too wide for Int64 as BIGINT_SENTINEL_PREFIX-marked strings, and
       # the serialized result carries them as quoted strings. Rewriting
