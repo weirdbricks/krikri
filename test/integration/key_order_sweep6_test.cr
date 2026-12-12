@@ -135,7 +135,8 @@ describe "openssl_dhparam plugin result key order" do
       {"path" => File.join(dir, "dh.pem"), "size" => "512"})
 
     result["changed"].as_bool.must_equal(true)
-    result.as_h.keys.must_equal(["size", "filename", "changed", "msg"])
+    result.as_h.keys.must_equal(["size", "filename", "changed"])
+    result.as_h.has_key?("msg").must_equal(false)
   end
 
   it "keeps the same order on an idempotent unchanged rerun" do
@@ -147,7 +148,8 @@ describe "openssl_dhparam plugin result key order" do
       {"path" => File.join(dir, "dh.pem"), "size" => "512"})
 
     result["changed"].as_bool.must_equal(false)
-    result.as_h.keys.must_equal(["size", "filename", "changed", "msg"])
+    result.as_h.keys.must_equal(["size", "filename", "changed"])
+    result.as_h.has_key?("msg").must_equal(false)
   end
 end
 
