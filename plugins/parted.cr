@@ -32,6 +32,13 @@ module Krikri
   #     `parted --version`, like real)
   #   - check mode: discovery runs for real, script runs are skipped
   #     (changed verdict still reported, script still reported)
+  #   - the module defaults (state: info, fs_type/name None) come from the
+  #     argument_spec, so an omitted state only reads the device, and an
+  #     explicitly empty fs_type/name is a value real acts on (issue #2609)
+  #   - `parted --version` is probed on every get_device_info (real's
+  #     check_parted_label) and every script run, and every parted
+  #     invocation runs under LANG/LC_ALL/LC_MESSAGES/LC_CTYPE=C
+  #     (run_command_environ_update) so its output parses identically
   class PartedPlugin < BasePlugin
     # Ansible's argument_spec's deterministic orders (live-verified wording
     # against 2.19.11: "value of state must be one of: absent, info,
@@ -66,7 +73,13 @@ module Krikri
     # partitions=..., script=...) plus the controller's failed backfill.
     private PARTED_KEY_ORDER = %w[changed disk partitions script]
 
-    @parted_version : Tuple(Int32, Int32, Int32)? = nil
+    # Real parted.py sets AnsibleModule#run_command_environ_update to this
+    # quartet, so every parted invocation (version probes included) runs
+    # locale-pinned and the machine-readable output can never come back
+    # translated. Prefixing the shell command keeps the same guarantee on
+    # both the local and the SSH execution paths without depending on an
+    # `env` binary on the target.
+    private PARTED_RUN_COMMAND_ENV = "LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C "
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
       device = @params["device"]?
@@ -75,7 +88,8 @@ module Krikri
           msg: "missing required arguments: device")
       end
 
-      state = @params["state"]? || "present"
+      # Ansible's argument_spec default for state is info, not present.
+      state = @params["state"]? || "info"
       unless PARTED_STATES.includes?(state)
         return PluginResult.new(changed: false, failed: true,
           msg: "value of state must be one of: #{PARTED_STATES.join(", ")}, got: #{state}")
@@ -89,11 +103,11 @@ module Krikri
       check_mode = true?(@params["_ansible_check_mode"]?)
       number, part_start, part_end, label, fs_type, flags, part_type, name, align = resolve_partition_params
 
-      # Ansible's required_if: state=absent needs number (AnsibleModule
-      # init-time, before the binary lookup).
-      if state == "absent" && number.nil?
+      # Ansible's required_if: state=present and state=absent both need
+      # number (AnsibleModule init-time, before the binary lookup).
+      if state.in?("present", "absent") && number.nil?
         return PluginResult.new(changed: false, failed: true,
-          msg: "state is absent but all of the following are missing: number")
+          msg: "state is #{state} but all of the following are missing: number")
       end
 
       # Real parted.py resolves the parted binary at main() start
@@ -167,7 +181,11 @@ module Krikri
 
           size, parsed_unit = parse_unit(part_end, unit)
           if parsed_unit == "%"
-            size = (generic["size"].as_f * size / 100)
+            # Real truncates the disk size to an int and then the
+            # percentage result to an int BEFORE the byte conversion, so a
+            # fractional percentage that rounds back onto the current end
+            # is not a resize here either.
+            size = (generic["size"].as_f.to_i64 * size / 100).to_i64.to_f64
             parsed_unit = unit
           end
 
@@ -211,8 +229,9 @@ module Krikri
               script << "name" << n.to_s << "\"#{nm}\""
             end
 
-            # Manage flags
-            if flags
+            # Manage flags - Python truthiness, so an empty list (a literal
+            # `flags: []`) takes no action at all.
+            if flags && !flags.empty?
               # Parted infers boot with esp: assigning esp sets boot.
               requested = flags.dup
               if requested.includes?("esp") && !requested.includes?("boot")
@@ -275,10 +294,14 @@ module Krikri
       part_start = @params["part_start"]? || "0%"
       part_end = @params["part_end"]? || "100%"
       label = @params["label"]? || "msdos"
-      fs_type = @params["fs_type"]?.try { |v| v.empty? ? nil : v }
+      # Real tests fs_type/name with `is not None`, so an explicitly empty
+      # string is NOT the same as omitting them: it still reaches the
+      # mkpart argv (an empty fs-type) and still rewrites an existing
+      # partition name to "". Only an explicit null/absent stays nil.
+      fs_type = optional_string_param("fs_type")
       flags = parse_flags
       part_type = @params["part_type"]? || "primary"
-      name = @params["name"]?.try { |v| v.empty? ? nil : v }
+      name = optional_string_param("name")
       align = @params["align"]? || "optimal"
       {number, part_start, part_end, label, fs_type, flags, part_type, name, align}
     end
@@ -342,17 +365,28 @@ module Krikri
       end
     end
 
+    # A str-typed option as real's `module.params[...] is not None` sees
+    # it: present-and-empty is a real empty string, only absent or an
+    # explicit null is None.
+    private def optional_string_param(key : String) : String?
+      value = @params[key]?
+      return nil if value.nil? || explicit_null_param?(key)
+      value
+    end
+
+    # Real's flags option is type list/elements str, and Ansible's
+    # check_type_list splits a STRING on "," only - no whitespace split,
+    # no trimming, and "" is one empty member. The controller hands this
+    # plugin the same converted list as comma-joined text, so splitting on
+    # "," alone reproduces it (a literal `[]` rides the wire as "[]").
     private def parse_flags : Array(String)?
       raw = @params["flags"]?
-      return nil unless raw
+      return nil if raw.nil? || explicit_null_param?("flags")
+      return raw.split(',') unless raw.lstrip.starts_with?('[')
       begin
-        if raw.lstrip.starts_with?('[')
-          JSON.parse(raw).as_a.map(&.as_s)
-        else
-          raw.split(/[\s,]+/).reject(&.empty?)
-        end
+        JSON.parse(raw).as_a.map(&.as_s)
       rescue JSON::ParseException
-        raw.split(/[\s,]+/).reject(&.empty?)
+        raw.split(',')
       end
     end
 
@@ -364,8 +398,14 @@ module Krikri
     # turned it into a task failure Ansible never produces). Any other
     # failure fails with Ansible's exact wrapper message plus rc/out/err.
     private def read_device_info(device : String, unit : String, parted_path : String) : {generic: Hash(String, JSON::Any), partitions: Array(Hash(String, JSON::Any))} | PluginResult
+      # Real get_device_info starts with check_parted_label, which always
+      # probes `parted --version` first - so a failing/unparseable version
+      # fails even a plain state:info task, before parted ever prints.
+      version = parted_version(parted_path)
+      return version if version.is_a?(PluginResult)
+
       argv = [parted_path, "-s", "-m", device, "--", "unit", unit, "print"]
-      result = remote_exec(argv.map { |arg| Shell.single_quote(arg) }.join(' '))
+      result = remote_exec("#{PARTED_RUN_COMMAND_ENV}#{argv.map { |arg| Shell.single_quote(arg) }.join(' ')}")
       if result[:exit_code] != 0 && !result[:stderr].includes?("unrecognised disk label")
         return PluginResult.new(changed: false, failed: true,
           msg: "Error while getting device information with parted script: '#{device_info_script_text(device, unit, parted_path)}'",
@@ -481,11 +521,16 @@ module Krikri
       {0.0, unit}
     end
 
-    # Real convert_to_bytes: a bare number in *unit* to bytes.
+    # Real convert_to_bytes: a bare number in *unit* to bytes. SI and IEC
+    # multipliers are NOT symmetric: SI is 1000**index (B is index 0, so a
+    # multiplier of 1) while IEC is 1024**(index+1), because the SI list
+    # has a leading B member and the IEC one does not. The gap is
+    # observable in the resize comparison when part_end carries a suffix
+    # whose unit family differs from unit:.
     private def convert_to_bytes(size : Float64, unit : String) : Int64
       multiplier = 1i64
       if UNITS_SI.includes?(unit)
-        multiplier = 1000i64 ** (UNITS_SI.index!(unit) + 1)
+        multiplier = 1000i64 ** UNITS_SI.index!(unit)
       elsif UNITS_IEC.includes?(unit)
         multiplier = 1024i64 ** (UNITS_IEC.index!(unit) + 1)
       elsif unit.in?("", "compact", "cyl", "chs")
@@ -503,15 +548,14 @@ module Krikri
       true?(@params["resize"]?, default: false)
     end
 
-    # Real parted_version(): `parted --version`, parsed once per run.
-    # Fails with Ansible's exact message shapes when the binary cannot be
-    # run or the version cannot be parsed.
+    # Real parted_version(): `parted --version`. Every call probes the
+    # binary: real runs it from check_parted_label (each get_device_info)
+    # and from parted() (each script), so a wrapper that counts
+    # invocations or a broken --version in a plain info task must behave
+    # identically. Fails with Ansible's exact message shapes when the
+    # binary cannot be run or the version cannot be parsed.
     private def parted_version(parted_path : String) : Tuple(Int32, Int32, Int32) | PluginResult
-      if cached = @parted_version
-        return cached
-      end
-
-      result = remote_exec("#{Shell.single_quote(parted_path)} --version")
+      result = remote_exec("#{PARTED_RUN_COMMAND_ENV}#{Shell.single_quote(parted_path)} --version")
       unless result[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true,
           msg: "Failed to get parted version.",
@@ -525,7 +569,6 @@ module Krikri
         minor = matches[2].to_i
         rev = matches[3]?.try(&.to_i) || 0
         version = {major, minor, rev}
-        @parted_version = version
         version
       else
         PluginResult.new(changed: false, failed: true,
@@ -539,19 +582,22 @@ module Krikri
     # check mode. The script option is "-s -f" on parted >= 3.4.64 (the
     # --fix flag), plain "-s" before that.
     private def run_parted_script(script : Array(String), device : String, align : String, parted_path : String) : PluginResult?
-      check_mode = true?(@params["_ansible_check_mode"]?)
-      return nil if check_mode
-
+      # Real probes `parted --version` while building the command, BEFORE
+      # its check-mode guard - a broken version fails the task in check
+      # mode too.
       version = parted_version(parted_path)
       return version if version.is_a?(PluginResult)
       major, minor, rev = version
       script_option = (major > 3 || (major == 3 && (minor > 4 || (minor == 4 && rev >= 64)))) ? "-s -f" : "-s"
       align_option = align == "undefined" ? "" : "-a #{align}"
 
+      check_mode = true?(@params["_ansible_check_mode"]?)
+      return nil if check_mode
+
       argv = [parted_path] + script_option.split + ["-m"] +
              (align_option.empty? ? [] of String : align_option.split) +
              [device, "--"] + script
-      result = remote_exec(argv.map { |arg| Shell.single_quote(arg) }.join(' '))
+      result = remote_exec("#{PARTED_RUN_COMMAND_ENV}#{argv.map { |arg| Shell.single_quote(arg) }.join(' ')}")
       unless result[:exit_code] == 0
         return PluginResult.new(changed: false, failed: true,
           msg: "Error while running parted script: #{argv.join(' ').strip}",

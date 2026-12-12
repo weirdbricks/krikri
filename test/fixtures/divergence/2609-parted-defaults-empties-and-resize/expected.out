@@ -1,0 +1,128 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [an omitted state is info, not present] ***********************************
+ok: [localhost]
+
+TASK [dump default] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"print\"]}"
+}
+
+TASK [explicit info is the same read] ******************************************
+ok: [localhost]
+
+TASK [dump info] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"print\"]}"
+}
+
+TASK [present without number fails at argument validation] *********************
+[ERROR]: Task failed: Module failed: state is present but all of the following are missing: number
+Origin: <WORK>/playbook.yml:32:7
+
+30       ansible.builtin.debug: msg="{{ r_info | to_json }}"
+31
+32     - name: present without number fails at argument validation
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "state is present but all of the following are missing: number"}
+...ignoring
+
+TASK [dump required] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"state is present but all of the following are missing: number\"}"
+}
+
+TASK [an empty flags list takes no action] *************************************
+ok: [localhost]
+
+TASK [dump empty flags] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": []}"
+}
+
+TASK [an empty flags string is one empty flag] *********************************
+changed: [localhost]
+
+TASK [dump empty flags string] *************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"set\", \"1\", \"\", \"on\", \"set\", \"1\", \"boot\", \"off\"]}"
+}
+
+TASK [a whitespace-separated flags string is one flag] *************************
+changed: [localhost]
+
+TASK [dump flags string] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"set\", \"1\", \"lvm boot\", \"on\", \"set\", \"1\", \"boot\", \"off\"]}"
+}
+
+TASK [an empty fs_type string still reaches mkpart] ****************************
+changed: [localhost]
+
+TASK [dump empty fs_type] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"mkpart\", \"primary\", \"\", \"0%\", \"100%\"]}"
+}
+
+TASK [an empty name still rewrites the partition name] *************************
+changed: [localhost]
+
+TASK [dump empty name] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake1\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"gpt\", \"model\": \"FAKE GPT\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"\", \"name\": \"data\", \"flags\": [], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"name\", \"1\", \"\\\"\\\"\"]}"
+}
+
+TASK [a percentage part_end truncates before the byte conversion] **************
+ok: [localhost]
+
+TASK [dump percent] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake2\", \"size\": 10.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 0.0, \"end\": 3.0, \"size\": 3.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [], \"unit\": \"b\"}], \"script\": []}"
+}
+
+TASK [si and iec units keep their own conversion exponents] ********************
+ok: [localhost]
+
+TASK [dump si/iec] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake3\", \"size\": 10737418240.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 0.0, \"end\": 1024.0, \"size\": 1024.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [], \"unit\": \"b\"}], \"script\": []}"
+}
+
+TASK [check mode still reports the script it would run] ************************
+changed: [localhost]
+
+TASK [dump check mode] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"disk\": {\"dev\": \"/dev/fake0\", \"size\": 21474836480.0, \"unit\": \"b\", \"table\": \"msdos\", \"model\": \"FAKE DISK\", \"logical_block\": 512, \"physical_block\": 512}, \"partitions\": [{\"num\": 1, \"begin\": 1048576.0, \"end\": 10737418240.0, \"size\": 10736369664.0, \"fstype\": \"ext4\", \"name\": \"\", \"flags\": [\"boot\"], \"unit\": \"b\"}], \"script\": [\"unit\", \"KiB\", \"mkpart\", \"primary\", \"0%\", \"1GiB\"]}"
+}
+
+TASK [a broken parted --version fails even a plain info task] ******************
+[ERROR]: Task failed: Module failed: Failed to get parted version.
+Origin: <WORK>/playbook.yml:144:7
+
+142       ansible.builtin.debug: msg="{{ r_check | to_json }}"
+143
+144     - name: a broken parted --version fails even a plain info task
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "err": "", "msg": "Failed to get parted version.", "out": "", "rc": 1}
+...ignoring
+
+TASK [dump version failure] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get parted version.\", \"rc\": 1, \"out\": \"\", \"err\": \"\"}"
+}
+
+TASK [dump the parted invocation log] ******************************************
+ok: [localhost]
+
+TASK [dump log] ****************************************************************
+ok: [localhost] => {
+    "msg": "argv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -f -m -a optimal /dev/fake0 -- unit KiB set 1  on set 1 boot off\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -f -m -a optimal /dev/fake0 -- unit KiB set 1 lvm boot on set 1 boot off\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -f -m -a optimal /dev/fake0 -- unit KiB mkpart primary  0% 100%\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake1 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -f -m -a optimal /dev/fake1 -- unit KiB name 1 \"\"\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake1 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake2 -- unit B print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake2 -- unit B print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake3 -- unit B print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake3 -- unit B print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: -s -m /dev/fake0 -- unit KiB print\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C\nargv: --version\nlocale: LANG=C LC_ALL=C LC_MESSAGES=C LC_CTYPE=C"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=26   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
