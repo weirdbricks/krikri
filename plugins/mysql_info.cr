@@ -146,6 +146,12 @@ module Krikri
         password: @params["login_password"]?,
         unix_socket: @params["login_unix_socket"]?,
         config_file: @params["config_file"]? || "~/.my.cnf",
+        # mysql_info.py passes login_db to mysql_connect like every other
+        # module in the collection: the connect itself selects it, so an
+        # unknown database fails there (live-verified: real refuses with
+        # the connection wrapper, not a successful info dump) even though
+        # none of the collectors below address a table in it.
+        db: @params["login_db"]?,
         tls: PluginHelpers::MysqlConnection.tls_options(@params),
         connect_timeout: @params["connect_timeout"]?,
       )
@@ -183,7 +189,7 @@ module Krikri
             detail_override: PluginHelpers::MysqlConnection::CONNECT_TIMEOUT_RANGE_MSG))
       end
 
-      DB.open(uri) do |connection|
+      PluginHelpers::MysqlConnection.open(uri) do |connection|
         version = server_version(connection)
         engine_name = implementation_of(connection)
         result.extra["server_engine"] = JSON::Any.new(engine_name)
@@ -205,14 +211,14 @@ module Krikri
       end
 
       result
-    rescue ex : DB::ConnectionRefused
+    rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
       # mysql_info.py builds its "unable to connect" fail_json after
       # mysql_connect raised, so the connector warn (already recorded by
-      # module.warn inside mysql_connect) rides this failure result there.
+      # module.warn inside mysql_connect) rides this failure result there -
+      # a rejected login included.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-        PluginHelpers::MysqlConnection.info_connection_failed_result(@params, @vars,
-          PluginHelpers::MysqlConnection.connector_identity(@vars),
-          connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+        PluginHelpers::MysqlConnection.info_connect_failed_result(@params, @vars, ex,
+          PluginHelpers::MysqlConnection.connector_identity(@vars)))
     rescue ex : MySql::Connection::PacketError
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
     end

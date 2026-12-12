@@ -191,7 +191,7 @@ module Krikri
             detail_override: PluginHelpers::MysqlConnection::CONNECT_TIMEOUT_RANGE_MSG))
       end
 
-      DB.open(uri) do |connection|
+      PluginHelpers::MysqlConnection.open(uri) do |connection|
         # Upstream's get_server_implementation warns about MariaDB right
         # after the connection, before the first statement runs.
         server_version = connection.query_one("SELECT VERSION()", as: String)
@@ -233,13 +233,13 @@ module Krikri
       # mysql_connect, so even a refused connection's result carries it.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
       PluginHelpers::MysqlConnection.add_mariadb_warning(result, server_version)
-    rescue ex : DB::ConnectionRefused
+    rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
       # mysql_query.py's own connection-failure wrapper (no option-file
       # existence branch, unlike mysql_db/mysql_variables), with the driver's
-      # exception repr as its tail.
+      # exception repr as its tail - a rejected login included, since the
+      # query never ran.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-        PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars,
-          connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+        PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex))
     rescue ex : MySql::Connection::PacketError
       # A statement failing after the connect still carries both warns real
       # recorded before it ran (get_server_implementation's MariaDB notice

@@ -608,16 +608,26 @@ class FakeMySqlServer
   getter port : Int32
   getter query : String?
   getter queries : Array(String)
+  # The database the client asked the handshake to select (login_db), nil
+  # when it named none.
+  getter initial_catalog : String?
   @databases : Array(String)
   @failure : Exception?
   @done : Channel(Nil)
+  @auth_rejection : {Int32, String}?
 
-  def initialize(@version : String = "8.0.0", databases : Array(String)? = nil)
+  # *auth_rejection* answers the handshake response with that server ERR
+  # packet instead of OK, the way a server refuses a login (wrong
+  # password, unknown login_db). The client then never gets a session.
+  def initialize(@version : String = "8.0.0", databases : Array(String)? = nil,
+                 auth_rejection : {Int32, String}? = nil)
     @server = TCPServer.new("127.0.0.1", 0)
     @port = @server.local_address.port
     @done = Channel(Nil).new(1)
     @query = nil
     @queries = [] of String
+    @initial_catalog = nil
+    @auth_rejection = auth_rejection
     # The default pretends a bare server where the dumped/imported name
     # exists; tests whose task names a different database pass their own
     # list (a missing name is what #1983's refusal walks).
@@ -649,7 +659,12 @@ class FakeMySqlServer
       client.read_timeout = 10.seconds
       client.write_timeout = 10.seconds
       write_packet(client, 0) { |packet| write_handshake(packet) }
-      read_packet(client) # HandshakeResponse41: the auth answer is not checked
+      response = read_packet(client) # HandshakeResponse41: the auth answer is not checked
+      @initial_catalog = handshake_database(response)
+      if rejection = @auth_rejection
+        write_packet(client, 2) { |packet| write_err(packet, rejection[0], rejection[1]) }
+        return
+      end
       write_packet(client, 2) { |packet| write_ok(packet) }
       # One connection carries every statement of the plugin run; the
       # loop ends when the client quits or drops (COM_QUIT, a
@@ -792,6 +807,50 @@ class FakeMySqlServer
 
   private def write_text_row(io : IO, value : String)
     write_lenenc_string(io, value)
+  end
+
+  private def write_err(io : IO, errno : Int32, message : String)
+    io.write_byte 0xffu8
+    io.write_bytes(errno.to_u16, IO::ByteFormat::LittleEndian)
+    io << "#28000"
+    io << message
+  end
+
+  # The database name out of HandshakeResponse41's CONNECT_WITH_DB tail:
+  # capabilities, max packet, charset, 23 reserved bytes, the
+  # NUL-terminated user, the length-prefixed auth answer, then the
+  # NUL-terminated database.
+  private def handshake_database(response : Bytes) : String?
+    return nil if response.size < 32
+    capabilities = IO::Memory.new(response[0, 4]).read_bytes(UInt32, IO::ByteFormat::LittleEndian)
+    return nil if (capabilities & 0x00000008_u32) == 0 # CLIENT_CONNECT_WITH_DB
+    offset = 32
+    user_end = response.index(0_u8, offset) || return nil
+    offset = user_end + 1
+    return nil if offset >= response.size
+    if (capabilities & 0x00200000_u32) != 0 # CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA
+      length, used = lenenc_length(response, offset)
+      return nil unless length
+      offset += used + length
+    elsif (capabilities & 0x00008000_u32) != 0 # CLIENT_SECURE_CONNECTION
+      length = response[offset].to_i
+      offset += 1 + length
+    else
+      auth_end = response.index(0_u8, offset) || return nil
+      offset = auth_end + 1
+    end
+    db_end = response.index(0_u8, offset) || return nil
+    String.new(response[offset, db_end - offset])
+  end
+
+  private def lenenc_length(buffer : Bytes, offset : Int32) : {Int32?, Int32}
+    first = buffer[offset].to_i
+    case first
+    when 0xfc then {(buffer[offset + 1].to_i | (buffer[offset + 2].to_i << 8)).as(Int32?), 3}
+    when 0xfd then {(buffer[offset + 1].to_i | (buffer[offset + 2].to_i << 8) | (buffer[offset + 3].to_i << 16)).as(Int32?), 4}
+    when 0xfe then {nil.as(Int32?), 9}
+    else           {first.as(Int32?), 1}
+    end
   end
 
   private def write_ok(io : IO)

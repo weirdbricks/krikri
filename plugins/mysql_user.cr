@@ -150,13 +150,10 @@ module Krikri
       add_connection_warnings(result)
     rescue ex : ModuleFailError
       add_connection_warnings(PluginResult.new(changed: false, failed: true, msg: ex.message || ""))
-    rescue ex : DB::ConnectionRefused
+    rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
       # community.mysql's own connection-failure wrapper, with the driver's
-      # own exception repr as its tail (see
-      # MysqlConnection.connection_failed_result).
-      add_connection_warnings(
-        PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars,
-          connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+      # own exception repr as its tail (see connection_failed_result).
+      add_connection_warnings(PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex))
     rescue ex : MySql::Connection::PacketError
       add_connection_warnings(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
     end
@@ -317,7 +314,7 @@ module Krikri
             detail_override: PluginHelpers::MysqlConnection::CONNECT_TIMEOUT_RANGE_MSG))
       end
 
-      DB.open(uri) do |connection|
+      PluginHelpers::MysqlConnection.open(uri) do |connection|
         # module_utils/user.py's get_user_implementation reads SELECT
         # VERSION() to pick the MariaDB or MySQL implementation, and that
         # read is also what module.warn()s about MariaDB on the server.
@@ -622,46 +619,12 @@ module Krikri
       raise mysql_auth_statement_error(ex)
     end
 
-    # "Plugin '<name>' is not loaded" is ER_PLUGIN_IS_NOT_LOADED, always
-    # this errno, on every MySQL/MariaDB server. The other two constants
-    # pin the errno reconstruction below the same way: the vendored driver
-    # drops the server's errno when it raises (handle_err_packet keeps
-    # only the message), so it is reconstructed from the server's own -
-    # version-stable, user-visible - message text, the same way the
-    # plugin-not-loaded case was originally handled.
-    private ER_PLUGIN_IS_NOT_LOADED = 1524
-    private ER_NO_SUCH_TABLE        = 1146
-    private ER_PASSWORD_FORMAT      = 1827
-    private ER_NO_SUCH_GRANT        = 1141
-
-    # pymysql's str(Exception) shape for a server error:
-    # "(<errno>, \"<server message>\")". nil when the message is not one
-    # whose errno can be reconstructed deterministically (the caller then
-    # keeps the generic DbErrors shape rather than inventing an errno).
+    # pymysql's str(Exception) shape for a server error, reconstructed by
+    # DbErrors from the server's own message text (the vendored driver
+    # drops the errno). nil keeps the generic DbErrors shape rather than
+    # inventing an errno.
     private def pymysql_error(ex : MySql::Connection::PacketError) : String?
-      message = ex.message || ""
-      errno = case message
-              when /\ATable '.+' doesn't exist\z/
-                ER_NO_SUCH_TABLE
-              when /\AThe password hash doesn't have the expected format\.\z/
-                ER_PASSWORD_FORMAT
-              when /\AThere is no such grant defined for user '.+' on host '.+'\z/
-                # MySQL 8.4 (unlike 8.0) rejects a bare `REVOKE GRANT OPTION
-                # ON db.*` with this even when the account holds the option -
-                # where real's own privilege handling hits the same server
-                # rejection and fails the task (live-verified both servers).
-                ER_NO_SUCH_GRANT
-              when /\APlugin '.+' is not loaded\z/
-                ER_PLUGIN_IS_NOT_LOADED
-              end
-      return nil unless errno
-      "(#{errno}, #{python_str_repr(message)})"
-    end
-
-    # Python's repr of a str, the quoting pymysql's tuple form carries:
-    # double-quoted with backslash escaping.
-    private def python_str_repr(s : String) : String
-      "\"#{s.gsub("\\", "\\\\").gsub('"', "\\\"")}\""
+      PluginHelpers::DbErrors.pymysql_error(ex.message || "")
     end
 
     # Python's repr of a str in its single-quote form - what repr() of a
