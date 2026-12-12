@@ -121,9 +121,24 @@ module Krikri
           msg: "parameters are mutually exclusive: #{failing.map { |group| group.join("|") }.join(", ")}")
       end
 
+      # validation.py's count_terms: it intersects the group's names with
+      # the parameter KEYS, it never looks at values - so an explicitly
+      # null member counts exactly like a valued one (live-verified vs
+      # 2.21.6: docker_compose_v2_pull with cli_context: plus
+      # docker_host: null fails docker_host|cli_context, issue #2676).
+      # The caller must hand in the parameters as real's
+      # ArgumentSpecValidator sees them at the ME check: aliases resolved
+      # and env_fallbacks applied (both run before the check), but spec
+      # DEFAULTS not yet applied (_set_defaults only runs after it) - a
+      # default therefore never counts, which is why e.g. git's
+      # bare-default does not make separate_git_dir: fail, and why the
+      # old "default counts unless unset" reading of #2676 was wrong
+      # for its own docker_host, whose CLI-client spec carries a
+      # fallback, not a default. DockerCommonArgs builds that view for
+      # the docker_host|cli_context pair.
       def mutually_exclusive_failure(params : Hash(String, String), groups : Array(Array(String))) : PluginResult?
         failing = groups.select do |group|
-          group.all? { |name| !params[name]?.nil? }
+          group.all? { |name| params.has_key?(name) }
         end
         return nil if failing.empty?
         mutually_exclusive_error(failing)

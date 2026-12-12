@@ -778,6 +778,35 @@ describe Krikri::ArgspecValidator do
       "parameters are mutually exclusive: docker_host|cli_context, definition|project_src, definition|files")
   end
 
+  # Issue #2676's executor half: docker_host's DOCKER_HOST env_fallback
+  # (task environment: first, then the controller env - real's
+  # set_fallbacks runs before ME, _set_defaults after it) counts as
+  # docker_host present beside cli_context:, while a spec DEFAULT
+  # never counts - git's separate_git_dir: passes beside bare's 'no'
+  # default, live-verified vs 2.21.6 for both shapes.
+  it "fails docker_compose_v2_pull cli_context with DOCKER_HOST in the task environment" do
+    failure = Krikri::ArgspecValidator.validate(
+      "docker_compose_v2_pull", "community.docker.docker_compose_v2_pull",
+      {"cli_context" => "default", "project_src" => "/tmp"},
+      vars, {"DOCKER_HOST" => "unix:///run/user/1000/podman/podman.sock"})
+    failure.wont_be_nil
+    failure.as(Failure).msg.must_equal(
+      "parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  it "passes git separate_git_dir beside bare's default (defaults never count for ME)" do
+    Krikri::ArgspecValidator.validate(
+      "git", "ansible.builtin.git",
+      {"repo" => "/tmp", "dest" => "/tmp/x", "separate_git_dir" => "/tmp/y"},
+      vars).must_be_nil
+  end
+
+  it "passes debug var beside msg's default (defaults never count for ME)" do
+    Krikri::ArgspecValidator.validate(
+      "debug", "ansible.builtin.debug",
+      {"var" => "somename"}, vars).must_be_nil
+  end
+
   it "never validates the modules Ansible does not validate" do
     {"ansible.builtin.fetch"     => {"src" => "/etc/hostname", "dest" => "/tmp/x", "zz" => "1"},
      "ansible.builtin.set_fact"  => {"zz" => "1"},

@@ -98,6 +98,45 @@ describe "docker_compose_v2 plugin argument validation" do
     result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
   end
 
+  # Issue #2676: count_terms intersects parameter KEYS, so an explicitly
+  # null docker_host: still counts beside cli_context: (live-verified vs
+  # 2.21.6 - the demoted "" the plugin binary sees for a null param must
+  # not read as "not given"). The alias spelling counts too: real's
+  # _handle_aliases copies docker_url: onto docker_host before ME.
+  it "fails cli_context + explicit-null docker_host (mutually exclusive)" do
+    result = PluginSpecHelper.run_raw("docker_compose_v2", {
+      "cli_context" => JSON::Any.new("default"),
+      "docker_host" => JSON::Any.new(nil),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  it "fails cli_context + docker_url alias (mutually exclusive)" do
+    result = PluginSpecHelper.run("docker_compose_v2", {
+      "cli_context" => "default",
+      "docker_url"  => "unix:///x.sock",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
+  # Issue #2676's fallback half: _common_cli's docker_host env_fallback
+  # runs before ME in real, so a task environment: DOCKER_HOST beside
+  # cli_context: fails the pair - the plugin sees the overlay, the
+  # executor's validator sees substituted_env, both must agree.
+  it "fails cli_context + DOCKER_HOST task environment (mutually exclusive)" do
+    result = PluginSpecHelper.run("docker_compose_v2", {
+      "cli_context"  => "default",
+      "_environment" => %({"DOCKER_HOST": "unix:///run/user/1000/podman/podman.sock"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("parameters are mutually exclusive: docker_host|cli_context")
+  end
+
   it "fails a lone client_cert as required together, before required_one_of" do
     result = PluginSpecHelper.run("docker_compose_v2", {
       "cert_path" => "/tmp/kpg-work/out3.cfg",
