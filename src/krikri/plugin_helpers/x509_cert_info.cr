@@ -1078,7 +1078,10 @@ module Krikri
           next
         end
         next unless capture
-        break unless stripped.delete(':').matches?(/^[0-9a-fA-f]+$/)
+        # [0-9a-fA-f] is NOT "0-9, a-f, A-F": its second range A-f spans
+        # every uppercase letter, so a following "P:"/"Q:"/"G:" line (DSA's
+        # parameter headers) read as hex and got appended to the block above.
+        break unless stripped.delete(':').matches?(/^[0-9a-fA-F]+$/)
         hex_lines << stripped.delete(':')
       end
       hex_lines.join
