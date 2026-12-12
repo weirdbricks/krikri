@@ -1,0 +1,16 @@
+#!/bin/sh
+# The stand-in cpanm this case puts first on the MODULE process's PATH.
+# `--version` answers in the shape the module's regex expects; an install
+# succeeds for the module it is asked to install and refuses the one name
+# whose failure path is under test.
+if [ "$1" = "--version" ]; then
+  echo "cpanm version 1.7047 (krikri-2602 case shim)"
+  exit 0
+fi
+case "$*" in
+  *Fail::Module*)
+    echo "! Installing Fail::Module failed. See /home/krikri/.cpanm/work/1/build.log for details" >&2
+    exit 1
+    ;;
+esac
+echo "Successfully installed the requested module"

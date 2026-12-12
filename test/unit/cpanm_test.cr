@@ -19,7 +19,22 @@ describe "Cpanm helper" do
   it "probes with perl use and never treats a tarball as installed" do
     Krikri::PluginHelpers::Cpanm.probe_command("Foo::Bar", nil, nil)
       .must_equal("perl -le 'use Foo::Bar; print \"OK\";'")
-    Krikri::PluginHelpers::Cpanm.probe_command("x.tar.gz", nil, nil).must_be_nil
+    Krikri::PluginHelpers::Cpanm.probe_command("Foo::Bar", "1.5", "/ll", "/usr/bin/perl")
+      .must_equal("PERL5LIB=/ll/lib/perl5 /usr/bin/perl -le 'use Foo::Bar 1.5; print \"OK\";'")
+    Krikri::PluginHelpers::Cpanm.probe_target?("x.tar.gz").must_equal(false)
+    Krikri::PluginHelpers::Cpanm.probe_target?("Foo::Bar").must_equal(true)
+  end
+
+  it "reports a failure's cmd the way run_command's _clean_args does" do
+    Krikri::PluginHelpers::Cpanm.reported_command(["cpanm", "--notest", "https://example/mod.git@v1.2"])
+      .must_equal("cpanm --notest 'https:********@v1.2'")
+    # The '@' heuristic censors from the scheme colon to the '@' even
+    # without a URL, and the censored form needs quoting: real's
+    # _clean_args answers exactly this.
+    Krikri::PluginHelpers::Cpanm.reported_command(["cpanm", "Some::Mod@1.5"])
+      .must_equal("cpanm 'Some:********@1.5'")
+    Krikri::PluginHelpers::Cpanm.reported_command(["cpanm", "Mail::DMARC::PurePerl"])
+      .must_equal("cpanm Mail::DMARC::PurePerl")
   end
 
   it "reports changed only on rc 0 without 'is up to date'" do
