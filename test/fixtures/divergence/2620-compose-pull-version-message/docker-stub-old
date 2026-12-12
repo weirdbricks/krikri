@@ -1,0 +1,20 @@
+#!/bin/sh
+# A fake `docker` CLI whose compose plugin is older than the 2.18.0 the
+# module requires: it answers DockerCLIClient's `version --format '{{ json . }}'`
+# probe and reports 2.17.0 for `compose version --format json` (the version
+# gate that fails next is what this case pins).
+if [ "$1" = "--host" ]; then shift 2; fi
+case "$1" in
+  version)
+    printf '%s\n' '{"Client": {"Version": "27.0.0", "ApiVersion": "1.46"}, "Server": {"Version": "27.0.0", "ApiVersion": "1.46"}}'
+    exit 0
+    ;;
+  compose)
+    shift
+    if [ "$1" = "version" ]; then
+      printf '%s\n' '{"version": "2.17.0"}'
+      exit 0
+    fi
+    ;;
+esac
+exit 0

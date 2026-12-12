@@ -132,7 +132,6 @@ module Krikri
 
       private def resolve_project : PluginResult?
         definition = parse_definition_param
-        project_src = @params["project_src"]?
         project_name = @params["project_name"]?
         if definition
           # A definition: without a project_name: is the module's own
@@ -145,12 +144,67 @@ module Krikri
           end
           @project_src = write_definition(definition)
         else
-          if project_src.nil? || project_src.empty?
+          # required_one_of counts a parameter NAME present in the call, so
+          # `project_src:` (an explicit null) or a null `definition:` on its
+          # own satisfies it - real's count_terms intersects the parameter
+          # names and never looks at their values.
+          unless @params.has_key?("definition") || @params.has_key?("project_src")
             return required_one_of_error(["definition", "project_src"])
           end
-          @project_src = expand_tilde(project_src)
+          # BaseComposeManager.__init__ then falls through to
+          # os.path.abspath(parameters["project_src"]) with that None and
+          # crashes.
+          unless project_src = (param_given?("project_src") ? @params["project_src"]? : nil)
+            return PluginResult.module_crash("expected str, bytes or os.PathLike object, not NoneType")
+          end
+          @project_src = absolute_project_src(project_src)
         end
         nil
+      end
+
+      # BaseComposeManager.__init__'s os.path.abspath(parameters
+      # ["project_src"]): a relative project_src - and the empty string an
+      # empty variable leaves behind - resolves against the MODULE's working
+      # directory (the playbook dir of a local run), which is why real's
+      # "is not a directory"/"does not contain" wording and its
+      # --project-directory argv carry an absolute path where krikri used to
+      # repeat the relative one.
+      private def absolute_project_src(path : String) : String
+        expanded = expand_tilde(path)
+        return normalize_posix_path(expanded) if expanded.starts_with?('/')
+        cwd = remote_exec("pwd")[:stdout].strip
+        normalize_posix_path(cwd.empty? ? expanded : File.join(cwd, expanded))
+      end
+
+      # Python's posixpath.normpath, which abspath() applies to whatever it
+      # returns: duplicate slashes collapse, "." segments drop and an "x/.."
+      # pair folds away (a leading ".." of a relative path is kept).
+      private def normalize_posix_path(path : String) : String
+        absolute = path.starts_with?('/')
+        parts = [] of String
+        path.split('/').each do |part|
+          next if part.empty? || part == "."
+          if part != ".."
+            parts << part
+          elsif !parts.empty? && parts.last != ".."
+            parts.pop
+          elsif !absolute
+            parts << part
+          end
+        end
+        joined = parts.join('/')
+        return absolute ? "/" : "." if joined.empty?
+        absolute ? "/#{joined}" : joined
+      end
+
+      # os.path.join(project_src, path) as BaseComposeManager uses it for a
+      # `files:` entry: an ABSOLUTE entry wins outright, which plain string
+      # concatenation under the project dir broke (a playbook pointing at a
+      # compose file outside project_src failed with "Cannot find Compose
+      # file ...").
+      private def join_project_path(path : String) : String
+        return path if path.starts_with?('/')
+        "#{@project_src.rstrip('/')}/#{path}"
       end
 
       # definition: arrives on the wire as the stringified JSON of the
@@ -200,7 +254,7 @@ module Krikri
         @use_json_events = !version.nil? && version != "dev" && !compose_version_lt(version.to_s, "2.29.0")
         return nil unless version && version != "dev" && compose_version_lt(version, "2.18.0")
         PluginResult.new(changed: false, failed: true,
-          msg: "Docker CLI #{base_cli} has the compose plugin with version #{version}; need version 2.18.0 or later")
+          msg: "Docker CLI #{resolved_cli_name} has the compose plugin with version #{version}; need version 2.18.0 or later")
       end
 
       private def validate_project_files : PluginResult?
@@ -208,14 +262,14 @@ module Krikri
 
         files = split_list(@params["files"]?)
         files.each do |file|
-          if remote_file_exists?("#{@project_src}/#{file.lchop("/")}") == false
+          if remote_file_exists?(join_project_path(file)) == false
             return PluginResult.new(changed: false, failed: true,
               msg: "Cannot find Compose file \"#{file}\" relative to project directory \"#{@project_src}\"")
           end
         end
         if files.empty? && false?(@params["check_files_existing"]?) == false
           default_files = %w[compose.yaml compose.yml docker-compose.yaml docker-compose.yml]
-          if default_files.all? { |fname| remote_file_exists?("#{@project_src}/#{fname}") == false }
+          if default_files.all? { |fname| remote_file_exists?(join_project_path(fname)) == false }
             return PluginResult.new(changed: false, failed: true,
               msg: "\"#{@project_src}\" does not contain compose.yaml, compose.yml, docker-compose.yaml, or docker-compose.yml")
           end
@@ -357,6 +411,13 @@ module Krikri
         "docker"
       end
 
+      # Real's messages quote get_cli() - the resolved binary, i.e. the
+      # docker_cli: param when the task set one - which the Compose version
+      # gate used to print as a bare "docker".
+      private def resolved_cli_name : String
+        @resolved_cli.empty? ? base_cli : @resolved_cli
+      end
+
       # Real's DockerCLIClient._cli_base - the CLI binary plus `--host
       # <docker_host>` (unless a cli_context: is in play) - prepended to
       # EVERY CLI call (call_cli = self._cli_base + args), compose
@@ -379,7 +440,10 @@ module Krikri
           args.concat(["--progress", "plain"])
         end
         args.concat(["--project-directory", project_src!])
-        if project_name = @params["project_name"]?
+        # `if self.project_name:` in real's get_base_args - an empty
+        # project_name: is falsy there, so the flag is omitted rather than
+        # passed an empty value (real's argv had no --project-name at all).
+        if (project_name = @params["project_name"]?) && !project_name.empty?
           args.concat(["--project-name", project_name])
         end
         split_list(@params["files"]?).each { |file| args.concat(["--file", file]) }
