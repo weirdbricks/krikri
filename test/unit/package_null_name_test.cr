@@ -40,14 +40,17 @@ describe "package: an explicit-None name is backend-specific" do
   end
 
   # apt's argspec skips the None entirely - the module runs nameless and
-  # reports ok/changed: false, like the no-name invocation this plugin
-  # already mirrors (update_cache: true still takes the cache path).
+  # reports install()'s bare changed=False plus main()'s cache keys, like
+  # every other nameless apt invocation (live-verified vs 2.21.6, issue
+  # #2614: no "Nothing to do" msg, which was this engine's own).
   it "runs the apt backend nameless like real's argspec skip" do
     result = PluginSpecHelper.run("package",
       {"name" => Krikri::NONE_SENTINEL, "state" => "present", "use" => "apt"})
     result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Nothing to do")
+    result.as_h.has_key?("msg").must_equal(false)
+    result["cache_updated"].as_bool.must_equal(false)
+    result.as_h.has_key?("cache_update_time").must_equal(true)
   end
 
   it "still routes an apt None name with deb: into the deb install" do

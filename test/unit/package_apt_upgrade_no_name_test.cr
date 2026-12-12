@@ -94,6 +94,11 @@ describe "package: upgrade: with no name (issue 2250)" do
 
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("Nothing to do")
+    # `upgrade: no` is apt's default spelled out, so this is the nameless
+    # install-family exit: install([]) retvals plus main()'s cache keys,
+    # no msg (live-verified vs 2.21.6, issue #2614).
+    result.as_h.has_key?("msg").must_equal(false)
+    result["cache_updated"].as_bool.must_equal(false)
+    result.as_h.has_key?("cache_update_time").must_equal(true)
   end
 end

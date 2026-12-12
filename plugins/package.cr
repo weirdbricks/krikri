@@ -389,18 +389,19 @@ module Krikri
         names = parts
         name = parts.join(" ")
       else
-        # A dnf comps-group spec (`@Development tools`) legitimately
-        # contains a literal space and is still ONE atomic name -
-        # Ansible's package/dnf module treats a string `name:` as a
-        # single element and passes it whole to dnf's group API. Found
-        # via andrewrothstein.gcc-toolbox's `package: {name: '{{ item }}'}`
-        # loop on Rocky 9.6 (round 65000+): the space made this look
-        # like the legacy multi-name string, the group reached dnf
-        # unquoted as two tokens (`@Development` + `tools`), and dnf
-        # rejected it with "Unable to find a match: tools" while
-        # ansible-playbook installed the group fine.
-        single_name = trimmed.starts_with?('@') || !trimmed.includes?(' ')
-        names = single_name ? [trimmed] : trimmed.split(' ').reject(&.empty?)
+        # Every other string is ONE atomic name. Ansible's list-typed
+        # `package`/`apt`/`dnf` option splits a string only on commas
+        # (module_utils/common/validation.py's check_type_list), so a
+        # name containing a space is a single (invalid) spec that apt
+        # rejects whole - live-verified vs 2.21.6: `package: {name:
+        # "bash coreutils"}` fails "No package matching 'bash coreutils'
+        # is available" where this engine used to split it into two
+        # installable names and report ok. The split also broke dnf
+        # comps groups (`@Development tools` is one spec for dnf's own
+        # group API - andrewrothstein.gcc-toolbox's looped `name:
+        # '{{ item }}'`, round 65000+, failed "Unable to find a match:
+        # tools").
+        names = [trimmed]
       end
 
       # An empty LIST (`name: '{{ ntp_packages_removed }}'` with the var
@@ -417,8 +418,11 @@ module Krikri
       # from the empty-name no-op gate so the apt backend's deb: dispatch
       # below can run (rchouinard.mysql-community-repo round 5210000:
       # real installed the mysql-apt-config deb, krikri reported ok and
-      # the .deb never landed).
-      return PluginResult.new(changed: false, failed: false, msg: "Nothing to do") if names.empty? && !@params["deb"]?
+      # the .deb never landed). An empty LIST is the nameless request to
+      # apt.py (its `p['package']` is falsy), so it must take the same
+      # per-backend no-request exit as a missing `name:`, not this
+      # module's invented "Nothing to do".
+      return no_package_request_result(update_cache) if names.empty? && !@params["deb"]?
 
       state = @params["state"]? || "present"
 
@@ -725,7 +729,11 @@ module Krikri
       if package_manager == "apt"
         cache_valid_time = @params["cache_valid_time"]?.try(&.to_i) || 0
         unless apt_cache_stale?(cache_valid_time, ->remote_exec(String))
-          return PluginResult.new(changed: false, failed: false, msg: "Cache up to date")
+          # Inside the window apt.py never reaches its cache-only exit at
+          # all - it falls through to install([])/remove([]), which is the
+          # same per-state no-request answer a nameless task gets (the
+          # invented "Cache up to date" msg matched neither).
+          return apt_no_request_result
         end
       end
 
@@ -740,8 +748,13 @@ module Krikri
       # carried a current cache - an all-Hit update leaves the lists
       # mtime untouched - it reported ok where Ansible reported changed
       # (bodsch.harbor's "update package cache", issue #1831).
+      # apt.py's cache-only exit is exit_json(changed=updated_cache,
+      # cache_updated=updated_cache, cache_update_time=updated_cache_time)
+      # with no msg - live-verified vs 2.21.6 against both a due refresh and
+      # a supplied cache_valid_time, where this branch's own
+      # "Package cache updated" msg and missing cache keys diverged.
       if package_manager == "apt" && @check_mode
-        return PluginResult.new(changed: true, failed: false, msg: "Package cache updated")
+        return apt_cache_only_result(true)
       end
 
       pre_update_mtime = package_manager == "apt" ? apt_cache_mtime(->remote_exec(String)) : 0
@@ -780,8 +793,25 @@ module Krikri
       # regression round 30001 closed there. Found again via
       # robertdebock.update_package_cache on a mirror that was already
       # current: Ansible reported `ok`, this module `changed`.
-      changed = package_manager == "apt" && apt_cache_refresh_changed?(pre_update_mtime, apt_cache_mtime(->remote_exec(String)), ->remote_exec(String), @vars)
-      PluginResult.new(changed: changed, failed: false, msg: "Package cache updated")
+      if package_manager == "apt"
+        changed = apt_cache_refresh_changed?(pre_update_mtime, apt_cache_mtime(->remote_exec(String)), ->remote_exec(String), @vars)
+        return apt_cache_only_result(changed)
+      end
+      PluginResult.new(changed: false, failed: false, msg: "Package cache updated")
+    end
+
+    # apt.py's cache-refresh-only exit, the one place in main() that
+    # reports the cache pair without a msg: exit_json(changed=updated_cache,
+    # cache_updated=updated_cache, cache_update_time=updated_cache_time).
+    # `changed` and `cache_updated` always agree there.
+    private def apt_cache_only_result(changed : Bool) : PluginResult
+      PluginResult.new(
+        changed: changed,
+        failed: false,
+        cache_updated: changed,
+        cache_update_time: apt_cache_mtime(->remote_exec(String)),
+        key_order: %w[changed cache_updated cache_update_time]
+      )
     end
 
     # Detect which package manager is available
@@ -836,23 +866,65 @@ module Krikri
       manager.in?("dnf", "yum", "dnf4", "dnf5", "yum4")
     end
 
-    # A `package:` request that names no packages at all - no `name:` key,
-    # or the RPM family's collapsed `name: ""` (YumdnfNameRequest). Ansible's
-    # dnf module still fill_sack()s every enabled repo before answering
-    # (issue #1031), then reports the nameless no-op, or refreshes the cache
-    # when that is what the task asked for; apt has no such load.
+    # A `package:` request that names no packages at all - no `name:` key, an
+    # empty `name:` list, or the RPM family's collapsed `name: ""`
+    # (YumdnfNameRequest). Ansible's dnf module still fill_sack()s every
+    # enabled repo before answering (issue #1031), then reports the nameless
+    # no-op, or refreshes the cache when that is what the task asked for;
+    # apt has no such load, and its own nameless answer is the backend
+    # module's - see #apt_no_request_result.
     private def no_package_request_result(update_cache : Bool) : PluginResult
-      unless update_cache
-        if rpm_family_backend?(requested_package_manager || detect_package_manager())
-          if failure = dnf_fill_sack_metadata_failure
-            return failure
-          end
+      return update_cache_only if update_cache
+
+      manager = requested_package_manager || detect_package_manager()
+      if rpm_family_backend?(manager)
+        if failure = dnf_fill_sack_metadata_failure
+          return failure
         end
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          msg: "Nothing to do"
+        )
       end
-      return update_cache ? update_cache_only : PluginResult.new(
+      return apt_no_request_result if manager == "apt"
+
+      PluginResult.new(
         changed: false,
         failed: false,
         msg: "Nothing to do"
+      )
+    end
+
+    # Ansible's apt.py with an empty package list. install() answers the bare
+    # `dict(changed=False)` and main() then appends cache_updated/
+    # cache_update_time for the install-family states, while remove() (state
+    # absent) exits inside itself with nothing but `changed` - live-verified
+    # vs 2.21.6 in both check and real mode (`package: {state: present}` and
+    # `package: {name: [], state: absent}`). This module's own
+    # "Nothing to do" msg, an RPM-family shape, was the only answer for both.
+    #
+    # autoclean/autoremove/clean reach apt.py's cleanup() instead, whose exit
+    # shape is the cleanup command's own stdout/diff - a path this backend
+    # does not port, so those requests keep the previous no-op answer rather
+    # than claiming an install-family result.
+    private def apt_no_request_result : PluginResult
+      if true?(@params["autoclean"]?) || true?(@params["autoremove"]?) || true?(@params["clean"]?)
+        return PluginResult.new(changed: false, failed: false, msg: "Nothing to do")
+      end
+      if (@params["state"]? || "present") == "absent"
+        return PluginResult.new(
+          changed: false,
+          failed: false,
+          key_order: %w[changed]
+        )
+      end
+      PluginResult.new(
+        changed: false,
+        failed: false,
+        cache_updated: false,
+        cache_update_time: apt_cache_mtime(->remote_exec(String)),
+        key_order: %w[changed cache_updated cache_update_time]
       )
     end
 
@@ -2087,8 +2159,15 @@ module Krikri
     # requested name (list order, ansible's resolution order) apt
     # reported missing; nil when no requested name is in the stderr.
     # Issue #194, live-verified against ansible-playbook 2.19.11.
+    #
+    # The name is the rest of the line, not a `\S+` token: apt's own list
+    # split is commas only, so a requested spec may legitimately contain a
+    # space (`package: {name: "bash coreutils"}` is ONE name to apt.py,
+    # which fails "No package matching 'bash coreutils' is available"
+    # before apt-get - live-verified vs 2.21.6, issue #2614), and apt-get
+    # echoes that whole spec in its locate-miss line.
     private def apt_unlocatable_name(stderr : String, names : Array(String)) : String?
-      missing = stderr.scan(/E: Unable to locate package (\S+)/).map(&.[1])
+      missing = stderr.scan(/E: Unable to locate package ([^\n]+)/).map(&.[1].strip)
       names.each do |requested|
         base_name = requested.split('=').first
         return base_name if missing.includes?(base_name)
@@ -2376,8 +2455,22 @@ module Krikri
       # An empty selection is "nothing to do" - real's install() leaves
       # packages empty and exits changed=False without running apt-get - so
       # the fallback below must never resurrect the specs only_upgrade just
-      # skipped (state: latest with none of the names installed).
-      to_install = specs if to_install.empty? && !only_upgrade
+      # skipped (state: latest with none of the names installed), nor an
+      # installed spec that already sits at its candidate: real's
+      # package_status answers version_installable=None for it and install()
+      # skips it, which is `state: latest` on an up-to-date package - and
+      # resurrecting it made this engine run `apt-get install 'name=cand'`
+      # and report changed where real said ok (issue #2614). A spec apt's
+      # cache cannot resolve at all is still handed to apt-get, because
+      # that redundant run is where this backend gets real's "No package
+      # matching"/"no available installation candidate" failure from.
+      if to_install.empty? && !only_upgrade
+        to_install = specs.reject do |pkg|
+          base_name, _, pinned_version = split_name_version(pkg)
+          installed, installed_ver, _ = installed_status[base_name]?.try { |status| status } || {false, nil, ""}
+          pinned_version.nil? && installed && candidates[base_name]? == installed_ver
+        end
+      end
       return "" if to_install.empty?
       pkg_list = to_install.map { |pkg| naive_single_quote(install_spec(pkg, candidates)) }.join(" ")
       flags = [
@@ -2760,8 +2853,22 @@ module Krikri
           end
 
           install_command = apt_install_command(apt_names, installed_status, lock_timeout)
-          # only_upgrade with none of the names installed: nothing to do.
-          return PluginResult.new(changed: false, failed: false, msg: "Package #{name} already satisfied") if install_command.empty?
+          # An empty command line means install() never ran apt-get: its
+          # bare changed=False retvals plus main()'s cache keys, no msg -
+          # the same exit #apt_no_request_result spells (`only_upgrade`
+          # with nothing left to upgrade is the way to get here).
+          if install_command.empty?
+            if mark_failure = apt_mark_manual_failure(apt_names)
+              return mark_failure
+            end
+            return PluginResult.new(
+              changed: false,
+              failed: false,
+              cache_updated: false,
+              cache_update_time: apt_cache_mtime(->remote_exec(String)),
+              key_order: %w[changed cache_updated cache_update_time]
+            )
+          end
           install_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{install_command}", lock_timeout, ->remote_exec(String))
           if install_result[:exit_code] == 0
             # A requested name can be a virtual package already
@@ -2940,11 +3047,32 @@ module Krikri
           end
           return handle_apt_upgrade("yes", dpkg_opts, lock_timeout)
         end
+        # apt.py's install() builds an apt-get line only for a spec whose
+        # candidate differs from the installed version (and, under
+        # only_upgrade, only for an installed one); a name it appends is
+        # passed as a `name=candidate` pin. An EMPTY line means apt-get
+        # never runs: install() returns its bare changed=False retvals and
+        # main() appends only the cache keys - no "already at latest
+        # version" msg (live-verified vs 2.21.6 in check and real mode).
+        upgrade_command = apt_install_command(apt_names, installed_status, lock_timeout, upgrade: true)
+        if upgrade_command.empty?
+          if mark_failure = apt_mark_manual_failure(apt_names)
+            return mark_failure
+          end
+          return PluginResult.new(
+            changed: false,
+            failed: false,
+            cache_updated: false,
+            cache_update_time: apt_cache_mtime(->remote_exec(String)),
+            key_order: %w[changed cache_updated cache_update_time]
+          )
+        end
+
         if @check_mode
           # --simulate before the operation: apt's boolean options eat a
           # following boolean-looking token, so `install --simulate 1`
           # would simulate nothing and exit 0 (issue #1238, `name: 1`).
-          sim = remote_exec("#{apt_environment_prefix} #{apt_install_command(apt_names, installed_status, lock_timeout, upgrade: true)}")
+          sim = remote_exec("#{apt_environment_prefix} #{upgrade_command}")
           folded = sim[:stdout] + sim[:stderr]
           # ansible's install() resolves every name against the apt cache
           # before apt-get runs, check mode included, so a name the cache
@@ -2966,29 +3094,12 @@ module Krikri
             end
             return apt_install_failure_result(apt_names, installed_status, lock_timeout, check_cache_claimed, sim, upgrade: true)
           end
-          # Ansible's install() only builds an apt-get command line for a
-          # spec whose candidate differs from the installed version, and its
-          # changed flag is just "was that command line non-empty". Every
-          # simulate run prints a summary containing "upgraded", so a
-          # substring test over the whole output reported changed on an
-          # already-current package forever (onelove-roles.freebsd_node,
-          # round 29910501: `package: {name: npm, state: latest}` in check
-          # mode was `changed` where Ansible said `ok`). `^Inst` matches
-          # only an actual install/upgrade action line, which is what
-          # apt.cr's sibling dispatch already keys on.
-          if folded.lines.any?(&.starts_with?("Inst"))
-            return PluginResult.new(
-              changed: true,
-              failed: false,
-              msg: "Would upgrade #{name} to latest (check mode)"
-            )
-          else
-            return PluginResult.new(
-              changed: false,
-              failed: false,
-              msg: "Package #{name} already at latest version (check mode)"
-            )
-          end
+          # The simulate run's own raw shape under changed: true, exactly
+          # as install() returns it - never an invented "Would upgrade"/
+          # "already at latest version (check mode)" msg. A simulate only
+          # runs here because the command line was non-empty, so real's
+          # changed flag is unconditionally true for this exit.
+          return simulate_result(sim[:stdout], sim[:stderr])
         end
 
         # `--only-upgrade` skips a package that isn't ALREADY installed
@@ -3011,9 +3122,6 @@ module Krikri
         # /var/lib/apt/lists/, is NOT retried by ansible-playbook
         # either - it fails outright with "No package matching 'w3m' is
         # available").
-        upgrade_command = apt_install_command(apt_names, installed_status, lock_timeout, upgrade: true)
-        # only_upgrade with none of the names installed: nothing to do.
-        return PluginResult.new(changed: false, failed: false, msg: "Package #{name} already at latest version") if upgrade_command.empty?
         upgrade_result = apt_install_with_implicit_cache_retry("#{apt_environment_prefix} #{upgrade_command}", lock_timeout, ->remote_exec(String))
 
         # apt-get prints its "N upgraded, M newly installed" summary line
@@ -3049,21 +3157,23 @@ module Krikri
           return apt_install_failure_result(apt_names, installed_status, lock_timeout, cache_refreshed, upgrade_result, upgrade: true)
         end
 
-        # "N upgraded, M newly installed, ..." is apt's own reliable,
-        # locale-stable summary line - checking for the English phrase
-        # "already the newest version" (the previous approach) missed
-        # the "not installed and only upgrades are requested" case
-        # entirely.
-        summary = upgrade_result[:stdout][/(\d+) upgraded, (\d+) newly installed/]?
-        was_upgraded = summary ? summary.scan(/\d+/).sum(&.[0].to_i) > 0 : upgrade_result[:exit_code] == 0
-
+        # install()'s success retvals are dict(changed, stdout, stderr,
+        # diff) with changed unconditionally true once its command line is
+        # non-empty; main() appends the cache pair and the controller the
+        # stdout/stderr_lines. No msg, which is why the previous
+        # "upgraded to latest" one made a registered result diverge.
         if mark_failure = apt_mark_manual_failure(apt_names)
           return mark_failure
         end
         PluginResult.new(
-          changed: was_upgraded,
+          changed: true,
           failed: false,
-          msg: was_upgraded ? "Package #{name} upgraded to latest" : "Package #{name} already at latest version"
+          stdout: upgrade_result[:stdout],
+          stderr: upgrade_result[:stderr],
+          diff: JSON.parse("{}"),
+          cache_updated: false,
+          cache_update_time: apt_cache_mtime(->remote_exec(String)),
+          key_order: %w[changed stdout stderr diff cache_updated cache_update_time stdout_lines stderr_lines]
         )
       else
         PluginResult.new(

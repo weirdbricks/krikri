@@ -262,6 +262,24 @@ module Krikri
     def option_type(module_name : String, option : String) : String?
       entry = table[module_name]?
       return nil unless entry
+      if (delegate = entry["fact_delegate"]?) && (mapping = delegate["map"]?.try(&.as_h?))
+        # A fact-delegated action module (package, service) declares no
+        # spec of its own - the task args are validated by the BACKEND
+        # module it dispatches to, from the very same table. Answering nil
+        # here made every package option look untyped to the parser, so
+        # `package: {state: [present]}` kept its comma-joined wire text
+        # and slipped past apt's choices check as a valid "present" where
+        # real fails "got: ['present']" (issue #2614). Backends that
+        # declare the option at all agree on its type for the options they
+        # share, so the first answer wins.
+        mapping.each_value do |target|
+          next unless name = target.as_s?
+          if type = option_type(name, option)
+            return type
+          end
+        end
+        return nil
+      end
       options = entry["options"]?.try(&.as_h?)
       return nil unless options
       spec = options[option]? || options.each_value.find do |candidate|
