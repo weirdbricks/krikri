@@ -63,7 +63,7 @@ module Krikri
                         private_key : String? = nil, dest_port : Int32? = nil,
                         password : String? = nil, wrap_rsh_sshpass : Bool = true,
                         rsh : String? = nil) : Array(String)
-      argv = ["rsync"]
+      argv = [rsync_binary(params)]
 
       # delay_updates defaults true, compress defaults true (Ansible module
       # argument_spec), both explicit-false suppressible.
@@ -110,7 +110,7 @@ module Krikri
         # and _ssh_args have nothing to apply to.
         argv << "--rsh=#{rsh}" if rsh
         unless rsh
-          has_rsh_opt = parse_list(params["rsync_opts"]?).any?(&.includes?("--rsh"))
+          has_rsh_opt = rsync_opts(params).any?(&.includes?("--rsh"))
           # Ansible module: `ssh -S none` (no multiplexing by default), the
           # private key, the port, and - unless verify_host: - the same
           # no-host-key-check pair its own non-interactive runs use.
@@ -121,7 +121,10 @@ module Krikri
             # fallback for a machine whose PATH search finds nothing (the
             # spawn then fails the way it always did).
             ssh_path = resolve_bin_path("ssh") || "ssh"
-            ssh_cmd = (password && wrap_rsh_sshpass) ? "sshpass -e #{ssh_path} -S none" : "#{ssh_path} -S none"
+            ssh_cmd = (password && wrap_rsh_sshpass) ? "sshpass -e #{ssh_path}" : ssh_path
+            # ssh_connection_multiplexing: true keeps ssh's own control
+            # socket rather than the module's default `-S none`.
+            ssh_cmd += " -S none" unless bool(params["ssh_connection_multiplexing"]?)
             ssh_cmd += " -i #{private_key}" if private_key
             ssh_cmd += " -o Port=#{dest_port}" if dest_port
             unless bool(params["verify_host"]?)
@@ -144,7 +147,7 @@ module Krikri
       end
 
       argv << "--rsync-path=#{params["rsync_path"]}" if params["rsync_path"]? && !params["rsync_path"].empty?
-      argv.concat(parse_list(params["rsync_opts"]?))
+      argv.concat(rsync_opts(params))
       argv << "--partial" if bool(params["partial"]?)
 
       unless link_dest.empty?
@@ -230,9 +233,13 @@ module Krikri
     end
 
     def self.run(argv : Array(String), env : Hash(String, String)? = nil) : RsyncResult
+      # Real hands run_command the JOINED command string, which it
+      # shlex-splits before exec - so an empty rsync_opts element shows up
+      # in the reported cmd as a doubled space but never reaches rsync.
+      exec_argv = argv.reject(&.empty?)
       out_io = IO::Memory.new
       err_io = IO::Memory.new
-      process = Process.new(argv[0], argv[1..], env: env, output: out_io, error: err_io)
+      process = Process.new(exec_argv[0], exec_argv[1..], env: env, output: out_io, error: err_io)
       status = process.wait
       RsyncResult.new(
         rc: status.exit_code || 1,
@@ -244,11 +251,51 @@ module Krikri
 
     # True when either final path is an rsync remote spec (`host:path`,
     # `user@host:path`, or rsync:// URL) - the Ansible module's
-    # is_rsh_needed. Two plain local paths (the delegate_to: localhost
-    # idiom) need no remote shell.
+    # is_rsh_needed, which exempts an rsync:// URL on EITHER end (the URL
+    # carries its own transport). Two plain local paths (the delegate_to:
+    # localhost idiom) need no remote shell.
     def self.needs_rsh?(src : String, dest : String) : Bool
-      return false if src.starts_with?("rsync://") && dest.starts_with?("rsync://")
+      return false if src.starts_with?("rsync://") || dest.starts_with?("rsync://")
       src.includes?(':') || dest.includes?(':')
+    end
+
+    # The module's own rsync:// guard, which runs before is_rsh_needed:
+    # rsync has no local end at all when both sides are URLs.
+    BOTH_REMOTE_MESSAGE = "either src or dest must be a localhost"
+
+    def self.both_remote?(src : String, dest : String) : Bool
+      src.starts_with?("rsync://") && dest.starts_with?("rsync://")
+    end
+
+    # The module's link_dest recursion guard, a string-prefix test on the
+    # absolute directory that holds dest (synchronize.py compares
+    # os.path.abspath(os.path.dirname(dest)) against each absolute
+    # link_dest with str.find == 0). nil when the layout is safe.
+    def self.link_dest_recursion_error(dest : String, link_dest : Array(String)) : String?
+      destination_path = python_abspath(python_dirname(dest))
+      link_dest.each do |entry|
+        next unless destination_path.starts_with?(python_abspath(entry))
+        return "Hardlinking into a subdirectory of the source would cause recursion. #{destination_path} and #{dest}"
+      end
+      nil
+    end
+
+    # os.path.abspath: normpath resolves against the cwd and drops a
+    # trailing separator (Crystal's expand_path keeps it).
+    private def self.python_abspath(path : String) : String
+      expanded = File.expand_path(path)
+      expanded.size > 1 ? expanded.rstrip('/') : expanded
+    end
+
+    # os.path.dirname: posixpath.split cuts at the LAST slash and then
+    # rstrips the head, so a trailing slash makes the path its own dirname
+    # ("/a/b/" -> "/a/b", not Crystal File.dirname's "/a").
+    private def self.python_dirname(path : String) : String
+      index = path.rindex('/')
+      return "." unless index
+      head = path[0..index]
+      head = head.rstrip('/') unless head.each_char.all?('/')
+      head.empty? ? "/" : head
     end
 
     # The Ansible module's changed test: any itemize line at all - except the
@@ -350,7 +397,54 @@ module Krikri
 
     private def self.int?(value : String?) : Bool
       return false unless value
-      value.strip =~ /\A[1-9]\d*\z/ ? true : false
+      # The module tests truthiness of the converted int: 0 suppresses
+      # --timeout, any other value (negative included) emits it.
+      value.strip =~ /\A-?[1-9]\d*\z/ ? true : false
+    end
+
+    # The module's `rsync = params.get('_local_rsync_path', 'rsync')`:
+    # the action plugin always supplies this from the task var
+    # ansible_rsync_path, defaulting to the bare name.
+    def self.rsync_binary(params : Hash(String, String)) : String
+      path = params["_local_rsync_path"]?
+      path && !path.empty? ? path : "rsync"
+    end
+
+    # rsync_opts is the ONE list the module extends cmd with verbatim,
+    # empty strings included (an empty element leaves the double space
+    # the reported cmd shows). parse_list's empty-drop would hide both
+    # that arg and the module's warning about it.
+    def self.rsync_opts(params : Hash(String, String)) : Array(String)
+      value = params["rsync_opts"]?
+      return [] of String unless value
+      trimmed = value.strip
+      parsed = begin
+        String.from_json(trimmed)
+      rescue
+        nil
+      end
+      return rsync_opts({"rsync_opts" => parsed}) if parsed && !parsed.empty?
+      if trimmed.starts_with?('[') && trimmed.ends_with?(']')
+        listed = begin
+          Array(String).from_json(trimmed)
+        rescue
+          nil
+        end
+        return listed.map(&.strip) if listed
+      end
+      trimmed.split(",", remove_empty: false).map(&.strip)
+    end
+
+    EMPTY_RSYNC_OPT_WARNING = "The empty string is present in rsync_opts which will cause rsync to " \
+                              "transfer the current working directory. If this is intended, use \".\" " \
+                              "instead to get rid of this warning. If this is unintended, check for " \
+                              "problems in your playbook leading to empty string in rsync_opts."
+
+    # AnsibleModule.warn() for the empty rsync_opts element - the module
+    # emits it before running rsync, so the task result carries it in
+    # `warnings` however the transfer ends.
+    def self.rsync_opts_warning(params : Hash(String, String)) : String?
+      rsync_opts(params).includes?("") ? EMPTY_RSYNC_OPT_WARNING : nil
     end
 
     # List-shaped params arrive as strings (the wire format every plugin

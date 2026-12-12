@@ -128,6 +128,7 @@ module Krikri
       task_raw_params : Hash(String, String)? = nil,
       become : Bool = false,
       become_user : String? = nil,
+      diff_mode : Bool = false,
     ) : ActionResult
       # Get action plugin class
       plugin_class = ACTION_PLUGINS[module_name]?
@@ -197,7 +198,12 @@ module Krikri
       params["_ansible_check_mode"] = check_mode.to_s
 
       # Create and execute action plugin
-      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name, become, become_user)
+      # The task's EFFECTIVE diff mode (a task-level `diff:` keyword
+      # overrides --diff), the same value build_plugin_config hands a
+      # dispatched module. It travels as a constructor argument rather
+      # than a param: some action plugins (set_fact) turn every leftover
+      # param into data, so injecting an engine-only key would leak it.
+      action_plugin = plugin_class.new(params, vars, host, inventory, task_host, deadline, action_name, become, become_user, diff_mode)
 
       # Check if should run
       unless action_plugin.should_run?

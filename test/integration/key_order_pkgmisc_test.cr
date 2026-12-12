@@ -522,6 +522,9 @@ describe "SynchronizeActionPlugin delegate_to same-host rsync locality (round 99
     result.modified_params.must_equal({
       "src"  => "/tmp/kop-sync-self-src/",
       "dest" => "/tmp/kop-sync-self-dst/",
+      # ansible.posix's action plugin always hands the module the task
+      # var ansible_rsync_path (default "rsync") as an internal argument.
+      "_local_rsync_path" => "rsync",
     })
   end
 

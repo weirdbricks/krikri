@@ -108,6 +108,10 @@ describe "SynchronizeActionPlugin argument validation" do
     result.modified_params.must_equal({
       "src"  => "/tmp/sync-spec-src",
       "dest" => "/tmp/sync-spec-dest",
+      # ansible.posix's action plugin always hands the module the
+      # task var ansible_rsync_path (default "rsync") as an internal
+      # argument.
+      "_local_rsync_path" => "rsync",
     })
   end
 
@@ -332,6 +336,10 @@ describe "SynchronizeActionPlugin delegate_to localhost munging" do
     result.modified_params.must_equal({
       "src"  => "/tmp/sync-spec-src",
       "dest" => "/tmp/sync-spec-dest",
+      # ansible.posix's action plugin always hands the module the
+      # task var ansible_rsync_path (default "rsync") as an internal
+      # argument.
+      "_local_rsync_path" => "rsync",
     })
   end
 

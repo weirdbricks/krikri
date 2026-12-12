@@ -1546,7 +1546,8 @@ module Krikri
             task_source_line: handler.source_line,
             task_raw_params: handler.params,
             become: action_become,
-            become_user: substituted_become_user
+            become_user: substituted_become_user,
+            diff_mode: resolve_task_diff_mode(handler, vars_context)
           )
         end
         # The deadline expired during the action stage itself - same

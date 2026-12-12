@@ -268,4 +268,84 @@ describe Krikri::SynchronizeRsync do
         .must_equal(%(Failed to find required executable "rsync" in paths: /a:/sbin))
     end
   end
+
+  # ansible_rsync_path reaches the module as _local_rsync_path and becomes
+  # argv[0]; a value with a slash bypasses get_bin_path.
+  describe "_local_rsync_path" do
+    it "uses the supplied binary as argv[0]" do
+      argv = Krikri::SynchronizeRsync.build_argv("/a", "/b", {
+        "_local_rsync_path" => "/opt/rsync/bin/rsync",
+      })
+      argv.first.must_equal("/opt/rsync/bin/rsync")
+    end
+
+    it "defaults to the bare name when absent" do
+      Krikri::SynchronizeRsync.build_argv("/a", "/b", Hash(String, String).new)
+        .first.must_equal("rsync")
+    end
+  end
+
+  # ssh_connection_multiplexing: true makes the module leave out its
+  # default `-S none` so ssh's own control socket can be reused.
+  describe "ssh_connection_multiplexing" do
+    it "omits -S none when the option is true" do
+      argv = Krikri::SynchronizeRsync.build_argv("/local", "root@web:/remote", {
+        "ssh_connection_multiplexing" => "true",
+      }, dest_port: 22)
+      rsh = argv.find! { |arg| arg.starts_with?("--rsh=") }
+      rsh.wont_include("-S none")
+      rsh.must_include("-o Port=22")
+    end
+
+    it "keeps -S none by default" do
+      argv = Krikri::SynchronizeRsync.build_argv("/local", "root@web:/remote", Hash(String, String).new, dest_port: 22)
+      argv.find! { |arg| arg.starts_with?("--rsh=") }.must_include("-S none")
+    end
+  end
+
+  # is_rsh_needed exempts an rsync:// URL on EITHER end - the URL carries
+  # its own transport.
+  describe "needs_rsh?" do
+    it "is false when just one end is an rsync:// URL" do
+      Krikri::SynchronizeRsync.needs_rsh?("rsync://web/mod", "/tmp/dest").must_equal(false)
+      Krikri::SynchronizeRsync.needs_rsh?("/tmp/src", "rsync://web/mod").must_equal(false)
+    end
+
+    it "is true for an ordinary host:path end" do
+      Krikri::SynchronizeRsync.needs_rsh?("/tmp/src", "web:/mod").must_equal(true)
+    end
+  end
+
+  # The module's pre-run guards, word for word.
+  describe "module guards" do
+    it "detects two rsync:// ends" do
+      Krikri::SynchronizeRsync.both_remote?("rsync://a/x", "rsync://b/y").must_equal(true)
+      Krikri::SynchronizeRsync.both_remote?("rsync://a/x", "/tmp/y").must_equal(false)
+    end
+
+    it "rejects a link_dest that is the dest dirname or its parent" do
+      # os.path.dirname("/a/b/") is "/a/b": the trailing slash makes the
+      # path its own dirname, which is the recursion the module catches.
+      Krikri::SynchronizeRsync.link_dest_recursion_error("/a/b/", ["/a/b/"])
+        .must_equal("Hardlinking into a subdirectory of the source would cause recursion. /a/b and /a/b/")
+      Krikri::SynchronizeRsync.link_dest_recursion_error("/a/b/", ["/a/"])
+        .must_equal("Hardlinking into a subdirectory of the source would cause recursion. /a/b and /a/b/")
+      Krikri::SynchronizeRsync.link_dest_recursion_error("/a/b/", ["/c/"]).must_be_nil
+      # No trailing slash: dirname is the true parent, so a sibling is safe.
+      Krikri::SynchronizeRsync.link_dest_recursion_error("/a/b", ["/a/b"]).must_be_nil
+    end
+
+    it "emits --timeout for a negative value too" do
+      argv = Krikri::SynchronizeRsync.build_argv("/a", "/b", {"rsync_timeout" => "-5"})
+      argv.must_include("--timeout=-5")
+    end
+
+    it "keeps an empty rsync_opts element in argv and warns about it" do
+      params = {"rsync_opts" => %([""])}
+      Krikri::SynchronizeRsync.rsync_opts(params).must_equal([""])
+      Krikri::SynchronizeRsync.rsync_opts_warning(params)
+        .must_equal(Krikri::SynchronizeRsync::EMPTY_RSYNC_OPT_WARNING)
+      Krikri::SynchronizeRsync.rsync_opts_warning({"rsync_opts" => %(["--exclude=x"])}).must_be_nil
+    end
+  end
 end
