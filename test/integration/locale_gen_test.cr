@@ -65,4 +65,38 @@ describe "locale_gen plugin" do
     result.as_h.has_key?("diff").must_equal(false)
     result["output"].as_h.has_key?("diff").must_equal(false)
   end
+
+  # issue #2623: Ansible's check_type_list splits a string on "," VERBATIM - no
+  # trimming, empty members kept - and the module echoes that list back and
+  # names it in the availability failure. krikri used to strip the members and
+  # drop empty ones, so a string'd name reported a different list (and for
+  # `name: ""` an unchanged success where real fails). Every name here is
+  # unavailable, so the mechanism probe is the only host state involved and
+  # nothing is written.
+  it "keeps a comma separated name string's members verbatim" do
+    skip "host has no locale mechanism installed" unless File.exists?("/etc/locale.gen") || File.exists?("/var/lib/locales/supported.d")
+
+    result = PluginSpecHelper.run("locale_gen", {"name" => "oumeix, gbiuzp"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["name"].as_a.map(&.as_s).must_equal(["oumeix", " gbiuzp"])
+    result["msg"].as_s.ends_with?("oumeix,  gbiuzp").must_equal(true)
+  end
+
+  it "treats an empty name string as one empty, unavailable name" do
+    skip "host has no locale mechanism installed" unless File.exists?("/etc/locale.gen") || File.exists?("/var/lib/locales/supported.d")
+
+    result = PluginSpecHelper.run("locale_gen", {"name" => ""})
+
+    result["failed"].as_bool.must_equal(true)
+    result["name"].as_a.map(&.as_s).must_equal([""])
+  end
+
+  it "keeps a trailing comma's empty member" do
+    skip "host has no locale mechanism installed" unless File.exists?("/etc/locale.gen") || File.exists?("/var/lib/locales/supported.d")
+
+    result = PluginSpecHelper.run("locale_gen", {"name" => "oumeix,"})
+
+    result["name"].as_a.map(&.as_s).must_equal(["oumeix", ""])
+  end
 end

@@ -84,11 +84,27 @@ module Krikri
         return raise_result("The following locales you have entered are not available on your system: #{unavailable.join(", ")}", names, mech)
       end
 
+      # Ansible's StateModuleHelper only applies when the state it tracked in
+      # __init_module__ differs from the requested one, and its `changed` is
+      # that variable's own change-tracking: __quit_module__ re-derives
+      # state_tracking from a FRESH `locale -a`, so the verdict is the
+      # before/after comparison, not a pre-apply prediction (issue #2623,
+      # live-verified against ansible-core 2.21.6 + community.general 12.5.0).
+      # An apply that runs but leaves the aggregated presence where it was
+      # therefore reports unchanged: `present` for a locale that is in
+      # SUPPORTED but has no /etc/locale.gen line to uncomment (fr_FR.UTF-8
+      # against a locale.gen holding only `# fr_FR ISO-8859-1`), or `absent`
+      # for a compiled locale with no line to comment out (C.UTF-8). Check mode
+      # skips the apply, so the re-check sees an untouched system and the
+      # module reports unchanged - which is what real does too.
       all_present = not_present.empty?
-      changed = PluginHelpers::LocaleGenCommand.changed?(state, all_present, check_mode)
-      if changed && !check_mode
-        apply_result = state == "present" ? apply_change_present(mech, names) : apply_change_absent(mech, names)
-        return apply_result if apply_result
+      changed = false
+      unless check_mode
+        if PluginHelpers::LocaleGenCommand.apply_required?(state, all_present)
+          apply_result = state == "present" ? apply_change_present(mech, names) : apply_change_absent(mech, names)
+          return apply_result if apply_result
+          changed = PluginHelpers::LocaleGenCommand.changed?(all_present, locale_present_after_apply(names, all_present))
+        end
       end
 
       # Ansible's exit_json(changed=..., **output): the ModuleHelper's
@@ -102,30 +118,80 @@ module Krikri
       # variables diff=True, so that diff is always the empty dict (real
       # 2.21.6 registers `"diff": {}` on every --diff run, changed or
       # not). Outside --diff no diff key exists at all.
-      PluginResult.new(changed: changed, failed: false,
+      result = PluginResult.new(changed: changed, failed: false,
         name: names, mechanism: mech,
         ubuntu_mode: mech != "glibc",
         diff: empty_diff,
         key_order: ["changed", "name", "ubuntu_mode", "mechanism", "diff"])
+      attach_mechanism_deprecations(result, mech)
+      result
     end
 
     private def empty_diff : JSON::Any?
       diff_mode? ? JSON::Any.new({} of String => JSON::Any) : nil
     end
 
+    # The wire carries a literal YAML list of scalars as comma-joined text (the
+    # parser's generic list form) and a JSON array when a member is a dict or a
+    # nested list; a plain scalar arrives as itself. Ansible's own coercion is
+    # check_type_list: a string splits on "," VERBATIM - no trimming, empty
+    # members kept - so `name: "a, b"` reaches the module as ["a", " b"] and
+    # `name: ""` as [""] (an empty name that then fails the availability
+    # check), while a YAML list passes through untouched (issue #2623,
+    # live-verified against ansible-core 2.21.6 + community.general 12.5.0).
     private def parse_names : Array(String)
       raw = @params["name"]?
       return [] of String unless raw
 
-      begin
-        parsed = JSON.parse(raw)
-        return parsed.as_a.map(&.as_s) if parsed.as_a?
-        return [parsed.as_s] if parsed.as_s? && !parsed.as_s.empty?
+      parsed = begin
+        JSON.parse(raw)
       rescue
+        nil
+      end
+      if list = parsed.try(&.as_a?)
+        return list.map(&.as_s)
       end
 
-      return [] of String if raw.empty?
-      raw.includes?(",") ? raw.split(",").map(&.strip).reject(&.empty?) : [raw]
+      raw.includes?(",") ? raw.split(",", remove_empty: false) : [raw]
+    end
+
+    # __quit_module__ re-reads the compiled-locale list after the apply; that
+    # is the module's second `locale -a` (the availability check ran the
+    # first). A read that fails leaves the tracked state where it was, so
+    # nothing is reported as changed.
+    private def locale_present_after_apply(names : Array(String), before : Bool) : Bool
+      recheck = remote_exec("locale -a")
+      return before if recheck[:exit_code] != 0
+
+      locale_get_not_present(names, recheck[:stdout]).empty?
+    end
+
+    # community.general's locale_gen deprecates the ubuntu_legacy mechanism in
+    # __init_module__ (`module.deprecate(...)`), so every result - exit_json and
+    # fail_json alike - carries the structured entry in `deprecations` and the
+    # callback prints its block once per run. The printed text is the entry's
+    # msg plus the "will be removed from collection ... version ..." sentence
+    # real's Display.deprecated appends; krikri's controller prints a plugin's
+    # console deprecations out of `_ansible_core_deprecations` (the same
+    # two-key convention ModuleUtilsDeprecations uses). Live-verified against
+    # ansible-core 2.21.6 + community.general 12.5.0 (issue #2623).
+    UBUNTU_LEGACY_DEPRECATION = "On this machine mechanism=ubuntu_legacy is used. This mechanism is deprecated and will be removed from in community.general 13.0.0. If you see this message on a modern Debian or Ubuntu version, please create an issue in the community.general repository"
+
+    UBUNTU_LEGACY_DEPRECATION_TEXT = "#{UBUNTU_LEGACY_DEPRECATION}. This feature will be removed from collection 'community.general' version 13.0.0."
+
+    private def attach_mechanism_deprecations(result : PluginResult, mechanism : String) : Nil
+      return unless mechanism == "ubuntu_legacy"
+
+      result.extra["deprecations"] = JSON::Any.new([JSON::Any.new({
+        "msg"             => JSON::Any.new(UBUNTU_LEGACY_DEPRECATION),
+        "collection_name" => JSON::Any.new("community.general"),
+        "version"         => JSON::Any.new("13.0.0"),
+        "deprecator"      => JSON::Any.new({
+          "resolved_name" => JSON::Any.new("community.general"),
+          "type"          => JSON::Any.new(nil),
+        }),
+      })])
+      result.extra["_ansible_core_deprecations"] = JSON::Any.new([JSON::Any.new(UBUNTU_LEGACY_DEPRECATION_TEXT)])
     end
 
     private def detect_mechanism : String?
@@ -158,10 +224,12 @@ module Krikri
         extras["diff"] = diff
       end
       if mechanism
-        PluginResult.new(changed: false, failed: true, msg: msg,
+        result = PluginResult.new(changed: false, failed: true, msg: msg,
           name: names, ubuntu_mode: mechanism != "glibc", mechanism: mechanism,
           output: JSON::Any.new(extras), vars: JSON::Any.new(vars), diff: empty_diff,
           key_order: ["failed", "msg", "diff", "output", "vars", "name", "ubuntu_mode", "mechanism"])
+        attach_mechanism_deprecations(result, mechanism)
+        result
       else
         PluginResult.new(changed: false, failed: true, msg: msg,
           name: names, output: JSON::Any.new(extras), vars: JSON::Any.new(vars), diff: empty_diff,
