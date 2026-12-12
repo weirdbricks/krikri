@@ -1,0 +1,68 @@
+---
+# Issue #2625: get_url authenticates with the `username:`/`password:` aliases
+# (the argument-spec aliases of url_username/url_password) and with the
+# credentials embedded in the URL itself. krikri read only the canonical
+# option names and ignored userinfo, so all three tasks below requested the
+# file anonymously and died on the auth mirror's 401.
+#
+# The mirror is the case's own (auth_mirror.py) on loopback, so the case is
+# offline and deterministic; it is stopped at the end of the play.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_auth_port: 18452
+  tasks:
+    - name: Serve an auth-only mirror
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/auth_mirror.py {{ kpg_auth_port }} {{ playbook_dir }}/mirror.pid"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the mirror to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ kpg_auth_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: Download with the username/password aliases
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:{{ kpg_auth_port }}/src.txt"
+        dest: "{{ playbook_dir }}/out1.txt"
+        username: user
+        password: pass
+      register: aliased
+
+    - name: Report the aliased result
+      ansible.builtin.debug:
+        msg: "status_code={{ aliased.status_code }} changed={{ aliased.changed }}"
+
+    - name: Download with the canonical option names
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:{{ kpg_auth_port }}/src2.txt"
+        dest: "{{ playbook_dir }}/out2.txt"
+        url_username: user
+        url_password: pass
+      register: canonical
+
+    - name: Report the canonical result
+      ansible.builtin.debug:
+        msg: "status_code={{ canonical.status_code }} changed={{ canonical.changed }}"
+
+    - name: Download a URL with embedded credentials
+      ansible.builtin.get_url:
+        url: "http://user:pass@127.0.0.1:{{ kpg_auth_port }}/src3.txt"
+        dest: "{{ playbook_dir }}/out3.txt"
+      register: embedded
+
+    - name: Report the embedded-credentials result
+      ansible.builtin.debug:
+        msg: "status_code={{ embedded.status_code }} changed={{ embedded.changed }} url={{ embedded.url }}"
+
+    - name: Stop the mirror
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/mirror.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false
