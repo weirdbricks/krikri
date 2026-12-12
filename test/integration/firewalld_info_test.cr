@@ -93,10 +93,36 @@ describe "firewalld_info plugin" do
       result["failed"].as_bool.must_equal(true)
       # The module's own gate order: python-dbus first, python-firewall
       # second - so a target with dbus but no firewall bindings reports
-      # the firewall message (this dev sandbox's own case).
-      expected = dbus_python_module? ? "firewall" : "python-dbus"
+      # the firewall message (this dev sandbox's own case). Both are the
+      # DISTRIBUTION names the module passes to missing_required_lib -
+      # `python-dbus` / `python-firewall`, never the import names - issue
+      # #2621.
+      expected = dbus_python_module? ? "python-firewall" : "python-dbus"
       result["msg"].as_s.must_match(/\AFailed to import the required Python library \(#{expected}\) on /)
     end
+  end
+
+  # module_common's _get_shebang resolves ansible_python_interpreter from the
+  # task's vars, and the module runs UNDER that interpreter - so its import
+  # gate and the sys.executable its message names are the pin's, not
+  # discovery's. firewalld_info ran discovery alone, reporting
+  # `/usr/bin/python3.13` on a host pinned to `/usr/bin/python3` (issue #2621).
+  it "reports the task's pinned interpreter in the library gate message" do
+    python = Process.find_executable("python3") || Process.find_executable("python")
+    skip "no python interpreter on this host" unless python
+    skip "the pinned interpreter carries the firewalld python stack" if firewalld_python_stack?
+
+    reading = IO::Memory.new
+    Process.run(python, {"-c", "import sys; print(sys.executable)"}, output: reading)
+    executable = reading.to_s.strip
+
+    result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["public"])},
+      vars: {"ansible_python_interpreter" => python})
+
+    result["failed"].as_bool.must_equal(true)
+    expected = dbus_python_module? ? "python-firewall" : "python-dbus"
+    result["msg"].as_s.must_match(
+      /\AFailed to import the required Python library \(#{expected}\) on .*'s Python #{Regex.escape(executable)}\. /)
   end
 
   it "gathers the zone dict with Ansible's exact result shape and key order" do
@@ -165,48 +191,133 @@ describe "firewalld_info plugin" do
     expected = %w[krikri-spec-undefined-a krikri-spec-undefined-b krikri-spec-undefined-c]
 
     legacy = PluginSpecHelper.run("firewalld_info", {"zones" => zones},
-      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "4242"}, collection_version: "2.1.0")
     legacy["undefined_zones"].as_a.map(&.as_s).must_equal(expected)
     legacy_note = legacy["warnings"].as_a[0].as_s
     legacy_note.match!(/zone:\((.*)\) have been ignored/)[1].split(",").must_equal(expected)
 
     modern = PluginSpecHelper.run("firewalld_info", {"zones" => zones},
-      env: {"PYTHONPATH" => stub}, collection_version: "2.2.2")
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "4242"}, collection_version: "2.2.2")
     modern["undefined_zones"].as_a.map(&.as_s).must_equal(expected)
     modern_note = modern["warnings"].as_a[0].as_s
     modern_note.match!(/zone:\((.*)\) have been ignored/)[1].split(", ").must_equal(expected)
   end
 
   # Issue #1628's kpg case: real builds the ignored list as
-  # list(set(specified) - set(collected)), so string-hash randomization
-  # flips the order per module process (five real runs in one container
-  # alternated between both orders). The declared order is one of real's
-  # possible orders; sorting would be no better, so it is pinned here to
-  # keep a later "parity fix" from sorting it.
-  it "keeps the declared order of several ignored zones" do
+  # list(set(specified) - set(collected)). With a RANDOM hash secret (no
+  # PYTHONHASHSEED) that order flips per module process - five real runs in
+  # one container alternated between both orders - so no fixed krikri order
+  # can match it: the declared order is one of real's possible outputs, and
+  # sorting would match no better. Pinned here so a later "parity fix" does
+  # not sort it; the seeded case below is the reproducible half (issue
+  # #2621).
+  it "keeps the declared order of several ignored zones when the hash seed is not pinned" do
     stub = firewalld_zone_stub
 
-    result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["wmnfiv", "lecefn"])},
-      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
-
-    result["undefined_zones"].as_a.map(&.as_s).must_equal(%w[wmnfiv lecefn])
-    result["warnings"].as_a[0].as_s.must_equal(
-      "Please note: zone:(wmnfiv,lecefn) have been ignored in the gathering process.")
-  end
-
-  # Issue #1814's kpg case (playbook 000019-multi-firewalld_info-happy, check
-  # mode): the same set-difference note with the playbook's own zone names.
-  # Repeated local runs of real ansible alternated between both orders too;
-  # krikri keeps the declared order, one of real's possible outputs.
-  it "keeps the declared order of issue #1814's ignored zones" do
-    stub = firewalld_zone_stub
-
+    # The same two names the seeded case below orders as sujcww,lnzequ: with
+    # an unpinned secret there is no order to match, so krikri keeps the
+    # declared one - deterministically, run after run.
     result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["lnzequ", "sujcww"])},
-      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "4242"}, collection_version: "2.1.0")
 
     result["undefined_zones"].as_a.map(&.as_s).must_equal(%w[lnzequ sujcww])
     result["warnings"].as_a[0].as_s.must_equal(
       "Please note: zone:(lnzequ,sujcww) have been ignored in the gathering process.")
+  end
+
+  # Issue #1814's kpg case (playbook 000019-multi-firewalld_info-happy, check
+  # mode), re-opened by issue #2621: the note's zone names are the playbook's
+  # own. Under the PYTHONHASHSEED=0 the benchmark rounds export, real's set
+  # order IS stable - and the round's transcript recorded exactly this order
+  # (`zone:(sujcww,lnzequ)`), which krikri used to miss by echoing the
+  # declared one. expected.out of the 2621 corpus case replays it end to end.
+  it "takes CPython's set order of the ignored zones when the hash seed is pinned" do
+    stub = firewalld_zone_stub
+
+    result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["lnzequ", "sujcww"])},
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "0"}, collection_version: "2.1.0")
+
+    result["undefined_zones"].as_a.map(&.as_s).must_equal(%w[sujcww lnzequ])
+    result["warnings"].as_a[0].as_s.must_equal(
+      "Please note: zone:(sujcww,lnzequ) have been ignored in the gathering process.")
+
+    # Issue #1813's own three names, the round's other divergent row:
+    # CPython 3.13 with a zeroed secret iterates this set as
+    # gwzylc, kotoaj, mvlofi - what real printed.
+    chaos = PluginSpecHelper.run("firewalld_info",
+      {"zones" => %(["kotoaj", "mvlofi", "gwzylc"])},
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "0"}, collection_version: "2.1.0")
+    chaos["undefined_zones"].as_a.map(&.as_s).must_equal(%w[gwzylc kotoaj mvlofi])
+    chaos["warnings"].as_a[0].as_s.must_equal(
+      "Please note: zone:(gwzylc,kotoaj,mvlofi) have been ignored in the gathering process.")
+  end
+
+  # set(specified_zones) collapses a repeated zone, so real reports it once.
+  # Order-independent, so this holds under either seed (issue #2621).
+  it "collapses a zone declared twice the way set() does" do
+    stub = firewalld_zone_stub
+
+    {"0", "4242"}.each do |seed|
+      result = PluginSpecHelper.run("firewalld_info",
+        {"zones" => %(["public", "public", "trusted"])},
+        env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => seed}, collection_version: "2.1.0")
+
+      # The repeat collapses; the surviving order is the set's, which the
+      # next test pins per seed.
+      result["collected_zones"].as_a.map(&.as_s).sort!.must_equal(%w[public trusted])
+      result["undefined_zones"].as_a.must_equal([] of JSON::Any)
+      result.as_h.has_key?("warnings").must_equal(false)
+    end
+
+    repeated = PluginSpecHelper.run("firewalld_info",
+      {"zones" => %(["wibble", "wibble"])},
+      env: {"PYTHONPATH" => stub, "PYTHONHASHSEED" => "4242"}, collection_version: "2.1.0")
+    repeated["undefined_zones"].as_a.map(&.as_s).must_equal(["wibble"])
+    repeated["warnings"].as_a[0].as_s.must_equal(
+      "Please note: zone:(wibble) have been ignored in the gathering process.")
+  end
+
+  # exit_json POPS the module's `warnings` kwarg and only re-adds the list
+  # when the module collected one (AnsibleModule._return_formatted), so a run
+  # that ignored no zone registers NO `warnings` key. krikri used to register
+  # an empty list, which `{{ result | to_json }}` shows byte for byte
+  # (issue #2621).
+  it "registers no warnings key when no zone was ignored" do
+    stub = firewalld_zone_stub
+
+    clean = PluginSpecHelper.run("firewalld_info", {"zones" => %(["public"])},
+      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
+    falsey?(clean["failed"]?.try(&.as_bool)).must_equal(true)
+    clean.as_h.has_key?("warnings").must_equal(false)
+    # ...and the module's own result keys keep their insertion order around
+    # the hole it leaves.
+    clean.as_h.keys.first(5).must_equal([
+      "changed", "active_zones", "collected_zones", "undefined_zones", "firewalld_info",
+    ])
+
+    ignored = PluginSpecHelper.run("firewalld_info", {"zones" => %(["public", "nibble"])},
+      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
+    ignored.as_h.has_key?("warnings").must_equal(true)
+    ignored.as_h.keys.first(6).must_equal([
+      "changed", "active_zones", "collected_zones", "undefined_zones", "warnings",
+      "firewalld_info",
+    ])
+  end
+
+  # AnsibleModule.deprecate builds its entry as msg, collection_name, version,
+  # deprecator, which is the order a registered `{{ result | to_json }}` shows;
+  # this helper emitted collection_name/deprecator first (issue #2621 - the
+  # same entry in mount.cr's identical helper already had it right).
+  it "builds the exit_json warnings deprecation entry in deprecate()'s key order" do
+    stub = firewalld_zone_stub
+
+    result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["public"])},
+      env: {"PYTHONPATH" => stub}, collection_version: "2.1.0")
+
+    entry = result["deprecations"].as_a[1].as_h
+    entry["msg"].as_s.must_equal("Passing `warnings` to `exit_json` or `fail_json` is deprecated.")
+    entry.keys.must_equal(%w[msg collection_name version deprecator])
+    entry["deprecator"].as_h.keys.must_equal(%w[resolved_name type])
   end
 
   # Same release split, but over the host's own firewalld stack rather than
@@ -273,10 +384,14 @@ describe "firewalld_info plugin" do
 
     result = PluginSpecHelper.run("firewalld_info", {"zones" => %(["public"])})
     keys = result.as_h.keys
-    keys.first(6).must_equal([
-      "changed", "active_zones", "collected_zones", "undefined_zones",
-      "warnings", "firewalld_info",
+    # No msg key on a success exit_json, no `warnings` list when no zone was
+    # ignored (exit_json drops an empty one), and the module's own kwargs in
+    # its own insertion order around them (issue #2621).
+    keys.first(5).must_equal([
+      "changed", "active_zones", "collected_zones", "undefined_zones", "firewalld_info",
     ])
+    keys.includes?("msg").must_equal(false)
+    keys.includes?("warnings").must_equal(false)
   end
 
   # With no system-bus daemon listening, firewalld's FirewallClient wraps the
