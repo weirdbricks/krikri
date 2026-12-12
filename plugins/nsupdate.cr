@@ -162,37 +162,201 @@ module Krikri
       changed ? "DNS record #{state == "absent" ? "removed" : "created/updated"}" : "no change needed"
     end
 
-    # The Ansible module resolves the server parameter up front: a literal
-    # address is used as-is, anything else is looked up as a NAME and the
-    # queries then go to the addresses it returned. A name with no AAAA/A
-    # answer fails the task before any TSIG, zone or record work, and the
-    # later record operations see the resolved addresses, not the name.
+    # The Ansible module resolves the server parameter up front through
+    # dnspython's resolver (AAAA first, then A), not getaddrinfo: a literal
+    # address is used as-is, anything else is asked of the resolv.conf
+    # nameservers as a wire name and the queries then go to the addresses
+    # it returned. That choice is observable twice over - names such as
+    # 19 or 127.0.1 are NUMERIC SHORTHANDS to getaddrinfo (0.0.0.19,
+    # 127.0.0.1) but plain labels to dnspython, and a resolver that errors
+    # (timeout, REFUSED) surfaces dnspython's own NoNameservers text where
+    # getaddrinfo can only offer gai_strerror. Suppressing NXDOMAIN/
+    # NoAnswer per rdatatype leaves the module's "Failed to resolve"
+    # failure; any other DNSException is wrapped as "DNS resolution
+    # error".
     private def resolve_server(server : String) : (Array(String) | PluginResult)
       return [server] if ip_literal?(server)
-      # Python's ipaddress rejects 19, 127.0.1 and 1.2.3.04 as literals (none
-      # of them is a four-strict-octet IPv4 address), so the module asks DNS
-      # for them as names - where they never exist. getaddrinfo would instead
-      # read them as the shorthands 0.0.0.19 / 127.0.0.1 / 1.2.3.4 and happily
-      # query those, so that shape is pinned to the module's outcome.
-      return unresolvable_server(server, nil) if digits_and_dots?(server)
 
+      return unresolvable_server(server) if server.empty?
+      nameservers = resolver_nameservers
+      absolute = server.ends_with?(".") ? server : "#{server}."
       addresses = [] of String
-      failure = nil.as(Socket::Addrinfo::Error?)
-      # AAAA first, then A - the order the module builds its address list in.
-      # One family having no answer is not a failure: the module suppresses
-      # NXDOMAIN/NoAnswer per rdatatype and keeps what the other one returned.
-      [Socket::Family::INET6, Socket::Family::INET].each do |family|
-        begin
-          Socket::Addrinfo.udp(server, 53, family, @query_timeout.seconds).each do |addrinfo|
-            addresses << addrinfo.ip_address.address
-          end
-        rescue e : Socket::Addrinfo::Error
-          failure = e
+      # Per-rdtype outcomes in AAAA, A order, for the failure below when
+      # neither yields an address: a suppressed NXDOMAIN/NoAnswer alone
+      # is the module's unresolvable failure, an erroring rdtype is its
+      # DNS-resolution-error line.
+      outcomes = [] of String
+      [28, 1].each do |qtype|
+        outcome = resolve_server_rdtype(absolute, qtype, nameservers)
+        if outcome.is_a?(Array(String))
+          addresses.concat(outcome)
+        else
+          outcomes << outcome.as(String)
         end
       end
 
       return addresses unless addresses.empty?
-      unresolvable_server(server, failure)
+      # dnspython raises on the FIRST erroring rdtype (AAAA here), so its
+      # text - when one exists - is the one Ansible prints.
+      error = outcomes.find { |text| text.starts_with?("!") }
+      return unresolvable_server(server) unless error
+      PluginResult.new(changed: false, failed: true,
+        msg: "DNS resolution error for server '#{server}': #{error.not_nil![1..]}")
+    end
+
+    # One dnspython Resolver.resolve() over UDP: walks the resolv.conf
+    # nameservers in order, retrying the whole set with backoff until the
+    # 5s lifetime expires (dnspython's defaults), collecting each
+    # attempt's error in NoNameservers order. NOERROR with values is the
+    # address list; NOERROR without (NoAnswer) and NXDOMAIN are the
+    # suppressed shapes ("?" / "N"); any other rcode, a timeout, or a
+    # socket error is an "!..." error entry, and exhausting the
+    # nameservers raises the "!All nameservers failed..." text.
+    private def resolve_server_rdtype(absolute : String, qtype : Int32, nameservers : Array(String)) : (Array(String) | String)
+      if nameservers.empty?
+        # dnspython's Resolver() reads an empty nameserver list from a
+        # resolv.conf that names none (or that is unreadable), and every
+        # resolve then raises NoNameservers with no server lines.
+        return "!All nameservers failed to answer the query #{absolute} IN #{qtype == 28 ? "AAAA" : "A"}: "
+      end
+      question = "#{absolute} IN #{qtype == 28 ? "AAAA" : "A"}"
+      errors = [] of String
+      live = nameservers.dup
+      deadline = Time.utc + 5.seconds
+      backoff = 0.1
+      until live.empty?
+        live.dup.each do |nameserver|
+          return "!The resolution lifetime expired after 5.000 seconds: #{errors.join("; ")}" if Time.utc >= deadline
+          remaining = deadline - Time.utc
+          timeout = remaining < 2.0.seconds ? remaining : 2.0.seconds
+          begin
+            response = query_nameserver(nameserver, absolute, qtype, timeout)
+            case (parsed = PluginHelpers::NsupdateMessage.parse_response(response)).rcode
+            when 0
+              values = parsed.answer.compact_map do |record|
+                next nil unless record.type_code == qtype
+                format_rdata_address(qtype, record.rdata)
+              end
+              return "?" if values.empty?
+              return values
+            when 3
+              return "N"
+            else
+              wording = PluginHelpers::NsupdateMessage.rcode_to_text(parsed.rcode)
+              live.delete(nameserver)
+            end
+          rescue IO::TimeoutError
+            wording = "The DNS operation timed out."
+          rescue e : PluginHelpers::NsupdateMessage::WireError
+            # A truncated/garbled reply is what dnspython records for a
+            # response it cannot parse; keep its wording shape.
+            wording = e.message.not_nil!
+            live.delete(nameserver)
+          rescue e
+            wording = python_socket_error(e)
+            live.delete(nameserver) if e.as?(Socket::Error)
+          end
+          errors << "Server Do53:#{nameserver}@53 answered #{wording}"
+        end
+        sleep(backoff.seconds) if Time.utc < deadline && !live.empty?
+        backoff = backoff * 2 <= 2.0 ? backoff * 2 : 2.0
+      end
+      "!All nameservers failed to answer the query #{question}: #{errors.join("; ")}"
+    end
+
+    private def query_nameserver(nameserver : String, absolute : String, qtype : Int32, timeout : Time::Span) : Bytes
+      id = new_id
+      message = PluginHelpers::NsupdateMessage.build_query(id, absolute, qtype, nil)
+      socket = UDPSocket.new
+      begin
+        socket.connect(nameserver, 53)
+        socket.read_timeout = timeout
+        socket.write_timeout = timeout
+        loop do
+          socket.write(message)
+          socket.flush
+          buffer = Bytes.new(65535)
+          received = socket.read(buffer)
+          next if received < 2
+          # A reply minted for another question is dropped by dnspython's
+          # select loop, which keeps waiting out the attempt - so do we.
+          next unless ((buffer[0].to_u16 << 8) | buffer[1]) == id
+          return buffer[0, received]
+        end
+      ensure
+        socket.close
+      end
+    end
+
+    # The nameserver addresses dnspython's Resolver() takes from
+    # /etc/resolv.conf (its default: a file that names none yields an
+    # empty list, whose resolves raise NoNameservers immediately).
+    private def resolver_nameservers : Array(String)
+      servers = [] of String
+      begin
+        File.each_line("/etc/resolv.conf") do |line|
+          fields = line.split("#", 2).first.split(";").first.split
+          servers << fields[1] if fields.size >= 2 && fields[0] == "nameserver"
+        end
+      rescue
+      end
+      servers
+    rescue
+      [] of String
+    end
+
+    private def format_rdata_address(qtype : Int32, rdata : Bytes) : String?
+      if qtype == 1
+        return nil unless rdata.size == 4
+        rdata.map(&.to_s).join(".")
+      else
+        return nil unless rdata.size == 16
+        format_ipv6(rdata)
+      end
+    end
+
+    # Python's IPv6Address.compressed: the longest run of two or more
+    # zero fields becomes "::" (the first such run on a tie).
+    private def format_ipv6(rdata : Bytes) : String
+      fields = Array(Int32).new(8) { |i| (rdata[i * 2].to_i32 << 8) | rdata[i * 2 + 1].to_i32 }
+      best_start, best_len = -1, 0
+      i = 0
+      while i < 8
+        if fields[i] == 0
+          j = i
+          while j < 8 && fields[j] == 0
+            j += 1
+          end
+          if j - i > best_len
+            best_start, best_len = i, j - i
+          end
+          i = j
+        else
+          i += 1
+        end
+      end
+      best_len = 0 if best_len < 2
+      parts = [] of String
+      i = 0
+      while i < 8
+        if i == best_start
+          parts << ""
+          i += best_len
+          parts << "" if i >= 8
+        else
+          parts << fields[i].to_s(16)
+          i += 1
+        end
+      end
+      joined = parts.join(":")
+      joined = ":#{joined}" if best_start == 0 && !joined.starts_with?("::")
+      joined
+    end
+
+    private def python_socket_error(e : Exception) : String
+      errno = e.as?(Socket::Error).try(&.os_error).as?(Errno)
+      return e.message.not_nil! unless errno
+      PluginHelpers::SocketConnect.python_error_text(errno)
     end
 
     # Python's ipaddress.ip_address: four decimal IPv4 octets (no leading
@@ -202,37 +366,9 @@ module Krikri
       !Socket::IPAddress.parse_v4_fields?(value).nil? || !Socket::IPAddress.parse_v6_fields?(value).nil?
     end
 
-    private def digits_and_dots?(value : String) : Bool
-      !value.empty? && value.each_char.all? { |char| char.ascii_number? || char == '.' }
-    end
-
-    private def unresolvable_server(server : String, failure : Socket::Addrinfo::Error?) : PluginResult
-      code = failure.try(&.os_error).as?(Errno).try(&.value)
-      # EAI_NONAME is what dnspython's suppressed NXDOMAIN/NoAnswer leaves
-      # behind - no address at all. EAI_NODATA ("No address associated with
-      # hostname", what glibc returns for an EMPTY name and for a host that
-      # exists without records of that type) is the same suppressed-NoAnswer
-      # shape, live-verified on this host (dnspython raises NoAnswer for
-      # `resolve('')`, so the module reports its own unresolvable failure).
-      # Any other resolver failure (a dead nameserver, no resolver
-      # configured) is an error the module surfaces on its own "DNS
-      # resolution error" line.
-      if code.nil? || code == LibC::EAI_NONAME || code == LibC::EAI_NODATA
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Failed to resolve server '#{server}' to an IP address")
-      end
-
+    private def unresolvable_server(server : String) : PluginResult
       PluginResult.new(changed: false, failed: true,
-        msg: "DNS resolution error for server '#{server}': #{python_resolver_error(code)}")
-    end
-
-    # Python's str(socket.gaierror) - "[Errno -3] Temporary failure in name
-    # resolution" - for the resolver-outage case, whose dnspython wording
-    # (LifetimeTimeout) embeds timing and server detail no reimplementation
-    # can reproduce. Built from the same host's gai_strerror, like the
-    # urlopen DNS text in SocketConnect.
-    private def python_resolver_error(code : Int32) : String
-      "[Errno #{code}] #{String.new(LibC.gai_strerror(code))}"
+        msg: "Failed to resolve server '#{server}' to an IP address")
     end
 
     private def build_tsig(key_algorithm : String) : (PluginHelpers::NsupdateMessage::Tsig | PluginResult | Nil)
