@@ -29,27 +29,34 @@ module Krikri
         end
       end
 
-      # Applies state to *lines*. Returns the (possibly new) line list
-      # and whether anything changed - including the Ansible module's
-      # quirk that creating a previously-missing file counts as a
-      # change on its own (state=absent against a missing file still
-      # reports changed=true in Ansible, because the file got
-      # created).
-      def self.apply(lines : Array(String)?, module_name : String, state : String) : {Array(String), Bool}
+      # Applies state to *lines*. Returns the (possibly new) line list,
+      # whether anything changed - including the Ansible module's quirk
+      # that creating a previously-missing file counts as a change on
+      # its own (state=absent against a missing file still reports
+      # changed=true in Ansible, because the file got created) - and
+      # the module's own `is_blacklisted` value. That value is SET by
+      # the state handlers (present sets it true, absent sets it
+      # false) rather than re-matched against the final lines, so a
+      # name whose line can't round-trip the stripped match (empty,
+      # trailing whitespace) still reports true after a present -
+      # live-verified against Ansible 2.21.6 (issue #2561).
+      def self.apply(lines : Array(String)?, module_name : String, state : String) : {Array(String), Bool, Bool}
         file_created = lines.nil?
         current = lines || [] of String
 
         new_lines = current
         changed = file_created
+        is_blacklisted = blacklisted?(current, module_name)
 
         case state
         when "present"
-          unless blacklisted?(current, module_name)
+          unless is_blacklisted
             new_lines = current + ["blacklist #{module_name}"]
             changed = true
           end
+          is_blacklisted = true
         when "absent"
-          if blacklisted?(current, module_name)
+          if is_blacklisted
             regex = pattern(module_name)
             new_lines = current.reject do |line|
               stripped = line.strip
@@ -58,9 +65,10 @@ module Krikri
             end
             changed = true
           end
+          is_blacklisted = false
         end
 
-        {new_lines, changed}
+        {new_lines, changed, is_blacklisted}
       end
 
       # The module's --diff payload: module_helper's VarDict diff over the
