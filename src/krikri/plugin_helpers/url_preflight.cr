@@ -39,12 +39,15 @@ module Krikri
     # creates:/removes: skip) runs even earlier - see the call sites.
     #
     # Deliberately NOT emulated: the content-level OpenSSL errors a
-    # non-PEM (or empty) ca_path/client_cert raises ("[SSL] PEM lib
-    # (_ssl.c:4093)", "[X509: NO_CERTIFICATE_OR_CRL_FOUND] ...") - those
-    # carry CPython source line numbers and vary per interpreter build,
-    # so matching them would be guesswork. A readable file of any content
-    # passes the preflight and fails (or works) at handshake time, exactly
-    # as the real request would.
+    # non-PEM (or empty) ca_path raises ("[X509:
+    # NO_CERTIFICATE_OR_CRL_FOUND] ...") - those carry CPython source
+    # line numbers and vary per interpreter build, so matching them
+    # would be guesswork. The client chain is the exception (issue
+    # #2666): make_context loads it on EVERY request, http included, so
+    # a chain load_cert_chain rejects fails the task before urllib
+    # parses the URL; the 4093/4114 split between the cert read and the
+    # key read is pinned to the CPython build this host's ansible runs
+    # (the same pin #certificate_verify_reason's _ssl.c:1147 makes).
     module URLPreflight
       # How the calling module has to shape its own result around the
       # message - the three handlers above do NOT produce the same keys.
@@ -280,15 +283,52 @@ module Krikri
         # client_key alone has its file never opened by Ansible
         # (live-verified vs 2.19.11: get_url with only a missing client_key:
         # still reaches the request).
-        chain_files = client_cert ? [client_cert, client_key] : [] of String?
-        chain_error = chain_files.each do |path|
-          next unless path
-          if error = file_error(path)
-            break connection_failure(error)
+        if client_cert
+          if error = file_error(client_cert)
+            return connection_failure(error)
+          end
+          if client_key && (error = file_error(client_key))
+            return connection_failure(error)
+          end
+          # Content, not just existence: load_cert_chain reads the file
+          # here even for a plain http:// URL, so junk fails before the
+          # request (issue #2666). An unreadable-or-absent file was
+          # already answered above with its OSError wording.
+          if (ssl_error = client_chain_ssl_error(client_cert, client_key))
+            return connection_failure(ssl_error)
           end
         end
-        return chain_error if chain_error
 
+        nil
+      end
+
+      # load_cert_chain's verdict, asked of libssl directly so the
+      # classification follows the actual parse: no BEGIN CERTIFICATE
+      # block (junk, empty, DER, a bare key) is CPython's certificate
+      # read failing at _ssl.c:4093; a certificate that parses but whose
+      # key (separate file, or the one bundled in the same file) is
+      # absent, unparsable or mismatched fails at the key read,
+      # _ssl.c:4114. Both line numbers are this host's CPython 3.13
+      # build's (live-verified vs ansible-core 2.21.6); they move
+      # between interpreter builds, so a target on another build may
+      # print a different number for the same failure.
+      private def self.client_chain_ssl_error(client_cert : String, client_key : String?) : String?
+        context = OpenSSL::SSL::Context::Client.new
+        begin
+          context.certificate_chain = client_cert
+        rescue
+          return "[SSL] PEM lib (_ssl.c:4093)"
+        end
+        # load_cert_chain reads the KEY file before parsing it against
+        # the certificate: a junk cert with a junk key still fails at
+        # the certificate read (4093, live-verified), while a parsed
+        # cert whose key is junk, absent or mismatched fails here.
+        key_path = client_key || client_cert
+        begin
+          context.private_key = key_path
+        rescue
+          return "[SSL] PEM lib (_ssl.c:4114)"
+        end
         nil
       end
 

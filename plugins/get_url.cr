@@ -568,7 +568,13 @@ module Krikri
         PluginResult.new(changed: false, failed: true,
           msg: "failed to create temporary content file: #{ex.reason}", elapsed: elapsed)
       else
-        PluginResult.new(changed: false, failed: true, msg: ex.info_msg, url: url, dest: dest, elapsed: elapsed)
+        if ex.status_code == -1
+          # urls.py's ValueError branch (ftp timeout=0): fail_json(msg,
+          # **info) with info={url, status:-1} - no dest/elapsed keys.
+          PluginResult.new(changed: false, failed: true, msg: ex.info_msg, url: url, status: -1)
+        else
+          PluginResult.new(changed: false, failed: true, msg: ex.info_msg, url: url, dest: dest, elapsed: elapsed)
+        end
       end
     end
 
@@ -1000,6 +1006,23 @@ module Krikri
       # the bytes through the same tmp_path so checksum verification,
       # changed-comparison and the atomic move stay shared.
       if ftp = ftp_url_parts(url)
+        # ftplib refuses timeout=0 outright ("Non-blocking socket
+        # (timeout=0) is not supported" - urls.py's ValueError branch,
+        # status -1, url only) before any connection is attempted, and
+        # only once ftp_open has resolved the host, so an unresolvable
+        # name still reports its gaierror first.
+        if timeout_span.zero? && !ftp.host.empty?
+          begin
+            Socket::Addrinfo.resolve(ftp.host, ftp.port, Socket::Family::UNSPEC, Socket::Type::STREAM, Socket::Protocol::TCP) { |_| }
+          rescue ex : Socket::Addrinfo::Error
+            raise ftp_url_error(ftp_gaierror_str(ex) || ex.message.to_s)
+          end
+          raise PluginHelpers::HTTPDownload::FetchError.new(
+            PluginHelpers::HTTPDownload::FetchError::Kind::UrlError,
+            "Non-blocking socket (timeout=0) is not supported",
+            status_code: -1,
+          )
+        end
         return ftp_download(ftp, url, tmp_path, download_options(url, force, last_mod_time))
       end
 
@@ -1051,10 +1074,8 @@ module Krikri
       return nil unless url.starts_with?("ftp:")
       uri = URI.parse(url)
       return nil unless uri.scheme == "ftp"
-      # getaddrinfo on an empty host fails with EAI_NONAME on glibc, and
-      # python's create_connection turns that into exactly the gaierror
-      # repr the DNS-failure branch below produces - so an ftp:// URL
-      # without a host reports the same thing, not a Crystal-only shape.
+      # An empty host is kept as "" here; ftp_download answers it with
+      # ftp_open's own "ftp error: no host given" before resolving.
       FtpTarget.new(
         host: uri.host || "",
         port: uri.port || 21,
@@ -1065,6 +1086,12 @@ module Krikri
     end
 
     private def ftp_download(target : FtpTarget, url : String, tmp_path : String, options : PluginHelpers::HTTPDownload::Options) : PluginHelpers::HTTPDownload::Result
+      # urllib's ftp_open raises URLError('ftp error: no host given') for
+      # an empty host BEFORE any resolution attempt - the one string that
+      # literally carries the "ftp error:" prefix.
+      if target.host.empty?
+        raise ftp_url_error("ftp error: no host given")
+      end
       control : Socket? = nil
       begin
         control = ftp_connect(target.host, target.port, options.connect_timeout)
@@ -1073,12 +1100,16 @@ module Krikri
         ftp_transfer(control, target, tmp_path, options.connect_timeout)
       rescue ex
         control.try(&.close)
-        # Only the failures urllib itself wraps into "ftp error: %r"
-        # (ftplib.all_errors: socket errors, timeouts, EOF) get the python
-        # shape; anything else (a staging write failure, say) is not an
-        # ftplib error and keeps its own exception.
-        if repr = ftp_exception_repr(ex, target)
-          raise ftp_fetch_error(repr)
+        # FTPHandler wraps ftplib.all_errors as URLError(exp), and urllib
+        # prints URLError's reason with str(), not repr() - so socket
+        # failures come out as "[Errno 111] Connection refused" and
+        # ftplib reply failures as the bare reply text, with no
+        # "ftp error:" prefix at all (live-verified vs ansible-core
+        # 2.21.6: refused connect, DNS failure, 530 and EOF alike).
+        # Anything else (a staging write failure, say) is not an ftplib
+        # error and keeps its own exception.
+        if reason = ftp_exception_str(ex, target)
+          raise ftp_url_error(reason)
         end
         raise ex
       end
@@ -1152,76 +1183,58 @@ module Krikri
     private def ftp_connect(host : String, port : Int32, connect_timeout : Time::Span) : Socket
       PluginHelpers::SocketConnect.open(host, port, connect_timeout)
     rescue IO::TimeoutError
-      # python's connect timeout surfaces as socket.timeout, whose repr is
-      # the bare "timeout('timed out')" - not TimeoutError, even though
-      # 3.10+ aliases them (observed on rocky python 3.9).
-      raise ftp_fetch_error("timeout('timed out')")
+      raise ftp_url_error("timed out")
     rescue ex : Socket::Addrinfo::Error
-      raise ftp_fetch_error(ftp_gaierror_repr(ex) || "OSError('#{ex.message}')")
+      raise ftp_url_error(ftp_gaierror_str(ex) || ex.message.to_s)
     rescue ex : Socket::ConnectError
       errno = ex.os_error.as?(Errno) || PluginHelpers::SocketConnect.probe_errno(host, port)
-      raise ftp_fetch_error(errno ? ftp_oserror_repr(errno) : "OSError('#{ex.message}')")
+      raise ftp_url_error(errno ? ftp_oserror_str(errno) : ex.message.to_s)
     end
 
-    # repr() of the python exception a given failure becomes inside
-    # FTPHandler's "ftp error: %r" wrapping: ConnectionRefusedError(111,
-    # 'Connection refused') for a refused connect, timeout('timed out')
-    # for a timeout, gaierror(-2, ...) for a name-resolution failure.
-    # Nil when the exception is not one urllib would have wrapped, so the
-    # caller keeps the original.
-    private def ftp_exception_repr(ex : Exception, target : FtpTarget) : String?
+    # str() of the python exception a given failure becomes inside
+    # FTPHandler's URLError(exp) wrapping: "[Errno 111] Connection
+    # refused" for a refused connect, "timed out" for a timeout,
+    # "[Errno -2] Name or service not known" for a name-resolution
+    # failure. Nil when the exception is not one urllib would have
+    # wrapped, so the caller keeps the original.
+    private def ftp_exception_str(ex : Exception, target : FtpTarget) : String?
       case ex
       when PluginHelpers::HTTPDownload::FetchError
         nil
       when IO::TimeoutError
-        "timeout('timed out')"
+        "timed out"
       when Socket::Addrinfo::Error
-        ftp_gaierror_repr(ex) || "OSError('#{ex.message}')"
+        ftp_gaierror_str(ex) || ex.message.to_s
       when Socket::ConnectError
         errno = ex.os_error.as?(Errno) || PluginHelpers::SocketConnect.probe_errno(target.host, target.port)
-        errno ? ftp_oserror_repr(errno) : "OSError('#{ex.message}')"
+        (errno ? ftp_oserror_str(errno) : ex.message.to_s)
       when Socket::Error
         # A read/write failure on an established control or data socket
         # (reset, broken pipe): ftplib.all_errors includes OSError, so
         # urllib wraps these exactly like a connect failure.
-        ex.os_error.as?(Errno).try { |errno| ftp_oserror_repr(errno) }
+        ex.os_error.as?(Errno).try { |errno| ftp_oserror_str(errno) }
       end
     end
 
-    private def ftp_gaierror_repr(ex : Socket::Addrinfo::Error) : String?
+    private def ftp_gaierror_str(ex : Socket::Addrinfo::Error) : String?
       code = ex.os_error.as?(Errno).try(&.value.to_i32)
       return nil if code.nil? || code >= 0
-      "gaierror(#{code}, '#{String.new(LibC.gai_strerror(code))}')"
+      "[Errno #{code}] #{String.new(LibC.gai_strerror(code))}"
     rescue
       nil
     end
 
-    private def ftp_oserror_repr(errno : Errno) : String
-      # An ETIMEDOUT errno on the socket layer is what python surfaces as
-      # socket.timeout ("timeout('timed out')") - urllib's own timeout
-      # fires first, so the errno form never makes it out.
-      return "timeout('timed out')" if errno.etimedout?
-      "#{ftp_oserror_class(errno)}(#{errno.value}, '#{errno.message}')"
+    private def ftp_oserror_str(errno : Errno) : String
+      return "timed out" if errno.etimedout?
+      PluginHelpers::SocketConnect.python_error_text(errno)
     end
 
-    # python's OSError subclass for an errno - only a few errnos get a
-    # dedicated class at all; EHOSTUNREACH and friends stay plain OSError
-    # (unlike the str()-form helper in PluginHelpers::SocketConnect, whose class name is
-    # never part of the message it builds).
-    private def ftp_oserror_class(errno : Errno) : String
-      case errno
-      when .econnrefused? then "ConnectionRefusedError"
-      when .econnreset?   then "ConnectionResetError"
-      when .epipe?        then "BrokenPipeError"
-      when .eacces?       then "PermissionError"
-      else                     "OSError"
-      end
-    end
-
-    private def ftp_fetch_error(reason : String) : PluginHelpers::HTTPDownload::FetchError
+    # urllib's URLError text for an ftp failure: str() of the wrapped
+    # exception (or, for the no-host case, ftp_open's own string).
+    private def ftp_url_error(reason : String) : PluginHelpers::HTTPDownload::FetchError
       PluginHelpers::HTTPDownload::FetchError.new(
         PluginHelpers::HTTPDownload::FetchError::Kind::UrlError,
-        "Request failed: <urlopen error ftp error: #{reason}>"
+        "Request failed: <urlopen error #{reason}>"
       )
     end
 
@@ -1229,8 +1242,9 @@ module Krikri
       io << command << "\r\n"
     end
 
-    # Reads one FTP reply line ("NNN text"); nil at EOF (a control
-    # connection that closed under us - ftplib's own EOFError case).
+    # Reads one FTP reply line ("NNN text"); nil at EOF. ftplib's EOF
+    # surfaces as EOFError(), whose str() is "" - so a peer that hung up
+    # reports "<urlopen error >" (live-verified vs ansible-core 2.21.6).
     private def ftp_read_line(io : IO) : String?
       line = io.gets('\n')
       return nil unless line
@@ -1240,11 +1254,11 @@ module Krikri
     # Reads a complete reply, absorbing multiline responses ("NNN-..."
     # continuations until the "NNN " terminator), and returns code + text.
     private def ftp_reply(io : IO) : {Int32, String}
-      line = ftp_read_line(io) || raise ftp_fetch_error("EOFError()")
-      raise ftp_fetch_error("error_proto('#{ftp_repr_escape(line)}')") unless line.matches?(/\A\d{3}[ -]/)
+      line = ftp_read_line(io) || raise ftp_url_error("")
+      raise ftp_url_error(line) unless line.matches?(/\A\d{3}[ -]/)
       code = line[0..2].to_i
       while line[3] == '-'
-        line = ftp_read_line(io) || raise ftp_fetch_error("EOFError()")
+        line = ftp_read_line(io) || raise ftp_url_error("")
       end
       text = line.size > 4 ? line[4..] : ""
       {code, text}
@@ -1254,26 +1268,19 @@ module Krikri
       ftp_reply_error(code, text) if code >= 400
     end
 
-    # ftplib's getresp maps the reply's leading digit to its error class:
-    # 4xx -> error_temp, 5xx -> error_perm, with the full reply line as
-    # the message - so the repr carries "550 ..." inside the quotes.
+    # ftplib's getresp maps the reply's leading digit to its error class
+    # (4xx error_temp, 5xx error_perm), but URLError prints str(), which
+    # for those classes is just the full reply line ("530 Login
+    # incorrect") - the class name never reaches the output.
     private def ftp_reply_error(code : Int32, text : String) : NoReturn
-      cls = code >= 500 ? "error_perm" : "error_temp"
-      raise ftp_fetch_error("#{cls}('#{code} #{ftp_repr_escape(text)}')")
-    end
-
-    # python repr's single-quote escaping of the text inside the error
-    # reprs; the block form avoids gsub's backreference processing of the
-    # replacement string.
-    private def ftp_repr_escape(text : String) : String
-      text.gsub("'") { "\\'" }
+      raise ftp_url_error("#{code} #{text}")
     end
 
     # parse227's "(h1,h2,h3,h4,p1,p2)" form; anything else is
-    # error_proto in ftplib, kept here for the same reason.
+    # error_proto in ftplib, whose str() is the offending text itself.
     private def ftp_pasv_port(text : String) : Int32
       m = text.match(/\((\d+),(\d+),(\d+),(\d+),(\d+),(\d+)\)/) ||
-          raise ftp_fetch_error("error_proto('#{ftp_repr_escape(text)}')")
+          raise ftp_url_error(text)
       m[5].to_i * 256 + m[6].to_i
     end
 

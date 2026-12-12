@@ -62,6 +62,11 @@ private GET_URL_TEST_SERVER = HTTP::Server.new do |context|
   when "/redirect.txt"
     context.response.status_code = 302
     context.response.headers["Location"] = "/file.txt"
+  when "/loop.txt"
+    # A self-redirect: urllib's loop detector refuses the 5th visit and
+    # raises HTTPError(302, inf_msg + reason) (issue #2666).
+    context.response.status_code = 302
+    context.response.headers["Location"] = "/loop.txt"
   when "/redirect-308.txt"
     context.response.status_code = 308
     context.response.headers["Location"] = "/file.txt"
@@ -1168,6 +1173,24 @@ describe "get_url plugin" do
       File.delete(dest) if dest && File.exists?(dest)
     end
 
+    it "resolves a scheme-less proxy value as an authority, like urllib (issue #2666)" do
+      # urllib's _parse_proxy reads "not-a-url" as a host:port authority
+      # and resolves that host ([Errno -2]); an opaque-URI parse resolved
+      # "" instead ([Errno -5]). The assertion is on the errno text only:
+      # the resolver's latency (and with it elapsed) varies per run.
+      dest = File.tempname("get-url-spec")
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest,
+        "_environment" => {"http_proxy" => "not-a-url-2666.invalid"}.to_json,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_include("[Errno -2] Name or service not known")
+      File.exists?(dest).must_equal(false)
+    ensure
+      File.delete(dest) if dest && File.exists?(dest)
+    end
+
     it "reports a refused connect with fetch_url's URLError text and no status_code" do
       dest = File.tempname("get-url-spec")
       closed_server = TCPServer.new("127.0.0.1", 0)
@@ -1938,6 +1961,32 @@ describe "get_url plugin" do
     result["url"].as_s.must_equal("#{GET_URL_TEST_BASE}/redirect-308-noloc.txt")
     result["dest"].as_s.must_equal(dest)
     result["elapsed"].as_i.must_equal(0)
+    File.exists?(dest).must_equal(false)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "reports a redirect loop as HTTPError with status_code and response (issue #2666)" do
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/loop.txt", "dest" => dest})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Request failed")
+    result["status_code"].as_i.must_equal(302)
+    result["response"].as_s.must_equal("HTTP Error 302: The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\nFound")
+    result["url"].as_s.must_equal("#{GET_URL_TEST_BASE}/loop.txt")
+    result["dest"].as_s.must_equal(dest)
+    File.exists?(dest).must_equal(false)
+  ensure
+    File.delete(dest) if dest && File.exists?(dest)
+  end
+
+  it "reports timeout: 0 as EINPROGRESS over http (issue #2666)" do
+    dest = File.tempname("get-url-spec")
+    result = PluginSpecHelper.run("get_url", {"url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "timeout" => "0"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Request failed: <urlopen error [Errno 115] Operation now in progress>")
     File.exists?(dest).must_equal(false)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
@@ -2742,6 +2791,26 @@ describe "get_url plugin" do
       File.delete(dest) if dest && File.exists?(dest)
     end
 
+    it "fails a junk client_cert over plain http before the request (issue #2666)" do
+      # make_context loads the chain on every request, http included, so
+      # a non-PEM cert file fails with CPython's PEM lib text even though
+      # no TLS handshake would ever use it.
+      dest = File.tempname("get-url-spec")
+      junk = PluginSpecHelper.tmp_path("junk-client-cert-#{Random::Secure.hex(4)}.pem")
+      File.write(junk, "not a pem\n")
+      result = PluginSpecHelper.run("get_url", {
+        "url" => "#{GET_URL_TEST_BASE}/file.txt", "dest" => dest, "client_cert" => junk,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.starts_with?("Connection failure: [SSL] PEM lib (_ssl.c:").must_equal(true)
+      result["dest"].as_s.must_equal(dest)
+      File.exists?(dest).must_equal(false)
+    ensure
+      File.delete(dest) if dest && File.exists?(dest)
+      File.delete(junk) if junk && File.exists?(junk)
+    end
+
     it "ignores a client_key that has no client_cert (Ansible never opens it)" do
       # make_context only calls load_cert_chain - the one call that reads
       # the keyfile - when client_cert is set.
@@ -2846,7 +2915,7 @@ end
 # Issue 733 (webofmars.ovh-kernel): the role's get_url task points at
 # ftp://ftp.ovh.net/..., which krikri used to reject with "Unsupported
 # scheme: ftp" where urllib's FTPHandler performs a genuine FTP transfer -
-# and, when the server hangs, fails with "ftp error: timeout('timed out')".
+# and, when the server hangs, fails with "<urlopen error timed out>".
 describe "get_url plugin ftp://" do
   it "downloads over ftp:// through a passive-mode transfer" do
     port = start_ftp_server
@@ -2862,7 +2931,7 @@ describe "get_url plugin ftp://" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "reports a refused control connect as urllib's ftp error wrapping" do
+  it "reports a refused control connect as urllib's URLError(str(OSError)) text" do
     closed_server = TCPServer.new("127.0.0.1", 0)
     closed_port = closed_server.local_address.port
     closed_server.close
@@ -2871,7 +2940,7 @@ describe "get_url plugin ftp://" do
     result = PluginSpecHelper.run("get_url", {"url" => "ftp://127.0.0.1:#{closed_port}/file.txt", "dest" => dest})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Request failed: <urlopen error ftp error: ConnectionRefusedError(111, 'Connection refused')>")
+    result["msg"].as_s.must_equal("Request failed: <urlopen error [Errno 111] Connection refused>")
     result["url"].as_s.must_equal("ftp://127.0.0.1:#{closed_port}/file.txt")
     result["dest"].as_s.must_equal(dest)
     assert_fast_elapsed(result)
@@ -2880,27 +2949,27 @@ describe "get_url plugin ftp://" do
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "reports a 530 login failure as ftplib's error_perm shape" do
+  it "reports a 530 login failure as the bare reply line" do
     port = start_ftp_server(login_ok: false)
     dest = File.tempname("get-url-spec")
 
     result = PluginSpecHelper.run("get_url", {"url" => "ftp://127.0.0.1:#{port}/file.txt", "dest" => dest})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Request failed: <urlopen error ftp error: error_perm('530 Login incorrect')>")
+    result["msg"].as_s.must_equal("Request failed: <urlopen error 530 Login incorrect>")
     File.exists?(dest).must_equal(false)
   ensure
     File.delete(dest) if dest && File.exists?(dest)
   end
 
-  it "reports a 550 missing-file failure as ftplib's error_perm shape" do
+  it "reports a 550 missing-file failure as the bare reply line" do
     port = start_ftp_server(serve_path: "/elsewhere.txt")
     dest = File.tempname("get-url-spec")
 
     result = PluginSpecHelper.run("get_url", {"url" => "ftp://127.0.0.1:#{port}/file.txt", "dest" => dest})
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Request failed: <urlopen error ftp error: error_perm('550 Failed to open file.')>")
+    result["msg"].as_s.must_equal("Request failed: <urlopen error 550 Failed to open file.>")
     File.exists?(dest).must_equal(false)
   ensure
     File.delete(dest) if dest && File.exists?(dest)

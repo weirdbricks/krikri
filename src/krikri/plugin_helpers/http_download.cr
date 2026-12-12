@@ -140,7 +140,7 @@ module Krikri
       # redirects and streaming the raw body byte-for-byte. Returns nil on
       # success; raises FetchError on a response other than 200 (including
       # 304, which Ansible's own url_get handles one branch higher up),
-      # raises on too many redirects, and on an unsupported scheme.
+      # raises HTTPError on a redirect loop, and on an unsupported scheme.
       def self.download(
         url : String,
         dest : String,
@@ -165,11 +165,12 @@ module Krikri
         redirects_left : Int32 = options.max_redirects,
         auth_attempted : Bool = false,
         cookie_jar : CookieJar? = nil,
+        redirect_visited : Hash(String, Int32)? = nil,
       ) : Result
-        raise "too many redirects" if redirects_left < 0
         # fetch_url creates a fresh jar per call (urls.py), so a nil jar
         # here is always the top-level entry; every hop reuses the one jar
         jar = cookie_jar || CookieJar.new
+        visited = redirect_visited || Hash(String, Int32).new
 
         uri = URI.parse(url)
 
@@ -184,13 +185,44 @@ module Krikri
         reject_control_chars(uri.request_target)
 
         proxy = effective_proxy(uri, options)
+        zero_timeout_gate(uri, proxy, options)
         client, request_target, host_header = client_and_target(uri, options, proxy)
         headers = request_headers(options, auth_attempted)
         headers = with_jar_cookies(headers, uri, jar)
         headers = proxied_request_headers(headers, host_header, proxy)
-        hop_response(client, uri, request_target, headers, url, dest, options, redirects_left, auth_attempted, jar)
+        hop_response(client, uri, request_target, headers, url, dest, options, redirects_left, auth_attempted, jar, visited)
       ensure
         close_quietly(client)
+      end
+
+      # timeout: 0 makes urllib's socket non-blocking, so the connect
+      # dies instantly with EINPROGRESS ("<urlopen error [Errno 115]
+      # Operation now in progress>") - on a loopback target the connect
+      # never even gets its chance to complete (live-verified vs
+      # ansible-core 2.21.6). Crystal instead waits on its own timers
+      # and reports a timeout wording ansible never prints. Python
+      # still resolves the host first (an unresolvable name reports its
+      # gaierror, and a host-less URL reports "no host given"), and a
+      # proxied hop resolves the PROXY, so the gate resolves the target
+      # host itself before answering EINPROGRESS.
+      private def self.zero_timeout_gate(uri : URI, proxy : URI?, options : Options) : Nil
+        return unless options.connect_timeout.zero?
+
+        host = (proxy.try(&.host) || uri.host || "")
+        if host.empty?
+          raise FetchError.new(FetchError::Kind::UrlError,
+            "Request failed: <urlopen error no host given>")
+        end
+        port = proxy ? (proxy.port || 80) : (uri.port || (uri.scheme == "https" ? 443 : 80))
+        begin
+          Socket::Addrinfo.resolve(host, port, Socket::Family::UNSPEC, Socket::Type::STREAM, Socket::Protocol::TCP) { |_| }
+        rescue ex : Socket::Addrinfo::Error
+          text = SocketConnect.urlopen_dns_error_text(ex) ||
+                 "<urlopen error #{ex.message || ex.class.name}>"
+          raise FetchError.new(FetchError::Kind::UrlError, "Request failed: #{text}")
+        end
+        raise FetchError.new(FetchError::Kind::UrlError,
+          "Request failed: <urlopen error [Errno 115] Operation now in progress>")
       end
 
       # Closing the connection is not part of the request's outcome: urllib's
@@ -238,6 +270,7 @@ module Krikri
         redirects_left : Int32,
         auth_attempted : Bool,
         jar : CookieJar,
+        visited : Hash(String, Int32),
       ) : Result
         client.exec(options.method, request_target, headers: headers) do |response|
           # The processor harvests each response's Set-Cookie into the
@@ -245,7 +278,7 @@ module Krikri
           # request - whichever branch takes it - already carries them.
           jar.store(uri, response.headers)
 
-          if hop = redirect_hop(client, uri, response, url, dest, options, redirects_left, auth_attempted, jar)
+          if hop = redirect_hop(client, uri, response, url, dest, options, redirects_left, auth_attempted, jar, visited)
             return hop
           end
 
@@ -352,7 +385,28 @@ module Krikri
         return nil if raw.empty?
         return nil if proxy_bypass?(uri.host, options.no_proxy)
 
-        URI.parse(raw)
+        proxy_authority_uri(raw)
+      end
+
+      # urllib's _parse_proxy: a proxy value with no scheme ("not-a-url",
+      # "host:3128") is an authority, not a URL - so it connects to that
+      # host on port 80. URI.parse reads the same string as a scheme, and
+      # the empty host that leaves behind made the connect resolve ""
+      # (EAI_NODATA -5) where python resolves the authority itself
+      # ([Errno -2], issue #2666).
+      private def self.proxy_authority_uri(raw : String) : URI
+        parsed = URI.parse(raw)
+        return parsed if parsed.host
+        # scheme-less values parse as an opaque scheme ("not-a-url") or,
+        # with a port, as scheme+opaqueport ("host:3128"); both spellings
+        # carry the authority in the raw string, userinfo included.
+        authority = raw.rpartition('@')[2]
+        host_part, _, port_part = authority.rpartition(':')
+        if !host_part.empty? && (port = port_part.to_i?)
+          URI.new(scheme: "http", host: host_part, port: port)
+        else
+          URI.new(scheme: "http", host: authority, port: 80)
+        end
       end
 
       # urllib's proxy_bypass_environment: no_proxy is a comma-separated
@@ -647,12 +701,13 @@ module Krikri
         redirects_left : Int32,
         auth_attempted : Bool,
         cookie_jar : CookieJar,
+        visited : Hash(String, Int32),
       ) : Result?
         challenge_relevant = !auth_attempted && !options.force_basic_auth
         if challenge_relevant && response.status_code == 401 &&
            options.username && options.password
           close_quietly(client)
-          return download_with_info(url, dest, options, redirects_left, auth_attempted: true, cookie_jar: cookie_jar)
+          return download_with_info(url, dest, options, redirects_left, auth_attempted: true, cookie_jar: cookie_jar, redirect_visited: visited)
         end
 
         # urllib's HTTPRedirectHandler follows exactly 301/302/303/307 for
@@ -664,13 +719,34 @@ module Krikri
         # root cause as apt_key's #427, whose download_key_url mirrors this
         # same set). A non-empty Location does NOT bring a code into the
         # followed set - only the 30x dispatch table decides that.
-        if {301, 302, 303, 307}.includes?(response.status_code) &&
-           (location = response.headers["Location"]?) && !location.empty?
+        if redirect_location(response) && (location = response.headers["Location"]?)
+          target = note_redirect_target(visited, resolve_redirect(uri, location), response)
           close_quietly(client)
-          return download_with_info(resolve_redirect(uri, location), dest, redirect_options(options), redirects_left - 1, cookie_jar: cookie_jar)
+          return download_with_info(target, dest, redirect_options(options), redirects_left - 1, cookie_jar: cookie_jar, redirect_visited: visited)
         end
 
         nil
+      end
+
+      # Whether this response is a redirect urllib follows at all -
+      # the 301/302/303/307 set plus a non-empty Location (see above).
+      private def self.redirect_location(response : HTTP::Client::Response) : Bool
+        location = response.headers["Location"]?
+        return false unless location
+        {301, 302, 303, 307}.includes?(response.status_code) && !location.empty?
+      end
+
+      # urllib's loop detector, recorded as each redirect target is
+      # built: at most 4 visits to one URL and 10 distinct targets.
+      # Crossing either raises HTTPError(code, inf_msg + reason), so the
+      # failure carries status_code/response like any other HTTPError -
+      # a bare "too many redirects" URLError text was the krikri-only
+      # shape issue #2666 names.
+      private def self.note_redirect_target(visited : Hash(String, Int32), target : String, response : HTTP::Client::Response) : String
+        raise redirect_loop_error(response) if (visited[target]? || 0) >= 4 || visited.size >= 10
+
+        visited[target] = (visited[target]? || 0) + 1
+        target
       end
 
       # Python words a TLS read timeout differently from a plaintext one:
@@ -754,6 +830,16 @@ module Krikri
         code = response.status_code
         reason = response.status_message || response.status.description
         FetchError.new(FetchError::Kind::HttpError, "HTTP Error #{code}: #{reason}", status_code: code)
+      end
+
+      # urllib's HTTPError for a redirect the loop detector refused: the
+      # reason is its inf_msg plus the server's own reason phrase for the
+      # refused hop, and the failing status is that hop's 30x code.
+      private def self.redirect_loop_error(response : HTTP::Client::Response) : FetchError
+        code = response.status_code
+        reason = response.status_message || response.status.description
+        info = "The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n#{reason}"
+        FetchError.new(FetchError::Kind::HttpError, "HTTP Error #{code}: #{info}", status_code: code)
       end
 
       # A connect timeout is raised before urllib hands the request
