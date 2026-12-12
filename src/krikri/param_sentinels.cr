@@ -79,9 +79,19 @@ module Krikri
   # for the plugins that mirror Ansible's type-checking - query it with
   # BasePlugin#non_string_param. Like NATIVE_TYPED_PREFIX, the leading
   # private-use control character makes a false positive on real user data
-  # effectively impossible, and templated values (any `{{`/`{%`/`{#`)
-  # are never marked - their type belongs to the executor's whole-span
-  # evaluation, not to the literal.
+  # effectively impossible.
+  #
+  # The marker's other producer is the executor, for a WHOLE-SPAN template
+  # (`name: "{{ 42 }}"`, `anchors: "{{ an_int_var }}"`): ansible-core's
+  # templar keeps a whole-span `{{ expr }}`'s own type, so a non-string
+  # result reaches the action plugin and the module as that value exactly
+  # like a literal does, and a param family that only ever saw rendered
+  # TEXT could not reproduce real's type errors (issue #2674). The payload
+  # is again the JSON of the native value, and the demotion again yields
+  # the text the wire carried before it - except where the option's
+  # argument spec runs check_type_str (str/path), which the executor
+  # applies itself so the param arrives as Python's str() (see
+  # TaskExecutor#whole_span_native_param_wire).
   NON_STRING_PARAM_PREFIX = "\u{E000}nonstring:"
 
   # The MEMBER counterpart: the parser's comma-joined list branch marks a
@@ -291,10 +301,11 @@ module Krikri
   end
 
   # Decodes a NON_STRING_PARAM_PREFIX-prefixed param value back into the
-  # native YAML scalar (JSON::Any wrapping Int64/Float64/Bool), or nil when
-  # the value is not a marked literal. Shared by BasePlugin's param parse
-  # (plugin binaries) and the executor/ArgspecValidator side (main
-  # executable) - the one file both can require.
+  # native YAML value it was marked from (JSON::Any wrapping Int64/Float64/
+  # Bool, or a list/dict from a whole-span template), or nil when the value
+  # is not a marked literal. Shared by BasePlugin's param parse (plugin
+  # binaries) and the executor/ArgspecValidator side (main executable) -
+  # the one file both can require.
   def self.non_string_scalar(value : String?) : JSON::Any?
     return nil unless value && value.starts_with?(NON_STRING_PARAM_PREFIX)
     JSON.parse(value[NON_STRING_PARAM_PREFIX.size..])
