@@ -1,0 +1,55 @@
+---
+# The group_by shapes reviewed for issue #2599: a key with a space (the
+# inventory keeps the name verbatim and warns), the magic vars that must see
+# the new group immediately, a key naming a parent group the host already
+# reaches through a child (no change), a brand-new parent (a change), the same
+# parent again (no change), and the two edges real refuses (a recursive loop
+# and a self-edge). See NOTES.md.
+- name: group_by group naming and parents
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: a spaced key names the group verbatim
+      ansible.builtin.group_by:
+        key: "web grp tier"
+
+    - name: the magic vars see the new group straight away
+      ansible.builtin.debug:
+        msg: "groups={{ groups.keys() | sort }} names={{ group_names }}"
+
+    - name: a parent group the host already reaches through a child
+      ansible.builtin.group_by:
+        key: outer
+      register: transitive
+
+    - name: a brand-new parent is a change
+      ansible.builtin.group_by:
+        key: local
+        parents:
+          - fresh parent
+      register: parented
+
+    - name: repeating that parent is not
+      ansible.builtin.group_by:
+        key: local
+        parents:
+          - fresh parent
+      register: parented_again
+
+    - name: a parent that would close a loop fails
+      ansible.builtin.group_by:
+        key: outer
+        parents:
+          - local
+      register: looped
+      ignore_errors: true
+
+    - name: a key naming its own default parent fails
+      ansible.builtin.group_by:
+        key: all
+      register: self_edge
+      ignore_errors: true
+
+    - name: report what the groups and memberships became
+      ansible.builtin.debug:
+        msg: "transitive={{ transitive }} parented={{ parented }} again={{ parented_again }} looped={{ looped }} self={{ self_edge }} groups={{ groups.keys() | sort }} names={{ group_names }}"

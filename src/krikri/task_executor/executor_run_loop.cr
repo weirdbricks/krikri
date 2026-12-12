@@ -4492,6 +4492,14 @@ module Krikri
 
       if task.module_name == "ansible.builtin.group_by"
         result = execute_group_by(substituted_params, host)
+        # group_by mutates the shared Inventory directly (it never reaches
+        # the action-plugin dispatch that calls
+        # bump_hv_generation_for_add_host), and group membership feeds the
+        # `groups`/`hostvars` magic vars - without this a same-play
+        # `groups['<new group>']` read keeps the snapshot taken before the
+        # first group_by, where real exposes the group immediately
+        # (live-verified vs 2.21.6).
+        @hv_generation += 1
         return apply_changed_failed_when(task, result, vars_context, host)
       end
 
