@@ -35,7 +35,8 @@ require "../minitest_helper"
 # live in docker_image_build_buildx_test.cr; the lookup-success variants
 # live in docker_image_build_lookup_test.cr.
 describe "docker_image_build InvalidRepository escape" do
-  # version exits 0 silently, info prints a ClientInfo carrying the buildx
+  # version answers JSON (the probe parses it since #2675), info prints a
+  # ClientInfo carrying the buildx
   # plugin, image ls prints nothing (empty lookup), buildx build fails
   # loudly (a build must never run in these tests).
   private def build_dir : String
@@ -46,7 +47,7 @@ describe "docker_image_build InvalidRepository escape" do
 
   private def fake_docker_cli : String
     path = PluginSpecHelper.tmp_path("dib-fake-docker")
-    File.write(path, "#!/bin/sh\ncase \" $* \" in\n  *\" info \"*)\n    printf '%s' '{\"ClientInfo\": {\"Plugins\": [{\"Name\": \"buildx\", \"Version\": \"v0.17.0\"}]}}'\n    ;;\n  *\" buildx build \"*)\n    echo 'buildx must not run here' >&2\n    exit 1\n    ;;\nesac\nexit 0\n")
+    File.write(path, "#!/bin/sh\ncase \" $* \" in\n  *\" version \"*)\n    printf '%s' '{\"Server\":{\"ApiVersion\":\"1.43\"}}'\n    ;;\n  *\" info \"*)\n    printf '%s' '{\"ClientInfo\": {\"Plugins\": [{\"Name\": \"buildx\", \"Version\": \"v0.17.0\"}]}}'\n    ;;\n  *\" buildx build \"*)\n    echo 'buildx must not run here' >&2\n    exit 1\n    ;;\nesac\nexit 0\n")
     File.chmod(path, 0o755)
     path
   end
@@ -82,7 +83,7 @@ describe "docker_image_build InvalidRepository escape" do
     # scheme-bearing name is unreachable in practice (no daemon accepts
     # such a reference), so the gate is pinned with a valid name.
     cli = PluginSpecHelper.tmp_path("dib-fake-docker")
-    File.write(cli, "#!/bin/sh\ncase \" $* \" in\n  *\" info \"*)\n    printf '%s' '{\"ClientInfo\": {\"Plugins\": [{\"Name\": \"buildx\", \"Version\": \"v0.17.0\"}]}}'\n    ;;\n  *\" image ls \"*)\n    printf '%s\\n' '{\"Repository\": \"valid-name\", \"Tag\": \"latest\", \"Digest\": \"sha256:d1\", \"ID\": \"sha256:abc\"}'\n    ;;\n  *\" image inspect \"*)\n    printf '%s' '[{\"Id\": \"sha256:abc\", \"RepoTags\": [\"valid-name:latest\"]}]'\n    ;;\n  *\" buildx build \"*)\n    echo 'buildx must not run here' >&2\n    exit 1\n    ;;\nesac\nexit 0\n")
+    File.write(cli, "#!/bin/sh\ncase \" $* \" in\n  *\" version \"*)\n    printf '%s' '{\"Server\":{\"ApiVersion\":\"1.43\"}}'\n    ;;\n  *\" info \"*)\n    printf '%s' '{\"ClientInfo\": {\"Plugins\": [{\"Name\": \"buildx\", \"Version\": \"v0.17.0\"}]}}'\n    ;;\n  *\" image ls \"*)\n    printf '%s\\n' '{\"Repository\": \"valid-name\", \"Tag\": \"latest\", \"Digest\": \"sha256:d1\", \"ID\": \"sha256:abc\"}'\n    ;;\n  *\" image inspect \"*)\n    printf '%s' '[{\"Id\": \"sha256:abc\", \"RepoTags\": [\"valid-name:latest\"]}]'\n    ;;\n  *\" buildx build \"*)\n    echo 'buildx must not run here' >&2\n    exit 1\n    ;;\nesac\nexit 0\n")
     File.chmod(cli, 0o755)
     result = PluginSpecHelper.run("docker_image_build", {
       "name"       => "valid-name",

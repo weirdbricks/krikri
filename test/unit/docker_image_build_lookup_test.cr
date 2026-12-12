@@ -33,13 +33,17 @@ describe "docker_image_build CLI image lookup" do
     dir
   end
 
-  # Probes green (version silent-ok, info carries the buildx plugin),
+  # Probes green (version answers JSON - the probe parses it since #2675 - info
+  # carries the buildx plugin),
   # `image ls` fails with *stderr* and rc 1 - the daemon-error arm.
   private def failing_lookup_cli(stderr : String) : String
     path = PluginSpecHelper.tmp_path("dib-lookup-docker")
     File.write(path, <<-SCRIPT)
       #!/bin/sh
       case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
         *" info "*)
           printf '%s' '{"ClientInfo": {"Plugins": [{"Name": "buildx", "Version": "v0.17.0"}]}}'
           ;;
@@ -71,6 +75,9 @@ describe "docker_image_build CLI image lookup" do
     File.write(path, <<-SCRIPT)
       #!/bin/sh
       case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
         *" info "*)
           printf '%s' '{"ClientInfo": {"Plugins": [{"Name": "buildx", "Version": "v0.17.0"}]}}'
           ;;
@@ -103,6 +110,9 @@ describe "docker_image_build CLI image lookup" do
     File.write(path, <<-SCRIPT)
       #!/bin/sh
       case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
         *" info "*)
           printf '%s' '{"ClientInfo": {"Plugins": [{"Name": "buildx", "Version": "v0.17.0"}]}}'
           ;;
@@ -171,6 +181,9 @@ describe "docker_image_build CLI image lookup" do
     File.write(path, <<-'SCRIPT')
       #!/bin/sh
       case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
         *" info "*)
           printf '%s' '{"ClientInfo": {"Plugins": [{"Name": "buildx", "Version": "v0.17.0"}]}}'
           ;;
@@ -293,11 +306,17 @@ describe "docker_image_build CLI image lookup" do
     File.write(path, <<-SCRIPT)
       #!/bin/sh
       case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
         *" info "*)
           printf '%s' '{"ClientInfo": {"Plugins": [{"Name": "buildx", "Version": "v0.17.0"}]}}'
           ;;
         *" image ls "*)
           case " $* " in
+        *" version "*)
+          printf '%s' '{"Server": {"ApiVersion": "1.43"}}'
+          ;;
             *"reference=docker.io/library/valid-name"*)
               printf '%s\\n' '#{row}'
               ;;

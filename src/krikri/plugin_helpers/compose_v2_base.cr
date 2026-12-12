@@ -239,22 +239,92 @@ module Krikri
       end
 
       # Ansible module's minimum Compose version gate (same failure message).
-      # A failed version probe is NOT an error - the first real command
-      # surfaces its own failure (rc != 0) in that case, same net result.
+      # get_compose_version: `docker compose version --format json`
+      # first - any failure there (rc != 0, unparseable output, a missing
+      # "version" key, or version == "dev") falls through to
+      # get_compose_version_from_api, the docker info plugin scan, which
+      # fails the task when the info call carries no compose plugin (or
+      # reports it as "dev") - never a bare pass-through to the real
+      # command, whose own failure would read differently.
       private def validate_compose_version : PluginResult?
-        result = remote_exec("#{cli_prefix} compose version --format json")
-        return nil if result[:exit_code] != 0
-        parsed = JSON.parse(result[:stdout].strip) rescue nil
-        return nil unless parsed && parsed.as_h?
-        version = parsed["version"]?.try(&.as_s?).try(&.lchop("v"))
-        @compose_version = version.to_s
+        cli = resolved_cli_name
+        version = compose_version_from_cli
+        version = nil if version == "dev"
+        if version.nil?
+          api_result = compose_version_from_api(cli)
+          if api_result.is_a?(PluginHelpers::DockerCliProbe::Failure)
+            return probe_failure_result(api_result)
+          end
+          version = api_result
+        end
+        @compose_version = version.to_s.lstrip('v')
         # BaseComposeManager.__init__'s last step: on Compose >= 2.29 the
         # module asks for JSON events (docker/compose#11478) and parses
         # those instead of the text progress output.
-        @use_json_events = !version.nil? && version != "dev" && !compose_version_lt(version.to_s, "2.29.0")
-        return nil unless version && version != "dev" && compose_version_lt(version, "2.18.0")
+        @use_json_events = !@compose_version.empty? && @compose_version != "dev" && !compose_version_lt(@compose_version, "2.29.0")
+        return nil unless !@compose_version.empty? && @compose_version != "dev" && compose_version_lt(@compose_version, "2.18.0")
         PluginResult.new(changed: false, failed: true,
-          msg: "Docker CLI #{resolved_cli_name} has the compose plugin with version #{version}; need version 2.18.0 or later")
+          msg: "Docker CLI #{cli} has the compose plugin with version #{@compose_version}; need version 2.18.0 or later")
+      end
+
+      # get_compose_version_from_cli: call_cli("compose", "version",
+      # "--format", "json") - rc, a missing/non-string "version", or
+      # unparseable stdout all count as "no version from the CLI"
+      # (None), handing off to the info fallback. Returns the raw
+      # version string (still "v"-prefixed/"dev") or nil.
+      private def compose_version_from_cli : String?
+        result = remote_exec("#{cli_prefix} compose version --format json")
+        return nil if result[:exit_code] != 0
+        parsed = JSON.parse(result[:stdout]) rescue nil
+        return nil unless parsed && parsed.as_h?
+        parsed["version"]?.try(&.as_s?)
+      end
+
+      # get_compose_version_from_api: get_client_plugin_info("compose")
+      # through the same info machinery as the buildx gate
+      # (DockerCliProbe.plugin_info owns the rc/JSON/ClientInfo
+      # failure shapes). A present plugin yields its Version; "dev"
+      # and a missing Version key fail with real's own wording - the
+      # missing key crashes real with a KeyError before any version
+      # comparison, which this renders as the same plain fail shape.
+      private def compose_version_from_api(cli : String) : String | PluginHelpers::DockerCliProbe::Failure
+        payload = PluginHelpers::DockerCliProbe.plugin_info(
+          ->(cmd : String) { remote_exec(cmd) }, cli,
+          PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
+        return payload if payload.is_a?(PluginHelpers::DockerCliProbe::Failure)
+        _info, client_info = payload
+        plugins = client_info.as_h["Plugins"]?
+        entry = nil
+        if plugins && plugins.raw.is_a?(Array)
+          entry = plugins.as_a.find do |plugin|
+            plugin.raw.is_a?(Hash) && plugin.as_h["Name"]?.try(&.as_s?) == "compose"
+          end
+        end
+        unless entry
+          return PluginHelpers::DockerCliProbe::Failure.new(
+            cmd: nil,
+            msg: "Docker CLI #{cli} does not have the compose plugin installed",
+            rc: 0, stdout: "", stderr: "")
+        end
+        version = entry.as_h["Version"]?.try(&.as_s?)
+        # A missing/non-string Version crashes real with a KeyError
+        # (`compose["Version"]`) before any version comparison; the
+        # missing-plugin wording is the closest reachable shape (the
+        # corpus shape is a plugin list without compose at all).
+        unless version
+          return PluginHelpers::DockerCliProbe::Failure.new(
+            cmd: nil,
+            msg: "Docker CLI #{cli} does not have the compose plugin installed",
+            rc: 0, stdout: "", stderr: "")
+        end
+        if version == "dev"
+          # Real's dev wording, verbatim - a plain fail_json.
+          return PluginHelpers::DockerCliProbe::Failure.new(
+            cmd: nil,
+            msg: "Docker CLI #{cli} has a compose plugin installed, but it reports version \"dev\". Please use a version of the plugin that returns a proper version.",
+            rc: 0, stdout: "", stderr: "")
+        end
+        version
       end
 
       private def validate_project_files : PluginResult?
@@ -425,7 +495,7 @@ module Krikri
       # #base_cli above stays the bare binary for the module's own
       # messages, which quote get_cli() alone.
       private def cli_prefix : String
-        PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
+        PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
       end
 
       # Ansible module's get_base_args: --ansi never always, then the
