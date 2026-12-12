@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Check mode with the bare spelling] ***************************************
+skipping: [localhost]
+
+TASK [Check mode with the FQCN spelling] ***************************************
+skipping: [localhost]
+
+TASK [Report what the check-mode skips produced] *******************************
+ok: [localhost] => (item=bare) => {
+    "msg": "bare => {\"changed\": false, \"failed\": false, \"skipped\": true}"
+}
+ok: [localhost] => (item=fqcn) => {
+    "msg": "fqcn => {\"changed\": false, \"failed\": false, \"skipped\": true}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

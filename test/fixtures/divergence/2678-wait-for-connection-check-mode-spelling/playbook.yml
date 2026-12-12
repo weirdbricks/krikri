@@ -1,0 +1,29 @@
+# wait_for_connection's check-mode skip must carry no msg key, for either
+# spelling (issue #2678). Ansible's action plugin returns dict(skipped=True)
+# under check mode; the executor backfills changed/failed. Verified against
+# ansible-playbook 2.21.6 with both spellings, --check and per-task
+# check_mode: true (bare task spelling must never surface an FQCN
+# "remote module (...) does not support check mode" text).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check mode with the bare spelling
+      wait_for_connection:
+        timeout: 5
+      check_mode: true
+      register: wfc_bare
+
+    - name: Check mode with the FQCN spelling
+      ansible.builtin.wait_for_connection:
+        timeout: 5
+      check_mode: true
+      register: wfc_fqcn
+
+    - name: Report what the check-mode skips produced
+      ansible.builtin.debug:
+        msg: "{{ item.0 }} => {{ item.1 }}"
+      loop:
+        - [bare, "{{ wfc_bare | to_json }}"]
+        - [fqcn, "{{ wfc_fqcn | to_json }}"]
+      loop_control:
+        label: "{{ item.0 }}"
