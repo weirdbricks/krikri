@@ -71,6 +71,63 @@ module Krikri
       serial_number signature_algorithm version
     ]
 
+    # get_certificate asks cryptography_oid_to_name for SHORT names on every
+    # DN attribute and extension OID, while x509_certificate_info (the shared
+    # helper's other caller) asks for the long spelling. The helper therefore
+    # yields "commonName"/"X509v3 Subject Alternative Name" where this module's
+    # result carries "CN"/"subjectAltName" - live-verified vs ansible-core
+    # 2.21.6 / community.crypto 3.1.1 against a local TLS server. Only names
+    # whose short form is an abbreviation need an entry; every other openssl
+    # long name is already cryptography's short name.
+    DN_SHORT_NAMES = {
+      "commonName"                      => "CN",
+      "surname"                         => "SN",
+      "givenName"                       => "GN",
+      "countryName"                     => "C",
+      "localityName"                    => "L",
+      "stateOrProvinceName"             => "ST",
+      "streetAddress"                   => "street",
+      "organizationName"                => "O",
+      "organizationalUnitName"          => "OU",
+      "domainComponent"                 => "DC",
+      "userId"                          => "UID",
+      "jurisdictionLocalityName"        => "jurisdictionL",
+      "jurisdictionStateOrProvinceName" => "jurisdictionST",
+      "jurisdictionCountryName"         => "jurisdictionC",
+    }
+
+    # The extension OIDs the helper's asn1parse walk can name, mapped to the
+    # short name cryptography reports for them. An OID outside this table is
+    # one cryptography does not name either, so the dotted string is what the
+    # module's `extensions[].name` carries.
+    EXTENSION_SHORT_NAMES = {
+      "2.5.29.15"               => "keyUsage",
+      "2.5.29.14"               => "subjectKeyIdentifier",
+      "2.5.29.17"               => "subjectAltName",
+      "2.5.29.18"               => "issuerAltName",
+      "2.5.29.19"               => "basicConstraints",
+      "2.5.29.20"               => "crlNumber",
+      "2.5.29.21"               => "CRLReason",
+      "2.5.29.24"               => "invalidityDate",
+      "2.5.29.30"               => "nameConstraints",
+      "2.5.29.31"               => "crlDistributionPoints",
+      "2.5.29.32"               => "certificatePolicies",
+      "2.5.29.33"               => "policyMappings",
+      "2.5.29.35"               => "authorityKeyIdentifier",
+      "2.5.29.36"               => "policyConstraints",
+      "2.5.29.37"               => "extendedKeyUsage",
+      "2.5.29.46"               => "freshestCRL",
+      "2.5.29.54"               => "inhibitAnyPolicy",
+      "1.2.840.113549.1.9.15"   => "SMIME-CAPS",
+      "1.3.6.1.4.1.11129.2.4.2" => "ct_precert_scts",
+      "1.3.6.1.4.1.11129.2.4.3" => "ct_precert_poison",
+      "1.3.6.1.5.5.7.1.1"       => "authorityInfoAccess",
+      "1.3.6.1.5.5.7.1.11"      => "subjectInfoAccess",
+      "1.3.6.1.5.5.7.1.24"      => "tlsfeature",
+      "1.3.6.1.5.5.7.48.1.5"    => "noCheck",
+      "2.16.840.1.113730.1.1"   => "nsCertType",
+    }
+
     def execute : PluginResult
       if err = validate_arguments
         return err
@@ -133,7 +190,12 @@ module Krikri
       # socket() + HTTP CONNECT hop when proxy_host is set) and wraps ANY
       # connection exception in the same fail_json: its `error: {e}` tail
       # is the raw Python exception text (gaierror/OSError/timeout shapes).
-      pems, conn_error = fetch_certs(host, port, sni, ca_cert.try { |value| expand_tilde(value) }, proxy_host, proxy_port, timeout)
+      begin
+        pems, conn_error = fetch_certs(host, port, sni, ca_cert.try { |value| expand_tilde(value) }, proxy_host, proxy_port, timeout,
+          @params["starttls"]?, @params["ciphers"]?, @params["tls_ctx_options"]?)
+      rescue err : TlsCtxOptionFailure
+        return failure(err.message || "")
+      end
       if err = conn_error
         return failure(proxy_host ? "Failed to get cert via proxy #{proxy_host}:#{proxy_port} from #{host}:#{port}, error: #{err}" : "Failed to get cert from #{host}:#{port}, error: #{err}")
       end
@@ -142,6 +204,7 @@ module Krikri
 
       info = X509CertInfo.parse(cert_pem)
       return failure("Unable to parse the retrieved certificate") unless info
+      reshape_info_for_get_certificate(info)
 
       res = PluginResult.new(changed: false, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
       info.each do |key, value|
@@ -153,6 +216,43 @@ module Krikri
         res.extra["unverified_chain"] = JSON::Any.new(pems.map { |pem| JSON::Any.new(pem) })
       end
       res
+    end
+
+    # Reshapes the shared helper's x509_certificate_info-shaped dict into
+    # get_certificate's own result fields. The two modules read the same
+    # certificate but report it differently, and the differences are all in
+    # get_certificate.py's own assembly:
+    # - subject/issuer keys go through cryptography_oid_to_name(short=True),
+    # - `version` is cryptography's Version minus one (the pyOpenSSL value —
+    #   a v3 certificate reports 2, a v1 one 0),
+    # - `extensions` is a list of {critical, asn1_data, name} (base64 of the
+    #   extension value's DER) built from cryptography_get_extensions_from_cert,
+    #   which the info module never emits because it uses extensions_by_oid.
+    # Leaving them in the helper's shape made every successful fetch differ
+    # from real (issue #2603).
+    private def reshape_info_for_get_certificate(info : Hash(String, JSON::Any)) : Nil
+      {"subject", "issuer"}.each do |field|
+        names = info[field]?.try(&.as_h?) || next
+        short = {} of String => JSON::Any
+        names.each { |name, value| short[DN_SHORT_NAMES[name]? || name] = value }
+        info[field] = JSON::Any.new(short.to_h { |name, value| {name, value} })
+      end
+
+      if version = info["version"]?.try(&.as_i?)
+        info["version"] = JSON::Any.new(version - 1)
+      end
+
+      by_oid = info["extensions_by_oid"]?.try(&.as_h?) || return
+      extensions = by_oid.compact_map do |oid, entry|
+        fields = entry.as_h?
+        next unless fields
+        JSON::Any.new({
+          "critical"  => fields["critical"]? || JSON::Any.new(false),
+          "asn1_data" => fields["value"]? || JSON::Any.new(""),
+          "name"      => JSON::Any.new(EXTENSION_SHORT_NAMES[oid]? || oid),
+        }.to_h { |key, value| {key, value} })
+      end
+      info["extensions"] = JSON::Any.new(extensions)
     end
 
     # AnsibleModule validation order: required -> types (spec
@@ -235,6 +335,15 @@ module Krikri
       Krikri.missing_required_lib_message("#{library}", python)
     end
 
+    # get_certificate.py's tls_ctx_options failure is a fail_json INSIDE the
+    # connection try block, and fail_json raises SystemExit - which
+    # `except Exception` does not catch - so the message reaches the task
+    # without the `Failed to get cert from ...` wrapper that ssl's own
+    # exceptions get. Carrying it out of the fetch as its own exception keeps
+    # that distinction.
+    private class TlsCtxOptionFailure < Exception
+    end
+
     # The connection attempt, real-shaped: a native TCP connect (through
     # the proxy pair when proxy_host is set) reproduces Python's own
     # failure texts - a getaddrinfo failure becomes the gaierror
@@ -246,15 +355,68 @@ module Krikri
     # the second connection the same way).
     private def fetch_certs(host : String, port : Int32, sni : String, ca_cert : String?,
                             proxy_host : String?, proxy_port : Int32,
-                            timeout : Time::Span?) : {Array(String)?, String?}
+                            timeout : Time::Span?, starttls : String? = nil,
+                            ciphers : String? = nil,
+                            tls_ctx_options : String? = nil) : {Array(String)?, String?}
       connect_host = proxy_host || host
       connect_port = proxy_host ? proxy_port : port
       error = probe_tcp(connect_host, connect_port, timeout)
       return {nil, error} if error
 
-      {s_client_certs(host, port, sni, ca_cert, proxy_host ? "#{proxy_host}:#{proxy_port}" : nil, timeout), nil}
+      # get_certificate.py builds its ssl context after the connect, and a
+      # cipher list OpenSSL cannot resolve is an ssl exception inside the
+      # handshake try, so it carries the connection-failure wrapper; the
+      # tls_ctx_options check's fail_json does not (see the exception class).
+      joined_ciphers = ciphers.try { |value| joined_cipher_list(value) }
+      if joined_ciphers && !cipher_list_selectable?(joined_ciphers)
+        return {nil, "('No cipher can be selected.',)"}
+      end
+      if (option = tls_ctx_options) && (unknown = unknown_tls_ctx_option(option))
+        raise TlsCtxOptionFailure.new("Failed to determine the numeric value for #{unknown}")
+      end
+
+      {s_client_certs(host, port, sni, ca_cert, proxy_host ? "#{proxy_host}:#{proxy_port}" : nil, timeout,
+        starttls, joined_ciphers), nil}
     rescue IO::TimeoutError
       {nil, "timed out"}
+    end
+
+    # `":".join(ciphers)` - the module hands the joined list straight to
+    # ssl.SSLContext.set_ciphers, so a plain-string ciphers value is one
+    # entry (check_type_list's comma split already happened upstream).
+    private def joined_cipher_list(raw : String) : String
+      parse_sub_list(raw).map { |entry| entry.as_s? || entry.to_s }.join(":")
+    end
+
+    # set_ciphers runs SSL_CTX_set_cipher_list under the hood, which is
+    # exactly what `openssl ciphers` drives: a list it rejects makes the
+    # module raise SSLError("No cipher can be selected."), whose str() is the
+    # args tuple Python's fail_json formats into `error: ...`.
+    private def cipher_list_selectable?(list : String) : Bool
+      Process.run("openssl", ["ciphers", list],
+        output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+    end
+
+    # ssl exposes its options as integer attributes (IntFlag/IntEnum members
+    # count), and the module accepts exactly those - plus integers - as
+    # tls_ctx_options entries. The accepted set therefore comes from the
+    # interpreter that would run the module, not a baked table; a target with
+    # no python is left unvalidated rather than wrongly rejected.
+    private def unknown_tls_ctx_option(raw : String) : String?
+      python = target_python
+      return nil unless python
+      io = IO::Memory.new
+      probe = "import ssl\nprint('\\n'.join(sorted(n for n in dir(ssl) if isinstance(getattr(ssl, n), int))))"
+      status = Process.run(python, {"-c", probe}, output: io, error: Process::Redirect::Close)
+      return nil unless status.success?
+      known = io.to_s.split('\n').reject(&.empty?).to_set
+
+      parse_sub_list(raw).each do |entry|
+        text = entry.as_s? || entry.to_s
+        next if text.matches?(/\A[+-]?\d+\z/)
+        return text unless known.includes?(text)
+      end
+      nil
     end
 
     # One native TCP connect with Python's error classification, under the
@@ -318,9 +480,12 @@ module Krikri
     # "_ssl.c:<line>: The handshake operation timed out", whose file:line
     # belongs to the target's Python build and cannot be reproduced here.)
     private def s_client_certs(host : String, port : Int32, sni : String, ca_cert : String?,
-                               proxy : String?, timeout : Time::Span?) : Array(String)?
+                               proxy : String?, timeout : Time::Span?,
+                               starttls : String? = nil, cipher_list : String? = nil) : Array(String)?
       args = ["s_client", "-connect", "#{host}:#{port}", "-servername", sni]
       args << "-proxy" << proxy if proxy
+      args << "-starttls" << starttls if starttls
+      args << "-cipher" << cipher_list if cipher_list
       args << "-verify_return_error" << "-CAfile" << ca_cert if ca_cert
       output = IO::Memory.new
       process = Process.new("openssl", args, input: Process::Redirect::Close, output: output,
@@ -334,7 +499,11 @@ module Krikri
       while start = scanner.index("-----BEGIN CERTIFICATE-----")
         stop = scanner.index("-----END CERTIFICATE-----", start)
         break unless stop
-        certs << scanner[start..stop + "-----END CERTIFICATE-----".size] + "\n"
+        # The end marker's own newline is part of the block: real rebuilds the
+        # PEM from the DER (DER_cert_to_PEM_cert), so `cert` ends with exactly
+        # one "\n" after the marker, never the blank line an inclusive range
+        # plus an added newline produced.
+        certs << scanner[start...stop + "-----END CERTIFICATE-----".size] + "\n"
         scanner = scanner[(stop + 25)..]
       end
       certs.empty? ? nil : certs

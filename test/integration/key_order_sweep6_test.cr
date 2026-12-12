@@ -443,13 +443,24 @@ describe "get_certificate plugin result key order" do
         {"host" => "127.0.0.1", "port" => port.to_s})
       # krikri used to merge the full X509CertInfo.parse key set in; it
       # now passes only the parsed-info keys Ansible's result dict carries,
-      # so the registered result is exactly the ten keys below plus the
+      # so the registered result is exactly the eleven keys below plus the
       # controller-added ansible_facts/warnings tails.
       keys = result.as_h.keys
       keys.must_equal([
-        "changed", "cert", "subject", "expired", "issuer", "not_after",
-        "not_before", "serial_number", "signature_algorithm", "version",
+        "changed", "cert", "subject", "expired", "extensions", "issuer",
+        "not_after", "not_before", "serial_number", "signature_algorithm",
+        "version",
       ], result.to_s)
+      # get_certificate's own assembly, not x509_certificate_info's: DN keys
+      # are cryptography's short names, version is the pyOpenSSL offset (a v3
+      # certificate reports 2), and `extensions` is the
+      # critical/asn1_data/name list (issue #2603).
+      result["subject"].as_h.keys.must_equal(["CN"])
+      result["version"].as_i.must_equal(2)
+      result["cert"].as_s.ends_with?("-----END CERTIFICATE-----\n").must_equal(true)
+      extensions = result["extensions"].as_a
+      extensions.empty?.must_equal(false)
+      extensions.each { |entry| entry.as_h.keys.must_equal(["critical", "asn1_data", "name"]) }
       x509_only_keys = %w[fingerprints public_key_fingerprints public_key public_key_type
         public_key_data key_usage subject_alt_name basic_constraints
         extended_key_usage ocsp_must_staple subject_key_identifier
