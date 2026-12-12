@@ -532,14 +532,19 @@ krikri aims for byte-for-byte identical stdout/stderr/exit code to `ansible-play
   Python set of strings, so **Python string-hash randomization** reorders it per process -
   unmatchable by design; the generator masks it (`FSTYPE-SET-ORDER` in masks.cr).
 - `ansible.posix.firewalld_info`'s `Please note: zone:(...) have been ignored in the gathering
-  process.` note lists the ignored zones from `list(set(specified_zones) - set(collected_zones))`
-  (firewalld_info.py), so **Python string-hash randomization** reorders them per module process:
-  five real `ansible-playbook` runs of issue #1628's task in one container alternated between
-  `zone:(wmnfiv,lecefn)` and `zone:(lecefn,wmnfiv)`, and repeated runs of the kpg check-mode
-  playbook `000019-multi-firewalld_info-happy` (issue #1814) alternate between
-  `zone:(lnzequ,sujcww)` and `zone:(sujcww,lnzequ)`. krikri keeps the declared order (which is one
-  of real's possible orders; sorting would match no better) - unmatchable by design, still to be
-  masked in the generator like `FSTYPE-SET-ORDER`.
+  process.` note, and the `collected_zones` / `undefined_zones` lists beside it, come from
+  `list(set(specified_zones) - set(collected_zones))` / `list(set(specified_zones) & set(all_zones))`
+  (firewalld_info.py), i.e. **CPython's set-table order**. Under `PYTHONHASHSEED=0` - what the
+  benchmark rounds export for both engines - that order is stable, and krikri reproduces it exactly
+  (its probe IS CPython with the same seed): issue #2621's corpus case
+  (`test/fixtures/divergence/2621-firewalld-info-zone-gather`) replays the kpg round's own
+  `zone:(gwzylc,kotoaj,mvlofi)` / `zone:(sujcww,lnzequ)` verbatim. With a RANDOM secret (no
+  `PYTHONHASHSEED`) two real runs disagree with each other - issue #1628's five runs in one
+  container alternated between `zone:(wmnfiv,lecefn)` and `zone:(lecefn,wmnfiv)` - so krikri keeps
+  the declared order (deduped, one of real's possible orders; sorting would match no better), which
+  cannot match a random one. Only that unpinned case is a deliberate limit, and the kpg generator,
+  which does not export the seed, is where it shows up today (maskable there like
+  `FSTYPE-SET-ORDER`); the role-tester rounds pin the seed and are matched.
 - `unarchive`'s "Failed to find handler for ..." message joins the per-handler failure reasons
   (`Command ... could not handle archive`, `Unable to find required ... binary`) from a Python set
   of strings, so **string-hash randomization** reorders them per process (every sample differs,

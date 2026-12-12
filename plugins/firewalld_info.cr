@@ -5,6 +5,7 @@ require "file_utils"
 require "../src/krikri/base_plugin"
 require "../src/krikri/bigint_json"
 require "../src/krikri/plugin_helpers/python_lib_gate"
+require "../src/krikri/py_set"
 
 module Krikri
   # Firewalld info plugin - gathers firewalld zone state. Compatible with
@@ -30,14 +31,19 @@ module Krikri
   # under ansible-core 2.20.7 in a firewalld 2.4.4 container.
   #
   # Failure/interpreter behavior mirrors the module's main():
+  # - the interpreter is module_common's own choice: a task-level
+  #   ansible_python_interpreter pin, else discovery (reported through
+  #   its sys.executable, since that is what missing_required_lib names).
   # - python-dbus import gate first, python-firewall second (the module's
   #   own two fail_json checks, in that order), each with Ansible's
-  #   missing_required_lib message via the shared python_lib_gate.
-  # - when BOTH are missing under the discovered interpreter, the module
-  #   respawns itself under ansible.posix's SYSTEM_PYTHON_INTERPRETERS
-  #   (probing `import firewall` only) and re-runs there - reproduced,
-  #   including the case where the respawned interpreter still lacks
-  #   dbus (python-dbus failure wins there too).
+  #   missing_required_lib message via the shared python_lib_gate - and
+  #   with the DISTRIBUTION names the module passes it ("python-dbus",
+  #   "python-firewall"), not the import names.
+  # - when BOTH are missing under that interpreter, the module respawns
+  #   itself under ansible.posix's SYSTEM_PYTHON_INTERPRETERS (probing
+  #   `import firewall` only) and re-runs there - reproduced, including
+  #   the case where the respawned interpreter still lacks dbus
+  #   (python-dbus failure wins there too).
   # - AttributeError during the gathering ("firewalld probably not be
   #   running...") and DBusException ("Unable to gather firewalld
   #   settings...", raised by the FirewallClient construction too - it
@@ -47,8 +53,9 @@ module Krikri
   # Result (success, the module's own result-dict insertion order):
   # changed (always false - supports_check_mode, never mutates),
   # active_zones (echoed param), collected_zones, undefined_zones,
-  # warnings (the ignored-zones note; the engine appends it after the
-  # failed/changed backfill like real's controller does), firewalld_info
+  # warnings (only when the ignored-zones note exists - exit_json drops an
+  # empty warnings list - ahead of the deprecations the engine appends),
+  # firewalld_info
   # {version, default_zone, zones: {<zone>: {target, icmp_block_inversion,
   # interfaces, sources, services, ports, protocols, masquerade,
   # forward_ports, source_ports, icmp_blocks, rich_rules, [forward]}}}.
@@ -70,7 +77,7 @@ module Krikri
 
       # Interpreter selection, mirroring the module's import gates +
       # _respawn path (see the class comment).
-      python = Krikri.discovered_target_python
+      python = module_interpreter
       unless python
         return PluginResult.new(changed: false, failed: true,
           msg: Krikri.missing_required_lib_message("python-dbus", "(no python interpreter found)"))
@@ -93,14 +100,17 @@ module Krikri
       end
 
       unless dbus_ok
-        gate = Krikri.missing_python_library("python-dbus", "dbus")
+        gate = Krikri.missing_python_library("python-dbus", "dbus", python)
         return PluginResult.new(changed: false, failed: true, msg: gate.try(&.[:msg]) ||
                                                                    Krikri.missing_required_lib_message("python-dbus", python))
       end
       unless firewall_ok
-        gate = Krikri.missing_python_library("firewall", "firewall.client")
+        # The module's own gate names the DISTRIBUTION package
+        # (`missing_required_lib('python-firewall')`), not the import name
+        # `firewall` - issue #2621.
+        gate = Krikri.missing_python_library("python-firewall", "firewall.client", python)
         return PluginResult.new(changed: false, failed: true, msg: gate.try(&.[:msg]) ||
-                                                                   Krikri.missing_required_lib_message("firewall", python))
+                                                                   Krikri.missing_required_lib_message("python-firewall", python))
       end
 
       # 0700 dir + random name, same reasoning as py_module's own work dir.
@@ -109,7 +119,8 @@ module Krikri
       begin
         params_path = File.join(work_dir, "params.json")
         File.write(params_path, {active_zones: active_zones, zones: zones,
-                                 warn_separator: ignored_zones_separator}.to_json)
+                                 warn_separator: ignored_zones_separator,
+                                 set_order: Krikri::PyHash.fixed_seed?}.to_json)
         script_path = File.join(work_dir, "firewalld_info_probe.py")
         File.write(script_path, GATHER_SCRIPT)
 
@@ -188,6 +199,17 @@ module Krikri
       ""
     end
 
+    # The interpreter the module runs under, as module_common's _get_shebang
+    # resolves it: a task-level ansible_python_interpreter pin wins over
+    # discovery, because that is the interpreter the module executes under -
+    # so its import gate, its probe and the sys.executable its
+    # missing_required_lib message names are all that interpreter's. Running
+    # discovery alone reported `/usr/bin/python3.13` on a host pinned to
+    # `/usr/bin/python3` (issue #2621).
+    private def module_interpreter : String?
+      Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
+    end
+
     # The probe's parsed stdout turned into the module's result: the
     # probe-level failure shape first, else the exit_json kwargs/result
     # insertion order. No msg key on the success shape: a success
@@ -197,16 +219,30 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: data["msg"].as_s)
       end
 
+      # exit_json POPS the module's `warnings` kwarg and re-adds the list only
+      # when the module collected at least one of them (AnsibleModule's
+      # _return_formatted), so a run that ignored no zone registers no
+      # `warnings` key at all - `{{ result | to_json }}` showed the difference
+      # against real even though the display path prints nothing either way
+      # (issue #2621). Position matters too: when present the list sits ahead
+      # of `deprecations` and the module's own kwargs, exactly where real's
+      # controller puts it.
+      warnings = data["warnings"].as_a?
+      warned = warnings && !warnings.empty?
+      key_order = ["changed", "active_zones", "collected_zones", "undefined_zones"]
+      key_order << "warnings" if warned
+      key_order << "firewalld_info"
+
       result = PluginResult.new(
         changed: false,
         failed: false,
-        key_order: ["changed", "active_zones", "collected_zones", "undefined_zones", "warnings", "firewalld_info"],
+        key_order: key_order,
         active_zones: JSON::Any.new(active_zones),
         collected_zones: data["collected_zones"],
         undefined_zones: data["undefined_zones"],
-        warnings: data["warnings"],
         firewalld_info: data["firewalld_info"],
       )
+      result.extra["warnings"] = JSON::Any.new(warnings) if warnings && !warnings.empty?
       # Only the 2.1.x module line passes `warnings` to exit_json (see
       # the helper's own comment) - a 2.2.x one triggers no deprecation,
       # the same release gate mount.cr's identical helper takes.
@@ -240,11 +276,16 @@ module Krikri
                                      "Use `AnsibleModule.warn` instead."
 
     private def add_exit_json_warnings_deprecation(result : PluginResult) : Nil
+      # The entry's key order is the one ansible-core's AnsibleModule.deprecate
+      # builds - msg, collection_name, version, deprecator - which is what a
+      # registered `{{ result | to_json }}` shows; this helper used to emit
+      # collection_name/deprecator first (issue #2621, mount.cr's own copy of
+      # the same entry already had it right).
       result.extra["deprecations"] = JSON.parse([{
-        "collection_name" => "ansible.builtin",
-        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
         "msg"             => "Passing `warnings` to `exit_json` or `fail_json` is deprecated.",
+        "collection_name" => "ansible.builtin",
         "version"         => "2.23",
+        "deprecator"      => {"resolved_name" => "ansible.builtin", "type" => nil},
       }].to_json)
       result.extra["_ansible_core_deprecations"] = JSON.parse([CORE_WARNINGS_DEPRECATION_TEXT].to_json)
     end
@@ -297,6 +338,13 @@ module Krikri
           active_zones = params.get("active_zones", False)
           zones_param = params.get("zones")
           warn_separator = params.get("warn_separator", ",")
+          # True when the run pins CPython's string hash secret
+          # (PYTHONHASHSEED=0, what the benchmark rounds export for both
+          # engines). It is the only seed whose set order krikri reproduces
+          # - see Krikri::PyHash - and this probe IS a CPython process with
+          # that same seed, so the module's own expressions below reproduce
+          # its order byte for byte.
+          set_order = params.get("set_order", False)
 
           firewalld_info = {}
           warn = []
@@ -313,12 +361,22 @@ module Krikri
               elif zones_param:
                   all_zones = client.getZones()
                   specified = list(zones_param)
-                  # Real builds both lists from Python sets, whose order is
-                  # hash-randomized per module process (two ansible runs
-                  # already disagree); keep the specified order so krikri's
-                  # own output at least holds still.
-                  collected_zones = [z for z in specified if z in all_zones]
-                  undefined_zones = [z for z in specified if z not in all_zones]
+                  # firewalld_info.py builds both lists with set algebra:
+                  #   collect_zones = list(set(specified_zones) & set(all_zones))
+                  #   ignore_zones  = list(set(specified_zones) - set(collect_zones))
+                  # so a repeated zone collapses to ONE entry (krikri used to
+                  # echo the repeat) and the order is CPython's set-table
+                  # order. Under a pinned seed that order is stable and this
+                  # process reproduces it exactly; with a random secret two
+                  # real runs disagree with each other, so krikri keeps the
+                  # declared order (deduped - one of real's possible outputs)
+                  # instead of inventing a third one. Issue #2621.
+                  if set_order:
+                      collected_zones = list(set(specified) & set(all_zones))
+                      undefined_zones = list(set(specified) - set(collected_zones))
+                  else:
+                      collected_zones = list(dict.fromkeys(z for z in specified if z in all_zones))
+                      undefined_zones = list(dict.fromkeys(z for z in specified if z not in all_zones))
                   if undefined_zones:
                       warn.append(
                           "Please note: zone:(%s) have been ignored in the gathering process."
