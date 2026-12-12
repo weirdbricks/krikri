@@ -2915,6 +2915,7 @@ module Krikri
         # creates]) }}` set_fact over the registered results).
         interpreted = attach_batch_step_invocation(task, steps[i], interpreted, InvocationInjection.enabled?(vars_context))
         interpreted = shape_script_result(task, interpreted)
+        interpreted = stamp_interpreter_discovery(task, host, host, vars_context, interpreted)
         item_results[idx] = apply_batch_build_changed_failed_when(task, interpreted, vars_context, host)
       end
 

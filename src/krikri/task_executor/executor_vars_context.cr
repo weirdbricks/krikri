@@ -1902,6 +1902,11 @@ module Krikri
         # must still show the set_fact value here (verified against
         # ansible-core 2.19.11).
         @set_facts[other_host.name]?.try(&.each { |key, value| entry[key] = value })
+        # Extra vars are the top tier of every host's get_vars(), so they
+        # land on every entry (issue #2680) - ranked below a delegating
+        # host's own registered/set_fact same-name write is impossible
+        # here because extra vars outrank that tier in real too.
+        @extra_vars.each { |key, value| entry[key] = value }
         entry["inventory_hostname"] = JSON::Any.new(other_host.name)
         # Ansible's hostvars view carries the play magic variables on
         # EVERY host's entry (verified live against ansible-core 2.19.11:
@@ -1993,6 +1998,7 @@ module Krikri
         end
         @registered_vars["localhost"]?.try(&.each { |key, value| implicit[key] = value })
         @set_facts["localhost"]?.try(&.each { |key, value| implicit[key] = value })
+        @extra_vars.each { |key, value| implicit[key] = value }
         result["localhost"] = JSON::Any.new(implicit)
       end
       @hostvars_cache = result

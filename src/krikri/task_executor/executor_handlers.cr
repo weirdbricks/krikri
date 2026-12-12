@@ -1709,6 +1709,7 @@ module Krikri
       # failure, since failed_when could never suppress it here, while
       # ansible-playbook's own run of the identical role reports
       # this handler as "changed", not failed.
+      result = stamp_interpreter_discovery(handler, host, exec_host, vars_context, result)
       result = apply_changed_failed_when(handler, result, vars_context, host)
       display_handler_module_skip(handler, host, vars_context, result)
 
