@@ -1,0 +1,45 @@
+# #2614 - a container given to one of `package:`'s scalar options is
+# converted/compared by the backend module's own argspec (apt's), not by
+# this engine's JSON wire text.
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: A list under the str-typed state option
+      ansible.builtin.package:
+        name: bash
+        state: [present]
+      register: state_list
+      ignore_errors: true
+
+    - name: A dict under the str-typed state option
+      ansible.builtin.package:
+        name: bash
+        state: {a: b}
+      register: state_dict
+      ignore_errors: true
+
+    - name: A templated dict under the str-typed state option
+      ansible.builtin.package:
+        name: bash
+        state: "{{ {'a': 'b'} }}"
+      register: state_templated_dict
+      ignore_errors: true
+
+    - name: A list under the bool-typed force option
+      ansible.builtin.package:
+        name: bash
+        force: [true]
+      register: force_list
+      ignore_errors: true
+
+    - name: Report the registered results
+      ansible.builtin.debug:
+        var: item
+      loop:
+        - "{{ state_list }}"
+        - "{{ state_dict }}"
+        - "{{ state_templated_dict }}"
+        - "{{ force_list }}"
+      loop_control:
+        label: "{{ item.msg }}"

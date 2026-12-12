@@ -110,7 +110,12 @@ describe "package plugin" do
 
     result["changed"].as_bool.must_equal(false)
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    result["msg"].as_s.wont_include("Missing required parameter")
+    # apt.py's nameless exit is install([])'s bare changed=False plus
+    # main()'s cache keys - no msg at all (live-verified vs 2.21.6,
+    # issue #2614).
+    result.as_h.has_key?("msg").must_equal(false)
+    result["cache_updated"].as_bool.must_equal(false)
+    result.as_h.has_key?("cache_update_time").must_equal(true)
   end
 
   it "treats an empty-string name as a no-op (round 83246)" do

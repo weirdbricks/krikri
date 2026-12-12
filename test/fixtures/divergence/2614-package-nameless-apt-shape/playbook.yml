@@ -1,0 +1,31 @@
+# #2614 - a nameless apt `package:` request is apt.py's own no-request
+# exit, not this engine's "Nothing to do" msg.
+
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: A nameless present request is apt's install([]) exit
+      ansible.builtin.package:
+        state: present
+      register: nameless_present
+
+    - name: A nameless absent request is apt's remove([]) exit
+      ansible.builtin.package:
+        state: absent
+      register: nameless_absent
+
+    - name: An empty name list is the same nameless request
+      ansible.builtin.package:
+        name: []
+        state: latest
+      register: empty_list
+
+    - name: Report the registered result shapes
+      ansible.builtin.debug:
+        var: item
+      loop:
+        - "{{ nameless_present }}"
+        - "{{ nameless_absent }}"
+        - "{{ empty_list }}"
+      loop_control:
+        label: "{{ item | to_json }}"
