@@ -3906,6 +3906,94 @@ module Krikri
       Krikri::NATIVE_TYPED_PREFIX + native_value.to_json
     end
 
+    # Whether a whole-span template's rendered TEXT could be the text of a
+    # non-string result, i.e. whether asking the expression for its native
+    # type could tell us anything the text does not. This wire renders a
+    # container in the JSON-compact form (`["a", "b"]`, `{"k": "v"}`) and
+    # a scalar through Python's str() (`42`, `1.5`, `True`), so only those
+    # leading shapes can hide a native type; every other render is a plain
+    # string either way and stays exactly as substituted.
+    private def native_text_render?(rendered : String) : Bool
+      stripped = rendered.strip
+      return false if stripped.empty?
+      char = stripped[0]
+      char == '[' || char == '{' || char == '-' || ('0'..'9').includes?(char) ||
+        stripped == "True" || stripped == "False"
+    end
+
+    # The plugin-wire form of a whole-span `{{ expr }}` param whose
+    # expression yields something other than a string, or nil when the
+    # ordinary substitution must own the value.
+    #
+    # Real's templar hands the expression's own type onward: a list stays
+    # a list, `{{ 42 }}` stays the int 42. Which text that leaves on this
+    # strings-only wire depends on what the option's argument spec does
+    # with it, so the two shapes are:
+    #
+    #  - a `str`/`path` option: Ansible's own check_type_str converts the
+    #    value with to_native(), i.e. Python's str() - a container
+    #    becomes its repr ("['a', 'b']", "{'k': 'v'}"), never the
+    #    JSON-compact text this wire carries for containers elsewhere, so
+    #    the conversion happens here and the param stays a plain string
+    #    (issue #2674: `ping: data: "{{ ['a', 'b'] }}"`). A scalar needs
+    #    no such conversion (see the body) and keeps the native marker.
+    #  - every other option keeps its native type on the wire: the value
+    #    rides NON_STRING_PARAM_PREFIX, the marker the parser already puts
+    #    on a natively non-string param value, so BasePlugin and the
+    #    executor-side hooks that mirror real's own type checks (add_host's
+    #    AddHost field validation and groups chain, wait_for's list
+    #    options, the argspec validator's own type wording) all see the
+    #    type Ansible sees while every consumer that never asks still reads
+    #    exactly the text this wire carried before (issue #2674:
+    #    `add_host: name: "{{ 42 }}"` must be the int 42,
+    #    `ansible_port: "{{ 2200 }}"` the int 2200).
+    #
+    # A string result is already exactly what the substitution would
+    # render, a None keeps the explicit-null NONE_SENTINEL flow, and omit
+    # stays the OMIT_SENTINEL that drops the param - all three return nil
+    # here. So does an integer too wide for JSON::Any (its sentinel would
+    # be re-quoted inside the payload) and a side-effecting expression,
+    # which the caller has already excluded.
+    private def whole_span_native_param_wire(substitutor : VarSubstitutor, stripped_value : String,
+                                             module_name : String?, key : String) : String?
+      typed = native_typed_value(substitutor, stripped_value) || return
+      return nil unless typed.starts_with?(Krikri::NATIVE_TYPED_PREFIX)
+      payload = typed[Krikri::NATIVE_TYPED_PREFIX.size..]
+      return nil if payload.includes?(Krikri::BIGINT_SENTINEL_PREFIX)
+      native = begin
+        JSON.parse(payload)
+      rescue JSON::ParseException
+        return nil
+      end
+      return nil if native.raw.is_a?(String) || native.raw.nil?
+      # A str/path option whose value is a CONTAINER: real's check_type_str
+      # renders it through Python str(), i.e. its repr, so the conversion
+      # happens here and the param stays a plain string. A str/path
+      # option's SCALAR value needs no conversion (Python's str() of an
+      # int/bool/float already IS the text this wire carries) and keeps the
+      # marker, so an action plugin that inspects the type before its
+      # module's spec runs still sees the native value real hands it -
+      # `copy: dest: "{{ 42 }}"` crashes on `.endswith` exactly like real
+      # (live-verified vs 2.21.6) while `stat: path: "{{ 42 }}"` stats "42".
+      if str_coercing_option?(module_name, key) && (native.raw.is_a?(Array) || native.raw.is_a?(Hash))
+        return Krikri::ResultDisplay.python_repr(native)
+      end
+      Krikri::NON_STRING_PARAM_PREFIX + payload
+    end
+
+    # Whether Ansible's argument spec converts this option through
+    # check_type_str - the `str` and `path` types only (validation.py's
+    # check_type_path runs check_type_str first). Every other declared
+    # type keeps the value's own shape, and a module the argspec table
+    # does not know (add_host and the other action-plugin-only modules, a
+    # role's own library module) declares no type at all, so both keep the
+    # native marker.
+    private def str_coercing_option?(module_name : String?, key : String) : Bool
+      return false unless name = module_name
+      resolved = PlaybookParser.resolve_module_name(name) || name
+      ArgspecValidator.option_type(resolved, key).in?({"str", "path"})
+    end
+
     # The decoded JSON container behind a NATIVE_TYPED_PREFIX msg wire
     # value (parse_module_params's literal list/dict debug msg branch), or
     # nil for any other shape - an unprefixed value, an unparsable payload,
@@ -4442,7 +4530,30 @@ module Krikri
           # native handling owns the shape, and flipping it to text broke
           # the dict-shaped argsplat params (`args:` loops) that consume
           # the rendered span as structured data.
+          #
+          # ANSIBLE TYPES EVERY TASK PARAM THIS WAY, not just the families
+          # above: a whole-span `{{ expr }}` keeps the expression's own
+          # type wherever it appears, so an int/list/dict result reaches
+          # the action plugin and the module as that value (live-verified
+          # vs 2.21.6): `add_host: name: "{{ 42 }}"` dies in AddHost's
+          # `host_name: str` field validation, `ping: data: "{{ ['a',
+          # 'b'] }}"` reaches ping as a list its own argspec str()s to
+          # "['a', 'b']", and `add_host: ansible_port: "{{ 2200 }}"` makes
+          # the new host's var the int 2200. The text-only wire cannot
+          # express any of that, so #whole_span_native_param_wire supplies
+          # the wire form - but only for a render that could BE a
+          # non-string's text: every other (overwhelmingly common) shape is
+          # a str either way, and re-evaluating its expression here would
+          # only cost a second templating pass.
           substituted_value = native_typed || substitutor.substitute(value, strict: true, output: !whole_single_span, native: native_containers)
+          if !native_typed && whole_single_span && !native_containers &&
+             !ENGINE_WIRE_PARAM_KEYS.includes?(key) && !key.starts_with?('_') &&
+             native_text_render?(substituted_value) &&
+             !Krikri.probe_has_side_effecting_call?(value)
+            if wire = whole_span_native_param_wire(substitutor, stripped_value, module_name, key)
+              substituted_value = wire
+            end
+          end
           # A set_fact value rendered from a `{% %}` block tag can land on
           # exactly a boolean spelling ("yes", "True", "false", ...). Real
           # ansible 2.19 keeps the templated result a STR (type_debug ->
