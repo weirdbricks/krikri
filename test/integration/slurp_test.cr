@@ -144,6 +144,95 @@ describe "slurp plugin" do
       "Source is a directory and must be a file: #{dir}: [Errno 21] Is a directory: '#{dir}'")
   end
 
+  # slurp.py's own `except OSError` classifies by errno and only names
+  # ENOENT/EACCES/EISDIR; everything else takes its generic branch, whose
+  # msg is the module's non-f-prefixed literal. This used to probe the path
+  # first (Dir.exists?, which raises ELOOP) and rescued Crystal's
+  # NotFound/AccessDenied classes instead of the errno, so a symlink loop
+  # crashed out of the plugin and ENOTDIR read as a missing file
+  # (live-verified vs ansible-core 2.21.6, issue #2624).
+  it "reports Ansible's generic errno branch for a symlink loop" do
+    loop_path = tmp_path("slurp_loop.txt")
+    File.symlink(loop_path, loop_path)
+
+    result = PluginSpecHelper.run("slurp", {"src" => loop_path})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unable to slurp file: {source}")
+    result["_ansible_error_detail"].as_s.must_equal(
+      "Unable to slurp file: {source}: [Errno 40] Too many levels of symbolic links: '#{loop_path}'")
+  end
+
+  it "reports Ansible's generic errno branch when a path component is a file" do
+    component = tmp_path("slurp_component")
+    File.write(component, "x")
+
+    result = PluginSpecHelper.run("slurp", {"src" => "#{component}/inner.txt"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Unable to slurp file: {source}")
+    result["_ansible_error_detail"].as_s.must_equal(
+      "Unable to slurp file: {source}: [Errno 20] Not a directory: '#{component}/inner.txt'")
+  end
+
+  # Real slurp opens the path and reads it: an unsearchable directory
+  # answers EACCES from open() before read() can answer EISDIR, so it is
+  # "File is not readable", not "Source is a directory". Root bypasses the
+  # mode check entirely, so this shape only exists for a non-root runner.
+  it "reports an unreadable directory as not readable, not as a directory" do
+    skip "root ignores the mode, so no EACCES exists to classify" if PluginSpecHelper.running_as_root?
+
+    dir = tmp_path("slurp_closed_dir")
+    Dir.mkdir_p(dir)
+    File.chmod(dir, 0o000)
+
+    begin
+      result = PluginSpecHelper.run("slurp", {"src" => dir})
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("File is not readable: #{dir}")
+      result["_ansible_error_detail"].as_s.must_equal(
+        "File is not readable: #{dir}: [Errno 13] Permission denied: '#{dir}'")
+    ensure
+      File.chmod(dir, 0o755)
+    end
+  end
+
+  # Ansible's message chaining rstrips trailing dots and spaces off the
+  # module msg before appending the exception text (concat_message), while
+  # the fatal JSON keeps the msg verbatim (live-verified vs 2.21.6, issue
+  # #2624).
+  it "chains the errno text with Ansible's own punctuation rules" do
+    dotted = tmp_path("does-not-exist-slurp.")
+    dotted_result = PluginSpecHelper.run("slurp", {"src" => dotted})
+    dotted_result["msg"].as_s.must_equal("File not found: #{dotted}")
+    dotted_result["_ansible_error_detail"].as_s.must_equal(
+      "File not found: #{dotted.rchop(".")}: [Errno 2] No such file or directory: '#{dotted}'")
+
+    empty_result = PluginSpecHelper.run("slurp", {"src" => ""})
+    empty_result["msg"].as_s.must_equal("File not found: ")
+    empty_result["_ansible_error_detail"].as_s.must_equal(
+      "File not found:: [Errno 2] No such file or directory: ''")
+  end
+
+  # AnsibleModule's _handle_aliases writes the alias's value over the
+  # canonical key and warn()s that both spellings were given, so the
+  # registered result carries the `path:` file and a warnings entry
+  # (live-verified vs 2.21.6, issue #2624).
+  it "warns and reads the path alias when both src and path are set" do
+    src_file = tmp_path("slurp_both_src.txt")
+    path_file = tmp_path("slurp_both_path.txt")
+    File.write(src_file, "from src")
+    File.write(path_file, "from path")
+
+    result = PluginSpecHelper.run("slurp", {"src" => src_file, "path" => path_file})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["source"].as_s.must_equal(path_file)
+    Base64.decode_string(result["content"].as_s).must_equal("from path")
+    result["warnings"].as_a.map(&.as_s).must_equal(["Both option src and its alias path are set."])
+  end
+
   it "fails with a clear message when src is a directory" do
     dir = tmp_path("slurp_dir")
     Dir.mkdir_p(dir)

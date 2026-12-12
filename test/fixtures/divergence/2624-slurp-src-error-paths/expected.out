@@ -1,0 +1,110 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the work directory] *************************************************
+changed: [localhost]
+
+TASK [Seed the readable files] *************************************************
+changed: [localhost] => (item={'name': 'text.txt', 'content': 'floridian-goat\n'})
+changed: [localhost] => (item={'name': 'empty.txt', 'content': ''})
+changed: [localhost] => (item={'name': 'component', 'content': 'x\n'})
+
+TASK [Seed a symlink loop] *****************************************************
+changed: [localhost]
+
+TASK [Slurp #2624.0] ***********************************************************
+ok: [localhost]
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"content\": \"ZmxvcmlkaWFuLWdvYXQK\", \"source\": \"<WORK>/work/text.txt\", \"encoding\": \"base64\"}"
+}
+
+TASK [Slurp #2624.1] ***********************************************************
+ok: [localhost]
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"content\": \"\", \"source\": \"<WORK>/work/empty.txt\", \"encoding\": \"base64\"}"
+}
+
+TASK [Slurp #2624.2] ***********************************************************
+[ERROR]: Task failed: Module failed: Unable to slurp file: {source}: [Errno 40] Too many levels of symbolic links: '<WORK>/work/loop.txt'
+Origin: <WORK>/playbook.yml:66:7
+
+64         msg: "{{ kpg_task_1 | to_json }}"
+65
+66     - name: 'Slurp #2624.2'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to slurp file: {source}"}
+...ignoring
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to slurp file: {source}\"}"
+}
+
+TASK [Slurp #2624.3] ***********************************************************
+[ERROR]: Task failed: Module failed: Unable to slurp file: {source}: [Errno 20] Not a directory: '<WORK>/work/component/inner.txt'
+Origin: <WORK>/playbook.yml:76:7
+
+74         msg: "{{ kpg_task_2 | to_json }}"
+75
+76     - name: 'Slurp #2624.3'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to slurp file: {source}"}
+...ignoring
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to slurp file: {source}\"}"
+}
+
+TASK [Slurp #2624.4] ***********************************************************
+[ERROR]: Task failed: Module failed: File not found: <WORK>/work/nope: [Errno 2] No such file or directory: '<WORK>/work/nope.'
+Origin: <WORK>/playbook.yml:86:7
+
+84         msg: "{{ kpg_task_3 | to_json }}"
+85
+86     - name: 'Slurp #2624.4'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "File not found: <WORK>/work/nope."}
+...ignoring
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"File not found: <WORK>/work/nope.\"}"
+}
+
+TASK [Slurp #2624.5] ***********************************************************
+[ERROR]: Task failed: Module failed: File not found:: [Errno 2] No such file or directory: ''
+Origin: <WORK>/playbook.yml:96:7
+
+94         msg: "{{ kpg_task_4 | to_json }}"
+95
+96     - name: 'Slurp #2624.5'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "File not found: "}
+...ignoring
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"File not found: \"}"
+}
+
+TASK [Slurp #2624.6] ***********************************************************
+ok: [localhost]
+
+TASK [Dump Slurp] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Both option src and its alias path are set.\"], \"content\": \"\", \"source\": \"<WORK>/work/empty.txt\", \"encoding\": \"base64\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Both option src and its alias path are set.
