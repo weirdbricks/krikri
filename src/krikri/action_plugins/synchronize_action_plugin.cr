@@ -87,10 +87,10 @@ module Krikri
     end
 
     # Ansible module success shape: exit_json(changed=, msg=, rc=, cmd=,
-    # stdout_lines=) then the controller backfills failed: false last.
-    # The empty msg is kept (the Ansible module passes msg=out_clean
+    # stdout_lines=[, diff=]) then the controller backfills failed: false
+    # last. The empty msg is kept (the Ansible module passes msg=out_clean
     # explicitly, and exit_json emits the key even as "").
-    SUCCESS_KEY_ORDER = ["changed", "msg", "rc", "cmd", "stdout_lines", "failed"]
+    SUCCESS_KEY_ORDER = ["changed", "msg", "rc", "diff", "cmd", "stdout_lines", "failed"]
     # Real failure shape: fail_json(msg=err, rc=rc, cmd=cmdstr) -
     # fail_json's kwargs dict leads (rc, cmd), then failed/msg, and the
     # controller appends changed then exception: registered as [rc, cmd,
@@ -295,6 +295,10 @@ module Krikri
       # downstream reader - bool validation, argv building, module
       # dispatch - sees the plain strings it always did.
       @params = Krikri.strip_non_string_param_markers(@params)
+      # ansible.posix's action plugin always puts the task var
+      # ansible_rsync_path (or the bare name) into the module's
+      # _local_rsync_path, and the module resolves/runs THAT binary.
+      @params["_local_rsync_path"] = ansible_rsync_path
       if invalid = module_setup_validation_result
         return invalid
       end
@@ -456,6 +460,41 @@ module Krikri
 
     private def substitute_controller? : Bool
       SynchronizeRsync.bool(@params["_substitute_controller"]?)
+    end
+
+    # The task var the ansible.posix action plugin hands the module as
+    # _local_rsync_path (its `task_vars.get('ansible_rsync_path') or
+    # 'rsync'`).
+    private def ansible_rsync_path : String
+      value = @vars["ansible_rsync_path"]?.try(&.as_s?)
+      value && !value.empty? ? value : "rsync"
+    end
+
+    # The module's `if source.startswith('rsync://') and
+    # dest.startswith('rsync://'): fail_json(msg=..., rc=1)`, which skips
+    # the cmd building entirely (no cmd key, but the rc rides along).
+    private def both_remote_failure : ActionResult
+      ActionResult.final(Krikri.mark_failed_key_order(ActionResult.plugin_result_json(
+        false, true, SynchronizeRsync::BOTH_REMOTE_MESSAGE,
+        extra: {"rc" => JSON::Any.new(1_i64)},
+        key_order: PARAM_FAILURE_KEY_ORDER
+      ), PARAM_FAILURE_KEY_ORDER))
+    end
+
+    # The module's link_dest recursion guard, checked against the FINAL
+    # dest the module would see (an already-qualified remote path included).
+    private def link_dest_recursion_failure(dest : String) : ActionResult?
+      message = SynchronizeRsync.link_dest_recursion_error(dest, SynchronizeRsync.parse_list(@params["link_dest"]?)) || return nil
+      extra = {} of String => JSON::Any
+      # The rsync_opts loop (and its empty-element warning) runs before
+      # real's link_dest check, so the failure carries the warning too.
+      if warning = SynchronizeRsync.rsync_opts_warning(@params)
+        extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
+      end
+      ActionResult.final(Krikri.mark_failed_key_order(ActionResult.plugin_result_json(
+        false, true, message, extra,
+        key_order: PARAM_FAILURE_KEY_ORDER
+      ), PARAM_FAILURE_KEY_ORDER))
     end
 
     # Whether real's module process is on THIS machine, i.e. its environment
@@ -649,11 +688,21 @@ module Krikri
       # msg).
       unless rsync_bin = SynchronizeRsync.resolve_bin_path(argv[0])
         return ActionResult.final(Krikri.mark_failed_key_order(ActionResult.plugin_result_json(
-          false, true, SynchronizeRsync.missing_executable_error("rsync"),
+          false, true, SynchronizeRsync.missing_executable_error(argv[0]),
           key_order: PARAM_FAILURE_KEY_ORDER
         ), PARAM_FAILURE_KEY_ORDER))
       end
       argv[0] = rsync_bin
+      # The module's rsync:// guard (fail_json with rc=1, no cmd) and its
+      # link_dest recursion guard both run after get_bin_path and before
+      # the exec; every transport shape ends here with the final src/dest
+      # as argv's tail.
+      if SynchronizeRsync.both_remote?(argv[-2], argv[-1])
+        return both_remote_failure
+      end
+      if failure = link_dest_recursion_failure(argv[-1])
+        return failure
+      end
       env = SSHManager.sshpass_env(conn_password) || {} of String => String
       extra_env.try &.each { |key, value| env[key] = value }
       result = SynchronizeRsync.run(argv, env: env.empty? ? nil : env)
@@ -662,21 +711,39 @@ module Krikri
       unless result.rc == 0
         # Real: fail_json(msg=err, rc=rc, cmd=cmdstr) - msg is the raw
         # stderr even when empty (fail_json always passes msg).
-        failure = ActionResult.plugin_result_json(false, true, result.error, {
+        failure_extra = {
           "rc"  => JSON::Any.new(result.rc.to_i64),
           "cmd" => JSON::Any.new(cmd_str),
-        }, key_order: FAILURE_KEY_ORDER, include_empty_msg: true)
+        } of String => JSON::Any
+        # AnsibleModule._return_formatted adds the collected warnings to
+        # fail_json results too.
+        if warning = SynchronizeRsync.rsync_opts_warning(@params)
+          failure_extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
+        end
+        failure = ActionResult.plugin_result_json(false, true, result.error, failure_extra,
+          key_order: FAILURE_KEY_ORDER, include_empty_msg: true)
         return ActionResult.final(Krikri.mark_failed_key_order(failure, FAILURE_KEY_ORDER))
       end
 
       changed = SynchronizeRsync.changed?(result.output, !SynchronizeRsync.parse_list(@params["link_dest"]?).empty?)
       out_clean = SynchronizeRsync.clean_output(result.output)
 
-      ActionResult.final(ActionResult.plugin_result_json(changed, false, out_clean, {
+      extra = {
         "rc"           => JSON::Any.new(0_i64),
         "cmd"          => JSON::Any.new(cmd_str),
         "stdout_lines" => JSON::Any.new(out_clean.lines.map { |line| JSON::Any.new(line) }),
-      }, key_order: SUCCESS_KEY_ORDER, include_empty_msg: true))
+      } of String => JSON::Any
+      # ansible-posix's module attaches `diff` (its own out_clean) whenever
+      # the task runs in diff mode; the callback then also prints it.
+      if diff_mode?
+        extra["diff"] = JSON::Any.new({"prepared" => JSON::Any.new(out_clean)})
+      end
+      if warning = SynchronizeRsync.rsync_opts_warning(@params)
+        extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
+      end
+
+      ActionResult.final(ActionResult.plugin_result_json(changed, false, out_clean, extra,
+        key_order: SUCCESS_KEY_ORDER, include_empty_msg: true))
     end
 
     # Ansible's C.LOCALHOST set - the addresses that mean "this same

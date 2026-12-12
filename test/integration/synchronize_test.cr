@@ -1,5 +1,6 @@
 require "../minitest_helper"
 require "file_utils"
+require "../../src/krikri/plugin_helpers/synchronize_rsync"
 
 # Integration specs for the synchronize (ansible.posix) plugin binary,
 # against a real rsync between two real local paths - the same shape the
@@ -217,5 +218,93 @@ describe "synchronize plugin _substitute_controller" do
     result["failed"].as_bool.must_equal(true)
     result["cmd"].as_s.must_include("127.0.0.1:/nonexistent/synchronize-spec-src-path")
     result["cmd"].as_s.wont_include("localhost:")
+  end
+end
+
+# The module's own pre-run guards and result extras: the rsync:// both-ends
+# refusal, the link_dest recursion refusal, the empty-rsync_opts warning,
+# and the --diff payload (issue #2557).
+describe "synchronize plugin module guards" do
+  it "fails both rsync:// ends with the module's rc=1 message and no cmd" do
+    result = PluginSpecHelper.run("synchronize", {
+      "src"  => "rsync://a/x",
+      "dest" => "rsync://b/y",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("either src or dest must be a localhost")
+    result["rc"].as_i.must_equal(1)
+    result.as_h.has_key?("cmd").must_equal(false)
+  end
+
+  it "refuses a link_dest that would recurse into the destination" do
+    dest = File.tempname("sync-spec-recursion-dest")
+    begin
+      Dir.mkdir_p(dest)
+      result = PluginSpecHelper.run("synchronize", {
+        "src"       => "#{dest}/",
+        "dest"      => "#{dest}/",
+        "link_dest" => %(["#{dest}/"]).to_json,
+      })
+
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal(
+        "Hardlinking into a subdirectory of the source would cause recursion. #{dest} and #{dest}/")
+      result.as_h.has_key?("cmd").must_equal(false)
+    ensure
+      cleanup_sync_dirs([dest])
+    end
+  end
+
+  it "warns about an empty rsync_opts element but still succeeds" do
+    src = File.tempname("sync-spec-emptyopt-src")
+    dest = File.tempname("sync-spec-emptyopt-dest")
+    begin
+      Dir.mkdir_p(src)
+      Dir.mkdir_p(dest)
+      File.write(File.join(src, "a.txt"), "a\n")
+
+      result = PluginSpecHelper.run("synchronize", {
+        "src"        => "#{src}/",
+        "dest"       => "#{dest}/",
+        "rsync_opts" => %([""]),
+      })
+
+      falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+      result["rc"].as_i.must_equal(0)
+      result["cmd"].as_s.includes?("--archive  --out-format").must_equal(true)
+      result["warnings"].as_a.map(&.as_s).must_include(
+        Krikri::SynchronizeRsync::EMPTY_RSYNC_OPT_WARNING)
+    ensure
+      cleanup_sync_dirs([src, dest])
+    end
+  end
+
+  it "attaches the module's diff payload only in diff mode" do
+    src = File.tempname("sync-spec-diff-src")
+    dest = File.tempname("sync-spec-diff-dest")
+    begin
+      Dir.mkdir_p(src)
+      Dir.mkdir_p(dest)
+      File.write(File.join(src, "a.txt"), "a\n")
+
+      with_diff = PluginSpecHelper.run("synchronize", {
+        "src"           => "#{src}/",
+        "dest"          => "#{dest}/",
+        "checksum"      => "true",
+        "_ansible_diff" => "true",
+      })
+      # The itemize line itself is the important part; the directory
+      # mtime line, if rsync adds one, is timing-dependent.
+      with_diff["diff"]["prepared"].as_s.must_include(">f+++++++++ a.txt")
+
+      without_diff = PluginSpecHelper.run("synchronize", {
+        "src"  => "#{src}/",
+        "dest" => "#{dest}/",
+      })
+      without_diff.as_h.has_key?("diff").must_equal(false)
+    ensure
+      cleanup_sync_dirs([src, dest])
+    end
   end
 end

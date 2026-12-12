@@ -119,7 +119,12 @@ module Krikri
     getter? become : Bool
     getter become_user : String?
 
-    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil, @become : Bool = false, @become_user : String? = nil)
+    # The task's EFFECTIVE diff mode (task-level `diff:` keyword over
+    # --diff), handed over by the executor's dispatch; only synchronize
+    # reads it (its module-side `module._diff` result branch).
+    getter? diff_mode : Bool
+
+    def initialize(@params : Hash(String, String), @vars : Hash(String, JSON::Any), @host : Host, @inventory : Inventory? = nil, @task_host : Host? = nil, @deadline : Time::Instant? = nil, @action_name : String? = nil, @become : Bool = false, @become_user : String? = nil, @diff_mode : Bool = false)
     end
 
     # Execute action on controller

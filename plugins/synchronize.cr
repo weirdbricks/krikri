@@ -19,9 +19,9 @@ module Krikri
   # own itemized output - see SynchronizeRsync's changed-detection comment.
   class SynchronizePlugin < BasePlugin
     # Ansible module success shape: exit_json(changed=, msg=, rc=, cmd=,
-    # stdout_lines=) - the empty msg is included (the key is passed
+    # stdout_lines=[, diff=]) - the empty msg is included (the key is passed
     # explicitly), and the controller backfills failed: false last.
-    SUCCESS_KEY_ORDER = ["changed", "msg", "rc", "cmd", "stdout_lines"]
+    SUCCESS_KEY_ORDER = ["changed", "msg", "rc", "diff", "cmd", "stdout_lines"]
     # Real failure shape: fail_json(msg=err, rc=rc, cmd=cmdstr) - msg is
     # fail_json's named parameter so it lands after failed, and the
     # controller adds no *_lines (no stdout/stderr kwargs were passed).
@@ -31,10 +31,12 @@ module Krikri
       src = @params["src"]?
       dest = @params["dest"]?
 
-      if src.nil? || src.empty? || dest.nil? || dest.empty?
+      if missing_paths?(src, dest)
         return PluginResult.new(changed: false, failed: true,
           msg: "synchronize requires both src and dest parameters are set")
       end
+      src = src.to_s
+      dest = dest.to_s
 
       # AnsibleModule setup is done, so the module's next act is its
       # _substitute_controller block: substitute_controller() on both paths,
@@ -64,28 +66,65 @@ module Krikri
       # not with this engine's own "could not exec" error (issue #1643).
       unless rsync_bin = SynchronizeRsync.resolve_bin_path(argv[0])
         return PluginResult.new(changed: false, failed: true,
-          msg: SynchronizeRsync.missing_executable_error("rsync"))
+          msg: SynchronizeRsync.missing_executable_error(argv[0]))
       end
       argv[0] = rsync_bin
+
+      if guard = preflight_failure(src, dest)
+        return guard
+      end
       result = SynchronizeRsync.run(argv)
       cmd_str = SynchronizeRsync.cmd_string(argv)
 
       unless result.rc == 0
         # Real: fail_json(msg=err, rc=rc, cmd=cmdstr) - msg is the raw
         # stderr even when empty (include_empty_msg keeps the key).
-        return PluginResult.new(changed: false, failed: true,
+        return with_rsync_opts_warning(PluginResult.new(changed: false, failed: true,
           msg: result.error, include_empty_msg: true,
           rc: result.rc, cmd: cmd_str,
-          key_order: FAILURE_KEY_ORDER)
+          key_order: FAILURE_KEY_ORDER))
       end
 
       changed = SynchronizeRsync.changed?(result.output, !SynchronizeRsync.parse_list(@params["link_dest"]?).empty?)
       out_clean = SynchronizeRsync.clean_output(result.output)
 
-      PluginResult.new(changed: changed, failed: false, msg: out_clean,
+      outcome = PluginResult.new(changed: changed, failed: false, msg: out_clean,
         include_empty_msg: true, rc: 0, cmd: cmd_str,
         stdout_lines: out_clean.lines,
         key_order: SUCCESS_KEY_ORDER)
+      # `if module._diff: diff = {'prepared': out_clean}`
+      outcome.diff = JSON::Any.new({"prepared" => JSON::Any.new(out_clean)}) if @diff_mode
+      with_rsync_opts_warning(outcome)
+    end
+
+    # AnsibleModule.warn() collects into self.warnings and _return_formatted
+    # adds them to BOTH exit_json and fail_json results; only the guards
+    # that fire before the rsync_opts loop (missing rsync, both-remote)
+    # have no warning yet.
+    private def with_rsync_opts_warning(result : PluginResult) : PluginResult
+      if warning = SynchronizeRsync.rsync_opts_warning(@params)
+        result.extra["warnings"] = JSON::Any.new([JSON::Any.new(warning)])
+      end
+      result
+    end
+
+    private def missing_paths?(src : String?, dest : String?) : Bool
+      src.nil? || src.empty? || dest.nil? || dest.empty?
+    end
+
+    # The module's remaining pre-run guards, in its own order: both ends
+    # remote (fail_json with rc=1, nothing else), then the link_dest
+    # recursion test inside the flag loop.
+    private def preflight_failure(src : String, dest : String) : PluginResult?
+      if SynchronizeRsync.both_remote?(src, dest)
+        return PluginResult.new(changed: false, failed: true,
+          msg: SynchronizeRsync::BOTH_REMOTE_MESSAGE, rc: 1,
+          key_order: FAILURE_KEY_ORDER)
+      end
+      if message = SynchronizeRsync.link_dest_recursion_error(dest, SynchronizeRsync.parse_list(@params["link_dest"]?))
+        return with_rsync_opts_warning(PluginResult.new(changed: false, failed: true, msg: message))
+      end
+      nil
     end
 
     private def resolve_dest_port : Int32?
