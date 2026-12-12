@@ -1,0 +1,54 @@
+# #2544: docker_compose_v2 (and docker_compose_v2_pull, which shares the
+# same BaseComposeManager parser) read the compose CLI's stderr event lines
+# exactly the way community.docker 5.2.1's _compose_v2.py does: a line is
+# matched AS THE CLI WROTE IT - ANSI escapes included, never stripped - and
+# every line no pattern matches becomes a parser warning carrying the
+# line's PYTHON repr. A `docker` that colours its own output (podman's
+# docker shim does, even under `--ansi never`) therefore produced warnings
+# real printed and krikri swallowed, while krikri's escape stripping turned
+# a coloured event line into an action real never saw.
+#
+# The same module asks `compose ps` for `--no-trunc` on Compose >= 2.23
+# (docker/compose#11038), which is what makes the registered
+# `containers[].ID` the FULL container id instead of compose's
+# 12-character prefix.
+#
+# The stub answers DockerCLIClient's `version --format '{{ json . }}'`
+# probe and `compose version --format json` (2.27.0 - text events - or
+# 2.30.0 - --progress json), replays a fixed stderr, and returns the full
+# container id only when `--no-trunc` was passed; no daemon is involved.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: up over a coloured text-mode stderr
+      community.docker.docker_compose_v2:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src: project
+        state: present
+      register: up
+
+    - name: show the up result
+      ansible.builtin.debug:
+        var: up
+
+    - name: pull in check mode, where no line carries the dry-run marker
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src: project
+      check_mode: true
+      register: pull
+
+    - name: show the check-mode pull result
+      ansible.builtin.debug:
+        var: pull
+
+    - name: pull over a JSON-events compose with coloured lines
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub-json'
+        project_src: project
+      register: pull_json
+
+    - name: show the JSON-events pull result
+      ansible.builtin.debug:
+        var: pull_json

@@ -612,26 +612,33 @@ module Krikri
       # lost), and the single/last line of a non-zero-rc run becomes an
       # error event of its own.
       #
-      # Real's two "unparsable output" warnings (a missing DRY-RUN marker,
-      # a line no pattern matched) are deliberately NOT emitted: their
-      # text is the raw stderr line repr'd, which only appears when the
-      # CLI's own output format changes or a non-docker `docker` shim
-      # prints extra lines, and matching Python's repr() byte for byte
-      # would pin the shim's text rather than compose's behaviour.
+      # Real's two parser warnings are part of the transcript and are
+      # emitted here too: a check-mode line without the DRY-RUN marker,
+      # and a line no pattern matched. Both warn with the line's PYTHON
+      # repr (see python_repr), which is how a colour-coded line surfaces:
+      # real never strips ANSI escapes before matching, so a `docker` shim
+      # that colours its own output (podman's does, even under
+      # `--ansi never`) makes such a line unparsable for real - it warns
+      # and contributes no event. krikri used to strip the escapes, parse
+      # the line into an event real never saw, and print no warning.
       private def parse_events(stderr : String, dry_run : Bool, nonzero_rc : Bool) : ParsedEvents
         events = [] of Event
         warnings = [] of String
         lines = stderr.lines
         error_event : Event? = nil
         lines.each_with_index do |raw, index|
-          line = clean_event_line(raw, dry_run)
-          next if line.nil?
+          line = raw.strip
+          next if line.empty?
+          line, missing_dry_run_marker = strip_dry_run_marker(line, dry_run)
 
-          if event = extract_event(line, warnings)
+          event, parsed = extract_event(line, warnings)
+          if event
             events << event
             error_event = event.status == "Error" ? event : nil
+            warn_missing_dry_run_marker(line, missing_dry_run_marker, warnings)
             next
           end
+          next if parsed
           next if line.matches?(/^\s*==>\s+/)
 
           merge_continuation(events, line)
@@ -652,17 +659,96 @@ module Krikri
           if lines.size == 1 || (nonzero_rc && index == lines.size - 1)
             error_event = Event.new("Unknown", "", "Error", line)
             events << error_event
+            next
           end
+
+          warn_missing_dry_run_marker(line, missing_dry_run_marker, warnings)
+          warn_unparsable_line(line, warnings)
         end
         ParsedEvents.new(events: events, warnings: warnings)
       end
 
-      # The CLI's own color codes are never part of an event, and the
-      # DRY-RUN marker only exists in a check-mode run.
-      private def clean_event_line(raw : String, dry_run : Bool) : String?
-        line = raw.gsub(/\e\[[0-9;]*m/, "").strip
-        return nil if line.empty?
-        dry_run ? line.lchop("DRY-RUN MODE - ").lstrip : line
+      # The marker real checks for at the start of a check-mode line
+      # (`_DRY_RUN_MARKER`: no trailing space - the rest is lstripped).
+      private DRY_RUN_MARKER = "DRY-RUN MODE -"
+
+      # Real's warnings share this suffix verbatim (the collection asks
+      # for a bug report when its parser meets an unknown line).
+      private COMPOSE_PARSER_ADVICE = ". Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+
+      # python str.__repr__, byte for byte: real interpolates the raw line
+      # with `{line!r}`, so the quote choice (single unless the text
+      # carries a single quote and no double quote) and the escapes are
+      # part of the transcript - an ANSI escape arrives as `\x1b`.
+      private def python_repr(text : String) : String
+        quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+        String.build do |io|
+          io << quote
+          text.each_char { |char| write_python_repr_char(io, char, quote) }
+          io << quote
+        end
+      end
+
+      private def write_python_repr_char(io : String::Builder, char : Char, quote : Char) : Nil
+        case char
+        when quote then io << '\\' << char
+        when '\\'  then io << "\\\\"
+        when '\n'  then io << "\\n"
+        when '\r'  then io << "\\r"
+        when '\t'  then io << "\\t"
+        else
+          code = char.ord
+          if code < 0x20 || code == 0x7f
+            io << "\\x" << code.to_s(16).rjust(2, '0')
+          else
+            io << char
+          end
+        end
+      end
+
+      # python bytes.__repr__: the JSON parser interpolates its stderr
+      # LINES (bytes, not str) the same way, so the literal carries a `b`
+      # prefix and everything outside printable ASCII becomes \xHH.
+      private def python_bytes_repr(text : String) : String
+        quote = text.includes?('\'') && !text.includes?('"') ? '"' : '\''
+        String.build do |io|
+          io << 'b' << quote
+          text.each_byte do |byte|
+            char = byte.unsafe_chr
+            case char
+            when quote then io << '\\' << char
+            when '\\'  then io << "\\\\"
+            when '\n'  then io << "\\n"
+            when '\r'  then io << "\\r"
+            when '\t'  then io << "\\t"
+            else
+              if byte < 0x20 || byte >= 0x7f
+                io << "\\x" << byte.to_s(16).rjust(2, '0')
+              else
+                io << char
+              end
+            end
+          end
+          io << quote
+        end
+      end
+
+      # The DRY-RUN marker only exists in a check-mode run. Real drops it
+      # from the line and reports the line afterwards (_warn_missing_dry_
+      # run_prefix) when it is absent.
+      private def strip_dry_run_marker(line : String, dry_run : Bool) : {String, Bool}
+        return {line, false} unless dry_run
+        return {line[DRY_RUN_MARKER.size..].lstrip, false} if line.starts_with?(DRY_RUN_MARKER)
+        {line, true}
+      end
+
+      private def warn_unparsable_line(line : String, warnings : Array(String)) : Nil
+        warnings << "Cannot parse event from line: #{python_repr(line)}#{COMPOSE_PARSER_ADVICE}"
+      end
+
+      private def warn_missing_dry_run_marker(line : String, active : Bool, warnings : Array(String)) : Nil
+        return unless active
+        warnings << "Event line is missing dry-run mode marker: #{python_repr(line)}#{COMPOSE_PARSER_ADVICE}"
       end
 
       # Continuing an existing event - compose prints the detail line for a
@@ -675,36 +761,38 @@ module Krikri
         events[index] = concat_event_msg(events[index], m[2])
       end
 
-      # One line -> one event, or nil when no pattern matched (a Warning
-      # event warns straight away and yields no event, as real does).
-      private def extract_event(line : String, warnings : Array(String)) : Event?
+      # One line -> one event. The flag is real's `parsed`: a pattern
+      # matched (the Warning event warns straight away and yields no
+      # event, but is consumed), so the caller must not report the line
+      # as unparsable.
+      private def extract_event(line : String, warnings : Array(String)) : {Event?, Bool}
         if m = line.match(/^(Network|Image|Volume|Container)\s+(\S+)\s+(\S(?:.*\S)?)$/)
           status = m[3]
           # The real parser swaps status/msg when the third token isn't a
           # known status; such an event has status None, which is what
           # makes emit_warnings print its msg.
-          return KNOWN_STATUSES.includes?(status) ? Event.new(m[1], m[2], status) : Event.new(m[1], m[2], nil, status)
+          return {KNOWN_STATUSES.includes?(status) ? Event.new(m[1], m[2], status) : Event.new(m[1], m[2], nil, status), true}
         end
         if m = line.match(/^(\S+)\s+(Pulling|Pulled)\s*$/)
-          return Event.new("Service", m[1], m[2])
+          return {Event.new("Service", m[1], m[2]), true}
         end
         if m = line.match(/^(\S+)\s+Error\s*(\S.*\S)?$/)
-          return Event.new("Unknown", m[1], "Error", m[2]?)
+          return {Event.new("Unknown", m[1], "Error", m[2]?), true}
         end
         if m = line.match(/^(\S+)\s+Warning\s*(\S.*\S)?$/)
           warnings << (m[2]? ? "#{m[1]}: #{m[2]}" : "Unspecified warning for #{m[1]}")
-          return nil
+          return {nil, true}
         end
         if m = line.match(/^(\S+)\s+(Pulling fs layer|Waiting|Downloading|Verifying Checksum|Extracting|Already exists|Download complete|Pull complete)(\s.*)?$/)
-          return Event.new("ImageLayer", m[1], m[2])
+          return {Event.new("ImageLayer", m[1], m[2]), true}
         end
         if m = line.match(/^(\S+)\s+Skipped(?:\s+-\s*(\S(?:.*\S)?)|\s*)$/)
-          return Event.new("Unknown", m[1], "Skipped", m[2]?)
+          return {Event.new("Unknown", m[1], "Skipped", m[2]?), true}
         end
         if m = line.match(/^build service\s+(\S+)$/)
-          return Event.new("Service", m[1], "Building")
+          return {Event.new("Service", m[1], "Building"), true}
         end
-        nil
+        {nil, false}
       end
 
       # The Ansible module's DOCKER_STATUS_PULL / pull-progress sets and the
@@ -718,24 +806,37 @@ module Krikri
 
       # Compose >= 2.29 emits its progress as one JSON object per stderr
       # line (--progress json): a port of the Ansible module's
-      # parse_json_events, which is what real runs there. Odd lines are
-      # only warned about by real (see the note on parse_events); a
-      # "Warning: " prefixed line becomes a warning event
-      # (docker/compose#11996).
+      # parse_json_events, which is what real runs there. A "Warning: "
+      # prefixed line becomes a warning event (docker/compose#11996), and
+      # every other non-JSON line is a parser warning - the ANSI-coloured
+      # lines a `docker` shim writes land here exactly as they do in the
+      # text parser.
       private def parse_json_events(stderr : String) : ParsedEvents
         lines = stderr.lines
         lines.pop if !lines.empty? && lines.last.empty?
-        events = lines.compact_map { |raw| json_line_event(raw.strip) }
-        ParsedEvents.new(events: events, warnings: [] of String)
+        events = [] of Event
+        warnings = [] of String
+        lines.each do |raw|
+          event = json_line_event(raw.strip, warnings)
+          events << event if event
+        end
+        ParsedEvents.new(events: events, warnings: warnings)
       end
 
       # One stderr line -> one event (nil for the build chatter real
       # deliberately skips, and for anything it would only warn about).
-      private def json_line_event(line : String) : Event?
+      private def json_line_event(line : String, warnings : Array(String)) : Event?
         unless line.starts_with?("{") && line.ends_with?("}")
-          return line.starts_with?("Warning: ") ? Event.new("Unknown", "", "Warning", line.lchop("Warning: ")) : nil
+          return Event.new("Unknown", "", "Warning", line.lchop("Warning: ")) if line.starts_with?("Warning: ")
+          # Real's own warning, over its BYTES line (see python_bytes_repr).
+          warnings << "Cannot parse event from non-JSON line: #{python_bytes_repr(line)}#{COMPOSE_PARSER_ADVICE}"
+          return nil
         end
         hash = (JSON.parse(line) rescue nil).try(&.as_h?)
+        # Real warns here too, embedding json.JSONDecodeError's message
+        # ("Expecting value: line 1 column 1 (char 0)"); that decoder text
+        # is not reproduced, so such a line stays silent rather than
+        # warning with wording real never prints.
         return nil if hash.nil?
         return json_tail_event(hash) if json_truthy?(hash["tail"]?)
         return json_error_event(hash) if json_truthy?(hash["error"]?)

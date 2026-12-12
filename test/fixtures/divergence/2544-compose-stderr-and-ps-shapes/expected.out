@@ -1,0 +1,125 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [up over a coloured text-mode stderr] *************************************
+ok: [localhost]
+
+TASK [show the up result] ******************************************************
+ok: [localhost] => {
+    "up": {
+        "actions": [],
+        "changed": false,
+        "containers": [
+            {
+                "Command": "\"true\"",
+                "CreatedAt": "2026-01-01 00:00:00 +0000 UTC",
+                "ExitCode": 0,
+                "Health": "",
+                "ID": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                "Image": "nginx:latest",
+                "Labels": {
+                    "com.docker.compose.project": "kpgprobe",
+                    "com.docker.compose.service": "web"
+                },
+                "LocalVolumes": "0",
+                "Mounts": "",
+                "Name": "kpgprobe-web-1",
+                "Names": [
+                    "kpgprobe-web-1"
+                ],
+                "Networks": [
+                    "kpgprobe_default"
+                ],
+                "Ports": "",
+                "Project": "kpgprobe",
+                "Publishers": [],
+                "Service": "web",
+                "Size": "0B",
+                "State": "running",
+                "Status": "Up"
+            }
+        ],
+        "failed": false,
+        "images": [],
+        "stderr": "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<\n\u001b[0m Network kpgprobe_default  Creating\n Container kpgprobe-web-1  Created\ndocker compose said something no event pattern matches\n",
+        "stderr_lines": [
+            "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<",
+            "\u001b[0m Network kpgprobe_default  Creating",
+            " Container kpgprobe-web-1  Created",
+            "docker compose said something no event pattern matches"
+        ],
+        "warnings": [
+            "Cannot parse event from line: '\\x1b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from line: '\\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from line: 'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+        ]
+    }
+}
+
+TASK [pull in check mode, where no line carries the dry-run marker] ************
+ok: [localhost]
+
+TASK [show the check-mode pull result] *****************************************
+ok: [localhost] => {
+    "pull": {
+        "actions": [],
+        "changed": false,
+        "failed": false,
+        "stderr": "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<\n\u001b[0m Network kpgprobe_default  Creating\n Container kpgprobe-web-1  Created\ndocker compose said something no event pattern matches\n",
+        "stderr_lines": [
+            "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<",
+            "\u001b[0m Network kpgprobe_default  Creating",
+            " Container kpgprobe-web-1  Created",
+            "docker compose said something no event pattern matches"
+        ],
+        "warnings": [
+            "Event line is missing dry-run mode marker: '\\x1b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from line: '\\x1b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Event line is missing dry-run mode marker: '\\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from line: '\\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Event line is missing dry-run mode marker: 'Container kpgprobe-web-1  Created'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Event line is missing dry-run mode marker: 'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from line: 'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+        ]
+    }
+}
+
+TASK [pull over a JSON-events compose with coloured lines] *********************
+ok: [localhost]
+
+TASK [show the JSON-events pull result] ****************************************
+ok: [localhost] => {
+    "pull_json": {
+        "actions": [],
+        "changed": false,
+        "failed": false,
+        "stderr": "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<\n\u001b[0m Network kpgprobe_default  Creating\n Container kpgprobe-web-1  Created\ndocker compose said something no event pattern matches\n",
+        "stderr_lines": [
+            "\u001b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<",
+            "\u001b[0m Network kpgprobe_default  Creating",
+            " Container kpgprobe-web-1  Created",
+            "docker compose said something no event pattern matches"
+        ],
+        "warnings": [
+            "Cannot parse event from non-JSON line: b'\\x1b[4m>>>> Executing external compose provider \"/usr/libexec/docker/cli-plugins/docker-compose\". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from non-JSON line: b'\\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from non-JSON line: b'Container kpgprobe-web-1  Created'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md",
+            "Cannot parse event from non-JSON line: b'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Cannot parse event from line: '\x1b[4m>>>> Executing external compose provider "/usr/libexec/docker/cli-plugins/docker-compose". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from line: '\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from line: 'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Event line is missing dry-run mode marker: '\x1b[4m>>>> Executing external compose provider "/usr/libexec/docker/cli-plugins/docker-compose". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Event line is missing dry-run mode marker: '\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Event line is missing dry-run mode marker: 'Container kpgprobe-web-1  Created'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Event line is missing dry-run mode marker: 'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from non-JSON line: b'\x1b[4m>>>> Executing external compose provider "/usr/libexec/docker/cli-plugins/docker-compose". Please see podman-compose(1) for how to disable this message. <<<<'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from non-JSON line: b'\x1b[0m Network kpgprobe_default  Creating'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from non-JSON line: b'Container kpgprobe-web-1  Created'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md
+[WARNING]: Cannot parse event from non-JSON line: b'docker compose said something no event pattern matches'. Please check with the latest community.docker version, and if the problem still happens there, please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md

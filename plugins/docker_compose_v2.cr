@@ -265,11 +265,19 @@ module Krikri
       h.to_a.sort_by(&.[0]).map { |pair| {pair[0], pair[1].to_s} }
     end
 
-    # Ansible's list_containers: `compose ps --format json --all`, with
+    # Ansible's list_containers_raw argv: `ps --format json --all`, plus
+    # --no-trunc appended on Compose >= 2.23 (docker/compose#11038). That
+    # flag is what makes the result's container IDs the FULL ids real
+    # reports - without it compose prints their 12-character prefixes.
+    private def list_containers_args : String
+      compose_version_at_least?("2.23.0") ? "ps --format json --all --no-trunc" : "ps --format json --all"
+    end
+
+    # Ansible's list_containers: the list_containers_raw argv above, with
     # Labels split on commas into a dict and Names/Networks split into
     # lists (Publishers defaulted to a list).
     private def list_containers : JSON::Any
-      entries = compose_json_array("ps --format json --all").map do |entry|
+      entries = compose_json_array(list_containers_args).map do |entry|
         next entry unless entry.as_h?
         container = entry.as_h.dup
         if labels = container["Labels"]?.try(&.as_s?)
@@ -322,12 +330,12 @@ module Krikri
       end
     end
 
-    # Ansible module's _are_containers_stopped: `compose ps --format json
-    # --all` - true when every container's State is in the stopped set
-    # (or there are no containers at all).
+    # Ansible module's _are_containers_stopped: true when every container
+    # list_containers_raw returns has a State in the stopped set (or there
+    # are no containers at all) - the same argv, --no-trunc included.
     private def containers_all_stopped? : Bool
       stopped_states = %w[created exited stopped killed]
-      result = remote_exec("cd #{q(project_src!)} && #{cli_prefix} #{compose_base_args.join(" ")} ps --format json --all")
+      result = remote_exec("cd #{q(project_src!)} && #{cli_prefix} #{compose_base_args.join(" ")} #{list_containers_args}")
       return true if result[:exit_code] != 0
       containers = result[:stdout].strip.lines.reject(&.empty?).select(&.starts_with?("{"))
       return true if containers.empty?
