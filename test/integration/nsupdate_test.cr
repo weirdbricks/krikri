@@ -177,13 +177,13 @@ describe "nsupdate plugin" do
     result["msg"].as_s.must_include("value of key_algorithm must be one of")
   end
 
-  it "fails explicitly on gss-tsig (deliberate limitation)" do
+  it "fails gss-tsig with an IP server as not-an-FQDN" do
     result = PluginSpecHelper.run("nsupdate", {
       "server" => "127.0.0.1", "record" => "host.example.com.", "key_algorithm" => "gss-tsig",
     })
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_include("gss-tsig")
+    result["msg"].as_s.must_equal("server must be a FQDN")
   end
 
   it "reports the connection error before a missing value (moment-of-use)" do
@@ -244,7 +244,7 @@ describe "nsupdate plugin" do
     result["dns_rc"]?.must_be_nil
   end
 
-  it "reports no change needed when the server accepts the update layout" do
+  it "reports no change when the server accepts the update layout" do
     # A relative record plus the zone is what the generated playbooks send;
     # Bind9 answered the old messages FORMERR (zone section without
     # ZTYPE/ZCLASS, class-IN probe) or NOTZONE (bare "host." owner names),
@@ -262,7 +262,7 @@ describe "nsupdate plugin" do
 
     result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(false)
-    result["msg"].as_s.must_equal("no change needed")
+    result["msg"]?.must_be_nil
   end
 
   it "deletes and re-adds the RRset when the value differs" do
@@ -282,7 +282,7 @@ describe "nsupdate plugin" do
 
     result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("DNS record created/updated")
+    result["msg"]?.must_be_nil
   end
 
   it "removes the RRset with a class-ANY delete" do
@@ -299,6 +299,6 @@ describe "nsupdate plugin" do
 
     result["failed"]?.must_be_nil
     result["changed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("DNS record removed")
+    result["msg"]?.must_be_nil
   end
 end

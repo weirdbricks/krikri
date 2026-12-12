@@ -97,9 +97,47 @@ describe Krikri::PluginHelpers::NsupdateMessage do
     it "encodes TXT as quoted character-strings and rejects unknown types" do
       Krikri::PluginHelpers::NsupdateMessage.encode_rdata("TXT", "\"hello world\"").must_equal(
         Bytes[11, 'h'.ord, 'e'.ord, 'l'.ord, 'l'.ord, 'o'.ord, ' '.ord, 'w'.ord, 'o'.ord, 'r'.ord, 'l'.ord, 'd'.ord])
-      assert_raises(Krikri::PluginHelpers::NsupdateMessage::MalformedValueError) do
-        Krikri::PluginHelpers::NsupdateMessage.encode_rdata("DHCID", "whatever")
+      Krikri::PluginHelpers::NsupdateMessage.encode_rdata("DHCID", "whatever").must_equal(Bytes[0xC2, 0x16, 0xAD, 0x7A, 0xF7, 0xAB])
+    end
+
+    it "rejects non-strict IPv4 octets the way ipaddress does" do
+      ["010.0.0.1", "192.0.2.+1", "192.0.2.-1", " 192.0.2.1"].each do |value|
+        assert_raises(Krikri::PluginHelpers::NsupdateMessage::MalformedValueError) do
+          Krikri::PluginHelpers::NsupdateMessage.encode_rdata("A", value)
+        end
       end
+    end
+
+    it "encodes AAAA embedded-IPv4 forms and rejects scopes" do
+      Krikri::PluginHelpers::NsupdateMessage.encode_rdata("AAAA", "::ffff:192.0.2.1").must_equal(
+        Bytes[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 192, 0, 2, 1])
+      assert_raises(Krikri::PluginHelpers::NsupdateMessage::MalformedValueError) do
+        Krikri::PluginHelpers::NsupdateMessage.encode_rdata("AAAA", "fe80::1%lo")
+      end
+      assert_raises(Krikri::PluginHelpers::NsupdateMessage::MalformedValueError) do
+        Krikri::PluginHelpers::NsupdateMessage.encode_rdata("AAAA", "not6")
+      end
+    end
+
+    it "encodes CAA and rejects garbage" do
+      bytes = Krikri::PluginHelpers::NsupdateMessage.encode_rdata("CAA", "0 issue \"ca.example\"")
+      bytes.must_equal(Bytes[0u8, 5u8] + "issue".to_slice + "ca.example".to_slice)
+      assert_raises(Krikri::PluginHelpers::NsupdateMessage::MalformedValueError) do
+        Krikri::PluginHelpers::NsupdateMessage.encode_rdata("CAA", "garbage!!")
+      end
+    end
+
+    it "parses generic TYPE<n> forms like dnspython" do
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("TYPE65").must_equal(65)
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("type0").must_equal(0)
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("caa").must_equal(257)
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("TYPE65536").must_equal("type must be an int between >= 0 and <= 65535")
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("A ").must_equal("DNS resource record type is unknown.")
+      Krikri::PluginHelpers::NsupdateMessage.parse_record_type("NOTATYPE").must_equal("DNS resource record type is unknown.")
+    end
+
+    it "encodes base64 DHCID" do
+      Krikri::PluginHelpers::NsupdateMessage.encode_rdata("DHCID", "AQID").must_equal(Bytes[1, 2, 3])
     end
   end
 

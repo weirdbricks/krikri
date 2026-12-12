@@ -1,5 +1,6 @@
 require "socket"
 require "openssl/hmac"
+require "base64"
 
 module Krikri
   module PluginHelpers
@@ -38,6 +39,49 @@ module Krikri
         RCODES[rcode]? || "RCODE#{rcode}"
       end
 
+      # dnspython's named rdatatype table (the names dns.rdatatype
+      # knows), narrowed to the ones an nsupdate caller can plausibly
+      # hand it - the existence probes build messages with any of
+      # these, so an unknown name must fail exactly where dnspython
+      # fails and a known one must not.
+      ALL_TYPES = {
+        "NONE" => 0, "A" => 1, "NS" => 2, "MD" => 3, "MF" => 4, "CNAME" => 5,
+        "SOA" => 6, "MB" => 7, "MG" => 8, "MR" => 9, "NULL" => 10, "WKS" => 11,
+        "PTR" => 12, "HINFO" => 13, "MINFO" => 14, "MX" => 15, "TXT" => 16,
+        "RP" => 17, "AFSDB" => 18, "X25" => 19, "ISDN" => 20, "RT" => 21,
+        "NSAP" => 22, "NSAP_PTR" => 23, "SIG" => 24, "KEY" => 25, "PX" => 26,
+        "GPOS" => 27, "AAAA" => 28, "LOC" => 29, "NXT" => 30, "SRV" => 33,
+        "NAPTR" => 35, "KX" => 36, "CERT" => 37, "A6" => 38, "DNAME" => 39,
+        "OPT" => 41, "APL" => 42, "DS" => 43, "SSHFP" => 44, "IPSECKEY" => 45,
+        "RRSIG" => 46, "NSEC" => 47, "DNSKEY" => 48, "DHCID" => 49,
+        "NSEC3" => 50, "NSEC3PARAM" => 51, "TLSA" => 52, "SMIMEA" => 53,
+        "HIP" => 55, "NINFO" => 56, "CDS" => 59, "CDNSKEY" => 60,
+        "OPENPGPKEY" => 61, "CSYNC" => 62, "ZONEMD" => 63, "SVCB" => 64,
+        "HTTPS" => 65, "SPF" => 99, "UNSPEC" => 103, "NID" => 104,
+        "L32" => 105, "L64" => 106, "LP" => 107, "EUI48" => 108,
+        "EUI64" => 109, "TKEY" => 249, "TSIG" => 250, "IXFR" => 251,
+        "AXFR" => 252, "MAILB" => 253, "MAILA" => 254, "ANY" => 255,
+        "URI" => 256, "CAA" => 257, "AVC" => 258, "AMTRELAY" => 260,
+        "RESINFO" => 261, "WALLET" => 262, "TA" => 32768, "DLV" => 32769,
+      }
+
+      # dns.rdatatype.from_text: a case-insensitive named type, or the
+      # generic TYPE<n> form (which dnspython accepts for any
+      # 0..65535, names included - "type65" is HTTPS). Returns the
+      # code, or the dnspython error text ("DNS resource record type
+      # is unknown." / the out-of-range line for TYPE65536+).
+      def self.parse_record_type(text : String) : (Int32 | String)
+        if (code = ALL_TYPES[text.upcase]?)
+          return code
+        end
+        if (match = text.match(/\ATYPE(\d+)\z/i))
+          n = match[1].to_i64
+          return "type must be an int between >= 0 and <= 65535" if n > 65535
+          return n.to_i32
+        end
+        "DNS resource record type is unknown."
+      end
+
       # The TSIG signing material for one message flow.
       record Tsig, key_name : String, secret : Slice(UInt8), algorithm : String
 
@@ -68,6 +112,78 @@ module Krikri
         end
         buf.write_byte(0)
         buf.to_slice
+      end
+
+      # One dnspython dns.name.from_text label list (unescaped bytes),
+      # the way every name the module hands dnspython is parsed:
+      # backslash escapes (\. and \DDD) stay inside their label, an
+      # empty label and an over-63 label raise dnspython's own texts.
+      # "" is the root.
+      def self.dnspython_labels(text : String) : Array(Bytes)
+        return [] of Bytes if text.empty? || text == "."
+        absolute = text.ends_with?(".")
+        labels = [] of Bytes
+        current = IO::Memory.new
+        i = 0
+        chars = text.chars
+        while i < chars.size
+          c = chars[i]
+          if c == '\\'
+            if i + 3 < chars.size && chars[i + 1].number? && chars[i + 2].number? && chars[i + 3].number?
+              current.write_byte((chars[i + 1].to_i * 100 + chars[i + 2].to_i * 10 + chars[i + 3].to_i).to_u8)
+              i += 4
+            elsif i + 1 < chars.size
+              current.write(chars[i + 1].to_s.to_slice)
+              i += 2
+            else
+              raise WireError.new("A DNS label is empty.")
+            end
+          elsif c == '.'
+            labels << current.to_slice
+            current = IO::Memory.new
+            i += 1
+          else
+            current.write(c.to_s.to_slice)
+            i += 1
+          end
+        end
+        labels << current.to_slice unless absolute && current.size == 0
+        labels.each do |label|
+          raise WireError.new("A DNS label is empty.") if label.empty?
+          raise WireError.new("A DNS label is > 63 octets long.") if label.size > 63
+        end
+        labels
+      end
+
+      # dnspython-name wire encoding for plugin-side names: labels as
+      # dnspython parses them, root-terminated.
+      def self.encode_name_dnspython(text : String) : Bytes
+        buf = IO::Memory.new
+        dnspython_labels(text).each do |label|
+          buf.write_byte(label.size.to_u8)
+          buf.write(label)
+        end
+        buf.write_byte(0)
+        buf.to_slice
+      end
+
+      # dns.name.from_text(text).to_text(): label bytes rendered with
+      # dnspython's escaping (\032-style for non-printables and the
+      # separators), trailing dot.
+      def self.dnspython_name_text(text : String) : String
+        labels = dnspython_labels(text)
+        return "." if labels.empty?
+        labels.map do |label|
+          String.build do |str|
+            label.each do |b|
+              if b == 46 || b == 59 || b == 40 || b == 41 || b == 92 || b <= 32 || b >= 127
+                str << '\\' << b.to_s.rjust(3, '0')
+              else
+                str.write_byte(b)
+              end
+            end
+          end
+        end.join(".") + "."
       end
 
       # Decodes a name at *offset* in *message*, following compression
@@ -131,7 +247,7 @@ module Krikri
       # ------------------------------------------------------------------
 
       private def self.pack_rr(io : IO::Memory, rr : RR) : Nil
-        io.write(encode_name(rr.name))
+        io.write(encode_name_dnspython(rr.name))
         put16(io, rr.type_code.to_u16)
         put16(io, rr.class_code.to_u16)
         put32(io, rr.ttl.to_u32)
@@ -154,29 +270,40 @@ module Krikri
 
       def self.encode_rdata(type_name : String, value : String) : Bytes
         case type_name.upcase
+        when "TYPE65"
+          encode_svcb("HTTPS", value)
         when "A"
-          parts = value.split(".")
-          raise MalformedValueError.new unless parts.size == 4
-          bytes = parts.map do |part|
-            octet = part.to_i?
-            raise MalformedValueError.new unless octet && octet >= 0 && octet <= 255
-            octet.to_u8
-          end
-          Slice(UInt8).new(bytes.size) { |i| bytes[i] }
+          ipv4_bytes(value)
         when "AAAA"
           ipv6_bytes(value)
-        when "NS", "CNAME", "PTR"
-          encode_name(value)
+        when "NS", "CNAME", "PTR", "DNAME", "MB", "MG", "MR", "MINFO"
+          if type_name.upcase == "MINFO"
+            parts = value.split(/\s+/)
+            raise MalformedValueError.new unless parts.size == 2
+            buf = IO::Memory.new
+            buf.write(encode_name_dnspython(parts[0]))
+            buf.write(encode_name_dnspython(parts[1]))
+            buf.to_slice
+          else
+            encode_name_dnspython(value)
+          end
         when "TXT"
           encode_txt(value)
-        when "MX"
+        when "MX", "AFSDB", "KX"
           parts = value.split(/\s+/, 2)
           raise MalformedValueError.new unless parts.size == 2
           pref = parts[0].to_i?
-          raise MalformedValueError.new unless pref && pref >= 0
+          raise MalformedValueError.new unless pref && pref >= 0 && pref <= 65535
           buf = IO::Memory.new
           put16(buf, pref.to_u16)
-          buf.write(encode_name(parts[1]))
+          buf.write(encode_name_dnspython(parts[1]))
+          buf.to_slice
+        when "RP"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size == 2
+          buf = IO::Memory.new
+          buf.write(encode_name_dnspython(parts[0]))
+          buf.write(encode_name_dnspython(parts[1]))
           buf.to_slice
         when "SRV"
           parts = value.split(/\s+/)
@@ -189,31 +316,402 @@ module Krikri
           put16(buf, prio.to_u16)
           put16(buf, weight.to_u16)
           put16(buf, port.to_u16)
-          buf.write(encode_name(parts[3]))
+          buf.write(encode_name_dnspython(parts[3]))
+          buf.to_slice
+        when "CAA"
+          encode_caa(value)
+        when "SVCB", "HTTPS"
+          encode_svcb(type_name.upcase, value)
+        when "NULL"
+          generic_rdata(value)
+        when "TLSA", "SMIMEA"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size == 4
+          nums = parts[0, 3].map do |part|
+            n = part.to_i?
+            raise MalformedValueError.new unless n && n >= 0 && n <= 255
+            n.to_u8
+          end
+          buf = IO::Memory.new
+          nums.each { |num| buf.write_byte(num) }
+          buf.write(hex_bytes(parts[3]))
+          buf.to_slice
+        when "SSHFP"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size == 4
+          alg = parts[0].to_i?
+          fptype = parts[1].to_i?
+          raise MalformedValueError.new unless alg && fptype && alg >= 0 && alg <= 255 && fptype >= 0 && fptype <= 255
+          buf = IO::Memory.new
+          buf.write_byte(alg.to_u8)
+          buf.write_byte(fptype.to_u8)
+          buf.write(hex_bytes(parts[2] + parts[3]))
+          buf.to_slice
+        when "DS", "CDS"
+          encode_ds(value)
+        when "DNSKEY", "CDNSKEY", "KEY"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size >= 4
+          flags = parts[0].to_i?
+          proto = parts[1].to_i?
+          alg = parts[2].to_i?
+          raise MalformedValueError.new unless flags && proto && alg
+          raise MalformedValueError.new unless flags >= 0 && flags <= 65535 && proto >= 0 && proto <= 255 && alg >= 0 && alg <= 255
+          buf = IO::Memory.new
+          put16(buf, flags.to_u16)
+          buf.write_byte(proto.to_u8)
+          buf.write_byte(alg.to_u8)
+          buf.write(base64_bytes(parts[3..].join))
+          buf.to_slice
+        when "CERT"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size >= 4
+          ctype = parts[0].to_i?
+          keytag = parts[1].to_i?
+          alg = parts[2].to_i?
+          raise MalformedValueError.new unless ctype && keytag && alg
+          raise MalformedValueError.new unless ctype >= 0 && ctype <= 65535 && keytag >= 0 && keytag <= 65535 && alg >= 0 && alg <= 255
+          buf = IO::Memory.new
+          put16(buf, ctype.to_u16)
+          put16(buf, keytag.to_u16)
+          buf.write_byte(alg.to_u8)
+          buf.write(base64_bytes(parts[3..].join))
+          buf.to_slice
+        when "OPENPGPKEY", "DHCID"
+          base64_bytes(value.gsub(/\s+/, ""))
+        when "CSYNC"
+          encode_csync(value)
+        when "ZONEMD"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size == 4
+          serial = parts[0].to_i?
+          scheme = parts[1].to_i?
+          alg = parts[2].to_i?
+          raise MalformedValueError.new unless serial && scheme && alg
+          raise MalformedValueError.new unless serial >= 0 && serial <= 4294967295 && scheme >= 0 && scheme <= 255 && alg >= 0 && alg <= 255
+          buf = IO::Memory.new
+          put32(buf, serial.to_u32)
+          buf.write_byte(scheme.to_u8)
+          buf.write_byte(alg.to_u8)
+          buf.write(hex_bytes(parts[3]))
+          buf.to_slice
+        when "URI"
+          parts = value.split(/\s+/, 3)
+          raise MalformedValueError.new unless parts.size == 3
+          prio = parts[0].to_i?
+          weight = parts[1].to_i?
+          raise MalformedValueError.new unless prio && weight && prio >= 0 && prio <= 65535 && weight >= 0 && weight <= 65535
+          target = parts[2].strip
+          target = target[1..-2] if target.size >= 2 && target.starts_with?("\"") && target.ends_with?("\"")
+          buf = IO::Memory.new
+          put16(buf, prio.to_u16)
+          put16(buf, weight.to_u16)
+          buf.write(target.to_slice)
+          buf.to_slice
+        when "EUI48"
+          eui_bytes(value, 6)
+        when "EUI64"
+          eui_bytes(value, 8)
+        when "HINFO"
+          parts = parse_quoted_parts(value)
+          raise MalformedValueError.new unless parts.size == 2
+          buf = IO::Memory.new
+          parts.each do |part|
+            raise MalformedValueError.new if part.bytesize > 255
+            buf.write_byte(part.bytesize.to_u8)
+            buf.write(part.to_slice)
+          end
+          buf.to_slice
+        when "NAPTR"
+          encode_naptr(value)
+        when "NSEC3PARAM"
+          parts = value.split(/\s+/)
+          raise MalformedValueError.new unless parts.size == 5
+          alg = parts[0].to_i?
+          flags = parts[1].to_i?
+          iters = parts[2].to_i?
+          raise MalformedValueError.new unless alg && flags && iters
+          raise MalformedValueError.new unless alg >= 0 && alg <= 255 && flags >= 0 && flags <= 255 && iters >= 0 && iters <= 65535
+          buf = IO::Memory.new
+          buf.write_byte(alg.to_u8)
+          buf.write_byte(flags.to_u8)
+          put16(buf, iters.to_u16)
+          salt = hex_bytes(parts[3])
+          buf.write_byte(salt.size.to_u8)
+          buf.write(salt)
+          digest = hex_bytes(parts[4])
+          buf.write_byte(digest.size.to_u8)
+          buf.write(digest)
           buf.to_slice
         else
-          raise MalformedValueError.new
+          # A registered-but-unimplemented grammar (SIG/RRSIG/NSEC/...)
+          # and never-registered names alike: dnspython's generic
+          # \# form covers any type, and anything else is malformed.
+          generic_rdata(value)
+        end
+      rescue WireError
+        raise MalformedValueError.new
+      rescue IndexError
+        raise MalformedValueError.new
+      rescue OverflowError
+        raise MalformedValueError.new
+      end
+
+      # Python ipaddress strict IPv4: four decimal octets, no signs, no
+      # leading zeros beyond a bare "0".
+      def self.ipv4_bytes(value : String) : Bytes
+        parts = value.split(".")
+        raise MalformedValueError.new unless parts.size == 4
+        bytes = parts.map do |part|
+          raise MalformedValueError.new unless part.matches?(/\A(0|[1-9][0-9]{0,2})\z/)
+          octet = part.to_i
+          raise MalformedValueError.new if octet > 255
+          octet.to_u8
+        end
+        Slice(UInt8).new(bytes.size) { |i| bytes[i] }
+      end
+
+      # RFC 3597 \# <len> <hex> generic rdata, the only text form
+      # dnspython accepts for types it has no grammar for.
+      def self.generic_rdata(value : String) : Bytes
+        parts = value.split(/\s+/, 3)
+        raise MalformedValueError.new unless parts.size == 3 && parts[0] == "\\#"
+        len = parts[1].to_i?
+        raise MalformedValueError.new unless len && len >= 0
+        data = hex_bytes(parts[2].gsub(/\s+/, ""))
+        raise MalformedValueError.new unless data.size == len
+        data
+      end
+
+      def self.hex_bytes(text : String) : Bytes
+        raise MalformedValueError.new if text.size.odd?
+        raise MalformedValueError.new unless text.matches?(/\A[0-9A-Fa-f]*\z/)
+        Slice(UInt8).new(text.size // 2) { |i| text[i * 2, 2].to_i(16).to_u8 }
+      end
+
+      def self.base64_bytes(text : String) : Bytes
+        Base64.decode(text).to_slice
+      rescue
+        raise MalformedValueError.new
+      end
+
+      def self.eui_bytes(value : String, count : Int32) : Bytes
+        parts = value.split("-")
+        raise MalformedValueError.new unless parts.size == count
+        bytes = parts.map do |part|
+          raise MalformedValueError.new unless part.matches?(/\A[0-9A-Fa-f]{2}\z/)
+          part.to_i(16).to_u8
+        end
+        Slice(UInt8).new(bytes.size) { |i| bytes[i] }
+      end
+
+      # Whitespace-split honouring double quotes (dnspython's tokenizer
+      # for HINFO-style character-strings).
+      def self.parse_quoted_parts(value : String) : Array(String)
+        parts = [] of String
+        i = 0
+        chars = value.chars
+        while i < chars.size
+          while i < chars.size && chars[i].whitespace?
+            i += 1
+          end
+          break if i >= chars.size
+          if chars[i] == '"'
+            j = i + 1
+            s = String.build do |str|
+              while j < chars.size && chars[j] != '"'
+                if chars[j] == '\\' && j + 1 < chars.size
+                  str << chars[j + 1]
+                  j += 2
+                else
+                  str << chars[j]
+                  j += 1
+                end
+              end
+            end
+            raise MalformedValueError.new if j >= chars.size
+            parts << s
+            i = j + 1
+          else
+            j = i
+            while j < chars.size && !chars[j].whitespace?
+              j += 1
+            end
+            parts << chars[i...j].join
+            i = j
+          end
+        end
+        parts
+      end
+
+      def self.encode_caa(value : String) : Bytes
+        head, rest = value.split(/\s+/, 2)
+        raise MalformedValueError.new if rest.nil?
+        flags = head.to_i?
+        raise MalformedValueError.new unless flags && flags >= 0 && flags <= 255
+        tag, val = rest.split(/\s+/, 2)
+        raise MalformedValueError.new if val.nil? || tag.nil? || tag.empty? || tag.bytesize > 255
+        val = val.strip
+        val = val[1..-2] if val.size >= 2 && val.starts_with?("\"") && val.ends_with?("\"")
+        buf = IO::Memory.new
+        buf.write_byte(flags.to_u8)
+        buf.write_byte(tag.bytesize.to_u8)
+        buf.write(tag.to_slice)
+        buf.write(val.to_slice)
+        buf.to_slice
+      end
+
+      def self.encode_svcb(type_name : String, value : String) : Bytes
+        prio_text, rest = value.split(/\s+/, 2)
+        raise MalformedValueError.new if rest.nil?
+        prio = prio_text.to_i?
+        raise MalformedValueError.new unless prio && prio >= 0 && prio <= 65535
+        target_text, params_text = rest.split(/\s+/, 2)
+        raise MalformedValueError.new if target_text.nil?
+        raise MalformedValueError.new if prio == 0 && params_text && !params_text.strip.empty?
+        raise MalformedValueError.new if prio != 0 && target_text.empty?
+        buf = IO::Memory.new
+        put16(buf, prio.to_u16)
+        buf.write(target_text == "." ? Bytes.new(1, 0u8) : encode_name_dnspython(target_text))
+        buf.write(svcb_params(params_text || "")) if prio != 0
+        buf.to_slice
+      end
+
+      # SVCB SvcParams: only alpn (and the no-params default) are
+      # wired; an unknown key or a malformed list is malformed here,
+      # which matches dnspython for the shapes it rejects outright.
+      def self.svcb_params(text : String) : Bytes
+        return Bytes.empty if text.strip.empty?
+        buf = IO::Memory.new
+        text.strip.split(/\s+/).each do |token|
+          key, val = token.split("=", 2)
+          raise MalformedValueError.new unless key == "alpn" && val && !val.empty?
+          ids = val.split(",")
+          raise MalformedValueError.new if ids.any?(&.empty?)
+          payload = IO::Memory.new
+          ids.each do |id|
+            data = decode_svcb_id(id)
+            raise MalformedValueError.new if data.bytesize > 255
+            payload.write_byte(data.bytesize.to_u8)
+            payload.write(data.to_slice)
+          end
+          put16(buf, 1u16)
+          put16(buf, payload.size.to_u16)
+          buf.write(payload.to_slice)
+        end
+        buf.to_slice
+      end
+
+      def self.encode_ds(value : String) : Bytes
+        parts = value.split(/\s+/)
+        raise MalformedValueError.new unless parts.size == 4
+        keytag = parts[0].to_i?
+        alg = parts[1].to_i?
+        dtype = parts[2].to_i?
+        raise MalformedValueError.new unless keytag && alg && dtype
+        raise MalformedValueError.new unless keytag >= 0 && keytag <= 65535 && alg >= 0 && alg <= 255 && dtype >= 0 && dtype <= 255
+        digest = hex_bytes(parts[3])
+        expected = {1 => 20, 2 => 32, 4 => 48}[dtype]?
+        raise MalformedValueError.new if expected && digest.size != expected
+        buf = IO::Memory.new
+        put16(buf, keytag.to_u16)
+        buf.write_byte(alg.to_u8)
+        buf.write_byte(dtype.to_u8)
+        buf.write(digest)
+        buf.to_slice
+      end
+
+      def self.encode_csync(value : String) : Bytes
+        parts = value.split(/\s+/)
+        raise MalformedValueError.new if parts.size < 3
+        serial = parts[0].to_i?
+        flags = parts[1].to_i?
+        raise MalformedValueError.new unless serial && flags
+        raise MalformedValueError.new unless serial >= 0 && serial <= 4294967295 && flags >= 0 && flags <= 65535
+        buf = IO::Memory.new
+        put32(buf, serial.to_u32)
+        put16(buf, flags.to_u16)
+        types = [] of Int32
+        parts[2..].each do |type_text|
+          code = parse_record_type(type_text)
+          raise MalformedValueError.new unless code.is_a?(Int32)
+          types << code.as(Int32)
+        end
+        buf.write(type_bitmaps(types))
+        buf.to_slice
+      end
+
+      # SVCB alpn id with \DDD escapes decoded (dnspython's presentation
+      # form); a bare id passes through unchanged.
+      def self.decode_svcb_id(text : String) : String
+        return text unless text.includes?('\\')
+        String.build do |str|
+          chars = text.chars
+          i = 0
+          while i < chars.size
+            if chars[i] == '\\' && i + 3 < chars.size && chars[i + 1].number? && chars[i + 2].number? && chars[i + 3].number?
+              str << (chars[i + 1].to_i * 100 + chars[i + 2].to_i * 10 + chars[i + 3].to_i).chr
+              i += 4
+            else
+              str << chars[i]
+              i += 1
+            end
+          end
         end
       end
 
-      private def self.ipv6_bytes(value : String) : Bytes
-        bytes = Array(UInt8).new(16, 0)
-        head, tail = value.split("::", 2)
-        head_groups = head.empty? ? [] of String : head.split(":", remove_empty: true)
-        tail_groups = tail.nil? ? [] of String : (tail.empty? ? [] of String : tail.split(":", remove_empty: true))
-        raise MalformedValueError.new if tail.nil? && (head_groups.size != 8)
-        raise MalformedValueError.new if head_groups.size + tail_groups.size > 7 && !tail.nil?
-        fill = 8 - head_groups.size - tail_groups.size
-        raise MalformedValueError.new if fill < 0
-        groups = head_groups + Array.new(fill, "0") + tail_groups
-        raise MalformedValueError.new unless groups.size == 8
-        groups.each_with_index do |group, i|
-          num = group.to_i?(16)
-          raise MalformedValueError.new unless num && num >= 0 && num <= 0xFFFF
-          bytes[i * 2] = (num >> 8).to_u8
-          bytes[i * 2 + 1] = (num & 0xFF).to_u8
+      def self.type_bitmaps(codes : Array(Int32)) : Bytes
+        buf = IO::Memory.new
+        windows = codes.map { |code| code >> 8 }.uniq!.sort!
+        windows.each do |window|
+          in_window = codes.select { |code| (code >> 8) == window }
+          highest = in_window.max % 256
+          len = (highest // 8) + 1
+          bitmap = Bytes.new(len, 0u8)
+          in_window.each do |code|
+            bit = code % 256
+            bitmap[bit // 8] |= (0x80 >> (bit % 8)).to_u8
+          end
+          buf.write_byte(window.to_u8)
+          buf.write_byte(len.to_u8)
+          buf.write(bitmap)
         end
-        Slice(UInt8).new(16) { |i| bytes[i] }
+        buf.to_slice
+      end
+
+      def self.encode_naptr(value : String) : Bytes
+        parts = parse_quoted_parts(value)
+        raise MalformedValueError.new unless parts.size == 6
+        order = parts[0].to_i?
+        pref = parts[1].to_i?
+        raise MalformedValueError.new unless order && pref && order >= 0 && order <= 65535 && pref >= 0 && pref <= 65535
+        buf = IO::Memory.new
+        put16(buf, order.to_u16)
+        put16(buf, pref.to_u16)
+        parts[2, 3].each do |part|
+          raise MalformedValueError.new if part.bytesize > 255
+          buf.write_byte(part.bytesize.to_u8)
+          buf.write(part.to_slice)
+        end
+        buf.write(encode_name_dnspython(parts[5]))
+        buf.to_slice
+      end
+
+      private def self.ipv6_bytes(value : String) : Bytes
+        # Python ipaddress.IPv6Address: hex groups, one optional "::",
+        # an optional strict trailing IPv4 quad (counting as two
+        # groups), no zone/scope suffix - anything else is malformed
+        # where dnspython raises SyntaxError.
+        raise MalformedValueError.new if value.includes?("%")
+        raise MalformedValueError.new if value.split("::").size > 2
+        fields = Socket::IPAddress.parse_v6_fields?(value)
+        raise MalformedValueError.new unless fields
+        out = Array(UInt8).new(16, 0u8)
+        fields.to_a.each_with_index do |field, i|
+          out[i * 2] = (field >> 8).to_u8
+          out[i * 2 + 1] = (field & 0xFF).to_u8
+        end
+        Slice(UInt8).new(16) { |i| out[i] }
       end
 
       # The value has already passed the Ansible module's txt_helper (so it
@@ -237,7 +735,6 @@ module Krikri
       # The Ansible module's txt_helper: make sure a TXT value carries
       # quotes so dnspython's character-string parser sees one string.
       def self.txt_helper(entry : String) : String
-        entry = entry.strip
         return entry if entry.size >= 2 && entry[0] == '"' && entry[-1] == '"'
         "\"#{entry}\""
       end
@@ -257,7 +754,7 @@ module Krikri
         put16(io, 0u16) # ANCOUNT
         put16(io, 0u16) # NSCOUNT
         put16(io, tsig ? 1u16 : 0u16)
-        io.write(encode_name(qname))
+        io.write(encode_name_dnspython(qname))
         put16(io, qtype.to_u16)
         put16(io, CLASS_IN.to_u16)
         append_tsig(io, tsig, id) if tsig
@@ -276,7 +773,7 @@ module Krikri
         put16(io, prerequisites.size.to_u16) # PRCOUNT
         put16(io, updates.size.to_u16)       # UPCOUNT
         put16(io, tsig ? 1u16 : 0u16)        # ARCOUNT
-        io.write(encode_name(zone))
+        io.write(encode_name_dnspython(zone))
         # ZTYPE/ZCLASS: RFC2136 2.3 makes the zone section one record
         # (ZNAME ZTYPE ZCLASS), so omitting the type and class shifted every
         # following section by four bytes and Bind9 answered FORMERR where

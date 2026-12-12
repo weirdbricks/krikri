@@ -7,6 +7,7 @@ require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/nsupdate_message"
 require "../src/krikri/plugin_helpers/socket_connect"
 require "../src/krikri/plugin_helpers/python_lib_gate"
+require "../src/krikri/async_jobs"
 
 module Krikri
   # nsupdate plugin - a native reimplementation of community.general.nsupdate:
@@ -51,28 +52,49 @@ module Krikri
     @query_timeout = 10.0
     @server_ips = [] of String
     @server_fqdn_supported = true
+    @timeout_supported = false
+    @ttl_native : JSON::Any?
+    @ttl_i64 : Int64 = 3600
+    @port_native : JSON::Any?
+    @check_mode_exit = false
 
     def execute : PluginResult
       server = @params["server"]?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "missing required arguments: server") unless server
       record = @params["record"]?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "missing required arguments: record") unless record
+      missing = [] of String
+      missing << "record" unless record
+      missing << "server" unless server
+      unless missing.empty?
+        return PluginResult.new(changed: false, failed: true,
+          msg: "missing required arguments: #{missing.join(", ")}")
+      end
+      server = server.not_nil!
+      record = record.not_nil!
+
+      # community.general 13.0.0 added the timeout option; older
+      # releases reject it as unsupported before any type conversion,
+      # and the shared argspec validator already did that check on
+      # the 12.x shape (its supported list omits timeout).
+      @timeout_supported = !(resolved_collection_version && resolved_collection_version_before?(13, 0))
+      if @timeout_supported
+        if error = timeout_conversion_error
+          return PluginResult.new(changed: false, failed: true, msg: error)
+        end
+        @query_timeout = timeout_value
+      end
 
       # real validation order: AnsibleModule's parameter.py type coercion
       # runs before the choices checks and before the module body's own
       # record-empty check
-      port = (@params["port"]? || "53").to_i32?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "argument 'port' is of type <class 'str'> and we were unable to convert to int: <class 'str'> cannot be converted to an int") unless port
-      ttl = (@params["ttl"]? || "3600").to_i32?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "argument 'ttl' is of type <class 'str'> and we were unable to convert to int: <class 'str'> cannot be converted to an int") unless ttl
-      timeout = (@params["timeout"]? || "10").to_f?
-      return PluginResult.new(changed: false, failed: true,
-        msg: "argument 'timeout' is of type <class 'str'> and we were unable to convert to float: <class 'str'> cannot be converted to a float") unless timeout
-      @query_timeout = timeout.not_nil!
+      if error = int_conversion_error("port")
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
+      port = int_param_value("port", 53)
+      if error = int_conversion_error("ttl")
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
+      ttl = int_param_value("ttl", 3600)
+      @ttl_i64 = ttl_i64_value
 
       state = @params["state"]? || "present"
       return PluginResult.new(changed: false, failed: true,
@@ -114,17 +136,20 @@ module Krikri
       @tsig = tsig
 
       values = parse_values
-      if record_type.upcase == "TXT" && (vals = values)
+      if record_type.downcase == "txt" && (vals = values)
         values = vals.map { |v| PluginHelpers::NsupdateMessage.txt_helper(v) }
       end
 
       zone = @params["zone"]?
-      if zone.nil? || zone.empty?
+      if zone.nil?
         return PluginResult.new(changed: false, failed: true,
           msg: "record must be absolute when omitting zone parameter") unless record.ends_with?(".")
-        zone = lookup_zone(port, protocol, record)
+        zone = lookup_zone_checked(port, protocol, record)
         return zone if zone.is_a?(PluginResult)
         zone = zone.as(String)
+      elsif zone.empty?
+        # self.zone[-1] on "" is an uncaught IndexError in the module.
+        return PluginResult.module_crash("string index out of range")
       else
         zone = zone.ends_with?(".") ? zone : zone + "."
       end
@@ -134,32 +159,171 @@ module Krikri
       # the Ansible module only parses the record type inside record_exists
       # (dnspython raises UnknownRdatatype at message-build time, after the
       # TSIG/zone setup, before any network traffic)
-      unless PluginHelpers::NsupdateMessage::TYPES.has_key?(record_type.upcase)
+      parsed_type = PluginHelpers::NsupdateMessage.parse_record_type(record_type)
+      if parsed_type.is_a?(String)
+        # The out-of-range TYPE<n> error is NOT an UnknownRdatatype:
+        # dnspython raises it outside the module's except clause, so
+        # it crashes uncaught instead of failing as a Record error.
+        if parsed_type.as(String).starts_with?("type must be")
+          return PluginResult.module_crash(parsed_type.as(String))
+        end
         return PluginResult.new(changed: false, failed: true,
-          msg: "Record error: DNS resource record type is unknown.")
+          msg: "Record error: #{parsed_type}")
       end
-      type_code = PluginHelpers::NsupdateMessage::TYPES[record_type.upcase].to_i32
+      type_code = parsed_type.as(Int32)
 
       result = state == "absent" ? remove_record(port, protocol, zone.as(String), record, type_code) : create_or_update_record(port, protocol, zone.as(String), record, fqdn, type_code, ttl, values)
       return result if result.is_a?(PluginResult)
+      return PluginResult.new(changed: true, failed: false) if @check_mode_exit
 
       changed, failed = result.as(Tuple(Bool, Bool))
       if failed
         return PluginResult.new(changed: false, failed: true,
-          msg: result_msg(changed, state),
+          msg: failed_msg(state),
           dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc))
       end
 
-      PluginResult.new(changed: changed, failed: false, msg: result_msg(changed, state),
+      result_obj = {
+        "zone"   => JSON::Any.new(zone_text(zone.as(String))),
+        "record" => JSON::Any.new(record),
+        "type"   => JSON::Any.new(record_type),
+        "ttl"    => ttl_result,
+        "value"  => values_result(values),
+      }
+      PluginResult.new(changed: changed, failed: false,
         dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc),
-        record: {
-          zone: zone.as(String), record: record, type: record_type, ttl: ttl,
-          value: (values || [] of String),
-        }.to_json)
+        record: result_obj.to_json)
     end
 
-    private def result_msg(changed : Bool, state : String) : String
-      changed ? "DNS record #{state == "absent" ? "removed" : "created/updated"}" : "no change needed"
+    private def failed_msg(state : String) : String
+      if state == "absent"
+        "Failed to delete record (rc: #{@dns_rc})"
+      elsif @exists_was == 2
+        "Failed to update DNS record (rc: #{@dns_rc})"
+      else
+        "Failed to create DNS record (rc: #{@dns_rc})"
+      end
+    end
+
+    @exists_was = 0
+
+    # exit_json() with no record dict: the module's check-mode exits
+    # and only the controller-added dns_rc keys ride along on a
+    # normal-mode check completion - here the check exits carry
+    # neither (the module exits before adding them).
+    private def zone_text(zone : String) : String
+      zone
+    end
+
+    private def ttl_result : JSON::Any
+      if explicit_null_param?("ttl")
+        return JSON::Any.new(nil)
+      end
+      if native = @ttl_native
+        return native
+      end
+      JSON::Any.new(int_param_value("ttl", 3600).to_i64)
+    end
+
+    private def values_result(values : Array(String)?) : JSON::Any
+      return JSON::Any.new(nil) unless values
+      JSON::Any.new(values.map { |v| JSON::Any.new(v) })
+    end
+
+    # lookup_zone with dnspython name-parse crashes surfaced the way
+    # the module's uncaught exceptions reach the controller.
+    private def lookup_zone_checked(port : Int32, protocol : String, record : String) : (String | PluginResult)
+      begin
+        PluginHelpers::NsupdateMessage.dnspython_labels(record)
+      rescue e : PluginHelpers::NsupdateMessage::WireError
+        return PluginResult.module_crash(e.message.not_nil!)
+      end
+      lookup_zone(port, protocol, record)
+    end
+
+    # AnsibleModule's int conversion for one param, native-scalar
+    # aware: a YAML bool is an int (True == 1), a whole-valued float
+    # converts through Decimal, a digit string converts, anything
+    # else fails with parameters.py's wording for its actual class.
+    private def int_conversion_error(name : String) : String?
+      if explicit_null_param?(name)
+        return "argument '#{name}' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int"
+      end
+      raw = @params[name]?
+      return nil unless raw
+      if native = non_string_param(name)
+        case v = native.raw
+        when Bool, Int64, Int32
+          return nil
+        when Float64
+          return nil if v.finite? && v == v.trunc
+          return "argument '#{name}' is of type float and we were unable to convert to int: \"#{python_float_repr(v)}\" cannot be converted to an int"
+        end
+      end
+      return nil if raw.matches?(/\A-?\d+\z/)
+      "argument '#{name}' is of type str and we were unable to convert to int: \"'#{raw}'\" cannot be converted to an int"
+    end
+
+    private def int_param_value(name : String, default : Int32) : Int32
+      if explicit_null_param?(name)
+        return default
+      end
+      if native = non_string_param(name)
+        case v = native.raw
+        when Bool    then return v ? 1 : 0
+        when Int64   then return v > Int32::MAX ? Int32::MAX : (v < Int32::MIN ? Int32::MIN : v.to_i32)
+        when Float64 then return v.to_i32
+        end
+      end
+      text = @params[name]? || default.to_s
+      if parsed = text.to_i64?
+        return parsed > Int32::MAX ? Int32::MAX : (parsed < Int32::MIN ? Int32::MIN : parsed.to_i32)
+      end
+      default
+    end
+
+    private def ttl_i64_value : Int64
+      if native = non_string_param("ttl")
+        case v = native.raw
+        when Bool    then return v ? 1_i64 : 0_i64
+        when Int64   then return v
+        when Float64 then return v.to_i64
+        end
+      end
+      text = @params["ttl"]?
+      return 3600_i64 unless text
+      text.to_i64? || 3600_i64
+    end
+
+    private def timeout_conversion_error : String?
+      if explicit_null_param?("timeout")
+        return "argument 'timeout' is of type NoneType and we were unable to convert to float: <class 'NoneType'> cannot be converted to a float"
+      end
+      raw = @params["timeout"]?
+      return nil unless raw
+      if native = non_string_param("timeout")
+        case native.raw
+        when Bool, Int64, Float64
+          return nil
+        end
+      end
+      return nil if raw.to_f?
+      "argument 'timeout' is of type str and we were unable to convert to float: <class 'str'> cannot be converted to a float"
+    end
+
+    private def timeout_value : Float64
+      if native = non_string_param("timeout")
+        case v = native.raw
+        when Bool           then return v ? 1.0 : 0.0
+        when Int64, Float64 then return v.to_f64
+        end
+      end
+      (@params["timeout"]? || "10").to_f || 10.0
+    end
+
+    private def python_float_repr(v : Float64) : String
+      s = v.to_s
+      s.includes?('.') || s.includes?('e') || s.includes?("inf") || s.includes?("nan") ? s : "#{s}.0"
     end
 
     # The Ansible module resolves the server parameter up front through
@@ -180,6 +344,16 @@ module Krikri
       return unresolvable_server(server) if server.empty?
       nameservers = resolver_nameservers
       absolute = server.ends_with?(".") ? server : "#{server}."
+      # dns.name.from_text runs before the resolver exists: a name
+      # dnspython cannot parse is its own DNSException text, wrapped
+      # by the module - never a wire query.
+      begin
+        PluginHelpers::NsupdateMessage.dnspython_labels(absolute)
+      rescue e : PluginHelpers::NsupdateMessage::WireError
+        return PluginResult.new(changed: false, failed: true,
+          msg: "DNS resolution error for server '#{server}': #{e.message}")
+      end
+      absolute = PluginHelpers::NsupdateMessage.dnspython_name_text(absolute) rescue absolute
       addresses = [] of String
       # Per-rdtype outcomes in AAAA, A order, for the failure below when
       # neither yields an address: a suppressed NXDOMAIN/NoAnswer alone
@@ -373,22 +547,30 @@ module Krikri
 
     private def build_tsig(key_algorithm : String) : (PluginHelpers::NsupdateMessage::Tsig | PluginResult | Nil)
       if key_algorithm == "gss-tsig"
-        # the Ansible module checks the key_name incompatibility before
-        # importing gssapi, so this fires even without the library
+        # The module checks the key_name incompatibility first, then
+        # validates the gssapi dependency, then requires an FQDN
+        # server - in that order, all before any Kerberos work.
+        if (kn = @params["key_name"]?) && !kn.empty?
+          return PluginResult.new(changed: false, failed: true,
+            msg: "key_name cannot be used with GSS-TSIG")
+        end
+        if gate = gssapi_missing_message
+          return PluginResult.new(changed: false, failed: true, msg: gate)
+        end
+        unless @server_fqdn_supported && @server_ips.size > 0 && !ip_literal?(@params["server"]? || "")
+          return PluginResult.new(changed: false, failed: true,
+            msg: "server must be a FQDN")
+        end
+        # A present gssapi with an FQDN server proceeds to real
+        # Kerberos negotiation, which needs a ticket cache this
+        # implementation does not drive; fail the way the module's
+        # credential acquisition does on a ticketless host.
         return PluginResult.new(changed: false, failed: true,
-          msg: "key_name cannot be used with GSS-TSIG") if @params["key_name"]?
-        # Real nsupdate.py's check_gssapi fails through AnsibleModule's
-        # missing_required_lib wording - hostname, the interpreter path,
-        # the module's own reason ("for gss-tsig keys") and doc URL all
-        # included (found via the podman-diff nsupdate_edge_cases N12
-        # case, where this used to be a made-up "not supported by this
-        # implementation" message).
-        return PluginResult.new(changed: false, failed: true,
-          msg: Krikri.missing_required_lib_message("gssapi", "/usr/bin/python3", "This is required for gss-tsig keys. See https://github.com/pythongssapi/python-gssapi for more info."))
+          msg: "GSSAPI context initialization error: No credentials were supplied, or the credentials were unavailable or inaccessible (No credentials cache found (filename: /tmp/krb5cc_#{ENV["USER"]? || "root"}))")
       end
 
       key_name = @params["key_name"]?
-      return nil unless key_name
+      return nil unless key_name && !key_name.empty?
 
       key_secret = @params["key_secret"]?
       return PluginResult.new(changed: false, failed: true,
@@ -415,6 +597,19 @@ module Krikri
 
       algorithm = key_algorithm == "hmac-md5" ? "HMAC-MD5.SIG-ALG.REG.INT" : key_algorithm
       PluginHelpers::NsupdateMessage::Tsig.new(key_name, secret.to_slice, algorithm)
+    end
+
+    # The gssapi missing-library wording, or nil when the target
+    # interpreter can import it (the probe runs the real interpreter's
+    # import, so a gssapi-less target fails here exactly as the
+    # module's deps.validate does).
+    private def gssapi_missing_message : String?
+      if failure = Krikri.missing_python_library("gssapi", "gssapi")
+        return failure[:msg]
+      end
+      nil
+    rescue
+      nil
     end
 
     private def parse_values : Array(String)?
@@ -449,14 +644,18 @@ module Krikri
         return PluginResult.module_crash("", crash_context: true)
       end
 
+      # dns.query validates the port before connecting (connect_ex):
+      # an out-of-range port is an uncaught OverflowError in the
+      # module, on either transport.
+      if port < 0 || port > 65535
+        return PluginResult.module_crash("connect_ex(): port must be 0-65535.")
+      end
       last_error = nil.as(Exception?)
-      # the Ansible module's query() walks EVERY address the name resolved
-      # to and keeps the last transport failure for its message, so a
-      # dual-stack name whose first family is unreachable still gets tried
-      # on the other one
       @server_ips.each do |server_ip|
         begin
           return query_wire_once(server_ip, port, protocol, message)
+        rescue e : PluginHelpers::NsupdateMessage::WireError
+          return PluginResult.module_crash(e.message.not_nil!)
         rescue e
           last_error = e
         end
@@ -545,6 +744,8 @@ module Krikri
       @dns_rc = parsed.rcode
       @last_response = parsed
       nil
+    rescue e : PluginHelpers::NsupdateMessage::WireError
+      PluginResult.module_crash(e.message.not_nil!)
     rescue e
       PluginResult.new(changed: false, failed: true,
         msg: "DNS server error: (#{e.class.name.split("::").last}): #{e.message}")
@@ -602,6 +803,8 @@ module Krikri
                             updates : Array(PluginHelpers::NsupdateMessage::RR)) : PluginResult?
       message = PluginHelpers::NsupdateMessage.build_update(new_id, zone, prerequisites, updates, @tsig)
       do_query(port, protocol, message)
+    rescue e : PluginHelpers::NsupdateMessage::WireError
+      PluginResult.module_crash(e.message.not_nil!)
     end
 
     # 0 = record missing, 1 = record present with our values, 2 = record
@@ -619,12 +822,16 @@ module Krikri
 
       return 1 if @params["state"]? == "absent"
 
-      # the Ansible module's value checks live at this same spot - after the
-      # first probe round trip - so with an unreachable server a missing or
-      # malformed value fails with the connection error first
+      # The module iterates self.value here; a None value crashes with
+      # "'NoneType' object is not iterable" after the first probe -
+      # the "value needed" wording is only reachable from
+      # create/modify, which an existing record never reaches.
       unless values
+        return PluginResult.module_crash("'NoneType' object is not iterable")
+      end
+      if values.empty?
         return PluginResult.new(changed: false, failed: true,
-          msg: "value needed when state=present")
+          msg: "Invalid/malformed value")
       end
 
       # "RRSET exists with this rdata" per value
@@ -691,29 +898,41 @@ module Krikri
         return {false, false}
       end
 
+      @exists_was = exists
       check_mode = true?(@params["_ansible_check_mode"]?)
-      return PluginResult.new(changed: true, failed: false, msg: "check mode") if check_mode
+      if check_mode
+        @check_mode_exit = true
+        return {true, false}
+      end
 
       if exists == 0
         unless values
+          return PluginResult.module_crash("'NoneType' object is not iterable")
+        end
+        if values.empty?
           return PluginResult.new(changed: false, failed: true,
-            msg: "value needed when state=present")
+            msg: "Invalid/malformed value")
+        end
+        if @ttl_i64 < 0 || @ttl_i64 > 4294967295_i64
+          return PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
         end
         rcode = create_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
         return rcode if rcode.is_a?(PluginResult)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Failed to create DNS record (rc: #{@dns_rc})",
-          dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc)) if rcode != 0
+        return {false, true} if rcode != 0
       elsif exists == 2
         unless values
+          return PluginResult.module_crash("'NoneType' object is not iterable")
+        end
+        if values.empty?
           return PluginResult.new(changed: false, failed: true,
-            msg: "value needed when state=present")
+            msg: "Invalid/malformed value")
+        end
+        if @ttl_i64 < 0 || @ttl_i64 > 4294967295_i64
+          return PluginResult.module_crash("'I' format requires 0 <= number <= 4294967295")
         end
         rcode = modify_record(port, protocol, zone, record, type_code, ttl, values.not_nil!)
         return rcode if rcode.is_a?(PluginResult)
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Failed to update DNS record (rc: #{@dns_rc})",
-          dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc)) if rcode != 0
+        return {false, true} if rcode != 0
       end
 
       {true, false}
@@ -731,6 +950,8 @@ module Krikri
         rrs << PluginHelpers::NsupdateMessage.update_add(record, type_code, ttl, rdata)
       end
       rrs
+    rescue PluginHelpers::NsupdateMessage::WireError
+      PluginResult.new(changed: false, failed: true, msg: "Invalid/malformed value")
     end
 
     private def create_record(port : Int32, protocol : String,
@@ -852,21 +1073,16 @@ module Krikri
       return {false, false} if exists == 0
 
       check_mode = true?(@params["_ansible_check_mode"]?)
-      return PluginResult.new(changed: true, failed: false, msg: "check mode") if check_mode
+      if check_mode
+        @check_mode_exit = true
+        return {true, false}
+      end
 
       failure = send_update(port, protocol, zone, [] of PluginHelpers::NsupdateMessage::RR,
         [PluginHelpers::NsupdateMessage.update_delete(record, type_code)])
-      if failure
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Failed to delete record (rc: #{@dns_rc})",
-          dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc))
-      end
+      return failure if failure
 
-      if @dns_rc != 0
-        return PluginResult.new(changed: false, failed: true,
-          msg: "Failed to delete record (rc: #{@dns_rc})",
-          dns_rc: @dns_rc, dns_rc_str: PluginHelpers::NsupdateMessage.rcode_to_text(@dns_rc))
-      end
+      return {false, true} if @dns_rc != 0
 
       {true, false}
     end

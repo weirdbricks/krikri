@@ -26,8 +26,8 @@ describe "nsupdate plugin validation surface" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
-      "argument 'port' is of type <class 'str'> and we were unable to convert to int: " \
-      "<class 'str'> cannot be converted to an int"
+      "argument 'port' is of type str and we were unable to convert to int: " \
+      "\"'not-a-port'\" cannot be converted to an int"
     )
   end
 
@@ -41,8 +41,8 @@ describe "nsupdate plugin validation surface" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
-      "argument 'ttl' is of type <class 'str'> and we were unable to convert to int: " \
-      "<class 'str'> cannot be converted to an int"
+      "argument 'ttl' is of type str and we were unable to convert to int: " \
+      "\"'not-a-ttl'\" cannot be converted to an int"
     )
   end
 
@@ -56,7 +56,7 @@ describe "nsupdate plugin validation surface" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal(
-      "argument 'timeout' is of type <class 'str'> and we were unable to convert to float: " \
+      "argument 'timeout' is of type str and we were unable to convert to float: " \
       "<class 'str'> cannot be converted to a float"
     )
   end
@@ -221,5 +221,119 @@ describe "nsupdate plugin validation surface" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Record error: DNS resource record type is unknown.")
+  end
+
+  it "fails a float port string with the str wording" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "53.5",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'port' is of type str and we were unable to convert to int: \"'53.5'\" cannot be converted to an int")
+  end
+
+  it "rejects an out-of-range port at connect time" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "70000",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: connect_ex(): port must be 0-65535.")
+  end
+
+  it "rejects a negative port at connect time" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "-1",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: connect_ex(): port must be 0-65535.")
+  end
+
+  it "crashes on an empty zone the way the module indexes it" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a.example.org.", "zone" => "", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: string index out of range")
+  end
+
+  it "crashes on an empty DNS label in the record" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a..b.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: A DNS label is empty.")
+  end
+
+  it "crashes on an over-long DNS label" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "#{"a" * 64}.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: A DNS label is > 63 octets long.")
+  end
+
+  it "crashes on a TYPE<n> type out of range" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a.example.org.", "zone" => "example.org.", "type" => "TYPE65536", "value" => "x",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: type must be an int between >= 0 and <= 65535")
+  end
+
+  it "wraps an empty server label as a resolution error" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "a..b", "collection_version" => "12.5.0",
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    }, collection_version: "12.5.0")
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("DNS resolution error for server 'a..b': A DNS label is empty.")
+  end
+
+  it "fails gss-tsig with an IP server as not-an-FQDN" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "record" => "a.example.org.", "zone" => "example.org.",
+      "key_algorithm" => "gss-tsig", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("server must be a FQDN")
+  end
+
+  it "treats an empty key_name as no key_name" do
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => "1",
+      "record" => "a.example.org.", "zone" => "example.org.", "key_name" => "", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("DNS server error")
+  end
+
+  it "names both missing required arguments" do
+    result = PluginSpecHelper.run("nsupdate", {} of String => String)
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("missing required arguments: record, server")
+  end
+
+  it "converts native bool/float int params like Ansible does" do
+    marked_bool = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(true).to_json
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => marked_bool,
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("DNS server error")
+
+    marked_float = Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(53.0).to_json
+    result = PluginSpecHelper.run("nsupdate", {
+      "server" => "127.0.0.1", "port" => marked_float,
+      "record" => "a.example.org.", "zone" => "example.org.", "value" => "192.0.2.1",
+    })
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("DNS server error")
   end
 end
