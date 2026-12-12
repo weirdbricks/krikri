@@ -2001,6 +2001,22 @@ module Krikri
 
       json = (JSON.parse(raw) rescue nil)
       kind = value_kind(raw, json) # Observed behavior: str | :int | :bool | :list | :dict
+      # A native YAML int/float that arrived demoted to text ("5", "1.5")
+      # still carries its Python type on the module wire: value_kind reads
+      # the text as str, which made a dict-typed option report
+      # "is of type str ... dictionary requested" for `labels: 5` where
+      # real reports the int conversion failure (issue #2638's shape,
+      # surfaced again once docker_volume gained a spec entry, #2661).
+      # The typed checkers below already honour `native` for int/float
+      # wanted-types; the dict checker only sees `kind`, so fold the
+      # native scalar class in here. Strings stay :str (a quoted "5" is
+      # str in Python too, and non_string_param leaves it unmarked).
+      if native
+        case native.raw
+        when Int64, Int32 then kind = :int
+        when Float64      then kind = :float
+        end
+      end
 
       conversion_type_error(name, wanted, raw, kind, native)
     end

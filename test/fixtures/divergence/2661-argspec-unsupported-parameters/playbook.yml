@@ -1,0 +1,111 @@
+# Issue #2661: sixteen native modules had no data/argspecs.json entry, so a
+# typo'd option reached the plugin unvalidated where real ansible rejects it
+# at AnsibleModule construction. One bogus-parameter task per module, each
+# carrying only that module's required arguments beside the typo, so the
+# unsupported-parameters check is the one that fires. Every task fails before
+# the module body runs (no daemon, binary or package state is touched).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: '2661 deploy_helper builtin'
+      ansible.builtin.deploy_helper:
+        path: /tmp/2661probe
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 homebrew_cask builtin'
+      ansible.builtin.homebrew_cask:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 docker_volume'
+      community.docker.docker_volume:
+        volume_name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 dconf'
+      community.general.dconf:
+        key: /org/gnome/desktop/interface/gtk-theme
+        value: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 deploy_helper'
+      community.general.deploy_helper:
+        path: /tmp/2661probe
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 dnf_config_manager'
+      community.general.dnf_config_manager:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 flatpak'
+      community.general.flatpak:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 flatpak_remote'
+      community.general.flatpak_remote:
+        name: dummyval
+        flatpakrepo_url: https://example.invalid/repo.flatpakrepo
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 homebrew'
+      community.general.homebrew:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 homebrew_cask'
+      community.general.homebrew_cask:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 osx_defaults'
+      community.general.osx_defaults:
+        domain: dummyval
+        key: dummyval
+        value: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 redis'
+      community.general.redis:
+        command: config
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 zfs'
+      community.general.zfs:
+        name: dummyval
+        state: absent
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 zypper'
+      community.general.zypper:
+        name: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 podman_container'
+      containers.podman.podman_container:
+        name: dummyval
+        image: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true
+
+    - name: '2661 rabbitmq_plugin'
+      community.rabbitmq.rabbitmq_plugin:
+        names: dummyval
+        bogus_param_xyz: 1
+      ignore_errors: true

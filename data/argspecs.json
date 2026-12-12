@@ -2344,6 +2344,99 @@
   ],
   "unsupported_kind": "module"
  },
+ "ansible.builtin.deploy_helper": {
+  "mutually_exclusive": [],
+  "options": {
+   "path": {
+    "aliases": [
+     "dest"
+    ],
+    "type": "path",
+    "required": true
+   },
+   "release": {
+    "type": "str"
+   },
+   "releases_path": {
+    "type": "str",
+    "default": "releases"
+   },
+   "shared_path": {
+    "type": "path",
+    "default": "shared"
+   },
+   "current_path": {
+    "type": "path",
+    "default": "current"
+   },
+   "keep_releases": {
+    "type": "int",
+    "default": 5
+   },
+   "clean": {
+    "type": "bool",
+    "default": true
+   },
+   "unfinished_filename": {
+    "type": "str",
+    "default": "DEPLOY_UNFINISHED"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "absent",
+     "clean",
+     "finalize",
+     "query"
+    ],
+    "default": "present"
+   },
+   "mode": {
+    "type": "raw"
+   },
+   "owner": {
+    "type": "str"
+   },
+   "group": {
+    "type": "str"
+   },
+   "seuser": {
+    "type": "str"
+   },
+   "serole": {
+    "type": "str"
+   },
+   "selevel": {
+    "type": "str"
+   },
+   "setype": {
+    "type": "str"
+   },
+   "attributes": {
+    "aliases": [
+     "attr"
+    ],
+    "type": "str"
+   },
+   "unsafe_writes": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "state",
+    "finalize",
+    [
+     "release"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
+ },
  "ansible.builtin.dnf": {
   "mutually_exclusive": [
    [
@@ -3425,6 +3518,71 @@
     "elements": "str"
    },
    "force_formula": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "ansible.builtin.homebrew_cask": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "aliases": [
+     "cask",
+     "package",
+     "pkg"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "path": {
+    "type": "path",
+    "default": "/usr/local/bin:/opt/homebrew/bin"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "installed",
+     "latest",
+     "upgraded",
+     "absent",
+     "removed",
+     "uninstalled"
+    ],
+    "default": "present"
+   },
+   "sudo_password": {
+    "type": "str",
+    "no_log": true
+   },
+   "update_homebrew": {
+    "type": "bool",
+    "default": false
+   },
+   "install_options": {
+    "aliases": [
+     "options"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "accept_external_apps": {
+    "type": "bool",
+    "default": false
+   },
+   "upgrade_all": {
+    "aliases": [
+     "upgrade"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "greedy": {
     "type": "bool",
     "default": false
    }
@@ -10235,6 +10393,118 @@
    ]
   ]
  },
+ "community.docker.docker_volume": {
+  "mutually_exclusive": [],
+  "options": {
+   "docker_host": {
+    "aliases": [
+     "docker_url"
+    ],
+    "type": "str",
+    "default": "unix:///var/run/docker.sock"
+   },
+   "tls_hostname": {
+    "type": "str"
+   },
+   "api_version": {
+    "aliases": [
+     "docker_api_version"
+    ],
+    "type": "str",
+    "default": "auto"
+   },
+   "timeout": {
+    "type": "int",
+    "default": 60
+   },
+   "ca_path": {
+    "aliases": [
+     "ca_cert",
+     "cacert_path",
+     "tls_ca_cert"
+    ],
+    "type": "path"
+   },
+   "client_cert": {
+    "aliases": [
+     "cert_path",
+     "tls_client_cert"
+    ],
+    "type": "path"
+   },
+   "client_key": {
+    "aliases": [
+     "key_path",
+     "tls_client_key"
+    ],
+    "type": "path"
+   },
+   "tls": {
+    "type": "bool",
+    "default": false
+   },
+   "use_ssh_client": {
+    "type": "bool",
+    "default": false
+   },
+   "validate_certs": {
+    "aliases": [
+     "tls_verify"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "debug": {
+    "type": "bool",
+    "default": false
+   },
+   "volume_name": {
+    "aliases": [
+     "name"
+    ],
+    "type": "str",
+    "required": true
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "absent"
+    ],
+    "default": "present"
+   },
+   "driver": {
+    "type": "str",
+    "default": "local"
+   },
+   "driver_options": {
+    "type": "dict",
+    "default": {}
+   },
+   "labels": {
+    "type": "dict"
+   },
+   "recreate": {
+    "type": "str",
+    "choices": [
+     "always",
+     "never",
+     "options-changed"
+    ],
+    "default": "never"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": [
+   [
+    "client_cert",
+    "client_key"
+   ]
+  ],
+  "no_validate": true
+ },
  "community.general.alternatives": {
   "mutually_exclusive": [],
   "options": {
@@ -10625,6 +10895,154 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.general.dconf": {
+  "mutually_exclusive": [],
+  "options": {
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "absent",
+     "read"
+    ],
+    "default": "present"
+   },
+   "key": {
+    "type": "str",
+    "required": true
+   },
+   "value": {
+    "type": "raw"
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "state",
+    "present",
+    [
+     "value"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.deploy_helper": {
+  "mutually_exclusive": [],
+  "options": {
+   "path": {
+    "aliases": [
+     "dest"
+    ],
+    "type": "path",
+    "required": true
+   },
+   "release": {
+    "type": "str"
+   },
+   "releases_path": {
+    "type": "str",
+    "default": "releases"
+   },
+   "shared_path": {
+    "type": "path",
+    "default": "shared"
+   },
+   "current_path": {
+    "type": "path",
+    "default": "current"
+   },
+   "keep_releases": {
+    "type": "int",
+    "default": 5
+   },
+   "clean": {
+    "type": "bool",
+    "default": true
+   },
+   "unfinished_filename": {
+    "type": "str",
+    "default": "DEPLOY_UNFINISHED"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "absent",
+     "clean",
+     "finalize",
+     "query"
+    ],
+    "default": "present"
+   },
+   "mode": {
+    "type": "raw"
+   },
+   "owner": {
+    "type": "str"
+   },
+   "group": {
+    "type": "str"
+   },
+   "seuser": {
+    "type": "str"
+   },
+   "serole": {
+    "type": "str"
+   },
+   "selevel": {
+    "type": "str"
+   },
+   "setype": {
+    "type": "str"
+   },
+   "attributes": {
+    "aliases": [
+     "attr"
+    ],
+    "type": "str"
+   },
+   "unsafe_writes": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "state",
+    "finalize",
+    [
+     "release"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.dnf_config_manager": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "list",
+    "default": [],
+    "elements": "str"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "enabled",
+     "disabled"
+    ],
+    "default": "enabled"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
  "community.general.dnf_versionlock": {
   "mutually_exclusive": [],
   "options": {
@@ -10797,6 +11215,89 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.general.flatpak": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "list",
+    "required": true,
+    "elements": "str"
+   },
+   "remote": {
+    "type": "str",
+    "default": "flathub"
+   },
+   "method": {
+    "type": "str",
+    "choices": [
+     "user",
+     "system"
+    ],
+    "default": "system"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "present",
+     "latest"
+    ],
+    "default": "present"
+   },
+   "no_dependencies": {
+    "type": "bool",
+    "default": false
+   },
+   "executable": {
+    "type": "path",
+    "default": "flatpak"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.flatpak_remote": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "str",
+    "required": true
+   },
+   "flatpakrepo_url": {
+    "type": "str"
+   },
+   "method": {
+    "type": "str",
+    "choices": [
+     "user",
+     "system"
+    ],
+    "default": "system"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "present"
+    ],
+    "default": "present"
+   },
+   "enabled": {
+    "type": "bool",
+    "default": true
+   },
+   "executable": {
+    "type": "str",
+    "default": "flatpak"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
  "community.general.gem": {
   "mutually_exclusive": [
    [
@@ -10946,6 +11447,135 @@
     ]
    ]
   ],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.homebrew": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "aliases": [
+     "formula",
+     "package",
+     "pkg"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "path": {
+    "type": "path",
+    "default": "/usr/local/bin:/opt/homebrew/bin:/home/linuxbrew/.linuxbrew/bin"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "installed",
+     "latest",
+     "upgraded",
+     "head",
+     "linked",
+     "unlinked",
+     "absent",
+     "removed",
+     "uninstalled"
+    ],
+    "default": "present"
+   },
+   "update_homebrew": {
+    "type": "bool",
+    "default": false
+   },
+   "upgrade_all": {
+    "aliases": [
+     "upgrade"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "install_options": {
+    "aliases": [
+     "options"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "upgrade_options": {
+    "type": "list",
+    "elements": "str"
+   },
+   "force_formula": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.homebrew_cask": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "aliases": [
+     "cask",
+     "package",
+     "pkg"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "path": {
+    "type": "path",
+    "default": "/usr/local/bin:/opt/homebrew/bin"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "present",
+     "installed",
+     "latest",
+     "upgraded",
+     "absent",
+     "removed",
+     "uninstalled"
+    ],
+    "default": "present"
+   },
+   "sudo_password": {
+    "type": "str",
+    "no_log": true
+   },
+   "update_homebrew": {
+    "type": "bool",
+    "default": false
+   },
+   "install_options": {
+    "aliases": [
+     "options"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "accept_external_apps": {
+    "type": "bool",
+    "default": false
+   },
+   "upgrade_all": {
+    "aliases": [
+     "upgrade"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "greedy": {
+    "type": "bool",
+    "default": false
+   }
+  },
+  "required_by": {},
+  "required_if": [],
   "required_one_of": [],
   "required_together": []
  },
@@ -11657,6 +12287,80 @@
   "required_one_of": [],
   "required_together": []
  },
+ "community.general.osx_defaults": {
+  "mutually_exclusive": [],
+  "options": {
+   "domain": {
+    "type": "str",
+    "default": "NSGlobalDomain"
+   },
+   "host": {
+    "type": "str"
+   },
+   "key": {
+    "type": "str"
+   },
+   "check_type": {
+    "type": "bool",
+    "default": true
+   },
+   "type": {
+    "type": "str",
+    "choices": [
+     "array",
+     "bool",
+     "boolean",
+     "date",
+     "dict",
+     "float",
+     "int",
+     "integer",
+     "string"
+    ],
+    "default": "string"
+   },
+   "array_add": {
+    "type": "bool",
+    "default": false
+   },
+   "dict_mode": {
+    "type": "str",
+    "choices": [
+     "replace",
+     "add"
+    ],
+    "default": "replace"
+   },
+   "value": {
+    "type": "raw"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "list",
+     "present"
+    ],
+    "default": "present"
+   },
+   "path": {
+    "type": "str",
+    "default": "/usr/bin:/usr/local/bin"
+   }
+  },
+  "required_by": {},
+  "required_if": [
+   [
+    "state",
+    "present",
+    [
+     "value"
+    ]
+   ]
+  ],
+  "required_one_of": [],
+  "required_together": []
+ },
  "community.general.pam_limits": {
   "mutually_exclusive": [],
   "options": {
@@ -11954,6 +12658,91 @@
     ]
    ]
   ],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.redis": {
+  "mutually_exclusive": [],
+  "options": {
+   "command": {
+    "type": "str",
+    "choices": [
+     "config",
+     "flush",
+     "replica",
+     "slave"
+    ]
+   },
+   "master_host": {
+    "type": "str"
+   },
+   "master_port": {
+    "type": "int"
+   },
+   "replica_mode": {
+    "aliases": [
+     "slave_mode"
+    ],
+    "type": "str",
+    "choices": [
+     "master",
+     "replica",
+     "slave"
+    ],
+    "default": "replica"
+   },
+   "db": {
+    "type": "int"
+   },
+   "flush_mode": {
+    "type": "str",
+    "choices": [
+     "all",
+     "db"
+    ],
+    "default": "all"
+   },
+   "name": {
+    "type": "str"
+   },
+   "value": {
+    "type": "str"
+   },
+   "login_host": {
+    "type": "str",
+    "default": "localhost"
+   },
+   "login_user": {
+    "type": "str"
+   },
+   "login_password": {
+    "type": "str",
+    "no_log": true
+   },
+   "login_port": {
+    "type": "int",
+    "default": 6379
+   },
+   "tls": {
+    "type": "bool",
+    "default": false
+   },
+   "validate_certs": {
+    "type": "bool",
+    "default": true
+   },
+   "ca_certs": {
+    "type": "str"
+   },
+   "client_cert_file": {
+    "type": "str"
+   },
+   "client_key_file": {
+    "type": "str"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
   "required_one_of": [],
   "required_together": []
  },
@@ -12603,6 +13392,136 @@
     "type": "list",
     "required": true,
     "elements": "str"
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.zfs": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "type": "str",
+    "required": true
+   },
+   "state": {
+    "type": "str",
+    "required": true,
+    "choices": [
+     "absent",
+     "present"
+    ]
+   },
+   "origin": {
+    "type": "str"
+   },
+   "extra_zfs_properties": {
+    "type": "dict",
+    "default": {}
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "community.general.zypper": {
+  "mutually_exclusive": [],
+  "options": {
+   "name": {
+    "aliases": [
+     "pkg"
+    ],
+    "type": "list",
+    "required": true,
+    "elements": "str"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "installed",
+     "latest",
+     "present",
+     "removed",
+     "dist-upgrade"
+    ],
+    "default": "present"
+   },
+   "type": {
+    "type": "str",
+    "choices": [
+     "package",
+     "patch",
+     "pattern",
+     "product",
+     "srcpackage",
+     "application"
+    ],
+    "default": "package"
+   },
+   "extra_args_precommand": {
+    "type": "str"
+   },
+   "disable_gpg_check": {
+    "type": "bool",
+    "default": false
+   },
+   "auto_import_keys": {
+    "type": "bool",
+    "default": false
+   },
+   "disable_recommends": {
+    "type": "bool",
+    "default": true
+   },
+   "force": {
+    "type": "bool",
+    "default": false
+   },
+   "force_resolution": {
+    "type": "bool",
+    "default": false
+   },
+   "update_cache": {
+    "aliases": [
+     "refresh"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "oldpackage": {
+    "type": "bool",
+    "default": false
+   },
+   "extra_args": {
+    "type": "str"
+   },
+   "allow_vendor_change": {
+    "type": "bool",
+    "default": false
+   },
+   "replacefiles": {
+    "type": "bool",
+    "default": false
+   },
+   "clean_deps": {
+    "type": "bool",
+    "default": false
+   },
+   "simple_errors": {
+    "type": "bool",
+    "default": false
+   },
+   "quiet": {
+    "type": "bool",
+    "default": true
+   },
+   "skip_post_errors": {
+    "type": "bool",
+    "default": false
    }
   },
   "required_by": {},
@@ -13823,6 +14742,700 @@
    "prefix": {
     "type": "str",
     "default": null
+   }
+  },
+  "required_by": {},
+  "required_if": [],
+  "required_one_of": [],
+  "required_together": []
+ },
+ "containers.podman.podman_container": {
+  "mutually_exclusive": [
+   [
+    "no_hosts",
+    "etc_hosts"
+   ]
+  ],
+  "options": {
+   "name": {
+    "type": "str",
+    "required": true
+   },
+   "executable": {
+    "type": "str",
+    "default": "podman"
+   },
+   "state": {
+    "type": "str",
+    "choices": [
+     "absent",
+     "present",
+     "stopped",
+     "started",
+     "created",
+     "quadlet"
+    ],
+    "default": "started"
+   },
+   "image": {
+    "type": "str"
+   },
+   "annotation": {
+    "type": "dict"
+   },
+   "arch": {
+    "type": "str"
+   },
+   "attach": {
+    "type": "list",
+    "choices": [
+     "stdout",
+     "stderr",
+     "stdin"
+    ],
+    "elements": "str"
+   },
+   "authfile": {
+    "type": "path"
+   },
+   "blkio_weight": {
+    "type": "int"
+   },
+   "blkio_weight_device": {
+    "type": "dict"
+   },
+   "cap_add": {
+    "aliases": [
+     "capabilities"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "cap_drop": {
+    "type": "list",
+    "elements": "str"
+   },
+   "cgroup_conf": {
+    "type": "dict"
+   },
+   "cgroup_parent": {
+    "type": "path"
+   },
+   "cgroupns": {
+    "type": "str"
+   },
+   "cgroups": {
+    "type": "str"
+   },
+   "chrootdirs": {
+    "type": "str"
+   },
+   "cidfile": {
+    "type": "path"
+   },
+   "cmd_args": {
+    "type": "list",
+    "elements": "str"
+   },
+   "conmon_pidfile": {
+    "type": "path"
+   },
+   "command": {
+    "type": "raw"
+   },
+   "cpu_period": {
+    "type": "int"
+   },
+   "cpu_quota": {
+    "type": "int"
+   },
+   "cpu_rt_period": {
+    "type": "int"
+   },
+   "cpu_rt_runtime": {
+    "type": "int"
+   },
+   "cpu_shares": {
+    "type": "int"
+   },
+   "cpus": {
+    "type": "str"
+   },
+   "cpuset_cpus": {
+    "type": "str"
+   },
+   "cpuset_mems": {
+    "type": "str"
+   },
+   "decryption_key": {
+    "type": "str"
+   },
+   "delete_depend": {
+    "type": "bool"
+   },
+   "delete_time": {
+    "type": "str"
+   },
+   "delete_volumes": {
+    "type": "bool"
+   },
+   "detach": {
+    "type": "bool",
+    "default": true
+   },
+   "debug": {
+    "type": "bool",
+    "default": false
+   },
+   "detach_keys": {
+    "type": "str"
+   },
+   "device": {
+    "type": "list",
+    "elements": "str"
+   },
+   "device_cgroup_rule": {
+    "type": "str"
+   },
+   "device_read_bps": {
+    "type": "list",
+    "elements": "str"
+   },
+   "device_read_iops": {
+    "type": "list",
+    "elements": "str"
+   },
+   "device_write_bps": {
+    "type": "list",
+    "elements": "str"
+   },
+   "device_write_iops": {
+    "type": "list",
+    "elements": "str"
+   },
+   "dns": {
+    "aliases": [
+     "dns_servers"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "dns_option": {
+    "aliases": [
+     "dns_opts"
+    ],
+    "type": "str"
+   },
+   "dns_search": {
+    "aliases": [
+     "dns_search_domains"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "entrypoint": {
+    "type": "str"
+   },
+   "env": {
+    "type": "dict"
+   },
+   "env_file": {
+    "aliases": [
+     "env_files"
+    ],
+    "type": "list",
+    "elements": "path"
+   },
+   "env_host": {
+    "type": "bool"
+   },
+   "env_merge": {
+    "type": "dict"
+   },
+   "etc_hosts": {
+    "aliases": [
+     "add_hosts"
+    ],
+    "type": "dict"
+   },
+   "expose": {
+    "aliases": [
+     "exposed",
+     "exposed_ports"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "force_restart": {
+    "aliases": [
+     "restart"
+    ],
+    "type": "bool",
+    "default": false
+   },
+   "force_delete": {
+    "type": "bool",
+    "default": true
+   },
+   "generate_systemd": {
+    "type": "dict",
+    "default": {}
+   },
+   "gidmap": {
+    "type": "list",
+    "elements": "str"
+   },
+   "gpus": {
+    "type": "str"
+   },
+   "group_add": {
+    "aliases": [
+     "groups"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "group_entry": {
+    "type": "str"
+   },
+   "healthcheck": {
+    "aliases": [
+     "health_cmd"
+    ],
+    "type": "str"
+   },
+   "healthcheck_interval": {
+    "aliases": [
+     "health_interval"
+    ],
+    "type": "str"
+   },
+   "healthcheck_retries": {
+    "aliases": [
+     "health_retries"
+    ],
+    "type": "int"
+   },
+   "healthcheck_start_period": {
+    "aliases": [
+     "health_start_period"
+    ],
+    "type": "str"
+   },
+   "health_startup_cmd": {
+    "type": "str"
+   },
+   "health_startup_interval": {
+    "type": "str"
+   },
+   "health_startup_retries": {
+    "type": "int"
+   },
+   "health_startup_success": {
+    "type": "int"
+   },
+   "health_startup_timeout": {
+    "type": "str"
+   },
+   "healthcheck_timeout": {
+    "aliases": [
+     "health_timeout"
+    ],
+    "type": "str"
+   },
+   "healthcheck_failure_action": {
+    "aliases": [
+     "health_on_failure"
+    ],
+    "type": "str",
+    "choices": [
+     "none",
+     "kill",
+     "restart",
+     "stop"
+    ]
+   },
+   "hooks_dir": {
+    "type": "list",
+    "elements": "str"
+   },
+   "hostname": {
+    "type": "str"
+   },
+   "hostuser": {
+    "type": "str"
+   },
+   "http_proxy": {
+    "type": "bool"
+   },
+   "image_volume": {
+    "type": "str",
+    "choices": [
+     "bind",
+     "tmpfs",
+     "ignore"
+    ]
+   },
+   "image_strict": {
+    "type": "bool",
+    "default": false
+   },
+   "init": {
+    "type": "bool"
+   },
+   "init_ctr": {
+    "type": "str",
+    "choices": [
+     "once",
+     "always"
+    ]
+   },
+   "init_path": {
+    "type": "str"
+   },
+   "interactive": {
+    "type": "bool"
+   },
+   "ip": {
+    "type": "str"
+   },
+   "ip6": {
+    "type": "str"
+   },
+   "ipc": {
+    "aliases": [
+     "ipc_mode"
+    ],
+    "type": "str"
+   },
+   "kernel_memory": {
+    "type": "str"
+   },
+   "label": {
+    "aliases": [
+     "labels"
+    ],
+    "type": "dict"
+   },
+   "label_file": {
+    "type": "str"
+   },
+   "log_driver": {
+    "type": "str",
+    "choices": [
+     "k8s-file",
+     "journald",
+     "json-file"
+    ]
+   },
+   "log_level": {
+    "type": "str",
+    "choices": [
+     "debug",
+     "info",
+     "warn",
+     "error",
+     "fatal",
+     "panic"
+    ]
+   },
+   "log_opt": {
+    "aliases": [
+     "log_options"
+    ],
+    "type": "dict",
+    "options": {
+     "max_size": {
+      "type": "str"
+     },
+     "path": {
+      "type": "str"
+     },
+     "tag": {
+      "type": "str"
+     }
+    }
+   },
+   "mac_address": {
+    "type": "str"
+   },
+   "memory": {
+    "type": "str"
+   },
+   "memory_reservation": {
+    "type": "str"
+   },
+   "memory_swap": {
+    "type": "str"
+   },
+   "memory_swappiness": {
+    "type": "int"
+   },
+   "mount": {
+    "aliases": [
+     "mounts"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "network": {
+    "aliases": [
+     "net",
+     "network_mode"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "network_aliases": {
+    "aliases": [
+     "network_alias"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "no_healthcheck": {
+    "type": "bool"
+   },
+   "no_hosts": {
+    "type": "bool"
+   },
+   "oom_kill_disable": {
+    "type": "bool"
+   },
+   "oom_score_adj": {
+    "type": "int"
+   },
+   "os": {
+    "type": "str"
+   },
+   "passwd": {
+    "type": "bool"
+   },
+   "passwd_entry": {
+    "type": "str"
+   },
+   "personality": {
+    "type": "str"
+   },
+   "pid": {
+    "aliases": [
+     "pid_mode"
+    ],
+    "type": "str"
+   },
+   "pid_file": {
+    "type": "path"
+   },
+   "pids_limit": {
+    "type": "str"
+   },
+   "platform": {
+    "type": "str"
+   },
+   "pod": {
+    "type": "str"
+   },
+   "pod_id_file": {
+    "type": "path"
+   },
+   "preserve_fd": {
+    "type": "list",
+    "elements": "str"
+   },
+   "preserve_fds": {
+    "type": "str"
+   },
+   "privileged": {
+    "type": "bool"
+   },
+   "publish": {
+    "aliases": [
+     "ports",
+     "published",
+     "published_ports"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "publish_all": {
+    "type": "bool"
+   },
+   "pull": {
+    "type": "str",
+    "choices": [
+     "always",
+     "missing",
+     "never",
+     "newer"
+    ]
+   },
+   "quadlet_dir": {
+    "type": "path"
+   },
+   "quadlet_filename": {
+    "type": "str"
+   },
+   "quadlet_file_mode": {
+    "type": "raw"
+   },
+   "quadlet_options": {
+    "type": "list",
+    "elements": "str"
+   },
+   "rdt_class": {
+    "type": "str"
+   },
+   "read_only": {
+    "type": "bool"
+   },
+   "read_only_tmpfs": {
+    "type": "bool"
+   },
+   "recreate": {
+    "type": "bool",
+    "default": false
+   },
+   "requires": {
+    "type": "list",
+    "elements": "str"
+   },
+   "restart_policy": {
+    "type": "str"
+   },
+   "restart_time": {
+    "type": "str"
+   },
+   "retry": {
+    "type": "int"
+   },
+   "retry_delay": {
+    "type": "str"
+   },
+   "rm": {
+    "aliases": [
+     "auto_remove",
+     "remove"
+    ],
+    "type": "bool"
+   },
+   "rmi": {
+    "type": "bool"
+   },
+   "rootfs": {
+    "type": "bool"
+   },
+   "seccomp_policy": {
+    "type": "str"
+   },
+   "secrets": {
+    "type": "list",
+    "elements": "str",
+    "no_log": true
+   },
+   "sdnotify": {
+    "type": "str"
+   },
+   "security_opt": {
+    "type": "list",
+    "elements": "str"
+   },
+   "shm_size": {
+    "type": "str"
+   },
+   "shm_size_systemd": {
+    "type": "str"
+   },
+   "sig_proxy": {
+    "type": "bool"
+   },
+   "stop_signal": {
+    "type": "int"
+   },
+   "stop_timeout": {
+    "type": "int"
+   },
+   "stop_time": {
+    "type": "str"
+   },
+   "subgidname": {
+    "type": "str"
+   },
+   "subuidname": {
+    "type": "str"
+   },
+   "sysctl": {
+    "type": "dict"
+   },
+   "systemd": {
+    "type": "str"
+   },
+   "timeout": {
+    "type": "int"
+   },
+   "timezone": {
+    "type": "str"
+   },
+   "tls_verify": {
+    "type": "bool"
+   },
+   "tmpfs": {
+    "type": "dict"
+   },
+   "tty": {
+    "type": "bool"
+   },
+   "uidmap": {
+    "type": "list",
+    "elements": "str"
+   },
+   "ulimit": {
+    "aliases": [
+     "ulimits"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "umask": {
+    "type": "str"
+   },
+   "unsetenv": {
+    "type": "list",
+    "elements": "str"
+   },
+   "unsetenv_all": {
+    "type": "bool"
+   },
+   "user": {
+    "type": "str"
+   },
+   "userns": {
+    "aliases": [
+     "userns_mode"
+    ],
+    "type": "str"
+   },
+   "uts": {
+    "type": "str"
+   },
+   "variant": {
+    "type": "str"
+   },
+   "volume": {
+    "aliases": [
+     "volumes"
+    ],
+    "type": "list",
+    "elements": "str"
+   },
+   "volumes_from": {
+    "type": "list",
+    "elements": "str"
+   },
+   "workdir": {
+    "aliases": [
+     "working_dir"
+    ],
+    "type": "str"
    }
   },
   "required_by": {},

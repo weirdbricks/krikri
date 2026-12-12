@@ -547,6 +547,15 @@ NO_VALIDATE = {
 # with the dnf module's own argspec wording (issue #1642).
 NO_VALIDATE_WITH_SPEC = {
     "ansible.builtin.dnf",
+    # community.docker.docker_volume's plugin (plugins/docker_volume.cr)
+    # already runs the full AnsibleModule check chain over each param's
+    # NATIVE YAML value (#2638) - including the key=value dict conversion
+    # real's check_type_dict performs - where the generic validator sees
+    # demoted text and answered int-for-dict with the str wording. The
+    # generated spec still belongs in the table (it is the module's own
+    # declaration, and lint reads it), but validation stays with the
+    # plugin, exactly as dnf's does above.
+    "community.docker.docker_volume",
 }
 
 
