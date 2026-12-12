@@ -1,0 +1,23 @@
+- name: 'Repro issue 2610: package_facts reads apt facts through python-apt'
+  hosts: localhost
+  gather_facts: false
+  # PYTHONPATH puts the case's stand-in `apt` ahead of the real python-apt for
+  # the MODULE process - the package database is a case input here, the way the
+  # rpm CLI is in 1724, because the differences at stake (per-package origin,
+  # the archive's section over dpkg's, `config-files` leftovers) only exist in
+  # whatever a given host happens to have installed.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/fakeapt"
+  tasks:
+    - name: Gather the package facts
+      ansible.builtin.package_facts:
+        manager: apt
+      register: gathered
+
+    - name: Show the gathered packages
+      ansible.builtin.debug:
+        var: gathered.ansible_facts.packages
+
+    - name: Show the entry's own key order
+      ansible.builtin.debug:
+        msg: "{{ gathered.ansible_facts.packages['beta:i386'][0].keys() | list }}"
