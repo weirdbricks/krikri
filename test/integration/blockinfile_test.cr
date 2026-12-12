@@ -316,4 +316,83 @@ describe "blockinfile plugin" do
         output: Process::Redirect::Close, error: Process::Redirect::Close)
     end
   end
+
+  # blockinfile runs basic.py's set_fs_attributes_if_different after the
+  # write, and every setter there answers with fail_json(path=..., ...) -
+  # whose _return_formatted -> add_path_info grafts the path's stat block
+  # onto the result. This used to `rescue nil` the chown and report
+  # changed, so a play real Ansible stopped ran on here (issue #2546; the
+  # same gap lineinfile had in #2652).
+  it "fails a refused chown with basic.py's msg, exception and stat block" do
+    skip "chown to root always succeeds when running as root" if PluginSpecHelper.running_as_root?
+    path = PluginSpecHelper.tmp_path("blockinfile-chown-refused.txt")
+    File.write(path, "alpha\n")
+
+    result = PluginSpecHelper.run("blockinfile", {
+      "path"  => path,
+      "block" => "beta",
+      "owner" => "root",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("chown failed")
+    # fail_json(exception=ex) keeps the OSError in the [ERROR] block only;
+    # the registered result carries the controller's placeholder.
+    result["exception"].as_s.must_match(/Operation not permitted/)
+    result["path"].as_s.must_equal(path)
+    info = File.info(path)
+    result["uid"].as_i64.must_equal(info.owner_id.to_i64)
+    result["gid"].as_i64.must_equal(info.group_id.to_i64)
+    result["mode"].as_s.must_equal("0#{info.permissions.value.to_s(8).rjust(3, '0')}")
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i64.must_equal(File.size(path))
+  end
+
+  it "fails an unresolvable owner with the path's stat block" do
+    path = PluginSpecHelper.tmp_path("blockinfile-owner-lookup.txt")
+    File.write(path, "alpha\n")
+
+    result = PluginSpecHelper.run("blockinfile", {
+      "path"  => path,
+      "block" => "beta",
+      "owner" => "kpg_nosuchuser_2546",
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("chown failed: failed to look up user kpg_nosuchuser_2546")
+    result["path"].as_s.must_equal(path)
+    result["uid"].as_i64.must_equal(LibC.getuid.to_i64)
+    result["state"].as_s.must_equal("file")
+    result["size"].as_i64.must_equal(File.size(path))
+  end
+
+  # basic.py's set_mode_if_different resolves a symbolic mode against the
+  # file's CURRENT bits; the octal-only check this replaces dropped it and
+  # reported ok with the file untouched (lineinfile's #983 was the same bug).
+  it "applies a symbolic mode like chmod(1)" do
+    path = PluginSpecHelper.tmp_path("blockinfile-symbolic-mode.txt")
+    File.write(path, "alpha\n")
+    File.chmod(path, 0o644)
+
+    result = PluginSpecHelper.run("blockinfile", {"path" => path, "block" => "beta", "mode" => "go-rwx"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    result["changed"].as_bool.must_equal(true)
+    (File.info(path).permissions.value & 0o777).must_equal(0o600)
+  end
+
+  # basic.py's _symbolic_mode_to_octal rejects a clause its USERS_RE/PERMS_RE
+  # do not accept ("u+q" here) with "mode must be in octal or symbolic
+  # form"; the symbolic-mode support above must not turn that into a crash
+  # or a silent no-op (lineinfile carries the same msg from #983).
+  it "fails a symbolic mode its grammar rejects like basic.py's msg" do
+    path = PluginSpecHelper.tmp_path("blockinfile-bad-mode.txt")
+    File.write(path, "alpha\n")
+
+    result = PluginSpecHelper.run("blockinfile", {"path" => path, "block" => "beta", "mode" => "u+q"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+  end
 end

@@ -182,19 +182,46 @@ module Krikri
       # in place) still reports changed and still carries before/after.
       attrs_changed = false
       if File.exists?(path)
-        attrs_changed, attrs_failure = apply_file_attrs(path, check_mode)
+        begin
+          attrs_changed, attrs_failure = apply_file_attrs(path, check_mode)
+        rescue InvalidModeError
+          # basic.py's set_mode_if_different rejects a mode: that is neither
+          # octal nor valid chmod(1) symbolic syntax with this exact msg.
+          # Before the symbolic-mode support below, such a value was
+          # silently ignored here instead (same fix lineinfile got for
+          # #983).
+          return PluginResult.new(changed: false, failed: true, msg: "mode must be in octal or symbolic form")
+        end
         return attrs_failure if attrs_failure
       end
+      content_changed = changed
       changed = changed || !!attrs_changed
 
-      diff = file_module_diff(path, original_content, new_content,
-        attributes_diff_entry(path, attribute_baseline, secontext_baseline, attr_flags_baseline)) if changed && @diff_mode
-      # Real blockinfile's wire result ALWAYS carries a `diff` key - the
-      # same two-entry list lineinfile's does (a content diff and a
-      # file-attributes diff; both before/after bodies empty outside
-      # --diff mode, live-verified vs 2.19.11 via a registered result on
-      # changed, unchanged and absent runs alike).
-      diff ||= blockinfile_diff(path)
+      # Real blockinfile's wire result ALWAYS carries a two-entry `diff`
+      # list (a content entry and a file-attributes entry), and
+      # set_fs_attributes_if_different fills the attributes entry's
+      # before/after whenever a value differs - --diff or not. Only the
+      # CONTENT entry's text is gated on module._diff. Gating the whole
+      # payload on `changed && @diff_mode` lost the registered result's
+      # attribute before/after on every non---diff run (a mode-only change
+      # reported changed with an empty attributes entry, where real reports
+      # {"before": {"mode": "0644"}, "after": {"mode": "0600"}}); see
+      # issue #2546 and lineinfile's #2652 review, which fixed the same
+      # gate there.
+      diff = file_module_diff(path,
+        @diff_mode ? original_content : "",
+        @diff_mode ? new_content : "",
+        attributes_diff_entry(path, attribute_baseline, secontext_baseline, attr_flags_baseline))
+
+      # check_file_attrs appends this suffix to whatever message the block
+      # edit produced (joined by " and " when there is one), so a create+
+      # mode run reads "File created and ownership, perms or SE linux
+      # context changed" (live-verified against 2.21.6, issue #2546).
+      msg = result_msg(being_created, content_changed, block_present)
+      if attrs_changed
+        msg += " and " unless msg.empty?
+        msg += "ownership, perms or SE linux context changed"
+      end
 
       # Real blockinfile's result carries ONLY changed + msg (empty msg
       # included explicitly on an already-correct re-run) plus a
@@ -205,7 +232,7 @@ module Krikri
       result = PluginResult.new(
         changed: changed,
         failed: false,
-        msg: result_msg(being_created, changed, block_present),
+        msg: msg,
         diff: diff,
         include_empty_msg: true,
         key_order: BLOCK_KEY_ORDER
@@ -221,13 +248,6 @@ module Krikri
     # msg} - the same constant reduces to that once the absent keys are
     # skipped.
     private BLOCK_KEY_ORDER = %w[changed msg diff backup_file failed]
-
-    # Same shape as lineinfile's always-present diff list: a content
-    # entry (before/after empty outside --diff mode) plus a
-    # file-attributes entry with no before/after at all.
-    private def blockinfile_diff(path : String) : JSON::Any
-      file_module_diff(path, "", "")
-    end
 
     # A file that had to be created reports "File created" even when the
     # block write happens in the same call - matches Ansible, verified
@@ -557,9 +577,20 @@ module Krikri
       return {false, failure} if failure
       changed = secontext_changed
 
+      # basic.py's own setter order after the context: owner, then group,
+      # then mode. The order is observable - a task whose owner: is
+      # rejected leaves the mode untouched in real Ansible, because
+      # set_owner_if_different fails the module before
+      # set_mode_if_different ever runs.
+      owner_changed, failure = apply_owner_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = owner_changed || changed
+
+      group_changed, failure = apply_group_attr(path, info, check_mode)
+      return {false, failure} if failure
+      changed = group_changed || changed
+
       changed = apply_mode_attr(path, info, check_mode) || changed
-      changed = apply_owner_attr(path, info, check_mode) || changed
-      changed = apply_group_attr(path, info, check_mode) || changed
 
       attr_changed, failure = apply_attr(path, check_mode)
       return {false, failure} if failure
@@ -684,9 +715,9 @@ module Krikri
             after["group"] = JSON::Any.new(gid.to_i64)
           end
         end
-        if (mode = @params["mode"]?) && mode.matches?(/^0?\d+$/)
-          current_bits = info.permissions.value.to_i & 0o7777
-          target_bits = mode.to_i(8)
+        if mode = @params["mode"]?
+          current_bits = mode_current_bits(info)
+          target_bits = mode_target_bits(current_bits, mode)
           if current_bits != target_bits
             before["mode"] = JSON::Any.new("0#{current_bits.to_s(8).rjust(3, '0')}")
             after["mode"] = JSON::Any.new("0#{target_bits.to_s(8).rjust(3, '0')}")
@@ -713,32 +744,95 @@ module Krikri
 
     private def apply_mode_attr(path : String, info : File::Info, check_mode : Bool) : Bool
       return false unless mode = @params["mode"]?
-      return false unless mode =~ /^0?\d+$/
 
-      current = (info.permissions.value & 0o7777).to_s(8)
-      target = mode.to_i(8).to_s(8)
-      return false if current.lstrip('0').presence == target.lstrip('0').presence
+      current = mode_current_bits(info)
+      target = mode_target_bits(current, mode)
+      return false if current == target
 
-      (File.chmod(path, mode.to_i(8)) rescue nil) unless check_mode
+      (File.chmod(path, target) rescue nil) unless check_mode
       true
     end
 
-    private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : Bool
-      return false unless owner = @params["owner"]?
-      uid = resolve_owner_uid(owner)
-      return false if info.owner_id.to_s == uid.to_s
-
-      (File.chown(path, uid: uid, gid: -1) rescue nil) unless check_mode
-      true
+    private def mode_current_bits(info : File::Info) : Int32
+      info.permissions.value.to_i & 0o7777
     end
 
-    private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : Bool
-      return false unless group = @params["group"]?
-      gid = resolve_group_gid(group)
-      return false if info.group_id.to_s == gid.to_s
+    # The task's mode: as permission bits, resolving the symbolic
+    # spelling (`go-rwx`, `u-x,go-rwx`) against the file's CURRENT bits
+    # the way chmod(1) and ansible-core's _symbolic_mode_to_octal do -
+    # the octal-only test this replaces dropped every symbolic mode on
+    # the floor, leaving the file's mode untouched where real chmod'ed
+    # it and reporting ok on both sides (issue #2546; lineinfile's #983
+    # was the same bug).
+    private def mode_target_bits(current : Int32, mode : String) : Int32
+      mode =~ /^0?\d+$/ ? mode.to_i(8) : resolve_symbolic_mode(current, mode)
+    end
 
-      (File.chown(path, uid: -1, gid: gid) rescue nil) unless check_mode
-      true
+    # basic.py's set_owner_if_different / set_group_if_different: look the
+    # name up even in check mode (an unresolvable one fails the task there
+    # too), report changed without touching the file under check mode, and
+    # FAIL the module when the chown/chgrp syscall itself is refused. The
+    # chown used to be `rescue nil`-ed away here, so a task real Ansible
+    # fails outright ("chown failed") reported changed: true and the play
+    # ran on through tasks ansible never reaches (issue #2546; the same
+    # gap lineinfile had in #2652 and replace in #2672).
+    private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless owner = @params["owner"]?
+      uid = begin
+        resolve_owner_uid(owner)
+      rescue ex : OwnerLookupFailure
+        return {false, file_attr_lookup_failure(path, ex)}
+      end
+      return {false, nil} if info.owner_id.to_s == uid.to_s
+      return {true, nil} if check_mode
+
+      begin
+        File.chown(path, uid: uid, gid: -1)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Owner, ex)}
+      end
+      {true, nil}
+    end
+
+    private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless group = @params["group"]?
+      gid = begin
+        resolve_group_gid(group)
+      rescue ex : OwnerLookupFailure
+        return {false, file_attr_lookup_failure(path, ex)}
+      end
+      return {false, nil} if info.group_id.to_s == gid.to_s
+      return {true, nil} if check_mode
+
+      begin
+        File.chown(path, uid: -1, gid: gid)
+      rescue ex : File::Error
+        return {false, attr_syscall_failure(path, PluginHelpers::FileAttrs::Attr::Group, ex)}
+      end
+      {true, nil}
+    end
+
+    # fail_json's shape for a refused chown/chgrp: the bare "chown failed"/
+    # "chgrp failed" msg, that path's stat block grafted on by
+    # fail_json's add_path_info (uid/gid/owner/group/mode/state/size), and -
+    # chown only, basic.py throws the OSError away for chgrp - the str(OSError)
+    # text in the [ERROR] block after the msg. Mirrors lineinfile.cr's
+    # identical helper (the source of the #2652 shape); the text rides the
+    # `exception` kwarg like every other plugin's, and the engine's
+    # projection turns it into the registered placeholder (see
+    # PluginManager.normalize_module_result).
+    private def attr_syscall_failure(path : String, attr : PluginHelpers::FileAttrs::Attr, ex : File::Error) : PluginResult
+      failure = PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: PluginHelpers::FileAttrs.syscall_msg(attr),
+        path: path
+      )
+      if exception = PluginHelpers::FileAttrs.syscall_exception(attr, path, ex)
+        failure.extra["exception"] = JSON::Any.new(exception)
+      end
+      add_path_info(failure, path)
+      failure
     end
   end
 end

@@ -1893,6 +1893,22 @@ module Krikri
       end
     end
 
+    # basic.py's set_owner_if_different / set_group_if_different answer a
+    # name that does not resolve with fail_json(path=..., msg='chown
+    # failed: failed to look up user <name>'), and fail_json's
+    # _return_formatted -> add_path_info then grafts that path's stat block
+    # onto the failure - so the fatal line AND the registered result carry
+    # uid/gid/owner/group/mode/state/size beside the msg (live-verified
+    # against 2.21.6, issue #2546). The path comes from the caller: the
+    # shared resolver has no file argument of its own, and building the
+    # result here keeps `path` ahead of add_path_info's block, exactly
+    # where fail_json's own kwarg put it.
+    protected def file_attr_lookup_failure(path : String, ex : OwnerLookupFailure) : PluginResult
+      failure = PluginResult.new(changed: false, failed: true, msg: ex.message || "owner lookup failed", path: path)
+      add_path_info(failure, path)
+      failure
+    end
+
     # Ansible's load_file_common_arguments reads an explicit YAML null
     # (`owner:`) as None and skips that setter entirely, while @params
     # carries the demoted "" for it (see explicit_null_param?). Read the
