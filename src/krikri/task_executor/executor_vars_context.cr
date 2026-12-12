@@ -407,262 +407,12 @@ module Krikri
 
       task.vars.each { |key, value| vars_context[key] = value }
 
-      # Magic variables belong in vars_context itself, not only in the
-      # copy VarSubstitutor makes. Bare conditions - `when:`,
-      # `until:`, `changed_when:`, `failed_when:`, and `assert:`'s
-      # `that:` (which is evaluated inside the plugin, against the "vars"
-      # this context is serialized into) - are evaluated directly against
-      # vars_context and never saw them, so `when: inventory_hostname ==
-      # "web1"` silently skipped every task while
-      # `when: "{{ inventory_hostname }} == web1"` worked.
-      #
-      # Applied after facts (baseB below, which the old code built this
-      # exact tier ON TOP of), with the same precedence rules
-      # VarSubstitutor#add_magic_variables uses - see there for why only
-      # inventory_hostname is unconditional. base_context_b_for covers
-      # included_vars + facts; these 3 magic keys stay uncached and
-      # applied directly here - see that method's own comment for why.
+      # included_vars + set_facts for this host, then the magic tier on
+      # top of them - see #apply_host_magic_vars for why the magic keys
+      # live in the context itself and not only in the copy VarSubstitutor
+      # makes.
       base_context_b_for(host).each { |key, value| vars_context[key] = value }
-      vars_context["inventory_hostname"] = JSON::Any.new(host.name)
-      # inventory_hostname_short - everything before the first dot. Was
-      # entirely missing, so `{{ inventory_hostname_short }}` raised.
-      vars_context["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
-      # group_names - the groups this host belongs to, parents included,
-      # sorted. Was missing too (rendered empty).
-      if inv = @inventory
-        vars_context["group_names"] = JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
-      end
-      # ansible_host is inventory-derived (defaults to the inventory name);
-      # ansible_hostname is a fact, undefined until real fact-gathering
-      # populates it (facts land in this context via base_context_b_for) -
-      # fabricating it made `ansible_hostname | default(...)` guards
-      # silently wrong before facts were gathered.
-      vars_context["ansible_host"] ||= JSON::Any.new(host.name)
-
-      if role_name = task.role_name
-        vars_context["ansible_role_name"] = JSON::Any.new(role_name)
-        # role_name (unprefixed) is Ansible's own magic var - the
-        # sibling role_path below has always been set unprefixed, this
-        # one was only ever set under its ansible_ alias, so `{{
-        # role_name }}` inside a role's own templates/tasks raised
-        # "undefined" (akkerman.docker round 90029: `pin docker
-        # version`'s template references it directly).
-        vars_context["role_name"] = JSON::Any.new(role_name)
-      end
-      if parent_names = task.role_parent_names
-        # real defines this only for a role reached through include_role:
-        # role_include.py's setdefault+insert seeds it. A role listed under
-        # the play's own `roles:` has no such variable at all, so an empty
-        # list there is one more extra line in a `debug: var: vars`
-        # transcript (buluma.debug, issue #2290).
-        unless parent_names.empty? && task.role_invocation_id.nil?
-          vars_context["ansible_parent_role_names"] = JSON::Any.new(parent_names.map { |nval| JSON::Any.new(nval) })
-        end
-      end
-      # ansible_play_role_names / role_names / ansible_role_names - the
-      # play's own `roles:` (and import_role:) names. Real builds them from
-      # the play's Role objects in _get_magic_variables, so a transcript of a
-      # play that lists one role carries all three keys (issue #2290).
-      play_roles = play_role_names
-      vars_context["ansible_play_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
-      vars_context["role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
-      vars_context["ansible_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
-      if (role_name = task.role_name)
-        vars_context["role_uuid"] = JSON::Any.new(role_uuid_for(role_name))
-      end
-      # ansible_playbook_python - real's sys.executable, i.e. the interpreter
-      # its own ansible-playbook runs under (issue #2290).
-      if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
-        vars_context["ansible_playbook_python"] = JSON::Any.new(playbook_python)
-      end
-      if collection_name = task.ansible_collection_name
-        vars_context["ansible_collection_name"] = JSON::Any.new(collection_name)
-      elsif task.role_name
-        # real defines the var (as null) for EVERY task inside a role that
-        # does not come from a collection, and leaves it undefined outside
-        # a role (live-verified vs ansible-core 2.21.6: `debug: var=` it
-        # inside a plain role prints null, at play level it reports
-        # "'ansible_collection_name' is undefined"). buluma.debug's
-        # `debug: var=vars` (#2284) showed the null entry.
-        vars_context["ansible_collection_name"] = JSON::Any.new(nil)
-      end
-      # ansible_dependent_role_names - an empty list for every task real
-      # runs; it stays empty even through a plain include_role chain
-      # (live-verified vs 2.21.6), so nothing here carries the ancestor
-      # names that ansible_parent_role_names keeps.
-      vars_context["ansible_dependent_role_names"] = JSON::Any.new([] of JSON::Any)
-      # ansible_config_file - real defines it on every task, null when no
-      # ansible.cfg was found (live-verified vs 2.21.6 at both play and
-      # role scope). Same key buluma.debug's `debug: var=vars` printed.
-      vars_context["ansible_config_file"] = ansible_config_file_magic_var
-      if role_path = task.role_path
-        vars_context["role_path"] = JSON::Any.new(role_path)
-      end
-
-      # ansible_search_path - Ansible's own job var
-      # (task_executor.py sets it to Task#get_search_path() plus the
-      # loader basedir when not already present): the role dependency
-      # chain, current role first, then the directory of the file the
-      # task lives in. The template action plugin's controller-side src
-      # lookup and its "Searched in:" list are built from this.
-      search_path = Krikri::NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task))
-      basedir = File.expand_path(@playbook_dir)
-      search_path << basedir unless search_path.includes?(basedir)
-      vars_context["ansible_search_path"] = JSON::Any.new(search_path.map { |path| JSON::Any.new(path) })
-
-      # `ansible_facts` - the same facts again, under their unprefixed
-      # names, as one dict. Ansible exposes every fact both ways
-      # (`ansible_os_family` *and* `ansible_facts.os_family`), and the
-      # dict form is what modern roles use: dev-sec's os_hardening
-      # references `ansible_facts.os_family` 16 times and never uses the
-      # flat spelling, so without this every one of its conditions
-      # silently evaluated false and the role skipped almost entirely.
-      #
-      # Derived from the same store rather than gathered separately, so
-      # the two spellings can never disagree, and memoized per host
-      # (facts_dict_for) rather than rebuilt on every single task - see
-      # that method's own comment for the invalidation contract.
-      #
-      # Always present, even before any fact exists (gather_facts: false):
-      # ansible pre-seeds an empty dict, so `ansible_facts is defined` is
-      # true and `ansible_facts['os_family']` fails with "no attribute",
-      # not "'ansible_facts' is undefined".
-      vars_context["ansible_facts"] = JSON::Any.new(facts_dict_for(host.name))
-
-      vars_context["hostvars"] = JSON::Any.new(build_hostvars)
-      vars_context["groups"] = JSON::Any.new(build_groups)
-
-      # ansible_play_hosts_all/ansible_play_hosts - Ansible magic
-      # vars: the former is every host still active in the CURRENT play
-      # (not the whole inventory - `groups['all']` is inventory-wide,
-      # this is play-scoped), the latter is the subset not yet run in
-      # the current serial: batch (equal to the former whenever serial:
-      # isn't in play, the overwhelming common case, and the only one
-      # this engine models). Neither existed at all before - any {%
-      # for host in ansible_play_hosts %} loop (a common idiom for
-      # writing a peer-list file, e.g. xanmanning.k3s's own control-
-      # node registration step) silently iterated ZERO times instead of
-      # raising or erroring, so the loop's own file/output ended up
-      # empty rather than failing loudly - found benchmarking exactly
-      # that role's "Ensure ansible_facts['host'] is mapped to
-      # inventory_hostname" (blockinfile: with a `{% for host in
-      # ansible_play_hosts %}` block) writing an empty /tmp/inventory.txt,
-      # which a LATER task's `grep ... /tmp/inventory.txt` then failed
-      # against (no match in an empty file) - while Ansible-
-      # playbook, which has always populated this var, succeeded.
-      play_host_names = @hosts.map { |hval| JSON::Any.new(hval.name) }
-      vars_context["ansible_play_hosts_all"] = JSON::Any.new(play_host_names)
-      vars_context["ansible_play_hosts"] = JSON::Any.new(play_host_names)
-      # ansible_play_batch - Ansible magic var for the CURRENT serial:
-      # batch, the subset of the play's hosts running in this batch.
-      # Without serial: (the only mode this engine models) the batch IS
-      # the whole play host list, the same value ansible_play_hosts
-      # carries. Was never registered at all: anylinq.systemupdates's
-      # own first task (`when: (ansible_play_batch | length) > 1`,
-      # issue #807) hard-failed with "'ansible_play_batch' is
-      # undefined" where ansible-playbook skips the task on a
-      # single-host play (batch length 1).
-      vars_context["ansible_play_batch"] = JSON::Any.new(play_host_names)
-      # play_hosts - Ansible's deprecated-but-still-supported alias
-      # for ansible_play_hosts, still resolved today (deprecation warning
-      # only, slated for removal in ansible-core 2.23). Same value, same
-      # refresh - roles written against the old name (wezhai.minio's
-      # minio_env.j2 does `{% for host in play_hosts %}` for cluster
-      # mode) hard-fail with "'play_hosts' is undefined" without it,
-      # while ansible-playbook renders the host list.
-      vars_context["play_hosts"] = JSON::Any.new(play_host_names)
-      vars_context["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
-      # ansible_check_mode - Ansible magic var (true under --check,
-      # false on a real run), entirely unimplemented before.
-      # ansible-role idioms reference it directly (`when: not ansible_
-      # check_mode`, `changed_when: not ansible_check_mode` for a task
-      # whose action can't run at all in check mode) - a bare dotted-
-      # free lookup, same "undefined" gap class as ansible_version.
-      # Found live benchmarking geerlingguy.apache-php-fpm (round 164):
-      # `ansible.builtin.file`'s own module-arg handling (via the
-      # apache role's "Remove default vhost" task) references it and
-      # hard-failed ("'ansible_check_mode' is undefined") under 0.9.517's
-      # strict module-arg templating.
-      vars_context["ansible_check_mode"] = JSON::Any.new(@check_mode)
-      # ansible_diff_mode - Ansible magic var (true under --diff),
-      # the same gap class as ansible_check_mode right above (bound
-      # there but not here, so an idiom pairing the two in one
-      # conditional half-worked). Found benchmarking
-      # linux-system-roles.firewall round 970345: its "Show diffs" task
-      # guards with `when: ansible_check_mode or ansible_diff_mode or
-      # ...`, which hard-failed ("'ansible_diff_mode' is undefined")
-      # where ansible-playbook just skips.
-      vars_context["ansible_diff_mode"] = JSON::Any.new(@diff_mode)
-      vars_context["ansible_verbosity"] = JSON::Any.new(@verbosity.to_i64)
-      vars_context["ansible_play_name"] = JSON::Any.new(Krikri::RunOptions.play_name)
-      vars_context["ansible_inventory_sources"] = JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) })
-      run_tags = Krikri::RunOptions.run_tags
-      vars_context["ansible_run_tags"] = JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) })
-      vars_context["ansible_skip_tags"] = JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) })
-      vars_context["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
-      # environment - ansible-core 2.19.11 resolves the play/task
-      # `environment:` keyword as an ordinary variable inside task
-      # templating, defaulting to an empty list when nothing sets it
-      # (live-verified: `debug: msg: "Command = {{ environment }} x"` on
-      # a task with no environment: renders "Command = [] x"). Left
-      # unbound, `{{ environment }}` hard-failed with "'environment' is
-      # undefined". Every user layer already merged above (play vars,
-      # vars_files, role/task vars, included_vars/facts) still wins via
-      # the has_key? check; the block-tag renderer's os.environ mapping
-      # (JinjaRenderer#render_measured!) is an explicit render scope,
-      # which the engine consults BEFORE this resolver-backed value, so
-      # the GROG.debug-variable idiom keeps seeing the controller's ENV.
-      vars_context["environment"] = JSON::Any.new([] of JSON::Any) unless vars_context.has_key?("environment")
-      apply_path_magic_vars(vars_context)
-
-      # ansible_connection - Ansible always resolves this magic var
-      # (defaults "smart", which itself resolves to "ssh" for a remote
-      # host, "local" for the controller) even when nothing sets it
-      # explicitly (verified against ansible-playbook: `{{
-      # ansible_connection }}` renders "ssh" on a bare inventory entry
-      # with no ansible_connection= at all). Previously left entirely
-      # undefined unless inventory/task explicitly set it, so a role's
-      # own `when: ansible_connection not in [...]` (buluma.selinux's
-      # block-level guard against running inside a container) hard-
-      # failed with "'ansible_connection' is undefined" instead of
-      # evaluating true, on every plain SSH host. `||=` so an explicit
-      # inventory-set value (already merged into vars_context via
-      # base_context_b_for above) or a prior magic-var write is never
-      # clobbered; task.connection below still overrides unconditionally
-      # since that's this ONE task's own explicit override.
-      #
-      # DELEGATED: a delegated task's TaskExecutor seeds these same
-      # connection magic vars from the DELEGATE's connection instead
-      # (PlayContext.update_vars, still only-if-absent), so `when:
-      # ansible_connection ...` on a delegate_to: localhost task sees
-      # "local" where the origin host itself would ssh - guidugli.
-      # firewall's import guard `when: ansible_connection | default(
-      # 'ssh') in ['ssh','paramiko']` (issue #352) hence SKIPS its
-      # wait_for/delegate_to: localhost prologue on every plain SSH
-      # host, yet keeps running where the origin's inventory entry
-      # explicitly carries ansible_connection=ssh (the explicit value
-      # is already in the task vars, so update_vars fills nothing).
-      # A templated delegate_to: is answered at the end of this method
-      # instead (#apply_templated_delegate_vars), where the name is
-      # finally knowable; the origin fallback here is overwritten there.
-      # play-level `connection:` keyword - Ansible's vars-vs-keyword rule
-      # puts any ansible_connection var ABOVE the play keyword (live-
-      # verified vs 2.19: an inventory ansible_connection=ssh entry keeps
-      # ssh'ing - and gathering facts over ssh - under a play
-      # `connection: local`), so it only fills where no var already did,
-      # yet still beats the smart->ssh fallback below. The task-level
-      # keyword keeps its unconditional override - a task's own
-      # connection: is that ONE task's explicit choice either way.
-      # delegate_to: tasks are skipped: their connection magic vars are
-      # seeded from the DELEGATE's connection below/default, and a play
-      # keyword must not preempt that resolution (a delegate never
-      # inherits the origin's connection).
-      if play_connection = @connection
-        unless task.delegate_to
-          vars_context["ansible_connection"] ||= JSON::Any.new(play_connection)
-        end
-      end
-      vars_context["ansible_connection"] ||= JSON::Any.new(default_connection_for(task, host, vars_context))
+      apply_host_magic_vars(vars_context, task, host)
 
       # ansible_delegated_vars - the delegate's own variable set, keyed by
       # the delegate_to: name, which real builds in
@@ -678,7 +428,7 @@ module Krikri
         unless delegate_name.empty? || delegate_to_templated?(delegate_name)
           delegate = literal_delegate_host(delegate_name)
           vars_context["ansible_delegated_vars"] = JSON::Any.new({
-            delegate_name => JSON::Any.new(delegated_vars_for(task, host, delegate, delegate_name, vars_context)),
+            delegate_name => JSON::Any.new(delegated_vars_for(task, host, delegate, delegate_name)),
           })
         end
       end
@@ -840,62 +590,7 @@ module Krikri
       # - the `ansible_facts` dict spelling of the same facts
       VarSubstitutor.set_resolved_var_names(host.name, resolved_var_names_for(host, registered, vars_context))
 
-      # Ansible's `vars` magic variable: a dict of every variable in
-      # scope, most often used for a membership test rather than to read
-      # a value - `prometheus.prometheus`'s own preflight does
-      # `__common_parent_role_short_name ~ '_skip_install' not in vars`,
-      # which is what surfaced its absence (round 198: crystal failed
-      # that task with "'vars' is undefined" while ansible-playbook
-      # completed all 33 tasks, blocking the whole collection).
-      #
-      # Built LAST so it sees every other magic var. Ansible exposes the
-      # dict inside itself exactly one level deep: on ansible-core 2.21.6
-      # both `'vars' in vars` and `vars['vars'] is defined` are true while
-      # `vars['vars']['vars']` is undefined, and the nested snapshot holds
-      # one key fewer than the outer dict (30 vs 31 in a single-role play).
-      # That nested copy is a second rendering of the whole scope, which is
-      # why buluma.debug's `debug: var=vars` diverged in #2284 as "bytes
-      # differ (922629 B ansible, 414238 B krikri)": krikri printed roughly
-      # half the transcript. (The note this replaced recorded ansible-core
-      # 2.19.4 answering `'vars' not in vars`; 2.21.6, the version this repo
-      # pins, nests it one level.)
-      #
-      # Cheap despite appearances: JSON::Any wraps a reference, so this
-      # is a hash of N pointer copies, not a deep copy of the context.
-      # The nested snapshot is its own dup rather than self_view itself:
-      # pointing it at self_view would make the structure cyclic and the
-      # renderer would never terminate, and vars_context is layered on
-      # cached base contexts (see base_context_a/b), so an earlier task's
-      # `vars` key is genuinely present here and reusing it would nest one
-      # snapshot per task.
-      self_view = Hash(String, JSON::Any).new(initial_capacity: vars_context.size + 1)
-      vars_context.each do |key, value|
-        next if key == "vars"
-        self_view[key] = value
-      end
-      # The connection magic vars a keyword or a connection DEFAULT filled
-      # (see SNAPSHOT_HIDDEN_TASK_VARS) stay in the task's own scope
-      # - they are what `{{ ansible_connection }}` must keep answering -
-      # but real's snapshot predates them, so they are left out of this
-      # copy unless a variable layer defined that spelling itself.
-      SNAPSHOT_HIDDEN_TASK_VARS.each do |key|
-        next unless self_view.has_key?(key)
-        self_view.delete(key) unless var_layer_defines?(task, host, key)
-      end
-      # real's hostvars magic lists ONLY inventory hosts: its implicit
-      # localhost is resolved lazily, so `hostvars['localhost']` answers
-      # while a dump of the dict shows no such entry. krikri's synthesized
-      # entry is what those lookups need (issue #1005), so the snapshot -
-      # the dump - carries the inventory-only view instead (issue #2290).
-      if (hostvars_value = self_view["hostvars"]?) && (hostvars_map = hostvars_value.as_h?)
-        unless @inventory.try(&.hosts.has_key?("localhost"))
-          inventory_view = hostvars_map.dup
-          inventory_view.delete("localhost")
-          self_view["hostvars"] = JSON::Any.new(inventory_view)
-        end
-      end
-      self_view["vars"] = JSON::Any.new(self_view.dup)
-      vars_context["vars"] = JSON::Any.new(self_view)
+      apply_vars_snapshot(vars_context, task, host)
 
       vars_context
     end
@@ -1090,7 +785,7 @@ module Krikri
       unless key == "ansible_connection" && host.connection_from_cli?
         return true if host.vars.has_key?(key)
       end
-      return true if @registered_vars[host.name].has_key?(key) || @facts[host.name].has_key?(key)
+      return true if @registered_vars[host.name]?.try(&.has_key?(key)) || @facts[host.name]?.try(&.has_key?(key))
       return true if @set_facts[host.name]?.try(&.has_key?(key))
       return true if @included_vars[host.name]?.try(&.has_key?(key))
       return true if @all_role_defaults.has_key?(key) || @all_role_vars.has_key?(key)
@@ -1166,7 +861,7 @@ module Krikri
       return if delegate_name.empty?
       delegate = literal_delegate_host(delegate_name)
       vars_context["ansible_delegated_vars"] = JSON::Any.new({
-        delegate_name => JSON::Any.new(delegated_vars_for(task, host, delegate, delegate_name, vars_context)),
+        delegate_name => JSON::Any.new(delegated_vars_for(task, host, delegate, delegate_name)),
       })
       seed_delegated_connection_vars(delegate_name, vars_context) { |key| origin_defines_connection_var?(task, host, key) }
       unless origin_defines_connection_var?(task, host, "ansible_connection")
@@ -1207,53 +902,54 @@ module Krikri
     end
 
     # VariableManager.get_delegated_vars_and_hostname()'s dict for one
-    # delegate: the delegate's own merged variables (play vars, inventory
-    # host vars, registered/set_fact, included vars, facts) plus the
-    # inventory magic vars, with the ORIGIN's inventory_hostname stamped
-    # over the delegate's own - real does exactly that
-    # (vars/manager.py, live-verified 2.21.5) because the dispatched
-    # module still runs for the play host. The connection keys follow the
-    # delegate's own values, `ansible_port`/`ansible_user` present-but-null
-    # when nothing defines them (real assigns None there), and
-    # ansible_host falling back to the delegate's name.
-    private def delegated_vars_for(task : Task, host : Host, delegate : Host?, delegate_name : String, vars_context : Hash(String, JSON::Any)) : Hash(String, JSON::Any)
-      # Not the cached base contexts: those index per-PLAY-host stores
-      # with `[]`, and a delegate need not be a host of this play (the
-      # cross-group `delegate_to: other_group_host` idiom). Same layers,
-      # looked up optionally.
-      delegated = Hash(String, JSON::Any).new(initial_capacity: 128)
-      if delegate
-        delegate.vars.each { |key, value| delegated[key] = value }
-        set_fact_keys = @set_facts[delegate.name]?
-        @facts[delegate.name]?.try do |facts|
-          facts.each do |key, value|
-            # ansible's clean_facts -> strip_internal_keys: `_ansible_*`
-            # module internals (the gather marker above all) never reach
-            # the top-level delegated vars; the nested `ansible_facts`
-            # dict below keeps them.
-            next if key.starts_with?("_ansible_")
-            delegated[key] ||= value unless set_fact_keys.try(&.has_key?(key))
-          end
-        end
+    # delegate: real answers with
+    # get_vars(play, host=delegated_host, task, include_hostvars=True) and
+    # then stamps the ORIGIN's inventory_hostname over the delegate's own -
+    # the dispatched module still runs for the play host (vars/manager.py,
+    # live-verified 2.21.6). Building that as "the delegate's own variables
+    # plus a couple of magic keys" made every play-level magic var
+    # (ansible_play_hosts/ansible_play_name/ansible_run_tags/environment/
+    # ansible_version/...) and the play's own vars missing from the set,
+    # which is what krikri-playbook-generator's `debug:
+    # var=ansible_delegated_vars` probe reported (issue #2660). So the
+    # layers are merged here and the magic set then comes from the same
+    # #apply_host_magic_vars/#apply_vars_snapshot assembly a normal host's
+    # scope uses, run for the DELEGATE.
+    #
+    # PlayContext.set_task_and_variable_override() then mutates this very
+    # dict in place with ansible_host/ansible_port/ansible_user (each only
+    # where the delegate's own vars define no spelling of it), which is why
+    # those three are filled AFTER the `vars` snapshot below: real's
+    # snapshot predates the mutation too, so a nested `vars` in the printed
+    # set carries no ansible_host for a delegate that never defined one.
+    private def delegated_vars_for(task : Task, host : Host, delegate : Host?, delegate_name : String) : Hash(String, JSON::Any)
+      # Not the cached base contexts: those index per-PLAY-host stores with
+      # `[]`, and a delegate need not be a host of this play (the
+      # cross-group `delegate_to: other_group_host` idiom) - the stores are
+      # looked up optionally here. A name the inventory does not know gets
+      # the same bare Host real constructs for it (no vars, no groups).
+      delegate_host = delegate || Host.new(delegate_name)
+      delegated = delegated_base_vars_for(task, delegate_host, delegate)
+      apply_host_magic_vars(delegated, task, delegate_host, connection_default: false, task_job_vars: false)
+      apply_vars_snapshot(delegated, task, delegate_host)
+      # The dump carries the inventory-only hostvars view, exactly like the
+      # `vars` snapshot (see #inventory_hostvars_view).
+      if (hostvars_value = delegated["hostvars"]?)
+        delegated["hostvars"] = inventory_hostvars_view(hostvars_value)
       end
-      @play_vars.each { |key, value| delegated[key] = value }
-      if delegate
-        @included_vars[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
-        @registered_vars[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
-        set_fact_keys.try(&.each { |key, value| delegated[key] = value })
-        group_names = @inventory.try(&.groups_for(delegate.name)) || [] of String
-        delegated["group_names"] = JSON::Any.new(group_names.map { |name| JSON::Any.new(name) })
-        delegated["ansible_facts"] = JSON::Any.new(
-          @facts.has_key?(delegate.name) ? facts_dict_for(delegate.name) : {} of String => JSON::Any
-        )
-      else
-        delegated["group_names"] = JSON::Any.new([] of JSON::Any)
-        delegated["ansible_facts"] = JSON::Any.new({} of String => JSON::Any)
+      unless delegate
+        # A delegate the inventory does not know: real's bare Host has no
+        # groups, so its group_names magic is an empty list - the magic
+        # assembly above only fills group_names when an inventory exists.
+        delegated["group_names"] ||= JSON::Any.new([] of JSON::Any)
       end
-      delegated["ansible_connection"] = JSON::Any.new(delegate_connection_from(delegate_name))
-      conn = delegated_connection_values(delegate, delegate_name)
-      unless delegated.has_key?("ansible_ssh_host") || delegated.has_key?("ansible_host")
-        delegated["ansible_host"] = JSON::Any.new(conn[:host])
+      delegated["inventory_hostname"] = JSON::Any.new(host.name)
+      # The same override's address rule: ansible_host falls back to the
+      # delegate's NAME only where the delegate defines no address in either
+      # spelling, so a legacy ansible_ssh_host alone leaves it undefined -
+      # the magic assembly always fills ansible_host for the host it runs for.
+      if delegated.has_key?("ansible_ssh_host") && !var_layer_defines?(task, delegate_host, "ansible_host")
+        delegated.delete("ansible_host")
       end
       unless delegated.has_key?("ansible_ssh_port") || delegated.has_key?("ansible_port")
         delegated["ansible_port"] = JSON::Any.new(nil)
@@ -1262,14 +958,64 @@ module Krikri
         user = task.remote_user || @remote_user
         delegated["ansible_user"] = user ? JSON::Any.new(user) : JSON::Any.new(nil)
       end
-      delegated["inventory_hostname"] = JSON::Any.new(host.name)
-      delegated["inventory_hostname_short"] = JSON::Any.new(delegate_name.split('.').first)
-      if groups = vars_context["groups"]?
-        delegated["groups"] = groups
+      delegated
+    end
+
+    # The variable LAYERS of real's get_vars(play, host=delegate, task) for
+    # one delegate - everything below the magic set, in real's own
+    # precedence order (role defaults, the delegate's inventory vars and
+    # facts, play vars and vars_files, role vars, task vars, include_vars,
+    # set_fact/register, extra vars). Same tiers and same order as
+    # #build_vars_context merges them for the play host; only where a value
+    # comes from is per-host (the delegate's inventory entry, facts,
+    # include_vars and registered/set_fact stores).
+    private def delegated_base_vars_for(task : Task, delegate_host : Host, delegate : Host?) : Hash(String, JSON::Any)
+      delegated = Hash(String, JSON::Any).new(initial_capacity: 128)
+      # Role defaults are the lowest tier and fill only - this task's own
+      # role ahead of the play-wide layer, the order #build_vars_context
+      # uses so another role's default never beats this role's own.
+      if defaults = task.role_defaults
+        defaults.each { |key, value| delegated[key] ||= value }
       end
-      if hostvars = vars_context["hostvars"]?
-        delegated["hostvars"] = hostvars
+      @all_role_defaults.each { |key, value| delegated[key] ||= value } unless @all_role_defaults.empty?
+      if delegate
+        delegate.vars.each { |key, value| delegated[key] = value }
+        set_fact_keys = @set_facts[delegate.name]?
+        @facts[delegate.name]?.try do |facts|
+          facts.each do |key, value|
+            # ansible's clean_facts -> strip_internal_keys: `_ansible_*`
+            # module internals (the gather marker above all) never reach
+            # the top-level delegated vars; the nested `ansible_facts`
+            # dict keeps them.
+            next if key.starts_with?("_ansible_")
+            delegated[key] ||= value unless set_fact_keys.try(&.has_key?(key))
+          end
+        end
       end
+      @play_vars.each { |key, value| delegated[key] = value }
+      unless @vars_files.empty?
+        load_vars_files(delegate_host).each { |key, value| delegated[key] = value }
+      end
+      registered = @registered_vars[delegate_host.name]?
+      unless @all_role_vars.empty?
+        @all_role_vars.each do |key, value|
+          next if registered.try(&.has_key?(key))
+          delegated[key] = value
+        end
+      end
+      if role_vars = task.role_vars
+        role_vars.each do |key, value|
+          next if registered.try(&.has_key?(key))
+          delegated[key] = value
+        end
+      end
+      task.vars.each { |key, value| delegated[key] = value }
+      if delegate
+        @included_vars[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
+        registered.try(&.each { |key, value| delegated[key] = value })
+        @set_facts[delegate.name]?.try(&.each { |key, value| delegated[key] = value })
+      end
+      @extra_vars.each { |key, value| delegated[key] = value }
       delegated
     end
 
@@ -1444,7 +1190,9 @@ module Krikri
       result = Hash(String, JSON::Any).new(initial_capacity: 128)
       host.vars.each { |key, value| result[key] = value }
       @play_vars.each { |key, value| result[key] = value }
-      @registered_vars[host.name].each { |key, value| result[key] = value }
+      # Optional: a delegate need not be a host of this play (see
+      # #delegated_base_vars_for), so its stores may never have been made.
+      @registered_vars[host.name]?.try(&.each { |key, value| result[key] = value })
 
       # (round168's geerlingguy.phergie) sees the SAME value either way
       # in task-arg templating. The synthesis itself lives in
@@ -1467,19 +1215,21 @@ module Krikri
       # entirely; base_context_b_for applies it unconditionally at the
       # correct high tier instead.
       set_fact_keys = @set_facts[host.name]?
-      @facts[host.name].each do |key, value|
-        next if set_fact_keys.try(&.has_key?(key))
-        # `_ansible_*` entries are module-response internals - the gather
-        # marker `_ansible_facts_gathered` above all. Ansible keeps them
-        # in the fact cache and the `ansible_facts` dict (namespace_facts)
-        # but strips them from the top-level fact vars
-        # (clean_facts -> strip_internal_keys), so a `{{` `_ansible_...`
-        # `}}` read is undefined there even though the nested
-        # `ansible_facts` entry is true - verified against ansible-core
-        # 2.21.6, and needed now that a shared pickle cache feeds
-        # Ansible-written facts into this store.
-        next if key.starts_with?("_ansible_")
-        result[key] ||= value
+      @facts[host.name]?.try do |host_facts|
+        host_facts.each do |key, value|
+          next if set_fact_keys.try(&.has_key?(key))
+          # `_ansible_*` entries are module-response internals - the gather
+          # marker `_ansible_facts_gathered` above all. Ansible keeps them
+          # in the fact cache and the `ansible_facts` dict (namespace_facts)
+          # but strips them from the top-level fact vars
+          # (clean_facts -> strip_internal_keys), so a `{{` `_ansible_...`
+          # `}}` read is undefined there even though the nested
+          # `ansible_facts` entry is true - verified against ansible-core
+          # 2.21.6, and needed now that a shared pickle cache feeds
+          # Ansible-written facts into this store.
+          next if key.starts_with?("_ansible_")
+          result[key] ||= value
+        end
       end
 
       @base_context_a_cache[host.name] = result
@@ -1565,7 +1315,9 @@ module Krikri
     private def facts_dict_for(host_name : String) : Hash(String, JSON::Any)
       @facts_dict_cache[host_name] ||= begin
         facts_dict = Hash(String, JSON::Any).new(initial_capacity: 128)
-        @facts[host_name].each do |key, value|
+        # Optional: a delegated host need not be a host of this play, and has
+        # no fact cache at all then (real answers an empty dict for it).
+        (@facts[host_name]? || {} of String => JSON::Any).each do |key, value|
           # ansible_local is the ONE fact real Ansible keeps its ansible_
           # prefix inside the ansible_facts dict (`ansible_facts
           # ['ansible_local']` is defined and `ansible_facts['local']` is
@@ -1750,6 +1502,365 @@ module Krikri
         vars_context["inventory_dir"] = JSON::Any.new(File.dirname(absolute))
         vars_context["inventory_file"] = JSON::Any.new(absolute)
       end
+    end
+
+    # The magic variables of one task's variable scope for *host*: real's
+    # VariableManager._get_magic_variables() plus the `environment` /
+    # `vars` special cases get_vars() layers on top. One assembly because a
+    # delegated task's ansible_delegated_vars is the SAME set built for
+    # another host - real calls
+    # get_vars(play, host=delegate, task, include_hostvars=True) there
+    # (vars/manager.py get_delegated_vars_and_hostname) - so hand-listing a
+    # subset of these keys diverged on every play-level magic var and the
+    # play's vars (issue #2660).
+    #
+    # `connection_default` and `task_job_vars` are false only for that
+    # delegate assembly, because real contributes neither from get_vars():
+    # ansible_search_path is a TaskExecutor job var and
+    # ansible_parent_role_names comes from role_include.py, both merged into
+    # the ORIGIN's task vars after its delegate's set exists, and
+    # ansible_connection's play/`smart` default is PlayContext.update_vars -
+    # also later - so a delegate's set carries ansible_connection only where
+    # a variable layer defines it.
+    private def apply_host_magic_vars(vars_context : Hash(String, JSON::Any), task : Task, host : Host, connection_default : Bool = true, task_job_vars : Bool = true) : Nil
+      # Magic variables belong in vars_context itself, not only in the
+      # copy VarSubstitutor makes. Bare conditions - `when:`,
+      # `until:`, `changed_when:`, `failed_when:`, and `assert:`'s
+      # `that:` (which is evaluated inside the plugin, against the "vars"
+      # this context is serialized into) - are evaluated directly against
+      # vars_context and never saw them, so `when: inventory_hostname ==
+      # "web1"` silently skipped every task while
+      # `when: "{{ inventory_hostname }} == web1"` worked.
+      #
+      # Applied after facts (build_vars_context merges base_context_b_for -
+      # included_vars + facts - immediately before calling this), with the
+      # same precedence rules VarSubstitutor#add_magic_variables uses - see
+      # there for why only inventory_hostname is unconditional. These 3 magic
+      # keys stay uncached and are applied directly - see base_context_b_for's
+      # own comment for why.
+      vars_context["inventory_hostname"] = JSON::Any.new(host.name)
+      # inventory_hostname_short - everything before the first dot. Was
+      # entirely missing, so `{{ inventory_hostname_short }}` raised.
+      vars_context["inventory_hostname_short"] = JSON::Any.new(host.name.split('.').first)
+      # group_names - the groups this host belongs to, parents included,
+      # sorted. Was missing too (rendered empty).
+      if inv = @inventory
+        vars_context["group_names"] = JSON::Any.new(inv.groups_for(host.name).map { |name| JSON::Any.new(name) })
+      end
+      # ansible_host is inventory-derived (defaults to the inventory name);
+      # ansible_hostname is a fact, undefined until real fact-gathering
+      # populates it (facts land in this context via base_context_b_for) -
+      # fabricating it made `ansible_hostname | default(...)` guards
+      # silently wrong before facts were gathered.
+      vars_context["ansible_host"] ||= JSON::Any.new(host.name)
+
+      if role_name = task.role_name
+        vars_context["ansible_role_name"] = JSON::Any.new(role_name)
+        # role_name (unprefixed) is Ansible's own magic var - the
+        # sibling role_path below has always been set unprefixed, this
+        # one was only ever set under its ansible_ alias, so `{{
+        # role_name }}` inside a role's own templates/tasks raised
+        # "undefined" (akkerman.docker round 90029: `pin docker
+        # version`'s template references it directly).
+        vars_context["role_name"] = JSON::Any.new(role_name)
+      end
+      if task_job_vars && (parent_names = task.role_parent_names)
+        # real defines this only for a role reached through include_role:
+        # role_include.py's setdefault+insert seeds it. A role listed under
+        # the play's own `roles:` has no such variable at all, so an empty
+        # list there is one more extra line in a `debug: var: vars`
+        # transcript (buluma.debug, issue #2290).
+        unless parent_names.empty? && task.role_invocation_id.nil?
+          vars_context["ansible_parent_role_names"] = JSON::Any.new(parent_names.map { |nval| JSON::Any.new(nval) })
+        end
+      end
+      # ansible_play_role_names / role_names / ansible_role_names - the
+      # play's own `roles:` (and import_role:) names. Real builds them from
+      # the play's Role objects in _get_magic_variables, so a transcript of a
+      # play that lists one role carries all three keys (issue #2290).
+      play_roles = play_role_names
+      vars_context["ansible_play_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      vars_context["role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      vars_context["ansible_role_names"] = JSON::Any.new(play_roles.map { |rname| JSON::Any.new(rname) })
+      if (role_name = task.role_name)
+        vars_context["role_uuid"] = JSON::Any.new(role_uuid_for(role_name))
+      end
+      # ansible_playbook_python - real's sys.executable, i.e. the interpreter
+      # its own ansible-playbook runs under (issue #2290).
+      if playbook_python = ControllerPython.ansible_python || ControllerPython.executable
+        vars_context["ansible_playbook_python"] = JSON::Any.new(playbook_python)
+      end
+      if collection_name = task.ansible_collection_name
+        vars_context["ansible_collection_name"] = JSON::Any.new(collection_name)
+      elsif task.role_name
+        # real defines the var (as null) for EVERY task inside a role that
+        # does not come from a collection, and leaves it undefined outside
+        # a role (live-verified vs ansible-core 2.21.6: `debug: var=` it
+        # inside a plain role prints null, at play level it reports
+        # "'ansible_collection_name' is undefined"). buluma.debug's
+        # `debug: var=vars` (#2284) showed the null entry.
+        vars_context["ansible_collection_name"] = JSON::Any.new(nil)
+      end
+      # ansible_dependent_role_names - an empty list for every task real
+      # runs; it stays empty even through a plain include_role chain
+      # (live-verified vs 2.21.6), so nothing here carries the ancestor
+      # names that ansible_parent_role_names keeps.
+      vars_context["ansible_dependent_role_names"] = JSON::Any.new([] of JSON::Any)
+      # ansible_config_file - real defines it on every task, null when no
+      # ansible.cfg was found (live-verified vs 2.21.6 at both play and
+      # role scope). Same key buluma.debug's `debug: var=vars` printed.
+      vars_context["ansible_config_file"] = ansible_config_file_magic_var
+      if role_path = task.role_path
+        vars_context["role_path"] = JSON::Any.new(role_path)
+      end
+
+      if task_job_vars
+        # ansible_search_path - Ansible's own job var
+        # (task_executor.py sets it to Task#get_search_path() plus the
+        # loader basedir when not already present): the role dependency
+        # chain, current role first, then the directory of the file the
+        # task lives in. The template action plugin's controller-side src
+        # lookup and its "Searched in:" list are built from this.
+        search_path = Krikri::NeedleLookup.search_stack(task.role_path, task.role_parent_paths, needle_task_file_dir(task))
+        basedir = File.expand_path(@playbook_dir)
+        search_path << basedir unless search_path.includes?(basedir)
+        vars_context["ansible_search_path"] = JSON::Any.new(search_path.map { |path| JSON::Any.new(path) })
+      end
+
+      # `ansible_facts` - the same facts again, under their unprefixed
+      # names, as one dict. Ansible exposes every fact both ways
+      # (`ansible_os_family` *and* `ansible_facts.os_family`), and the
+      # dict form is what modern roles use: dev-sec's os_hardening
+      # references `ansible_facts.os_family` 16 times and never uses the
+      # flat spelling, so without this every one of its conditions
+      # silently evaluated false and the role skipped almost entirely.
+      #
+      # Derived from the same store rather than gathered separately, so
+      # the two spellings can never disagree, and memoized per host
+      # (facts_dict_for) rather than rebuilt on every single task - see
+      # that method's own comment for the invalidation contract.
+      #
+      # Always present, even before any fact exists (gather_facts: false):
+      # ansible pre-seeds an empty dict, so `ansible_facts is defined` is
+      # true and `ansible_facts['os_family']` fails with "no attribute",
+      # not "'ansible_facts' is undefined".
+      vars_context["ansible_facts"] = JSON::Any.new(facts_dict_for(host.name))
+
+      vars_context["hostvars"] = JSON::Any.new(build_hostvars)
+      vars_context["groups"] = JSON::Any.new(build_groups)
+
+      # ansible_play_hosts_all/ansible_play_hosts - Ansible magic
+      # vars: the former is every host still active in the CURRENT play
+      # (not the whole inventory - `groups['all']` is inventory-wide,
+      # this is play-scoped), the latter is the subset not yet run in
+      # the current serial: batch (equal to the former whenever serial:
+      # isn't in play, the overwhelming common case, and the only one
+      # this engine models). Neither existed at all before - any {%
+      # for host in ansible_play_hosts %} loop (a common idiom for
+      # writing a peer-list file, e.g. xanmanning.k3s's own control-
+      # node registration step) silently iterated ZERO times instead of
+      # raising or erroring, so the loop's own file/output ended up
+      # empty rather than failing loudly - found benchmarking exactly
+      # that role's "Ensure ansible_facts['host'] is mapped to
+      # inventory_hostname" (blockinfile: with a `{% for host in
+      # ansible_play_hosts %}` block) writing an empty /tmp/inventory.txt,
+      # which a LATER task's `grep ... /tmp/inventory.txt` then failed
+      # against (no match in an empty file) - while Ansible-
+      # playbook, which has always populated this var, succeeded.
+      play_host_names = @hosts.map { |hval| JSON::Any.new(hval.name) }
+      vars_context["ansible_play_hosts_all"] = JSON::Any.new(play_host_names)
+      vars_context["ansible_play_hosts"] = JSON::Any.new(play_host_names)
+      # ansible_play_batch - Ansible magic var for the CURRENT serial:
+      # batch, the subset of the play's hosts running in this batch.
+      # Without serial: (the only mode this engine models) the batch IS
+      # the whole play host list, the same value ansible_play_hosts
+      # carries. Was never registered at all: anylinq.systemupdates's
+      # own first task (`when: (ansible_play_batch | length) > 1`,
+      # issue #807) hard-failed with "'ansible_play_batch' is
+      # undefined" where ansible-playbook skips the task on a
+      # single-host play (batch length 1).
+      vars_context["ansible_play_batch"] = JSON::Any.new(play_host_names)
+      # play_hosts - Ansible's deprecated-but-still-supported alias
+      # for ansible_play_hosts, still resolved today (deprecation warning
+      # only, slated for removal in ansible-core 2.23). Same value, same
+      # refresh - roles written against the old name (wezhai.minio's
+      # minio_env.j2 does `{% for host in play_hosts %}` for cluster
+      # mode) hard-fail with "'play_hosts' is undefined" without it,
+      # while ansible-playbook renders the host list.
+      vars_context["play_hosts"] = JSON::Any.new(play_host_names)
+      vars_context["ansible_version"] = ANSIBLE_VERSION_MAGIC_VAR
+      # ansible_check_mode - Ansible magic var (true under --check,
+      # false on a real run), entirely unimplemented before.
+      # ansible-role idioms reference it directly (`when: not ansible_
+      # check_mode`, `changed_when: not ansible_check_mode` for a task
+      # whose action can't run at all in check mode) - a bare dotted-
+      # free lookup, same "undefined" gap class as ansible_version.
+      # Found live benchmarking geerlingguy.apache-php-fpm (round 164):
+      # `ansible.builtin.file`'s own module-arg handling (via the
+      # apache role's "Remove default vhost" task) references it and
+      # hard-failed ("'ansible_check_mode' is undefined") under 0.9.517's
+      # strict module-arg templating.
+      vars_context["ansible_check_mode"] = JSON::Any.new(@check_mode)
+      # ansible_diff_mode - Ansible magic var (true under --diff),
+      # the same gap class as ansible_check_mode right above (bound
+      # there but not here, so an idiom pairing the two in one
+      # conditional half-worked). Found benchmarking
+      # linux-system-roles.firewall round 970345: its "Show diffs" task
+      # guards with `when: ansible_check_mode or ansible_diff_mode or
+      # ...`, which hard-failed ("'ansible_diff_mode' is undefined")
+      # where ansible-playbook just skips.
+      vars_context["ansible_diff_mode"] = JSON::Any.new(@diff_mode)
+      vars_context["ansible_verbosity"] = JSON::Any.new(@verbosity.to_i64)
+      vars_context["ansible_play_name"] = JSON::Any.new(Krikri::RunOptions.play_name)
+      vars_context["ansible_inventory_sources"] = JSON::Any.new(Krikri::RunOptions.inventory_sources.map { |source| JSON::Any.new(source) })
+      run_tags = Krikri::RunOptions.run_tags
+      vars_context["ansible_run_tags"] = JSON::Any.new((run_tags.empty? ? ["all"] : run_tags).map { |tag| JSON::Any.new(tag) })
+      vars_context["ansible_skip_tags"] = JSON::Any.new(Krikri::RunOptions.skip_tags.map { |tag| JSON::Any.new(tag) })
+      vars_context["ansible_forks"] = JSON::Any.new((Krikri::RunOptions.forks || 5).to_i64)
+      # environment - ansible-core 2.19.11 resolves the play/task
+      # `environment:` keyword as an ordinary variable inside task
+      # templating, defaulting to an empty list when nothing sets it
+      # (live-verified: `debug: msg: "Command = {{ environment }} x"` on
+      # a task with no environment: renders "Command = [] x"). Left
+      # unbound, `{{ environment }}` hard-failed with "'environment' is
+      # undefined". Every user layer already merged above (play vars,
+      # vars_files, role/task vars, included_vars/facts) still wins via
+      # the has_key? check; the block-tag renderer's os.environ mapping
+      # (JinjaRenderer#render_measured!) is an explicit render scope,
+      # which the engine consults BEFORE this resolver-backed value, so
+      # the GROG.debug-variable idiom keeps seeing the controller's ENV.
+      vars_context["environment"] = JSON::Any.new([] of JSON::Any) unless vars_context.has_key?("environment")
+      apply_path_magic_vars(vars_context)
+
+      # The play `connection:` keyword and the smart->ssh default below are
+      # PlayContext state, which a delegate's set predates - see this
+      # method's own header for connection_default.
+      return unless connection_default
+
+      # ansible_connection - Ansible always resolves this magic var
+      # (defaults "smart", which itself resolves to "ssh" for a remote
+      # host, "local" for the controller) even when nothing sets it
+      # explicitly (verified against ansible-playbook: `{{
+      # ansible_connection }}` renders "ssh" on a bare inventory entry
+      # with no ansible_connection= at all). Previously left entirely
+      # undefined unless inventory/task explicitly set it, so a role's
+      # own `when: ansible_connection not in [...]` (buluma.selinux's
+      # block-level guard against running inside a container) hard-
+      # failed with "'ansible_connection' is undefined" instead of
+      # evaluating true, on every plain SSH host. `||=` so an explicit
+      # inventory-set value (already merged into vars_context via
+      # base_context_b_for above) or a prior magic-var write is never
+      # clobbered; the task's own `connection:` keyword in
+      # #build_vars_context still overrides unconditionally since that's
+      # this ONE task's own explicit override.
+      #
+      # DELEGATED: a delegated task's TaskExecutor seeds these same
+      # connection magic vars from the DELEGATE's connection instead
+      # (PlayContext.update_vars, still only-if-absent), so `when:
+      # ansible_connection ...` on a delegate_to: localhost task sees
+      # "local" where the origin host itself would ssh - guidugli.
+      # firewall's import guard `when: ansible_connection | default(
+      # 'ssh') in ['ssh','paramiko']` (issue #352) hence SKIPS its
+      # wait_for/delegate_to: localhost prologue on every plain SSH
+      # host, yet keeps running where the origin's inventory entry
+      # explicitly carries ansible_connection=ssh (the explicit value
+      # is already in the task vars, so update_vars fills nothing).
+      # A templated delegate_to: is answered at the end of
+      # #build_vars_context instead (#apply_templated_delegate_vars), where
+      # the name is finally knowable; the origin fallback here is
+      # overwritten there.
+      # play-level `connection:` keyword - Ansible's vars-vs-keyword rule
+      # puts any ansible_connection var ABOVE the play keyword (live-
+      # verified vs 2.19: an inventory ansible_connection=ssh entry keeps
+      # ssh'ing - and gathering facts over ssh - under a play
+      # `connection: local`), so it only fills where no var already did,
+      # yet still beats the smart->ssh fallback below. The task-level
+      # keyword keeps its unconditional override - a task's own
+      # connection: is that ONE task's explicit choice either way.
+      # delegate_to: tasks are skipped: their connection magic vars are
+      # seeded from the DELEGATE's connection below/default, and a play
+      # keyword must not preempt that resolution (a delegate never
+      # inherits the origin's connection).
+      if play_connection = @connection
+        unless task.delegate_to
+          vars_context["ansible_connection"] ||= JSON::Any.new(play_connection)
+        end
+      end
+      vars_context["ansible_connection"] ||= JSON::Any.new(default_connection_for(task, host, vars_context))
+    end
+
+    # The `vars` magic variable for one task/host scope - see the comment
+    # below for its shape, and #apply_host_magic_vars for why the delegate's
+    # set is built through the same code.
+    private def apply_vars_snapshot(vars_context : Hash(String, JSON::Any), task : Task, host : Host) : Nil
+      # Ansible's `vars` magic variable: a dict of every variable in
+      # scope, most often used for a membership test rather than to read
+      # a value - `prometheus.prometheus`'s own preflight does
+      # `__common_parent_role_short_name ~ '_skip_install' not in vars`,
+      # which is what surfaced its absence (round 198: crystal failed
+      # that task with "'vars' is undefined" while ansible-playbook
+      # completed all 33 tasks, blocking the whole collection).
+      #
+      # Built LAST so it sees every other magic var. Ansible exposes the
+      # dict inside itself exactly one level deep: on ansible-core 2.21.6
+      # both `'vars' in vars` and `vars['vars'] is defined` are true while
+      # `vars['vars']['vars']` is undefined, and the nested snapshot holds
+      # one key fewer than the outer dict (30 vs 31 in a single-role play).
+      # That nested copy is a second rendering of the whole scope, which is
+      # why buluma.debug's `debug: var=vars` diverged in #2284 as "bytes
+      # differ (922629 B ansible, 414238 B krikri)": krikri printed roughly
+      # half the transcript. (The note this replaced recorded ansible-core
+      # 2.19.4 answering `'vars' not in vars`; 2.21.6, the version this repo
+      # pins, nests it one level.)
+      #
+      # Cheap despite appearances: JSON::Any wraps a reference, so this
+      # is a hash of N pointer copies, not a deep copy of the context.
+      # The nested snapshot is its own dup rather than self_view itself:
+      # pointing it at self_view would make the structure cyclic and the
+      # renderer would never terminate, and vars_context is layered on
+      # cached base contexts (see base_context_a/b), so an earlier task's
+      # `vars` key is genuinely present here and reusing it would nest one
+      # snapshot per task.
+      self_view = Hash(String, JSON::Any).new(initial_capacity: vars_context.size + 1)
+      vars_context.each do |key, value|
+        next if key == "vars"
+        self_view[key] = value
+      end
+      # The connection magic vars a keyword or a connection DEFAULT filled
+      # (see SNAPSHOT_HIDDEN_TASK_VARS) stay in the task's own scope
+      # - they are what `{{ ansible_connection }}` must keep answering -
+      # but real's snapshot predates them, so they are left out of this
+      # copy unless a variable layer defined that spelling itself.
+      SNAPSHOT_HIDDEN_TASK_VARS.each do |key|
+        next unless self_view.has_key?(key)
+        self_view.delete(key) unless var_layer_defines?(task, host, key)
+      end
+      # real's hostvars magic lists ONLY inventory hosts: its implicit
+      # localhost is resolved lazily, so `hostvars['localhost']` answers
+      # while a dump of the dict shows no such entry. krikri's synthesized
+      # entry is what those lookups need (issue #1005), so the snapshot -
+      # the dump - carries the inventory-only view instead (issue #2290).
+      if (hostvars_value = self_view["hostvars"]?)
+        self_view["hostvars"] = inventory_hostvars_view(hostvars_value)
+      end
+      self_view["vars"] = JSON::Any.new(self_view.dup)
+      vars_context["vars"] = JSON::Any.new(self_view)
+    end
+
+    # The dump-time view of the hostvars magic variable: inventory hosts only,
+    # because real resolves its implicit localhost lazily - `hostvars
+    # ['localhost']` answers while a dump of the dict shows no such entry when
+    # the inventory defines no localhost. krikri synthesizes that entry (issue
+    # #1005), so every dump - the `vars` snapshot (issue #2290) and a
+    # delegated host's set (#delegated_vars_for) - shows the inventory-only
+    # view instead; the live top-level context keeps the synthesized entry so
+    # lookups keep working.
+    private def inventory_hostvars_view(value : JSON::Any) : JSON::Any
+      return value unless (hostvars_map = value.as_h?)
+      return value if @inventory.try(&.hosts.has_key?("localhost"))
+      view = hostvars_map.dup
+      view.delete("localhost")
+      JSON::Any.new(view)
     end
 
     private def build_hostvars : Hash(String, JSON::Any)
