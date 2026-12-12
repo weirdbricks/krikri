@@ -311,6 +311,27 @@ describe "divergence case invocation" do
     env["ANSIBLE_GATHERING"]?.must_be_nil
   end
 
+  it "pins PYTHONHASHSEED so set-order output is deterministic across runs" do
+    env = Krikri::DivergenceCase.env("/tmp/case/home", "/tmp/case")
+    # CPython randomizes its string hash secret per process unless
+    # PYTHONHASHSEED pins it, so any transcript built from set order
+    # (issue #2621's firewalld_info zones, #2232's docker intersect, #2161's
+    # illegal-key order) flips between a recording and its replay.
+    env["PYTHONHASHSEED"].must_equal("0")
+  end
+
+  it "lets a case's env.txt override the pinned PYTHONHASHSEED" do
+    dir = PluginSpecHelper.tmp_path("divergence-case-hashseed-#{Random::Secure.hex(4)}")
+    FileUtils.mkdir_p(dir)
+    # A case that deliberately exercises hash randomization opts out of the
+    # harness pin by naming its own seed in env.txt; the case value is
+    # applied last, so it wins over the default.
+    File.write(File.join(dir, "env.txt"), "PYTHONHASHSEED=4242\n")
+
+    env = Krikri::DivergenceCase.env(File.join(dir, "home"), dir)
+    env["PYTHONHASHSEED"].must_equal("4242")
+  end
+
   it "treats expected.out and NOTES.md as recorded results, not input" do
     Krikri::DivergenceCase::RECORDED.includes?("expected.out").must_equal(true)
     Krikri::DivergenceCase::RECORDED.includes?("NOTES.md").must_equal(true)
