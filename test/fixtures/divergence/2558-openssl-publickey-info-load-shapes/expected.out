@@ -1,0 +1,166 @@
+
+PLAY [openssl_publickey_info #2558] ********************************************
+
+TASK [RSA public key #2558] ****************************************************
+ok: [localhost]
+
+TASK [Dump RSA] ****************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'fingerprints', 'type', 'public_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null, \"fingerprints\": {\"sha384\": \"ce:41:6c:c7:9a:12:3f:30:92:5b:ed:de:27:50:a2:f6:fb:a5:25:12:ab:43:ea:88:6c:00:26:1c:bc:e1:23:73:18:71:c7:32:15:0d:f6:de:76:aa:a7:2f:37:14:ad:43\", \"shake_128\": \"f9:36:eb:0b:37:92:8e:5a:7b:45:12:d1:0e:b4:01:aa:a5:4a:9c:7f:b6:e3:25:62:31:64:de:e3:ab:f5:ff:bf\", \"sha256\": \"41:a7:bd:ad:1d:7e:9e:48:01:d1:ed:cf:8a:55:7c:43:a5:e5:33:6d:d6:8d:ec:0d:7f:01:d3:64:b1:3c:de:9e\", \"sha224\": \"ce:53:7e:70:ef:a4:7d:c0:67:0e:a4:c2:a8:68:68:59:8d:31:7e:a0:f6:7b:e3:b3:3a:c4:44:e7\", \"sha3_224\": \"82:42:7e:b7:22:8e:60:a7:d6:93:de:ba:5a:77:dd:14:cf:c0:b7:94:1b:fe:8e:97:b3:0e:7e:87\", \"blake2s\": \"14:42:8b:f6:f6:dc:2c:5c:6b:16:d9:f3:66:4d:5e:e1:f2:b9:31:3d:11:8c:00:40:8b:02:63:0e:f1:b0:ef:0c\", \"md5\": \"3e:0b:95:15:62:eb:f9:56:19:eb:1d:94:0b:c9:f5:aa\", \"sha3_256\": \"03:49:23:79:bd:e5:0c:fa:30:00:1f:5a:d5:35:f2:0a:ec:61:7f:a1:0d:fb:54:c9:24:67:c4:67:95:0e:73:67\", \"sha1\": \"9f:8f:72:c2:aa:e2:8c:6c:a8:4a:1a:a4:b2:6f:04:04:c7:b2:04:6c\", \"sha3_384\": \"cb:2b:68:8d:8b:c0:0b:78:4e:3d:57:74:6c:6e:4f:0f:a9:5e:38:3e:ae:13:74:79:be:59:99:4e:f1:46:ce:4d:cb:da:5b:51:6f:60:fd:5f:40:87:b1:d3:53:80:72:3e\", \"blake2b\": \"53:d0:3e:15:ea:4d:e3:e7:99:a5:d0:70:24:de:9d:0b:04:fd:95:fd:9a:3d:6e:1c:25:60:fe:15:8e:02:7f:80:83:af:f8:c7:92:d6:b4:e0:b6:b2:3c:f2:89:14:d0:cc:e9:92:dd:0e:5d:9e:5e:06:13:a6:1b:1f:cd:17:70:b1\", \"shake_256\": \"78:51:53:e4:1d:bb:51:90:6b:b6:68:70:ec:e7:7c:97:02:ad:9a:dc:59:3e:8d:eb:1b:71:82:de:d5:86:a8:6f\", \"sha512\": \"c4:ba:7b:9a:6a:29:37:7d:55:a0:a8:4e:80:70:18:81:1c:47:5f:d7:a5:2f:45:e4:c9:07:f0:fc:89:64:bf:fe:20:1b:82:9e:19:8d:1d:7c:b2:49:15:01:73:22:f4:cc:0c:8a:b3:8e:a7:17:af:08:a0:7f:b2:1a:4a:33:b2:0c\", \"sha3_512\": \"39:2b:ae:4c:4c:2a:81:29:17:ca:61:19:cd:93:1d:67:8d:76:32:46:28:2f:83:f2:fb:e6:68:56:cc:0b:31:10:e8:70:f3:d9:b2:77:b3:50:72:ed:97:4a:03:93:b6:e5:9f:db:e5:ac:2e:75:58:50:e4:c4:68:d0:15:30:bf:58\"}, \"type\": \"RSA\", \"public_data\": {\"size\": 2048, \"modulus\": 22785127485931736653773877828683385316375357078699387537369185251447185388730845002537366673868785277733469358758960869920596764381750961479176810331156722408699178718905027209558425268038856244281095481861793162206951397723039466031292084680960251428606436980603452273966087497644849194263787337788294424747598187834141558895349245440204889441494929758728182622123302470991144582777325101493719155049749940375131749958828021024444159542687419197070616913310013025913086024569958645290037012703435447099836569953229404811689380456783450537615341916211971911996901824470056772738298382693780984178253405443827768463871, \"exponent\": 65537}}"
+}
+
+TASK [EC public key #2558] *****************************************************
+ok: [localhost]
+
+TASK [Dump EC] *****************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'fingerprints', 'type', 'public_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null, \"fingerprints\": {\"sha384\": \"ad:0d:c8:e3:55:fc:d0:d7:36:4c:3d:02:4c:5d:cf:8f:3a:8e:c6:cc:1c:3b:d1:a3:21:11:90:0c:6d:58:d2:d5:ae:68:4a:2a:a7:97:f8:7a:11:24:89:a4:68:7e:e2:6f\", \"shake_128\": \"2c:4d:6f:92:f0:46:6e:6e:61:c2:fe:31:bb:b2:65:7a:f3:f8:fa:a2:ce:81:ac:48:98:11:b1:0f:16:b1:1d:85\", \"sha256\": \"00:2a:b3:44:fb:70:6b:7a:62:e5:b8:05:80:c6:1a:f6:d1:b3:7c:c5:47:e7:7b:fb:fb:1a:aa:d8:4b:01:6f:6f\", \"sha224\": \"ba:8f:53:07:85:10:58:84:d3:fc:94:50:a9:66:e8:c8:84:65:71:fe:71:00:df:08:5d:e1:06:5c\", \"sha3_224\": \"29:0f:a8:03:9e:bb:29:78:4e:d5:7e:fb:5a:ce:29:18:06:7a:0a:6d:37:90:dd:dc:38:7f:36:5d\", \"blake2s\": \"e8:86:c7:88:d9:d6:29:dc:a4:26:59:68:13:c2:8f:ec:2f:dd:2b:e3:d8:71:05:a1:a5:9b:2c:c3:8e:8c:21:e5\", \"md5\": \"8f:21:07:14:ce:7b:45:2f:14:16:da:43:f0:b0:80:a6\", \"sha3_256\": \"3e:df:4f:6a:82:20:cd:b3:e2:d1:f1:83:7e:93:a2:90:9b:61:f6:75:84:84:71:2e:39:71:5e:0d:d2:d0:8d:e5\", \"sha1\": \"4e:cd:b8:41:61:a3:b8:87:2e:19:e9:ed:99:fa:5f:f0:5b:d1:cb:55\", \"sha3_384\": \"8d:bc:b2:ad:e2:b1:22:57:99:84:a1:fe:c7:ca:31:6a:07:05:47:7f:d6:81:29:e0:fc:4f:8b:4b:76:c5:fc:2e:a6:91:29:f8:b8:c4:4b:f3:94:2c:16:90:0a:37:c7:2b\", \"blake2b\": \"ff:37:5f:44:19:cd:be:83:32:ec:fd:9d:5c:1a:c5:f2:ac:91:13:1a:77:c0:28:9e:b5:ef:20:b1:20:fd:08:fc:68:fd:9d:20:c9:48:7e:86:17:fa:c1:1f:1e:91:82:69:5e:aa:08:3f:32:4b:87:f9:3b:75:f1:ea:4f:39:26:3f\", \"shake_256\": \"a7:0d:25:52:b0:6c:97:ff:a1:ab:42:46:6f:31:4b:7a:d6:c0:7f:32:ea:17:22:06:3f:60:e7:90:08:32:52:30\", \"sha512\": \"c2:6b:bf:a1:f1:df:1e:ca:16:c8:73:0c:93:a7:5c:10:f7:a6:8a:81:76:a1:8b:02:05:bd:d0:30:5f:41:50:43:67:ee:d8:96:21:d4:bf:23:5a:90:62:ce:65:be:e7:d8:07:41:d7:ae:e8:42:9a:5b:89:12:0b:da:00:a1:ae:06\", \"sha3_512\": \"e9:d5:51:15:e3:54:04:3a:0f:9d:58:ce:68:09:86:ef:86:f3:a4:2e:d8:46:47:90:6a:8d:d8:b4:51:1e:ab:56:62:4f:5e:1e:38:1a:5d:f6:ff:6b:a2:51:a7:b8:67:69:62:fe:c2:21:e5:3b:6a:c2:3e:f9:6f:31:fe:e8:f5:09\"}, \"type\": \"ECC\", \"public_data\": {\"curve\": \"secp256r1\", \"x\": 695221506332502539685717447393038302945968087930994759769473531518439196992, \"y\": 58967679510487722089427215569008334307664646902343389549829741303668984491604, \"exponent_size\": 256}}"
+}
+
+TASK [DSA public key #2558] ****************************************************
+ok: [localhost]
+
+TASK [Dump DSA] ****************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'can_load_key', 'can_parse_key', 'key_is_consistent', 'fingerprints', 'type', 'public_data'] JSON={\"changed\": false, \"failed\": false, \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null, \"fingerprints\": {\"sha384\": \"04:ca:36:db:d1:79:73:4f:e6:99:12:91:bf:b7:be:10:87:f9:18:b3:1c:db:66:75:b7:3a:df:b5:14:5b:48:9c:d2:25:28:0e:80:58:1f:87:39:56:d1:69:a9:4a:79:aa\", \"shake_128\": \"a5:09:1b:b0:67:4b:b6:bc:57:30:80:6c:8d:70:bb:3e:cd:4e:65:01:48:1c:6e:ed:7f:61:b9:51:f7:65:66:67\", \"sha256\": \"c8:05:55:a5:c5:11:19:f2:8c:ea:32:b4:a1:e0:b5:0a:33:dd:f2:f1:59:8e:77:0f:15:30:4d:ac:14:6c:63:59\", \"sha224\": \"fc:d3:18:0f:65:de:bb:04:66:51:9f:e8:9d:b3:69:1d:e4:d5:8b:17:61:d1:69:5d:03:09:c5:af\", \"sha3_224\": \"4f:f2:b0:ca:e8:76:0d:bb:5f:36:b2:ee:4b:3c:ee:1c:e0:fe:75:d8:ad:49:dc:68:a6:95:89:0f\", \"blake2s\": \"ed:23:40:08:75:08:a3:6e:4a:34:83:46:49:a0:c4:87:40:17:db:33:4b:37:cb:d9:13:7d:90:81:35:98:01:06\", \"md5\": \"fe:c4:c4:c8:17:34:9b:1b:43:c5:82:d7:85:bf:b9:12\", \"sha3_256\": \"e4:28:29:86:80:ba:60:1c:d7:7b:52:32:3b:2c:9a:3d:58:2f:c8:3e:67:a2:5e:05:9b:b7:a9:f0:9e:89:08:6f\", \"sha1\": \"74:3f:fd:26:77:53:53:21:9c:c4:c6:e0:03:4e:a6:fb:84:c5:b9:cb\", \"sha3_384\": \"b7:c0:cf:af:a3:2d:6b:01:41:57:99:fe:7c:26:72:3c:07:4a:e3:62:ff:cf:4f:bd:7b:52:95:7f:a5:ad:44:b4:01:4a:07:1b:64:72:a5:cb:50:f6:a0:ab:49:19:2e:96\", \"blake2b\": \"0d:80:94:56:ea:85:49:69:24:be:9c:f5:c1:e0:98:a8:fc:97:75:62:c1:3d:ce:85:f3:07:b0:d5:d6:5a:90:2d:42:63:1d:9a:cb:6f:28:3d:92:9b:88:7b:20:6d:e0:42:22:4b:2f:48:78:27:5e:ab:bf:fd:09:00:b3:b2:eb:92\", \"shake_256\": \"de:56:73:dd:b9:24:b6:25:4e:ce:ea:ad:16:df:7b:0e:c1:39:75:64:4c:8c:f8:31:c9:93:75:d5:f9:65:3b:7d\", \"sha512\": \"77:dd:50:35:b0:86:49:ec:06:17:ae:bc:60:bb:9e:2c:b4:08:a6:1e:a0:94:48:2e:0e:f9:36:8d:fd:c6:4a:de:56:52:b0:93:2c:06:02:99:23:29:1e:e2:fa:a7:c4:a0:c9:df:f8:48:2b:16:8c:1a:f3:ba:9c:c1:8f:bb:ce:79\", \"sha3_512\": \"29:c1:11:9c:0a:32:17:d5:f5:4a:b0:e2:45:e1:c2:77:b5:49:13:b2:30:79:73:9d:ac:24:05:1b:78:f7:d6:88:79:dc:46:80:c6:5c:3d:e2:ae:25:8f:0f:da:11:74:88:9e:f2:0f:6c:9a:8d:2e:14:85:a9:db:19:08:d6:c9:a8\"}, \"type\": \"DSA\", \"public_data\": {\"size\": 2048, \"p\": 30179607916544806856427635116589276473254427575568754247751699728208045822255370329934020309506733629994002898909529041255083634288302133230017229417150714082300020308723832006225395029341445689346194011066859228420819930300321656878550892521904721360993592586634461955459903260697157260184358869900988581160856742260335574053253443330311541969476043632594406466960338910786336643258171457255122968165474219234390343078248254747710969638276413803651463588759762194951946879892314045841374910994746947640718910190264748653922894324859167013556382710207771960518125766992845389957087900727834669378417917277401473054629, \"q\": 14870138241732423099236048262022587719746211180871312334488920366879, \"g\": 14691891153634449826673301457254673599443090523740913165743693818250262138689860889081930484581694449551787105069022535257906090621944805709779381121749961991412014727348347732768541455205487786167721420687709835897114553411895855283470567470788348226064959977440230946271146606560800752918242123810714944671844585705937444840234844549944501107221878826567954017930278757167611896517297227857130420684033859427481913174537685155645817602322606342869809974468525609939155345737605987362752901031500731586005696576880399586236287761961725172790103017845846883769906358502114522882098606852319894448058640974979634092118, \"y\": 15660669036386218091048174825524982987750772039444351771218593988016740931307566576815649642415904769327523059147830566992336961314712150626741929036308693021980096750641434114120886912787077778561129620445754747133728429095557021116915650095963586355747286823582758836098858691487009866547335440822061535212019674107315378580385297442559223268122737665131965503909300331179500495105196358441943894106826685137309043531719831919795466664146927207521713086309295340697177020667054227619868347418623586160845463918327914785885013259633172846450557383476658099071251353727684769002464990908581698836984315956289051235063}}"
+}
+
+TASK [Private key as publickey #2558] ******************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Valid PEM but no BEGIN PUBLIC KEY/END PUBLIC KEY delimiters. Are you sure this is a public key?
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+38
+39     - name: 'Private key as publickey #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Valid PEM but no BEGIN PUBLIC KEY/END PUBLIC KEY delimiters. Are you sure this is a public key?"}
+...ignoring
+
+TASK [Dump private key] ********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Valid PEM but no BEGIN PUBLIC KEY/END PUBLIC KEY delimiters. Are you sure this is a public key?\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [DER public key #2558] ****************************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming
+Origin: <WORK>/playbook.yml:49:7
+
+47         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+48
+49     - name: 'DER public key #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming"}
+...ignoring
+
+TASK [Dump DER] ****************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Garbage #2558] ***********************************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming
+Origin: <WORK>/playbook.yml:59:7
+
+57         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+58
+59     - name: 'Garbage #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming"}
+...ignoring
+
+TASK [Dump garbage] ************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Empty file #2558] ********************************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming
+Origin: <WORK>/playbook.yml:69:7
+
+67         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+68
+69     - name: 'Empty file #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming"}
+...ignoring
+
+TASK [Dump empty] **************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Garbage content #2558] ***************************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming
+Origin: <WORK>/playbook.yml:79:7
+
+77         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+78
+79     - name: 'Garbage content #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming"}
+...ignoring
+
+TASK [Dump garbage content] ****************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Empty PUBLIC KEY block #2558] ********************************************
+[ERROR]: Task failed: Module failed: Error while deserializing key: Could not deserialize key data. The data may be in an incorrect format, it may be encrypted with an unsupported algorithm, or it may be an unsupported key type (e.g. EC curves with explicit parameters). Details: ASN.1 parsing error: short data (needed at least 1 additional bytes)
+Origin: <WORK>/playbook.yml:89:7
+
+87         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+88
+89     - name: 'Empty PUBLIC KEY block #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while deserializing key: Could not deserialize key data. The data may be in an incorrect format, it may be encrypted with an unsupported algorithm, or it may be an unsupported key type (e.g. EC curves with explicit parameters). Details: ASN.1 parsing error: short data (needed at least 1 additional bytes)"}
+...ignoring
+
+TASK [Dump empty block] ********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while deserializing key: Could not deserialize key data. The data may be in an incorrect format, it may be encrypted with an unsupported algorithm, or it may be an unsupported key type (e.g. EC curves with explicit parameters). Details: ASN.1 parsing error: short data (needed at least 1 additional bytes)\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Directory as path #2558] *************************************************
+[ERROR]: Task failed: Module failed: Error while reading public key file from disk: [Errno 21] Is a directory: '<WORK>'
+Origin: <WORK>/playbook.yml:99:7
+
+97         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+98
+99     - name: 'Directory as path #2558'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while reading public key file from disk: [Errno 21] Is a directory: '<WORK>'"}
+...ignoring
+
+TASK [Dump directory] **********************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while reading public key file from disk: [Errno 21] Is a directory: '<WORK>'\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+TASK [Missing file #2558] ******************************************************
+[ERROR]: Task failed: Module failed: Error while reading public key file from disk: [Errno 2] No such file or directory: '<WORK>/does-not-exist.pem'
+Origin: <WORK>/playbook.yml:109:7
+
+107         msg: "KEYS={{ r.keys() | list }} JSON={{ r | to_json }}"
+108
+109     - name: 'Missing file #2558'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"can_load_key": false, "can_parse_key": false, "changed": false, "key_is_consistent": null, "msg": "Error while reading public key file from disk: [Errno 2] No such file or directory: '<WORK>/does-not-exist.pem'"}
+...ignoring
+
+TASK [Dump missing] ************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'exception', 'msg', 'can_load_key', 'can_parse_key', 'key_is_consistent'] JSON={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error while reading public key file from disk: [Errno 2] No such file or directory: '<WORK>/does-not-exist.pem'\", \"can_load_key\": false, \"can_parse_key\": false, \"key_is_consistent\": null}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=22   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+
