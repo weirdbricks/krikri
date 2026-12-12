@@ -28,11 +28,27 @@ module Krikri
         rsa-sha2-256
         rsa-sha2-512
         ssh-rsa-cert-v01@openssh.com
+        rsa-sha2-256-cert-v01@openssh.com
         rsa-sha2-512-cert-v01@openssh.com
         ssh-dss-cert-v01@openssh.com
       )
 
-      private record ParsedKey, options : Hash(String, String?), key_type : String, blob : String, comment : String
+      # The real module keeps ssh options as an ordered keydict that allows
+      # repeated names (`no-pty,no-pty` serializes as both entries), so this
+      # is a list of pairs, not a Hash - a Hash would silently drop the
+      # duplicate and change the rewritten line.
+      private record ParsedKey,
+        options : Array(Tuple(String, String?)),
+        key_type : String,
+        blob : String,
+        comment : String
+
+      private record SkippedLine, raw : String
+
+      # parsekeys values carry the line's original index: serialize() sorts
+      # on it, which is what keeps existing lines in file order while new
+      # keys land after them.
+      private record RankedEntry, entry : ParsedKey | SkippedLine, rank : Int32
 
       # Extracts the "type base64blob" portion of a key line, ignoring any
       # leading options and trailing comment - that's what makes a key
@@ -64,81 +80,122 @@ module Krikri
       # existing key whose blob isn't among the new keys is deleted - the
       # Ansible module's "remove all other keys to honor exclusive".
       def self.ensure_keys(text : String, key_lines : Array(String), present : Bool, exclusive : Bool = false) : {String, Bool}
-        lines = text.split("\n").reject(&.empty?)
-        requested = key_lines.map { |line| parse_key(line) }
-        result_lines = lines.dup
+        # parsekeys is a dict keyed by blob, so a repeated blob collapses to
+        # its LAST occurrence (the first survives only as the dict's insertion
+        # position). Comments, blank and unparseable lines are dict entries
+        # keyed by their raw bytes, which is why exclusive drops them and a
+        # write preserves their exact bytes - including a missing final
+        # newline, onto which serialize() then concatenates the next line.
+        entries = parsekeys(text)
 
-        if present
-          changed = apply_present(result_lines, requested)
-          if exclusive
-            result_lines, removed = apply_exclusive(result_lines, requested)
-            changed ||= removed
-          end
-        else
-          blobs = requested.compact_map { |entry| entry.try(&.blob) }
-          before = result_lines.size
-          result_lines = result_lines.reject do |existing|
-            (parsed = parse_key(existing)) && blobs.includes?(parsed.blob)
-          end
-          changed = result_lines.size != before
-        end
-
-        # Ansible writes the file by serializing every parsed key
-        # through its canonical form (option dict -> "k,k=v " prefix,
-        # "type blob comment" body) - and only when something changed (a
-        # fully-matched run never touches the file, byte-for-byte).
-        result_lines = canonicalize(result_lines) if changed
-
-        {render(result_lines), changed}
-      end
-
-      # state=present without exclusive: for each requested key, a file
-      # line with the same blob is either left alone (fully matching) or
-      # replaced by the re-serialized requested key (moved to the end,
-      # like the Ansible module's delete-then-reinsert); an unmatched key is
-      # appended at the end. Returns whether anything changed.
-      private def self.apply_present(result_lines : Array(String), requested : Array(ParsedKey?)) : Bool
         changed = false
-        requested.each do |new_key|
-          next if new_key.nil?
+        keys_to_exist = [] of String
+        max_rank = entries.size
 
-          found_at = result_lines.index do |existing|
-            (parsed = parse_key(existing)) && parsed.blob == new_key.blob
+        key_lines.compact_map { |line| parse_key(line) }.each_with_index do |new_key, index|
+          existing = entries[new_key.blob]?.try(&.entry).as?(ParsedKey)
+          matched = false
+          if existing
+            # A blob match with any field different is re-inserted only for
+            # state=present; for state=absent the blob alone is enough.
+            if !keys_match?(existing, new_key) && present
+              entries.delete(new_key.blob)
+              changed = true
+            else
+              matched = true
+            end
           end
-          if found_at
-            existing = parse_key(result_lines[found_at])
-            next if existing && keys_match?(existing, new_key)
 
-            result_lines.delete_at(found_at)
+          if present
+            keys_to_exist << new_key.blob
+            unless matched
+              entries[new_key.blob] = RankedEntry.new(new_key, max_rank + index)
+              changed = true
+            end
+          elsif existing
+            entries.delete(new_key.blob)
+            changed = true
           end
-          result_lines << serialize(new_key)
-          changed = true
         end
-        changed
-      end
 
-      # Ansible module's exclusive pass: drop every parsed key line whose
-      # blob isn't among the requested keys. Returns the kept lines and
-      # whether any line was dropped.
-      private def self.apply_exclusive(result_lines : Array(String), requested : Array(ParsedKey?)) : {Array(String), Bool}
-        blobs = requested.compact_map { |entry| entry.try(&.blob) }
-        kept = result_lines.reject do |existing|
-          (parsed = parse_key(existing)) && !blobs.includes?(parsed.blob)
+        # exclusive removes EVERY entry (parsed keys, comments, blank and
+        # invalid lines alike) whose dict key isn't a requested blob.
+        if present && exclusive
+          entries.keys.reject { |key| keys_to_exist.includes?(key) }.each do |key|
+            entries.delete(key)
+            changed = true
+          end
         end
-        {kept, kept.size != result_lines.size}
+
+        return {text, false} unless changed
+
+        {serialize(entries), true}
       end
 
       # Ansible module's match: everything but the parse rank - blob (already
-      # equal by lookup), type, option dict (order-insensitive), comment.
+      # equal by lookup), type, option dict (order-insensitive, but repeated
+      # names count), comment.
       private def self.keys_match?(existing : ParsedKey, new_key : ParsedKey) : Bool
         existing.key_type == new_key.key_type &&
-          existing.options == new_key.options &&
+          grouped_options(existing.options) == grouped_options(new_key.options) &&
           existing.comment == new_key.comment
       end
 
-      private def self.canonicalize(lines : Array(String)) : Array(String)
-        lines.map do |existing|
-          (parsed = parse_key(existing)) ? serialize(parsed) : existing
+      # Python dict equality compares a key's list of values, so the same
+      # option names in a different order still compare equal while a
+      # duplicated name does not compare equal to a single one.
+      private def self.grouped_options(options : Array(Tuple(String, String?))) : Hash(String, Array(String?))
+        grouped = {} of String => Array(String?)
+        options.each { |(name, value)| (grouped[name] ||= [] of String?) << value }
+        grouped
+      end
+
+      private def self.parsekeys(text : String) : Hash(String, RankedEntry)
+        entries = {} of String => RankedEntry
+        # String#each_line(chomp: false) keeps each line's own terminator, so
+        # a skipped line can be re-emitted byte-for-byte. (Ansible's
+        # splitlines(True) does the same.)
+        text.each_line(chomp: false).each_with_index do |line, rank|
+          if parsed = parse_key(line)
+            entries[parsed.blob] = RankedEntry.new(parsed, rank)
+          else
+            # parsekey replaces YAML's \# escape before its '#' comment test;
+            # the raw-line fallback in parsekeys does not, so apply it only
+            # for the comment-line shape that goes through parsekey's return.
+            replaced = line.gsub("\\#", "#")
+            raw = replaced.strip.split.first? == "#" ? replaced : line
+            entries[raw] = RankedEntry.new(SkippedLine.new(raw), rank)
+          end
+        end
+        entries
+      end
+
+      private def self.serialize(entries : Hash(String, RankedEntry)) : String
+        # sorted() in the real module is stable over the dict's insertion
+        # order, so ties keep their original order here too.
+        ordered = entries.values.map_with_index { |entry, index| {entry, index} }
+          .sort_by! { |(entry, index)| {entry.rank, index} }
+
+        String.build do |io|
+          ordered.each do |(entry, _index)|
+            case value = entry.entry
+            when ParsedKey
+              option_str = ""
+              unless value.options.empty?
+                option_str = value.options.map do |(name, option_value)|
+                  option_value ? "#{name}=#{option_value}" : name
+                end.join(",") + " "
+              end
+              # The comment-less line really does end with a trailing space in
+              # the Ansible module's output ("...%s %s %s\n" with an empty
+              # comment) - reproduced here byte-for-byte.
+              io << option_str << value.key_type << ' ' << value.blob << ' ' << value.comment << '\n'
+            when SkippedLine
+              # Skipped lines are the module's own raw input line, newline
+              # included (or absent) - never re-rendered.
+              io << value.raw
+            end
+          end
         end
       end
 
@@ -148,15 +205,20 @@ module Krikri
       # known key-type token ends the options prefix, the blob follows it,
       # and everything after the blob is the comment.
       private def self.parse_key(line : String) : ParsedKey?
-        stripped = line.strip
-        return nil if stripped.empty? || stripped.starts_with?("#")
+        # Ansible unescapes YAML's \# before tokenizing.
+        stripped = line.gsub("\\#", "#").strip
+        return nil if stripped.empty?
 
         tokens = stripped.split
+        # shlex's own comment-line test is "first token is exactly #"; a
+        # line like "#foo" falls through to the invalid-line path instead.
+        return nil if tokens.first? == "#"
+
         index = tokens.index { |token| KEY_TYPES.includes?(token) }
         return nil unless index
         return nil if index + 1 >= tokens.size
 
-        options = index > 0 ? parse_options(tokens[0...index].join(" ")) : {} of String => String?
+        options = index > 0 ? parse_options(tokens[0...index].join(" ")) : [] of Tuple(String, String?)
         blob = tokens[index + 1]
         comment = index + 2 < tokens.size ? tokens[(index + 2)..].join(" ") : ""
         ParsedKey.new(options, tokens[index], blob, comment)
@@ -164,15 +226,15 @@ module Krikri
 
       # Mirrors the Ansible module's parseoptions: split on commas that
       # aren't inside quotes, then "k=v" pairs (value kept verbatim,
-      # quotes included) and bare "k" flags.
-      private def self.parse_options(options : String) : Hash(String, String?)
-        parts = split_outside_quotes(options)
-        result = {} of String => String?
-        parts.reject(&.empty?).each do |part|
+      # quotes included) and bare "k" flags. Repeated names are kept, as
+      # the module's keydict keeps them.
+      private def self.parse_options(options : String) : Array(Tuple(String, String?))
+        result = [] of Tuple(String, String?)
+        split_outside_quotes(options).reject(&.empty?).each do |part|
           if eq = part.index('=')
-            result[part[0...eq]] = part[(eq + 1)..]
+            result << {part[0...eq], part[(eq + 1)..]}
           else
-            result[part] = nil
+            result << {part, nil}
           end
         end
         result
@@ -198,24 +260,6 @@ module Krikri
         end
         parts << current.to_s
         parts
-      end
-
-      # Mirrors the Ansible module's serialize: options comma-joined (bare
-      # flags vs k=v) followed by a space, then "type blob comment". The
-      # comment-less line really does end with a trailing space in the
-      # Ansible module's output ("...%s %s %s\n" with an empty comment) -
-      # reproduced here byte-for-byte.
-      private def self.serialize(key : ParsedKey) : String
-        option_str = ""
-        unless key.options.empty?
-          option_str = key.options.map { |name, value| value ? "#{name}=#{value}" : name }.join(",") + " "
-        end
-        "#{option_str}#{key.key_type} #{key.blob} #{key.comment}"
-      end
-
-      private def self.render(lines : Array(String)) : String
-        return "" if lines.empty?
-        lines.join("\n") + "\n"
       end
     end
   end
