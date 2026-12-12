@@ -123,25 +123,27 @@ describe "slurp plugin" do
     result["msg"].as_s.must_include("File not found")
   end
 
-  it "appends CPython's errno text to a missing file's error block text" do
+  # The module hands fail_json's msg and exception (CPython's str(OSError))
+  # over separately: the [ERROR] block's "<msg>: <exception>" join is the
+  # engine's, and the registered result keeps the "(traceback unavailable)"
+  # projection (issues #2624, #2671).
+  it "hands a missing file's errno text over as the exception" do
     missing = tmp_path("does-not-exist-slurp-errno.txt")
 
     result = PluginSpecHelper.run("slurp", {"src" => missing})
 
     result["msg"].as_s.must_equal("File not found: #{missing}")
-    result["_ansible_error_detail"].as_s.must_equal(
-      "File not found: #{missing}: [Errno 2] No such file or directory: '#{missing}'")
+    result["exception"].as_s.must_equal("[Errno 2] No such file or directory: '#{missing}'")
   end
 
-  it "appends CPython's errno text when src is a directory" do
+  it "hands CPython's errno text over when src is a directory" do
     dir = tmp_path("slurp_dir_errno")
     Dir.mkdir_p(dir)
 
     result = PluginSpecHelper.run("slurp", {"src" => dir})
 
     result["msg"].as_s.must_equal("Source is a directory and must be a file: #{dir}")
-    result["_ansible_error_detail"].as_s.must_equal(
-      "Source is a directory and must be a file: #{dir}: [Errno 21] Is a directory: '#{dir}'")
+    result["exception"].as_s.must_equal("[Errno 21] Is a directory: '#{dir}'")
   end
 
   # slurp.py's own `except OSError` classifies by errno and only names
@@ -159,8 +161,7 @@ describe "slurp plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to slurp file: {source}")
-    result["_ansible_error_detail"].as_s.must_equal(
-      "Unable to slurp file: {source}: [Errno 40] Too many levels of symbolic links: '#{loop_path}'")
+    result["exception"].as_s.must_equal("[Errno 40] Too many levels of symbolic links: '#{loop_path}'")
   end
 
   it "reports Ansible's generic errno branch when a path component is a file" do
@@ -171,8 +172,7 @@ describe "slurp plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to slurp file: {source}")
-    result["_ansible_error_detail"].as_s.must_equal(
-      "Unable to slurp file: {source}: [Errno 20] Not a directory: '#{component}/inner.txt'")
+    result["exception"].as_s.must_equal("[Errno 20] Not a directory: '#{component}/inner.txt'")
   end
 
   # Real slurp opens the path and reads it: an unsearchable directory
@@ -191,28 +191,27 @@ describe "slurp plugin" do
 
       result["failed"].as_bool.must_equal(true)
       result["msg"].as_s.must_equal("File is not readable: #{dir}")
-      result["_ansible_error_detail"].as_s.must_equal(
-        "File is not readable: #{dir}: [Errno 13] Permission denied: '#{dir}'")
+      result["exception"].as_s.must_equal("[Errno 13] Permission denied: '#{dir}'")
     ensure
       File.chmod(dir, 0o755)
     end
   end
 
-  # Ansible's message chaining rstrips trailing dots and spaces off the
-  # module msg before appending the exception text (concat_message), while
-  # the fatal JSON keeps the msg verbatim (live-verified vs 2.21.6, issue
-  # #2624).
-  it "chains the errno text with Ansible's own punctuation rules" do
+  # The msg keeps its own trailing dot/space verbatim (the fatal JSON does
+  # too), and the exception text is handed over unwrapped: rstripping the
+  # msg before joining is the shared error composition's job
+  # (ErrorBlock.concat_message), pinned end-to-end by the
+  # 2624-slurp-src-error-paths transcript - live-verified vs 2.21.6, issue
+  # #2624.
+  it "keeps the msg verbatim and the errno text unwrapped" do
     dotted = tmp_path("does-not-exist-slurp.")
     dotted_result = PluginSpecHelper.run("slurp", {"src" => dotted})
     dotted_result["msg"].as_s.must_equal("File not found: #{dotted}")
-    dotted_result["_ansible_error_detail"].as_s.must_equal(
-      "File not found: #{dotted.rchop(".")}: [Errno 2] No such file or directory: '#{dotted}'")
+    dotted_result["exception"].as_s.must_equal("[Errno 2] No such file or directory: '#{dotted}'")
 
     empty_result = PluginSpecHelper.run("slurp", {"src" => ""})
     empty_result["msg"].as_s.must_equal("File not found: ")
-    empty_result["_ansible_error_detail"].as_s.must_equal(
-      "File not found:: [Errno 2] No such file or directory: ''")
+    empty_result["exception"].as_s.must_equal("[Errno 2] No such file or directory: ''")
   end
 
   # AnsibleModule's _handle_aliases writes the alias's value over the

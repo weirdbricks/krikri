@@ -1,0 +1,26 @@
+# Issue #2671 - file.py's refused chown: fail_json(msg='chown failed',
+# exception=ex).
+#
+# procfs refuses a chown of /proc/version for every caller, so the module's
+# set_owner_if_different fail_json's with the caught OSError - display-only in
+# ansible-core 2.21, where the registered result carries the
+# "(traceback unavailable)" projection - and krikri used to register the
+# OSError text. The same shared helper (FileAttrs.syscall_exception) feeds
+# copy/template/lineinfile's owner:/group: failures; their chown sites need an
+# unprivileged runner and a machine-dependent stat block, so they are listed in
+# live/cases.txt instead. /proc/version's stat block is the same on every host
+# (uid 0, gid 0, mode 0444, size 0).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'File #2671.0 owner of a procfs file'
+      ansible.builtin.file:
+        path: /proc/version
+        owner: nobody
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: Dump File #2671.0
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"

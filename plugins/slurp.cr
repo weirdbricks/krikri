@@ -138,15 +138,16 @@ module Krikri
     # fatal JSON keeps the msg verbatim: `src: ""` renders "File not
     # found:: [Errno 2] No such file or directory: ''" and `src: "/nope."`
     # renders "File not found: /nope: [Errno 2] ...: '/nope.'"
-    # (live-verified vs 2.21.6, issue #2624). _ansible_error_detail carries
-    # that block text and is stripped from every result dump.
+    # (live-verified vs 2.21.6, issue #2624). The OSError text rides the
+    # `exception` kwarg and the shared display composition does that join,
+    # like every other plugin's fail_json(exception=ex).
     private def failure_result(src : String, msg : String, errno : Int32 | UInt16 | UInt32 | Nil, strerror : String?) : PluginResult
-      detail = if errno && strerror
-                 "#{msg.rstrip(". ")}: [Errno #{errno}] #{strerror}: '#{src}'"
-               else
-                 msg
-               end
-      PluginResult.new(changed: false, failed: true, msg: msg, _ansible_error_detail: detail)
+      if errno && strerror
+        PluginResult.new(changed: false, failed: true, msg: msg,
+          exception: "[Errno #{errno}] #{strerror}: '#{src}'")
+      else
+        PluginResult.new(changed: false, failed: true, msg: msg)
+      end
     end
 
     # AnsibleModule's _handle_aliases warn()s "Both option src and its alias

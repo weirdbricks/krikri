@@ -3692,10 +3692,41 @@ module Krikri
         hash["changed"] = JSON::Any.new(false)
       end
 
+      project_module_exception(hash)
+
       hash["warnings"] = warnings if warnings
       hash["deprecations"] = deprecations if deprecations
 
       JSON::Any.new(hash)
+    end
+
+    # A module's caught exception, as ansible-core 2.21 registers it.
+    #
+    # fail_json(exception=ex) no longer puts the exception's text in the
+    # result: the module sends a message-chain event and the CONTROLLER
+    # projects that to the literal "(traceback unavailable)" for every
+    # result key, unless DISPLAY_TRACEBACK asks for a traceback
+    # (ansible/_internal/_templating/_transform.py's error_summary). The
+    # cause chain still reaches the [ERROR] block, which composes its
+    # "<msg>: <exception text>" line from the event. A `stat:` on a path
+    # whose component is a file, or a `file:/copy:/template:` whose chown
+    # is refused, registered krikri's OSError text where real registers the
+    # placeholder (issue #2671).
+    #
+    # krikri's plugins hand the text over under `exception` - the key real
+    # fail_json names it by - so project it once here, at the single point
+    # every module result passes through. The value is replaced IN PLACE so
+    # the key order the plugin registered survives, and the text moves to
+    # the display-only `_ansible_error_exception` key ResultDisplay
+    # composes the block from (register:/when: never see an `_ansible_*`
+    # key - the executor strips them).
+    private def self.project_module_exception(hash : Hash(String, JSON::Any)) : Nil
+      return unless hash["failed"]?.try(&.as_bool?)
+      detail = hash["exception"]?.try(&.as_s?) || return
+      return if detail.empty? || detail == "(traceback unavailable)"
+
+      hash["_ansible_error_exception"] = JSON::Any.new(detail)
+      hash["exception"] = JSON::Any.new("(traceback unavailable)")
     end
 
     # Reads become:/become_user: back out of the config JSON (embedded by
