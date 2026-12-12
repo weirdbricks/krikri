@@ -83,6 +83,29 @@ describe "ad-hoc result-dict shape (real-Ansible parity)" do
       normalized["changed"].as_bool.must_equal(false)
       expect(falsey?(normalized["failed"]?.try(&.as_bool))).must_equal(true)
     end
+
+    # fail_json(exception=ex) registers ansible-core 2.21's
+    # "(traceback unavailable)" projection, never the exception's text - the
+    # text is display-only and rides the `_ansible_error_exception` key the
+    # [ERROR] block composes from (issue #2671).
+    it "projects a caught exception to ansible 2.21's placeholder and keeps its text display-only" do
+      normalized = Krikri::PluginManager.normalize_module_result(JSON.parse(
+        %({"changed": false, "failed": true, "exception": "[Errno 20] Not a directory: b'/proc/version/x'", "msg": "Not a directory"})))
+
+      normalized["exception"].as_s.must_equal("(traceback unavailable)")
+      normalized["_ansible_error_exception"].as_s.must_equal("[Errno 20] Not a directory: b'/proc/version/x'")
+      normalized["msg"].as_s.must_equal("Not a directory")
+      normalized.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "_ansible_error_exception"])
+    end
+
+    it "leaves the placeholder and the projection idempotent on a re-normalized result" do
+      once = Krikri::PluginManager.normalize_module_result(JSON.parse(
+        %({"changed": false, "failed": true, "exception": "[Errno 1] Operation not permitted: b'/proc/version'", "msg": "chown failed"})))
+      twice = Krikri::PluginManager.normalize_module_result(once)
+
+      twice["exception"].as_s.must_equal("(traceback unavailable)")
+      twice["_ansible_error_exception"].as_s.must_equal("[Errno 1] Operation not permitted: b'/proc/version'")
+    end
   end
 
   describe "ResultDisplay.adhoc_result_json" do

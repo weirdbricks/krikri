@@ -214,6 +214,13 @@ module Krikri
       # registered key ORDER differs, which PluginResult#key_order (or the
       # _ansible_key_order marker TaskExecutor#register_result applies)
       # covers, not its presence.
+      #
+      # A plugin that caught an exception (fail_json(exception=ex)) sets the
+      # `exception` kwarg to ex's text, which overwrites this placeholder in
+      # the wire result; PluginManager.normalize_module_result then projects
+      # the placeholder back and routes the text to the display-only
+      # `_ansible_error_exception` key, so the registered result and the
+      # [ERROR] block both match ansible-core 2.21 (issue #2671).
       result["exception"] = "(traceback unavailable)" if @failed
       # Ansible's module protocol only adds
       # `failed`/`msg` to the result dict on a fail_json exit - a

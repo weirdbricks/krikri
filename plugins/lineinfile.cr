@@ -953,15 +953,9 @@ module Krikri
     # "chgrp failed" msg, that path's stat block grafted on by
     # fail_json's add_path_info (uid/gid/owner/group/mode/state/size), and -
     # chown only, basic.py throws the OSError away for chgrp - the str(OSError)
-    # text in the [ERROR] block after the msg.
-    #
-    # The wire result's `exception` key is the "(traceback unavailable)"
-    # projection 2.19+ renders for a module exception summary unless
-    # tracebacks are enabled (ansible/_internal/_templating/_transform.py's
-    # error_summary), never the OSError text itself; that text reaches the
-    # [ERROR] block through the internal `_ansible_error_exception` key,
-    # which the executor strips from the registered result - the convention
-    # ResultDisplay and py_module.cr share.
+    # text in the [ERROR] block after the msg. The text rides the `exception`
+    # kwarg like every other plugin's; the engine's projection turns it into
+    # the registered placeholder (see PluginManager.normalize_module_result).
     private def attr_syscall_failure(path : String, attr : PluginHelpers::FileAttrs::Attr, ex : File::Error) : PluginResult
       failure = PluginResult.new(
         changed: false,
@@ -969,9 +963,8 @@ module Krikri
         msg: PluginHelpers::FileAttrs.syscall_msg(attr),
         path: path
       )
-      failure.extra["exception"] = JSON::Any.new("(traceback unavailable)")
       if exception = PluginHelpers::FileAttrs.syscall_exception(attr, path, ex)
-        failure.extra["_ansible_error_exception"] = JSON::Any.new(exception)
+        failure.extra["exception"] = JSON::Any.new(exception)
       end
       add_path_info(failure, path)
       failure

@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Stat #2671.0 a path whose component is a file] ***************************
+[ERROR]: Task failed: Module failed: Not a directory: [Errno 20] Not a directory: b'/proc/version/x'
+Origin: <WORK>/playbook.yml:15:7
+
+13   gather_facts: false
+14   tasks:
+15     - name: 'Stat #2671.0 a path whose component is a file'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Not a directory"}
+...ignoring
+
+TASK [Dump Stat] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Not a directory\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
