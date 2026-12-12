@@ -23,6 +23,9 @@ trigger than the role hit - which is why closed divergences kept coming back
   env.txt          optional, one NAME=value per line; overrides the harness
                    environment for a case that depends on the RUNNING
                    process's own variables (e.g. a PATH with no rsync)
+  umask.txt        optional, one octal umask (e.g. 002); runs the engine child
+                   under it, for a case whose file-mode state depends on the
+                   process umask (archive's new dest, issue #2545)
   always-fail      optional stub transport: an inventory points a dead ssh
                    host's ansible_ssh_executable at it (1681/1687/1688/1704)
   expected.out     real ansible-playbook's transcript, `<WORK>`-normalized
@@ -126,6 +129,11 @@ the normalized transcript to `expected.out`. Capture rules:
   `Krikri::DivergenceCase.env_overrides`, so the recording and every replay
   agree. Keep the pin absolute and machine-independent (a nonexistent directory
   for "not installed"), never a copy of the developer's PATH.
+- A case whose trigger is the process umask (a module's newly created file is
+  0666 & ~umask, issue #2545's archive dest mode) pins it in `umask.txt`, one
+  octal value like `002`. Both capture and replay apply it to the engine child
+  only - never to the suite process - through `Krikri::DivergenceCase.run_command`,
+  so a developer's own shell umask can neither make nor mask the divergence.
 - A case may not mutate the machine: everything it writes stays inside the
   scratch tree, and `--check`/read-only modules are used wherever the real role
   would touch system state. Cases that genuinely need package/service/crontab/
