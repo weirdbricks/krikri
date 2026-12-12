@@ -1,0 +1,22 @@
+#!/bin/sh
+# A fake `docker` CLI for this case. It answers the two probes
+# docker_compose_v2_pull makes before it touches the project - DockerCLIClient's
+# `version --format '{{ json . }}'` and the compose plugin's
+# `compose version --format json` - and echoes the whole pull invocation back
+# on stdout, which is what pins the argv the module actually builds.
+echoed="$*"
+if [ "$1" = "--host" ]; then shift 2; fi
+case "$1" in
+  version)
+    printf '%s\n' '{"Client": {"Version": "27.0.0", "ApiVersion": "1.46"}, "Server": {"Version": "27.0.0", "ApiVersion": "1.46"}}'
+    exit 0
+    ;;
+  compose)
+    shift
+    if [ "$1" = "version" ]; then
+      printf '%s\n' '{"version": "2.27.0"}'
+      exit 0
+    fi
+    ;;
+esac
+printf '%s\n' "$echoed"
