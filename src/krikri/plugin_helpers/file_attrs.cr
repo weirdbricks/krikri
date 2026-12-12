@@ -121,21 +121,15 @@ module Krikri
         changed = false
 
         if owner = @params["owner"]?
-          uid = resolve_owner_uid(owner)
-          if before_uid(path) != uid
-            failure = chown(path, uid)
-            return {false, failure} if failure
-            changed = true
-          end
+          owner_changed, failure = apply_named_attr(path, Attr::Owner, owner, before_uid(path))
+          return {false, failure} if failure
+          changed = changed || owner_changed
         end
 
         if group = @params["group"]?
-          gid = resolve_group_gid(group)
-          if before_gid(path) != gid
-            failure = chgrp(path, gid)
-            return {false, failure} if failure
-            changed = true
-          end
+          group_changed, failure = apply_named_attr(path, Attr::Group, group, before_gid(path))
+          return {false, failure} if failure
+          changed = changed || group_changed
         end
 
         if mode = @params["mode"]?
@@ -153,6 +147,23 @@ module Krikri
         end
 
         {changed, nil}
+      end
+
+      # One owner:/group: value against the path's current id, basic.py's
+      # set_owner_if_different/set_group_if_different pair. The lookup
+      # fails the task with fail_json(path=..., msg=...), whose
+      # add_path_info grafts the stat block onto the result (issue #2546:
+      # ini_file and the other FileAttrs users reported the msg alone).
+      private def apply_named_attr(path : String, kind : Attr, name : String, current : Int32?) : {Bool, PluginResult?}
+        target = begin
+          kind.owner? ? resolve_owner_uid(name) : resolve_group_gid(name)
+        rescue ex : OwnerLookupFailure
+          return {false, file_attr_lookup_failure(path, ex)}
+        end
+        return {false, nil} if current == target
+        failure = kind.owner? ? chown(path, target) : chgrp(path, target)
+        return {false, failure} if failure
+        {true, nil}
       end
 
       # Ansible parses ANY all-digit mode string as octal, leading zero or

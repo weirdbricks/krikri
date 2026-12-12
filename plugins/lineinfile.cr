@@ -923,7 +923,13 @@ module Krikri
     # parity review: a non-root task with owner:/group:).
     private def apply_owner_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless owner = @params["owner"]?
-      uid = resolve_owner_uid(owner)
+      uid = begin
+        resolve_owner_uid(owner)
+      rescue ex : OwnerLookupFailure
+        # basic.py's fail_json(path=..., msg='chown failed: failed to look
+        # up user ...') carries the path's stat block too (issue #2546).
+        return {false, file_attr_lookup_failure(path, ex)}
+      end
       return {false, nil} if info.owner_id.to_s == uid.to_s
       return {true, nil} if check_mode
 
@@ -937,7 +943,11 @@ module Krikri
 
     private def apply_group_attr(path : String, info : File::Info, check_mode : Bool) : {Bool, PluginResult?}
       return {false, nil} unless group = @params["group"]?
-      gid = resolve_group_gid(group)
+      gid = begin
+        resolve_group_gid(group)
+      rescue ex : OwnerLookupFailure
+        return {false, file_attr_lookup_failure(path, ex)}
+      end
       return {false, nil} if info.group_id.to_s == gid.to_s
       return {true, nil} if check_mode
 
