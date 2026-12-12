@@ -451,7 +451,11 @@ describe "uri plugin" do
 
   it "form-encodes a dict body under body_format: form-urlencoded" do
     result = PluginSpecHelper.run("uri", {
-      "url" => "#{URI_BASE}/form", "method" => "POST", "body" => %({"x":"1","y":"hello world"}),
+      # A container body rides the wire under the parser's native marker (see
+      # parse_module_params's uri body branch); a plain string body is sent
+      # verbatim by form_urlencoded and must not be re-encoded.
+      "url" => "#{URI_BASE}/form", "method" => "POST",
+      "body" => Krikri::NON_STRING_PARAM_PREFIX + %({"x":"1","y":"hello world"}),
       "body_format" => "form-urlencoded", "return_content" => "true",
     })
     content = result["content"].as_s
@@ -516,8 +520,11 @@ describe "uri plugin" do
   it "does not follow a redirect when follow_redirects: none" do
     result = PluginSpecHelper.run("uri", {"url" => "#{URI_BASE}/redirect", "follow_redirects" => "none"})
     result["status"].as_i.must_equal(302)
-    result["location"].as_s.must_equal("/text")
+    # uri.py urljoin()s the Location header against the masked request URL,
+    # so a relative Location is reported absolute (live-verified vs 2.21.6).
+    result["location"].as_s.must_equal("#{URI_BASE}/text")
     result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Status code was 302 and not [200]: HTTP Error 302: Found")
   end
 
   # urllib's HTTPRedirectHandler enforces max_redirections by raising an

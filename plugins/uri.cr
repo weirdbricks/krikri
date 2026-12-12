@@ -14,6 +14,8 @@ require "../src/krikri/plugin_helpers/url_preflight"
 require "../src/krikri/plugin_helpers/url_mask"
 require "../src/krikri/plugin_helpers/socket_connect"
 require "../src/krikri/plugin_helpers/fetch_url_failure"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
+require "../src/krikri/python_literal"
 
 module Krikri
   # uri plugin (ansible.builtin.uri) - makes an HTTP request (API calls,
@@ -65,6 +67,14 @@ module Krikri
 
     MAX_REDIRECTS = 10
 
+    # ansible.builtin.uri's NO_MODIFY_KEYS: the top-level (and nested) keys
+    # sanitize_keys leaves NAMED as they are. Their VALUES are still run
+    # through remove_values (live-verified vs 2.21.6: content_type keeps its
+    # key while "application/json" becomes "********pplic********tion/json").
+    NO_MODIFY_KEYS   = %w[msg exception warnings deprecations failed skipped changed rc stdout stderr elapsed path location content_type]
+    NO_LOG_REDACTION = "********"
+    NO_LOG_SENTINEL  = "VALUE_SPECIFIED_IN_NO_LOG_PARAMETER"
+
     # urllib's http_error_302 raises an HTTPError when the redirect budget
     # runs out, carrying the last redirect's status code and the "infinite
     # loop" wording fetch_url turns into info['msg'] - not a -1 connection
@@ -73,10 +83,21 @@ module Krikri
     class RedirectLoopError < Exception
       getter status_code : Int32
       getter headers : HTTP::Headers
+      # fetch_url's HTTPError leg stores e.read() on info['body']; uri.py's
+      # maybe_output decides later whether that body reaches the result.
+      getter body : String
 
-      def initialize(@status_code : Int32, reason : String, @headers : HTTP::Headers)
+      def initialize(@status_code : Int32, reason : String, @headers : HTTP::Headers, @body : String)
         super("HTTP Error #{@status_code}: The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\n#{reason}")
       end
+    end
+
+    # A socket timeout AFTER the connection was established: urllib raises
+    # it past its URLError wrapper, so fetch_url's OSError branch words the
+    # whole message "Connection failure: <str(ex)>" (urls.py). It is not the
+    # connect timeout, a URLError whose msg reads "<urlopen error timed
+    # out>" - see #request.
+    class ReadTimeoutError < Exception
     end
 
     def execute : PluginResult
@@ -180,20 +201,22 @@ module Krikri
       # command's (exist → skip / not-exist → skip). Real uri.py exits
       # with a stdout (not msg!) field - live-verified result shape:
       # {changed: false, stdout: "skipped, since '/etc/hostname' exists",
-      # stdout_lines: [...]}. The same text is also carried in msg here
-      # (PluginResult always emits one) but roles read `stdout`.
+      # stdout_lines: [...]} and NO msg - uri.py's exit_json only passes
+      # stdout/changed, the controller derives stdout_lines and backfills
+      # failed, so an added msg would be an extra key (live-verified vs
+      # 2.21.6).
       if creates = @params["creates"]?
         creates_path = expand_tilde(creates)
         if File.exists?(creates_path)
           skip_text = "skipped, since '#{creates_path}' exists"
-          return PluginResult.new(changed: false, failed: false, msg: skip_text, stdout: skip_text, stdout_lines: [skip_text])
+          return PluginResult.new(changed: false, failed: false, stdout: skip_text, stdout_lines: [skip_text])
         end
       end
       if removes = @params["removes"]?
         removes_path = expand_tilde(removes)
         unless File.exists?(removes_path)
           skip_text = "skipped, since '#{removes_path}' does not exist"
-          return PluginResult.new(changed: false, failed: false, msg: skip_text, stdout: skip_text, stdout_lines: [skip_text])
+          return PluginResult.new(changed: false, failed: false, stdout: skip_text, stdout_lines: [skip_text])
         end
       end
 
@@ -258,127 +281,131 @@ module Krikri
          )
         return preflight_failure_result(failure, url, status_codes)
       end
+      # The response assembly below also runs for an HTTPError: urllib
+      # raises for every status it has no handler for (a 3xx it did not
+      # follow, a 304, every >= 400), fetch_url catches it as an HTTPError
+      # leg carrying that status/reason/headers/body, and uri.py still
+      # builds its resp from it - so a status the task lists in status_code
+      # SUCCEEDS with msg "HTTP Error N: <reason>" (live-verified vs 2.21.6,
+      # including the redirect-over-limit HTTPError urllib raises).
+      redirected = false
+      final_url = url
+      reason = ""
+      http_error_info_msg = nil
       begin
         status, headers, body, redirected, final_url, reason = request(url, method, username, password, src_body, last_mod_time: last_mod_time, cookie_acc: cookie_acc)
       rescue ex
-        # urllib's redirect handler raises an HTTPError when the redirect
-        # budget runs out: fetch_url catches it as status=<redirect code>
-        # with its "infinite loop" msg, so uri.py reports a real status
-        # (e.g. 302), not the -1 connection-failure shape.
         if loop_error = ex.as?(RedirectLoopError)
-          return redirect_loop_failure_result(loop_error, url, status_codes, start)
-        end
-        # A scheme Ansible's urllib has no handler for never reaches uri.py's
-        # resp assembly - urlopen raises URLError("unknown url type: X")
-        # and fetch_url turns it into the status -1 shape. Schemes urllib
-        # DOES open (file:, data:) hit the opposite wall: the response
-        # carries no HTTP status, so uri.py's `resp['status'] =
-        # int(resp['status'])` crashes the module with int()'s own
-        # TypeError text (live-verified vs 2.19.11 for file:///etc/hostname -
-        # the registered result is exactly {failed, changed, exception, msg}
-        # with that message, and no url/status/elapsed/redirected at all).
-        # ftp(s) keeps its krikri-side failure: Ansible would attempt the FTP
-        # protocol itself, which this engine does not implement.
-        scheme = begin
-          URI.parse(url).scheme.try(&.downcase) || ""
-        rescue
-          ""
-        end
-        case scheme
-        when "file", "data"
-          return PluginResult.module_crash(
-            "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
-            key_order: ["failed", "changed", "exception", "msg"],
-            include_detail: false,
-          )
-        when "http", "https", "ftp"
-          # fall through to the ordinary failure shapes below
+          status = loop_error.status_code
+          headers = loop_error.headers
+          body = loop_error.body
+          http_error_info_msg = loop_error.message
         else
+          # A scheme Ansible's urllib has no handler for never reaches uri.py's
+          # resp assembly - urlopen raises URLError("unknown url type: X")
+          # and fetch_url turns it into the status -1 shape. Schemes urllib
+          # DOES open (file:, data:) hit the opposite wall: the response
+          # carries no HTTP status, so uri.py's `resp['status'] =
+          # int(resp['status'])` crashes the module with int()'s own
+          # TypeError text (live-verified vs 2.19.11 for file:///etc/hostname -
+          # the registered result is exactly {failed, changed, exception, msg}
+          # with that message, and no url/status/elapsed/redirected at all).
+          # ftp(s) keeps its krikri-side failure: Ansible would attempt the FTP
+          # protocol itself, which this engine does not implement.
+          scheme = begin
+            URI.parse(url).scheme.try(&.downcase) || ""
+          rescue
+            ""
+          end
+          case scheme
+          when "file", "data"
+            return PluginResult.module_crash(
+              "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'",
+              key_order: ["failed", "changed", "exception", "msg"],
+              include_detail: false,
+            )
+          when "http", "https", "ftp"
+            # fall through to the ordinary failure shapes below
+          else
+            return failed_request_result(
+              "Status code was -1 and not #{status_codes}: Request failed: <urlopen error unknown url type: #{scheme}>", url, start)
+          end
+          # Ansible's uri result ALWAYS carries a status field, even when
+          # the request dies before any HTTP response: its fetch_url() info
+          # dict is initialized with status=-1 and stays there on connection
+          # failures (refused/DNS/timeout). Omitting it here turned a role's
+          # `when: r.status == 200` into a hard "object has no attribute
+          # 'status'" evaluation error instead of a normal skip
+          # (levonet.ci_registry_rm_container divergence).
+          # The same failed result carries content: "" - real uri.py merges
+          # fetch_url's body ('' when there was no response) into resp before
+          # fail_json - but ONLY when return_content asked for it (uri.py's
+          # own fail_json(content=u_content, **uresp) vs fail_json(**uresp)),
+          # live-verified against ansible-core 2.19: a return_content: false
+          # connection-refused result is {"status": -1, "elapsed": 0,
+          # "msg": "Status code was -1 and not [200]: Request failed: ...",
+          # "redirected": false} with no content key, and the
+          # return_content: true one adds "content": "" (a role's
+          # failed_when reading the registered result's .content,
+          # geerlingguy.node_exporter's "'Metrics' not in
+          # metrics_output.content", round 970310, needs exactly that).
+          # What follows "Request failed: " is urllib's own wording: a refused
+          # connect reads "<urlopen error [Errno 111] Connection refused>"
+          # (live-verified against ansible-core 2.19.11), which `request` has
+          # already rebuilt from a re-probe - Crystal's connect reports the
+          # wrong errno for it.
+          #
+          # A socket abort is the exception: urls.py words those itself
+          # ("Connection failure: <str(ex)>"), so fetch_url's info['msg'] is
+          # neither a URLError nor wrapped in "Request failed: " - the same
+          # text get_url reports for the same host (live-verified vs 2.21.6:
+          # "Status code was -1 and not [200]: Connection failure: Remote end
+          # closed connection without response"). A post-connect read timeout
+          # is the same OSError leg ("Connection failure: timed out").
           return failed_request_result(
-            "Status code was -1 and not #{status_codes}: Request failed: <urlopen error unknown url type: #{scheme}>", url, start)
+            "Status code was -1 and not #{status_codes}: #{fetch_url_msg(ex)}", url, start)
         end
-        # Ansible's uri result ALWAYS carries a status field, even when
-        # the request dies before any HTTP response: its fetch_url() info
-        # dict is initialized with status=-1 and stays there on connection
-        # failures (refused/DNS/timeout). Omitting it here turned a role's
-        # `when: r.status == 200` into a hard "object has no attribute
-        # 'status'" evaluation error instead of a normal skip
-        # (levonet.ci_registry_rm_container divergence).
-        # The same failed result carries content: "" - real uri.py merges
-        # fetch_url's body ('' when there was no response) into resp before
-        # fail_json - but ONLY when return_content asked for it (uri.py's
-        # own fail_json(content=u_content, **uresp) vs fail_json(**uresp)),
-        # live-verified against ansible-core 2.19: a return_content: false
-        # connection-refused result is {"status": -1, "elapsed": 0,
-        # "msg": "Status code was -1 and not [200]: Request failed: ...",
-        # "redirected": false} with no content key, and the
-        # return_content: true one adds "content": "" (a role's
-        # failed_when reading the registered result's .content,
-        # geerlingguy.node_exporter's "'Metrics' not in
-        # metrics_output.content", round 970310, needs exactly that).
-        # What follows "Request failed: " is urllib's own wording: a refused
-        # connect reads "<urlopen error [Errno 111] Connection refused>"
-        # (live-verified against ansible-core 2.19.11), which `request` has
-        # already rebuilt from a re-probe - Crystal's connect reports the
-        # wrong errno for it.
-        #
-        # A socket abort is the exception: urls.py words those itself
-        # ("Connection failure: <str(ex)>"), so fetch_url's info['msg'] is
-        # neither a URLError nor wrapped in "Request failed: " - the same
-        # text get_url reports for the same host (live-verified vs 2.21.6:
-        # "Status code was -1 and not [200]: Connection failure: Remote end
-        # closed connection without response").
-        return failed_request_result(
-          "Status code was -1 and not #{status_codes}: #{fetch_url_msg(ex)}", url, start)
       end
       elapsed = (Time.instant - start).total_seconds.to_i
 
       failed = !status_codes.includes?(status)
-      # Real failure msgs carry urllib's own HTTPError string as a suffix
-      # (fetch_url catches the HTTPError and stuffs str(e) into info['msg'],
-      # and uri.py formats 'Status code was %s and not %s: %s') -
-      # live-verified: "Status code was 404 and not [200]: HTTP Error 404:
-      # Not Found". urllib raises HTTPError for every status it has no
-      # handler for - not just 4xx/5xx but also a 304 (no handler exists
-      # for it), live-verified: a 304-in-status_code run succeeds with msg
-      # "HTTP Error 304: Not Modified", and a 304 NOT in status_code fails
-      # with "Status code was 304 and not [200]: HTTP Error 304: Not
-      # Modified". Every other out-of-list status went through fetch_url's
-      # success path, so info['msg'] is its own "OK (N bytes)" byte count
-      # (live-verified vs 2.21.6: a 200 not in [201] fails with "Status
-      # code was 200 and not [201]: OK (85 bytes)") - dropping that suffix
-      # left the failure message truncated.
-      # The count is the response's Content-Length HEADER, not the body's
-      # size (real: `r.headers.get('Content-Length', 'unknown')`): a gzip
-      # response decodes to a different length than the header names
-      # (live-verified vs 2.21.6: a 14-byte body sent gzip reports
-      # "OK (34 bytes)"), and a chunked response carries no header at all,
-      # which real renders as "OK (unknown bytes)".
-      content_length = headers["Content-Length"]?
-      default_msg = status >= 400 || status == 304 ? "HTTP Error #{status}: #{http_reason(status, reason)}" : "OK (#{content_length || "unknown"} bytes)"
-      msg = if failed
-              "Status code was #{status} and not #{status_codes}: #{default_msg}"
-            elsif status == 304
-              default_msg
-            else
-              "OK (#{content_length || "unknown"} bytes)"
-            end
-
-      changed = false
-      # urllib raises HTTPError for every response it cannot hand back as a
-      # success - a 3xx it did not follow (no Location, redirects off, a
-      # non-GET/HEAD method under follow_redirects: safe), a 304, and every
-      # >= 400 - and fetch_url's error leg updates only msg/body/status,
-      # never the `url` its info dict was seeded with. So a task that failed
-      # reports the ORIGINAL request url (never the redirect target), and
-      # redirected: false, because that seeded url is exactly the masked
-      # request url the comparison uses - even when the redirect leading to
-      # the error WAS followed (issue #2495: us.archive.ubuntu.com answers
-      # 301 /ubuntu -> /ubuntu/ and then 403, so real reports the bare
-      # /ubuntu with redirected: false where krikri reported the redirect
-      # target with redirected: true).
+      # urllib raises HTTPError for every status it has no handler for - not
+      # just 4xx/5xx but also a 3xx it did not follow (no Location, redirects
+      # off, a non-GET/HEAD method under follow_redirects: safe) and a 304 -
+      # and fetch_url's error leg updates only msg/body/status, never the
+      # `url` its info dict was seeded with. So a task that failed reports the
+      # ORIGINAL request url (never the redirect target), and redirected:
+      # false, because that seeded url is exactly the masked request url the
+      # comparison uses - even when the redirect leading to the error WAS
+      # followed (issue #2495: us.archive.ubuntu.com answers 301 /ubuntu ->
+      # /ubuntu/ and then 403, so real reports the bare /ubuntu with
+      # redirected: false where krikri reported the redirect target with
+      # redirected: true). That leg is also the one whose msg is urllib's own
+      # str(HTTPError) - "HTTP Error 404: Not Found" - which uri.py appends
+      # after "Status code was ..."; the success leg's msg is the byte count
+      # from the Content-Length HEADER ("OK (N bytes)", "OK (unknown bytes)"
+      # when chunked), not the decoded body's size (a gzip response reports
+      # its compressed length, live-verified vs 2.21.6).
       http_error_leg = status >= 300
-      result = PluginResult.new(changed: changed, failed: failed, msg: msg,
+      return_content = true?(@params["return_content"]?)
+      maybe_json = json_content_type?(headers)
+      # uri.py's maybe_output decides whether the body is actually READ: only
+      # then does the module's content come from info['body'] (the HTTPError
+      # leg already consumed and closed the response stream, so a read there
+      # always falls back to that stored body); otherwise content is the
+      # response object itself. That is why an HTTPError whose status the task
+      # accepts, without return_content/json, keeps fetch_url's `body` key in
+      # the result.
+      maybe_output = maybe_json || return_content || failed
+      content_length = headers["Content-Length"]?
+      info_msg = if http_error_leg
+                   http_error_info_msg || "HTTP Error #{status}: #{http_reason(status, reason)}"
+                 else
+                   "OK (#{content_length || "unknown"} bytes)"
+                 end
+      msg = failed ? "Status code was #{status} and not #{status_codes}: #{info_msg}" : info_msg
+
+      result = PluginResult.new(changed: false, failed: failed, msg: msg,
         url: http_error_leg ? masked_url : final_url, status: status)
 
       if dest_param = @params["dest"]?
@@ -398,7 +425,13 @@ module Krikri
           # changed: stays false) is what makes the warm rerun of a
           # dest: fetch idempotent - that header comes from the
           # last_mod_time computed before the request above.
-          write_dest(dest, body)
+          # The bytes write_file receives: the READ content when maybe_output
+          # asked for it, otherwise the still-unread response for a success
+          # leg - and for an HTTPError leg the already-consumed response
+          # object, which copyfileobj turns into a zero-byte file
+          # (live-verified vs 2.21.6: a 404 listed in status_code with dest:
+          # leaves an empty file).
+          write_dest(dest, maybe_output || !http_error_leg ? body : "")
           result.changed = true
           apply_file_attributes(dest)
         end
@@ -421,7 +454,14 @@ module Krikri
       # The HTTPError leg never leaves redirected: false: its info['url'] IS
       # the masked request url, so the comparison cannot come out true.
       apply_response_extras(result, headers, body,
-        http_error_leg ? false : (redirected || final_url != masked_url))
+        http_error_leg ? false : (redirected || final_url != masked_url), maybe_json, masked_url)
+      # fetch_url's HTTPError leg keeps the error body under info['body']
+      # unless uri.py's content read popped it (only when maybe_output ran),
+      # so a task accepting an error status without asking for content
+      # registers a `body` key carrying that raw body (live-verified vs
+      # 2.21.6). An invalid-UTF-8 body is refused at serialization, exactly
+      # like the content key below.
+      result.extra["body"] = JSON::Any.new(body) if http_error_leg && !maybe_output
       # Real fetch_url parses the cookie jar into
       # the result on every response urllib returns normally: cookies
       # (name -> value dict) and cookies_string ("name=value; name2=value2"),
@@ -429,12 +469,11 @@ module Krikri
       # Live-verified against ansible-core 2.19.11: values are kept raw
       # (a quoted value stays quoted in both keys), response order is
       # kept, and the two keys land between the transmogrified response
-      # headers and msg. The HTTPError leg of fetch_url (any status
-      # urllib raises for: 4xx/5xx and 304) never populates the jar
-      # keys, so a failed or 304 result carries neither - hence the
-      # status guard (a sub-400 status NOT in status_code still gets
-      # them, exactly like Ansible's fail_json(**uresp) path).
-      if status < 400 && status != 304
+      # headers and msg. The HTTPError leg never populates the jar keys
+      # (it catches before the cookie processor sees the response), so a
+      # 3xx/304/4xx result carries neither - even when the task accepts
+      # that status.
+      if !http_error_leg
         cookie_dict = {} of String => JSON::Any
         cookie_acc.each { |(name, value)| cookie_dict[name] = JSON::Any.new(value) }
         result.extra["cookies_string"] = JSON::Any.new(cookie_dict.map { |name, value| "#{name}=#{value}" }.join("; "))
@@ -444,24 +483,50 @@ module Krikri
       # `{{ r | to_json }}`): content (only with return_content -
       # exit_json's/fail_json's leading kwarg), redirected, url, status,
       # then EVERY response header transmogrified in response order, then
-      # msg, elapsed, changed, path (dest:), json (json body - appended
-      # after path by uresp), then add_path_info's stat block. The response
-      # headers vary per server, so the order list is built per request.
-      # A failing status keeps the same order - uri.py builds `uresp` from
-      # one resp dict whichever branch formats it, so fail_json's kwargs
-      # arrive in exactly the exit_json sequence (live-verified vs 2.21.6,
-      # issue #2495).
+      # msg, body (the HTTPError leg's stored body), elapsed, changed, path
+      # (dest:), json (json body - appended after path by uresp), then
+      # add_path_info's stat block. The response headers vary per server, so
+      # the order list is built per request. A failing status keeps the same
+      # order - uri.py builds `uresp` from one resp dict whichever branch
+      # formats it, so fail_json's kwargs arrive in exactly the exit_json
+      # sequence (live-verified vs 2.21.6, issue #2495).
       order = [] of String
       order << "content" if result.extra.has_key?("content")
       order += ["redirected", "url", "status"]
       headers.each { |name, _| order << name.gsub("-", "_").downcase }
       order << "cookies_string" if result.extra.has_key?("cookies_string")
       order << "cookies" if result.extra.has_key?("cookies")
-      order += ["msg", "elapsed", "changed"]
+      order << "msg"
+      order << "body" if result.extra.has_key?("body")
+      order += ["elapsed", "changed"]
       order << "path" if result.extra.has_key?("path")
       order << "json" if result.extra.has_key?("json")
       order += ["uid", "gid", "owner", "group", "mode", "state", "secontext", "size"]
       result.key_order = order
+      # uri.py's sanitize_keys + AnsibleModule._return_formatted's
+      # remove_values, both keyed off the module's no_log params (only
+      # url_password carries no_log). sanitize_keys renames result KEYS
+      # (NO_MODIFY_KEYS exempt) and remove_values rewrites every string,
+      # int and float VALUE - content included (live-verified vs 2.21.6:
+      # url_password: a turns "status" into "st********tus",
+      # "application/json" into "********pplic********tion/json", the url
+      # value into "htt********://..." and the json body key "a" into
+      # VALUE_SPECIFIED_IN_NO_LOG_PARAMETER).
+      unless no_log_secrets.empty?
+        msg = sanitize_no_log!(result, msg)
+        result.msg = msg
+      end
+      # ansible-core 2.21 refuses to deserialize a module result string that
+      # still carries surrogateescape's lone surrogates. The two emitters are
+      # the return_content body and the HTTPError leg's stored `body`, whose
+      # raw bytes to_text()s into surrogates (live-verified vs 2.21.6). The
+      # refusal replaces the whole result, but only after dest: was written.
+      refusal_body = return_content || (http_error_leg && !maybe_output) ? body : nil
+      if (raw = refusal_body) && !raw.valid_encoding?
+        if refusal = PluginHelpers::StrictUtf8Response.refusal_result(raw.to_slice)
+          return refusal
+        end
+      end
       result
     end
 
@@ -470,16 +535,19 @@ module Krikri
     # module (a SHA1 comparison gates only the physical atomic_move,
     # not the reported `changed:` - see the dest: block in #execute for
     # the live-verified semantics).
-    private def write_dest(dest : String, body : String) : Bool
-      return false if File.exists?(dest) && File.read(dest) == body
+    private def write_dest(dest : String, content : String) : Bool
+      return false if File.exists?(dest) && File.read(dest) == content
 
-      File.write(dest, body)
+      creating = !File.exists?(dest)
+      File.write(dest, content)
+      # AnsibleModule.atomic_move resets a NEWLY created dest to
+      # 0666 & ~umask (the mkstemp temp it renames from is 0600); an
+      # existing dest keeps its own mode/owner there.
+      File.chmod(dest, 0o666 & ~creation_umask) if creating
       true
     end
 
-    private def apply_response_extras(result : PluginResult, headers : HTTP::Headers, body : String, redirected : Bool) : Nil
-      content_type = headers["Content-Type"]?.try(&.split(";").first.strip) || ""
-      result.extra["content_type"] = JSON::Any.new(content_type)
+    private def apply_response_extras(result : PluginResult, headers : HTTP::Headers, body : String, redirected : Bool, maybe_json : Bool, base_url : String) : Nil
       result.extra["redirected"] = JSON::Any.new(redirected)
 
       # Ansible's uri module merges EVERY response header into the
@@ -507,10 +575,11 @@ module Krikri
         result.extra[ukey] = JSON::Any.new(values.join(", "))
       end
 
-      # Ansible urljoin()s location against the request URL; this
-      # engine keeps the raw header value (pre-existing behavior).
+      # uri.py urljoin()s the Location header against the MASKED request URL
+      # (`uresp['location'] = urljoin(masked_url, uresp['location'])`), so a
+      # relative Location is reported absolute.
       if location = headers["Location"]?
-        result.extra["location"] = JSON::Any.new(location)
+        result.extra["location"] = JSON::Any.new(urljoin(base_url, location))
       end
 
       # uri.py only materializes `content` when return_content asked for
@@ -521,12 +590,44 @@ module Krikri
         result.extra["content"] = JSON::Any.new(body)
       end
 
-      if content_type == "application/json"
+      # uri.py's maybe_json comes from parse_content_type: get_content_type
+      # is LOWERCASED and a "+json"/"+javascript" structured suffix counts
+      # (RFC 6839), so Application/JSON and application/vnd.api+json both
+      # fill `json` (live-verified vs 2.21.6).
+      if maybe_json
         begin
           result.extra["json"] = JSON.parse(body)
         rescue
         end
       end
+    end
+
+    # uri.py's maybe_json: parse_content_type(r) lowercased, split at the
+    # first comma (multiple Content-Type headers), then at ';' - whose
+    # main/sub types decide json/javascript, with a '+' suffix checked on
+    # its own (application/vnd.api+json). A missing header means email's
+    # default text/plain, which is never json.
+    private def json_content_type?(headers : HTTP::Headers) : Bool
+      raw = headers["Content-Type"]? || return false
+      content_type = raw.split(',').first.split(';').first.strip.downcase
+      _, _, sub_type = content_type.partition('/')
+      return false if sub_type.empty?
+      maybe = if suffix = sub_type.index('+')
+                sub_type[(suffix + 1)..]
+              else
+                sub_type
+              end
+      maybe.in?("json", "javascript")
+    end
+
+    # Python's urllib.parse.urljoin for the Location header (see
+    # #apply_response_extras); URI#resolve is the same RFC 3986 join, and a
+    # base it cannot parse leaves the header untouched rather than failing
+    # the task.
+    private def urljoin(base : String, reference : String) : String
+      URI.parse(base).resolve(reference).to_s
+    rescue
+      reference
     end
 
     # Returns the FINAL (post-redirect) URL as its 5th element -
@@ -563,7 +664,7 @@ module Krikri
       end
     end
 
-    private def request(url : String, method : String, username : String? = nil, password : String = "", src_body : String? = nil, redirects_left : Int32 = MAX_REDIRECTS, redirected : Bool = false, last_mod_time : Time? = nil, cookie_acc : Array(Tuple(String, String))? = nil) : {Int32, HTTP::Headers, String, Bool, String, String}
+    private def request(url : String, method : String, username : String? = nil, password : String = "", src_body : String? = nil, redirects_left : Int32 = MAX_REDIRECTS, redirected : Bool = false, last_mod_time : Time? = nil, cookie_acc : Array(Tuple(String, String))? = nil, carry_body : Bool = true) : {Int32, HTTP::Headers, String, Bool, String, String}
       uri = URI.parse(url)
       # urllib's http.client raises InvalidURL("no host given") for an
       # http(s):// URL with no host, which fetch_url reports as
@@ -576,8 +677,20 @@ module Krikri
       if !(socket_path && !socket_path.empty?) && (uri.host.nil? || uri.host.try(&.empty?)) && ["http", "https"].includes?((uri.scheme || "").downcase)
         raise Exception.new("<urlopen error no host given>")
       end
-      client = build_client(uri)
-      headers, body = request_headers_and_body(src_body, redirected, last_mod_time)
+      client = begin
+        build_client(uri)
+      rescue ex : IO::Error
+        # urls.py's UnixHTTPConnection wraps a failed socket.connect in
+        # OSError("Invalid Socket File (<path>): <str(ex)>"), and http.client
+        # turns that OSError into urllib's URLError - so the task reports it
+        # through the "Request failed: <urlopen error ...>" branch
+        # (live-verified vs 2.21.6 on a nonexistent unix_socket:).
+        if socket_path && !socket_path.empty?
+          raise Exception.new(unix_socket_error_text(socket_path, ex))
+        end
+        raise ex
+      end
+      headers, body = request_headers_and_body(src_body, redirected, last_mod_time, carry_body)
 
       # Basic auth. force_basic_auth: true sends the Authorization header
       # on the FIRST request (real urls.py's basic_auth_header branch);
@@ -614,11 +727,14 @@ module Krikri
       rescue ex : IO::TimeoutError
         # urllib wraps a connect timeout in URLError, so Ansible reports
         # "Request failed: <urlopen error timed out>" (live-verified vs
-        # 2.19: a uri task against a blackhole IP with timeout: 2);
-        # a timeout later in the exchange is a bare socket.timeout and
-        # keeps its existing text.
+        # 2.19: a uri task against a blackhole IP with timeout: 2). A
+        # timeout later in the exchange escapes urllib as the raw
+        # socket.timeout, which fetch_url's OSError branch words
+        # "Connection failure: timed out" ("The read operation timed out"
+        # over TLS) - live-verified vs 2.21.6 against a server that accepts
+        # and then answers nothing.
         raise Exception.new("<urlopen error timed out>") if ex.message == "Connect timed out"
-        raise ex
+        raise ReadTimeoutError.new(PluginHelpers::FetchUrlFailure.timeout_info_msg(uri.scheme || "", connected: true))
       end
 
       cookie_acc.try(&.concat(response_cookies(response.headers)))
@@ -628,9 +744,15 @@ module Krikri
       if response.status.redirection? &&
          (location = response.headers["Location"]?) && !location.empty? && should_follow_redirect?(method)
         if redirects_left <= 0
-          raise RedirectLoopError.new(response.status_code, http_reason(response.status_code, response.status_message || ""), response.headers)
+          raise RedirectLoopError.new(response.status_code, http_reason(response.status_code, response.status_message || ""), response.headers, response.body)
         end
-        return request(resolve_redirect(uri, location), redirect_method(method, response.status_code), username, password, src_body, redirects_left - 1, true, last_mod_time, cookie_acc)
+        # urls.py's redirect_request keeps the payload (and its
+        # Content-Type) only for 307/308; every other redirect re-requests
+        # without data and filters content-type/content-length/
+        # transfer-encoding out, so a 302 on a POST turns into a bodyless GET
+        # (live-verified vs 2.21.6 against a server echoing Content-Length).
+        keep_body = response.status_code == 307 || response.status_code == 308
+        return request(resolve_redirect(uri, location), redirect_method(method, response.status_code), username, password, src_body, redirects_left - 1, true, last_mod_time, cookie_acc, keep_body)
       end
 
       # decompress: (uri.py's own param, default true) gates urls.py's
@@ -653,6 +775,19 @@ module Krikri
       {response.status_code, response.headers, body, redirected, url, response.status_message || ""}
     ensure
       client.try(&.close)
+    end
+
+    # urls.py's UnixHTTPConnection.connect: OSError("Invalid Socket File
+    # (<path>): <str(ex)>") where str(ex) is Python's OSError text.
+    private def unix_socket_error_text(socket_path : String, ex : IO::Error) : String
+      reason = if errno = ex.os_error.as?(Errno)
+                 PluginHelpers::SocketConnect.python_error_text(errno)
+               else
+                 ex.message.to_s
+               end
+      "<urlopen error Invalid Socket File (#{socket_path}): #{reason}>"
+    rescue
+      "<urlopen error Invalid Socket File (#{socket_path}): #{ex.message}>"
     end
 
     # The name/value pairs of every Set-Cookie header of one response, in
@@ -699,6 +834,12 @@ module Krikri
     # behavior and every browser's - a plain re-request of the same method
     # against a redirect target is not what a 303 means.
     private def redirect_method(method : String, status_code : Int32) : String
+      # urls.py's redirect_request: a 303 (and a 301/302 answering POST)
+      # downgrades to GET, but a HEAD stays HEAD on every redirect - it is
+      # already the bodyless read the 303 asks for (live-verified vs 2.21.6:
+      # a HEAD through a 303 still lands on a HEAD, with an empty content).
+      return method if method == "HEAD"
+
       (status_code == 303 || ((status_code == 301 || status_code == 302) && method == "POST")) ? "GET" : method
     end
 
@@ -764,28 +905,6 @@ module Krikri
       result
     end
 
-    # urllib's over-limit redirect HTTPError, as uri.py reports it: the last
-    # redirect's own status code (e.g. 302) with the "infinite loop"
-    # message, the response headers e.info() carried, and the same
-    # redirected/elapsed/changed/content keys a failed request always has.
-    private def redirect_loop_failure_result(ex : RedirectLoopError, url : String, status_codes : Array(Int32), start : Time::Instant?) : PluginResult
-      elapsed = start ? (Time.instant - start).total_seconds.to_i : 0
-      msg = "Status code was #{ex.status_code} and not #{status_codes}: #{ex.message}"
-      result = PluginResult.new(changed: false, failed: true, msg: msg, url: url, status: ex.status_code, elapsed: elapsed, redirected: false)
-      order = [] of String
-      order << "content" if true?(@params["return_content"]?)
-      order += ["redirected", "url", "status"]
-      ex.headers.each do |name, values|
-        ukey = name.gsub("-", "_").downcase
-        result.extra[ukey] = JSON::Any.new(values.join(", "))
-        order << ukey
-      end
-      order += ["elapsed", "changed", "failed", "msg", "exception"]
-      result.key_order = order
-      result.extra["content"] = JSON::Any.new("") if true?(@params["return_content"]?)
-      result
-    end
-
     # fetch_url's info['msg'] for an exception that escaped `request`:
     # urls.py's socket-abort branches word the whole message themselves
     # ("Connection failure: <str(ex)>"), while everything `request` raises
@@ -793,21 +912,120 @@ module Krikri
     # wrapper. Both wordings live in FetchUrlFailure/the caller, so no
     # Crystal exception text can leak into the result.
     private def fetch_url_msg(ex : Exception) : String
+      # A post-connect timeout is the OSError branch worded in #request.
+      return ex.message.to_s if ex.is_a?(ReadTimeoutError)
+
       PluginHelpers::FetchUrlFailure.info_msg(ex) || "Request failed: #{ex.message}"
     end
 
+    # The no_log values of this module's params - uri.py's
+    # module.no_log_values, which url_argument_spec feeds from url_password
+    # (no_log=True); an empty or absent password contributes nothing
+    # (`if no_log_object:` in parameters.py's _list_no_log_values).
+    private def no_log_secrets : Array(String)
+      secrets = %w[url_password password].compact_map { |name| @params[name]? }
+      secrets.reject!(&.empty?)
+      secrets.uniq
+    end
+
+    # uri.py applies sanitize_keys(uresp, no_log_values, NO_MODIFY_KEYS)
+    # before exiting, then AnsibleModule._return_formatted runs
+    # remove_values(kwargs, no_log_values): the first RENAMES keys (leaving
+    # values alone), the second rewrites every string/int/float VALUE
+    # (recursively) while keys stay put and bools/None are preserved (2.21
+    # grafts them back untouched). Both are needed for byte parity: with
+    # url_password: a, real registers "st********tus", a masked url, a
+    # sentinel for the json key "a" and a sanitized content string.
+    private def sanitize_no_log!(result : PluginResult, msg : String) : String
+      secrets = no_log_secrets
+      sanitized = {} of String => JSON::Any
+      result.extra.each do |key, value|
+        new_key = NO_MODIFY_KEYS.includes?(key) || key.starts_with?("_ansible") ? key : redact_no_log(key, secrets)
+        sanitized[new_key] = remove_no_log_values(sanitize_no_log_keys(value, secrets), secrets)
+      end
+      result.extra = sanitized
+      if order = result.key_order
+        result.key_order = order.map do |name|
+          NO_MODIFY_KEYS.includes?(name) || name.starts_with?("_ansible") ? name : redact_no_log(name, secrets)
+        end
+      end
+      remove_no_log_values(JSON::Any.new(msg), secrets).as_s
+    end
+
+    # parameters.py's _sanitize_keys_conditions: mapping keys are renamed
+    # (ignore_keys/_ansible exempt), everything else is left for
+    # #remove_no_log_values.
+    private def sanitize_no_log_keys(value : JSON::Any, secrets : Array(String)) : JSON::Any
+      case raw = value.raw
+      when Hash(String, JSON::Any)
+        renamed = {} of String => JSON::Any
+        raw.each do |key, item|
+          new_key = NO_MODIFY_KEYS.includes?(key) || key.starts_with?("_ansible") ? key : redact_no_log(key, secrets)
+          renamed[new_key] = sanitize_no_log_keys(item, secrets)
+        end
+        JSON::Any.new(renamed)
+      when Array(JSON::Any)
+        JSON::Any.new(raw.map { |item| sanitize_no_log_keys(item, secrets) })
+      else
+        value
+      end
+    end
+
+    # parameters.py's _remove_values_conditions: a string exactly equal to a
+    # secret becomes the sentinel, every other string has each secret
+    # replaced with eight stars; an int/float becomes the sentinel when its
+    # str() form contains a secret, and bools/None always survive intact.
+    private def remove_no_log_values(value : JSON::Any, secrets : Array(String)) : JSON::Any
+      case raw = value.raw
+      when String
+        JSON::Any.new(redact_no_log(raw, secrets))
+      when Bool, Nil
+        value
+      when Int64, Int32, Float64
+        stringy = raw.to_s
+        secrets.any? { |secret| stringy.includes?(secret) } ? JSON::Any.new(NO_LOG_SENTINEL) : value
+      when Array(JSON::Any)
+        JSON::Any.new(raw.map { |item| remove_no_log_values(item, secrets) })
+      when Hash(String, JSON::Any)
+        values = {} of String => JSON::Any
+        raw.each { |key, item| values[key] = remove_no_log_values(item, secrets) }
+        JSON::Any.new(values)
+      else
+        value
+      end
+    end
+
+    # _remove_values_conditions' string half (also reused for key names).
+    private def redact_no_log(text : String, secrets : Array(String)) : String
+      return NO_LOG_SENTINEL if secrets.includes?(text)
+      secrets.each { |secret| text = text.gsub(secret, NO_LOG_REDACTION) }
+      text
+    end
+
     # ciphers: real uri types it as a LIST of cipher names joined with ":"
-    # (module doc: "all ciphers are joined in order with C(:)"). The param
-    # arrives here as its JSON text (["TLS_AES_256_GCM_SHA384",...]); a
-    # plain string passes through untouched.
+    # (module doc: "all ciphers are joined in order with C(:)"). A templated
+    # list arrives as JSON array text and a literal YAML list comma-joined
+    # (see #list_param_values); a plain string is check_type_list's
+    # comma-split before the join, so a single OpenSSL cipher-list string
+    # passes through untouched.
     private def tls_ciphers : String?
       raw = @params["ciphers"]? || return nil
-      begin
-        list = Array(String).from_json(raw)
-        list.empty? ? nil : list.join(":")
-      rescue
-        raw
+      list = list_param_values(raw)
+      list.empty? ? nil : list.join(":")
+    end
+
+    # A list-typed option's wire value: a templated list arrives as its JSON
+    # array text while a literal YAML list is comma-joined by the parser
+    # (playbook_parser's generic list branch), which is also exactly what
+    # Ansible's check_type_list does to a STRING - split on "," (no trim).
+    private def list_param_values(raw : String) : Array(String)
+      if raw.lstrip.starts_with?('[')
+        Array(String).from_json(raw)
+      else
+        raw.split(',')
       end
+    rescue
+      raw.split(',')
     end
 
     private def body_format? : String
@@ -915,7 +1133,7 @@ module Krikri
       client
     end
 
-    private def request_headers_and_body(src_body : String? = nil, redirected : Bool = false, last_mod_time : Time? = nil) : {HTTP::Headers, String?}
+    private def request_headers_and_body(src_body : String? = nil, redirected : Bool = false, last_mod_time : Time? = nil, carry_body : Bool = true) : {HTTP::Headers, String?}
       headers = HTTP::Headers.new
       headers["User-Agent"] = @params["http_agent"]? || "ansible-httpget"
 
@@ -949,9 +1167,7 @@ module Krikri
       # Accept-Encoding wins, matching real header-override order.
       headers["Accept-Encoding"] = "identity" unless headers.has_key?("Accept-Encoding")
 
-      if headers_param = @params["headers"]?
-        Hash(String, JSON::Any).from_json(headers_param).each { |key, value| headers[key] = value.to_s }
-      end
+      user_headers.each { |key, value| headers[key] = value }
 
       # Runs AFTER the user-headers merge so user-supplied headers are
       # subject to the filter too.
@@ -959,12 +1175,16 @@ module Krikri
         unredirected_headers.each { |header_name| headers.delete(header_name) }
       end
 
-      body = src_body || @params["body"]?
+      # A redirect other than 307/308 carries no payload (urls.py's
+      # redirect_request sets data=None and filters content-type out), so
+      # neither the body nor the body_format Content-Type may be re-added.
+      headers.delete("Content-Type") unless carry_body
+      body = carry_body ? (src_body || @params["body"]?) : nil
       body_format = @params["body_format"]? || "raw"
 
       case body_format
       when "json"
-        headers["Content-Type"] = "application/json" unless headers.has_key?("Content-Type")
+        headers["Content-Type"] = "application/json" unless !carry_body || headers.has_key?("Content-Type")
         # uri.py json.dumps's any NON-str body and takes a str verbatim
         # ("Encode the body unless its a string, then assume it is
         # pre-formatted JSON"), so a mapping/list body is re-serialized
@@ -972,11 +1192,78 @@ module Krikri
         # compact JSON text the strings-only wire carries (issue #1489).
         body = json_body_wire(body, src_body)
       when "form-urlencoded"
-        headers["Content-Type"] = "application/x-www-form-urlencoded" unless headers.has_key?("Content-Type")
-        body = form_encode(body) if body
+        headers["Content-Type"] = "application/x-www-form-urlencoded" unless !carry_body || headers.has_key?("Content-Type")
+        # form_urlencoded returns a str body untouched; only a container
+        # (marked by the executor/parser, see BasePlugin#non_string_param)
+        # goes through kv_list. A literal "[[\"a\", \"b\"]]" STRING is
+        # sent verbatim by real, so the marker is what decides.
+        body = form_encode(body) if body && non_string_param("body")
       end
 
       {headers, body}
+    end
+
+    # Real uri types headers: as a dict, so a plain STRING goes through
+    # Ansible's check_type_dict (validation.py) before the module body: a
+    # "{"-leading string is JSON (then Python's literal_eval), a string with
+    # "=" is comma/space-separated key=value fields (quote- and
+    # escape-aware, split on the FIRST "="), and anything else fails
+    # validation - which the controller-side ArgspecValidator already
+    # rejects, so only the two converting shapes reach this plugin. The
+    # previous JSON-only parse crashed the request with a JSON lexer error
+    # ("Unexpected char 'X' at line 1") where real sends the header
+    # (live-verified vs 2.21.6: `headers: "X-Test=v1"`).
+    private def user_headers : Hash(String, String)
+      raw = @params["headers"]? || return {} of String => String
+      parsed = JSON.parse(raw) rescue nil
+      if dict = parsed.try(&.as_h?)
+        return dict.to_h { |key, value| {key, value.as_s? || value.to_s} }
+      end
+      # A JSON-parsable string is still a plain Python str to Ansible, so it
+      # falls through to the string branches below; any other JSON type was
+      # already refused by the argspec validator.
+      if raw.starts_with?('{')
+        if dict = PythonLiteral.dict_json(raw).try(&.as_h?)
+          return dict.to_h { |key, value| {key, value.as_s? || value.to_s} }
+        end
+        return {} of String => String
+      end
+      return kv_header_dict(raw) if raw.includes?('=')
+      {} of String => String
+    end
+
+    # check_type_dict's key=value fields: split on commas/spaces outside
+    # quotes, honouring a backslash escape, then split each field on its
+    # first "=".
+    private def kv_header_dict(raw : String) : Hash(String, String)
+      fields = [] of String
+      buffer = ""
+      in_quote = nil
+      in_escape = false
+      raw.strip.each_char do |char|
+        if in_escape
+          buffer += char
+          in_escape = false
+        elsif char == '\\'
+          in_escape = true
+        elsif in_quote.nil? && (char == '\'' || char == '"')
+          in_quote = char
+        elsif in_quote == char
+          in_quote = nil
+        elsif in_quote.nil? && (char == ',' || char == ' ')
+          fields << buffer unless buffer.empty?
+          buffer = ""
+        else
+          buffer += char
+        end
+      end
+      fields << buffer unless buffer.empty?
+      headers = {} of String => String
+      fields.each do |field|
+        key, _, value = field.partition('=')
+        headers[key] = value
+      end
+      headers
     end
 
     # `body:` for form-urlencoded arrives as a JSON object (a YAML dict is
@@ -984,10 +1271,54 @@ module Krikri
     # re-encoded here as real application/x-www-form-urlencoded pairs
     # rather than passed through as literal JSON text.
     private def form_encode(body : String) : String
-      fields = Hash(String, JSON::Any).from_json(body)
-      URI::Params.build { |form| fields.each { |key, value| form.add(key, value.to_s) } }
+      parsed = JSON.parse(body)
+      pairs = [] of {String, String}
+      case raw = parsed.raw
+      when Hash(String, JSON::Any)
+        # uri.py's kv_list turns a Mapping into its items; a Sequence value
+        # then contributes one pair per member (urlencode's doseq), so
+        # `body: {a: [1, 2]}` is "a=1&a=2" and `a: null` is dropped.
+        raw.each { |key, value| append_form_pairs(pairs, key, value) }
+      when Array(JSON::Any)
+        # A Sequence is a list of (key, value) pairs - uri.py's documented
+        # "list of tuples" form, which it unpacks two at a time.
+        raw.each do |entry|
+          pair = entry.as_a?
+          return body unless pair && pair.size == 2
+          append_form_pairs(pairs, form_scalar(pair[0]), pair[1])
+        end
+      else
+        return body
+      end
+      pairs.map { |(key, value)| "#{URI.encode_www_form(key)}=#{URI.encode_www_form(value)}" }.join("&")
     rescue
       body
+    end
+
+    private def append_form_pairs(pairs : Array({String, String}), key : String, value : JSON::Any) : Nil
+      case raw = value.raw
+      when Array(JSON::Any)
+        raw.each { |member| pairs << {key, form_scalar(member)} unless member.raw.nil? }
+      when Hash(String, JSON::Any)
+        # A Mapping value is not wrapped in a list by form_urlencoded, so
+        # its iteration yields the dict's KEYS as the values.
+        raw.each_key { |member_key| pairs << {key, member_key} }
+      when Nil
+        # None members are dropped by form_urlencoded.
+      else
+        pairs << {key, form_scalar(value)}
+      end
+    end
+
+    # Python's to_text() of one JSON scalar, which is what form_urlencoded
+    # feeds urlencode: bools spell True/False, not true/false.
+    private def form_scalar(value : JSON::Any) : String
+      case raw = value.raw
+      when Bool   then raw ? "True" : "False"
+      when String then raw
+      when Nil    then ""
+      else             raw.to_s
+      end
     end
 
     # json.dumps' own wire form for uri.py's `body_format: json`: json
@@ -1012,11 +1343,10 @@ module Krikri
     private def unredirected_headers : Array(String)
       raw = @params["unredirected_headers"]?
       return [] of String unless raw
-      begin
-        Array(String).from_json(raw).map(&.downcase)
-      rescue
-        [] of String
-      end
+      # urls.py lowercases each name; the comparison against a request header
+      # is case-insensitive, so a literal YAML list (comma-joined on the
+      # wire) has to be split here or none of it would ever match.
+      list_param_values(raw).map(&.downcase)
     end
 
     # Real uri.py's get_response_filename fallback chain for a
