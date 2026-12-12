@@ -118,10 +118,22 @@ describe "nsupdate plugin validation surface" do
   # TSIG, zone and record work, so a NAME with no answer fails ahead of
   # those checks. Confirmed against ansible-playbook (13.x) for the issue
   # #1381 playbook, where server: 19 is not an IPv4/IPv6 literal and is
-  # therefore asked of DNS as a name - and never exists there - and for
-  # the same playbook with a key_name but no key_secret, where the
-  # resolution failure still wins.
-  it "fails a numeric non-address server as unresolvable on 12.3.0+, before any TSIG work" do
+  # therefore asked of DNS as a name, and for the same playbook with a
+  # key_name but no key_secret, where the resolution failure still wins.
+  #
+  # On a host whose resolver ANSWERS (NXDOMAIN here, the #1378 family)
+  # that is the module's own "Failed to resolve server" line; on a host
+  # whose resolver ERRORS (timeout/REFUSED, issue #2664) the module
+  # surfaces dnspython's NoNameservers text instead. Which of the two a
+  # given dev host produces is its resolv.conf's business, so this case
+  # pins the SHAPE both engines share - the key_secret check losing to
+  # resolution - and accepts either line, byte-pinned per shape. The
+  # shapes are pinned byte for byte by the 127.0.1 and '' cases below
+  # (NXDOMAIN / root on every sane resolver) and, for the error shape,
+  # by the live replay: on this box both engines print the identical
+  # "All nameservers failed ... 19. IN A: Server Do53:... answered ..."
+  # line (see test/fixtures/divergence/live/cases.txt, issue 2664).
+  it "fails a numeric non-address server before any TSIG work on 12.3.0+" do
     result = PluginSpecHelper.run("nsupdate", {
       "server"   => "19",
       "record"   => "33",
@@ -131,7 +143,10 @@ describe "nsupdate plugin validation surface" do
     }, collection_version: "13.2.0")
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Failed to resolve server '19' to an IP address")
+    msg = result["msg"].as_s
+    assert(msg == "Failed to resolve server '19' to an IP address" ||
+           msg.starts_with?("DNS resolution error for server '19': All nameservers failed to answer the query 19. IN "),
+      "expected the unresolvable or DNS-resolution-error line for '19', got: #{msg}")
   end
 
   # Python's ipaddress accepts only a four-strict-octet IPv4 literal, so
