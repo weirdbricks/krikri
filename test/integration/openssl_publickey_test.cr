@@ -3,9 +3,10 @@ require "file_utils"
 
 # community.crypto.openssl_publickey - derives a public key from a
 # private key. Idempotency and result shape matched against the real
-# module (community.crypto 3.1.1): content comparison (canonicalized
-# here, byte-exact there), OpenSSH format support, fingerprint of the
-# DER public key, return_content, backup.
+# module (community.crypto 3.1.1): PublicKey.check()'s byte-exact
+# re-serialized comparison, OpenSSH format support (no trailing newline),
+# fingerprint of the DER public key, the dump() dict's diff payload,
+# return_content, backup, state=absent, and main()'s failure kwargs.
 
 # The classic suite pre-created a shared spec/tmp root in before_suite;
 # every test now gets its own tmp_path subtree.
@@ -239,5 +240,127 @@ describe "openssl_publickey plugin" do
     result["changed"].as_bool.must_equal(true)
     result["fingerprint"].as_h.empty?.must_equal(true)
     result["publickey"].raw.must_be_nil
+  end
+
+  # #2627: PublicKey.dump() always carries `diff`, built by _get_info() -
+  # {} for the side that does not exist yet, and the publickey_info fields
+  # of the key that does.
+  it "reports the diff halves of a newly created key" do
+    key = PluginSpecHelper.tmp_path("diff.key")
+    pub = PluginSpecHelper.tmp_path("diff.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+
+    result["diff"].as_h["before"].as_h.empty?.must_equal(true)
+    after = result["diff"].as_h["after"].as_h
+    after["can_parse_key"].as_bool.must_equal(true)
+    after["type"].as_s.must_equal("RSA")
+    after["public_data"].as_h["size"].as_i.must_equal(1024)
+    after["public_data"].as_h["exponent"].as_i.must_equal(65537)
+    after["fingerprints"].as_h["sha256"].as_s.must_match(/^(..:){31}..$/)
+  end
+
+  it "reports the current key as both diff halves on an idempotent run" do
+    key = PluginSpecHelper.tmp_path("same.key")
+    pub = PluginSpecHelper.tmp_path("same.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+
+    result = PluginSpecHelper.run("openssl_publickey", {"path" => pub, "privatekey_path" => key})
+
+    result["changed"].as_bool.must_equal(false)
+    result["diff"].as_h["before"].must_equal(result["diff"].as_h["after"])
+  end
+
+  # An OpenSSH line is not a PEM public key, so the module's own _get_info()
+  # reports the generated side as unparsable even on a success.
+  it "reports an OpenSSH public key as unparsable in the diff" do
+    key = PluginSpecHelper.tmp_path("sshdiff.key")
+    pub = PluginSpecHelper.tmp_path("sshdiff.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path" => pub, "privatekey_path" => key, "format" => "OpenSSH"})
+
+    result["diff"].as_h["after"].as_h["can_parse_key"].as_bool.must_equal(false)
+  end
+
+  # cryptography's Encoding.OpenSSH serialization ends at the last base64
+  # character: the file (and the reported publickey) carry no newline.
+  it "writes an OpenSSH public key without a trailing newline" do
+    key = PluginSpecHelper.tmp_path("nonl.key")
+    pub = PluginSpecHelper.tmp_path("nonl.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path" => pub, "privatekey_path" => key, "format" => "OpenSSH", "return_content" => "true"})
+
+    content = File.read(pub)
+    content.ends_with?("\n").must_equal(false)
+    result["publickey"].as_s.must_equal(content)
+  end
+
+  # PublicKey.check() re-serializes the file's key, so a trailing comment on
+  # the OpenSSH line does not make a matching key look different.
+  it "treats an OpenSSH line with a comment as unchanged" do
+    key = PluginSpecHelper.tmp_path("comment.key")
+    pub = PluginSpecHelper.tmp_path("comment.pub")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+    PluginSpecHelper.run("openssl_publickey",
+      {"path" => pub, "privatekey_path" => key, "format" => "OpenSSH"})
+    File.write(pub, File.read(pub) + " kpg-comment\n")
+
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path" => pub, "privatekey_path" => key, "format" => "OpenSSH"})
+
+    result["changed"].as_bool.must_equal(false)
+    File.read(pub).ends_with?("kpg-comment\n").must_equal(true)
+  end
+
+  it "reports the whole dump() dict for state: absent" do
+    pub = PluginSpecHelper.tmp_path("gone.pub")
+    File.write(pub, "x")
+
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path" => pub, "state" => "absent", "return_content" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    result["privatekey"].raw.must_be_nil
+    result["format"].as_s.must_equal("PEM")
+    result["fingerprint"].as_h.empty?.must_equal(true)
+    result["diff"].as_h["before"].as_h.empty?.must_equal(true)
+    result["diff"].as_h["after"].as_h.empty?.must_equal(true)
+    result["publickey"].raw.must_be_nil
+  end
+
+  # main()'s fail_json(name=base_dir, ...): the directory is quoted in the
+  # message and registered under `name`.
+  it "quotes the missing base directory and reports it under name" do
+    dir = PluginSpecHelper.tmp_path("nodir")
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path"            => File.join(dir, "key.pub"),
+       "privatekey_path" => PluginSpecHelper.tmp_path("nodir.key")})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("The directory '#{dir}' does not exist or the file is not a directory")
+    result["name"].as_s.must_equal(dir)
+  end
+
+  # `path`/`privatekey_path` are Ansible `path` types: expandvars runs
+  # before expanduser.
+  it "expands environment variables in path and privatekey_path" do
+    dir = PluginSpecHelper.tmp_path("envp")
+    Dir.mkdir_p(dir)
+    key = File.join(dir, "env.key")
+    `openssl genrsa -out #{key} 1024 2>/dev/null`
+
+    result = PluginSpecHelper.run("openssl_publickey",
+      {"path" => "$KPG_PUBKEY_DIR/env.pub", "privatekey_path" => "$KPG_PUBKEY_DIR/env.key"},
+      env: {"KPG_PUBKEY_DIR" => dir})
+
+    result["changed"].as_bool.must_equal(true)
+    result["filename"].as_s.must_equal(File.join(dir, "env.pub"))
+    File.exists?(File.join(dir, "env.pub")).must_equal(true)
   end
 end

@@ -47,6 +47,10 @@ module Krikri
       fun evp_aes_256_cbc = EVP_aes_256_cbc : Void*
       fun pem_read_bio_pubkey = PEM_read_bio_PUBKEY(LibCrypto::Bio*, Void**, Void*, Void*) : Void*
       fun pem_write_bio_pubkey = PEM_write_bio_PUBKEY(LibCrypto::Bio*, Void*) : Int32
+      fun evp_pkey_get_bn_param = EVP_PKEY_get_bn_param(Void*, UInt8*, Void**) : Int32
+      fun bn_num_bits = BN_num_bits(Void*) : Int32
+      fun bn_bn2bin = BN_bn2bin(Void*, UInt8*) : Int32
+      fun bn_free = BN_free(Void*) : Void
       fun err_clear_error = ERR_clear_error : Void
       fun err_print_errors = ERR_print_errors(LibCrypto::Bio*) : Void
       fun err_lib_error_string = ERR_lib_error_string(Int32) : LibC::Char*
@@ -447,6 +451,28 @@ module Krikri
           end
         end
         Info.new(base_nid, bits, curve_sn)
+      end
+
+      # One of OpenSSL 3's gettable BIGNUM key parameters ("n"/"e" for
+      # RSA, "p"/"q"/"g"/"pub" for DSA, "qx"/"qy" for ECC) as hex. The
+      # openssl_publickey module's diff payload reports the cryptography
+      # public_numbers() values, which are these exact parameters - read
+      # here rather than through the CLI's text dump so a target without
+      # the openssl binary still produces the same diff.
+      def bn_hex(pkey : Void*, name : String) : String?
+        bn = Pointer(Void).null
+        return nil unless LibCryptoPkey.evp_pkey_get_bn_param(pkey, name.to_unsafe, pointerof(bn)) == 1
+        return nil if bn.null?
+        begin
+          size = (LibCryptoPkey.bn_num_bits(bn) + 7) // 8
+          return nil if size <= 0
+          buf = Bytes.new(size) { 0_u8 }
+          len = LibCryptoPkey.bn_bn2bin(bn, buf.to_unsafe)
+          return nil if len <= 0
+          buf[0, len].hexstring
+        ensure
+          LibCryptoPkey.bn_free(bn)
+        end
       end
 
       # SubjectPublicKeyInfo DER - the input the Ansible module hashes for

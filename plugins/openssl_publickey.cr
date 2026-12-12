@@ -14,16 +14,20 @@ module Krikri
   # Behavior matched against the Ansible module (community.crypto 3.1.1):
   #
   #   * formats: PEM (default, SubjectPublicKeyInfo) and OpenSSH (the
-  #     `ssh-keygen -y` single line, comment stripped)
-  #   * idempotency: the desired public key is derived from the private
-  #     key and compared against the file's current content (the real
-  #     module re-serializes both sides canonically; a normalized text
-  #     comparison here settles the same way)
-  #   * state: absent removes the file (with backup)
-  #   * result: privatekey (the private key path), filename, format,
-  #     fingerprint (all algorithms, of the DER public key),
-  #     backup_file, publickey (with return_content), diff before/after
-  #     with the openssl_publickey_info-style info the real diff carries
+  #     `ssh-keygen -y` single line, comment stripped, no trailing
+  #     newline - cryptography's Encoding.OpenSSH serialization)
+  #   * idempotency: PublicKey.check() re-serializes the file's current
+  #     key through cryptography and compares it byte for byte with the
+  #     freshly derived one, so an OpenSSH line's comment and any extra
+  #     whitespace do not make a matching key look different
+  #   * state: absent removes the file (with backup), still reporting the
+  #     whole dump() dict
+  #   * result: privatekey (null when the key came from
+  #     privatekey_content), filename, format, fingerprint (all
+  #     algorithms, of the DER public key), backup_file, publickey (with
+  #     return_content, null when there is nothing to report), and the
+  #     diff before/after dict pair PublicKey._get_info() builds
+  #     (`can_parse_key` plus the publickey_info fields)
   #
   # A passphrase-protected key works through both openssl and
   # ssh-keygen's own passphrase flags.
@@ -73,24 +77,35 @@ module Krikri
         return err
       end
 
-      path = expand_tilde(@params["path"])
+      # `path`/`privatekey_path` are Ansible `path` types:
+      # os.path.expanduser(os.path.expandvars(value)) before anything looks
+      # at them, so a `$VAR/...` spelling resolves like `~/...` (issue
+      # #2627; the same rule the openssh_keypair plugin needed in #2639).
+      path = expand_path_param(@params["path"])
       state = @params["state"]? || "present"
       check_mode = true?(@params["_ansible_check_mode"]?)
-
-      return remove(path, check_mode) if state == "absent"
-
-      privatekey_path = @params["privatekey_path"]?.try { |value| expand_tilde(value) }
+      format = @params["format"]? || "PEM"
+      privatekey_path = @params["privatekey_path"]?.try { |value| expand_path_param(value) }
       privatekey_content = @params["privatekey_content"]?
+
+      return remove(path, format, privatekey_path, check_mode) if state == "absent"
+
       if privatekey_path.nil? && privatekey_content.nil?
         return failure("state is present but any of the following are missing: privatekey_path, privatekey_content")
       end
       if privatekey_path && privatekey_content
         return failure("parameters are mutually exclusive: privatekey_path|privatekey_content")
       end
+      # main()'s own quoting and fail_json kwarg: the message carries the
+      # base directory in single quotes and the result registers the same
+      # directory under `name` (issue #2627).
       base_dir = File.dirname(path)
-      return failure("The directory #{base_dir} does not exist or the file is not a directory") unless Dir.exists?(base_dir)
+      unless Dir.exists?(base_dir)
+        res = failure("The directory '#{base_dir}' does not exist or the file is not a directory")
+        res.extra["name"] = JSON::Any.new(base_dir)
+        return res
+      end
 
-      format = @params["format"]? || "PEM"
       return failure("value of format must be one of: OpenSSH, PEM, got: #{format}") unless ["OpenSSH", "PEM"].includes?(format)
 
       # Ansible's check-mode branch exits before generate(), so a private
@@ -104,11 +119,15 @@ module Krikri
         return failure("The private key #{privatekey_path} does not exist") unless File.exists?(privatekey_path)
       end
 
+      # The public key file as it is right now - the diff's `before` side
+      # and the byte source `PublicKey.check()` compares against.
+      existing = existing_content(path)
       desired, load_error = derive(path, format, privatekey_path, privatekey_content)
       return failure(load_error) if load_error
       return failure("Unable to derive a public key from the private key (wrong passphrase?)") unless desired
 
-      changed = true?(@params["force"]?) || !File.exists?(path) || !same_key(File.read(path), desired, format)
+      changed = true?(@params["force"]?) || existing.nil? || !same_key(existing, desired, format)
+      before = info_of(existing)
 
       if changed
         backup_file = backup(path)
@@ -117,11 +136,14 @@ module Krikri
         # write_file default, not the 0600 a private key gets.
         File.chmod(path, 0o666 & ~current_umask) unless @params["mode"]?
         apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-        return result(true, path, privatekey_path, format, backup_file, desired)
+        return result(true, path, privatekey_path, format, backup_file, desired, before, info_of(desired))
       end
 
       attrs_changed = apply_attrs(path)
-      result(attrs_changed, path, privatekey_path, format, nil, desired)
+      # An idempotent run's diff halves are the SAME dict object in real
+      # (check() assigns both from one _get_info call), and the reported
+      # content is the file as it is on disk, not the re-derived bytes.
+      result(attrs_changed, path, privatekey_path, format, nil, existing, before, before)
     end
 
     private def failure(msg : String) : PluginResult
@@ -166,7 +188,12 @@ module Krikri
       nil
     end
 
-    private def remove(path : String, check_mode : Bool) : PluginResult
+    # `state: absent` still reports the module's whole dump() dict: the
+    # private key path (null when the key came from privatekey_content),
+    # the configured format, an empty fingerprint and diff, and - with
+    # return_content - whatever the file held (null once it is gone).
+    private def remove(path : String, format : String, privatekey_path : String?,
+                       check_mode : Bool) : PluginResult
       exists = File.exists?(path)
       backup_file = nil
       if exists && !check_mode
@@ -174,8 +201,15 @@ module Krikri
         File.delete(path)
       end
       res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
+      res.extra["privatekey"] = JSON::Any.new(privatekey_path)
       res.extra["filename"] = JSON::Any.new(path)
+      res.extra["format"] = JSON::Any.new(format)
+      res.extra["fingerprint"] = JSON::Any.new({} of String => JSON::Any)
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+      if true?(@params["return_content"]?)
+        res.extra["publickey"] = JSON::Any.new(existing_content(path))
+      end
+      res.diff = empty_diff
       res
     end
 
@@ -222,23 +256,119 @@ module Krikri
     private def check_result(changed : Bool, path : String, privatekey_path : String?,
                              format : String) : PluginResult
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
-      res.extra["privatekey"] = JSON::Any.new(privatekey_path) if privatekey_path
+      res.extra["privatekey"] = JSON::Any.new(privatekey_path)
       res.extra["filename"] = JSON::Any.new(path)
       res.extra["format"] = JSON::Any.new(format)
       res.extra["fingerprint"] = JSON::Any.new({} of String => JSON::Any)
       if true?(@params["return_content"]?)
-        content = begin
-          File.read(path)
-        rescue
-          nil
-        end
-        res.extra["publickey"] = JSON::Any.new(content)
+        res.extra["publickey"] = JSON::Any.new(existing_content(path))
       end
-      res.diff = JSON::Any.new({
+      res.diff = empty_diff
+      res
+    end
+
+    # `load_file_if_exists(path, ignore_errors=True)`: the file's text, or
+    # nil when it cannot be read. dump() reports an empty file as null too
+    # (`if self.publickey_bytes else None` - empty bytes are falsy).
+    private def existing_content(path : String) : String?
+      content = begin
+        File.read(path)
+      rescue
+        nil
+      end
+      content.nil? || content.empty? ? nil : content
+    end
+
+    private def empty_diff : JSON::Any
+      JSON::Any.new({
         "before" => JSON::Any.new({} of String => JSON::Any),
         "after"  => JSON::Any.new({} of String => JSON::Any),
       } of String => JSON::Any)
-      res
+    end
+
+    # PublicKey._get_info(): the `before`/`after` payload of the module's
+    # diff key. A missing side is {}, and content that is not a PEM public
+    # key (an OpenSSH line included - the module parses both sides with
+    # load_pem_public_key) is reported as `can_parse_key: false` with no
+    # other fields, exactly like get_publickey_info's PublicKeyParseError
+    # branch.
+    private def info_of(content : String?) : JSON::Any
+      return JSON::Any.new({} of String => JSON::Any) unless content
+
+      pkey = Pkey.load_public(content)
+      return JSON::Any.new({"can_parse_key" => JSON::Any.new(false)} of String => JSON::Any) unless pkey
+      begin
+        fields = {} of String => JSON::Any
+        fields["can_parse_key"] = JSON::Any.new(true)
+        if der = Pkey.public_der(pkey)
+          # prefer_one_fingerprint=True: only the first preferred algorithm
+          # (sha256) is kept.
+          if sha = X509CertInfo.fingerprints_any(der).as_h["sha256"]?
+            fields["fingerprints"] = JSON::Any.new({"sha256" => sha})
+          end
+        end
+        key_type, public_data = public_key_details(pkey)
+        fields["type"] = JSON::Any.new(key_type)
+        fields["public_data"] = JSON::Any.new(public_data)
+        JSON::Any.new(fields)
+      ensure
+        Pkey.free_pkey(pkey)
+      end
+    end
+
+    # cryptography's public_numbers() mapping (publickey_info.py's
+    # _get_cryptography_public_key_info), read straight off the EVP_PKEY:
+    # RSA size/modulus/exponent, DSA size/p/q/g/y, ECC
+    # curve/x/y/exponent_size, an empty dict for the Edwards/Montgomery
+    # types.
+    private def public_key_details(pkey : Void*) : {String, Hash(String, JSON::Any)}
+      info = Pkey.info(pkey)
+      data = {} of String => JSON::Any
+      case info.base_nid
+      when PluginHelpers::Pkey::NID_RSA
+        data["size"] = JSON::Any.new(info.bits)
+        data["modulus"] = big_int(pkey, "n")
+        data["exponent"] = big_int(pkey, "e")
+        {"RSA", data}
+      when PluginHelpers::Pkey::NID_DSA
+        data["size"] = JSON::Any.new(info.bits)
+        data["p"] = big_int(pkey, "p")
+        data["q"] = big_int(pkey, "q")
+        data["g"] = big_int(pkey, "g")
+        data["y"] = big_int(pkey, "pub")
+        {"DSA", data}
+      when PluginHelpers::Pkey::NID_EC
+        if curve = info.curve_sn
+          data["curve"] = JSON::Any.new(X509CertInfo::CRYPTOGRAPHY_CURVE_NAMES[curve]? || curve)
+        end
+        data["x"] = big_int(pkey, "qx")
+        data["y"] = big_int(pkey, "qy")
+        data["exponent_size"] = JSON::Any.new(info.bits)
+        {"ECC", data}
+      when PluginHelpers::Pkey::NID_ED25519
+        {"Ed25519", data}
+      when PluginHelpers::Pkey::NID_ED448
+        {"Ed448", data}
+      when PluginHelpers::Pkey::NID_X25519
+        {"X25519", data}
+      when PluginHelpers::Pkey::NID_X448
+        {"X448", data}
+      else
+        {"unknown", data}
+      end
+    end
+
+    # A public_numbers() value as the JSON number Ansible's dict carries
+    # (the bigint sentinel keeps values wider than Int64 exact - see
+    # X509CertInfo.json_int).
+    private def big_int(pkey : Void*, name : String) : JSON::Any
+      hex = Pkey.bn_hex(pkey, name)
+      return JSON::Any.new(nil) unless hex
+      X509CertInfo.json_int(X509CertInfo.big_hex_to_decimal(hex))
+    end
+
+    private def expand_path_param(value : String) : String
+      expand_tilde(expand_dollar_vars(value))
     end
 
     private def parsable_public_key?(content : String, format : String) : Bool
@@ -305,7 +435,10 @@ module Krikri
           err = IO::Memory.new
           status = Process.run("ssh-keygen", args, output: stdout_io, error: err)
           return {nil, DERIVE_FAILED} unless status.success?
-          {stdout_io.to_s.strip + "\n", nil}
+          # cryptography's Encoding.OpenSSH serialization ends at the last
+          # base64 character - no trailing newline - and that is what the
+          # module writes to `path:` and reports as `publickey`.
+          {stdout_io.to_s.strip, nil}
         else
           pem = Pkey.public_pem(pkey)
           pem ? {String.new(pem), nil} : {nil, DERIVE_FAILED}
@@ -344,15 +477,44 @@ module Krikri
       @staged.clear
     end
 
-    # Both sides are canonicalized line-by-line, so a key stored with
-    # different line endings or trailing whitespace still compares
-    # equal to the freshly derived one.
+    # PublicKey.check()'s comparison: both sides are re-serialized by
+    # cryptography first, so an OpenSSH line's trailing comment (and any
+    # extra whitespace/newline) is gone before the compare, and a PEM
+    # public key is compared as its canonical SubjectPublicKeyInfo bytes.
+    # Content that does not load in the requested format is always a
+    # change.
     private def same_key(existing : String, desired : String, format : String) : Bool
-      normalize(existing) == normalize(desired)
+      return ssh_key_line(existing) == ssh_key_line(desired) if format == "OpenSSH"
+
+      pkey = Pkey.load_public(existing)
+      return false unless pkey
+      begin
+        pem = Pkey.public_pem(pkey)
+        return false unless pem
+        String.new(pem) == desired
+      ensure
+        Pkey.free_pkey(pkey)
+      end
     end
 
-    private def normalize(text : String) : String
-      text.lines.map(&.strip).reject(&.empty?).join("\n")
+    # cryptography's load_ssh_public_key round trip: the first non-empty
+    # line's "<type> <base64>" with the blob re-encoded, so a comment or
+    # different padding still compares equal.
+    private def ssh_key_line(content : String) : String?
+      line = content.lines.find { |candidate| !candidate.strip.empty? }
+      return nil unless line
+      parts = line.strip.split(' ', remove_empty: true)
+      return nil if parts.size < 2
+      blob = begin
+        Base64.decode(parts[1])
+      rescue
+        return nil
+      end
+      return nil if blob.size < 4
+      length = (blob[0].to_i << 24) | (blob[1].to_i << 16) | (blob[2].to_i << 8) | blob[3].to_i
+      return nil if length < 0 || blob.size < 4 + length
+      return nil unless String.new(blob[4, length]) == parts[0]
+      "#{parts[0]} #{Base64.strict_encode(blob)}"
     end
 
     private def current_umask : UInt32
@@ -385,9 +547,12 @@ module Krikri
     @fingerprint_der : Bytes?
 
     private def result(changed : Bool, path : String, privatekey_path : String?,
-                       format : String, backup_file : String?, desired : String?) : PluginResult
+                       format : String, backup_file : String?, publickey : String?,
+                       diff_before : JSON::Any, diff_after : JSON::Any) : PluginResult
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: SUCCESS_KEY_ORDER)
-      res.extra["privatekey"] = JSON::Any.new(privatekey_path) if privatekey_path
+      # dump() reports the path the module was given, `null` included when
+      # the key came from privatekey_content.
+      res.extra["privatekey"] = JSON::Any.new(privatekey_path)
       res.extra["filename"] = JSON::Any.new(path)
       res.extra["format"] = JSON::Any.new(format)
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
@@ -395,13 +560,12 @@ module Krikri
         res.extra["fingerprint"] = X509CertInfo.fingerprints_any(der)
       end
       if true?(@params["return_content"]?)
-        content = if changed
-                    desired
-                  elsif File.exists?(path)
-                    File.read(path)
-                  end
-        res.extra["publickey"] = JSON::Any.new(content) if content
+        res.extra["publickey"] = JSON::Any.new(publickey)
       end
+      res.diff = JSON::Any.new({
+        "before" => diff_before,
+        "after"  => diff_after,
+      } of String => JSON::Any)
       res
     end
   end
