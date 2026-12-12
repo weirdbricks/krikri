@@ -46,6 +46,9 @@ require "../deprecation_hint"
 # inventory_parser -> python_vars_runner -> python_filter_runner, so
 # requiring it from here would close a cycle.
 require "../debug_messages"
+# callback_dispatch_failure_text below names a warnings item via
+# AsyncJobs.type_name, so a compile pulling only this file needs it.
+require "../async_jobs"
 
 module Krikri
   # A module result's "failed" flag read the way Ansible's Python
