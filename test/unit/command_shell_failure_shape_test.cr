@@ -544,4 +544,110 @@ describe "command/shell failure-path result shape" do
       end
     {% end %}
   end
+
+  # Issue #2615: the ENOEXEC probe only ever trusted an ABSOLUTE argv[0], so
+  # a relative path to a file the kernel cannot run (a zero-byte leftover of
+  # a failed redirect, say) went through Crystal's execvpe /bin/sh fallback
+  # and the task reported ok where real's Popen reports rc 8. The path has to
+  # be resolved where the CHILD would: the task's chdir: when it has one, the
+  # module process's own cwd otherwise.
+  describe "command whose relative argv names a file the kernel will not run" do
+    it "reports ENOEXEC for a relative path resolved against the working directory" do
+      dir = PluginSpecHelper.tmp_path("cmd-rel-enoexec-2615")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "empty.sh"), "")
+      File.chmod(File.join(dir, "empty.sh"), 0o755)
+
+      result = PluginSpecHelper.run("command", {"_raw_params" => "./empty.sh"}, chdir: dir)
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error executing command.")
+      result["rc"].as_i.must_equal(8)
+      result["cmd"].as_s.must_equal("./empty.sh")
+      result["exception"].as_s.must_equal("[Errno 8] Exec format error: b'./empty.sh'")
+    end
+
+    it "resolves it against the task's own chdir:, not the module's cwd" do
+      dir = PluginSpecHelper.tmp_path("cmd-chdir-enoexec-2615")
+      Dir.mkdir_p(File.join(dir, "sub"))
+      File.write(File.join(dir, "sub", "empty.sh"), "")
+      File.chmod(File.join(dir, "sub", "empty.sh"), 0o755)
+
+      result = PluginSpecHelper.run("command", {"_raw_params" => "./empty.sh", "chdir" => "sub"}, chdir: dir)
+
+      result["failed"].as_bool.must_equal(true)
+      result["rc"].as_i.must_equal(8)
+      result["exception"].as_s.must_equal("[Errno 8] Exec format error: b'./empty.sh'")
+    end
+
+    it "still runs a relative script that starts with a shebang" do
+      dir = PluginSpecHelper.tmp_path("cmd-rel-script-2615")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "ok.sh"), "#!/bin/sh\necho relative-ok\n")
+      File.chmod(File.join(dir, "ok.sh"), 0o755)
+
+      result = PluginSpecHelper.run("command", {"_raw_params" => "./ok.sh"}, chdir: dir)
+
+      result["rc"].as_i.must_equal(0)
+      result["stdout"].as_s.must_equal("relative-ok")
+    end
+  end
+
+  # Issue #2615: real's run_command builds a never-started exec's `cmd` with
+  # _clean_args - the EXPANDED argv (run_command expands user/vars before
+  # Popen), each token sanitized and password-censored, then shlex-quoted.
+  describe "command's reported cmd for a never-started exec" do
+    it "shows the expanded argv, not the task's spelling" do
+      result = PluginSpecHelper.run("command", {"_raw_params" => "~/nonexistent-2615-zzz"},
+        env: {"HOME" => "/tmp/krikri-2615-home"})
+
+      result["rc"].as_i.must_equal(2)
+      result["cmd"].as_s.must_equal("/tmp/krikri-2615-home/nonexistent-2615-zzz")
+      result["exception"].as_s.must_equal("[Errno 2] No such file or directory: b'/tmp/krikri-2615-home/nonexistent-2615-zzz'")
+    end
+
+    it "censors a --password= value the way _clean_args does" do
+      result = PluginSpecHelper.run("command", {"_raw_params" => "/does/not/exist/anywhere --password=sekrit --user bob"})
+
+      result["cmd"].as_s.must_equal("/does/not/exist/anywhere '--password=********' --user bob")
+      # the exception still names the binary Popen was handed
+      result["exception"].as_s.must_equal("[Errno 2] No such file or directory: b'/does/not/exist/anywhere'")
+    end
+  end
+
+  # Issue #2615: command.py hands run_command the argv list unchanged, so
+  # `argv: []` reaches Popen([]) -> IndexError, which run_command's generic
+  # exception branch reports as rc 257 with that exception's own text.
+  describe "command with an empty argv" do
+    it "reports run_command's generic-exception shape, not Crystal's Empty enumerable" do
+      result = PluginSpecHelper.run_raw("command", {"argv" => JSON::Any.new([] of JSON::Any)})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Error executing command.")
+      result["rc"].as_i.must_equal(257)
+      result["cmd"].as_s.must_equal("")
+      result["exception"].as_s.must_equal("list index out of range")
+    end
+  end
+
+  # Issue #2615: 2.21 serializes a module's response through its strict
+  # profile JSON, which refuses the lone surrogates an undecodable byte
+  # becomes - so the bytes never reach the controller as a successful result.
+  describe "command whose output is not valid UTF-8" do
+    it "fails with the serializer's refusal, not the mojibake text" do
+      dir = PluginSpecHelper.tmp_path("cmd-binary-output-2615")
+      Dir.mkdir_p(dir)
+      File.write(File.join(dir, "bad.bin"), Bytes[0x61_u8, 0xFF_u8, 0xFE_u8, 0x62_u8])
+
+      result = PluginSpecHelper.run("command", {"_raw_params" => "cat bad.bin"}, chdir: dir)
+
+      detail = "Refusing to deserialize an invalid UTF8 string value: 'utf-8' codec can't encode characters in position 1-2: surrogates not allowed"
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: #{detail}")
+      result["_ansible_error_detail"].as_s.must_equal(detail)
+    end
+  end
 end

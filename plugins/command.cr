@@ -3,6 +3,7 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/run_command_failure"
+require "../src/krikri/plugin_helpers/strict_utf8_response"
 
 module Krikri
   # Command plugin - executes commands
@@ -306,19 +307,24 @@ module Krikri
         # Emitting rc:null here diverged on ansible-core 2.21.6 (podman-diff,
         # krikri 0.9.2474); the pre-2.21 shape genuinely had rc:null, but the
         # reference engine krikri targets now omits it.
+        # The key ORDER matters too: real's registered result keeps the
+        # module dict's own order (stdout, stderr, cmd, then
+        # start/end/delta) and the controller appends the *_lines splits
+        # LAST - `{{ r | to_json }}` showed cmd ahead of stdout here until
+        # these kwargs followed that order (issue #2615).
         return with_executable_warning(PluginResult.new(
           changed: false,
           failed: true,
           msg: "Unable to change directory before execution.",
           _ansible_error_detail: chdir_error_detail(chdir),
-          cmd: cmd_list,
           stdout: "",
-          stdout_lines: [] of String,
           stderr: "",
-          stderr_lines: [] of String,
+          cmd: cmd_list,
           start: nil,
           end: nil,
-          delta: nil
+          delta: nil,
+          stdout_lines: [] of String,
+          stderr_lines: [] of String
         ))
       end
 
@@ -451,6 +457,14 @@ module Krikri
         if true?(@params["expand_argument_vars"]?, default: true)
           cmd_parts = cmd_parts.map { |part| expand_user_and_vars(part) }
         end
+        # An empty argv: hands real's run_command an empty list, and
+        # Popen([]) raises IndexError before any child exists - reported by
+        # run_command's generic exception branch with that text. Crystal's
+        # Array#first said "Empty enumerable" instead (issue #2615).
+        if cmd_parts.empty?
+          return with_executable_warning(
+            PluginHelpers::RunCommandFailure.generic_failure("list index out of range", ""))
+        end
         command_name = cmd_parts.first
         # Ansible's AnsibleModule.run_command (expand_user=True, the
         # default) os.path.expanduser's the executable, so
@@ -488,7 +502,7 @@ module Krikri
         # execvpe, whose glibc compatibility fallback runs such a file
         # through /bin/sh instead, so an empty one exits 0 and the task was
         # reported ok where Ansible failed.
-        if format_failure = exec_format_failure(command_name, reported_cmd)
+        if format_failure = exec_format_failure(command_name, cmd_parts, chdir)
           return with_executable_warning(format_failure)
         end
 
@@ -571,7 +585,8 @@ module Krikri
         # the exception text reaches the block (and only the block) as the
         # result's `exception` key.
         return with_executable_warning(
-          PluginHelpers::RunCommandFailure.exec_failure(ex, command_name || "", shlex_join(reported_cmd)))
+          PluginHelpers::RunCommandFailure.exec_failure(ex, command_name || "",
+            PluginHelpers::RunCommandFailure.clean_args(cmd_parts)))
       end
 
       # strip_empty_ends (bool, default true): when true, Ansible
@@ -598,6 +613,23 @@ module Krikri
       final_stdout = strip_empty_ends ? stdout.to_s.rstrip("\r\n") : stdout.to_s
       final_stderr = strip_empty_ends ? stderr.to_s.rstrip("\r\n") : stderr.to_s
 
+      # Ansible's module response serializer refuses undecodable output: 2.21
+      # writes the module's dict through its strict profile JSON, so the
+      # lone surrogates run_command's surrogateescape decode leaves for
+      # bytes that are not UTF-8 are REFUSED there - the task fails with
+      # the refusal text instead of returning them (live-verified vs 2.21.6
+      # on `command: cat <binary>`, issue #2615). command.py asks
+      # run_command for bytes (encoding=None), so arbitrary output is
+      # exactly what reaches this point. The dict's own order decides which
+      # string is named: stdout, then stderr, then the cmd list.
+      refusal = PluginHelpers::StrictUtf8Response.refusal_detail(final_stdout.to_slice) ||
+                PluginHelpers::StrictUtf8Response.refusal_detail(final_stderr.to_slice) ||
+                reported_cmd.compact_map { |arg| PluginHelpers::StrictUtf8Response.refusal_detail(arg.to_slice) }.first?
+      if refusal
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Task failed: #{refusal}", _ansible_error_detail: refusal)
+      end
+
       # Command module always reports changed (unless skipped)
       # This matches Ansible behavior
       with_executable_warning(PluginResult.new(
@@ -623,17 +655,30 @@ module Krikri
       ))
     end
 
-    # The ENOEXEC (rc 8) verdict Process.new swallows (see the call site):
-    # only an ABSOLUTE, existing, executable path is probed, because a
-    # relative one resolves against the task's chdir: for the spawn but
-    # against this process's cwd here, and a bare name the PATH search
-    # cannot place is left to the spawn's own ENOENT.
-    private def exec_format_failure(command_name : String, argv : Array(String)) : PluginResult?
+    # The ENOEXEC (rc 8) verdict Process.new swallows (see the call site).
+    # A relative argv[0] must be probed where the CHILD would resolve it:
+    # against chdir: when the task sets one, this process's cwd otherwise
+    # (spawn inherits it). Leaving relative paths unprobed (the old rule,
+    # which only trusted absolute ones) ran a zero-byte ./script through
+    # Crystal's execvpe /bin/sh fallback and reported ok where real fails
+    # with rc 8 (issue #2615) - the same class as #2078/#2104, which only
+    # ever covered an absolute path. A bare name the PATH search cannot
+    # place is still left to the spawn's own ENOENT.
+    private def exec_format_failure(command_name : String, argv : Array(String), chdir : String?) : PluginResult?
       path = resolve_exec_path(command_name)
-      return nil unless path && path.starts_with?('/')
-      return nil unless File.file?(path) && File::Info.executable?(path)
-      return nil if PluginHelpers::RunCommandFailure.executable_format?(path)
-      PluginHelpers::RunCommandFailure.exec_failure(path, 8, shlex_join(argv))
+      return nil unless path
+      probe = if path.starts_with?('/') || chdir.nil?
+                path
+              else
+                File.join(chdir, path)
+              end
+      return nil unless File.file?(probe) && File::Info.executable?(probe)
+      return nil if PluginHelpers::RunCommandFailure.executable_format?(probe)
+      # A never-started exec reports _clean_args' rendering of the argv
+      # run_command actually handed Popen - the EXPANDED one - while
+      # `exception` keeps the b'...' name Popen itself saw.
+      PluginHelpers::RunCommandFailure.exec_failure(path, 8,
+        PluginHelpers::RunCommandFailure.clean_args(argv))
     end
 
     # The executable a bare argv[0] names, for the ENOEXEC probe above.
@@ -644,23 +689,6 @@ module Krikri
       return nil if command_name.empty?
       return command_name if command_name.includes?('/')
       PluginHelpers::RunCommandFailure.search_path(command_name, ENV["PATH"]?)
-    end
-
-    # run_command's `_clean_args`: the shlex-quoted JOIN of the argv, which
-    # is the `cmd` a never-started exec reports (the success path reports
-    # the argv LIST itself).
-    private def shlex_join(argv : Array(String)) : String
-      argv.map { |arg| shlex_quote(arg) }.join(' ')
-    end
-
-    # Python shlex.quote: bare only when every char is in
-    # [\w@%+=:,./-], else single-quoted with the '\'' escape - the shape
-    # run_command's `_clean_args` joins into its failure `cmd`.
-    private def shlex_quote(value : String) : String
-      return "''" if value.empty?
-      return value if value.matches?(/\A[\w@%+=:,.\-\/]+\z/)
-
-      shell_single_quote(value)
     end
 
     # Parse command string into command and arguments, honoring quoted

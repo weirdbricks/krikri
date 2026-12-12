@@ -1,5 +1,6 @@
 require "./ansible_splitlines"
 require "./heuristic_log_sanitize"
+require "../shell"
 
 module Krikri
   module PluginHelpers
@@ -79,6 +80,49 @@ module Krikri
         String.build do |detail|
           detail << EXEC_FAILURE_MSG.rstrip(". ") << ": " << text
         end
+      end
+
+      # basic.py's PASSWD_ARG_RE: a token whose own value (or the NEXT
+      # token's) _clean_args replaces with asterisks.
+      PASSWD_ARG = /\A-{0,2}pass-?(?:word|wd)?/
+
+      # AnsibleModule._clean_args, the command string run_command reports as
+      # a never-started exec's `cmd`. It is NOT the argv the module was
+      # given: each token goes through heuristic_log_sanitize, a
+      # password-ish token's value is censored (PASSWD_ARG_RE), and the
+      # result is shlex-quoted, so `command: /nope --password=sekrit` fails
+      # with cmd "/nope '--password=********'" - the censored value gets
+      # quoted where the raw one did not (live-verified vs 2.21.6).
+      def clean_args(argv : Array(String)) : String
+        rendered = [] of String
+        censor_next = false
+        argv.each do |arg|
+          if censor_next
+            censor_next = false
+            rendered << "********"
+            next
+          end
+
+          if PASSWD_ARG.matches?(arg)
+            if sep = arg.index('=')
+              rendered << "#{arg[0, sep]}=********"
+              next
+            else
+              censor_next = true
+            end
+          end
+
+          rendered << HeuristicLogSanitize.sanitize(arg)
+        end
+        rendered.map { |arg| Shell.quote_arg(arg) }.join(' ')
+      end
+
+      # run_command's generic `except Exception` branch: a Popen failure
+      # that is not an OSError fails with rc 257 and no errno text, carrying
+      # the exception's own message. An empty argv: reaches it, because
+      # Popen([]) raises IndexError before any child exists.
+      def generic_failure(text : String, cmd : String) : Krikri::PluginResult
+        exec_failure_result(GENERIC_FAILURE_ERRNO, cmd, nil, "exception", text)
       end
 
       # OSError's errno for a spawn that never started; anything else is

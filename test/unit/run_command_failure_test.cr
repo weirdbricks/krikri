@@ -64,4 +64,30 @@ describe Krikri::PluginHelpers::RunCommandFailure do
       File.chmod(blocked, 0o700)
     end
   end
+
+  # basic.py's _clean_args, the `cmd` a never-started exec reports (issue
+  # #2615): the EXPANDED argv is what run_command censors and quotes, and a
+  # password-ish token's value never reaches the result.
+  it "renders a spawn failure's cmd the way _clean_args does" do
+    helper = Krikri::PluginHelpers::RunCommandFailure
+    helper.clean_args(["/nope", "--password=sekrit", "--user", "bob"])
+      .must_equal("/nope '--password=********' --user bob")
+    # A password-ish flag without '=' censors the NEXT token instead.
+    helper.clean_args(["mysql", "--password", "sekrit"]).must_equal("mysql --password '********'")
+    # heuristic_log_sanitize blanks a URL's credentials before quoting.
+    helper.clean_args(["git", "clone", "https://user:sekrit@example.com/repo.git"])
+      .must_equal("git clone 'https://user:********@example.com/repo.git'")
+    # An empty token and one with shell metacharacters are quoted like shlex.quote.
+    helper.clean_args(["", "a b"]).must_equal("'' 'a b'")
+  end
+
+  it "reports run_command's generic-exception branch for a non-OSError failure" do
+    result = Krikri::PluginHelpers::RunCommandFailure.generic_failure("list index out of range", "")
+    result.failed?.must_equal(true)
+    result.changed?.must_equal(false)
+    result.msg.must_equal("Error executing command.")
+    result.extra["rc"].as_i.must_equal(257)
+    result.extra["cmd"].as_s.must_equal("")
+    result.extra["exception"].as_s.must_equal("list index out of range")
+  end
 end
