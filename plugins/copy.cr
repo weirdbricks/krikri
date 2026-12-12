@@ -178,7 +178,7 @@ module Krikri
       # when it takes the early return, so its registered result is only
       # dest/src/changed/failed (live-verified vs 2.21.6 for both the
       # content: and src: paths - issue #1805).
-      if result.diff.nil? && !true?(@params["remote_src"]?) && result.key_order != NOOP_KEY_ORDER
+      if result.diff.nil? && !true?(@params["remote_src"]?) && result.key_order != NOOP_KEY_ORDER && !result.omit_diff?
         result.diff = JSON::Any.new([] of JSON::Any)
       end
       # Ansible 2.19.11's CHECK-MODE content copy reports its module
@@ -346,11 +346,25 @@ module Krikri
         dest_signaled_dir = dest.ends_with?('/')
         if (basename = @params["__original_src_basename"]?.presence) && (Dir.exists?(dest) || dest_signaled_dir)
           dest = File.join(dest, basename)
-        elsif dest_signaled_dir || Dir.exists?(dest)
+        elsif dest_signaled_dir
+          # The two routes to this message are different result shapes in
+          # real, and a registered result shows it (live-verified vs
+          # 2.21.6): a trailing "/" fails in copy.py's `_run` argument
+          # validation, whose bare result is {failed, msg} with NO diff key
+          # at all, while an existing directory only reaches _copy_file,
+          # which seeds result['diff'] = [] before failing.
           return PluginResult.new(
             changed: false,
             failed: true,
-            msg: "can not use content with a dir as dest"
+            msg: "can not use content with a dir as dest",
+            omit_diff: true
+          )
+        elsif Dir.exists?(dest)
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "can not use content with a dir as dest",
+            diff: JSON::Any.new([] of JSON::Any)
           )
         end
         return handle_content_copy(content, dest, dest_signaled_dir)
@@ -435,6 +449,36 @@ module Krikri
       return false unless src && dest
       return false unless File.file?(src) && File.file?(dest)
       File.size(src) == File.size(dest) && File.read(src) == File.read(dest)
+    end
+
+    # `mode: preserve` as Ansible's copy ACTION plugin resolves it before
+    # the module ever runs (copy.py:250-254): it stats the file it is about
+    # to send and hands the module `'0%03o' % stat.S_IMODE(st_mode)` in
+    # place of the word "preserve", so the dest ends up with exactly those
+    # bits. The file it stats is the CONTROLLER's own source - the local
+    # src: file - not whatever the plugin was handed on the target
+    # (__original_src_path), and for a bare content: task it is the
+    # controller-side tempfile.mkstemp, whose bits are 0600. krikri used to
+    # pass "preserve" through to its own mode parser, which swallowed it
+    # and left the dest at the umask default (live-verified vs 2.21.6:
+    # content -> 0600, a 0644 src -> 0644, including the inlined
+    # small-src case whose controller path arrives as __original_src_path).
+    private def preserved_copy_mode(source : String?) : String?
+      return nil unless @params["mode"]? == "preserve"
+      # remote_src resolutions run inside the module, where its own
+      # atomic_move staging decides the mode - the action's lmode is only
+      # computed for the controller-side source.
+      return nil if true?(@params["remote_src"]?)
+      path = @params["__original_src_path"]?.presence || source
+      # A bare content: task has no source file at all: real stats the
+      # controller-side mkstemp tempfile it writes the content into, which
+      # is always 0600.
+      return "0600" if path.nil?
+      # An unreadable controller path (a plugin running on a remote
+      # target, where only a staged copy exists) leaves the mode alone
+      # rather than guessing.
+      return nil unless bits = permission_bits(path)
+      "0#{bits.to_s(8).rjust(3, '0')}"
     end
 
     # Copy inline content to destination
@@ -529,7 +573,7 @@ module Krikri
               return check_mode_attrs_result(dest, content_sha1, UNCHANGED_KEY_ORDER)
             end
             diff_data = file_attribute_diff(dest)
-            attributes_fixed, failure = apply_extended_attributes(dest, content_sha1)
+            attributes_fixed, failure = apply_extended_attributes(dest, content_sha1, preserved_copy_mode(nil))
             return failure if failure
             result = PluginResult.new(
               changed: attributes_fixed,
@@ -653,7 +697,7 @@ module Krikri
       staged = write[:staged]
 
       # Set file permissions if requested
-      _attrs_fixed, failure = apply_extended_attributes(dest, content_sha1)
+      _attrs_fixed, failure = apply_extended_attributes(dest, content_sha1, preserved_copy_mode(nil))
       return failure if failure
 
       result = PluginResult.new(
@@ -893,7 +937,8 @@ module Krikri
         # remote_src: has no controller-side local_checksum for the copy
         # action to inject into a failed result (its flow runs the module
         # directly), so the stat-carrying failure must omit checksum there.
-        attributes_fixed, failure = apply_extended_attributes(dest, true?(@params["remote_src"]?) ? nil : src_sha1)
+        attributes_fixed, failure = apply_extended_attributes(dest, true?(@params["remote_src"]?) ? nil : src_sha1,
+          preserved_copy_mode(src))
         return failure if failure
         # Ansible's equal-content src path result (the action's
         # already-correct-hash branch calls the FILE module): dest + path
@@ -992,7 +1037,8 @@ module Krikri
       end
 
       # Set ownership and permissions
-      _attrs_fixed, failure = apply_extended_attributes(dest, true?(@params["remote_src"]?) ? nil : src_sha1)
+      _attrs_fixed, failure = apply_extended_attributes(dest, true?(@params["remote_src"]?) ? nil : src_sha1,
+        preserved_copy_mode(src))
       return failure if failure
 
       result = PluginResult.new(
@@ -1072,8 +1118,32 @@ module Krikri
       dest_root = src.ends_with?('/') ? dest : File.join(dest, basename)
 
       dest_root_preexisted = Dir.exists?(dest_root) rescue false
+      directory_mode = @params["directory_mode"]?.presence
+      remote_src_directory = true?(@params["remote_src"]?)
       begin
-        Dir.mkdir_p(dest_root)
+        # --check creates NOTHING: real's action short-circuits each file
+        # copy with `changed: true` before any write (copy.py:288-293) and
+        # the per-directory file-module call runs in check mode (it only
+        # compares), so a recursive copy leaves the target untouched while
+        # still reporting changed. krikri used to build the whole tree
+        # here, mutating the target during a --check run (live-verified vs
+        # 2.21.6: real leaves dest absent, krikri created dest/tree/sub
+        # and the files).
+        unless @check_mode
+          if remote_src_directory
+            Dir.mkdir_p(dest_root)
+          else
+            # Ansible's copy MODULE creates every missing directory on the
+            # way to the dest with directory_mode applied to ALL of them
+            # (copy.py's `dest.endswith(os.sep)` makedirs branch plus
+            # adjust_recursive_directory_permissions): a `src: tree`
+            # (no trailing "/") creates dest AND dest/tree from one
+            # mkdir_p, and real leaves both at directory_mode - a plain
+            # mkdir_p left the created dest at the umask default
+            # (live-verified vs 2.21.6: dest 0750 vs krikri's 0775).
+            create_missing_dest_dir(dest_root, nil, nil, directory_mode)
+          end
+        end
       rescue ex
         return PluginResult.new(changed: false, failed: true, msg: "Failed to create destination directory: #{ex.message}")
       end
@@ -1082,8 +1152,10 @@ module Krikri
       # there before - directory_mode applies to it like any other (only
       # when it didn't already exist: pre-existing dirs stay untouched
       # on the local path, where real never runs the module at all -
-      # the action plugin returns changed/dest/src by itself).
-      if (directory_mode = @params["directory_mode"]?.presence) && !dest_root_preexisted
+      # the action plugin returns changed/dest/src by itself). The local
+      # path already covered every created directory above through
+      # #create_missing_dest_dir.
+      if remote_src_directory && (directory_mode = @params["directory_mode"]?.presence) && !dest_root_preexisted && !@check_mode
         apply_directory_mode(dest_root, directory_mode)
       end
 
@@ -1121,8 +1193,6 @@ module Krikri
       # top-level destination directory only. Applying it down the tree
       # (issue #1388) chmod'd subdirectories ansible left at the source
       # modes.
-      directory_mode = @params["directory_mode"]?.presence
-      remote_src_directory = true?(@params["remote_src"]?)
 
       # local_follow: Ansible's default (None) follows symlinks in
       # the SOURCE tree - the target's content arrives as a regular file
@@ -1149,8 +1219,10 @@ module Krikri
           # changed forever.
           link_target = File.readlink(entry)
           unless File.symlink?(dest_path) && File.readlink(dest_path) == link_target
-            File.delete(dest_path) if File.exists?(dest_path) || File.symlink?(dest_path)
-            File.symlink(link_target, dest_path)
+            unless @check_mode
+              File.delete(dest_path) if File.exists?(dest_path) || File.symlink?(dest_path)
+              File.symlink(link_target, dest_path)
+            end
             changed = true
           end
           next
@@ -1158,15 +1230,17 @@ module Krikri
 
         if File.directory?(entry)
           unless Dir.exists?(dest_path)
-            Dir.mkdir_p(dest_path)
-            if remote_src_directory
-              # shutil.copytree/copy_left_only run shutil.copystat, so a
-              # created remote_src subdirectory carries the source
-              # directory's permission bits (umask/default creation
-              # above would otherwise leave it at 0755).
-              File.chmod(dest_path, File.info(entry).permissions)
-            elsif directory_mode
-              apply_directory_mode(dest_path, directory_mode)
+            unless @check_mode
+              Dir.mkdir_p(dest_path)
+              if remote_src_directory
+                # shutil.copytree/copy_left_only run shutil.copystat, so a
+                # created remote_src subdirectory carries the source
+                # directory's permission bits (umask/default creation
+                # above would otherwise leave it at 0755).
+                File.chmod(dest_path, File.info(entry).permissions)
+              elsif directory_mode
+                apply_directory_mode(dest_path, directory_mode)
+              end
             end
             changed = true
           end
@@ -1198,14 +1272,40 @@ module Krikri
           next
         end
 
-        Dir.mkdir_p(File.dirname(dest_path))
-
         if File.exists?(dest_path) && File.read(dest_path) == File.read(entry)
+          if @check_mode
+            # The equal-content path dispatches the file module, whose
+            # check-mode branch only COMPARES the attributes - applying
+            # them here would chmod/chown the target during --check.
+            begin
+              if info = File.info?(dest_path, follow_symlinks: false)
+                changed = true if check_mode_attrs_differ?(dest_path, info)
+              end
+            rescue ex : OwnerLookupFailure
+              failure = PluginResult.new(changed: false, failed: true,
+                msg: ex.message || "owner lookup failed")
+              failure.extra["path"] = JSON::Any.new(dest_path)
+              add_path_info(failure, dest_path)
+              return failure
+            end
+            next
+          end
           attrs_fixed, failure = apply_extended_attributes(dest_path)
           return failure if failure
           changed = true if attrs_fixed
           next
         end
+
+        # A would-change file: real's check mode returns its verdict
+        # before the transfer, so nothing is written (and the dest's
+        # parent directory is never created either - it only exists
+        # because a previous write/attribute step made it).
+        if @check_mode
+          changed = true
+          next
+        end
+
+        Dir.mkdir_p(File.dirname(dest_path))
 
         begin
           File.copy(entry, dest_path)
@@ -2036,9 +2136,14 @@ module Krikri
         # 2.19.11 on zaiste.essentials' "provide default SSH config", issue
         # #670). Letting the exception reach run_and_capture instead prints
         # a bare {changed, msg} with all of that dropped.
-        failure = PluginResult.new(changed: false, failed: true, msg: ex.message || "owner lookup failed")
+        # path FIRST, then the stat block: basic.py's fail_json(path=...)
+        # positions it in the module's own dict before
+        # _return_formatted's add_path_info appends uid/gid/... (real's
+        # registered order is path, uid, gid, owner, group, mode, state,
+        # size, checksum - live-verified vs 2.21.6).
+        failure = PluginResult.new(changed: false, failed: true, msg: ex.message || "owner lookup failed",
+          path: path)
         add_path_info(failure, path)
-        failure.extra["path"] = JSON::Any.new(path)
         failure.extra["checksum"] = JSON::Any.new(checksum) if checksum
         return {false, failure}
       rescue ex : AttributeSyscallError

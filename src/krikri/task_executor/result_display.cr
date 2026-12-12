@@ -3913,10 +3913,14 @@ module Krikri
           # it, so that spelling keeps its old collapsed chain.
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Unexpected AnsibleActionFail error.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..])))
         elsif module_name.try(&.ends_with?(".copy")) &&
-              {"src and content are mutually exclusive", "src (or content) is required", "dest is required"}.includes?(msg)
-          # copy's action-level src/content conflict (raised before
-          # argspec validation, ordering live-verified against 2.19.11):
-          # Ansible's chain is the action-level "Action failed." shape.
+              {"src and content are mutually exclusive", "src (or content) is required", "dest is required",
+               "can not use content with a dir as dest"}.includes?(msg)
+          # copy's action-level src/content conflict and its content-with-
+          # a-directory-dest refusal (both returned as a failed result by
+          # the controller-side action plugin, before or instead of the
+          # module): Ansible's chain is the action-level "Action failed."
+          # shape, not the module's own "Module failed." wrapper
+          # (live-verified vs 2.21.6).
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         else
           module_failure_chain(root, msg)

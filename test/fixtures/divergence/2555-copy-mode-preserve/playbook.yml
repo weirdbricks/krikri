@@ -1,0 +1,43 @@
+# `mode: preserve` copies the CONTROLLER source's own permission bits
+# (issue #2555).
+#
+# copy.py resolves the word "preserve" before the module runs:
+# `'0%03o' % stat.S_IMODE(os.stat(source_full).st_mode)`, where
+# source_full is the local src: file - or, for a bare content: task, the
+# controller-side mkstemp tempfile, which is 0600. krikri passed the literal
+# "preserve" to its own mode parser, which swallowed it and left the dest at
+# the umask default.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the source file
+      ansible.builtin.copy:
+        content: "src\n"
+        dest: src.txt
+        mode: '0640'
+
+    - name: 'copy #1 content with mode: preserve'
+      ansible.builtin.copy:
+        content: "pres\n"
+        dest: pres_content.txt
+        mode: preserve
+
+    - name: 'copy #2 src with mode: preserve'
+      ansible.builtin.copy:
+        src: src.txt
+        dest: pres_src.txt
+        mode: preserve
+
+    - name: Stat the preserved destinations
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - pres_content.txt
+        - pres_src.txt
+      register: preserved
+
+    - name: Report the preserved modes
+      ansible.builtin.debug:
+        msg: "{{ preserved.results | map(attribute='stat.mode') | list }}"

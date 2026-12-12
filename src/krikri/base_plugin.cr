@@ -103,6 +103,12 @@ module Krikri
     property diff : JSON::Any?
     property extra : Hash(String, JSON::Any)
     property? omit_changed : Bool
+    # A failure the controller-side ACTION plugin returns from its own
+    # pre-run validation (copy's content-with-a-directory-dest) never
+    # reaches the code that seeds the module result's always-present
+    # `diff` list, so real's registered dict has no diff key at all -
+    # unlike every module-level copy failure.
+    property? omit_diff : Bool
     property? include_empty_msg : Bool
     # A NATIVE-typed msg override (JSON::Any): Ansible modules that pass a
     # non-string value to fail_json/exit_json keep its Python type in the
@@ -135,6 +141,7 @@ module Krikri
       msg : String = "",
       diff : JSON::Any? = nil,
       omit_changed : Bool = false,
+      omit_diff : Bool = false,
       include_empty_msg : Bool = false,
       native_msg : JSON::Any? = nil,
       key_order : Array(String)? = nil,
@@ -145,6 +152,7 @@ module Krikri
       @msg = msg
       @diff = diff
       @omit_changed = omit_changed
+      @omit_diff = omit_diff
       @include_empty_msg = include_empty_msg
       @msg_native = native_msg
       @key_order = key_order
