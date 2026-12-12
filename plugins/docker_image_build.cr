@@ -168,7 +168,7 @@ module Krikri
       # run_command(check_rc=True). A daemon that cannot be reached fails
       # right there, with the CLI's own stderr as the message and the
       # run_command failure shape, NOT the API client's SDK wording.
-      probe = PluginHelpers::DockerCliProbe.probe(->(cmd : String) { remote_exec(cmd) }, @params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
+      probe = PluginHelpers::DockerCliProbe.probe(->(cmd : String) { remote_exec(cmd) }, @params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
       if failure = probe.failure
         return probe_failure_result(failure)
       end
@@ -180,7 +180,7 @@ module Krikri
       # but no buildx plugin fails right here ("Docker CLI <cli> does
       # not have the buildx plugin installed", plain fail_json shape)
       # instead of reaching the image lookup or the build.
-      if failure = PluginHelpers::DockerCliProbe.buildx_check(->(cmd : String) { remote_exec(cmd) }, probe.cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
+      if failure = PluginHelpers::DockerCliProbe.buildx_check(->(cmd : String) { remote_exec(cmd) }, probe.cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
         return probe_failure_result(failure)
       end
 
@@ -239,7 +239,7 @@ module Krikri
       # prefix the version probe above already uses. The recorded
       # `command` stays the bare buildx argv: real's fail_json/exit_json
       # records `command=args`, without the base args.
-      build_cmd = PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
+      build_cmd = PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
       build_result = remote_exec("#{build_cmd} #{args.map { |arg| shell_quote(arg) }.join(" ")}")
 
       unless build_result[:exit_code] == 0
@@ -370,7 +370,7 @@ module Krikri
     end
 
     private def image_lookup(cli : String, name : String, tag : String) : CliRows
-      args = PluginHelpers::DockerCliProbe.base_args(cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?) +
+      args = PluginHelpers::DockerCliProbe.base_args(cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params) +
              ["image", "ls", "--format", "{{ json . }}", "--no-trunc", "--filter", "reference=#{name}"]
       cmd = args.map { |arg| PluginHelpers::DockerCliProbe.shlex_quote(arg) }.join(" ")
       result = remote_exec(cmd)
@@ -406,7 +406,7 @@ module Krikri
 
     private def image_inspect_via_cli(cli : String, name : String, tag : String, row : JSON::Any) : CliInspect
       image_id = row["ID"]?.try(&.as_s?) || ""
-      args = PluginHelpers::DockerCliProbe.base_args(cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?) +
+      args = PluginHelpers::DockerCliProbe.base_args(cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params) +
              ["image", "inspect", image_id]
       cmd = args.map { |arg| PluginHelpers::DockerCliProbe.shlex_quote(arg) }.join(" ")
       result = remote_exec(cmd)
@@ -447,7 +447,7 @@ module Krikri
     private def json_parse_failure(cmd : String, result : NamedTuple(exit_code: Int32, stdout: String, stderr: String), ex : JSON::ParseException) : PluginResult
       probe_failure_result(PluginHelpers::DockerCliProbe::Failure.new(
         cmd: cmd,
-        msg: "Error while parsing JSON output of #{cmd}: #{ex.message}\nJSON output: #{result[:stdout]}\n\nError output:\n#{result[:stderr]}",
+        msg: PluginHelpers::DockerCliProbe.json_parse_message(cmd, result[:stdout], result[:stderr], ex.message.to_s),
         rc: result[:exit_code],
         stdout: result[:stdout],
         stderr: result[:stderr]))

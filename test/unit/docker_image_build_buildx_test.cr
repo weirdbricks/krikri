@@ -26,7 +26,7 @@ BUILDX_MISSING_MSG_SUFFIX = " does not have the buildx plugin installed"
 private def buildx_test_cli(info_stdout : String) : String
   path = PluginSpecHelper.tmp_path("dib-buildx-docker")
   info = info_stdout.gsub("'", "'\\''")
-  File.write(path, "#!/bin/sh\ncase \" $* \" in\n  *\" info \"*)\n    printf '%s' '#{info}'\n    ;;\nesac\nexit 0\n")
+  File.write(path, "#!/bin/sh\ncase \" $* \" in\n  *\" version \"*)\n    printf '%s' '{\"Server\":{\"ApiVersion\":\"1.43\"}}'\n    ;;\n  *\" info \"*)\n    printf '%s' '#{info}'\n    ;;\nesac\nexit 0\n")
   File.chmod(path, 0o755)
   path
 end
@@ -78,7 +78,7 @@ describe "docker_image_build buildx plugin gate" do
     # version passes, info fails - pins the gate's own non-zero arm (not
     # the version probe's).
     cli = PluginSpecHelper.tmp_path("dib-buildx-docker")
-    File.write(cli, "#!/bin/sh\ncase \" $* \" in\n  *\" version \"*) exit 0 ;;\n  *\" info \"*) echo 'info blew up' >&2 ; exit 1 ;;\nesac\nexit 0\n")
+    File.write(cli, "#!/bin/sh\ncase \" $* \" in\n  *\" version \"*) printf '%s' '{\"Server\":{\"ApiVersion\":\"1.43\"}}' ;;\n  *\" info \"*) echo 'info blew up' >&2 ; exit 1 ;;\nesac\nexit 0\n")
     File.chmod(cli, 0o755)
 
     result = PluginSpecHelper.run("docker_image_build", {

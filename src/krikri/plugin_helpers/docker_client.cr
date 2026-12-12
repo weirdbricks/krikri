@@ -565,6 +565,20 @@ module Krikri
               env_overlay(params)["DOCKER_TLS_VERIFY"]? || ENV["DOCKER_TLS_VERIFY"]?)
       end
 
+      # The CLI-client spellings of the two flags above, for
+      # DockerCliProbe's _cli_base construction (common_cli.py reads
+      # the same AnsibleModule-resolved params plus the same
+      # DOCKER_TLS/DOCKER_TLS_VERIFY env_fallbacks - the API client's
+      # https:// implication does NOT apply there: a https://
+      # docker_host: alone never produced a --tls flag in real).
+      def self.cli_tls_verify?(params : Hash(String, String)) : Bool
+        tls_verify?(params)
+      end
+
+      def self.cli_tls?(params : Hash(String, String)) : Bool
+        flag?(params["tls"]? || env_overlay(params)["DOCKER_TLS"]? || ENV["DOCKER_TLS"]?)
+      end
+
       # Explicit cacert_path:/cert_path:/key_path: params win outright;
       # only when *none* of the three is given does DOCKER_CERT_PATH's
       # own ca.pem/cert.pem/key.pem convention kick in, matching

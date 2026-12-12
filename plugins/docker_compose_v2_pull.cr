@@ -57,7 +57,7 @@ module Krikri
       # Real constructs its DockerCLIClient (common_cli.py) before any
       # manager logic - get_bin_path('docker'), then `docker --host ...
       # version --format '{{ json . }}'` through run_command(check_rc=True).
-      probe = PluginHelpers::DockerCliProbe.probe(->(cmd : String) { remote_exec(cmd) }, @params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?)
+      probe = PluginHelpers::DockerCliProbe.probe(->(cmd : String) { remote_exec(cmd) }, @params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
       if failure = probe.failure
         return probe_failure_result(failure)
       end
