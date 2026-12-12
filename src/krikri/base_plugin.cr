@@ -941,7 +941,7 @@ module Krikri
 
     # os.path.expandvars: $name and ${name} expand from the process
     # environment; an undefined name is left verbatim (no error).
-    private def expand_dollar_vars(path : String) : String
+    protected def expand_dollar_vars(path : String) : String
       String.build do |expanded|
         pos = 0
         path.scan(/\$(\{(\w+)\}|(\w+))/) do |match|

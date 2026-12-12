@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dnf is resolved on the module PATH, before the versionlock conf check] ***
+[ERROR]: Task failed: Module failed: plugin versionlock is required
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: dnf is resolved on the module PATH, before the versionlock conf check
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "plugin versionlock is required"}
+...ignoring
+
+TASK [dump lookup] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"plugin versionlock is required\"}"
+}
+
+TASK [the conf check precedes the clean/name incompatibility] ******************
+[ERROR]: Task failed: Module failed: plugin versionlock is required
+Origin: <WORK>/playbook.yml:16:7
+
+14       ansible.builtin.debug: msg="{{ r_lookup | to_json }}"
+15
+16     - name: the conf check precedes the clean/name incompatibility
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "plugin versionlock is required"}
+...ignoring
+
+TASK [dump order] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"plugin versionlock is required\"}"
+}
+
+TASK [an empty name is one empty spec, still behind the conf check] ************
+[ERROR]: Task failed: Module failed: plugin versionlock is required
+Origin: <WORK>/playbook.yml:27:7
+
+25       ansible.builtin.debug: msg="{{ r_order | to_json }}"
+26
+27     - name: an empty name is one empty spec, still behind the conf check
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "plugin versionlock is required"}
+...ignoring
+
+TASK [dump empty] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"plugin versionlock is required\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
