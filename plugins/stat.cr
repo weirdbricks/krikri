@@ -119,13 +119,12 @@ module Krikri
       # its choices list at module setup and fails the task with exactly
       # this message (live-verified against ansible-core 2.19.4) -
       # previously an invalid algorithm silently fell through to SHA1
-      # instead.
-      stat_algorithms = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"]
-      unless stat_algorithms.includes?(algorithm)
+      # instead. Shared with find, which declares the same choices.
+      if error = checksum_algorithm_choice_error(algorithm)
         return PluginResult.new(
           changed: false,
           failed: true,
-          msg: "value of checksum_algorithm must be one of: #{stat_algorithms.join(", ")}, got: #{algorithm}"
+          msg: error
         )
       end
 
