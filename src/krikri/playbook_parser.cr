@@ -954,6 +954,11 @@ module Krikri
     # name instead of merging its keys into the context.
     property include_vars_file : String?
     property include_vars_name : String?
+    # The raw `hash_behaviour:` value (templated, so resolved at run time) -
+    # `merge` combines the freshly loaded dict with what the variables
+    # already held, anything else (including `replace`) overwrites. See
+    # TaskExecutor#include_vars_apply_hash_behaviour.
+    property include_vars_hash_behaviour : String?
     # The task-argument key ansible-core pins its Origin on for a top-level
     # fact read inside include_vars's own path: the free-form statement's
     # `include_vars:` key, `file:` in the mapping form, `dir:` for dir mode
@@ -1266,6 +1271,7 @@ module Krikri
       @include_vars = nil
       @include_vars_file = nil
       @include_vars_name = nil
+      @include_vars_hash_behaviour = nil
       @include_vars_origin_key = nil
       @include_vars_dir = nil
       @include_vars_depth = nil
@@ -1716,6 +1722,21 @@ module Krikri
       detail == QUOTING_MESSAGE
     end
 
+    # The text ansible's error layer builds for this failure (after its
+    # heuristics over the offending source line), i.e. what follows
+    # "YAML parsing failed: " in its output. Public because it is also the
+    # str() of the parser error a per-task YAML load raises: an
+    # include_vars load failure reports "message": "YAML parsing failed:
+    # Tabs are usually invalid in YAML." - the heuristic text, never the
+    # file path or libyaml's position.
+    def ansible_message : String
+      return COLON_MESSAGE if unquoted_colon_column
+      return TAB_MESSAGE if tab_error?
+      return QUOTING_MESSAGE if quoting_error?
+      return "#{detail[0].upcase}#{detail[1..]}" if bare_colon_error?
+      detail
+    end
+
     # ansible-playbook's own layout, verified against ansible-core
     # 2.19.4:
     #
@@ -1727,18 +1748,7 @@ module Krikri
     #
     def render : String
       colon_column = unquoted_colon_column
-
-      message = if colon_column
-                  COLON_MESSAGE
-                elsif tab_error?
-                  TAB_MESSAGE
-                elsif quoting_error?
-                  QUOTING_MESSAGE
-                elsif bare_colon_error?
-                  "#{detail[0].upcase}#{detail[1..]}"
-                else
-                  detail
-                end
+      message = ansible_message
       # The heuristic re-points the Origin (and caret) at the colon it
       # found; every other error keeps libyaml's own position.
       column = colon_column || @column
@@ -7221,6 +7231,7 @@ module Krikri
           # falsy value (0/false/""/null/[]/{}) skips the wrap entirely.
           name_val.as_s? || (Krikri::NON_STRING_PARAM_PREFIX + name_val.to_json)
         end
+        task.include_vars_hash_behaviour = hash["hash_behaviour"]?.try { |behaviour| safe_yaml_to_string(behaviour) }
       else
         # The free-form form (`include_vars: foo.yml`) is Ansible's
         # _raw_params. A non-string, non-mapping value never becomes one:
