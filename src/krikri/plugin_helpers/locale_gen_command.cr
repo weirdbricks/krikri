@@ -52,16 +52,25 @@ module Krikri
         supported_lines.any? { |line| supported_entry_locale(line) == locale }
       end
 
-      # changed determination: the Ansible module tracks state_tracking -
-      # whether ALL requested locales are present - against the
-      # requested state, so `present` changes when any locale is
-      # missing, but `absent` only changes (and only applies) when
-      # every requested locale is present. Check mode never applies,
-      # and StateModuleHelper recomputes state_tracking from the
-      # untouched system, so check mode always reports changed=False.
-      def self.changed?(state : String, all_present : Bool, check_mode : Bool) : Bool
-        return false if check_mode
-        state == "present" ? !all_present : all_present
+      # apply determination: StateModuleHelper applies only when the state it
+      # tracked from the system (`present` iff ALL requested locales are
+      # present) differs from the requested one - so `present` applies when any
+      # locale is missing, but `absent` only when every one is present.
+      def self.apply_required?(state : String, all_present : Bool) : Bool
+        all_present != (state == "present")
+      end
+
+      # changed determination: the module's `changed` is the state_tracking
+      # variable's own change-tracking, i.e. the state it read in
+      # __init_module__ against the one __quit_module__ re-reads after the
+      # apply. It is therefore the before/after difference, NOT a prediction:
+      # an apply that runs but cannot reach the requested aggregated state
+      # (a `present` locale with no /etc/locale.gen line to enable, an `absent`
+      # compiled locale with no line to comment out) reports unchanged, and
+      # check mode - which skips the apply and re-reads the untouched system -
+      # always reports unchanged.
+      def self.changed?(all_present_before : Bool, all_present_after : Bool) : Bool
+        all_present_before != all_present_after
       end
 
       # set_locale_glibc: comment out (`enabled: false`) or uncomment

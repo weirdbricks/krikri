@@ -64,23 +64,37 @@ describe Krikri::PluginHelpers::LocaleGenCommand do
     end
   end
 
+  describe ".apply_required?" do
+    it "applies for present when any requested locale is missing" do
+      Krikri::PluginHelpers::LocaleGenCommand.apply_required?("present", false).must_equal(true)
+    end
+
+    it "does not apply for present when every requested locale is already present" do
+      Krikri::PluginHelpers::LocaleGenCommand.apply_required?("present", true).must_equal(false)
+    end
+
+    it "applies for absent only when every requested locale is present" do
+      Krikri::PluginHelpers::LocaleGenCommand.apply_required?("absent", true).must_equal(true)
+      Krikri::PluginHelpers::LocaleGenCommand.apply_required?("absent", false).must_equal(false)
+    end
+  end
+
+  # issue #2623: the module's changed is state_tracking's own before/after
+  # change-tracking, so an apply that runs without moving the aggregated
+  # presence (a SUPPORTED locale with no /etc/locale.gen line, a compiled
+  # locale with no line to comment out) reports unchanged.
   describe ".changed?" do
-    it "changes for present when any requested locale is missing" do
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("present", false, false).must_equal(true)
+    it "changes when the apply made every requested locale present" do
+      Krikri::PluginHelpers::LocaleGenCommand.changed?(false, true).must_equal(true)
     end
 
-    it "is unchanged for present when every requested locale is already present" do
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("present", true, false).must_equal(false)
+    it "changes when the apply removed every requested locale" do
+      Krikri::PluginHelpers::LocaleGenCommand.changed?(true, false).must_equal(true)
     end
 
-    it "changes for absent only when every requested locale is present" do
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("absent", true, false).must_equal(true)
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("absent", false, false).must_equal(false)
-    end
-
-    it "never reports changed in check mode" do
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("present", false, true).must_equal(false)
-      Krikri::PluginHelpers::LocaleGenCommand.changed?("absent", true, true).must_equal(false)
+    it "is unchanged when the apply left the aggregated presence where it was" do
+      Krikri::PluginHelpers::LocaleGenCommand.changed?(false, false).must_equal(false)
+      Krikri::PluginHelpers::LocaleGenCommand.changed?(true, true).must_equal(false)
     end
   end
 
