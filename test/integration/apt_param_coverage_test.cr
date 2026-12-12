@@ -24,7 +24,7 @@ require "file_utils"
 # The dpkg Status-Abbrev the dpkg-query shim reports for the requested
 # package: "ii" installed, "un" never installed, "rc" removed with
 # config files still on disk.
-private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, policy_path : String? = nil, op_stdout : String = "", bad_release : String = "", &)
+private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, policy_path : String? = nil, op_stdout : String = "", bad_release : String = "", candidate : String = "1.0-1", &)
   dir = File.join(Dir.tempdir, "krikri-apt-param-#{Random.rand(1_000_000)}")
   log = File.join(dir, "calls.log")
   FileUtils.mkdir_p(dir)
@@ -83,7 +83,7 @@ private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, 
   File.write(File.join(dir, "apt-cache"), <<-'CACHE_SHIM')
     #!/bin/sh
     [ -n "$2" ] || exit 0
-    printf '%s:\n  Installed: (none)\n  Candidate: 1.0-1\n  Version table:\n' "$2"
+    printf '%s:\n  Installed: (none)\n  Candidate: %s\n  Version table:\n' "$2" "$KRIKRI_APT_CANDIDATE"
   CACHE_SHIM
   # apt.py's trailing apt-mark manual (mark_installed) must succeed like
   # on a real root host - a real apt-mark fails on these fabricated
@@ -102,6 +102,7 @@ private def with_apt_param_shims(dpkg_status : String, fail_apt : Bool = false, 
     "KRIKRI_APT_FAIL"        => (fail_apt ? "1" : ""),
     "KRIKRI_APT_OP_STDOUT"   => op_stdout,
     "KRIKRI_APT_BAD_RELEASE" => bad_release,
+    "KRIKRI_APT_CANDIDATE"   => candidate,
   }.to_json
   yield env, log
 ensure
@@ -343,8 +344,14 @@ describe "apt plugin - parameter coverage" do
       end
     end
 
+    # The upgrade candidate has to be a DIFFERENT version: package_status()
+    # leaves version_installable None for a package already at its
+    # candidate, and install() then builds no command at all - with
+    # --only-upgrade too (live-verified vs ansible-core 2.21.6: no
+    # apt-get call, ok changed=false), so the flag can only be observed
+    # on a package with something to upgrade to.
     it "passes --only-upgrade for state: latest on an installed package" do
-      with_apt_param_shims("ii") do |env, log|
+      with_apt_param_shims("ii", candidate: "2.0-1") do |env, log|
         result = PluginSpecHelper.run("apt", {
           "name"         => "krikri-fake-pkg",
           "state"        => "latest",
@@ -354,9 +361,8 @@ describe "apt plugin - parameter coverage" do
         falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
         # Ansible's state=latest runs the SAME install() as state=present
         # (apt.py main(): state_upgrade=True), so --only-upgrade is a
-        # leading flag in the same slot - verified live against
-        # ansible-core 2.19.11.
-        install_call(log).must_equal("-y #{DEFAULT_DPKG_OPTIONS} --only-upgrade install krikri-fake-pkg=1.0-1")
+        # leading flag in the same slot.
+        install_call(log).must_equal("-y #{DEFAULT_DPKG_OPTIONS} --only-upgrade install krikri-fake-pkg=2.0-1")
       end
     end
   end

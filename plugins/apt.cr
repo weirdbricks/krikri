@@ -679,19 +679,20 @@ module Krikri
       # python-apt opens the cache with APT::Default-Release set and raises
       # SystemError("E:The value ... is invalid ...") for an unknown release -
       # an unhandled module exception, surfaced as "Task failed: Module failed:"
-      # in the fatal msg and the [ERROR] block (live-verified vs 2.19.11).
+      # in the fatal msg and the [ERROR] block (live-verified vs 2.21.6).
       # apt.py reaches that cache open only after its `clean:` block, which
       # is main()'s FIRST action and - for a task with no name/upgrade/deb -
       # exit_json()s right there: a clean-only task never evaluates
       # default_release at all (kpg 000034-multi-apt-chaos: real ansible
       # reported `changed` for `clean: true` plus an unknown
       # default_release where this engine failed on the probe below).
+      # 2.21.6 registers a crash's keys changed-first (see the corpus case
+      # 2560-apt-invalid-default-release), where the 2.19 default order in
+      # BasePlugin#failed_default_order puts failed first.
       if release = @default_release.presence
         unless clean && cache_update_is_sole_operation
-          probe = remote_exec("apt-get -o APT::Default-Release=#{Process.quote(release)} check 2>&1")
-          if line = probe[:stdout].lines.find(&.includes?("is invalid for APT::Default-Release"))
-            detail = line.strip.sub(/\AE: /, "E:")
-            return PluginResult.module_crash(detail)
+          if detail = apt_default_release_crash(->remote_exec(String), release, @vars)
+            return PluginResult.module_crash(detail, key_order: ["changed", "failed", "exception", "msg"])
           end
         end
       end
@@ -2089,8 +2090,13 @@ module Krikri
       # One batched dpkg-query round trip for the whole list: whether a
       # name is installed is what tells a stub "Candidate: (none)" stanza
       # (an installed package no repo carries any more) apart from a name
-      # python-apt has never had.
+      # python-apt has never had. A purely virtual name whose lone
+      # provider is installed is folded in the same way the state-present
+      # path folds it: real package_status() answers state='install' for
+      # such a name with the provider's own status, so the satisfied-name
+      # skip below has to see it (real reports ok, not an apt-get run).
       installed_status = dpkg_installed_status(packages)
+      installed_status = with_virtual_provider_installs(installed_status, packages.map { |pkg| split_name_version(pkg)[0] })
       packages.each do |pkg|
         base_name, cmp, pinned_version = split_name_version(pkg)
         installed, installed_ver = installed_status[base_name]?.try { |pair| pair } || {false, nil}
@@ -2148,6 +2154,19 @@ module Krikri
           # real's "let apt sort it out" bare-spec path (unchanged).
           version = virtual_provider_pin(base_name)
         end
+        # apt.py's package_status() reports version_installable only when
+        # the best available version DIFFERS from the installed one
+        # (`if version_best and installed_version != version_best`), so a
+        # package already at its candidate contributes no spec and
+        # install() never runs apt-get for it. Pinning it onto the
+        # command line anyway starts a package transaction real never
+        # does: it fails wherever that pinned install cannot resolve (a
+        # held/broken dependency set, a candidate python-apt's policy
+        # picked but apt-get's own resolver rejects) and its output
+        # leaks into the registered stdout beside a spec that really
+        # does need installing - issue #2682, and the sibling package
+        # action's apt shape fixed in #2614.
+        next if installed && (version.nil? || version == installed_ver)
         spec_list << (version ? "#{base_name}=#{version}" : base_name)
       end
       spec_list

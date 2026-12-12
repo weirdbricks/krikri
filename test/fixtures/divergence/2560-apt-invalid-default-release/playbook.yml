@@ -1,0 +1,23 @@
+# Issue #2560 - the kpg apt chaos corpus' "Jinja on default_release"
+# mutation: a templated option value that renders to a release name no
+# configured source carries. Real apt.py assigns that to
+# APT::Default-Release and reopens the python-apt cache BEFORE it looks
+# at state/update_cache, so the task dies on the policy build's
+# apt_pkg.Error even though `bash` is already installed and nothing
+# would have changed. The registered dict is dumped too: a crash result
+# keeps "Task failed: Module failed: " in msg, unlike a fail_json
+# rejection.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Install bash with an unknown default release
+      ansible.builtin.apt:
+        name: bash
+        state: present
+        default_release: "{{ 'kpg-no-such-release' }}"
+      register: apt_release
+      ignore_errors: true
+
+    - name: Report the registered result
+      ansible.builtin.debug:
+        msg: "{{ apt_release | to_json }}"

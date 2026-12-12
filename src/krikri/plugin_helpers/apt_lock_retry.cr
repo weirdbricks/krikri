@@ -603,6 +603,42 @@ module Krikri
       nil
     end
 
+    # The python-apt call apt.py's default_release handling makes, run the same
+    # way: main() assigns the option to APT::Default-Release and reopens the
+    # cache, whose policy build validates the name against the configured
+    # sources. A name no source carries raises apt_pkg.Error right there - an
+    # uncaught module exception, so the task dies with "Task failed: Module
+    # failed: E:The value ..." and nothing else (that reopen happens before the
+    # update_cache pass and before any state handling, so even a task that would
+    # have changed nothing fails).
+    #
+    # It has to be python-apt, not an apt-get invocation: `apt-get check` (what
+    # this engine probed with before) takes the dpkg frontend lock first, so as
+    # the target user it exits on "Unable to acquire the dpkg frontend lock" and
+    # never reaches the policy build carrying the verdict - the divergence stayed
+    # invisible in every non-root run.
+    APT_DEFAULT_RELEASE_SCRIPT = "import sys, apt, apt_pkg; apt_pkg.config[\"APT::Default-Release\"] = sys.argv[1]; apt.Cache()"
+
+    # The default_release verdict real's cache reopen produces: the exception's
+    # own text, or nil when the release resolves (or no interpreter can import
+    # the bindings, which the import ladder owns). The release rides in as argv
+    # so it needs no quoting inside the script, and the interpreter candidates
+    # follow apt_cache_open_crash's ladder for the same reason.
+    def apt_default_release_crash(exec_remote : Proc(String, NamedTuple(exit_code: Int32, stdout: String, stderr: String)),
+                                  release : String, vars : Hash(String, JSON::Any)? = nil) : String?
+      candidates = [apt_module_interpreter(vars)].compact + APT_RESPAWN_PROBE_INTERPRETERS
+      candidates.each do |interpreter|
+        result = exec_remote.call("#{Shell.quote_arg(interpreter)} -c '#{APT_DEFAULT_RELEASE_SCRIPT}' #{Shell.quote_arg(release)} 2>&1")
+        return nil if result[:exit_code] == 0
+        detail = apt_python_apt_import_crash(result[:stdout] + result[:stderr])
+        next unless detail
+        # Any other cache-open failure is apt_cache_open_crash's verdict, which
+        # already ran; this probe only owns the release-name one.
+        return detail if detail.includes?("is invalid for APT::Default-Release")
+      end
+      nil
+    end
+
     # The interpreter apt.py's own module body runs under - the pinned or
     # discovered one, which is where its module-level `import apt` happens and
     # (after a respawn) where its cache open happens too. Both the import probe
