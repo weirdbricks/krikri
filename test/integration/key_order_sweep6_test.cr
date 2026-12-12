@@ -79,7 +79,7 @@ describe "openssl_privatekey_info plugin result key order" do
 end
 
 describe "openssl_publickey plugin result key order" do
-  it "serializes a fresh derivation as privatekey-filename-format-changed-fingerprint" do
+  it "serializes a fresh derivation as privatekey-filename-format-changed-fingerprint-diff" do
     dir = PluginSpecHelper.tmp_path("ko-pub1")
     FileUtils.mkdir_p(dir)
     key = File.join(dir, "key.pem")
@@ -89,7 +89,7 @@ describe "openssl_publickey plugin result key order" do
 
     result["changed"].as_bool.must_equal(true)
     result.as_h.keys.must_equal([
-      "privatekey", "filename", "format", "changed", "fingerprint",
+      "privatekey", "filename", "format", "changed", "fingerprint", "diff",
     ])
   end
 
@@ -105,7 +105,7 @@ describe "openssl_publickey plugin result key order" do
 
     result["changed"].as_bool.must_equal(false)
     result.as_h.keys.must_equal([
-      "privatekey", "filename", "format", "changed", "fingerprint",
+      "privatekey", "filename", "format", "changed", "fingerprint", "diff",
     ])
   end
 end
