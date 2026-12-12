@@ -359,6 +359,39 @@ describe Krikri::ArgspecValidator do
       "apt", "ansible.builtin.apt", {"name" => "x", "lock_timeout" => bigint}, vars).must_be_nil
   end
 
+  # convert_bool's boolean() sees the Python number behind a native
+  # int/float param: 0/1 (and 0.0/1.0) convert, anything else reports
+  # its digits under its own class (live-verified vs 2.21.6 through
+  # selinux's update_kernel_param, issue #2572).
+  it "accepts native 0/1 ints and 0.0/1.0 floats for bool options, rejects 2" do
+    native = ->(value : JSON::Any) { Krikri::NON_STRING_PARAM_PREFIX + value.to_json }
+    Krikri::ArgspecValidator.validate(
+      "ansible.posix.selinux", "ansible.posix.selinux",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(0))}, vars
+    ).must_be_nil
+    Krikri::ArgspecValidator.validate(
+      "ansible.posix.selinux", "ansible.posix.selinux",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(1))}, vars
+    ).must_be_nil
+    Krikri::ArgspecValidator.validate(
+      "ansible.posix.selinux", "ansible.posix.selinux",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(1.0))}, vars
+    ).must_be_nil
+
+    failure = Krikri::ArgspecValidator.validate(
+      "ansible.posix.selinux", "ansible.posix.selinux",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => native.call(JSON::Any.new(2))}, vars)
+    failure.as(Failure).msg.starts_with?(
+      "argument 'update_kernel_param' is of type int and we were unable to convert to bool: " \
+      "The value '2' is not a valid boolean. ").must_equal(true)
+
+    failure = Krikri::ArgspecValidator.validate(
+      "ansible.posix.selinux", "ansible.posix.selinux",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => Krikri.bigint_sentinel("999999999999999999999999")}, vars)
+    failure.as(Failure).msg.starts_with?(
+      "argument 'update_kernel_param' is of type int and we were unable to convert to bool: ").must_equal(true)
+  end
+
   it "emits Ansible's exact invalid-choices wording, in the spec's own order" do
     failure = Krikri::ArgspecValidator.validate(
       "lineinfile", "ansible.builtin.lineinfile",

@@ -10,6 +10,22 @@ require "../minitest_helper"
 # in krikri while real prints the warning). Every success exit also
 # carries `reboot_required`, false when no reboot is pending.
 #
+# The libselinux import gate is satisfied the same way real's respawn
+# would be: this suite's host carries python3-libselinux, but a host
+# without it (CI images, containers) would stop every case at the gate
+# before the runtime branch - real respawns onto a system interpreter
+# there, so the plugin must not fail on the gate alone. Point the
+# gate's interpreter probe at a stub python that imports cleanly.
+private def selinux_gate_env : Hash(String, String)
+  return {} of String => String if selinux_bindings_importable?
+  scratch = File.join(Dir.tempdir, "krikri-selinux-gate-#{Process.pid}")
+  Dir.mkdir_p(scratch)
+  stub = File.join(scratch, "python3")
+  File.write(stub, "#!/bin/sh\nexit 0\n")
+  File.chmod(stub, 0o755)
+  {"PATH" => "#{scratch}:#{ENV["PATH"]? || "/usr/bin:/bin"}"}
+end
+
 # Both probe paths ride the plugin's env overrides, so each scenario
 # points the plugin at its own scratch config/flag files (sandboxes
 # without /etc/selinux/config or /sys/fs/selinux can otherwise never
@@ -38,12 +54,12 @@ describe "selinux plugin runtime-state warning" do
     File.write(enforce_file, enforce_content) if enforce_content
 
     PluginSpecHelper.run("selinux", params,
-      env: {"KRIKRI_SELINUX_CONFIG_PATH"  => config_file,
-            "KRIKRI_SELINUX_ENFORCE_PATH" => enforce_file})
+      env: selinux_gate_env.merge({"KRIKRI_SELINUX_CONFIG_PATH"    => config_file,
+                                   "KRIKRI_SELINUX_ENFORCE_PATH"   => enforce_file,
+                                   "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
   end
 
   it "warns and asks for a reboot when the runtime is disabled and the state differs" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-warn")
     Dir.mkdir_p(scratch)
 
@@ -60,7 +76,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "still warns and writes the config when the config state differs" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-write")
     Dir.mkdir_p(scratch)
 
@@ -76,7 +91,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "warns in check mode too, with the config write only predicted" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-check")
     Dir.mkdir_p(scratch)
 
@@ -92,7 +106,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "runtime enforcing (flag file '1'): no warning and no reboot" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-enforcing")
     Dir.mkdir_p(scratch)
 
@@ -105,7 +118,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "runtime permissive (flag file '0'): a matching state stays silent" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-permissive")
     Dir.mkdir_p(scratch)
 
@@ -118,7 +130,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "state=disabled against a disabled runtime needs no reboot and no warning" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-disabled")
     Dir.mkdir_p(scratch)
 
@@ -137,7 +148,6 @@ describe "selinux plugin runtime-state warning" do
   # output carries that [WARNING] line); krikri treated the runtime-
   # enabled half of the block as unimplemented and printed nothing.
   it "warns that the next reboot applies it when a disabled runtime is permissive (issue #1520)" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-perm-disabled")
     Dir.mkdir_p(scratch)
 
@@ -156,7 +166,6 @@ describe "selinux plugin runtime-state warning" do
   # already says disabled) plus its own warning. Check mode predicts it
   # and must leave the flag file alone.
   it "predicts the temporary permissive drop on an enforcing runtime in check mode" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-enf-disabled-check")
     Dir.mkdir_p(scratch)
 
@@ -171,7 +180,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "drops an enforcing runtime to permissive when not in check mode" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-enf-disabled-real")
     Dir.mkdir_p(scratch)
 
@@ -187,7 +195,6 @@ describe "selinux plugin runtime-state warning" do
   # runtime state immediately and reports changed on every run whose
   # runtime differs (selinux.py skips the write in check mode only).
   it "flips a permissive runtime to enforcing and reports changed" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-set-enforcing")
     Dir.mkdir_p(scratch)
 
@@ -201,7 +208,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "keeps a permissive runtime untouched in check mode while reporting the change" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-runtime-set-enforcing-check")
     Dir.mkdir_p(scratch)
 
@@ -220,14 +226,13 @@ describe "selinux plugin runtime-state warning" do
   # policy-store error real only reaches much later - real fails the
   # config-file check first, with the literal path in the message.
   it "honors configfile: for the config-file existence check" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-configfile-missing")
     Dir.mkdir_p(scratch)
     absent = File.join(scratch, "absent-config")
 
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "sikvti", "configfile" => absent},
-      env: {"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce")})
+      env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to find file #{absent}")
@@ -236,7 +241,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "reads and rewrites the file named by configfile:, not /etc/selinux/config" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-configfile-write")
     Dir.mkdir_p(scratch)
     custom_config = File.join(scratch, "custom-config")
@@ -244,7 +248,7 @@ describe "selinux plugin runtime-state warning" do
 
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "targeted", "configfile" => custom_config},
-      env: {"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce")})
+      env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["changed"].as_bool.must_equal(true)
     File.read(custom_config).strip
@@ -252,7 +256,6 @@ describe "selinux plugin runtime-state warning" do
   end
 
   it "treats a present conf:/file: alias as overriding configfile:" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
     scratch = PluginSpecHelper.tmp_path("selinux-configfile-alias")
     Dir.mkdir_p(scratch)
     alias_path = File.join(scratch, "alias-config")
@@ -260,7 +263,7 @@ describe "selinux plugin runtime-state warning" do
     result = PluginSpecHelper.run("selinux",
       {"state" => "permissive", "policy" => "sikvti", "conf" => alias_path,
        "configfile" => File.join(scratch, "ignored-config")},
-      env: {"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce")})
+      env: selinux_gate_env.merge({"KRIKRI_SELINUX_ENFORCE_PATH" => File.join(scratch, "enforce"), "KRIKRI_SELINUX_RUNTIME_POLICY" => "targeted"}))
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to find file #{alias_path}")
@@ -274,13 +277,123 @@ end
 # "Policy is required if state is not 'disabled'".
 describe "selinux plugin configfile argument (kpg 000029)" do
   it "names the requested configfile before the policy-required rule" do
-    skip "host cannot import the selinux bindings, so the gate fails first" unless selinux_bindings_importable?
-
     result = PluginSpecHelper.run("selinux",
       {"configfile" => "kpg-000029-nosuch-config", "state" => "enforcing", "update_kernel_param" => "true"})
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unable to find file kpg-000029-nosuch-config")
     result["details"].as_s.must_equal("Please install SELinux-policy package, if this package is not installed previously.")
+  end
+end
+
+# Issue #2572: real's result echoes, message texts, the runtime-policy
+# branch, the config setters' append/replace behaviour and the
+# update_kernel_param/grubby branch - all live-verified against
+# ansible.posix.selinux 2.1.0 on a fake libselinux (there is no SELinux
+# host here; the corpus case 2572-runtime-policy-and-kernel pins the
+# same shapes at playbook level).
+describe "selinux plugin result shape and policy branches (issue 2572)" do
+  private def run2572(scratch : String, config_content : String?, params : Hash(String, String),
+                      enforce_content : String? = nil, runtime_policy : String = "targeted",
+                      extra_env : Hash(String, String) = {} of String => String) : JSON::Any
+    env = selinux_gate_env.merge({
+      "KRIKRI_SELINUX_ENFORCE_PATH"   => File.join(scratch, "enforce"),
+      "KRIKRI_SELINUX_RUNTIME_POLICY" => runtime_policy,
+    }.merge(extra_env))
+    if config_content
+      config_file = File.join(scratch, "config")
+      File.write(config_file, config_content)
+      env["KRIKRI_SELINUX_CONFIG_PATH"] = config_file
+    end
+    File.write(File.join(scratch, "enforce"), enforce_content) if enforce_content
+    PluginSpecHelper.run("selinux", params, env: env)
+  end
+
+  private def scratch2572(name : String) : String
+    scratch = PluginSpecHelper.tmp_path(name)
+    Dir.mkdir_p(scratch)
+    scratch
+  end
+
+  it "echoes configfile/policy/state/reboot_required and an empty msg on a no-op" do
+    scratch = scratch2572("selinux-2572-noop")
+    result = run2572(scratch, "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "policy" => "targeted"}, enforce_content: "1\n")
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_equal("")
+    result["configfile"].as_s.must_equal(File.join(scratch, "config"))
+    result["policy"].as_s.must_equal("targeted")
+    result["state"].as_s.must_equal("enforcing")
+    result["reboot_required"].as_bool.must_equal(false)
+  end
+
+  it "reports the runtime-policy change and the config-state change with real's wording" do
+    scratch = scratch2572("selinux-2572-runtime-policy")
+    result = run2572(scratch, "SELINUX=disabled\nSELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "policy" => "targeted"}, runtime_policy: "default")
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Running SELinux policy changed from 'default' to 'targeted', " \
+      "Config SELinux state changed from 'disabled' to 'enforcing'")
+    result["reboot_required"].as_bool.must_equal(true)
+  end
+
+  it "exits bare changed=true in check mode when only the runtime policy differs" do
+    scratch = scratch2572("selinux-2572-check-runtime")
+    result = run2572(scratch, "SELINUX=disabled\nSELINUXTYPE=targeted\n",
+      {"state" => "disabled", "policy" => "targeted", "_ansible_check_mode" => "true"},
+      runtime_policy: "default")
+    result["changed"].as_bool.must_equal(true)
+    result["configfile"]?.must_be_nil
+    result["msg"]?.must_be_nil
+  end
+
+  it "appends a missing SELINUX= line and renders the old state as None" do
+    scratch = scratch2572("selinux-2572-append")
+    result = run2572(scratch, "SELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "policy" => "targeted"})
+    result["msg"].as_s.must_include("Config SELinux state changed from 'None' to 'enforcing'")
+    File.read(File.join(scratch, "config")).must_equal("SELINUXTYPE=targeted\nSELINUX=enforcing\n")
+  end
+
+  it "replaces every duplicated assignment line" do
+    scratch = scratch2572("selinux-2572-dup")
+    result = run2572(scratch, "SELINUX=disabled\nSELINUX=enforcing\nSELINUXTYPE=targeted\n",
+      {"state" => "permissive", "policy" => "targeted"}, enforce_content: "0\n")
+    result["failed"]?.must_be_nil
+    File.read(File.join(scratch, "config")).must_equal("SELINUX=permissive\nSELINUX=permissive\nSELINUXTYPE=targeted\n")
+  end
+
+  it "keeps quoted config values quoted (real does not unquote)" do
+    scratch = scratch2572("selinux-2572-quoted")
+    result = run2572(scratch, "SELINUX=\"enforcing\"\nSELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "policy" => "targeted"}, enforce_content: "1\n")
+    result["msg"].as_s.must_include("Config SELinux state changed from '\"enforcing\"' to 'enforcing'")
+  end
+
+  it "fails update_kernel_param when grubby is absent, before the policy-required rule" do
+    scratch = scratch2572("selinux-2572-nogrubby")
+    result = run2572(scratch, "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "update_kernel_param" => "true"},
+      extra_env: {"PATH" => "/nonexistent-2572-path"})
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("'grubby' command not found on host")
+    result["details"].as_s.must_include("grubby package")
+  end
+
+  it "runs grubby --info/--update-kernel for an inconsistent kernel state" do
+    scratch = scratch2572("selinux-2572-grubby")
+    fakebin = File.join(scratch, "fakebin")
+    Dir.mkdir_p(fakebin)
+    grubby = File.join(fakebin, "grubby")
+    log = File.join(scratch, "grubby.log")
+    File.write(grubby, "#!/bin/sh\necho \"$@\" >> #{log}\ncase \"$1\" in\n--info=ALL) printf 'args=\"ro selinux=0\"\nargs=\"ro\"\n';;\nesac\nexit 0\n")
+    File.chmod(grubby, 0o755)
+    result = run2572(scratch, "SELINUX=enforcing\nSELINUXTYPE=targeted\n",
+      {"state" => "enforcing", "policy" => "targeted", "update_kernel_param" => "true"},
+      enforce_content: "1\n", extra_env: {"PATH" => "#{fakebin}:/usr/bin:/bin"})
+    result["changed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Kernel SELinux state changed from '<inconsistent>' to 'enabled'")
+    File.read(log).must_include("--update-kernel=ALL --remove-args selinux=0")
   end
 end

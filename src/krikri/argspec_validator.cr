@@ -2061,7 +2061,7 @@ module Krikri
     # int-callable branch joined the chain.
     private def conversion_type_error(name : String, wanted : String, raw : String, kind : Symbol, native : JSON::Any?) : String?
       if wanted == "bool"
-        bool_type_error(name, raw, kind)
+        bool_type_error(name, raw, kind, native)
       elsif wanted == "int"
         int_type_error(name, raw, kind, native)
       elsif wanted == "int_callable"
@@ -2098,16 +2098,42 @@ module Krikri
       "argument '#{name}' is of type NoneType and we were unable to convert to #{wanted}: #{tail}"
     end
 
-    private def bool_type_error(name : String, raw : String, kind : Symbol) : String?
+    # A native int/float rides the wire demoted to text, but
+    # convert_bool's boolean() sees the Python number: 0 and 1 (and
+    # 0.0/1.0) convert, anything else reports its digits under its own
+    # class - live-verified vs 2.21.6 via selinux's
+    # update_kernel_param (issue #2572). Returns :converted when the
+    # native value converts, an error string when it does not, and nil
+    # when the native value is not a number (kind checks still run).
+    private def native_bool_type_error(name : String, native : JSON::Any) : String | Symbol | Nil
       conversion = PluginHelpers::BoolConversion
+      case native_value = native.raw
+      when Int64, Int32
+        native_value == 0 || native_value == 1 ? :converted : conversion.error(name, "int", conversion.detail(native_value.to_s))
+      when Float64
+        native_value == 0.0 || native_value == 1.0 ? :converted : conversion.error(name, "float", conversion.detail(native_value.to_s))
+      end
+    end
+
+    private def bool_type_error(name : String, raw : String, kind : Symbol, native : JSON::Any? = nil) : String?
+      conversion = PluginHelpers::BoolConversion
+      if native
+        case verdict = native_bool_type_error(name, native)
+        when :converted then return nil
+        when String     then return verdict
+        end
+      end
       if kind == :str
         return nil if conversion.convertible?(raw)
         return conversion.error(name, "str", conversion.detail(raw))
       end
       # A marked bigint is a native Python int, so convert_bool's boolean()
-      # reports its digits and parameters.py names its class (issue #1980).
+      # reports its digits and parameters.py names its class (issue #1980) -
+      # except 0/1 themselves, which boolean() accepts like any Python int.
       if kind == :int
-        return conversion.error(name, "int", conversion.detail(bigint_text(raw)))
+        digits = bigint_text(raw)
+        return nil if digits == "0" || digits == "1"
+        return conversion.error(name, "int", conversion.detail(digits))
       end
       if kind == :list || kind == :dict
         return conversion.error(name, kind.to_s, "<class '#{kind}'> cannot be converted to a bool")
