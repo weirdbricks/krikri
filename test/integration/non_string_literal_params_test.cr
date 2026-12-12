@@ -714,7 +714,7 @@ describe "add_host name-chain failure shapes (missing/null/empty name)" do
 end
 
 describe "fail msg keeps its native type (Ansible's action puts the raw arg in result['msg'])" do
-  it "fails with an int/float/bool msg natively, in the fatal dump, the block and the registered var" do
+  it "fails with a truthy int/float/bool msg natively, in the fatal dump, the block and the registered var" do
     output, _scratch = run_playbook(<<-YAML)
           - fail:
               msg: 50
@@ -726,12 +726,6 @@ describe "fail msg keeps its native type (Ansible's action puts the raw arg in r
           - fail:
               msg: true
             ignore_errors: true
-          - fail:
-              msg: false
-            ignore_errors: true
-          - fail:
-              msg: 0
-            ignore_errors: true
           - debug:
               var: r_int.msg
     YAML
@@ -739,24 +733,69 @@ describe "fail msg keeps its native type (Ansible's action puts the raw arg in r
     output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": 50}))
     output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": 1.5}))
     output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": true}))
-    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": false}))
-    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": 0}))
     output.must_include("[ERROR]: Task failed: Action failed: 50")
     output.must_include("[ERROR]: Task failed: Action failed: 1.5")
     output.must_include("[ERROR]: Task failed: Action failed: True")
-    output.must_include("[ERROR]: Task failed: Action failed: False")
-    output.must_include("[ERROR]: Task failed: Action failed: 0")
     # the registered var carries the native int, exactly like Ansible's debug
     output.must_include(%("r_int.msg": 50))
   end
 
-  it "keeps an explicit null / empty-string msg, and containers natively" do
+  # ansible-core 2.21 refills every FAILED result whose msg is Python-falsy
+  # with the captured error's brief ("str(msg or 'Unknown error.')" in
+  # UnifiedTaskResult.__post_init__, then _create_from_exception's refill),
+  # so the native falsy value never reaches the dump or the registered var.
+  # Live-verified vs 2.21.6; 2.19.11 kept it (which this test used to pin).
+  it "refills a falsy msg (false/0/0.0/null/empty string/empty containers) with Ansible's Unknown-error brief" do
     output, _scratch = run_playbook(<<-YAML)
           - fail:
+              msg: false
+            ignore_errors: true
+          - fail:
+              msg: 0
+            ignore_errors: true
+          - fail:
+              msg: 0.0
+            ignore_errors: true
+          - fail:
               msg:
+            register: r_null
             ignore_errors: true
           - fail:
               msg: ""
+            ignore_errors: true
+          - fail:
+              msg: []
+            ignore_errors: true
+          - fail:
+              msg: {}
+            ignore_errors: true
+          - debug:
+              var: r_null.msg
+    YAML
+
+    brief = %({"changed": false, "msg": "Task failed: Action failed: Unknown error."})
+    output.scan(/fatal: \[localhost\]: FAILED! => #{Regex.escape(brief)}/).size.must_equal(7)
+    output.scan(/\[ERROR\]: Task failed: Action failed: Unknown error\./).size.must_equal(7)
+    output.wont_include(%("msg": false))
+    output.wont_include(%("msg": null))
+    # the registered var carries the refilled brief too
+    output.must_include(%("r_null.msg": "Task failed: Action failed: Unknown error."))
+  end
+
+  # Ansible templates a msg CONTAINER element by element, and a whole-span
+  # `{{ expr }}` item keeps the expression's native type (live-verified vs
+  # 2.21.6); a block-tag-only item renders to no output node and becomes
+  # None (the same zero-node rule as debug's msg, issue #388).
+  it "renders a list/dict msg container leaf by leaf, keeping each leaf's native type" do
+    output, _scratch = run_playbook(<<-YAML)
+          - fail:
+              msg: ["x", "{{ 1 + 1 }}", "{{ false }}", "pre {{ 'v' }} post"]
+            ignore_errors: true
+          - fail:
+              msg: ["{% if false %}x{% endif %}"]
+            ignore_errors: true
+          - fail:
+              msg: {a: "{{ 1 + 1 }}", b: plain}
             ignore_errors: true
           - fail:
               msg: [1, 'a']
@@ -766,15 +805,14 @@ describe "fail msg keeps its native type (Ansible's action puts the raw arg in r
             ignore_errors: true
     YAML
 
-    # `msg:` with no value is args.get's explicit None - NOT the default
-    # message, which only applies when the key is absent entirely
-    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": null}))
-    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": ""}))
+    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": ["x", 2, false, "pre v post"]}))
+    output.must_include("[ERROR]: Task failed: Action failed: ['x', 2, False, 'pre v post']")
+    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": [null]}))
+    output.must_include("[ERROR]: Task failed: Action failed: [None]")
+    output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": {"a": 2, "b": "plain"}}))
+    # a truthy container keeps its native shape
     output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": [1, "a"]}))
     output.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": {"a": 1}}))
-    output.must_include("[ERROR]: Task failed: Action failed: None")
-    # the empty string renders the bare "Action failed." block like real
-    output.must_include("[ERROR]: Task failed: Action failed.")
     output.must_include("[ERROR]: Task failed: Action failed: [1, 'a']")
     output.must_include("[ERROR]: Task failed: Action failed: {'a': 1}")
   end

@@ -7,6 +7,7 @@ require "../plugin_helpers/script_pty_capture"
 require "../module_utils_deprecations"
 require "../connection_types"
 require "../interpreter_not_found"
+require "../unknown_error_refill"
 require "../template_syntax_error_text"
 
 module Krikri
@@ -6292,7 +6293,7 @@ module Krikri
       result = attach_role_module_utils_shadow_deprecations(task, result)
       changed_when = task.changed_when
       failed_when = task.failed_when
-      return result unless changed_when || failed_when
+      return refill_unknown_error_msg(task, result) unless changed_when || failed_when
 
       # A `_connection_failure` result (PluginManager's own marker for
       # "no module ever ran to produce a real result" - a become
@@ -6308,7 +6309,7 @@ module Krikri
       # and continue. Found via buluma.checkmk_agent's own "Download
       # check_mk_agent installer (deb)" task (`delegate_to: localhost,
       # failed_when: false`, inheriting the play's `become: true`).
-      return result if result.as_h?.try(&.["_connection_failure"]?.try(&.as_bool?))
+      return refill_unknown_error_msg(task, result) if result.as_h?.try(&.["_connection_failure"]?.try(&.as_bool?))
 
       # A GENUINELY-skipped result (a module returning `skipped: true` -
       # check-mode skip markers, module-side conditional skips) never
@@ -6321,7 +6322,7 @@ module Krikri
       # ordinary ok result with the full module shape, rc: 0 included -
       # see the plugins' own skip branches), so its changed_when: IS
       # evaluated, exactly as in Ansible.
-      return result if result.as_h?.try(&.["skipped"]?.try(&.as_bool?))
+      return refill_unknown_error_msg(task, result) if result.as_h?.try(&.["skipped"]?.try(&.as_bool?))
 
       eval_context = vars_context
       if (register_name = task.register) && !register_name.empty?
@@ -6517,7 +6518,24 @@ module Krikri
         end
       end
 
-      JSON::Any.new(hash)
+      refill_unknown_error_msg(task, JSON::Any.new(hash))
+    end
+
+    # The task-level wrapper for Krikri.unknown_error_refill (whose own
+    # comment carries the 2.21.6 rationale): it only supplies the
+    # Action-vs-Module segment the result's producer decides.
+    private def refill_unknown_error_msg(task : Task, result : JSON::Any) : JSON::Any
+      Krikri.unknown_error_refill(result, no_module_result?(task))
+    end
+
+    # Whether this task's result is an ACTION result rather than one a
+    # module produced - the same split as #conditional_failure_segment:
+    # raw:/script: and the controller-only action plugins never set
+    # UnifiedTaskResult's is_module flag, so their chains say "Action
+    # failed." where a module's say "Module failed.".
+    private def no_module_result?(task : Task) : Bool
+      name = task.action_name || task.module_name
+      NO_MODULE_RESULT_MODULES.includes?(name) || ActionPluginManager.skips_module_dispatch?(name)
     end
 
     # apply_changed_failed_when for a result produced while a batch group is
