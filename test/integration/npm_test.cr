@@ -19,11 +19,10 @@ describe "npm plugin" do
     result = PluginSpecHelper.run("npm", {"name" => "left-pad"})
 
     result["failed"].as_bool.must_equal(true)
-    # The sweep environment's community.general (11.2.1, Debian trixie's
-    # ansible package) checks path as a module-level explicit check in
-    # main(), right after arg-spec validation (the 13.x required_if
-    # wording is NOT what the sweep's real container runs).
-    result["msg"].as_s.must_equal("path must be specified when not using global")
+    # The pinned collection's required_if ("global", False, ["path"])
+    # wording (community.general 11.2.1's module-level check used the
+    # older "path must be specified when not using global" text).
+    result["msg"].as_s.must_equal("global is False but all of the following are missing: path")
   end
 
   it "fails with a clear message when name is missing for state: absent" do
@@ -237,24 +236,163 @@ describe "npm plugin" do
     result["msg"].as_s.must_equal(expected)
   end
 
-  it "crashes like community.general 11.2.1 when version is given without name" do
-    # 11.2.1 builds name_version as `self.name + '@' + str(version)`, so
-    # version: with no name: raises TypeError out of Npm.__init__ before
-    # the path is created or any npm command runs (live-verified against
-    # the sweep container's 11.2.1 collection). Later collections use an
-    # f-string and render "None@<version>"; krikri-playbook-generator's
-    # chaos playbook #19 caught the difference (issue #1375).
-    path = PluginSpecHelper.tmp_path("npm-version-without-name")
+  it "installs None@version when version is given without name" do
+    # Npm.__init__ builds name_version with an f-string in the pinned
+    # collection (community.general 12.5.0+/13.5.1), so version: with no
+    # name: targets the literal "None@<version>". 11.2.1's string
+    # concatenation used to crash here; that wording was stale.
+    dir = PluginSpecHelper.tmp_path("npm-version-without-name")
+    Dir.mkdir_p(dir)
+    log = File.join(dir, "commands.log")
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      echo "$@" >> #{Process.quote(log)}
+      if [ "$1" = "list" ]; then echo '{"dependencies":{}}'; exit 0; fi
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+    path = File.join(dir, "proj")
 
     result = PluginSpecHelper.run("npm", {
-      "path"    => path,
-      "state"   => "latest",
-      "version" => "jjzpct",
+      "path"       => path,
+      "version"    => "1.2.3",
+      "executable" => stub,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(log).must_equal("list --json --long\ninstall None@1.2.3\n")
+  end
+
+  it "state: latest runs npm outdated and updates an installed package that is behind" do
+    # main()'s latest branch is list -> outdated -> install-if-missing ->
+    # update-if-outdated; treating it as present skipped the outdated
+    # probe and reported an outdated package as ok.
+    dir = PluginSpecHelper.tmp_path("npm-latest-outdated")
+    Dir.mkdir_p(dir)
+    log = File.join(dir, "commands.log")
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      echo "$@" >> #{Process.quote(log)}
+      case "$1" in
+        list) echo '{"dependencies":{"foo":{"version":"1.0.0"}}}' ;;
+        outdated) echo 'foo  2.0.0  1.0.0  1.0.0  /srv/project' ;;
+      esac
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+
+    result = PluginSpecHelper.run("npm", {
+      "name"       => "foo",
+      "global"     => "true",
+      "state"      => "latest",
+      "executable" => stub,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(log).must_equal("list --json --long --global\noutdated --global foo\nupdate --global foo\n")
+  end
+
+  it "state: latest probes npm outdated in check mode but does not update" do
+    # list_outdated() is _exec(["outdated"], True, False) - run in check
+    # mode - while update is only predicted.
+    dir = PluginSpecHelper.tmp_path("npm-latest-check-mode")
+    Dir.mkdir_p(dir)
+    log = File.join(dir, "commands.log")
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      echo "$@" >> #{Process.quote(log)}
+      case "$1" in
+        list) echo '{"dependencies":{"foo":{"version":"1.0.0"}}}' ;;
+        outdated) echo 'foo  2.0.0  1.0.0  1.0.0  /srv/project' ;;
+      esac
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+
+    result = PluginSpecHelper.run("npm", {
+      "name"                => "foo",
+      "global"              => "true",
+      "state"               => "latest",
+      "executable"          => stub,
+      "_ansible_check_mode" => "true",
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(log).must_equal("list --json --long --global\noutdated --global foo\n")
+  end
+
+  it "ignores version when uninstalling" do
+    # Npm.__init__ only appends @version when state != absent.
+    dir = PluginSpecHelper.tmp_path("npm-absent-version")
+    Dir.mkdir_p(dir)
+    log = File.join(dir, "commands.log")
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      echo "$@" >> #{Process.quote(log)}
+      if [ "$1" = "list" ]; then echo '{"dependencies":{"foo":{"version":"1.0.0"}}}'; exit 0; fi
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+
+    result = PluginSpecHelper.run("npm", {
+      "name"       => "foo",
+      "version"    => "9.9.9",
+      "global"     => "true",
+      "state"      => "absent",
+      "executable" => stub,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(log).must_equal("list --json --long --global\nuninstall --global foo\n")
+  end
+
+  it "fails with CPython's JSON error when npm list output is not JSON" do
+    dir = PluginSpecHelper.tmp_path("npm-list-malformed")
+    Dir.mkdir_p(dir)
+    log = File.join(dir, "commands.log")
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      echo "$@" >> #{Process.quote(log)}
+      if [ "$1" = "list" ]; then echo 'not json'; exit 0; fi
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+
+    result = PluginSpecHelper.run("npm", {
+      "name"       => "foo",
+      "global"     => "true",
+      "executable" => stub,
     })
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("Task failed: Module failed: unsupported operand type(s) for +: 'NoneType' and 'str'")
-    File.exists?(path).must_equal(false)
+    result["msg"].as_s.must_equal("Failed to parse NPM output with error Expecting value: line 1 column 1 (char 0)")
+    File.read(log).must_equal("list --json --long --global\n")
+  end
+
+  it "crashes like real when list output carries a non-object dependencies value" do
+    dir = PluginSpecHelper.tmp_path("npm-list-shape")
+    Dir.mkdir_p(dir)
+    stub = File.join(dir, "npm")
+    File.write(stub, <<-SH)
+      #!/bin/sh
+      if [ "$1" = "list" ]; then echo '{"dependencies":null}'; exit 0; fi
+      exit 0
+      SH
+    File.chmod(stub, 0o755)
+
+    result = PluginSpecHelper.run("npm", {
+      "name"       => "foo",
+      "global"     => "true",
+      "executable" => stub,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Task failed: Module failed: 'NoneType' object has no attribute 'items'")
   end
 
   it "runs the install for a bare path: when list output has no dependencies key" do

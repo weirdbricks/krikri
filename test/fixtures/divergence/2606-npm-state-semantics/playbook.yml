@@ -1,0 +1,59 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: latest updates a package the outdated probe reports behind
+      community.general.npm:
+        name: foo
+        global: true
+        state: latest
+        executable: "{{ playbook_dir }}/pathbin/npm-latest"
+      register: latest
+
+    - name: a version without a name installs None@version
+      community.general.npm:
+        path: "{{ playbook_dir }}/proj"
+        version: "1.2.3"
+        executable: "{{ playbook_dir }}/pathbin/npm-version"
+      register: version_without_name
+
+    - name: absent ignores the version when uninstalling
+      community.general.npm:
+        name: foo
+        version: "9.9.9"
+        global: true
+        state: absent
+        executable: "{{ playbook_dir }}/pathbin/npm-absent"
+      register: absent_with_version
+
+    - name: malformed list output fails the task
+      community.general.npm:
+        name: foo
+        global: true
+        executable: "{{ playbook_dir }}/pathbin/npm-malformed"
+      register: malformed
+      ignore_errors: true
+
+    - name: latest result
+      ansible.builtin.debug:
+        var: latest
+
+    - name: version without name result
+      ansible.builtin.debug:
+        var: version_without_name
+
+    - name: absent with version result
+      ansible.builtin.debug:
+        var: absent_with_version
+
+    - name: malformed list result
+      ansible.builtin.debug:
+        var: malformed
+
+    - name: collect the npm commands the tasks ran
+      ansible.builtin.command: cat "{{ playbook_dir }}/commands.log"
+      changed_when: false
+      register: commands
+
+    - name: npm commands
+      ansible.builtin.debug:
+        var: commands.stdout_lines

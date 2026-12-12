@@ -1,0 +1,6 @@
+#!/bin/sh
+echo "$@" >> "$(dirname "$0")/../commands.log"
+case "$1" in
+  list) echo '{"dependencies":{}}' ;;
+esac
+exit 0

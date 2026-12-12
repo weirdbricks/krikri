@@ -1,0 +1,6 @@
+#!/bin/sh
+echo "$@" >> "$(dirname "$0")/../commands.log"
+if [ "$1" = "list" ]; then
+  echo 'not json'
+fi
+exit 0
