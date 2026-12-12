@@ -1,0 +1,11 @@
+#!/bin/sh
+# Stand-in debconf-set-selections: records the stdin line (real's module
+# passes the selection there rather than on argv) with the `*` prefix
+# debconf-show prints. Appending keeps this a pure shell script; a later
+# line for the same question wins in the module's own map.
+IFS= read -r line
+rest=${line#* }
+question=${rest%% *}
+rest=${rest#* }
+value=${rest#* }
+printf '* %s: %s\n' "$question" "$value" >> "$KRIKRI_DEBCONF_STATE"
