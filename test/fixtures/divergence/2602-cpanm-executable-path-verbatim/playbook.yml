@@ -1,0 +1,32 @@
+---
+# The kpg generator's happy-path cpanm task shape: `executable:` is a
+# path-typed option, so the generator fills it with one of its writable work
+# paths (/tmp/kpg-work/outN.txt) instead of a real cpanm. Real's CmdRunner
+# takes a command containing "/" VERBATIM - no get_bin_path search - so the
+# `--version` exec fails with run_command's OSError shape, not with the
+# "Failed to find required executable" message krikri printed.
+#
+# kpg-work/out1.txt ships as a plain non-executable file so this directory
+# is the whole input; the second task points at a name that does not exist.
+- name: 'Krikri-playbook-generator: multi-task #16'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Cpanm #16.0'
+      community.general.cpanm:
+        name: kpgword12
+        executable: '{{ playbook_dir }}/kpg-work/out1.txt'
+      register: kpg_task_0
+      ignore_errors: true
+    - name: show kpg_task_0
+      ansible.builtin.debug:
+        var: kpg_task_0
+    - name: 'Cpanm #16.1'
+      community.general.cpanm:
+        name: kpgword12
+        executable: '{{ playbook_dir }}/kpg-work/missing-cpanm'
+      register: kpg_task_1
+      ignore_errors: true
+    - name: show kpg_task_1
+      ansible.builtin.debug:
+        var: kpg_task_1

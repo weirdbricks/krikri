@@ -1,3 +1,6 @@
+require "../shell"
+require "./heuristic_log_sanitize"
+
 module Krikri
   module PluginHelpers
     # Cpanm - pure logic for the cpanm plugin: the cpanm argv, the
@@ -13,18 +16,21 @@ module Krikri
       # `command_args_formats` order: notest, locallib, mirror, mirror_only,
       # installdeps, install_recommendations, install_suggestions, pkg_spec.
       # The two recommendation flags are tri-state (as_bool(.., ignore_none)):
-      # nil omits them, true/false pick --with-*/--without-*.
-      def self.install_argv(executable : String, spec : String, notest : Bool, locallib : String?,
+      # nil omits them, true/false pick --with-*/--without-*. A nil pkg_spec
+      # is as_list's ignore_none answer: no argv element at all.
+      def self.install_argv(executable : String, spec : String?, notest : Bool, locallib : String?,
                             mirror : String?, mirror_only : Bool, installdeps : Bool,
                             install_recommendations : Bool? = nil,
                             install_suggestions : Bool? = nil) : Array(String)
         argv = [executable]
         argv << "--notest" if notest
-        if locallib && !locallib.empty?
+        # as_opt_val ignores a None value only: an explicitly empty locallib
+        # or mirror still appends its flag with an empty argument.
+        if locallib
           argv << "--local-lib"
           argv << locallib
         end
-        if mirror && !mirror.empty?
+        if mirror
           argv << "--mirror"
           argv << mirror
         end
@@ -36,20 +42,40 @@ module Krikri
         unless install_suggestions.nil?
           argv << (install_suggestions ? "--with-suggests" : "--without-suggests")
         end
-        argv << spec
+        argv << spec if spec
         argv
       end
 
+      # The interpreter the installed probe runs, resolved with
+      # get_bin_path(required=True) the way its CmdRunner does.
+      PROBE_BINARY = "perl"
+
       # The module's _is_package_installed: a tarball is never "installed",
       # otherwise `perl -le 'use <name> <version>; print "OK";'` succeeding.
-      def self.probe_command(name : String, version : String?, locallib : String?) : String?
-        return nil if name.ends_with?(".tar.gz")
+      # The tarball answer comes BEFORE perl is resolved, so it needs no
+      # interpreter on the target at all.
+      def self.probe_target?(name : String) : Bool
+        !name.ends_with?(".tar.gz")
+      end
+
+      def self.probe_command(name : String, version : String?, locallib : String?,
+                             perl : String = PROBE_BINARY) : String
         use = version && !version.empty? ? "#{name} #{version}" : name
-        cmd = "perl -le #{Process.quote("use #{use}; print \"OK\";")}"
+        cmd = "#{perl} -le #{Process.quote("use #{use}; print \"OK\";")}"
         if locallib && !locallib.empty?
           cmd = "PERL5LIB=#{Process.quote("#{locallib}/lib/perl5")} #{cmd}"
         end
         cmd
+      end
+
+      # AnsibleModule.run_command reports a command's argv the way
+      # _clean_args builds it: each element goes through
+      # heuristic_log_sanitize (the URL-password heuristic fires on a CPAN
+      # spec such as https://host/mod.git@v1.2) and the RESULT is
+      # shlex-quoted, so a value the censoring turned into "********" is
+      # quoted where the raw one was not.
+      def self.reported_command(argv : Array(String)) : String
+        argv.map { |arg| Shell.quote_arg(HeuristicLogSanitize.sanitize(arg)) }.join(" ")
       end
 
       def self.changed?(rc : Int32, stdout : String, stderr : String) : Bool
