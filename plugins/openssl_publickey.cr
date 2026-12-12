@@ -421,14 +421,14 @@ module Krikri
       begin
         case format
         when "OpenSSH"
-          # ssh-keygen needs the key on disk; a content-sourced key is
-          # staged to a temp file first (both formats read from a file).
-          key_file = privatekey_path
-          if key_file.nil?
-            staged = stage(key_text)
-            return {nil, DERIVE_FAILED} unless staged
-            key_file = staged
-          end
+          # ssh-keygen refuses any key file whose permissions let another
+          # user read it ("UNPROTECTED PRIVATE KEY FILE") - a check the
+          # module's cryptography backend does not make, so a task naming a
+          # 0644 key succeeds on real and failed here (issue #2627). The
+          # serializer therefore always runs over a private 0600 copy of
+          # whatever the task supplied.
+          key_file = stage(key_text)
+          return {nil, DERIVE_FAILED} unless key_file
           args = ["-y", "-f", key_file]
           args.concat(["-P", @params["privatekey_passphrase"]]) if @params["privatekey_passphrase"]?
           stdout_io = IO::Memory.new
@@ -466,6 +466,7 @@ module Krikri
     private def stage(content : String) : String?
       tmp = File.tempname("pubkeygen")
       File.write(tmp, content)
+      File.chmod(tmp, 0o600)
       @staged << tmp
       tmp
     end
