@@ -57,6 +57,15 @@ module Krikri
         # (omit_changed) so normalize_module_result backfills failed THEN
         # changed onto the registered result, producing Ansible's tail
         # (same pattern as ping/getent/wait_for).
+        #
+        # There is deliberately NO "remote module (...) does not support
+        # check mode" text here (issue #2678, re-verified vs 2.21.6 with
+        # both the bare and ansible.builtin spellings): Ansible's
+        # wait_for_connection action plugin returns dict(skipped=True)
+        # with no msg, unlike wait_for whose module emits that text
+        # quoting _task.action. Naming the module from _module_name (the
+        # resolved FQCN) or _ansible_action_name (the written spelling)
+        # would both invent a msg key real never sends.
         return PluginResult.new(changed: false, failed: false,
           msg: "", omit_changed: true,
           skipped: true)

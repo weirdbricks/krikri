@@ -20,6 +20,29 @@ describe "wait_for_connection plugin" do
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
   end
 
+  it "skips msg-less under check mode for both spellings" do
+    # Issue #2678: real's wait_for_connection action plugin returns
+    # dict(skipped=True) under check mode - no msg key for either the
+    # bare or the FQCN spelling (verified vs ansible-playbook 2.21.6:
+    # registered {changed, failed, skipped}, and `r.msg` is undefined).
+    # There is no "remote module (...) does not support check mode" text
+    # to spelling-quote here, unlike wait_for; the plugin wire is the
+    # bare skipped key with neither _module_name nor
+    # _ansible_action_name leaking into a message.
+    %w[wait_for_connection ansible.builtin.wait_for_connection].each do |spelling|
+      result = PluginSpecHelper.run("wait_for_connection", {
+        "_ansible_check_mode"  => "true",
+        "_module_name"         => "ansible.builtin.wait_for_connection",
+        "_ansible_action_name" => spelling,
+        "timeout"              => "5",
+      })
+
+      truthy?(result["skipped"]?.try(&.as_bool)).must_equal(true)
+      result["msg"]?.must_be_nil
+      result.as_h.keys.must_equal(["skipped"])
+    end
+  end
+
   it "reports int()'s own ValueError wording for a non-numeric delay" do
     # Ansible's action plugin does int(self._task.args.get('delay')) before
     # any connection attempt, so a non-numeric value raises an uncaught
