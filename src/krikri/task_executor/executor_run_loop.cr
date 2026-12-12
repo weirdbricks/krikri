@@ -3546,7 +3546,7 @@ module Krikri
 
       # Action-only directives: pre-action validation gate (see
       # execute_task_once's identical hook).
-      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: true, check_mode: resolve_task_check_mode(task, vars_context))
+      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: true, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
 
@@ -3667,7 +3667,7 @@ module Krikri
         return apply_batch_build_changed_failed_when(task, raw_failure, vars_context, host) if raw_failure["skipped"]?
         return raw_failure
       end
-      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context))
+      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
         return apply_batch_build_changed_failed_when(task, violation, vars_context, host)
       end
 
@@ -4481,7 +4481,7 @@ module Krikri
       # post-action hook below handles every module-level spec. Placed
       # before the controller-side pseudo-module branches (group_by)
       # so their action-level "Invalid options" check is not preempted.
-      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: true, check_mode: resolve_task_check_mode(task, vars_context))
+      if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: true, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
         return apply_changed_failed_when(task, violation, vars_context, host)
       end
 
@@ -4777,7 +4777,7 @@ module Krikri
         sudo_noninteractive = become_user ? PluginManager.sudo_noninteractive?(become_user) : false
       end
       unless PluginManager.local_become_would_fail?(!(goes_remote || controller_only), become, become_user, become_password, sudo_noninteractive)
-        if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context))
+        if violation = argspec_validation_result(task, substituted_params, vars_context, action_level_only: false, check_mode: resolve_task_check_mode(task, vars_context), task_environment: substituted_env)
           return apply_changed_failed_when(task, violation, vars_context, host)
         end
       end

@@ -32,7 +32,32 @@ module Krikri
       # common one because real checks them in the merged spec's order.
       def mutually_exclusive_failure(params : Hash(String, String),
                                      own_groups : Array(Array(String)) = [] of Array(String)) : PluginResult?
-        AnsibleArgValidation.mutually_exclusive_failure(params, COMMON_MUTUALLY_EXCLUSIVE + own_groups)
+        AnsibleArgValidation.mutually_exclusive_failure(
+          docker_me_view(params), COMMON_MUTUALLY_EXCLUSIVE + own_groups)
+      end
+
+      # The parameter view real's ME check counts for the common pair:
+      # _common_cli runs _handle_aliases and set_fallbacks over the
+      # merged spec BEFORE check_mutually_exclusive, so `docker_url:`
+      # counts as docker_host and a DOCKER_HOST env fallback (task
+      # environment: overlay first, then this process's - the same
+      # resolution DockerClient.resolved_docker_host uses for the
+      # connection itself, issue #2676) fills docker_host in. Defaults
+      # are NOT applied at this point in real, so nothing else is
+      # injected; a key already present - even an explicitly null
+      # docker_host:, which set_fallbacks' `param not in parameters`
+      # guard leaves in place - counts by key presence downstream.
+      private def docker_me_view(params : Hash(String, String)) : Hash(String, String)
+        view = params.dup
+        if !view.has_key?("docker_host") && view.has_key?("docker_url")
+          view["docker_host"] = view["docker_url"]
+        end
+        unless view.has_key?("docker_host")
+          if fallback = DockerClient.resolved_docker_host(view)
+            view["docker_host"] = fallback
+          end
+        end
+        view
       end
 
       def required_together_failure(params : Hash(String, String)) : PluginResult?

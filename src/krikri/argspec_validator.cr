@@ -319,12 +319,13 @@ module Krikri
       module_name : String,
       params : Hash(String, String),
       vars_context : Hash(String, JSON::Any),
+      task_environment : Hash(String, String)? = nil,
     ) : Failure?
       entry = table[module_name]?
       return nil unless entry
       return nil if entry["no_validate"]?
 
-      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context)
+      outcome = validate_spec_entry(action_name, module_name, entry, params, vars_context, task_environment)
 
       # A removed_in_version-marked param the task passed deprecates at
       # the Ansible module's own bootstrap (_handle_params). The warning
@@ -380,6 +381,7 @@ module Krikri
       entry : JSON::Any,
       params : Hash(String, String),
       vars_context : Hash(String, JSON::Any),
+      task_environment : Hash(String, String)? = nil,
     ) : SpecOutcome
       if failure = action_plugin_required_params(module_name, params)
         return SpecOutcome.new(failure, false)
@@ -427,7 +429,7 @@ module Krikri
       if module_name == "ansible.builtin.package"
         params = params.reject { |key, _| key == "use" }
       end
-      SpecOutcome.new(validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists), false)
+      SpecOutcome.new(validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment), false)
     end
 
     # What the action-plugin checks that run BEFORE module argument
@@ -919,12 +921,13 @@ module Krikri
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
       vars_context : Hash(String, JSON::Any),
+      task_environment : Hash(String, String)? = nil,
     ) : Failure?
       print_name, entry, spec_owner = resolve_entry(action_name, module_name, entry, params, vars_context)
       return nil unless entry
 
       params = strip_service_unused_params(module_name, spec_owner, params)
-      validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists)
+      validate_spec_entry_tail(action_name, print_name, entry, spec_owner, params, non_string_natives, non_string_lists, task_environment)
     end
 
     private def validate_spec_entry_tail(
@@ -935,6 +938,7 @@ module Krikri
       params : Hash(String, String),
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
+      task_environment : Hash(String, String)? = nil,
     ) : Failure?
       if supported = entry["supported"]?.try(&.as_a?)
         return virtual_supported_failure(action_name, print_name, entry, params, supported)
@@ -949,7 +953,7 @@ module Krikri
       action_level = entry["action_level"]?.try(&.as_bool?) || false
 
       defaults = default_values(options)
-      failure_msg = run_spec_checks(spec_owner, entry, options, provided, defaults, unsupported, non_string_natives, non_string_lists)
+      failure_msg = run_spec_checks(spec_owner, entry, options, provided, defaults, unsupported, non_string_natives, non_string_lists, task_environment)
       if failure_msg
         # A crash msg already carries the module API's wrapper and is never
         # handed to fail_json's remove_values, so it takes no censoring.
@@ -1193,6 +1197,7 @@ module Krikri
       unsupported : Array(String),
       non_string_natives : Hash(String, JSON::Any),
       non_string_lists : Hash(String, JSON::Any),
+      task_environment : Hash(String, String)? = nil,
     ) : String?
       # Ansible's ArgumentSpecValidator.validate runs its no_log value walk
       # (_list_no_log_values) immediately after alias resolution - before
@@ -1211,7 +1216,7 @@ module Krikri
       if msg = check_no_log_walk(options, provided, order)
         return msg
       end
-      if msg = check_mutually_exclusive(entry, provided)
+      if msg = check_mutually_exclusive(spec_owner, entry, provided, task_environment)
         return msg
       end
       if msg = check_required(options, provided, defaults)
@@ -1573,18 +1578,48 @@ module Krikri
       defaults
     end
 
-    # Ansible's check_mutually_exclusive runs BEFORE defaults are applied:
-    # only actually-provided params count (aliases resolve to their
-    # canonical name for the count).
-    private def check_mutually_exclusive(entry : JSON::Any, provided : Hash(String, String)) : String?
+    # Ansible's check_mutually_exclusive runs AFTER _handle_aliases and
+    # set_fallbacks but BEFORE _set_defaults (arg_spec.py's validate
+    # order), and count_terms intersects group names with parameter
+    # KEYS - values, nulls included, never matter. Spec defaults
+    # therefore never count (live-verified vs 2.21.6: git's
+    # separate_git_dir: passes beside bare's 'no' default, debug's var:
+    # beside msg's 'Hello world!' default - issue #2676's audit), while
+    # an env_fallback that resolved DOES count: community.docker's
+    # CLI-client docker_host has an env_fallback on DOCKER_HOST and no
+    # default, so a task environment: (or controller env) DOCKER_HOST
+    # plus cli_context: fails docker_host|cli_context exactly like an
+    # explicit docker_host: does. The baked specs carry no fallback
+    # column, so that one known fallback is modelled here for the
+    # docker CLI-client modules; the plugin-side twin is
+    # DockerCommonArgs.docker_me_view.
+    private def check_mutually_exclusive(spec_owner : String, entry : JSON::Any,
+                                         provided : Hash(String, String),
+                                         task_environment : Hash(String, String)?) : String?
       groups = entry["mutually_exclusive"]?.try(&.as_a?) || return nil
+      counted = provided.dup
+      if docker_cli_env_fallback?(spec_owner) && !counted.has_key?("docker_host") &&
+         (task_environment.try(&.has_key?("DOCKER_HOST")) || ENV.has_key?("DOCKER_HOST"))
+        counted["docker_host"] = ""
+      end
       failing = [] of String
       groups.each do |group|
         names = group.as_a.map(&.as_s)
-        count = names.count { |name| provided.has_key?(name) }
+        count = names.count { |name| counted.has_key?(name) }
         failing << names.join("|") if count > 1
       end
       failing.empty? ? nil : "parameters are mutually exclusive: #{failing.join(", ")}"
+    end
+
+    # The modules whose merged spec is _common_cli.py's AnsibleDockerClient
+    # spec - the one carrying docker_host's DOCKER_HOST env_fallback and
+    # the docker_host|cli_context group. Keyed on the baked spec owner's
+    # module name; the API-client modules share the fallback but have no
+    # cli_context group, so scoping to the group-bearing modules changes
+    # nothing for them.
+    private def docker_cli_env_fallback?(spec_owner : String) : Bool
+      spec_owner.starts_with?("community.docker.docker_compose_v2") ||
+        spec_owner == "community.docker.docker_image_build"
     end
 
     # Real applies non-null defaults before the required check, so a

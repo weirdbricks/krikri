@@ -4946,6 +4946,7 @@ module Krikri
       vars_context : Hash(String, JSON::Any),
       action_level_only : Bool,
       check_mode : Bool = false,
+      task_environment : Hash(String, String)? = nil,
     ) : JSON::Any?
       # Role-private library/ modules and the py_module runner run real
       # Python whose spec we don't know - nothing to validate against.
@@ -4998,7 +4999,7 @@ module Krikri
          !wait_for_connection_int_args_convertible?(params)
         return nil
       end
-      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context)
+      failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment)
       return nil unless failure
       # The pre-action hook (action_level_only) takes only the
       # action-plugin-level failures; the post-action hook takes only
