@@ -219,6 +219,60 @@ describe "docker_compose_v2_pull plugin" do
     result["warnings"].as_a.map(&.as_s).must_equal(["Docker compose: image ghcr.io/krikri/thing:1: Interrupted"])
   end
 
+  # Issue #2544: real matches a stderr line exactly as the CLI wrote it -
+  # never colour-stripped - and reports every line no pattern matches as a
+  # warning carrying the line's PYTHON repr. A podman `docker` shim
+  # colours its own output even under --ansi never, so its lines are
+  # unparsable for real (no event, but a warning); krikri used to strip
+  # the escapes and parse them into events real never saw, silently.
+  it "reports real's unparsable-line warnings for coloured stderr" do
+    dir = PluginSpecHelper.tmp_path("dcv2p-colour")
+    FileUtils.mkdir_p(dir)
+    proj = compose_pull_project(dir)
+    stderr = "\e[4m>>>> Executing external compose provider \"docker-compose\". <<<<\n" \
+             "\e[0m Network kpg_default  Creating\n" \
+             "not a compose event\n"
+    stub = compose_pull_stub(dir, stderr, 0)
+
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "project_src" => proj,
+      "docker_cli"  => stub,
+    })
+
+    advice = ". Please check with the latest community.docker version, and if the problem still happens there, " \
+             "please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+    # No event: the coloured `Network ... Creating` line is not real's
+    # change either, so changed stays false and actions stays empty.
+    result["changed"].as_bool.must_equal(false)
+    result["actions"].as_a.must_be_empty
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Cannot parse event from line: '\\x1b[4m>>>> Executing external compose provider \"docker-compose\". <<<<'#{advice}",
+      "Cannot parse event from line: '\\x1b[0m Network kpg_default  Creating'#{advice}",
+      "Cannot parse event from line: 'not a compose event'#{advice}",
+    ])
+  end
+
+  # The same warning in check mode: no line carries the DRY-RUN marker,
+  # so a parsed event line is warned about as well.
+  it "reports the missing dry-run marker on unmarked check-mode lines" do
+    dir = PluginSpecHelper.tmp_path("dcv2p-dryrun-marker")
+    FileUtils.mkdir_p(dir)
+    proj = compose_pull_project(dir)
+    stub = compose_pull_stub(dir, " ghosts Pulling \n", 0)
+
+    result = PluginSpecHelper.run("docker_compose_v2_pull", {
+      "project_src"         => proj,
+      "docker_cli"          => stub,
+      "_ansible_check_mode" => "true",
+    })
+
+    advice = ". Please check with the latest community.docker version, and if the problem still happens there, " \
+             "please report this at https://github.com/ansible-collections/community.docker/issues/new?assignees=&labels=&projects=&template=bug_report.md"
+    result["warnings"].as_a.map(&.as_s).must_equal([
+      "Event line is missing dry-run mode marker: 'ghosts Pulling'#{advice}",
+    ])
+  end
+
   # Compose >= 2.29 reports progress as JSON events (--progress json), and
   # real parses those instead of the text output - the shape the round's
   # own hosts hit (issue #2502's second divergence: the same pull, JSON).

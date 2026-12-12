@@ -1,0 +1,4 @@
+[4m>>>> Executing external compose provider "/usr/libexec/docker/cli-plugins/docker-compose". Please see podman-compose(1) for how to disable this message. <<<<
+[0m Network kpgprobe_default  Creating
+ Container kpgprobe-web-1  Created
+docker compose said something no event pattern matches
