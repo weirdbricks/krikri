@@ -1227,10 +1227,12 @@ describe Krikri::ArgspecValidator do
       "3"                                      => nil,
       "-1"                                     => nil,
       "[1, 2]"                                 => "argument 'verbosity' is of type list and we were unable to convert to int: \"[1, 2]\" cannot be converted to an int",
-      # a comma-joined list wire whose members are non-string scalars
-      # (what the parser produces for `verbosity: [1, 2]`) is re-encoded
-      # as the JSON array it is, so Ansible's list error - and repr - come out
-      "1," + Krikri::NON_STRING_MEMBER_PREFIX + "2" => "argument 'verbosity' is of type list and we were unable to convert to int: \"[1, 2]\" cannot be converted to an int",
+      # ... and so is a whole-value marked container, the wire the parser
+      # now produces for a list given to a scalar-typed option (`verbosity:
+      # [1, 2]`, issue #2662): the native members keep their own types, so
+      # the repr is Ansible's "[1, 2]" rather than the wire text's.
+      Krikri::NON_STRING_PARAM_PREFIX + "[1, 2]"    => "argument 'verbosity' is of type list and we were unable to convert to int: \"[1, 2]\" cannot be converted to an int",
+      Krikri::NON_STRING_PARAM_PREFIX + %(["a", 2]) => "argument 'verbosity' is of type list and we were unable to convert to int: \"['a', 2]\" cannot be converted to an int",
       "{\"a\": 1}"                                  => "argument 'verbosity' is of type dict and we were unable to convert to int: \"{'a': 1}\" cannot be converted to an int",
       Krikri::NONE_SENTINEL                         => "argument 'verbosity' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int",
     }.each do |value, expected|

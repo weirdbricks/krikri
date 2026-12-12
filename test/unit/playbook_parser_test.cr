@@ -215,6 +215,75 @@ describe Krikri::PlaybookParser do
       result.plays[0].tasks[0].params["uid"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + "2147483659")
     end
 
+    it "keeps a list value for a scalar option native instead of comma-joining it" do
+      # Issue #2662: a YAML list handed to an option whose argspec type is
+      # a scalar is never the list by the time Ansible's module runs - its
+      # checker either str()s it (str/path) or rejects it (int/bool/dict/
+      # ...). The generic comma-join erased the container first, so real
+      # ansible's own type/choices error was unreachable and the task ran.
+      playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - hosts: all
+          gather_facts: false
+          tasks:
+            - name: Probe state
+              ansible.builtin.file:
+                path: /tmp/probe
+                state: [present]
+            - name: Probe timeout and headers
+              ansible.builtin.uri:
+                url: http://127.0.0.1:1/x
+                timeout: [30]
+                headers: [a=b]
+        YAML
+
+      task = playbook.plays[0].tasks[0]
+      # A str option keeps Python str()'s repr text, which is what real's
+      # check_type_str hands the module: its choices check then reports
+      # "got: ['present']" instead of "got: present".
+      task.params["state"].must_equal("['present']")
+      # A rejecting option keeps the container itself, under the same
+      # marker the per-module seams use, so the argspec validator reports
+      # the list/dict type error real does.
+      task = playbook.plays[0].tasks[1]
+      task.params["timeout"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + "[30]")
+      task.params["headers"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + %(["a=b"]))
+    end
+
+    it "keeps the generic list wires for list, raw and unknown options" do
+      # The wire above is only for SCALAR-typed options: a list option's
+      # checker comma-splits the text itself, check_type_raw passes
+      # whatever it is given straight through, and a module the baked
+      # argspec table does not know (issue #2661) keeps the historical
+      # wire rather than guessing which checker it would use.
+      playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
+        - hosts: all
+          gather_facts: false
+          tasks:
+            - name: Probe list option
+              ansible.builtin.pip:
+                name: [a, b]
+            - name: Probe raw and path options
+              ansible.builtin.command:
+                cmd: echo hi
+                argv: [echo, hi]
+                creates: [/tmp/probe]
+            - name: Probe a module with no baked argspec
+              community.docker.docker_volume:
+                name: probe
+                state: [present]
+        YAML
+
+      task = playbook.plays[0].tasks[0]
+      task.params["name"].must_equal("a,b")
+      task = playbook.plays[0].tasks[1]
+      task.params["argv"].must_equal(%(["echo","hi"]))
+      # `creates:` is a path, so a list there is real's str() text.
+      task.params["creates"].must_equal("['/tmp/probe']")
+      # docker_volume has no baked argspec, so nothing can say what its
+      # checkers would do with the container.
+      playbook.plays[0].tasks[2].params["state"].must_equal("present")
+    end
+
     it "recognizes listen: as a task keyword on a handler, not a module name" do
       # Real bug found benchmarking prometheus.prometheus.node_exporter's
       # own handlers/main.yml: `listen:` wasn't in the special_keys

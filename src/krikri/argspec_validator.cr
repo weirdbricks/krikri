@@ -254,15 +254,19 @@ module Krikri
     # The declared type of one module option from the argspec table
     # ("raw", "str", "list", ... - AnsibleModule's implicit default is
     # str), or nil when the module or option is unknown to the table.
-    # Lets non-validation callers (the parser's mode-octal rescue) ask
-    # how the real module would interpret a value without duplicating
-    # the table.
+    # Lets non-validation callers (the parser's mode-octal rescue and its
+    # scalar-container wire) ask how the real module would interpret a
+    # value without duplicating the table. An option spelled through one
+    # of its aliases (`file: dest:` for path:) resolves to its canonical
+    # entry, since Ansible's own checker selection happens after aliasing.
     def option_type(module_name : String, option : String) : String?
       entry = table[module_name]?
       return nil unless entry
       options = entry["options"]?.try(&.as_h?)
       return nil unless options
-      spec = options[option]?
+      spec = options[option]? || options.each_value.find do |candidate|
+        (candidate["aliases"]?.try(&.as_a?) || [] of JSON::Any).any? { |alias_name| alias_name.as_s? == option }
+      end
       return nil unless spec
       spec["type"]?.try(&.as_s?) || "str"
     end
@@ -2032,12 +2036,20 @@ module Krikri
       # an int subclass) converts. A float converts when it has no
       # significant decimal part - check_type_int is Decimal-based, so
       # Decimal("3306.0") equals its own truncation and reaches the module
-      # (issue #1978).
+      # (issue #1978). A marked CONTAINER is not an int at all and falls
+      # through to the kind-based wording below: check_type_int's
+      # f'"{value!r}"' renders the container's Python repr
+      # (`timeout: [30]` -> "[30]", `timeout: {'a': 'b'}` ->
+      # "{'a': 'b'}", live-verified vs 2.21.6).
       if native
-        return nil unless (value = native.raw.as?(Float64))
-        return nil if value.finite? && value == value.trunc
-        return "argument '#{name}' is of type float and we were unable to convert to int: " \
-               "\"#{python_value_repr(native)}\" cannot be converted to an int"
+        case native_value = native.raw
+        when Int64, Int32, Bool
+          return nil
+        when Float64
+          return nil if native_value.finite? && native_value == native_value.trunc
+          return "argument '#{name}' is of type float and we were unable to convert to int: " \
+                 "\"#{python_value_repr(native)}\" cannot be converted to an int"
+        end
       end
       case kind
       when :bool
@@ -2050,7 +2062,7 @@ module Krikri
         "\"'#{raw}'\" cannot be converted to an int"
       else
         "argument '#{name}' is of type #{kind} and we were unable to convert to int: " \
-        "\"#{python_repr(kind, raw)}\" cannot be converted to an int"
+        "\"#{python_repr(kind, raw, strict_quoting: true)}\" cannot be converted to an int"
       end
     end
 
@@ -2076,8 +2088,13 @@ module Krikri
         "argument '#{name}' is of type str and we were unable to convert to int: " \
         "invalid literal for int() with base 10: '#{raw}'"
       else
+        # int()'s own TypeError names the value's Python class, which for a
+        # marked container is the datatag wrapper the module process
+        # receives (live-verified vs 2.21.6: `pause: seconds: [1]` ->
+        # "not '_AnsibleTaggedList'").
+        class_name = native ? Krikri.python_value_type_name(native) : kind.to_s
         "argument '#{name}' is of type #{kind} and we were unable to convert to int: " \
-        "int() argument must be a string, a bytes-like object or a real number, not '#{kind}'"
+        "int() argument must be a string, a bytes-like object or a real number, not '#{class_name}'"
       end
     end
 
@@ -2095,11 +2112,19 @@ module Krikri
       return nil if native.nil? && kind == :str
       reported =
         if native
-          python_value_repr(native)
+          # A marked CONTAINER is not a str at all: check_type_str's
+          # TypeError embeds repr(value), where string members/mapping
+          # values stay quoted (`debug: var: [a]` ->
+          # '['a']' is not a string, live-verified vs 2.21.6).
+          case native.raw
+          when Array then python_repr(:list, native.to_json, strict_quoting: true)
+          when Hash  then python_repr(:dict, native.to_json, strict_quoting: true)
+          else            python_value_repr(native)
+          end
         elsif kind == :int
           bigint_text(raw)
         elsif kind == :list || kind == :dict
-          python_repr(kind, raw)
+          python_repr(kind, raw, strict_quoting: true)
         else
           raw
         end

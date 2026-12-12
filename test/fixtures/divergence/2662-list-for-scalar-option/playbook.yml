@@ -1,0 +1,76 @@
+---
+# Issue #2662: a YAML list (or any other non-string container) handed to an
+# option whose argument_spec type is a scalar. ansible-core runs every
+# provided option through the checker its spec declares before the module
+# body, so the container is never the container by then: a str/path option
+# carries on with Python's str() of it, while int/float/bool/dict reject it
+# with the container's own type and repr. The parser's comma-join erased
+# that first, so krikri ran the task instead.
+#
+# The issue's own spelling (community.docker.docker_volume) is not the
+# fixture: krikri has no baked argspec for it (issue #2661), so nothing
+# changes what its wire carries and the case could not replay. The shapes
+# below are the same class on modules whose specs krikri has.
+- name: Container values for scalar module options
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: State is a list of one valid choice
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/probe'
+        state: [present]
+      register: state_list
+      ignore_errors: true
+
+    - name: State is a mapping
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/probe'
+        state: {a: b}
+      register: state_dict
+      ignore_errors: true
+
+    - name: Force is a list
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/probe'
+        state: touch
+        force: [a]
+      register: force_list
+      ignore_errors: true
+
+    - name: Timeout is a list
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/x
+        timeout: [30]
+      register: timeout_list
+      ignore_errors: true
+
+    - name: Headers is a list
+      ansible.builtin.uri:
+        url: http://127.0.0.1:1/x
+        headers: [a=b]
+      register: headers_list
+      ignore_errors: true
+
+    - name: Chdir is a list
+      ansible.builtin.command:
+        cmd: echo hi
+        chdir: [/tmp]
+      register: chdir_list
+      ignore_errors: true
+
+    - name: Var is a list
+      ansible.builtin.debug:
+        var: [a]
+      register: var_list
+      ignore_errors: true
+
+    - name: Dump each registered failure message
+      ansible.builtin.debug:
+        msg:
+          - "{{ state_list.msg }}"
+          - "{{ state_dict.msg }}"
+          - "{{ force_list.msg }}"
+          - "{{ timeout_list.msg }}"
+          - "{{ headers_list.msg }}"
+          - "{{ chdir_list.msg }}"
+          - "{{ var_list.msg }}"

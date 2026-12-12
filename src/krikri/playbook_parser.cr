@@ -9411,6 +9411,65 @@ module Krikri
       spec_type == "raw"
     end
 
+    # The argspec types whose checker REPLACES a non-string YAML container
+    # with Python's str()/repr() of it before the module body runs
+    # (validation.py: check_type_str goes through to_native, whose
+    # nonstring strategy is 'simplerepr'; check_type_path delegates to it),
+    # so the module - or its action plugin - really operates on that text.
+    SCALAR_CONVERTING_OPTION_TYPES = {"str", "path"}
+
+    # The argspec types whose checker REJECTS a non-string YAML container
+    # outright, so the task fails on the container's own type/repr and the
+    # module body never runs (validation.py's check_type_int/float/bool/
+    # dict and the two callables AnsibleModule registers by name).
+    SCALAR_REJECTING_OPTION_TYPES = {"int", "int_callable", "float", "bool", "dict", "str_no_conversion"}
+
+    # The wire value for a non-string YAML container (`state: [present]`,
+    # `timeout: [30]`, `headers: [a=b]`, `state: {a: b}`) given to an option
+    # whose argspec type is a SCALAR one, or nil for every other shape - a
+    # list/raw option keeps the generic comma-join or bare-JSON wire (its
+    # checker converts containers itself), a dict already travels as the
+    # JSON text every checker's JSON probe reads back, and a module or
+    # option the baked table does not know keeps exactly the wire it always
+    # had, because nothing here can say what its checker would do with a
+    # container (modules with no baked argspec at all are issue #2661).
+    #
+    # ansible-core runs every provided option through its declared checker
+    # (module_utils/common/parameters.py's _validate_argument_types) BEFORE
+    # the module sees the value, so a container under a scalar option is
+    # never the container by then:
+    #
+    #   * str/path (SCALAR_CONVERTING_OPTION_TYPES) keep it as the Python
+    #     str() text `['present']`/`{'a': 'b'}` and carry on with that -
+    #     live-verified vs 2.21.6: `file: state: [present]` fails its
+    #     choices check with "got: ['present']", `uri: method: [POST]` the
+    #     single-uppercase-word check, `command: chdir: [/tmp]` "No such
+    #     file or directory: b\"['/tmp']\"" - so the repr text goes on the
+    #     wire. The comma-join this replaces handed the checker the bare
+    #     member text instead ("got: present"), which no downstream check
+    #     could tell from the user having written that string.
+    #   * int/float/bool/dict (SCALAR_REJECTING_OPTION_TYPES) fail with a
+    #     message whose type and repr slots are the CONTAINER's - "argument
+    #     'timeout' is of type list and we were unable to convert to int:
+    #     \"[30]\" cannot be converted to an int", "argument 'headers' is of
+    #     type list and we were unable to convert to dict: <class 'list'>
+    #     cannot be converted to a dict" - so the native container rides
+    #     NON_STRING_PARAM_PREFIX, the same seam hostname/dnf/flatpak and
+    #     the per-module branches above already use, and the argspec
+    #     validator reports real's wording from it.
+    private def self.scalar_option_container_wire(module_name : String, option : String, value : YAML::Any) : String?
+      return nil unless value.as_a? || value.as_h?
+      spec_type = ArgspecValidator.option_type(module_name, option) || return nil
+      if SCALAR_CONVERTING_OPTION_TYPES.includes?(spec_type)
+        return RoleBoolKeywords.python_repr(value)
+      end
+      # A list under a rejecting type is the shape the generic comma-join
+      # destroys; a dict already reaches the checkers as its JSON text.
+      return nil unless value.as_a?
+      return nil unless SCALAR_REJECTING_OPTION_TYPES.includes?(spec_type)
+      Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+    end
+
     private def self.parse_module_params(yaml : YAML::Any, module_name : String) : Hash(String, String)
       params = Hash(String, String).new
 
@@ -9755,6 +9814,14 @@ module Krikri
             # indistinguishable - and each plugin's own leading-bracket
             # JSON branch decodes both to no elements.
             params[key.to_s] = "[]"
+          elsif (scalar_container_wire = scalar_option_container_wire(module_name, key.to_s, value))
+            # A non-string YAML container given to an option whose argspec
+            # type is a scalar one - see #scalar_option_container_wire for
+            # why str/path keep it as Python str() text and the rejecting
+            # types carry it natively under NON_STRING_PARAM_PREFIX. Ahead of
+            # the generic list branches below, whose comma-join/JSON wires
+            # both erase the container shape the checkers report on.
+            params[key.to_s] = scalar_container_wire
           elsif (list = value.as_a?) && list.any? { |item| item.raw.is_a?(Hash) || item.raw.is_a?(Array) }
             # A literal list carrying dict or nested-list members:
             # Ansible keeps every member natively typed (group_by's
