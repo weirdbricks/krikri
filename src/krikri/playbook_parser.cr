@@ -9962,6 +9962,16 @@ module Krikri
             # Array(String) on the plugin side.
             entries = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = entries.to_json
+          elsif (module_name == "ansible.builtin.debconf" || module_name == "debconf") &&
+                key.to_s.in?({"value", "answer"}) && value.as_a?
+            # debconf's `value:` is type raw and, after 2.17, a list under
+            # `vtype: multiselect` reaches the module natively: real sorts
+            # and compares the members and writes them joined with ", ".
+            # The generic comma-join below erases the list shape, so
+            # krikri wrote "a,b" and re-seeded an already matching
+            # question as changed. JSON-encoded here; DebconfPlugin's
+            # #value_array_param decodes it back.
+            params[param_key] = value.to_json
           elsif DOCKER_CONTAINER_LIST_PARAMS.includes?(module_name) &&
                 {"command", "entrypoint", "volumes", "ports", "published_ports", "env", "labels", "tmpfs", "exposed_ports", "expose", "exposed", "capabilities", "cap_drop", "devices", "dns_servers", "dns_opts", "dns_search_domains", "groups", "links", "security_opts", "ulimits", "volumes_from", "device_cgroup_rules", "env_file", "sysctls", "storage_opts", "etc_hosts", "log_options", "log_opt", "mounts", "networks", "device_read_bps", "device_write_bps", "device_read_iops", "device_write_iops", "device_requests"}.includes?(key.to_s) && value.as_a?
             # community.docker's docker_container takes `command` as an
