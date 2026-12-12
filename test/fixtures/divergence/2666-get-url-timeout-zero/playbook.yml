@@ -1,0 +1,24 @@
+---
+# Issue #2666 shape D: timeout: 0 makes urllib's socket non-blocking,
+# so the connect dies with EINPROGRESS - "<urlopen error [Errno 115]
+# Operation now in progress>". The first task's port need not listen
+# (the non-blocking connect never completes either way); the second
+# task pins ftplib's outright refusal of timeout=0, whose result is
+# fetch_url's ValueError branch ({msg, url, status: -1}).
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Fetch over http with timeout 0
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:18474/src.txt"
+        dest: "{{ playbook_dir }}/out.txt"
+        timeout: 0
+      ignore_errors: true
+
+    - name: Fetch over ftp with timeout 0
+      ansible.builtin.get_url:
+        url: "ftp://127.0.0.1:18473/x.txt"
+        dest: "{{ playbook_dir }}/out2.txt"
+        timeout: 0
+      ignore_errors: true

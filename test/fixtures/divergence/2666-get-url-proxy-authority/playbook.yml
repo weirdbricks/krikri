@@ -1,0 +1,23 @@
+---
+# Issue #2666 (lower-confidence tail): a scheme-less http_proxy value
+# is an AUTHORITY to urllib's _parse_proxy ("127.0.0.1:18499" means
+# host 127.0.0.1, port 80-less 18499 - no scheme needed), so python
+# connects to that host:port. krikri parsed the value as an opaque URI
+# (scheme "127.0.0.1", no host) and resolved "" - reporting
+# "[Errno -5] No address associated with hostname" where python
+# reports the refused connect to the authority itself. Port 18499 is
+# left closed and the refusal is instant (elapsed 0 on both engines);
+# the unresolvable-name variant ("not-a-url" -> "[Errno -2]") takes
+# seconds of resolver latency and is pinned by an integration test in
+# test/integration/get_url_test.cr instead of this byte-diff corpus.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Fetch through a scheme-less proxy authority
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:18474/src.txt"
+        dest: "{{ playbook_dir }}/out.txt"
+      environment:
+        http_proxy: "127.0.0.1:18499"
+      ignore_errors: true

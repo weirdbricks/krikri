@@ -1,0 +1,16 @@
+---
+# Issue #2666 shape B: fetch_url builds the SSL context (loading
+# client_cert) before urllib parses the URL, so a non-PEM cert fails
+# even a plain http:// fetch. The URL is a closed loopback port: the
+# failure must be the PEM error, never a connection error, so the case
+# is offline and needs no server. junk.pem ships with the case.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Fetch over http with a junk client_cert
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:18472/src.txt"
+        dest: "{{ playbook_dir }}/out.txt"
+        client_cert: "{{ playbook_dir }}/junk.pem"
+      ignore_errors: true
