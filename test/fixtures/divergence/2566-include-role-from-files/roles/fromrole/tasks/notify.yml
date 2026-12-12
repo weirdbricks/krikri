@@ -1,0 +1,6 @@
+---
+- name: notify the alt handler
+  ansible.builtin.debug:
+    msg: notifying
+  changed_when: true
+  notify: alt handler

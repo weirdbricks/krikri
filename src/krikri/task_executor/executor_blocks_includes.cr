@@ -661,6 +661,17 @@ module Krikri
       end
     end
 
+    # A tasks_from:/vars_from:/defaults_from:/handlers_from: value is a
+    # plain template real resolves before it compiles the role
+    # (IncludeRole.get_block_list templates the whole from_files dict),
+    # so `vars_from: "{{ alias }}"` names the resolved file. A value that
+    # does not render is passed through as written, the same fallback
+    # tasks_from: has always had here.
+    private def render_role_from_name(raw : String?, substitutor : VarSubstitutor) : String?
+      return raw unless raw && raw.includes?("{{")
+      substitutor.substitute(raw) rescue raw
+    end
+
     # Ansible registers a RESULT for a successful include_tasks:/include_role:
     # statement itself (live-verified vs 2.19.11): include_tasks gives
     # `{"changed": false, "include": <the rendered file path>, "include_args":
@@ -3795,7 +3806,30 @@ module Krikri
     # (live-verified vs 2.21.6), whose Origin points at that loop
     # item's own YAML position when the name is exactly the loop
     # variable - the failed count and the unconditional halt are the
-    # same as the single-role case below.
+    # same as the single-role case below. A <subdir>_from: name the role
+    # does not have fails the role compile inside real's
+    # Role._load_role_yaml, which the include statement reports as its own
+    # fatal result: the plain "[ERROR]: Could not find specified file in
+    # role: <subdir>/<name>" line with NO Origin block (the loader has no
+    # source position to attach), then the fatal line - or, for a LOOPED
+    # include, only the per-item [ERROR] lines, because real's default
+    # callback rebuilds that loop result from the exception (no "results"
+    # key) and so never prints the item dump. The play halts for the host
+    # unconditionally and ignore_errors: does not apply, exactly like the
+    # role-not-found case (live-verified vs 2.21.6, issue #2566).
+    private def fail_include_role_from_file_missing(task : Task, host : Host, message : String) : Nil
+      replay_include_statement_readings(host)
+      connection_host = host.name
+      ErrorBlock.emit(ErrorBlock::Node.new(message))
+      unless task_has_loop?(task)
+        delegate_target = delegate_display_target(task, host)
+        fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
+        puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
+      end
+      @results[host.name]["failed"] += 1
+      halt_if_failed(task, host, true, force_halt: true)
+    end
+
     private def fail_include_role_not_found(task : Task, host : Host, message : String, loop_index : Int32? = nil, lineage_origin : {String, Int32, Int32}? = nil, render : String? = nil) : Nil
       replay_include_statement_readings(host)
       connection_host = host.name
@@ -4191,6 +4225,11 @@ module Krikri
         keyword_loop_failed = false
         any_iteration_ran = false
         block_vars_context : Hash(String, JSON::Any)? = nil
+        # Each item's loaded task list, run only once EVERY item's role
+        # has loaded and been announced - real's strategy compiles the
+        # whole loop's included files before it appends any of their
+        # blocks. A multi-host caller already defers through `deferred`.
+        collected_tasks = deferred ? nil : [] of Array(Task)
         loop_items.each_with_index do |item, idx|
           vars_context = base_vars_context.dup
           # Same loop_var-replaces-item rule as the task loop paths
@@ -4217,7 +4256,7 @@ module Krikri
             any_iteration_ran = true
             next
           end
-          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host, warn: false), idx, role_loop_entries, deferred, defer_when_stats: true)
+          status = run_include_role_once(task, host, vars_context, include_item_display_label(task, item, vars_context, host, warn: false), idx, role_loop_entries, deferred, defer_when_stats: true, collected: collected_tasks)
           role_loop_failed = true if status.in?(:failed, :failed_keyword)
           keyword_loop_failed = true if status == :failed_keyword
           block_vars_context = vars_context
@@ -4249,6 +4288,16 @@ module Krikri
           end
           @results[host.name]["skipped"] += 1
         end
+        # A failed item already halted the host while its role compiled
+        # (real marks the host failed before appending ANY of the loop's
+        # blocks), so none of the collected lists run then - the same
+        # halt check covers a task failure inside an earlier list.
+        if lists = collected_tasks
+          lists.each do |tasks|
+            break if @halted_hosts.includes?(host.name)
+            run_task_list(tasks, host)
+          end
+        end
       else
         run_include_role_once(task, host, base_vars_context, nil, deferred: deferred)
       end
@@ -4269,7 +4318,7 @@ module Krikri
       flush_deferred_includes(deferred, print_included: !task.is_static_import?, interleave_groups: task.is_static_import?)
     end
 
-    private def run_include_role_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, loop_index : Int32? = nil, loop_entries : Array(JSON::Any)? = nil, deferred : Array(DeferredInclude)? = nil, defer_when_stats : Bool = false) : Symbol
+    private def run_include_role_once(task : Task, host : Host, vars_context : Hash(String, JSON::Any), item_label : String?, loop_index : Int32? = nil, loop_entries : Array(JSON::Any)? = nil, deferred : Array(DeferredInclude)? = nil, defer_when_stats : Bool = false, collected : Array(Array(Task))? = nil) : Symbol
       # A static import_role: (Task#is_static_import) is resolved at
       # parse time in Ansible - the import line itself produces NO
       # task result at all, ever (see the "ok" comment below), and a
@@ -4448,10 +4497,12 @@ module Krikri
       # tasks - the import's registered result then never existed for
       # later when: checks). Same render the task-listing path applies
       # (task_lister.cr); a value that does not render stays as written.
-      runtime_tasks_from = task.include_role_tasks_from
-      if runtime_tasks_from && runtime_tasks_from.includes?("{{")
-        runtime_tasks_from = (substitutor.substitute(runtime_tasks_from) rescue runtime_tasks_from)
-      end
+      # Real templates the whole from_files dict, so vars_from:,
+      # defaults_from: and handlers_from: render the same way.
+      runtime_tasks_from = render_role_from_name(task.include_role_tasks_from, substitutor)
+      runtime_vars_from = render_role_from_name(task.include_role_vars_from, substitutor)
+      runtime_defaults_from = render_role_from_name(task.include_role_defaults_from, substitutor)
+      runtime_handlers_from = render_role_from_name(task.include_role_handlers_from, substitutor)
 
       inherited = include_inherited_play(task)
       # The play's `collections:` reach the role's not-found search-path
@@ -4512,9 +4563,9 @@ module Krikri
           # (see Task#role_default_origins).
           task.role_default_origins,
           include_role_var_origins,
-          # vars_from: passed through raw exactly like tasks_from above
-          # (no pre-rendering anywhere in that path) - issue #128.
-          task.include_role_vars_from
+          runtime_vars_from,
+          runtime_defaults_from,
+          runtime_handlers_from
         )
       rescue ex : RemovedModuleError
         # A tombstone-removed module inside the role's own tasks is the
@@ -4528,6 +4579,15 @@ module Krikri
         # include_tasks path above prints (live-verified vs 2.21.6).
         fail_include_removed_module(task, [host], ex)
         return :ok
+      rescue ex : RoleFromFileMissingError
+        # A defaults_from:/vars_from:/tasks_from:/handlers_from: name
+        # that resolves to no file in the role aborts the role compile
+        # the same way a missing role does (issue #2566). :failed tells a
+        # looped caller not to run the role lists it already collected -
+        # real marks the host failed while compiling the loop's included
+        # files, so none of them run.
+        fail_include_role_from_file_missing(task, host, ex.message || "Could not find specified file in role")
+        return :failed
       rescue ex : RoleNotFoundError
         # include_role: naming a role that resolves nowhere is
         # Ansible's own fatal include failure shape (live-verified vs
@@ -4761,6 +4821,15 @@ module Krikri
         item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
         discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_dir}\u0000#{item_discriminator}"
         collector << DeferredInclude.new(host, role_name, deferred_label, discriminator, included_tasks)
+        return :ok
+      end
+
+      if collector = collected
+        # A LOOPED include_role: loads every item's role (and announces
+        # it) before the first role's first task runs: real's strategy
+        # compiles all the loop's included files first and only then
+        # appends their blocks (issue #2566).
+        collector << included_tasks
         return :ok
       end
 

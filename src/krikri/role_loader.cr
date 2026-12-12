@@ -124,17 +124,17 @@ module Krikri
       !resolve_role_dir(name, playbook_dir).nil?
     end
 
-    # Whether a role's tasks/<tasks_from> file does not exist - public so
-    # PlaybookParser can reproduce real's parse-time refusal of a STATIC
-    # import_role: whose tasks_from: points nowhere (see
-    # RoleTasksFromFileError's own comment). *tasks_from* is taken
-    # literally, exactly as real builds the path (an explicit extension
-    # is honored, a bare name gets ".yml"/".yaml"/".json" tried in that
-    # order by #resolve_role_tasks_path).
-    def self.role_tasks_file_missing?(name : String, playbook_dir : String, tasks_from : String) : Bool
+    # Real's Role._load_role_yaml refusal message for a *_from: name that
+    # resolves to no file under the role (nil when it does resolve) -
+    # public so PlaybookParser can reproduce real's parse-time refusal of
+    # a STATIC import_role: whose tasks_from:/defaults_from:/vars_from:/
+    # handlers_from: points nowhere (see RoleTasksFromFileError's own
+    # comment). *playbook_dir* is one of the roots the role itself is
+    # resolved from, so a caller with two candidate roots asks twice.
+    def self.role_from_file_missing_message(name : String, playbook_dir : String, subdir : String, from : String) : String?
       role_dir = resolve_role_dir(name, playbook_dir)
-      return true unless role_dir
-      !File.file?(resolve_role_tasks_path(role_dir, tasks_from))
+      return nil unless role_dir
+      role_from_missing_reason(role_dir, subdir, from)
     end
 
     # A STATIC import_role:'s target role is compiled by real ansible at
@@ -150,7 +150,7 @@ module Krikri
     # and the parsed tasks are discarded, so runtime behaviour is
     # unchanged. A role not found on disk pre-loads nothing - the runtime
     # load reports that failure exactly as before.
-    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil) : Nil
+    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil, defaults_from : String? = nil) : Nil
       role_dir = resolve_role_dir(name, playbook_dir)
       return unless role_dir
       # import_role: is static for Ansible too (its callback_plugins
@@ -164,7 +164,7 @@ module Krikri
       # load_role, raised here because real compiles the import's Role at
       # playbook load, before any play output.
       validate_role_vars_dir(name, role_dir, "vars", vars_from)
-      validate_role_vars_dir(name, role_dir, "defaults")
+      validate_role_vars_dir(name, role_dir, "defaults", defaults_from)
       # Real compiles the static import's Role (including its vars_from:
       # vars file) into the play's per-role vars cache at playbook load,
       # BEFORE any task runs - so another load of the same role in the
@@ -332,12 +332,12 @@ module Krikri
     # deduplicated the way a role listed twice under roles: would be.
     # allow_duplicates: false on the include itself isn't honored (dedup
     # only happens within a single call's own meta dependency chain).
-    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil) : {Array(Task), Array(Task)}
+    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil) : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
       handlers = [] of Task
 
-      load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from)
+      load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from, defaults_from: defaults_from, handlers_from: handlers_from)
 
       {tasks, handlers}
     end
@@ -560,8 +560,12 @@ module Krikri
       dependency_declaring_dir : String? = nil,
       # vars_from: - loads vars/<name> instead of vars/main.yml as the
       # role's own vars, resolved like tasks_from (issue #128 found
-      # krikri parsed the include_role key but discarded it).
+      # krikri parsed the include_role key but discarded it). The same
+      # for defaults_from: on defaults/ and handlers_from: on handlers/
+      # (issue #2566).
       vars_from : String? = nil,
+      defaults_from : String? = nil,
+      handlers_from : String? = nil,
       # The role dirs on THIS dependency chain still being loaded (the
       # ancestors in flight, including the declaring role) - what the
       # cycle check below tests against, NOT the seen set, so a diamond
@@ -641,12 +645,15 @@ module Krikri
       # this everywhere else it's been benchmarked so far).
       role_dir = File.expand_path(role_dir)
 
-      # ansible-core's vars/ then defaults/ Mapping validation at role
-      # load (rc=4 whole-run refusal, issue #1129) - before meta
+      # ansible-core's vars/ then defaults/ load and Mapping validation at
+      # role load (rc=4 whole-run refusal, issue #1129) - before meta
       # dependencies load, matching real's load order inside
-      # _load_role_data.
+      # _load_role_data. A *_from: name that resolves to no file fails
+      # the role compile at that same point (issue #2566).
+      raise_if_role_from_missing(role_dir, "vars", vars_from)
       validate_role_vars_dir(name, role_dir, "vars", vars_from)
-      validate_role_vars_dir(name, role_dir, "defaults")
+      raise_if_role_from_missing(role_dir, "defaults", defaults_from)
+      validate_role_vars_dir(name, role_dir, "defaults", defaults_from)
 
       # ansible_collection_name - only set when this role was actually
       # invoked via its full `namespace.collection.role` FQCN (a real
@@ -702,7 +709,7 @@ module Krikri
       # defaults/main.yml duplicate keys warn first, then its
       # sfromm.elasticsearch dependency's removed `include:` aborts the
       # run).
-      own_defaults = load_vars_file_main(File.join(role_dir, "defaults"))
+      own_defaults, own_default_origins = load_role_entry_vars(role_dir, "defaults", defaults_from)
       own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
 
       dependency_default_origins = Hash(String, VarOrigin).new
@@ -758,7 +765,7 @@ module Krikri
       # Origins mirror the value merge above exactly, so a lookup always
       # answers for the value that actually wins (see
       # Task#role_default_origins).
-      defaults_origins = parent_default_origins.merge(dependency_default_origins).merge(load_vars_file_origins_main(File.join(role_dir, "defaults")))
+      defaults_origins = parent_default_origins.merge(dependency_default_origins).merge(own_default_origins)
       role_vars, role_var_origins = overlay_invocation_vars(own_vars, own_var_origins, invocation_vars, invocation_var_origins)
 
       # Contribute to the play-wide layers every role can see - see
@@ -816,6 +823,10 @@ module Krikri
       # different calls - `tasks_from: install.yml` as well as bare
       # names elsewhere) - append .yml only when it's not already there.
       tasks_path = resolve_role_tasks_path(role_dir, tasks_from)
+      # A *_from: name with no file behind it fails the role compile in
+      # real's own order: vars/defaults above, then the role's tasks,
+      # then its handlers.
+      raise_if_role_from_missing(role_dir, "tasks", tasks_from)
       # The roles:-entry's own `timeout:` (a real task keyword in real
       # ansible-core) becomes the ambient default every task parsed
       # below inherits - the same save/set/parse/restore pattern
@@ -827,7 +838,8 @@ module Krikri
       play.task_timeout_expr = role_timeout[1] if role_timeout[1]
       begin
         role_tasks = load_tasks_file(tasks_path, play, known_vars, role_dir, playbook_dir)
-        role_handlers = load_tasks_file(find_main_file(File.join(role_dir, "handlers")) || File.join(role_dir, "handlers", "main.yml"), play, known_vars, role_dir, playbook_dir, handler: true)
+        raise_if_role_from_missing(role_dir, "handlers", handlers_from)
+        role_handlers = load_tasks_file(handlers_entry_path(role_dir, handlers_from), play, known_vars, role_dir, playbook_dir, handler: true)
       ensure
         play.task_timeout = saved_task_timeout
         play.task_timeout_expr = saved_task_timeout_expr
@@ -842,7 +854,7 @@ module Krikri
       # when both define the same reserved name only the defaults
       # occurrence warns (issue #397: adyraj.kubernetes_instance's
       # vars/main.yml `name:` stayed silent behind defaults/main.yml's).
-      warn_reserved_role_vars(role_dir)
+      warn_reserved_role_vars(role_dir, defaults_from, vars_from)
 
       # The argument-spec "Validating arguments..." task only applies to
       # the role's own default ("main") entry point, not an arbitrary
@@ -1021,44 +1033,106 @@ module Krikri
     end
 
     # tasks_from: loads tasks/<name>.yml instead of tasks/main.yml -
-    # handlers/defaults/vars still always come from their normal main.yml
-    # locations regardless (matching Ansible: only the entry-point
-    # TASKS file changes). Ansible accepts tasks_from: with OR
-    # without the extension (prometheus.prometheus's own roles write it
-    # both ways across different calls - `tasks_from: install.yml` as
-    # well as bare names elsewhere) - append .yml only when it's not
-    # already there.
+    # defaults/vars/handlers come from their own *_from: names the same
+    # way, each still defaulting to its normal main.yml location.
+    # Ansible accepts any of them with OR without the extension
+    # (prometheus.prometheus's own roles write tasks_from: both ways
+    # across different calls - `tasks_from: install.yml` as well as bare
+    # names elsewhere) - append .yml only when it's not already there.
     private def self.resolve_role_tasks_path(role_dir : String, tasks_from : String?) : String
       return find_main_file(File.join(role_dir, "tasks")) || File.join(role_dir, "tasks", "main.yml") unless tasks_from
-      return File.join(role_dir, "tasks", tasks_from) if tasks_from.ends_with?(".yml") || tasks_from.ends_with?(".yaml") || tasks_from.ends_with?(".json")
-
-      # Ansible resolves a bare tasks_from: name against ANY of its
-      # accepted extensions.
-      ext = %w[yml yaml json].find { |e| File.exists?(File.join(role_dir, "tasks", "#{tasks_from}.#{e}")) }
-      File.join(role_dir, "tasks", "#{tasks_from}.#{ext || "yml"}")
+      resolve_role_from_path(role_dir, "tasks", tasks_from)
     end
 
     # vars_from: resolves exactly like tasks_from (same extension rules,
     # issue #128) but against the role's vars/ directory.
     private def self.resolve_role_vars_path(role_dir : String, vars_from : String?) : String
-      return File.join(role_dir, "vars", vars_from) if vars_from.ends_with?(".yml") || vars_from.ends_with?(".yaml") || vars_from.ends_with?(".json")
-
-      ext = %w[yml yaml json].find { |e| File.exists?(File.join(role_dir, "vars", "#{vars_from}.#{e}")) }
-      File.join(role_dir, "vars", "#{vars_from}.#{ext || "yml"}")
+      resolve_role_from_path(role_dir, "vars", vars_from)
     end
 
-    # The role's own vars (values and origins): vars_from: swaps the
-    # vars/main.yml entry point for vars/<name>, exactly as tasks_from
-    # swaps the tasks entry point - Ansible loads only the named file
-    # (issue #128).
-    private def self.load_role_own_vars(role_dir : String, vars_from : String?) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
-      if vars_from
-        vars_path = resolve_role_vars_path(role_dir, vars_from)
-        return {load_vars_file(vars_path), vars_file_origins(vars_path)}
+    # A *_from: name against the role's own <subdir>/ directory. Real's
+    # Role._load_role_yaml tries the name AS WRITTEN first and only then
+    # appends .yml/.yaml/.json (`extensions.insert(0, '')` for an
+    # explicit main name), so an extensionless tasks/install file wins
+    # over tasks/install.yml in real - and a name carrying an extension
+    # is used verbatim.
+    private def self.resolve_role_from_path(role_dir : String, subdir : String, from : String) : String
+      dir = File.join(role_dir, subdir)
+      return File.join(dir, from) if from.ends_with?(".yml") || from.ends_with?(".yaml") || from.ends_with?(".json")
+
+      bare = File.join(dir, from)
+      return bare if File.exists?(bare)
+
+      ext = %w[yml yaml json].find { |e| File.exists?(File.join(dir, "#{from}.#{e}")) }
+      File.join(dir, "#{from}.#{ext || "yml"}")
+    end
+
+    # A role's handlers entry point: handlers_from: swaps handlers/main.yml
+    # for the named file, exactly as tasks_from: does for tasks/ (issue
+    # #2566). Kept out of load_role so its cyclomatic budget stays within
+    # ameba's limit.
+    private def self.handlers_entry_path(role_dir : String, handlers_from : String?) : String
+      return resolve_role_from_path(role_dir, "handlers", handlers_from) if handlers_from
+      find_main_file(File.join(role_dir, "handlers")) || File.join(role_dir, "handlers", "main.yml")
+    end
+
+    # The files a *_from: name resolves to: the named file, or - for
+    # vars/defaults, whose real load passes allow_dir=True - every
+    # vars-style file under a directory of that name, merged in name
+    # order. Empty when the name resolves to nothing.
+    private def self.role_from_entry_files(role_dir : String, subdir : String, from : String, allow_dir : Bool) : Array(String)
+      path = resolve_role_from_path(role_dir, subdir, from)
+      return [path] if File.file?(path)
+      return main_dir_files(path) if allow_dir && Dir.exists?(path)
+      [] of String
+    end
+
+    # Real's Role._load_role_yaml refusal for a *_from: name that resolves
+    # to no file in *role_dir* (nil when it resolves), with the two
+    # wordings real distinguishes: a name that matches nothing inside an
+    # existing <subdir>/, and a role with no usable <subdir>/ at all.
+    private def self.role_from_missing_reason(role_dir : String, subdir : String, from : String) : String?
+      dir = File.join(role_dir, subdir)
+      unless Dir.exists?(dir) && File.directory?(dir)
+        return "Could not find specified file in role, its '#{subdir}/' is not usable."
+      end
+      allow_dir = subdir == "vars" || subdir == "defaults"
+      files = role_from_entry_files(role_dir, subdir, from, allow_dir)
+      files.empty? ? "Could not find specified file in role: #{subdir}/#{from}" : nil
+    end
+
+    # A DYNAMIC include_role:'s <subdir>_from: naming nothing is a load
+    # failure of the role itself, so it must abort the include: real
+    # raises it out of Role._load_role_yaml while compiling the role at
+    # run time (see RoleFromFileMissingError).
+    private def self.raise_if_role_from_missing(role_dir : String, subdir : String, from : String?) : Nil
+      return unless from
+      if message = role_from_missing_reason(role_dir, subdir, from)
+        raise RoleFromFileMissingError.new(message)
+      end
+    end
+
+    # A role's vars/defaults (values and origins): a *_from: name swaps
+    # the main.yml entry point for that file, exactly as tasks_from swaps
+    # the tasks entry point - Ansible loads only the named file (issue
+    # #128 for vars_from:, issue #2566 for defaults_from:).
+    private def self.load_role_entry_vars(role_dir : String, subdir : String, from : String?) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
+      unless from
+        dir = File.join(role_dir, subdir)
+        return {load_vars_file_main(dir), load_vars_file_origins_main(dir)}
       end
 
-      vars_dir = File.join(role_dir, "vars")
-      {load_vars_file_main(vars_dir), load_vars_file_origins_main(vars_dir)}
+      values = Hash(String, JSON::Any).new
+      origins = Hash(String, VarOrigin).new
+      role_from_entry_files(role_dir, subdir, from, allow_dir: true).each do |path|
+        load_vars_file(path).each { |key, value| values[key] = value }
+        vars_file_origins(path).each { |key, origin| origins[key] = origin }
+      end
+      {values, origins}
+    end
+
+    private def self.load_role_own_vars(role_dir : String, vars_from : String?) : {Hash(String, JSON::Any), Hash(String, VarOrigin)}
+      load_role_entry_vars(role_dir, "vars", vars_from)
     end
 
     # ansible-core's RoleMetadata field-attribute set (taken from the
@@ -1693,8 +1767,8 @@ module Krikri
     # so the LAST non-empty file decides dict-ness, and that is the only
     # thing ansible's Mapping check ever sees. Python truthiness gates
     # every assignment: nil and empty containers/strings are skipped.
-    def self.validate_role_vars_dir(role_name : String, role_dir : String, subdir : String, vars_from : String? = nil) : Nil
-      last_data = last_non_empty_vars_data(role_vars_entry_files(role_dir, subdir, vars_from))
+    def self.validate_role_vars_dir(role_name : String, role_dir : String, subdir : String, from : String? = nil) : Nil
+      last_data = last_non_empty_vars_data(role_vars_entry_files(role_dir, subdir, from))
       return if last_data.nil? || last_data.is_a?(Hash)
 
       # real reports the role's SHORT name here even for a collection
@@ -1711,13 +1785,13 @@ module Krikri
     end
 
     # The vars-style entry files ansible's `_load_role_yaml(subdir, allow_dir:
-    # true)` reads for a role: vars_from: names exactly one vars/ file, the
-    # single main.* form exactly one, and the main/ directory form every
-    # vars-style file inside it (recursively - see main_dir_files).
-    private def self.role_vars_entry_files(role_dir : String, subdir : String, vars_from : String?) : Array(String)
-      if vars_from
-        entry_path = resolve_role_vars_path(role_dir, vars_from)
-        File.exists?(entry_path) ? [entry_path] : [] of String
+    # true)` reads for a role: a *_from: name selects that file (or a
+    # directory of that name), the single main.* form exactly one, and the
+    # main/ directory form every vars-style file inside it (recursively -
+    # see main_dir_files).
+    private def self.role_vars_entry_files(role_dir : String, subdir : String, from : String?) : Array(String)
+      if from
+        role_from_entry_files(role_dir, subdir, from, allow_dir: true)
       else
         role_vars_main_files(File.join(role_dir, subdir))
       end
@@ -1809,13 +1883,13 @@ module Krikri
     # introduced the key, and defaults/ is read before vars/ (issue
     # #397), so a key both files define warns with the defaults Origin
     # only.
-    private def self.warn_reserved_role_vars(role_dir : String) : Nil
+    private def self.warn_reserved_role_vars(role_dir : String, defaults_from : String?, vars_from : String?) : Nil
       warned_keys = Set(String).new
       {
-        File.join(role_dir, "defaults"),
-        File.join(role_dir, "vars"),
-      }.each do |dir|
-        files = role_vars_main_files(dir)
+        {"defaults", defaults_from},
+        {"vars", vars_from},
+      }.each do |entry|
+        files = role_vars_entry_files(role_dir, entry[0], entry[1])
         files.each do |path|
           keys = cached_yaml(path).as_h?.try(&.keys.map(&.to_s)) || next
           PlaybookParser.warn_reserved_toplevel_vars(path, keys, warned_keys)

@@ -1,0 +1,4 @@
+---
+- name: alt handler
+  ansible.builtin.debug:
+    msg: alt handler ran

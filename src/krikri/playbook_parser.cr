@@ -1084,6 +1084,14 @@ module Krikri
     # key but discarded it, so a role gated on a var defined only in the
     # alt vars file failed its `when:` as undefined while Ansible passed.
     property include_role_vars_from : String?
+    # defaults_from: - loads defaults/<name> instead of defaults/main.yml
+    # (real's Role._load_role_yaml('defaults', main=from_files['defaults'])),
+    # so the role's defaults/main.yml is not read at all. handlers_from:
+    # does the same for handlers/. Issue #2566: both keys were parsed and
+    # validated but never applied, so a role invoked that way ran with the
+    # wrong defaults - or failed on a handler only handlers/<name> defines.
+    property include_role_defaults_from : String?
+    property include_role_handlers_from : String?
     # The enclosing play's `collections:` at parse time - the runtime
     # include_role search-path display carries that prefix (live-verified
     # vs 2.19.11), but the executor only has the task, not the play.
@@ -1286,6 +1294,8 @@ module Krikri
       @include_role_dir = nil
       @include_role_tasks_from = nil
       @include_role_vars_from = nil
+      @include_role_defaults_from = nil
+      @include_role_handlers_from = nil
       @include_role_collections = nil
       @include_role_name_origin = nil
       @include_role_loop_item_origins = nil
@@ -2109,18 +2119,28 @@ module Krikri
   class StaticImportRoleUndefinedError < Exception
   end
 
-  # Raised at PARSE time when a STATIC import_role:'s tasks_from: points
-  # at a file that does not exist in the role. ansible-core's own
-  # playbook-load refusal: role/__init__.py's
-  # "Could not find specified file in role: tasks/<from>"
-  # (AnsibleParserError, plain [ERROR]: line on STDERR with NO Origin
-  # block, parser-error rc=4 - live-verified vs 2.19.11 with
+  # Raised at PARSE time when a STATIC import_role:'s tasks_from: (or
+  # defaults_from:/vars_from:/handlers_from:) points at a file that does
+  # not exist in the role. ansible-core's own playbook-load refusal:
+  # role/__init__.py's Role._load_role_yaml
+  # "Could not find specified file in role: <subdir>/<from>"
+  # (AnsibleParserError, plain [ERROR]: line with NO Origin block,
+  # parser-error rc=4 - live-verified vs 2.19.11 with
   # `import_role: {name: r, tasks_from: nested}` where tasks/nested.yml
   # does not exist; the same role with no tasks_from: at all does NOT
   # error, matching real's `elif main is not None` guard). Distinct
   # class so krikri-playbook.cr can render the plain no-Origin shape
   # instead of an Origin block or the import_tasks:-path rc=1 render.
   class RoleTasksFromFileError < Exception
+  end
+
+  # The same missing-<subdir>_from: failure for a DYNAMIC include_role:,
+  # where real hits it while compiling the role at run time: the include
+  # statement fails with the plain "[ERROR]: Could not find specified
+  # file in role: <subdir>/<from>" line (no Origin block) and a fatal
+  # result, halting the play for that host. See RoleLoader's
+  # raise_if_role_from_missing.
+  class RoleFromFileMissingError < Exception
   end
 
   # Raised at PARSE time when a play's literal `vars_files:` entry
@@ -9156,30 +9176,45 @@ module Krikri
         end
       end
 
-      # A STATIC import_role:'s tasks_from: is resolved at parse time -
+      # A STATIC import_role:'s <subdir>_from: is resolved at parse time -
       # a file that does not exist refuses the WHOLE playbook the way
       # real does (see RoleTasksFromFileError's own comment for the
-      # exact shape). Only when tasks_from: is actually written: a role
+      # exact shape). Only when the argument is actually written: a role
       # with no tasks/main.yml at all loads as an empty task list, both
-      # here and in real. A templated tasks_from: is left for the
-      # runtime load (real resolves it against the import's static vars;
-      # a value that templates to nothing fails there, not here).
+      # here and in real. A templated value is left for the runtime load
+      # (real resolves it against the import's static vars; a value that
+      # templates to nothing fails there, not here).
       if is_static
         # A static import with a non-string name raised above, so the
         # name here is always a real string.
         static_role_name = role_name.as(String)
         static_tasks_from = role_args["tasks_from"]?.try(&.as_s)
-        if static_tasks_from && !static_tasks_from.includes?("{{")
+        # Real's Role._load_role_yaml fails the role compile for EVERY
+        # *_from: naming a file the role lacks, not just tasks_from:,
+        # and a static import is compiled at playbook load.
+        {"tasks", "defaults", "vars", "handlers"}.each do |subdir|
+          from = role_args["#{subdir}_from"]?.try(&.as_s)
+          next if from.nil? || from.includes?("{{")
           # The file has to be missing under EVERY root the role itself
           # resolves from before real refuses the run - the role-relative
           # check alone would falsely refuse a role-file import whose
           # target only resolves from the playbook dir (issue #742's
           # shape, with an explicit tasks_from: added).
-          tasks_file_missing = RoleLoader.role_tasks_file_missing?(static_role_name, file_dir, static_tasks_from)
-          tasks_file_missing &&= playbook_dir.nil? || RoleLoader.role_tasks_file_missing?(static_role_name, playbook_dir, static_tasks_from)
-          if tasks_file_missing
-            raise RoleTasksFromFileError.new("Could not find specified file in role: tasks/#{static_tasks_from}")
+          message = RoleLoader.role_from_file_missing_message(static_role_name, file_dir, subdir, from)
+          # `role_from_file_missing_message` answers nil both when the role
+          # does not resolve from this root and when the file is present,
+          # so the two cases are separated with role_exists? - the refusal
+          # needs the file absent from every root that DOES resolve the
+          # role, and present in none.
+          present_somewhere = !message && RoleLoader.role_exists?(static_role_name, file_dir)
+          if playbook_dir
+            root_message = RoleLoader.role_from_file_missing_message(static_role_name, playbook_dir, subdir, from)
+            message ||= root_message
+            present_somewhere ||= !root_message && RoleLoader.role_exists?(static_role_name, playbook_dir)
           end
+          raise RoleTasksFromFileError.new(message) if message && !present_somewhere
+        end
+        if static_tasks_from && !static_tasks_from.includes?("{{")
           # Real compiles the whole static import tree at playbook-load
           # time, ignoring when:, so a removed `include:` in the role (or
           # in anything it statically imports) refuses the run here, not
@@ -9192,9 +9227,9 @@ module Krikri
           # vars_from: travels so the preload sees exactly the vars file
           # the import names (see its own comment for why that matters
           # beyond the refusal check).
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from, role_args["vars_from"]?.try(&.as_s))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s))
         elsif static_tasks_from.nil?
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil, role_args["vars_from"]?.try(&.as_s))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s))
         end
       end
 
@@ -9236,6 +9271,8 @@ module Krikri
       task.include_role_dir = file_dir
       task.include_role_tasks_from = role_args["tasks_from"]?.try(&.as_s)
       task.include_role_vars_from = role_args["vars_from"]?.try(&.as_s)
+      task.include_role_defaults_from = role_args["defaults_from"]?.try(&.as_s)
+      task.include_role_handlers_from = role_args["handlers_from"]?.try(&.as_s)
       task.include_role_collections = role_task_collections(play)
       # The role-name value's own source position - the runtime
       # role-not-found failure's Origin points there (not at the task's
