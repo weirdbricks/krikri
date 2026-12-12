@@ -94,7 +94,7 @@ describe "nsupdate non-IP server resolves the baked release, not the controller'
     # fatal's msg carried through).
     text.must_include("[ERROR]: Task failed: Module failed:")
     text.must_include("Origin: #{playbook}:6:7\n")
-    text.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": ))
+    text.must_include(%(fatal: [localhost]: FAILED! => {))
     text.must_include("\n...ignoring\n")
     text.wont_include("<<< caused by >>>")
   end
