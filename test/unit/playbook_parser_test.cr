@@ -249,12 +249,11 @@ describe Krikri::PlaybookParser do
       task.params["headers"].must_equal(Krikri::NON_STRING_PARAM_PREFIX + %(["a=b"]))
     end
 
-    it "keeps the generic list wires for list, raw and unknown options" do
+    it "keeps the generic list wires for list, raw and scalar options" do
       # The wire above is only for SCALAR-typed options: a list option's
       # checker comma-splits the text itself, check_type_raw passes
-      # whatever it is given straight through, and a module the baked
-      # argspec table does not know (issue #2661) keeps the historical
-      # wire rather than guessing which checker it would use.
+      # whatever it is given straight through, and a scalar option's
+      # checker preserves the container for real's type error (#2662).
       playbook = Krikri::PlaybookParser.parse_string(<<-YAML)
         - hosts: all
           gather_facts: false
@@ -267,7 +266,7 @@ describe Krikri::PlaybookParser do
                 cmd: echo hi
                 argv: [echo, hi]
                 creates: [/tmp/probe]
-            - name: Probe a module with no baked argspec
+            - name: Probe a scalar option on an argspec'd module
               community.docker.docker_volume:
                 name: probe
                 state: [present]
@@ -279,9 +278,10 @@ describe Krikri::PlaybookParser do
       task.params["argv"].must_equal(%(["echo","hi"]))
       # `creates:` is a path, so a list there is real's str() text.
       task.params["creates"].must_equal("['/tmp/probe']")
-      # docker_volume has no baked argspec, so nothing can say what its
-      # checkers would do with the container.
-      playbook.plays[0].tasks[2].params["state"].must_equal("present")
+      # docker_volume gained a baked argspec (#2661) whose `state` is a
+      # scalar, so its checker preserves the list for real's type error
+      # (#2662 rule) instead of the historical scalar wire.
+      playbook.plays[0].tasks[2].params["state"].must_equal("['present']")
     end
 
     it "recognizes listen: as a task keyword on a handler, not a module name" do
