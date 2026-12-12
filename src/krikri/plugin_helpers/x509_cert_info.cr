@@ -1,6 +1,7 @@
 require "json"
 require "openssl/digest"
 require "../param_sentinels"
+require "../py_set"
 require "base64"
 
 module Krikri
@@ -107,15 +108,35 @@ module Krikri
       digits.empty? ? "0" : digits.join
     end
 
+    # `hashlib.__always_supported`'s own order: the tuple CPython turns into
+    # the `algorithms_guaranteed` set. The set's table layout - and so the
+    # order the module's fingerprint dicts come back in - depends on the
+    # insertion order, which is why this cannot be this tree's table order
+    # (blake2b/blake2s sit before the sha3 family in Python, after it here).
+    FINGERPRINT_SET_INSERTION_ORDER = %w[
+      md5 sha1 sha224 sha256 sha384 sha512 blake2b blake2s
+      sha3_224 sha3_256 sha3_384 sha3_512 shake_128 shake_256
+    ]
+
     def self.fingerprints(data : Bytes) : Hash(String, JSON::Any)
-      result = {} of String => JSON::Any
+      computed = {} of String => JSON::Any
       FINGERPRINT_ALGORITHMS.each do |py_name, ossl_name|
         hex = OpenSSL::Digest.new(ossl_name).update(data).final.hexstring
-        result[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":"))
+        computed[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":"))
       end
       SHAKE_ALGORITHMS.each do |py_name, ossl_name|
         hex = shake_hexstring(ossl_name, data)
-        result[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":")) if hex
+        computed[py_name] = JSON::Any.new(hex.chars.each_slice(2).map(&.join).join(":")) if hex
+      end
+      # The module iterates a Python set, so its dict order is that set's
+      # hash-table order. It is only reproducible under PYTHONHASHSEED=0 (the
+      # seed krikri-role-tester and the divergence corpus pin - see PyHash);
+      # under any other seed two real runs disagree with each other, so the
+      # table order above is the best available there.
+      order = PyHash.fixed_seed? ? PySet(String).from(FINGERPRINT_SET_INSERTION_ORDER).to_a : FINGERPRINT_SET_INSERTION_ORDER
+      result = {} of String => JSON::Any
+      order.each do |py_name|
+        result[py_name] = computed[py_name] if computed.has_key?(py_name)
       end
       result
     rescue
@@ -148,7 +169,7 @@ module Krikri
         text = run_openssl(["x509", "-in", pem_file, "-noout", "-text"])
         return nil unless text
 
-        names = run_openssl(["x509", "-in", pem_file, "-noout", "-subject", "-issuer", "-nameopt", "lname"])
+        names = run_openssl(["x509", "-in", pem_file, "-noout", "-subject", "-issuer", "-nameopt", "lname,utf8"])
         dates = run_openssl(["x509", "-in", pem_file, "-noout", "-startdate", "-enddate"])
         serial = run_openssl(["x509", "-in", pem_file, "-noout", "-serial"])
         pubkey_pem = run_openssl(["x509", "-in", pem_file, "-noout", "-pubkey"])
@@ -169,8 +190,14 @@ module Krikri
         parse_names(names, result)
         parse_validity(dates, now, result)
         parse_serial(serial, result)
-        parse_extensions(text, result)
+        parse_extensions(text, result, other_name_san_entries(cert_pem))
         parse_public_key(pubkey_pem, spki_der, result)
+
+        # The cert get_info has no name-constraints getter (only csr_info's
+        # does), so a certificate carrying that extension must not grow the
+        # shared parse's name_constraints_* keys.
+        {"name_constraints_permitted", "name_constraints_excluded",
+         "name_constraints_critical"}.each { |key| result.delete(key) }
 
         # The real module's extension getters return (None, False) for
         # every extension the certificate does not carry - the keys are
@@ -195,6 +222,148 @@ module Krikri
       ensure
         File.delete(pem_file) if File.exists?(pem_file)
       end
+    end
+
+    # cryptography's fixed prefix for every PEM-loading failure, followed by
+    # the Rust `pem`/`asn1` crate's error Debug repr.
+    PEM_LOAD_HEADER = "Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details."
+
+    # x509::find_in_pem's no-match message: the PEM parses, but holds no
+    # block with the certificate tag.
+    NO_CERTIFICATE_DELIMITERS = "Valid PEM but no BEGIN CERTIFICATE/END CERTIFICATE delimiters. Are you sure this is a certificate?"
+
+    # What this backend can say when it could not parse the input but the
+    # failure is beyond what it reproduces (see certificate_load_error).
+    UNPARSABLE_CERTIFICATE = "Unable to parse the certificate"
+
+    # The msg the Ansible module's fail_json carries for input openssl could
+    # not parse. The module does not use an openssl-style message: it hands
+    # the bytes to cryptography's `load_pem_x509_certificate` (always, for
+    # `content:`) or, for `path:`, to `load_der_x509_certificate` unless
+    # community.crypto's identify_pem_format sees a PEM block, and reports
+    # str(ValueError). The PEM-level shapes and the outermost ASN.1 frame
+    # (the failures a wrong file actually hits) are reproduced byte for
+    # byte; anything deeper - a well-framed but structurally invalid
+    # certificate, or a base64 body error - keeps the generic text, because
+    # the Rust asn1 crate's schema-level errors would need the whole
+    # Certificate/TbsCertificate walk to be replayed.
+    def self.certificate_load_error(raw : String, path_mode : Bool) : String
+      blocks = pem_blocks(raw)
+      if path_mode && blocks.empty?
+        if framing = asn1_outer_framing_error(raw.to_slice)
+          return "Cannot parse DER certificate: #{framing}"
+        end
+      else
+        return "#{PEM_LOAD_HEADER} MalformedFraming" if blocks.empty?
+        certificate = blocks.find { |block| block[0] == "CERTIFICATE" }
+        return NO_CERTIFICATE_DELIMITERS unless certificate
+        if der = decode_pem_body(certificate[1])
+          return framing if (framing = asn1_outer_framing_error(der))
+        end
+      end
+      UNPARSABLE_CERTIFICATE
+    end
+
+    # A PEM section as {tag, base64 body}. The Rust `pem` crate the collection
+    # uses only pairs a BEGIN with an END carrying the same tag; a truncated
+    # or mismatched section is no section at all to it.
+    private def self.pem_blocks(raw : String) : Array({String, String})
+      blocks = [] of {String, String}
+      offset = 0
+      while begin_at = raw.byte_index("-----BEGIN ", offset)
+        tag_start = begin_at + "-----BEGIN ".bytesize
+        tag_end = raw.byte_index("-----", tag_start)
+        break unless tag_end
+        tag = raw.byte_slice(tag_start, tag_end - tag_start)
+        body_start = tag_end + "-----".bytesize
+        end_at = raw.byte_index("-----END ", body_start)
+        break unless end_at
+        end_tag_start = end_at + "-----END ".bytesize
+        end_tag_end = raw.byte_index("-----", end_tag_start)
+        break unless end_tag_end
+        end_tag = raw.byte_slice(end_tag_start, end_tag_end - end_tag_start)
+        blocks << {tag, raw.byte_slice(body_start, end_at - body_start)} if tag == end_tag
+        offset = end_tag_end + "-----".bytesize
+      end
+      blocks
+    end
+
+    # nil for anything the Rust base64 engine would reject; the caller keeps
+    # the generic text then, rather than guessing InvalidPadding/InvalidByte
+    # positions.
+    private def self.decode_pem_body(body : String) : Bytes?
+      # Byte-oriented: a file the user pointed at may not be UTF-8 at all,
+      # and String#each_char would raise on it before any check runs.
+      cleaned = Bytes.new(body.bytesize)
+      size = 0
+      body.each_byte do |byte|
+        next if byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d
+        cleaned[size] = byte
+        size += 1
+      end
+      return nil if size == 0 || size % 4 != 0
+      base64 = String.new(cleaned[0, size])
+      return nil unless base64.matches?(/\A[A-Za-z0-9+\/]*={0,2}\z/)
+      Base64.decode(base64)
+    rescue
+      nil
+    end
+
+    # The Rust asn1 crate's outer-frame failure for a certificate DER, in the
+    # "error parsing asn1 value: ParseError { ... }" form. nil when the outer
+    # SEQUENCE is complete: whatever failed after that is a schema-level
+    # error this backend does not reproduce.
+    private def self.asn1_outer_framing_error(bytes : Bytes) : String?
+      return short_data(1) if bytes.empty?
+      first = bytes[0]
+      offset = 1
+      tag_number = (first & 0x1f).to_i64
+      if tag_number == 0x1f
+        # high-tag-number form; a number below 31 is a non-minimal encoding
+        tag_number = 0
+        loop do
+          return short_data(1) if offset >= bytes.size
+          byte = bytes[offset]
+          offset += 1
+          tag_number = (tag_number << 7) | (byte & 0x7f).to_i64
+          break if (byte & 0x80) == 0
+        end
+        return "error parsing asn1 value: ParseError { kind: InvalidTag }" if tag_number < 0x1f
+      end
+
+      return short_data(1) if offset >= bytes.size
+      length_byte = bytes[offset]
+      offset += 1
+      length = 0
+      if length_byte == 0x80
+        return "error parsing asn1 value: ParseError { kind: InvalidLength }"
+      elsif length_byte < 0x80
+        length = length_byte.to_i
+      else
+        count = (length_byte & 0x7f).to_i
+        return "error parsing asn1 value: ParseError { kind: InvalidLength }" if count > 4
+        return short_data(offset + count - bytes.size) if offset + count > bytes.size
+        count.times { |i| length = (length << 8) | bytes[offset + i].to_i32 }
+        # DER requires the shortest form, and the crate rejects a long form
+        # that could have been a single byte.
+        return "error parsing asn1 value: ParseError { kind: InvalidLength }" if length < 0x80
+        offset += count
+      end
+
+      available = bytes.size - offset
+      return short_data(length - available) if available < length
+      return nil if first == 0x30_u8
+      tag_class = case first >> 6
+                  when 0 then "Universal"
+                  when 1 then "Application"
+                  when 2 then "ContextSpecific"
+                  else        "Private"
+                  end
+      "error parsing asn1 value: ParseError { kind: UnexpectedTag { actual: Tag { value: #{tag_number}, constructed: #{(first & 0x20) != 0}, class: #{tag_class} } } }"
+    end
+
+    private def self.short_data(needed : Int32) : String
+      "error parsing asn1 value: ParseError { kind: ShortData { needed: #{needed} } }"
     end
 
     # The openssl_csr_info half of the family: parses a PKCS#10
@@ -550,7 +719,8 @@ module Krikri
       # rather than wrong.
     end
 
-    private def self.parse_extensions(text : String, result : Hash(String, JSON::Any))
+    private def self.parse_extensions(text : String, result : Hash(String, JSON::Any),
+                                      other_names : Array(String) = [] of String)
       extension_section(text).try do |entries|
         entries.each do |header, body|
           critical = header.ends_with?("critical")
@@ -569,7 +739,18 @@ module Krikri
             result["extended_key_usage"] = JSON::Any.new(list.map { |e| JSON::Any.new(e) })
             result["extended_key_usage_critical"] = JSON::Any.new(critical)
           when "X509v3 Subject Alternative Name"
-            list = body.split(",").map(&.strip).reject(&.empty?).map { |e| decode_san_entry(e) }
+            # `openssl x509 -text` prints an otherName decoded ("othername:
+            # UPN:..."), losing the type-id and value bytes cryptography's
+            # cryptography_decode_name reports; those come from the DER.
+            other_index = 0
+            list = body.split(",").map(&.strip).reject(&.empty?).map do |e|
+              if e.matches?(/\Aothername:/i) && (decoded = other_names[other_index]?)
+                other_index += 1
+                decoded
+              else
+                decode_san_entry(e)
+              end
+            end
             result["subject_alt_name"] = JSON::Any.new(list.map { |e| JSON::Any.new(e) })
             result["subject_alt_name_critical"] = JSON::Any.new(critical)
           when "X509v3 TLS Feature", "TLS Feature", "1.3.6.1.5.5.7.1.24"
@@ -631,6 +812,83 @@ module Krikri
     # "Registered ID:". Everything else (DNS/email/URI) already matches.
     private def self.decode_san_entry(entry : String) : String
       entry.sub(/\AIP Address:/, "IP:").sub(/\ARegistered ID:/, "RID:")
+    end
+
+    # cryptography_decode_name's otherName form:
+    # "otherName:<type-id>;<colon-separated hex of the value TLV>". The name
+    # is DER-encoded as [0] { OID, [0] EXPLICIT value }, so the value bytes
+    # are the content of the inner explicit tag - the TLV cryptography hands
+    # to hexlify. Read from the SAN extension's own DER (the same
+    # asn1parse-derived base64 extensions_by_oid carries) rather than the
+    # decoded text openssl prints.
+    private def self.other_name_san_entries(cert_pem : String) : Array(String)
+      entries = [] of String
+      san = parse_extensions_by_oid(cert_pem)["2.5.29.17"]?.try(&.as_h?)
+      encoded = san.try(&.["value"]?).try(&.as_s?)
+      return entries unless encoded
+      outer = read_der(Base64.decode(encoded), 0)
+      return entries unless outer && outer[0] == 0x30_u8
+      offset = 0
+      while offset < outer[1].size
+        general_name = read_der(outer[1], offset)
+        break unless general_name
+        if general_name[0] == 0xa0_u8 # [0] IMPLICIT OtherName
+          type_id = read_der(general_name[1], 0)
+          if type_id && type_id[0] == 0x06_u8 && (oid = dotted_oid(type_id[1]))
+            explicit = read_der(general_name[1], type_id[2])
+            if explicit && explicit[0] == 0xa0_u8
+              hex = explicit[1].hexstring.chars.each_slice(2).map(&.join).join(":")
+              entries << "otherName:#{oid};#{hex}"
+            end
+          end
+        end
+        offset = general_name[2]
+      end
+      entries
+    rescue
+      [] of String
+    end
+
+    # One DER TLV at *offset*: {tag byte, value bytes, next offset}. Only the
+    # low-tag-number form is needed for a GeneralNames SEQUENCE; a high-tag
+    # form (unused there) reports nil, which callers treat as "not ours".
+    private def self.read_der(bytes : Bytes, offset : Int32) : {UInt8, Bytes, Int32}?
+      return nil if offset + 2 > bytes.size
+      tag = bytes[offset]
+      return nil if (tag & 0x1f) == 0x1f
+      length_byte = bytes[offset + 1]
+      cursor = offset + 2
+      length = 0
+      if length_byte < 0x80
+        length = length_byte.to_i
+      else
+        count = (length_byte & 0x7f).to_i
+        return nil if count == 0 || cursor + count > bytes.size
+        count.times { |i| length = (length << 8) | bytes[cursor + i].to_i32 }
+        cursor += count
+      end
+      return nil if cursor + length > bytes.size
+      {tag, bytes[cursor, length], cursor + length}
+    end
+
+    # OID value bytes ("\x2b\x06\x01\x04\x01\x824\x14\x02\x03") -> dotted
+    # string; the first subidentifier packs the first two arcs.
+    private def self.dotted_oid(bytes : Bytes) : String?
+      arcs = [] of Int64
+      value = 0_i64
+      bytes.each do |byte|
+        value = (value << 7) | (byte & 0x7f).to_i64
+        if (byte & 0x80) == 0
+          arcs << value
+          value = 0_i64
+        end
+      end
+      return nil if arcs.empty? || value != 0
+      first = arcs.shift
+      String.build do |str|
+        str << (first // 40) << '.' << (first % 40)
+        arcs.each { |arc| str << '.' << arc }
+      end
     end
 
     # The "X509v3 extensions:" section of `openssl x509 -text`: a list of

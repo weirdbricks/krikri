@@ -85,10 +85,15 @@ module Krikri
       if cert_pem.nil? && !raw.includes?("-----BEGIN CERTIFICATE-----")
         cert_pem = convert_der(raw, path)
       end
-      return failure("Unable to parse the certificate") unless cert_pem
+      # The module has no generic "cannot parse" message: it reports
+      # cryptography's own loader error, which differs by route (PEM for
+      # content, DER for a non-PEM path) and by failure (no PEM framing, a
+      # PEM of another type, an ASN.1 frame error). See
+      # X509CertInfo.certificate_load_error.
+      return failure(X509CertInfo.certificate_load_error(raw, !path.nil?)) unless cert_pem
 
       info = X509CertInfo.parse(cert_pem)
-      return failure("Unable to parse the certificate") unless info
+      return failure(X509CertInfo.certificate_load_error(raw, !path.nil?)) unless info
 
       res = PluginResult.new(changed: false, failed: false, msg: "", failed_flag: true, key_order: SUCCESS_KEY_ORDER)
       info.each do |key, value|
