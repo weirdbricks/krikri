@@ -212,6 +212,10 @@ describe "lvg plugin - PV diff on an existing VG (round 993003 warm run)" do
     falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
     result["changed"].as_bool.must_equal(true)
     logged_commands(dir).must_equal([
+      # append_vgcreate_options() runs first: real probes `vgcreate --help`
+      # (check_rc=True) for the --setautoactivation support the active/
+      # inactive states need, even before a plain present-state create.
+      ["vgcreate", "--help"],
       ["pvcreate", "-f", pv_new],
       ["vgcreate", "-s", "4", "kop_vg", pv_new],
     ])
