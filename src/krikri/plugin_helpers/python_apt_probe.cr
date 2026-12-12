@@ -11,7 +11,7 @@ module Krikri
     # and the apt manager yields nothing, so on a python3-apt-less
     # Debian/Ubuntu host even a bare `manager: auto` package_facts task
     # FAILS with the found==0 message (issue #276, robertdebock.debug).
-    # krikri's apt gatherer runs dpkg-query inside this process, so
+    # krikri's apt gatherer read dpkg-query inside this process, so
     # without an explicit gate that python3-apt requirement went
     # unobserved and the task wrongly succeeded.
     module PythonAptProbe
@@ -28,6 +28,25 @@ module Krikri
       # install real's respawned manager would die on anyway.
       def self.imports_python_apt?(candidates : Array(String) = CANDIDATES) : Bool
         candidates.any? { |python| imports?(python) }
+      end
+
+      # The interpreter whose python-apt the facts are then read with: real
+      # reads its cache INSIDE the module process (sys.executable is the
+      # task's pinned or discovered interpreter) and only respawns into its
+      # own list when that interpreter cannot import apt, so the module's
+      # interpreter comes first here too. A target whose discovered python
+      # is a virtualenv with python-apt installed gathers from that one,
+      # while the /usr/bin/python3 hardcoded here before may not have the
+      # bindings at all. The candidate list still follows, so a host whose
+      # bindings only reach /usr/bin/python3 keeps resolving.
+      def self.gathering_python(preferred : String? = nil) : String?
+        ordered = [] of String
+        ordered << preferred if preferred
+        ordered.concat(CANDIDATES)
+        ordered.uniq.each do |python|
+          return python if imports?(python)
+        end
+        nil
       end
 
       private def self.imports?(python : String) : Bool

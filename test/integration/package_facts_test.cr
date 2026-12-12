@@ -329,9 +329,9 @@ describe "package_facts plugin" do
   it "stamps apt entries with arch/category/origin, matching real python-apt's entry shape" do
     # Live-verified real apt-manager entry keys (ansible-core 2.19, Debian
     # container with python3-apt): arch, category, name, origin, source,
-    # version - this plugin used to emit only name/version/source. origin
-    # is the repo Release-file Origin ("Debian" when apt lists exist, ""
-    # when they don't - matching python-apt's "now" archive origin).
+    # version - this plugin used to emit only name/version/source. All four
+    # values are python-apt's own per-package ones (see the #2610 spec
+    # below for what a dpkg-query reader gets wrong).
     result = PluginSpecHelper.run("package_facts", {"manager" => "apt"})
 
     packages = result["ansible_facts"]["packages"].as_h
@@ -340,6 +340,64 @@ describe "package_facts plugin" do
     entry["arch"].as_s.wont_be_empty
     entry["category"].as_s.wont_be_empty
     entry["origin"].as_s.wont_be_nil
+  end
+
+  it "reads apt facts out of python-apt's cache, not dpkg-query (issue #2610)" do
+    # Real's apt manager reports exactly `[pk for pk in cache.keys() if
+    # cache[pk].is_installed]` and each installed version's
+    # version/architecture/section/origins[0].origin. A stub `apt` on
+    # PYTHONPATH makes that cache the input (the apt counterpart of the rpm
+    # stub above), with the four records a dpkg-query reader gets wrong: a
+    # foreign-arch `name:arch` key, a second repository's per-package origin,
+    # a local .deb's empty origin, and a `config-files` leftover that is in
+    # the cache but not installed. Before this the plugin dumped the host's
+    # dpkg-query list, so the suite host's own packages appeared here.
+    dir = PluginSpecHelper.tmp_path("fake-python-apt")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "apt_pkg.py"), "def init_config():\n    pass\n")
+    File.write(File.join(dir, "apt.py"), <<-PYTHON)
+      RECORDS = [
+          ("alpha", True, "1:2.0-1", "amd64", "utils", "Debian"),
+          ("beta:i386", True, "3.4-1", "i386", "libs", "linuxmint"),
+          ("gamma", True, "0.9~rc1", "all", "gnome", ""),
+          ("delta", False, "5.0-1", "amd64", "misc", "Debian"),
+      ]
+
+      class Version(object):
+          def __init__(self, version, arch, section, origin):
+              self.version = version
+              self.architecture = arch
+              self.section = section
+              self.origins = [type("Origin", (), {"origin": origin})()]
+
+      class Package(object):
+          def __init__(self, record):
+              self.is_installed = record[1]
+              self.installed = Version(*record[2:])
+
+      class Cache(dict):
+          def __init__(self):
+              for record in RECORDS:
+                  self[record[0]] = Package(record)
+      PYTHON
+
+    result = PluginSpecHelper.run("package_facts", {"manager" => "apt"},
+      env: {"PYTHONPATH" => dir})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    packages = result["ansible_facts"]["packages"].as_h
+    # cache order, apt's key spelling, and no config-files leftover
+    packages.keys.must_equal(["alpha", "beta:i386", "gamma"])
+
+    beta = packages["beta:i386"].as_a.first.as_h
+    beta["name"].as_s.must_equal("beta:i386")
+    beta["arch"].as_s.must_equal("i386")
+    beta["category"].as_s.must_equal("libs")
+    beta["origin"].as_s.must_equal("linuxmint")
+    # real appends `source` after the manager's own keys
+    beta.keys.must_equal(["name", "version", "arch", "category", "origin", "source"])
+
+    packages["gamma"].as_a.first.as_h["origin"].as_s.must_equal("")
   end
 end
 
@@ -358,5 +416,17 @@ describe Krikri::PluginHelpers::PythonAptProbe do
     # the same python3-apt-bearing host the package_facts specs above
     # already assume.
     Krikri::PluginHelpers::PythonAptProbe.imports_python_apt?(["/nonexistent/python", "/usr/bin/python3"]).must_equal(true)
+  end
+
+  it "gathers with the interpreter the task would have run the module under" do
+    # Real reads its cache inside the module process; the respawn list is
+    # only the fallback for an interpreter without python3-apt.
+    Krikri::PluginHelpers::PythonAptProbe.gathering_python("/usr/bin/python3").must_equal("/usr/bin/python3")
+  end
+
+  it "falls back to the candidate list when the preferred interpreter has no python3-apt" do
+    python = Krikri::PluginHelpers::PythonAptProbe.gathering_python("/usr/bin/false")
+    (python == "/usr/bin/false").must_equal(false)
+    python.wont_be_nil
   end
 end

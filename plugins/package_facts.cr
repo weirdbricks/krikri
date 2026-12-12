@@ -14,11 +14,9 @@ module Krikri
   #   "libpam-modules" => [{"name" => "libpam-modules", "version" => "1.4.0-19"}]
   # }.
   #
-  # manager: auto resolves to dpkg on Debian/Ubuntu (queried via dpkg-query
-  # for its authoritative package/version list); rpm would be used on
-  # EL/RedHat-family hosts but os_hardening's package_facts usage guards on
-  # os_family != Suse/Archlinux, so dpkg is the path the role actually
-  # needs. Read-only, so it's safe under --check.
+  # manager: auto resolves to apt on Debian/Ubuntu (the facts are read
+  # from python-apt's cache, the same library the module uses); rpm is used
+  # on EL/RedHat-family hosts. Read-only, so it's safe under --check.
   #
   # Param coverage matches Ansible's argument_spec:
   #   manager:  type list (default ['auto']), lowercased, with Ansible's
@@ -199,15 +197,23 @@ module Krikri
         # only for the CANONICAL name in the requested list. This used to
         # be silent here, so a Rocky target failed the found==0 path with
         # the warning line missing entirely (issue #2029,
-        # ANXS.postgresql's `package_facts: manager: apt`).
-        if canonical == "apt" && !PluginHelpers::PythonAptProbe.imports_python_apt?
-          if requested.includes?("apt")
-            warnings << "Requested package manager apt was not usable by this module: #{apt_unavailable_message}"
+        # ANXS.postgresql's `package_facts: manager: apt`). The resolved
+        # interpreter is the one the facts are then read with, so a target
+        # with several pythons queries the same one real would have run
+        # the module under.
+        if canonical == "rpm"
+          entries = rpm_packages
+        else
+          apt_python = PluginHelpers::PythonAptProbe.gathering_python(
+            Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
+          if apt_python.nil?
+            if requested.includes?("apt")
+              warnings << "Requested package manager apt was not usable by this module: #{apt_unavailable_message}"
+            end
+            next
           end
-          next
+          entries = apt_packages(apt_python)
         end
-
-        entries = canonical == "rpm" ? rpm_packages : apt_packages
         # Real code only counts a manager as 'found' when it yields a
         # non-empty dict; an unusable one just warns and keeps going.
         next if entries.empty?
@@ -336,40 +342,75 @@ module Krikri
       )
     end
 
-    # dpkg-query -W -f='${Package}\t${Version}\t${Architecture}\t${Section}\n'
-    # prints one line per package. Repeated prefixes/architectures could
-    # yield the same name again; the dict maps name -> [entry...], matching
-    # Ansible where a package present in multiple
-    # architectures/versions appears as a list. Ansible's apt manager
-    # (python-apt) stamps every entry with source: apt plus arch/category
-    # (RETURN doc + live-verified entry keys: arch, category, name, origin,
-    # source, version) - origin is python-apt's repo-Release-file Origin
-    # (e.g. "Debian"), which dpkg-query has no equivalent field for, so
-    # apt_release_origin reads it from /var/lib/apt/lists instead (""
-    # matches python-apt's when no apt lists exist, e.g. the
-    # origins[0].origin == '' "now" archive case).
+    # The apt manager's facts ARE python-apt's cache, which is why real
+    # reads them there instead of shelling out: `[pk for pk in cache.keys()
+    # if cache[pk].is_installed]`, then each installed version's
+    # version/architecture/section and origins[0].origin.
     #
-    # Real ansible's apt manager (package_facts.py's APT, extending
-    # module_utils' RespawningLibMgr) only counts as available when SOME
-    # system python can import python3-apt: the module interpreter first,
-    # then real respawns the module under /usr/bin/python3. When no
-    # candidate can import it, real warns and the apt manager yields
-    # NOTHING - on python3-apt-less Debian/Ubuntu hosts even a bare
-    # `manager: auto` then fails with the found==0 message. krikri used
-    # to read dpkg-query unconditionally and wrongly succeeded there
-    # (issue #276, robertdebock.debug); dpkg-query is only this
-    # implementation's stand-in for python-apt's own Cache listing, not a
-    # substitute for its system-python requirement.
-    private def apt_packages : Hash(String, JSON::Any)
-      return {} of String => JSON::Any unless PluginHelpers::PythonAptProbe.imports_python_apt?
+    # dpkg-query cannot reproduce that, in three ways a plain Debian/Mint
+    # host hits (#2610):
+    #   - `dpkg-query -W` also lists packages whose dpkg state is
+    #     `deinstall ok config-files`, the leftovers a removal leaves
+    #     behind. python-apt's is_installed is false for exactly those, so
+    #     real omits them (four on the host that reported this, 2755 vs
+    #     2751 facts);
+    #   - `Section` in dpkg's status file is the one the installed .deb
+    #     carried, while apt merges the archive's Packages index over it, so
+    #     a package that moved section reports the ARCHIVE's (caribou:
+    #     python-apt says "gnome", dpkg says "oldlibs");
+    #   - origin is PER PACKAGE: the Release-file Origin of the first apt
+    #     index holding that exact version, "" when no index does. Reading
+    #     one lists Release file for every package (what this used to do)
+    #     reports a single repository for a host that has several - on the
+    #     reporting host 145 Linux Mint packages all claimed "Debian", and
+    #     the 24 packages no index lists claimed a repository they never
+    #     came from (169 origin fields and 51 categories wrong, 4 extra
+    #     packages: 220 of 2751 entries).
+    # apt keeps those indexes in whatever compression Acquire::GzipIndexes
+    # and the mirror offered (lz4 in container images), so re-deriving them
+    # from the files would mean a second libapt. python3-apt is not an
+    # extra dependency either: the gate above already refuses this manager
+    # unless a target python imports it, exactly like real. Entry order and
+    # the ":arch" keys apt qualifies foreign-arch packages with also come
+    # straight from the cache - both are visible in the facts' debug output.
+    APT_CACHE_SCRIPT = <<-PYTHON
+      import json
+      import apt
+
+      cache = apt.Cache()
+      packages = []
+      for key in cache.keys():
+          package = cache[key]
+          if not package.is_installed:
+              continue
+          installed = package.installed
+          origins = installed.origins
+          packages.append([
+              key,
+              installed.version,
+              installed.architecture,
+              installed.section,
+              origins[0].origin if origins else "",
+          ])
+      print(json.dumps(packages))
+      PYTHON
+
+    private def apt_packages(python : String) : Hash(String, JSON::Any)
       result = Hash(String, JSON::Any).new
-      origin = apt_release_origin
-      stdout = capture("dpkg-query", ["-W", "-f=${Package}\\t${Version}\\t${Architecture}\\t${Section}\\n"])
-      stdout.each_line do |line|
-        line = line.strip
-        parts = line.split("\t")
-        next unless parts.size == 4
-        name, version, arch, category = parts
+      rows = begin
+        JSON.parse(capture(python, ["-c", APT_CACHE_SCRIPT])).as_a?
+      rescue JSON::ParseException
+        nil
+      end
+      return result unless rows
+      rows.each do |row|
+        fields = row.as_a? || next
+        next unless fields.size == 5
+        name = fields[0].as_s? || next
+        version = fields[1].as_s? || next
+        arch = fields[2].as_s? || next
+        category = fields[3].as_s? || next
+        origin = fields[4].as_s? || next
         next if name.empty?
         entry = JSON::Any.new({
           "name"     => JSON::Any.new(name),
@@ -384,23 +425,6 @@ module Krikri
         result[name] = JSON::Any.new(list)
       end
       result
-    end
-
-    # The repo-Release Origin (e.g. "Debian") python-apt reports as each
-    # entry's origin: read from the first apt list's Release/InRelease
-    # header. InRelease files have a PGP wrapper before the headers, so
-    # scan lines rather than assuming a header block at the top.
-    private def apt_release_origin : String
-      files = Dir.glob("/var/lib/apt/lists/*_InRelease") + Dir.glob("/var/lib/apt/lists/*_Release")
-      files.each do |path|
-        next unless File.file?(path)
-        File.each_line(path) do |line|
-          return line["Origin: ".size..].strip if line.starts_with?("Origin: ")
-        end
-      end
-      ""
-    rescue
-      ""
     end
 
     # rpm prints "(none)" for a field a package does not carry, and Ansible's
