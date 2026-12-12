@@ -116,7 +116,13 @@ end
 # private top-level def is only visible in the file that defines it.
 def divergence_transcripts(issue : Int32, slug : String) : {String, String, String}
   name = divergence_case_dir(issue, slug)
-  expected = File.read(File.join(DIVERGENCE_ROOT, name, "expected.out"))
+  # expected.out is stored already-normalized by the capture tool, but
+  # normalizing it again here keeps the comparison symmetric for any
+  # line the capture-time normalization could not reach (issue #2572:
+  # a boolean enumeration nested inside a debug dump's JSON string,
+  # whose sort the capture tool now also applies - the stored text and
+  # the freshly normalized one must agree either way).
+  expected = Krikri::DivergenceTranscript.normalize(File.read(File.join(DIVERGENCE_ROOT, name, "expected.out")), "")
   actual = replay_divergence_case(issue, slug)
   {expected, actual, "#{name}: #{Krikri::DivergenceTranscript.report(expected, actual)}"}
 end

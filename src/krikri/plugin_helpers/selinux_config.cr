@@ -1,40 +1,33 @@
 module Krikri
   module PluginHelpers
-    # SelinuxConfig - the pure validation logic of ansible.posix.selinux,
-    # split out of the plugin so the arg-spec rules are unit-testable
-    # without a host that has /etc/selinux/config. Behavior matched to the real
-    # module's main() (ansible-collections/ansible.posix):
+    # SelinuxConfig - the pure parts of ansible.posix.selinux shared by
+    # the plugin, matched to the module's own shapes (issue #2572):
     #
-    # 1. `state` is REQUIRED (choices enforcing/permissive/disabled) -
-    #    enforced by AnsibleModule argument-spec at module init, before
-    #    anything else.
-    # 2. The /etc/selinux/config existence failure comes next
-    #    (unconditional - there is no "SELinux not compiled in, treat as
-    #    no-op" special case; see plugins/selinux.cr's class docs).
-    # 3. `policy` is REQUIRED whenever `state` is not "disabled"
-    #    ("Policy is required if state is not 'disabled'"); when state IS
-    #    disabled and policy is omitted, real defaults it from the
-    #    config's SELINUXTYPE.
-    # 4. A policy whose /etc/selinux/<policy>/policy path does not exist
-    #    is rejected ("Policy <p> does not exist in /etc/selinux/") - but
-    #    only when the module is actually about to rewrite SELINUXTYPE
-    #    (set_config_policy), never in check mode, which exits
-    #    changed=true before reaching it.
+    # - get_config_state/get_config_policy read the FIRST line matching
+    #   `^SELINUX=.*$` / `^SELINUXTYPE=.*$` (anchored, no stripping, no
+    #   quote handling) and return everything after the first `=`,
+    #   stripped - so `SELINUX =disabled` and `#SELINUX=` never match,
+    #   a quoted `"enforcing"` reads back WITH its quotes, and a missing
+    #   line yields Python's None (rendered "None" in the messages,
+    #   nil here).
+    # - A policy whose /etc/selinux/<policy>/policy path does not exist
+    #   is rejected ("Policy <p> does not exist in /etc/selinux/") -
+    #   but only when the module is actually about to rewrite
+    #   SELINUXTYPE (set_config_policy), never in check mode, which
+    #   exits changed=true before reaching it.
     module SelinuxConfig
-      VALID_STATES = ["enforcing", "permissive", "disabled"]
-
-      def self.state_validation_error(state : String?) : String?
-        return "missing required arguments: state" unless state
-        unless VALID_STATES.includes?(state)
-          return "Invalid state: #{state}. Must be one of: #{VALID_STATES.join(", ")}"
-        end
-        nil
+      # Python str(None) as the real messages interpolate a missing
+      # config value ("Config SELinux state changed from 'None' to ...").
+      def self.python_none(value : String?) : String
+        value || "None"
       end
 
-      def self.policy_required?(state : String, policy : String?) : Bool
-        # Python's falsy-empty-string: Ansible's `if not policy:` treats ""
-        # the same as None.
-        state != "disabled" && (policy.nil? || policy.empty?)
+      def self.extract_value(lines : Array(String), key : String) : String?
+        lines.each do |line|
+          next unless line.starts_with?("#{key}=")
+          return line.split('=', 2)[1].strip
+        end
+        nil
       end
 
       def self.policy_exists_error(policy : String) : String?

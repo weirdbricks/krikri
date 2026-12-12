@@ -66,6 +66,18 @@ describe "divergence transcript" do
       .wont_equal(normalized)
   end
 
+  it "sorts a boolean enumeration nested inside a debug dump's JSON string" do
+    # A registered failure dumped by a later debug task carries the
+    # enumeration inside an escaped JSON string, ending at \" rather
+    # than a bare quote (issue #2572's selinux bool cases).
+    first = %q{    "msg": "[false, true, \"The value 'bogus' is not a valid boolean. Valid booleans include: 'y', 1, 0, 'n'\"]}
+
+    second = %q{    "msg": "[false, true, \"The value 'bogus' is not a valid boolean. Valid booleans include: 0, 'n', 'y', 1\"]}
+
+    Krikri::DivergenceTranscript.normalize(first, "")
+      .must_equal(Krikri::DivergenceTranscript.normalize(second, ""))
+  end
+
   it "sorts the available-algorithms list, whose order real randomizes per process" do
     # digest_from_file joins a dict built from hashlib's algorithm SET,
     # so two real runs of an unknown-algorithm get_url already disagree

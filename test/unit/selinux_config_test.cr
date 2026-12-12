@@ -1,48 +1,33 @@
 require "../minitest_helper"
 require "../../src/krikri/plugin_helpers/selinux_config"
 
-# ansible.posix.selinux's argument rules, behavior matched to the Ansible module's
-# main() - see PluginHelpers::SelinuxConfig's class docs for the order
-# (arg-spec state check, then the /etc/selinux/config existence failure,
-# then policy-required-unless-disabled, then the policy-store existence
-# check on the non-check-mode write path). Found via the podman-diff
-# harness: krikri treated state as optional (silently succeeding with
-# changed=false), accepted state=enforcing with no policy (writing the
-# config instead of failing), and rewrote SELINUXTYPE to a policy that
-# has no policy store.
+# ansible.posix.selinux's config reading, behavior matched to the module's
+# get_config_state/get_config_policy + set_config_policy (issue #2572):
+# the ^KEY= anchored first match, no quote handling, Python-None
+# rendering for a missing line, and the policy-store existence check.
 describe Krikri::PluginHelpers::SelinuxConfig do
-  describe ".state_validation_error" do
-    it "requires state (Ansible's argument_spec: required=True)" do
-      Krikri::PluginHelpers::SelinuxConfig.state_validation_error(nil)
-        .must_equal("missing required arguments: state")
+  describe ".extract_value" do
+    it "reads the first anchored assignment only" do
+      lines = ["SELINUX=disabled", "SELINUX=enforcing"]
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(lines, "SELINUX").must_equal("disabled")
     end
 
-    it "rejects values outside Ansible's choices" do
-      Krikri::PluginHelpers::SelinuxConfig.state_validation_error("krikri_state")
-        .must_equal("Invalid state: krikri_state. Must be one of: enforcing, permissive, disabled")
+    it "ignores spaced, commented and non-anchored lines" do
+      lines = ["SELINUX =disabled", "#SELINUX=disabled", " SELINUX=disabled", "SELINUXTYPE=targeted"]
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(lines, "SELINUX").must_be_nil
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(lines, "SELINUXTYPE").must_equal("targeted")
     end
 
-    it "accepts each of Ansible's choices" do
-      ["enforcing", "permissive", "disabled"].each do |state|
-        Krikri::PluginHelpers::SelinuxConfig.state_validation_error(state).must_be_nil
-      end
-    end
-  end
-
-  describe ".policy_required?" do
-    it "requires policy whenever state is not disabled" do
-      ["enforcing", "permissive"].each do |state|
-        Krikri::PluginHelpers::SelinuxConfig.policy_required?(state, nil).must_equal(true)
-        Krikri::PluginHelpers::SelinuxConfig.policy_required?(state, "").must_equal(true)
-      end
+    it "keeps quotes and strips only surrounding whitespace" do
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(["SELINUX=\"enforcing\""], "SELINUX").must_equal("\"enforcing\"")
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(["SELINUX= enforcing "], "SELINUX").must_equal("enforcing")
+      Krikri::PluginHelpers::SelinuxConfig.extract_value(["SELINUX="], "SELINUX").must_equal("")
     end
 
-    it "does not require policy for state=disabled (real defaults it from config's SELINUXTYPE)" do
-      Krikri::PluginHelpers::SelinuxConfig.policy_required?("disabled", nil).must_equal(false)
-    end
-
-    it "does not require policy when one is given" do
-      Krikri::PluginHelpers::SelinuxConfig.policy_required?("enforcing", "targeted").must_equal(false)
+    it "returns nil for a missing line (Python None)" do
+      Krikri::PluginHelpers::SelinuxConfig.extract_value([] of String, "SELINUX").must_be_nil
+      Krikri::PluginHelpers::SelinuxConfig.python_none(nil).must_equal("None")
+      Krikri::PluginHelpers::SelinuxConfig.python_none("x").must_equal("x")
     end
   end
 

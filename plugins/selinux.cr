@@ -7,26 +7,12 @@ require "../src/krikri/plugin_helpers/selinux_config"
 
 module Krikri
   # Selinux Plugin - Configure SELinux state and policy, matching
-  # ansible.posix.selinux for the subset os_hardening uses.
-  #
-  # Parameters:
-  #   state (REQUIRED): enforcing, permissive, or disabled
-  #   policy (optional): targeted, minimum, mls, or a custom name -
-  #     required by Ansible whenever state is not "disabled"
-  #   configfile (optional, default /etc/selinux/config, aliases conf/file):
-  #     the file both read and rewritten instead of the default path
-  #   check_mode: dry-run (predict, don't apply)
-  #
-  # Ansible.posix.selinux enforces the running SELinux mode and
-  # rewrites /etc/selinux/config so the mode survives reboot. The
-  # argument rules (state required, policy required unless
-  # state=disabled, nonexistent policy rejected) live in
-  # PluginHelpers::SelinuxConfig, which documents the ported order.
-  # Runtime-state handling (issue #340): selinux.py:302-324's
-  # runtime-disabled branch - a requested state with the runtime off can
-  # only reach the kernel on the next boot, so it warns and exits
-  # reboot_required=true, and `reboot_required` (boolean, false when no
-  # reboot is pending) rides every exit_json.
+  # ansible.posix.selinux (2.1.0, the release krikri pins) byte for byte
+  # where the module body is observable: its message texts and order,
+  # the runtime-policy comparison, the check-mode early exits, the
+  # exit_json echoes (configfile/policy/state/reboot_required) and the
+  # update_kernel_param/grubby branch, all of which the argument rules
+  # in PluginHelpers::SelinuxConfig document. Issue #2572.
   class SelinuxPlugin < BasePlugin
     property? check_mode : Bool
 
@@ -42,21 +28,41 @@ module Krikri
       "/usr/bin/python",
     ]
 
+    # exit_json(changed=..., msg=..., configfile=..., policy=...,
+    # state=..., reboot_required=...) in that call's own order, the way
+    # a registered result shows it after the controller backfills
+    # `changed`/`failed` around the module dict.
+    SUCCESS_KEY_ORDER = ["changed", "msg", "configfile", "policy", "state", "reboot_required", "failed"]
+
     def initialize(config : JSON::Any)
       super(config)
       @check_mode = true?(@params["_ansible_check_mode"]?)
     end
 
     def execute : PluginResult
-      state = @params["state"]?
-      policy = @params["policy"]?
-
-      # Probe paths overridable solely so the regression test can point
+      # Probe paths overridable solely so the regression tests can point
       # them at spec scratch files - sandboxes without /etc/selinux/config
-      # or /sys/fs/selinux can exercise the runtime-state branch they
+      # or /sys/fs/selinux can exercise the runtime branches they
       # otherwise never reach. Unset env = the real module's own paths.
       config_path = config_file_path
       enforce_path = ENV["KRIKRI_SELINUX_ENFORCE_PATH"]? || ENFORCE_PATH
+      update_kernel_param = true?(@params["update_kernel_param"]?)
+
+      # selinux.py's first body act is the libselinux-python import gate
+      # (HAS_SELINUX -> respawn attempt -> missing_required_lib) - BEFORE
+      # the config-file check, so a target whose python cannot import the
+      # bindings fails with that message no matter what configfile: says.
+      # The gate's `exception=` detail rides real's [ERROR] block only;
+      # PluginManager routes a result's `exception` extra to that block
+      # and projects the "(traceback unavailable)" placeholder into the
+      # registered result, exactly where real puts SELINUX_IMP_ERR.
+      if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
+        unless respawnable_python?
+          failure = PluginResult.new(changed: false, failed: true, msg: gate[:msg])
+          failure.extra["exception"] = JSON::Any.new(gate[:detail]) unless gate[:detail].empty?
+          return failure
+        end
+      end
 
       # Runtime probe (selinux.py:252-263): is_selinux_enabled() == 0
       # makes runtime_state 'disabled', else security_getenforce() picks
@@ -74,42 +80,9 @@ module Krikri
                       else
                         "disabled"
                       end
+      runtime_policy = runtime_policy_type
 
-      if err = PluginHelpers::SelinuxConfig.state_validation_error(state)
-        return PluginResult.new(changed: false, failed: true, msg: err)
-      end
-      state = state.not_nil!
-
-      # Real selinux.py's first act in main() is the libselinux-python
-      # import gate (HAS_SELINUX -> fail_json(msg=missing_required_lib(
-      # 'libselinux-python'), exception=SELINUX_IMP_ERR)) - BEFORE the
-      # config-file check, so a target whose python cannot import the
-      # selinux bindings fails with that message no matter what
-      # configfile: says. This plugin needs no python bindings, so it
-      # used to carry on to its own "Unable to find file" failure
-      # instead. That failure is not unconditional in real, though: the
-      # gate first respawns the module under a system interpreter that
-      # DOES have the bindings (see respawnable_python?), which is how
-      # a Rocky 9 host whose discovered python3.12 lacks them still
-      # reports changed via /usr/bin/python3 (issue #1513).
-      if gate = Krikri.missing_python_library("libselinux-python", "selinux", Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python)
-        return PluginResult.new(changed: false, failed: true, msg: gate[:msg]) unless respawnable_python?
-      end
-
-      # Ansible.posix.selinux ALWAYS fails when the config file is
-      # missing - unconditionally, regardless of distro - confirmed
-      # directly against the module's observed behavior
-      # (`if not os.path.isfile(configfile): module.fail_json(msg=
-      # "Unable to find file {0}".format(configfile), details="Please
-      # install SELinux-policy package, if this package is not
-      # installed previously.")`). There is no "SELinux not compiled
-      # in, treat as no-op" special case anywhere in it - this plugin
-      # previously assumed one (to let os_hardening "cleanly apply" to
-      # Debian-family hosts), which was simply wrong: found live via
-      # buluma.selinux on a Rocky 9.6 host missing the SELinux-policy
-      # package, where Ansible failed with this exact message and
-      # this plugin silently reported success instead.
-      unless File.exists?(config_path)
+      unless File.file?(config_path)
         return PluginResult.new(
           changed: false,
           failed: true,
@@ -118,61 +91,69 @@ module Krikri
         )
       end
 
-      # Ansible's policy-required rule fires after the config-file check and
-      # before any change computation - a state=enforcing call with no
-      # policy: is a hard failure even when the state already matches.
-      if PluginHelpers::SelinuxConfig.policy_required?(state, policy)
+      raw_lines = File.read(config_path).lines.map { |line| line.chomp("\r") }
+      config_policy = PluginHelpers::SelinuxConfig.extract_value(raw_lines, "SELINUXTYPE")
+      config_state = PluginHelpers::SelinuxConfig.extract_value(raw_lines, "SELINUX")
+
+      # The kernel-param probe runs here, before the policy-required
+      # rule: a missing grubby fails update_kernel_param tasks even when
+      # policy: is also absent (live-verified vs 2.21.6).
+      grubby_bin : String? = nil
+      kernel_enabled : Bool? = nil
+      kernel_inconsistent = false
+      if update_kernel_param
+        grubby_bin = find_executable("grubby")
+        unless grubby_bin
+          return PluginResult.new(
+            changed: false,
+            failed: true,
+            msg: "'grubby' command not found on host",
+            details: "In order to update the kernel command lineenabled/disabled setting, the grubby packageneeds to be present on the system."
+          )
+        end
+        case probe = kernel_enabled_state(grubby_bin)
+        when :failed
+          return PluginResult.new(changed: false, failed: true, msg: "unable to run grubby")
+        when Bool
+          kernel_enabled = probe
+        else
+          kernel_inconsistent = true
+        end
+      end
+
+      state = @params["state"]?.not_nil!
+      policy = @params["policy"]?
+      policy = nil if policy && policy.empty?
+      if state != "disabled" && policy.nil?
         return PluginResult.new(changed: false, failed: true, msg: "Policy is required if state is not 'disabled'")
       end
+      policy ||= config_policy
 
-      # Read current config: extract SELINUX= and SELINUXTYPE= lines.
-      original = File.read(config_path)
-      lines = original.lines
-
-      current_state = extract(original, "SELINUX")
-      current_policy = extract(original, "SELINUXTYPE")
-
+      msgs = [] of String
       changed = false
-      config_changed = false
-      messages = [] of String
 
-      if state && state != current_state
-        messages << "state #{current_state.inspect} -> #{state}"
+      # The runtime policy is compared first and cannot be changed in
+      # this boot: in check mode real exits changed=True immediately
+      # (bare result, no echoes), otherwise it only reports the pending
+      # change and carries on - the config write below is what applies.
+      if policy != runtime_policy
+        return bare_check_mode_result if @check_mode
+        msgs << "Running SELinux policy changed from '#{runtime_policy}' to '#{policy}'"
         changed = true
-        config_changed = true
-        if @check_mode
-          # predict only
-        else
-          lines = lines.map { |line| replace_assignment(line, "SELINUX", state) }
-        end
       end
 
-      if policy && policy != current_policy
-        # Ansible does the policy-store existence check inside
-        # set_config_policy - i.e. only on the non-check-mode write path
-        # (check mode exits changed=true before reaching it).
-        if @check_mode
-          # predict only
-        else
-          if err = PluginHelpers::SelinuxConfig.policy_exists_error(policy)
-            return PluginResult.new(changed: false, failed: true, msg: err)
-          end
-          lines = lines.map { |line| replace_assignment(line, "SELINUXTYPE", policy) }
+      cfg_lines = raw_lines
+      if policy != config_policy
+        return bare_check_mode_result if @check_mode
+        if err = PluginHelpers::SelinuxConfig.policy_exists_error(policy.not_nil!)
+          return PluginResult.new(changed: false, failed: true, msg: err)
         end
-        messages << "policy #{current_policy.inspect} -> #{policy}"
+        cfg_lines = replace_or_append(cfg_lines, "SELINUXTYPE", policy.not_nil!)
+        write_config_lines(config_path, cfg_lines)
+        msgs << "SELinux policy configuration in '#{config_path}' changed from '#{PluginHelpers::SelinuxConfig.python_none(config_policy)}' to '#{policy}'"
         changed = true
-        config_changed = true
       end
 
-      # selinux.py:290-324's runtime-state block, whose warnings are what
-      # a krikri run was missing on hosts with SELinux ENABLED at
-      # runtime: disabling drops the runtime to permissive for the rest
-      # of this boot (warned, and the flip itself only outside check
-      # mode), an already-permissive runtime only warns, and enabling/
-      # permissive reaches the kernel immediately - each reporting
-      # reboot_required and flipping `changed` exactly as real does. The
-      # runtime-disabled half (below) warns that the next boot applies
-      # it.
       warnings = [] of String
       reboot_required = false
       if state != runtime_state
@@ -188,7 +169,7 @@ module Krikri
             reboot_required = true
           else
             set_runtime_state(permissive: state == "permissive", enforce_path: enforce_path) unless @check_mode
-            messages << "SELinux state changed from '#{runtime_state}' to '#{state}'"
+            msgs << "SELinux state changed from '#{runtime_state}' to '#{state}'"
             changed = true
           end
         else
@@ -197,88 +178,190 @@ module Krikri
         end
       end
 
-      if config_changed && !@check_mode
-        File.write(config_path, lines.join("\n"))
+      if state != config_state
+        unless @check_mode
+          write_config_lines(config_path, replace_or_append(cfg_lines, "SELINUX", state))
+        end
+        msgs << "Config SELinux state changed from '#{PluginHelpers::SelinuxConfig.python_none(config_state)}' to '#{state}'"
+        changed = true
       end
 
-      msg = messages.empty? ? "Nothing to do" : messages.join(", ")
-      msg += " (check mode)" if @check_mode && changed
+      if update_kernel_param
+        requested = state == "enforcing" || state == "permissive"
+        current = kernel_inconsistent ? nil : kernel_enabled
+        if current != requested
+          unless @check_mode
+            unless run_grubby_update(grubby_bin.not_nil!, requested)
+              msg = requested ? "unable to remove selinux=0 from kernel config" : "unable to add selinux=0 to kernel config"
+              return PluginResult.new(changed: false, failed: true, msg: msg)
+            end
+          end
+          from_state, to_state = if requested
+                                   ["disabled", "enabled"]
+                                 else
+                                   ["enabled", "disabled"]
+                                 end
+          from_state = "<inconsistent>" if kernel_inconsistent
+          msgs << "Kernel SELinux state changed from '#{from_state}' to '#{to_state}'"
+          changed = true
+        end
+      end
 
-      result = PluginResult.new(changed: changed, failed: false, msg: msg)
+      success_result(changed, msgs.join(", "), policy, state, reboot_required, warnings)
+    end
+
+    # selinux.py's check-mode exits at the runtime-policy and
+    # config-policy comparisons are bare `exit_json(changed=True)` calls:
+    # no msg, no echoes, just changed/failed on the wire.
+    private def bare_check_mode_result : PluginResult
+      PluginResult.new(changed: true, failed: false, msg: "")
+    end
+
+    private def success_result(changed : Bool, msg : String, policy : String?, state : String, reboot_required : Bool, warnings : Array(String)) : PluginResult
+      result = PluginResult.new(changed: changed, failed: false, msg: msg,
+        configfile: config_file_path, state: state, reboot_required: reboot_required,
+        include_empty_msg: true, key_order: SUCCESS_KEY_ORDER)
+      result.extra["policy"] = policy ? JSON::Any.new(policy) : JSON::Any.new(nil)
       unless warnings.empty?
         result.extra["warnings"] = JSON::Any.new(warnings.map { |warning| JSON::Any.new(warning) })
       end
-      # Every exit_json carries reboot_required, false whenever none of
-      # the branches above fired.
-      result.extra["reboot_required"] = JSON::Any.new(reboot_required)
       result
     end
 
-    # ansible.posix.selinux's `configfile` parameter (type str, default
+    # selinux.py's configfile parameter (type str, default
     # /etc/selinux/config, aliases conf/file) names the file every check
     # and rewrite targets. AnsibleModule's _handle_aliases copies a
-    # present alias over the canonical key, so the aliases win. This
-    # plugin used to hardwire CONFIG_PATH, so `configfile: jssvzf`
-    # silently checked /etc/selinux/config instead and reported the
-    # later policy-store error where real fails with "Unable to find
-    # file jssvzf" first.
+    # present alias over the canonical key, so the aliases win.
     private def config_file_path : String
-      @params["conf"]? || @params["file"]? || @params["configfile"]? ||
-        ENV["KRIKRI_SELINUX_CONFIG_PATH"]? || CONFIG_PATH
+      value = @params["conf"]? || @params["file"]? || @params["configfile"]?
+      return value if value && !value.empty?
+      ENV["KRIKRI_SELINUX_CONFIG_PATH"]? || CONFIG_PATH
+    end
+
+    # The runtime policy type libselinux reports
+    # (selinux_getpolicytype()[1]): the SELINUXTYPE of /etc/selinux/config
+    # when the init stage read it, "default" when the file or the line is
+    # missing. The env override is a spec seam, like the enforce path:
+    # a sandbox without a real SELinux policy store cannot otherwise
+    # stage a runtime policy that differs from the config's.
+    private def runtime_policy_type : String
+      if override = ENV["KRIKRI_SELINUX_RUNTIME_POLICY"]?
+        return override
+      end
+      value = PluginHelpers::SelinuxConfig.extract_value(File.read(CONFIG_PATH).lines.map { |line| line.chomp("\r") }, "SELINUXTYPE") rescue nil
+      value && !value.empty? ? value : "default"
     end
 
     # selinux.py:240-243's `respawn_module("selinux")`: when the task's
     # interpreter cannot import the bindings, the module re-executes
-    # itself under the first SYSTEM_PYTHON_INTERPRETERS entry that can,
-    # and that copy's flow is the same config read/rewrite this plugin
-    # already runs - so finding one makes the task proceed exactly as if
-    # the task interpreter had the bindings. Only when no candidate
-    # carries them does real fall through to its missing_required_lib
-    # failure. The env override is a spec seam, like the config/enforce
-    # path overrides above: a colon-separated list replaces the probe
-    # order.
+    # itself under the first SYSTEM_PYTHON_INTERPRETERS entry that can.
+    # ansible-core's probe imports `selinux, ansible.module_utils.basic`
+    # together, so both must import - a bare `import selinux` probe
+    # respawned onto Rocky 9 system pythons that then died on the basic
+    # import another way (issue #2572).
     private def respawnable_python? : Bool
       candidates = ENV["KRIKRI_SELINUX_RESPAWN_INTERPRETERS"]?.try(&.split(':')) || SYSTEM_PYTHON_INTERPRETERS
       candidates.any? do |interpreter|
         next false if interpreter.empty?
 
-        Process.run(interpreter, {"-c", "import selinux"},
+        Process.run(interpreter, {"-c", "import selinux, ansible.module_utils.basic"},
           output: Process::Redirect::Close, error: Process::Redirect::Close).success?
       rescue
         false
       end
     end
 
-    # selinux.py:181-190's set_state: security_setenforce(1) for
-    # enforcing, (0) for permissive - the same boolean the kernel flag
-    # file holds, so writing it is the binding-free equivalent. Real
-    # calls it only outside check mode and ignores its return value.
+    # set_state: security_setenforce(1) for enforcing, (0) for
+    # permissive - the same boolean the kernel flag file holds, so
+    # writing it is the binding-free equivalent. Real calls it only
+    # outside check mode and ignores its return value.
     private def set_runtime_state(permissive : Bool, enforce_path : String) : Nil
       File.write(enforce_path, permissive ? "0" : "1")
     rescue
       # The C binding's failure is not inspected by real either.
     end
 
-    private def extract(content : String, key : String) : String
-      content.each_line do |line|
-        line = line.strip
-        next if line.empty? || line.starts_with?("#")
-        if line.starts_with?("#{key}=")
-          return line.split("=", 2)[1].strip.gsub(/^"|"$/, "")
-        end
-      end
-      ""
+    # Real rewrites through a temp file + atomic_move, each setter
+    # re-reading the file the previous setter left: the policy write
+    # lands first, then the state setter re-reads it. Joining with "\n"
+    # and a trailing newline matches its `write(line + '\n')` loop.
+    private def write_config_lines(path : String, lines : Array(String)) : Nil
+      File.write(path, lines.empty? ? "" : lines.join("\n") + "\n")
     end
 
-    private def replace_assignment(line : String, key : String, value : String) : String
-      # Rewrite an existing `key=value` assignment (skip comments).
-      stripped = line.strip
-      if stripped.starts_with?("#{key}=")
-        indent = line[0, line.size - line.lstrip.size]
-        "#{indent}#{key}=#{value}"
-      else
-        line
+    # Each setter replaces EVERY `^KEY=.*` line and appends the
+    # assignment when none matched (live-verified: a duplicated key
+    # keeps both copies, an absent one gains a trailing line).
+    private def replace_or_append(lines : Array(String), key : String, value : String) : Array(String)
+      found = false
+      replaced = lines.map do |line|
+        if line.starts_with?("#{key}=")
+          found = true
+          "#{key}=#{value}"
+        else
+          line
+        end
       end
+      replaced << "#{key}=#{value}" unless found
+      replaced
+    end
+
+    # get_kernel_enabled: grubby --info=ALL's args="..." lines decide
+    # the tri-state - every entry carrying selinux=0 means disabled,
+    # none means enabled, a mixture (or no entries, where both flags
+    # stay true) is the inconsistent None that forces an update.
+    private def kernel_enabled_state(grubby_bin : String) : Bool | Symbol | Nil
+      io = IO::Memory.new
+      status = Process.run(grubby_bin, {"--info=ALL"}, output: io, error: Process::Redirect::Close)
+      return :failed unless status.success?
+
+      all_enabled = true
+      all_disabled = true
+      io.to_s.split('\n').each do |line|
+        match = line.match(/\Aargs="(.*)"\z/)
+        next unless match
+        if match[1].split(' ').includes?("selinux=0")
+          all_enabled = false
+        else
+          all_disabled = false
+        end
+      end
+      return nil if all_enabled == all_disabled
+      all_enabled
+    rescue
+      :failed
+    end
+
+    private def run_grubby_update(grubby_bin : String, requested_enabled : Bool) : Bool
+      flag = requested_enabled ? "--remove-args" : "--args"
+      Process.run(grubby_bin, {"--update-kernel=ALL", flag, "selinux=0"},
+        output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+    rescue
+      false
+    end
+
+    # AnsibleModule's get_bin_path("grubby"): PATH first, then the sbin
+    # dirs that exist and are not already listed; first executable wins.
+    private def find_executable(name : String) : String?
+      seen = [] of String
+      (ENV["PATH"]? || "").split(':').each do |dir|
+        next if dir.empty?
+        seen << dir
+        candidate = File.join(dir, name)
+        return candidate if executable_file?(candidate)
+      end
+      {"/sbin", "/usr/sbin", "/usr/local/sbin"}.each do |dir|
+        next if seen.includes?(dir) || !Dir.exists?(dir)
+        candidate = File.join(dir, name)
+        return candidate if executable_file?(candidate)
+      end
+      nil
+    end
+
+    private def executable_file?(path : String) : Bool
+      File.exists?(path) && !File.directory?(path) && File::Info.executable?(path)
+    rescue
+      false
     end
   end
 end

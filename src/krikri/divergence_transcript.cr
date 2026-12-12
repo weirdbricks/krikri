@@ -36,8 +36,12 @@ module Krikri
     # part of the message - so the members are sorted into one deterministic
     # order for the recording and every replay. Only the repr'd members are
     # captured: a JSON fatal line continues after the list, and its closing
-    # `"}` must stay outside the sort.
-    BOOLEAN_ENUMERATION = /(Valid booleans include: )((?:'[^']*'|True|False|\d+(?:\.\d+)?)(?:, (?:'[^']*'|True|False|\d+(?:\.\d+)?))*)(?=\n|"|\z)/
+    # `"}` must stay outside the sort. The lookahead likewise accepts the
+    # escaped quote of a JSON string nested inside a registered failure's
+    # debug dump (2572's selinux bool cases), where the list ends at `\"`
+    # rather than a bare `" - the same situation HASH_ALGORITHM_LIST
+    # already handled.
+    BOOLEAN_ENUMERATION = /(Valid booleans include: )((?:'[^']*'|True|False|\d+(?:\.\d+)?)(?:, (?:'[^']*'|True|False|\d+(?:\.\d+)?))*)(?=\n|\\?"|\z)/
 
     # digest_from_file builds "Available algorithms: ..." by joining
     # AVAILABLE_HASH_ALGORITHMS, a dict built by iterating

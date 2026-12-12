@@ -127,7 +127,11 @@ begin
   capture_copy_case(case_dir, work)
 
   env = Krikri::DivergenceCase.env(File.join(work, "home"), work)
-  env["PYTHONPATH"] = ansible_site
+  # Append, never replace: a case may pin its own PYTHONPATH head
+  # (2572's fake libselinux) that the recording must run with, exactly
+  # as the replay will. Cases without one are unaffected.
+  case_pythonpath = env["PYTHONPATH"]?
+  env["PYTHONPATH"] = case_pythonpath && !case_pythonpath.empty? ? "#{case_pythonpath}:#{ansible_site}" : ansible_site
 
   # Refuse to capture from anything but the pinned parity target: a transcript
   # recorded from a different ansible-core release pins that release's warning
