@@ -1,0 +1,39 @@
+
+PLAY [Read the delegate variable set at play scope] ****************************
+
+TASK [delegated_vars_probe : Show the delegated set from inside a role] ********
+ok: [kpgdv1 -> kpgdv2] => {
+    "msg": [
+        "keys=ansible_check_mode ansible_collection_name ansible_config_file ansible_connection ansible_dependent_role_names ansible_diff_mode ansible_facts ansible_forks ansible_host ansible_inventory_sources ansible_play_batch ansible_play_hosts ansible_play_hosts_all ansible_play_name ansible_play_role_names ansible_playbook_python ansible_port ansible_python_interpreter ansible_role_name ansible_role_names ansible_run_tags ansible_skip_tags ansible_user ansible_verbosity ansible_version environment group_names groups hostvars inventory_dir inventory_file inventory_hostname inventory_hostname_short kpg_play_var play_hosts playbook_dir probe_default probe_param probe_var role_name role_names role_path role_uuid vars",
+        "default=from_role_default var=from_role_var param=from_role_param",
+        "role_name=delegated_vars_probe role_path=<WORK>/roles/delegated_vars_probe"
+    ]
+}
+
+TASK [Show the delegate variable names] ****************************************
+ok: [kpgdv1 -> kpgdv2] => {
+    "msg": "ansible_check_mode ansible_config_file ansible_connection ansible_dependent_role_names ansible_diff_mode ansible_facts ansible_forks ansible_host ansible_inventory_sources ansible_play_batch ansible_play_hosts ansible_play_hosts_all ansible_play_name ansible_play_role_names ansible_playbook_python ansible_port ansible_python_interpreter ansible_role_names ansible_run_tags ansible_skip_tags ansible_user ansible_verbosity ansible_version environment group_names groups hostvars inventory_dir inventory_file inventory_hostname inventory_hostname_short kpg_play_var play_hosts playbook_dir probe_default probe_var role_names vars"
+}
+
+TASK [Show the play-level magic the set carries] *******************************
+ok: [kpgdv1 -> kpgdv2] => {
+    "msg": [
+        "play_name=Read the delegate variable set at play scope",
+        "play_hosts_all=['kpgdv1']",
+        "play_batch=['kpgdv1']",
+        "check_mode=False diff_mode=False",
+        "verbosity=0 forks=5",
+        "run_tags=['all'] skip_tags=[]",
+        "inventory_sources=['<WORK>/inventory.ini']",
+        "version=2.21.6 environment=[]",
+        "play_var=from_play_vars role_names=['delegated_vars_probe']",
+        "dependent_role_names=[]",
+        "hostvars=['kpgdv1', 'kpgdv2']",
+        "inventory_hostname=kpgdv1 short=kpgdv2",
+        "ansible_host=kpgdv2 ansible_connection=local"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+kpgdv1                     : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
