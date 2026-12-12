@@ -1,10 +1,12 @@
 require "big"
 require "json"
+require "mysql"
 require "uri"
 require "../base_plugin"
 require "system/user"
 require "./python_lib_gate"
 require "./socket_connect"
+require "./db_errors"
 
 module Krikri
   module PluginHelpers
@@ -159,6 +161,94 @@ module Krikri
         return nil if mysql_driver_importable?(vars, interpreter)
 
         PluginResult.new(changed: false, failed: true, msg: MYSQL_DRIVER_FAIL_MSG)
+      end
+
+      # A server error raised while the connection was being ESTABLISHED:
+      # the handshake rejected the login (wrong password, unknown
+      # login_db, an account whose plugin refuses the password path).
+      # Real's mysql_connect() is one call, so every driver exception it
+      # raises reaches the module's connection-failure fail_json, not its
+      # query-error shape.
+      class ConnectFailure < Exception
+        getter packet_error : MySql::Connection::PacketError
+
+        def initialize(@packet_error : MySql::Connection::PacketError)
+          super(@packet_error.message)
+        end
+      end
+
+      # DB.open for the mysql_* plugins: its pool dials the first
+      # connection (and so runs the handshake) while it is being built, so
+      # a server error raised there is wrapped as ConnectFailure. The block
+      # then runs against a pool that is known to be connected, which is
+      # what keeps a handshake rejection from reaching the plugin's
+      # statement-error rescue (the same PacketError type).
+      # The block is named only so the return type can carry its value;
+      # yielding (rather than block.call) keeps a caller's own `return`
+      # inside the block valid, which mysql_db's dump/import path relies on.
+      def self.open(uri : String, &block : DB::Database -> T) : T forall T # ameba:disable Lint/UnusedBlockArgument
+        db =
+          begin
+            DB.open(uri)
+          rescue ex : MySql::Connection::PacketError
+            raise ConnectFailure.new(ex)
+          end
+        begin
+          yield db
+        ensure
+          db.close
+        end
+      end
+
+      # The module's connection-failure fail_json for either way a connect
+      # can fail: a refused/unreachable socket, or a server error raised by
+      # the handshake itself (ConnectFailure). One entry point so a plugin's
+      # rescue clause names the union and nothing else; Crystal widens a
+      # union rescue's variable to Exception, hence the runtime dispatch.
+      # A handshake error falls back to krikri's generic statement-error
+      # shape when the errno cannot be reconstructed (DbErrors.pymysql_error),
+      # so an error this engine cannot word like real keeps the wording it had.
+      def self.connect_failed_result(
+        params : Hash(String, String),
+        vars : Hash(String, JSON::Any)?,
+        ex : Exception,
+        check_option_file : Bool = false,
+      ) : PluginResult
+        case ex
+        when DB::ConnectionRefused
+          connection_failed_result(params, vars, check_option_file: check_option_file,
+            connect_timed_out: ex.cause.is_a?(IO::TimeoutError))
+        when ConnectFailure
+          if detail = DbErrors.pymysql_error(ex.message || "")
+            connection_failed_result(params, vars, check_option_file: check_option_file, detail_override: detail)
+          else
+            DbErrors.query_failed(ex.packet_error, "MySQL")
+          end
+        else
+          raise ex
+        end
+      end
+
+      # mysql_info.py's variant of the same, which names the connector.
+      def self.info_connect_failed_result(
+        params : Hash(String, String),
+        vars : Hash(String, JSON::Any)?,
+        ex : Exception,
+        connector : ConnectorIdentity,
+      ) : PluginResult
+        case ex
+        when DB::ConnectionRefused
+          info_connection_failed_result(params, vars, connector,
+            connect_timed_out: ex.cause.is_a?(IO::TimeoutError))
+        when ConnectFailure
+          if detail = DbErrors.pymysql_error(ex.message || "")
+            info_connection_failed_result(params, vars, connector, detail_override: detail)
+          else
+            DbErrors.query_failed(ex.packet_error, "MySQL")
+          end
+        else
+          raise ex
+        end
       end
 
       # The probe asks an interpreter instead of scanning package roots:

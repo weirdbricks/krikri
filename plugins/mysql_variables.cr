@@ -134,7 +134,7 @@ module Krikri
             detail_override: PluginHelpers::MysqlConnection::CONNECT_TIMEOUT_RANGE_MSG))
       end
 
-      result = DB.open(uri) do |connection|
+      result = PluginHelpers::MysqlConnection.open(uri) do |connection|
         # Upstream's get_server_implementation warns about MariaDB right
         # after the connection, before the variable is even read.
         server_version = connection.query_one("SELECT VERSION()", as: String)
@@ -169,13 +169,12 @@ module Krikri
       # every post-connect outcome here carries it, failures included.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
       PluginHelpers::MysqlConnection.add_mariadb_warning(result, server_version)
-    rescue ex : DB::ConnectionRefused
+    rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
       # mysql_variables.py branches on os.path.exists(config_file) in its
       # except clause, so a task with no option file to point at gets the
       # "unable to find ..." wording instead of the credentials one.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-        PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars, check_option_file: true,
-          connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+        PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex, check_option_file: true))
     rescue ex : MySql::Connection::PacketError
       # A SET GLOBAL failing after the connect still carries both warns real
       # recorded before it ran (get_server_implementation's MariaDB notice

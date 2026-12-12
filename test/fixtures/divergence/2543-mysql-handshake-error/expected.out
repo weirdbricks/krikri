@@ -1,0 +1,57 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [serve sessions that reject the login on a UNIX socket] *******************
+ok: [localhost]
+
+TASK [mysql_db with a rejected login] ******************************************
+[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (1045, "Access denied for user 'kpguser'@'localhost' (using password: YES)")
+Origin: <WORK>/playbook.yml:41:7
+
+39       register: served
+40
+41     - name: mysql_db with a rejected login
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (1045, \"Access denied for user 'kpguser'@'localhost' (using password: YES)\")"}
+...ignoring
+
+TASK [mysql_query with a rejected login] ***************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (1045, "Access denied for user 'kpguser'@'localhost' (using password: YES)")
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48
+49     - name: mysql_query with a rejected login
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (1045, \"Access denied for user 'kpguser'@'localhost' (using password: YES)\")"}
+...ignoring
+
+TASK [mysql_user with a rejected login] ****************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (1045, "Access denied for user 'kpguser'@'localhost' (using password: YES)")
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_errors: true
+56
+57     - name: mysql_user with a rejected login
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (1045, \"Access denied for user 'kpguser'@'localhost' (using password: YES)\")"}
+...ignoring
+
+TASK [mysql_variables with a rejected login] ***********************************
+[ERROR]: Task failed: Module failed: unable to find <WORK>/home/.my.cnf. Exception message: (1045, "Access denied for user 'kpguser'@'localhost' (using password: YES)")
+Origin: <WORK>/playbook.yml:67:7
+
+65       ignore_errors: true
+66
+67     - name: mysql_variables with a rejected login
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/.my.cnf. Exception message: (1045, \"Access denied for user 'kpguser'@'localhost' (using password: YES)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

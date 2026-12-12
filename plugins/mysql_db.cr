@@ -138,7 +138,7 @@ module Krikri
 
       uri = connection_uri
 
-      DB.open(uri) do |dbcon|
+      PluginHelpers::MysqlConnection.open(uri) do |dbcon|
         server_version = dbcon.query_one("SELECT VERSION()", as: String)
         existing = dbcon.query_all("SHOW DATABASES", as: String)
 
@@ -157,15 +157,13 @@ module Krikri
         PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
         PluginHelpers::MysqlConnection.add_mariadb_warning(result, server_version)
       end
-    rescue ex : DB::ConnectionRefused
+    rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
       # The connector warn fires inside mysql_connect, before the driver's
-      # own connect raises, so a refused connection's fail_json carries it
-      # in real too. mysql_db.py also branches on
-      # os.path.exists(config_file), naming the missing option file instead
-      # of the credentials.
+      # own connect raises, so a failed connection's fail_json carries it in
+      # real too. mysql_db.py also branches on os.path.exists(config_file),
+      # naming the missing option file instead of the credentials.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-        PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars, check_option_file: true,
-          connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+        PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex, check_option_file: true))
     rescue ex : MySql::Connection::PacketError
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
     end
@@ -327,7 +325,7 @@ module Krikri
       created = [] of String
       server_version : String? = nil
       begin
-        DB.open(connection_uri) do |dbcon|
+        PluginHelpers::MysqlConnection.open(connection_uri) do |dbcon|
           server_version = dbcon.query_one("SELECT VERSION()", as: String)
           missing = all_databases ? missing : walk_missing_databases(dbcon, db_list)
 
@@ -359,10 +357,9 @@ module Krikri
 
           created.concat(create_missing_databases(dbcon, missing)) if state == "import"
         end
-      rescue ex : DB::ConnectionRefused
+      rescue ex : DB::ConnectionRefused | PluginHelpers::MysqlConnection::ConnectFailure
         return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
-          PluginHelpers::MysqlConnection.connection_failed_result(@params, @vars, check_option_file: true,
-            connect_timed_out: ex.cause.is_a?(IO::TimeoutError)))
+          PluginHelpers::MysqlConnection.connect_failed_result(@params, @vars, ex, check_option_file: true))
       rescue ex : MySql::Connection::PacketError
         return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
           PluginHelpers::DbErrors.query_failed(ex, "MySQL"))
