@@ -200,9 +200,9 @@ module Krikri
       when Int64, Float64
         raw.to_s
       when String
-        quote = raw.includes?('\'') && !raw.includes?('"') ? '"' : '\''
-        body = raw.gsub(/\\/) { "\\\\" }.gsub(Regex.escape(quote.to_s)) { "\\#{quote}" }
-        "#{quote}#{body}#{quote}"
+        # Python's repr escapes control characters, so a raw newline in
+        # an offending container value stays escaped text in the reason.
+        ResultDisplay.python_repr_string(raw)
       when Array
         "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
       when Hash

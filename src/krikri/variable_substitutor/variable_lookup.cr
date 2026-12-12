@@ -1390,16 +1390,12 @@ module Krikri
         end
       end
 
+      # Python's str repr escapes control characters (\n/\r/\t, \xNN for
+      # the rest) because real output pins the escape TEXT - a raw newline
+      # inside a rendered container breaks the one-line result display
+      # (issue #2683).
       private def python_repr_string(value : String) : String
-        escaped = value.gsub("\\", "\\\\")
-
-        if value.includes?('\'') && !value.includes?('"')
-          "\"" + escaped + "\""
-        elsif value.includes?('\'')
-          "'" + escaped.gsub("'", "\\'") + "'"
-        else
-          "'" + escaped + "'"
-        end
+        Krikri::ResultDisplay.python_repr_string(value)
       end
 
       def format_value(value : JSON::Any) : String

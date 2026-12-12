@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Newline member escapes in a list repr] ***********************************
+ok: [localhost] => {
+    "msg": "x=['a\\nb']"
+}
+
+TASK [Tab escapes in a dict key and value repr] ********************************
+ok: [localhost] => {
+    "msg": "x={'k\\t': 'v\\t'}"
+}
+
+TASK [Carriage return escapes in a list repr] **********************************
+ok: [localhost] => {
+    "msg": "x=['a\\rb']"
+}
+
+TASK [Backslash doubles in a list repr] ****************************************
+ok: [localhost] => {
+    "msg": "x=['a\\\\b']"
+}
+
+TASK [A string holding both quotes escapes the single quote] *******************
+ok: [localhost] => {
+    "msg": "x=['a\\'b\"c']"
+}
+
+TASK [A control character escapes as hex in a list repr] ***********************
+ok: [localhost] => {
+    "msg": "x=['a\\x01b']"
+}
+
+TASK [Nested containers escape at every depth] *********************************
+ok: [localhost] => {
+    "msg": "x=[{'k\\n': ['v\\n']}]"
+}
+
+TASK [A whole-span container keeps its native type for ping] *******************
+ok: [localhost]
+
+TASK [Report what ping returned] ***********************************************
+ok: [localhost] => {
+    "msg": "ping=['a\\nb']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

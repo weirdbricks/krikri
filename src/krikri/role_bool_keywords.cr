@@ -125,13 +125,19 @@ module Krikri
       when Nil            then "None"
       when Bool           then raw ? "True" : "False"
       when Int64, Float64 then raw.to_s
-      when String         then "'" + raw.gsub("\\", "\\\\\\\\").gsub("'", "\\\\'") + "'"
+      when String         then python_repr_string(raw)
       when Array(YAML::Any)
         "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
       when Hash(YAML::Any, YAML::Any)
-        "{" + raw.map { |key, item| "'#{key}': #{python_repr(item)}" }.join(", ") + "}"
+        "{" + raw.map { |key, item| "#{python_repr_string(key.to_s)}: #{python_repr(item)}" }.join(", ") + "}"
       else raw.to_s
       end
+    end
+
+    # Python escapes control characters in repr, so a raw newline in a
+    # container member cannot leak into the one-line failure text.
+    def self.python_repr_string(raw : String) : String
+      ResultDisplay.python_repr_string(raw)
     end
   end
 end

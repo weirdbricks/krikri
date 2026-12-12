@@ -96,7 +96,26 @@ module Krikri
       # Python's repr of a str, the quoting pymysql's tuple form carries:
       # double-quoted with backslash escaping.
       def self.python_str_repr(s : String) : String
-        "\"#{s.gsub("\\", "\\\\").gsub('"', "\\\"")}\""
+        # Control characters escape as Python does, so a raw newline in a
+        # server message cannot break the one-line tuple text.
+        escaped = String.build do |io|
+          s.each_char do |char|
+            case char
+            when '\\' then io << "\\\\"
+            when '"'  then io << "\\\""
+            when '\n' then io << "\\n"
+            when '\r' then io << "\\r"
+            when '\t' then io << "\\t"
+            else
+              if char.ord < 0x20 || char.ord == 0x7F
+                io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+              else
+                io << char
+              end
+            end
+          end
+        end
+        "\"#{escaped}\""
       end
     end
   end

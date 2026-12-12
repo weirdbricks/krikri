@@ -955,11 +955,35 @@ module Krikri
         case raw = value.raw
         when Nil                     then "None"
         when Bool                    then raw ? "True" : "False"
-        when String                  then "'#{raw}'"
+        when String                  then python_repr_string(raw)
         when Array(JSON::Any)        then "[#{raw.map { |item| python_repr_value(item) }.join(", ")}]"
-        when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "'#{k}': #{python_repr_value(v)}" }.join(", ")}}"
+        when Hash(String, JSON::Any) then "{#{raw.map { |k, v| "#{python_repr_string(k)}: #{python_repr_value(v)}" }.join(", ")}}"
         else                              raw.to_s
         end
+      end
+
+      # Python escapes control characters in repr, so a raw newline in a
+      # container member cannot leak into the one-line failure text.
+      private def python_repr_string(raw : String) : String
+        quote = raw.includes?("'") && !raw.includes?('"') ? '"' : '\''
+        escaped = String.build do |io|
+          raw.each_char do |char|
+            case char
+            when '\\'  then io << "\\\\"
+            when '\n'  then io << "\\n"
+            when '\r'  then io << "\\r"
+            when '\t'  then io << "\\t"
+            when quote then io << '\\' << char
+            else
+              if char.ord < 0x20 || char.ord == 0x7F
+                io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+              else
+                io << char
+              end
+            end
+          end
+        end
+        "#{quote}#{escaped}#{quote}"
       end
 
       # AnsibleModule's check_type_int for yumdnf's one int option,

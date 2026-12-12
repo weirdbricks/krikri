@@ -128,6 +128,7 @@ module Krikri
       escaped = text.gsub("\\", "\\\\")
       escaped = quote == '"' ? escaped.gsub("\"", "\\\"") : escaped.gsub("'", "\\'")
       escaped = escaped.gsub("\n", "\\n").gsub("\r", "\\r").gsub("\t", "\\t")
+      escaped = String.build { |io| escaped.each_char { |char| io << (char.ord < 0x20 || char.ord == 0x7F ? "\\x#{char.ord.to_s(16).rjust(2, '0')}" : char) } }
       "#{quote}#{escaped}#{quote}"
     end
 
