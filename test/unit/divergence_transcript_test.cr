@@ -66,6 +66,30 @@ describe "divergence transcript" do
       .wont_equal(normalized)
   end
 
+  it "sorts the available-algorithms list, whose order real randomizes per process" do
+    # digest_from_file joins a dict built from hashlib's algorithm SET,
+    # so two real runs of an unknown-algorithm get_url already disagree
+    # on this tail; sorting is what makes a recording and its replays
+    # comparable, and membership stays part of the message.
+    first = "Could not hash file '/tmp/x' with algorithm 'sha257'. " \
+            "Available algorithms: sha256, md5, sha1\n"
+    second = "Could not hash file '/tmp/x' with algorithm 'sha257'. " \
+             "Available algorithms: md5, sha1, sha256\n"
+    normalized = Krikri::DivergenceTranscript.normalize(first, "")
+    normalized.must_equal(Krikri::DivergenceTranscript.normalize(second, ""))
+    Krikri::DivergenceTranscript.normalize(first.sub("sha256", "ripemd160"), "")
+      .wont_equal(normalized)
+    # The JSON form (list ends at the closing quote) sorts the same way.
+    line = %(fatal: [localhost]: FAILED! => {"msg": "Available algorithms: sha256, md5, sha1"}\n)
+    Krikri::DivergenceTranscript.normalize(line, "")
+      .must_equal(%(fatal: [localhost]: FAILED! => {"msg": "Available algorithms: md5, sha1, sha256"}\n))
+    # And the escaped form: a registered failure's msg re-printed inside
+    # a debug dump ends the list at \" instead of a bare quote.
+    nested = %("msg": "r={'msg': \\"Available algorithms: sha256, md5, sha1\\"}"\n)
+    Krikri::DivergenceTranscript.normalize(nested, "")
+      .must_equal(%("msg": "r={'msg': \\"Available algorithms: md5, sha1, sha256\\"}"\n))
+  end
+
   it "sorts the enumeration without swallowing the JSON after it" do
     # A fatal line is a JSON dump: the list is followed by `"}`, which is not
     # a member and must keep its place when the members are reordered.

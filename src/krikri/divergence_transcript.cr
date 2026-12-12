@@ -38,6 +38,20 @@ module Krikri
     # `"}` must stay outside the sort.
     BOOLEAN_ENUMERATION = /(Valid booleans include: )((?:'[^']*'|True|False|\d+(?:\.\d+)?)(?:, (?:'[^']*'|True|False|\d+(?:\.\d+)?))*)(?=\n|"|\z)/
 
+    # digest_from_file builds "Available algorithms: ..." by joining
+    # AVAILABLE_HASH_ALGORITHMS, a dict built by iterating
+    # hashlib.algorithms_available (a set), so its order is randomized
+    # per module process exactly like the boolean enumeration above -
+    # two consecutive real runs of an unknown-algorithm get_url already
+    # disagree byte for byte. Only the ORDER is noise - membership is
+    # part of the message - so the bare algorithm names are sorted the
+    # same way. Anchored on the wording so an ordinary comma list
+    # elsewhere is never reordered. The lookahead also accepts the
+    # escaped quote of a JSON string nested inside another result's
+    # debug dump (a registered failure printed by a later debug task),
+    # where the list ends at `\"` rather than a bare `"`.
+    HASH_ALGORITHM_LIST = /(Available algorithms: )([a-z0-9_]+(?:, [a-z0-9_]+)*)(?=\n|\\?"|\z)/
+
     # npm names its debug log after the wall-clock moment it started
     # (`$HOME/.npm/_logs/<stamp>-debug-0.log`) and repeats that path in the
     # failure's msg, stderr and stderr_lines, so two runs of EITHER engine
@@ -114,7 +128,8 @@ module Krikri
     HOST = "<HOST>"
 
     # Rewrite *work_dir* (and everything under it) to `<WORK>`, sort the
-    # boolean enumeration, blank the command timing values, mask npm's
+    # boolean enumeration and the available-algorithms list, blank the
+    # command timing values, mask npm's
     # debug-log stamp, mask apt's package-cache mtime, mask the file a
     # `validate:` command was handed, mask the per-task
     # staging directory (and the home it sits under) and hide the recording
@@ -124,6 +139,9 @@ module Krikri
     # pinned verbatim.
     def self.normalize(text : String, work_dir : String, hostname : String = System.hostname) : String
       text = text.gsub(BOOLEAN_ENUMERATION) do |_match, captures|
+        "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
+      end
+      text = text.gsub(HASH_ALGORITHM_LIST) do |_match, captures|
         "#{captures[1]}#{captures[2].to_s.split(", ").sort!.join(", ")}"
       end
       text = text.gsub(TIMING_FIELD) do |_match, captures|

@@ -1,0 +1,45 @@
+# Issue #2665: get_url's checksum algorithm name is looked up VERBATIM
+# in basic.py's AVAILABLE_HASH_ALGORITHMS - an unknown name, any
+# uppercase name, and a shake_* name all fail on real ansible, while
+# krikri folded every one of them onto SHA1 (downcasing the name in
+# parse_checksum, SHA1 fallback in native_checksum) and happily
+# verified. Every get_url here has an existing dest, so real's
+# digest_from_file names the dest path (normalized to <WORK>) and no
+# staged-tempfile path leaks into the transcript.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the destination
+      ansible.builtin.copy:
+        content: "hello krikri\n"
+        dest: "{{ playbook_dir }}/dest.txt"
+        mode: "0644"
+
+    - name: Unknown algorithm sha257 with a SHA1-shaped value
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        checksum: "sha257:ff3ee651d393b208c6bd300865da9d04afdc46d3"
+      register: unknown
+      ignore_errors: true
+
+    - name: Uppercase algorithm SHA1 with the correct SHA1 value
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        checksum: "SHA1:ff3ee651d393b208c6bd300865da9d04afdc46d3"
+      register: uppercase
+      ignore_errors: true
+
+    - name: shake_128, which real accepts by name then crashes on
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        checksum: "shake_128:ff3ee651d393b208c6bd300865da9d04afdc46d3"
+      register: shake
+      ignore_errors: true
+
+    - name: Report all three failures
+      ansible.builtin.debug:
+        msg: "unknown={{ unknown }} uppercase={{ uppercase }} shake={{ shake }}"
