@@ -146,17 +146,35 @@ end
 # for it. That is the only way to prove a host which accepted the reboot
 # command but never went down is not reported as rebooted - a real
 # reboot would take the test machine with it.
-private def run_reboot_against_fake_ssh(reboots : Bool)
+#
+# Each scenario pins one of real 2.21.6's result dicts (issue #2556,
+# live-verified with a non-local connection whose exec_command faked the
+# same probes): the keys present and absent are as load-bearing as the
+# values, so the show task renders both the fields and the memberships.
+private def run_reboot_against_fake_ssh(scenario : Symbol)
   dir = PluginSpecHelper.tmp_path("reboot-fake-ssh")
   Dir.mkdir_p(dir)
   state = File.join(dir, "boot-id")
   File.write(state, "11111111-1111-1111-1111-111111111111\n")
-  on_reboot = reboots ? %(echo '22222222-2222-2222-2222-222222222222' > "#{state}") : "true"
+  boot_body = case scenario
+              when :boot_read_fails
+                "echo 'no boot id' >&2; exit 3"
+              else
+                %(cat "#{state}")
+              end
+  reboot_body = case scenario
+                when :reboot_command_fails
+                  "echo 'systemctl: not permitted' >&2; exit 1"
+                when :success
+                  %(echo '22222222-2222-2222-2222-222222222222' > "#{state}")
+                else
+                  "true"
+                end
   File.write(File.join(dir, "ssh"), "#!/bin/sh\n" \
                                     "case \"$*\" in\n" \
-                                    "  *boot_id*) cat \"#{state}\" ;;\n" \
+                                    "  *boot_id*) #{boot_body} ;;\n" \
                                     "  *whoami*) echo tester ;;\n" \
-                                    "  *systemctl*|*reboot*) #{on_reboot} ;;\n" \
+                                    "  *systemctl*|*reboot*) #{reboot_body} ;;\n" \
                                     "esac\n" \
                                     "exit 0\n")
   File.chmod(File.join(dir, "ssh"), 0o755)
@@ -178,7 +196,7 @@ private def run_reboot_against_fake_ssh(reboots : Bool)
           ignore_errors: true
         - name: show
           ansible.builtin.debug:
-            msg: "rebooted={{ rv.rebooted }} msg={{ rv.msg }}"
+            msg: "changed={{ rv.changed | default('ABSENT') }} failed={{ rv.failed | default('ABSENT') }} rebooted={{ rv.rebooted | default('ABSENT') }} reboot={{ rv.reboot | default('ABSENT') }} has_msg={{ 'msg' in rv }} start={{ rv.start | default('ABSENT') }}"
     YAML
 
   # The child resolves `ssh` through its own PATH (Crystal looks the
@@ -201,19 +219,52 @@ describe "ansible.builtin.reboot's reboot verification" do
     # `changed: true, rebooted: true, msg: "Reboot complete", elapsed: 5`
     # while ansible-playbook waits for /proc/sys/kernel/random/boot_id to
     # change (65s on the reporting host) and only then succeeds.
-    status, output = run_reboot_against_fake_ssh(reboots: false)
+    #
+    # Live-verified vs 2.21.6 through a non-local connection: the timeout
+    # dict is {changed: false, elapsed: <n>, exception: ...,
+    # failed: true, msg: "Timed out waiting for last boot time check
+    # (timeout=2)", rebooted: true}, with no `reboot` and no `start` key.
+    # `elapsed` is wall-clock and differs per run; every key and every
+    # other value must match.
+    status, output = run_reboot_against_fake_ssh(:never_reboot)
 
     status.success?.must_equal(true)
     output.must_include("Timed out waiting for last boot time check (timeout=2)")
+    output.must_include("changed=False failed=True rebooted=True reboot=ABSENT has_msg=True start=ABSENT")
     output.wont_include("Reboot complete")
     output.must_include("ignored=1")
   end
 
-  it "reports Reboot complete once the boot id does change" do
-    status, output = run_reboot_against_fake_ssh(reboots: true)
+  it "reports the successful shape with no invented msg key" do
+    # Real's validate_reboot returns {rebooted, changed} and run() adds
+    # elapsed; the old "Reboot complete" msg was invented and diverged on
+    # every successful reboot (issue #2556).
+    status, output = run_reboot_against_fake_ssh(:success)
 
     status.success?.must_equal(true)
-    output.must_include("Reboot complete")
+    output.must_include("changed=True failed=False rebooted=True reboot=ABSENT has_msg=False start=ABSENT")
+    output.wont_include("Reboot complete")
     output.must_include("changed=1")
+  end
+
+  it "uses the misspelt reboot key, not rebooted, when the boot-time read fails" do
+    # Real's run() tail for this failure sets result['reboot'] = False and
+    # returns before any elapsed/start stamping (issue #2556).
+    status, output = run_reboot_against_fake_ssh(:boot_read_fails)
+
+    status.success?.must_equal(true)
+    output.must_include("changed=False failed=True rebooted=ABSENT reboot=False has_msg=True start=ABSENT")
+    output.must_include("failed to get host boot time info")
+  end
+
+  it "stamps a UTC ISO-8601 start when the shutdown command is rejected" do
+    # perform_reboot sets result['start'] before the rc test, and run()
+    # copies that dict wholesale and adds elapsed, so the failure carries
+    # the start stamp (issue #2556).
+    status, output = run_reboot_against_fake_ssh(:reboot_command_fails)
+
+    status.success?.must_equal(true)
+    output.must_include("changed=False failed=True rebooted=False reboot=ABSENT has_msg=True")
+    output.must_match(/start=\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}\+00:00/)
   end
 end

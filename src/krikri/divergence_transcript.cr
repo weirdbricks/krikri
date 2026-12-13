@@ -24,9 +24,12 @@ module Krikri
     # on them exactly like the two engines do, so a case whose transcript
     # carries a failed (or otherwise printed) command result could never match
     # without this. The round harness masks the same three fields as `<TIME>`.
+    # The ISO-8601 `T` spelling with a UTC offset (reboot's `start` stamp,
+    # issue #2556) masks the same way - only the digits are noise, the key,
+    # its quoting and the value's format keep comparing.
     # Keys, quoting and the value's format stay in the transcript; only the
     # per-run numbers are replaced.
-    TIMING_FIELD = /(["'](?:start|end|delta)["']: ["'])(?:\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?|(?:\d+ days?, )?\d+:\d\d:\d\d(?:\.\d+)?)(["'])/
+    TIMING_FIELD = /(["'](?:start|end|delta)["']: ["'])(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|(?:\d+ days?, )?\d+:\d\d:\d\d(?:\.\d+)?)(["'])/
     TIME         = "<TIME>"
 
     # convert_bool builds "Valid booleans include:" by iterating a Python
