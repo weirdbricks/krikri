@@ -485,6 +485,15 @@ module Krikri
         InventoryPlugins.apply_constructed_options(merged, doc)
       end
 
+      # The per-source parses above each applied their own adjacent
+      # group_vars/host_vars - before any OTHER source existed. That is
+      # too early for a group whose membership (or a child's) is declared
+      # in a different file: group_vars/prod.yml applied to an empty
+      # `prod` group when 00-web.ini was parsed, and never saw web1 even
+      # though 01-prod.ini put web under prod. Re-run the pass over the
+      # merged inventory so every file's group_vars reaches every host it
+      # now covers (set-if-absent keeps the already-applied precedence).
+      load_group_and_host_vars(merged, path, playbook_dir)
       apply_group_vars(merged)
       merged
     end
@@ -722,25 +731,32 @@ module Krikri
         # Skip empty lines and comments
         next if line.empty? || line.starts_with?("#") || line.starts_with?(";")
 
-        # Check for group header
-        if line.starts_with?("[") && line.ends_with?("]")
-          group_header = line[1..-2]
-
-          # Check for :vars or :children
-          if group_header.ends_with?(":vars")
-            current_group = group_header[0..-6]
-            group_type = :vars
-          elsif group_header.ends_with?(":children")
-            current_group = group_header[0..-10]
-            group_type = :children
-          else
-            current_group = group_header
-            group_type = :hosts
-          end
+        # Check for group header. The shape is ansible's own ini section
+        # regex: a non-empty, space- and ':'-free group name, an optional
+        # `:tag`, a literal `]`, then optional whitespace and a `#`
+        # comment. That trailing comment is not cosmetic - ansible's own
+        # ini plugin EXAMPLES write `[apache:children] # child groups ...`,
+        # and treating such a line as a host line invented a host named
+        # "[apache:children]" and silently dropped the group.
+        if match = line.match(/\A\[([^:\]\s]+)(?::(\w+))?\](?:\s*#.*)?\z/)
+          current_group = match[1]
+          group_type = case tag = match[2]?
+                       when "vars"     then :vars
+                       when "children" then :children
+                       when nil        then :hosts
+                       else
+                         # Real refuses the whole source: a tag is either
+                         # hosts (implicit), vars or children.
+                         raise "Section [#{current_group}:#{tag}] has unknown type: #{tag}"
+                       end
 
           # Create group if it doesn't exist
-          inventory.get_or_create_group(current_group) if current_group
+          inventory.get_or_create_group(current_group)
           next
+        elsif line.starts_with?('[') && line.ends_with?(']')
+          # Starts and ends like a section but did not match the shape
+          # (a space in the name, an unclosed bracket inside, ...).
+          raise "Invalid section entry: '#{line}'. Please make sure that there are no spaces in the section entry, and that there are no other invalid characters"
         end
 
         # Parse based on current context

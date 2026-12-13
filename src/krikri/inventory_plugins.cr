@@ -295,13 +295,22 @@ module Krikri
     end
 
     # The constructed-style option machinery shared by the `constructed`
-    # plugin and aws_ec2: filters, keyed_groups, groups and compose,
+    # plugin and aws_ec2: compose, groups, keyed_groups (gated by filters),
     # applied to every host already in *inventory*.
+    #
+    # The order is real Constructable's own (constructed.parse): compose
+    # first, re-read host vars, then groups, then keyed_groups. Compose
+    # used to run last, so every compose: result was invisible to the
+    # groups/keyed_groups that reference it - a documented pattern.
     def self.apply_constructed_options(inventory : Inventory, doc : YAML::Any) : Inventory
       options = doc.as_h?
       return inventory unless options
 
       kept = constructed_filters(inventory, options["filters"]?)
+
+      options["compose"]?.try do |compose|
+        apply_compose(kept, compose)
+      end
 
       options["groups"]?.try do |groups|
         apply_constructed_groups(inventory, kept, groups)
@@ -311,10 +320,6 @@ module Krikri
         leading = options["leading_separator"]?
         leading_value = leading.try(&.as_s?) || leading.try(&.as_bool?)
         apply_keyed_groups(inventory, kept, keyed_groups, leading_value != false)
-      end
-
-      options["compose"]?.try do |compose|
-        apply_compose(kept, compose)
       end
 
       inventory
@@ -406,11 +411,18 @@ module Krikri
       json = resolve_var_path(host.vars, key_expr)
       unless json
         rendered = begin
-          VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate(key_expr)
+          VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(key_expr)
         rescue
           nil
         end
-        return rendered ? [rendered] : [] of String
+        # A miss is not a group value. The String-returning #evaluate
+        # collapses an undefined reference to its "undefined" sentinel,
+        # which used to become a real <prefix>_undefined group; real
+        # Constructable skips the key when the expression errors (strict
+        # false). #evaluate_or_undefined keeps a genuine
+        # "undefined"-string value distinct from a miss.
+        return [] of String if rendered.is_a?(VariableSubstitutor::Undefined)
+        return rendered.is_a?(String) ? [rendered] : [] of String
       end
 
       case raw = json.raw
@@ -466,7 +478,12 @@ module Krikri
     private def self.render_compose_value(host : Host, expression : String?) : String?
       return nil unless expression
       begin
-        VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate(expression)
+        rendered = VariableSubstitutor::ExpressionEvaluator.new(host.vars).evaluate_or_undefined(expression)
+        # Undefined fails the expression, which real skips under the
+        # default strict: false; it must not be materialized as the
+        # literal text "undefined" on the host.
+        return nil if rendered.is_a?(VariableSubstitutor::Undefined)
+        return rendered.is_a?(String) ? rendered : nil
       rescue
         resolve_var_path(host.vars, expression).try(&.as_s?) ||
           resolve_var_path(host.vars, expression).try(&.to_s)
