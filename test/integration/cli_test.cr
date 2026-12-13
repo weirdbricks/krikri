@@ -2319,13 +2319,22 @@ describe "krikri-playbook CLI (--check mode)" do
     # ...but its registered result is still visible from both hosts.
     output.scan("once_result changed=True").size.must_equal(2)
     output.scan("cmd_result changed=True").size.must_equal(2)
+    # Both hosts discover their interpreter on this first module contact,
+    # exactly as real ansible does: one warning per host, never a single
+    # one for whichever host happened to run first (issue #2699).
+    output.scan("is using the discovered Python interpreter").size.must_equal(2)
     # Each host's own lines stay together, never interleaved mid-task by
     # the concurrent fan-out. The ORDER of the two is completion order
     # since 0.9.579 (matching ansible-playbook, which reports the
     # host that finished first), so either arrangement is correct - what
     # must hold is that the two lines are adjacent, not split apart.
-    adjacent = output.includes?("changed: [web1]\nchanged: [web2]") ||
-               output.includes?("changed: [web2]\nchanged: [web1]")
+    # The per-host discovery warning is stderr output that real also emits
+    # around those same results, so it is not part of either host's block.
+    result_output = output.lines
+      .reject(&.includes?("is using the discovered Python interpreter"))
+      .join("\n")
+    adjacent = result_output.includes?("changed: [web1]\nchanged: [web2]") ||
+               result_output.includes?("changed: [web2]\nchanged: [web1]")
     adjacent.must_equal(true)
     output.must_include("forks smoke test complete!")
   end

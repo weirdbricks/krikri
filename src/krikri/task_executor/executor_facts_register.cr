@@ -848,14 +848,21 @@ module Krikri
         end
         "delegate:#{stem}"
       else
+        # Discovery is cached per inventory host, not per connection: real
+        # reads and writes `task_vars['ansible_facts']`, which each host owns
+        # separately, so two hosts on one kind of connection each discover
+        # (and warn) on their own first module contact. Keying the local/ssh
+        # connection alone made every additional host skip discovery - one
+        # warning whose host depended on scheduling - where real warns once
+        # per host (issue #2699, live-verified vs 2.21.6).
         connection = (vars_context["ansible_connection"]?.try(&.as_s?) || "smart").downcase
         if PluginManager.local_connection?(exec_host, vars_context)
-          "local"
+          "local:#{host.name}"
         elsif connection == "local"
-          "local"
+          "local:#{host.name}"
         else
           conn = ConnectionSettings.resolve(host, vars_context)
-          "ssh:#{conn.conn_host}|#{conn.port}|#{conn.user}"
+          "ssh:#{conn.conn_host}|#{conn.port}|#{conn.user}|#{host.name}"
         end
       end
     rescue
