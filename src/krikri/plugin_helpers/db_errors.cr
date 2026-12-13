@@ -60,6 +60,9 @@ module Krikri
       ER_WRONG_TYPE_FOR_VAR  = 1232
       ER_GLOBAL_LOCAL_VAR    = 1238
       ER_PASSWORD_FORMAT     = 1827
+      # MariaDB's own wording for the same rejection (a different errno and
+      # message than MySQL 8's 1827 above).
+      ER_PASSWORD_FORMAT_ALT = 1372
 
       # pymysql's str(Exception) for a server error: "(<errno>, \"<server
       # message>\")" - what to_native(e) renders inside every
@@ -92,6 +95,8 @@ module Krikri
           ER_NO_SUCH_TABLE
         when /\AThe password hash doesn't have the expected format\.\z/
           ER_PASSWORD_FORMAT
+        when /\APassword hash should be a 41-digit hexadecimal number\z/
+          ER_PASSWORD_FORMAT_ALT
         when /\AThere is no such grant defined for user '.+' on host '.+'\z/
           # MySQL 8.4 (unlike 8.0) rejects a bare `REVOKE GRANT
           # OPTION ON db.*` with this even when the account holds
