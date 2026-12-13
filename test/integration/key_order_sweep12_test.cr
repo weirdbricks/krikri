@@ -149,7 +149,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               dest: KRIKRI_DUMP_PATH
       YAML
 
-    keys.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "rc", "out", "err"])
+    keys.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "rc", "out", "err"])
     keys["failed"].as_bool.must_equal(true)
     keys["msg"].as_s.starts_with?("Error while getting device information with parted script:").must_equal(true)
     keys["exception"].as_s.must_equal("(traceback unavailable)")
@@ -199,7 +199,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               dest: KRIKRI_DUMP_PATH
       YAML
 
-    keys.as_h.keys.must_equal(["changed", "failed", "exception", "msg"])
+    keys.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg"])
     keys["failed"].as_bool.must_equal(true)
     keys["msg"].as_s.must_equal("Device #{missing_pv} not found.")
   end
@@ -225,7 +225,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               dest: KRIKRI_DUMP_PATH
       YAML
 
-    keys.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "rc", "err"])
+    keys.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "rc", "err"])
     keys["failed"].as_bool.must_equal(true)
     keys["msg"].as_s.must_equal("Volume group kop_vg_definitely_not_here does not exist.")
     (keys["rc"].as_i64 > 0).must_equal(true)
@@ -254,7 +254,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               dest: KRIKRI_DUMP_PATH
       YAML
 
-    keys.as_h.keys.must_equal(["changed", "failed", "deprecations", "name", "opts", "dump", "passno", "fstab", "boot", "backup_file", "src", "fstype"])
+    keys.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "name", "opts", "dump", "passno", "fstab", "boot", "backup_file", "src", "fstype"])
     keys["changed"].as_bool.must_equal(true)
     # The mount module's ansible.module_utils._text imports still deprecate
     # under ansible-core 2.21 (mount.py:229); 2.21 collects every
@@ -290,7 +290,7 @@ describe "storage plugin registered key order (round 992003 kop_storage)" do
               dest: KRIKRI_DUMP_PATH
       YAML
 
-    keys.as_h.keys.must_equal(["changed", "failed", "deprecations", "name", "opts", "dump", "passno", "fstab", "boot", "backup_file"])
+    keys.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "name", "opts", "dump", "passno", "fstab", "boot", "backup_file"])
     # An unmounted against a path that is not mounted (all this sandbox
     # can do) is the round's mount_unmounted_again capture: changed
     # false, same key order - the changed-true umount variant differs

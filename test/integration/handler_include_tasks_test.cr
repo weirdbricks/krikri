@@ -117,6 +117,7 @@ describe "handler include_tasks display" do
       PLAY [localhost] ***************************************************************
 
       TASK [trigger] *****************************************************************
+      [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
       changed: [localhost]
 
       RUNNING HANDLER [my handler] ***************************************************
@@ -194,6 +195,7 @@ describe "handler include_tasks display" do
       PLAY [localhost] ***************************************************************
 
       TASK [trigger] *****************************************************************
+      [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
       changed: [localhost]
 
       RUNNING HANDLER [looped include] ***********************************************
@@ -284,6 +286,7 @@ describe "handler include_tasks display" do
       PLAY [localhost] ***************************************************************
 
       TASK [trigger] *****************************************************************
+      [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
       changed: [localhost]
 
       RUNNING HANDLER [empty include] ************************************************
@@ -383,6 +386,7 @@ describe "handler include_tasks display" do
       PLAY [localhost] ***************************************************************
 
       TASK [trigger] *****************************************************************
+      [WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
       changed: [localhost]
 
       RUNNING HANDLER [include_tasks] ************************************************

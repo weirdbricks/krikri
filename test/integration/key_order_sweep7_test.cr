@@ -65,7 +65,7 @@ describe "make plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "stdout", "stderr", "target", "targets", "params", "chdir", "file", "jobs", "command", "stdout_lines", "stderr_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "stdout", "stderr", "target", "targets", "params", "chdir", "file", "jobs", "command", "stdout_lines", "stderr_lines"])
   end
 
   it "registers an up-to-date rerun in the same order" do
@@ -133,7 +133,7 @@ describe "package plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "cache_updated", "cache_update_time"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "cache_updated", "cache_update_time"])
   end
 
   it "registers an absent no-op as just changed" do
@@ -155,7 +155,7 @@ describe "package plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 
   it "registers a check-mode install as the --simulate shape" do
@@ -181,7 +181,7 @@ describe "package plugin result key order (sweep7)" do
     # 2.21's registered export leads with its declared fields, so the
     # module's own `diff` precedes the result_data keys (live-verified vs
     # 2.21.6 on an apt check-mode install).
-    keys.must_equal(["changed", "failed", "diff", "stdout", "stderr", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "diff", "stdout", "stderr", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"])
   end
 
   # The remove target must be a package that is PRESENT on every host
@@ -213,7 +213,7 @@ describe "package plugin result key order (sweep7)" do
     # 2.21's registered export leads with its declared fields, so the
     # module's own `diff` precedes the result_data keys (live-verified vs
     # 2.21.6 on an apt check-mode install).
-    keys.must_equal(["changed", "failed", "diff", "stdout", "stderr", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "diff", "stdout", "stderr", "cache_updated", "cache_update_time", "stdout_lines", "stderr_lines"])
   end
 end
 
@@ -245,7 +245,7 @@ describe "npm plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 
@@ -274,7 +274,7 @@ describe "htpasswd plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "msg"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "msg"])
   end
 
   it "registers an idempotent rerun in the same order" do
@@ -333,7 +333,7 @@ describe "expect plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "rc", "cmd", "stdout", "start", "end", "delta", "stdout_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "rc", "cmd", "stdout", "start", "end", "delta", "stdout_lines"])
   end
 
   it "registers a holding creates gate as cmd, stdout, changed, rc, stdout_lines" do
@@ -360,7 +360,7 @@ describe "expect plugin result key order (sweep7)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "rc", "cmd", "stdout", "stdout_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "rc", "cmd", "stdout", "stdout_lines"])
   end
 end
 

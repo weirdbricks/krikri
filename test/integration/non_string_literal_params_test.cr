@@ -982,7 +982,7 @@ describe "non-string YAML literal module args (debconf value)" do
     output = IO::Memory.new
     Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: scratch)
 
-    output.to_s.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: sequence item 3: expected str instance, int found"}))
+    output.to_s.must_include(%(fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "Task failed: Module failed: sequence item 3: expected str instance, int found"}))
     output.to_s.must_include("[ERROR]: Task failed: Module failed: sequence item 3: expected str instance, int found")
     output.to_s.wont_include("\u{E000}")
     File.exists?(log).must_equal(false)

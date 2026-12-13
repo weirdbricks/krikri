@@ -35,7 +35,7 @@ describe "until retries exhausted on a successful module" do
     Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
 
-    text.must_include(%(KEYS=['changed', 'failed', 'msg', 'rc', 'attempts'))
+    text.must_include(%(KEYS=['changed', 'failed', 'warnings', 'msg', 'rc', 'attempts'))
     text.wont_include("'exception'")
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
@@ -63,7 +63,7 @@ describe "until retries exhausted on a successful module" do
     Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output)
     text = output.to_s
 
-    text.must_include(%(KEYS=['changed', 'failed', 'exception', 'msg', 'rc', 'attempts'))
+    text.must_include(%(KEYS=['changed', 'failed', 'warnings', 'exception', 'msg', 'rc', 'attempts'))
   ensure
     FileUtils.rm_rf(tempdir) if tempdir
   end

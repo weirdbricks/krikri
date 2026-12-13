@@ -73,7 +73,7 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "deprecations"])
+    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
   end
 
   it "registers an idempotent rerun as changed, failed, deprecations" do
@@ -101,7 +101,7 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "deprecations"])
+    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
   end
 
   it "registers a check-mode set as changed, failed, deprecations" do
@@ -130,7 +130,7 @@ describe "sysctl plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "deprecations"])
+    keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
   end
 end
 
@@ -166,7 +166,7 @@ describe "mount_facts plugin result key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 
   it "registers a gather with the repeat-mounts warning as changed, failed, warnings, ansible_facts" do
@@ -260,7 +260,7 @@ describe "modprobe plugin failure key order (round 992001)" do
               dest: KRIKRI_DUMP_PATH
     YAML
 
-    keys.must_equal(["changed", "failed", "exception", "msg", "rc", "stdout", "stderr", "name", "params", "state", "stdout_lines", "stderr_lines"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "rc", "stdout", "stderr", "name", "params", "state", "stdout_lines", "stderr_lines"])
   end
 
   # Value-level pins for the same failure (capture: rc 1, empty stdout,

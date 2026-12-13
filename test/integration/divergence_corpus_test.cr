@@ -73,8 +73,10 @@ private def replay_divergence_case(issue : Int32, slug : String) : String
   dir = PluginSpecHelper.tmp_path("divergence-#{name}-#{Random::Secure.hex(4)}")
   FileUtils.mkdir_p(dir)
   # expected.out/NOTES.md are the case's recorded result, not its input.
-  # copy_inputs also normalizes the copied tree's directory modes, which is
-  # what keeps an external plugin root (issues #1757, #1758) non-writable.
+  # copy_inputs also normalizes the copied tree's directory and file modes,
+  # which keeps an external plugin root (issues #1757, #1758) non-writable
+  # and a copied fixture's reported mode independent of the checkout umask
+  # (issue #2563).
   # It runs BEFORE the home dir is ensured: a case that ships its own home/
   # tree (issue #2460's fake ~/.aws) must land as dir/home itself, and
   # creating dir/home first would nest the copy one level down.

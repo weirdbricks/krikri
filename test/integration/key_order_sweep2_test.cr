@@ -74,8 +74,10 @@ describe "cron plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.first(3).must_equal(["changed", "failed", "msg"])
-    keys.last.must_equal("state")
+    # 2.21.6's registered export leads with its declared fields, then the
+    # module's own keys - live-verified: changed, failed, warnings,
+    # ansible_facts, jobs, envs.
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "jobs", "envs"])
   end
 end
 
@@ -127,7 +129,7 @@ describe "cronvar plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.must_equal(["changed", "failed", "skipped", "msg"])
+    keys.must_equal(["changed", "failed", "skipped", "warnings", "ansible_facts", "msg"])
   end
 end
 
@@ -156,8 +158,9 @@ describe "git plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.first(3).must_equal(["changed", "failed", "msg"])
-    keys.last.must_equal("after")
+    # live-verified vs 2.21.6: the declared field block leads, then the
+    # module's own before/after keys.
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "before", "after"])
   ensure
     FileUtils.rm_r(base) if base && Dir.exists?(base)
   end
@@ -188,8 +191,7 @@ describe "git plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.first(3).must_equal(["changed", "failed", "msg"])
-    keys.last.must_equal("after")
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "before", "remote_url_changed", "after"])
   ensure
     FileUtils.rm_r(base) if base && Dir.exists?(base)
   end
@@ -210,10 +212,11 @@ describe "package_facts plugin result key order" do
               dest: KRIKRI_DUMP_PATH
       YAML
     keys.first(2).must_equal(["changed", "failed"])
-    keys[2].must_equal("ansible_facts")
+    keys[2].must_equal("warnings")
+    keys[3].must_equal("ansible_facts")
     # Full shape - Ansible has NO msg key (a krikri-only "Gathered N package
     # facts" msg used to sit between ansible_facts and failed).
-    keys.must_equal(["changed", "failed", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 
@@ -232,7 +235,8 @@ describe "service_facts plugin result key order" do
               dest: KRIKRI_DUMP_PATH
       YAML
     keys.first(2).must_equal(["changed", "failed"])
-    keys[2].must_equal("ansible_facts")
+    keys[2].must_equal("warnings")
+    keys[3].must_equal("ansible_facts")
   end
 end
 
@@ -304,8 +308,9 @@ describe "systemd plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
       YAML
-    keys.first(5).must_equal(["changed", "failed", "msg", "name", "status"])
-    keys.last.must_equal("state")
+    # live-verified on this host (cron.service check mode): the declared
+    # field block, then the module's own keys.
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "msg", "name", "status", "enabled", "state"])
   end
 end
 
@@ -348,6 +353,6 @@ describe "normalize_module_result warnings/deprecations lead" do
     # ansible-core 2.21's registered export leads with its declared fields,
     # so a module's own `warnings` (imported into the _warnings field)
     # precede `msg` and the module's keys - live-verified vs 2.21.6.
-    keys.must_equal(["changed", "failed", "warnings", "msg", "files", "matched", "examined", "skipped_paths"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "msg", "files", "matched", "examined", "skipped_paths"])
   end
 end
