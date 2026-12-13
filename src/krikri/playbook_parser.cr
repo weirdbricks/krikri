@@ -3422,15 +3422,24 @@ module Krikri
     # block and task scope are handled in one place, with the nearest
     # scope winning and the task's OWN arguments always winning over any
     # default.
+    #
+    # A nearer scope's entry for a module WHOLLY replaces the outer one:
+    # the arguments are NOT merged per key. Real keeps each scope's
+    # module_defaults as a list ordered outermost-first and folds it with
+    # `dict.update(defaults)` (ansible-core
+    # module_common.py::_get_action_arg_defaults), so `dict.update` swaps
+    # the module's entire argument dict. Merging per argument let a stale
+    # outer argument survive a block that redefined the module - a
+    # play-level `verbosity: 2` carried into a block's `msg:`-only entry
+    # skipped the task at display verbosity 0 where real ran it
+    # (live-verified vs 2.21.6, issue #2692).
     def self.apply_module_defaults(tasks : Array(Task), inherited : Hash(String, Hash(String, String))) : Nil
       tasks.each do |task|
         effective = inherited
         unless task.module_defaults.empty?
           effective = inherited.dup
           task.module_defaults.each do |module_name, args|
-            merged = (effective[module_name]?.try(&.dup)) || Hash(String, String).new
-            args.each { |arg, value| merged[arg] = value }
-            effective[module_name] = merged
+            effective[module_name] = args
           end
         end
         task.effective_module_defaults = effective

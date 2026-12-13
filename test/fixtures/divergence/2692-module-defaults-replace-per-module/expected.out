@@ -1,0 +1,51 @@
+
+PLAY [local] *******************************************************************
+
+TASK [runs at verbosity 0 only if the block entry replaced the play entry] *****
+ok: [localhost] => {
+    "msg": "FROM_BLOCK"
+}
+
+PLAY [local] *******************************************************************
+
+TASK [innermost scope replaces every outer entry] ******************************
+ok: [localhost] => {
+    "msg": "INNER_MSG"
+}
+
+PLAY [local] *******************************************************************
+
+TASK [task scope replaces the play entry] **************************************
+ok: [localhost] => {
+    "msg": "TASK_MSG"
+}
+
+PLAY [local] *******************************************************************
+
+TASK [task scope replaces the block entry] *************************************
+ok: [localhost] => {
+    "msg": "TASK_MSG"
+}
+
+PLAY [local] *******************************************************************
+
+TASK [debug keeps the play default] ********************************************
+ok: [localhost] => {
+    "msg": "PLAY_DEBUG"
+}
+
+TASK [fail picks the block default] ********************************************
+[ERROR]: Task failed: Action failed: BLOCK_FAIL
+Origin: <WORK>/playbook.yml:86:11
+
+84         - name: debug keeps the play default
+85           debug:
+86         - name: fail picks the block default
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "BLOCK_FAIL"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
