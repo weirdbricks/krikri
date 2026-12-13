@@ -1168,8 +1168,20 @@ module Krikri
     # wait_for_connection: (see plugins/wait_for_connection.cr), whose
     # whole job is retrying a short, bounded connection probe rather
     # than waiting the normal hour-long ceiling on each attempt.
-    protected def remote_exec(command : String, timeout : Int32? = nil, force_shell : Bool = false) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
+    #
+    # extra_env carries an environment overlay for THIS command only, on
+    # top of the task's `environment:` - the equivalent of AnsibleModule's
+    # run_command(environ_update=...). It exists for docker_image_build's
+    # type=value secrets, whose env-var name is generated per run and whose
+    # value must not ride the command string (issue #2597). Only module
+    # plugins use it, and those run on the target with a local connection,
+    # so the SSH path's `export NAME=value` restriction (a POSIX
+    # identifier) never applies to these generated names.
+    protected def remote_exec(command : String, timeout : Int32? = nil, force_shell : Bool = false, extra_env : Hash(String, String)? = nil) : NamedTuple(exit_code: Int32, stdout: String, stderr: String)
       env = task_environment
+      if extra_env && !extra_env.empty?
+        env = (env || {} of String => String).merge(extra_env)
+      end
       if local_connection?
         # Execute locally. raise_spawn_errors: #704 - a spawn failure must
         # reach #run_and_capture_result as a raised error, not as a fake

@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [build with every argv-bearing option] ************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "[\"buildx\", \"build\", \"--progress\", \"plain\", \"--file\", \"<WORK>/context/Dockerfile\", \"--cache-from\", \"cache/one:v1\", \"--pull\", \"--network\", \"host\", \"--no-cache\", \"--add-host\", \"host-a:10.0.0.1\", \"--add-host\", \"host-b:10.0.0.2\", \"--build-arg\", \"COUNT=5\", \"--build-arg\", \"FLAG=true\", \"--build-arg\", \"WITH_NULL=None\", \"--target\", \"builder\", \"--platform\", \"linux/amd64\", \"--platform\", \"linux/arm64\", \"--shm-size\", \"134217728\", \"--label\", \"a=one\", \"--label\", \"b=two\", \"--secret\", \"id=file-one,type=file,src=<WORK>/secret.txt\", \"--secret\", \"id=env-one,type=env,env=None\", \"--output\", \"type=local,dest=<WORK>/out\", \"--output\", \"type=image,\\\"name=other/image:v1,second/image:v2\\\",push=true\", \"--output\", \"type=image,name=example/image:fromname\", \"--\", \"<WORK>/context\"]"
+}
+
+TASK [a bad shm_size fails before the buildx plugin gate] **********************
+[ERROR]: Task failed: Module failed: Failed to convert shm_size to bytes: human_to_bytes() failed to convert 12X (unit = X). The suffix must be one of Y, Z, E, P, T, G, M, K, B
+Origin: <WORK>/playbook.yml:57:7
+
+55     # ImageBuilder.__init__ converts shm_size BEFORE its buildx gate, so a
+56     # bad value masks both a missing buildx plugin and a nonexistent path.
+57     - name: 'a bad shm_size fails before the buildx plugin gate'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to convert shm_size to bytes: human_to_bytes() failed to convert 12X (unit = X). The suffix must be one of Y, Z, E, P, T, G, M, K, B"}
+...ignoring
+
+TASK [env secrets need buildx 0.6.0] *******************************************
+[ERROR]: Task failed: Module failed: The Docker buildx plugin has version 0.5.0, but 0.6.0 is needed for secrets of type=env and type=value
+Origin: <WORK>/playbook.yml:68:7
+
+66
+67     # The buildx-version gates run right after the plugin scan.
+68     - name: 'env secrets need buildx 0.6.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The Docker buildx plugin has version 0.5.0, but 0.6.0 is needed for secrets of type=env and type=value"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

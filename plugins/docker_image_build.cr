@@ -3,10 +3,10 @@
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
-require "../src/krikri/plugin_helpers/docker_ref"
 require "../src/krikri/plugin_helpers/docker_client"
 require "../src/krikri/plugin_helpers/docker_cli_probe"
 require "../src/krikri/plugin_helpers/docker_common_args"
+require "../src/krikri/plugin_helpers/docker_image_build_args"
 
 module Krikri
   # docker_image_build plugin - builds a Docker image via the `docker
@@ -28,14 +28,16 @@ module Krikri
   # nocache (bool), args (dict, build-args), target, platform (list),
   # labels (dict), rebuild (never (default) / always), check_mode.
   #
-  # Not implemented as build features (secrets, outputs, etc_hosts,
-  # shm_size): advanced buildx-output/secret-passing features with no
-  # bearing on the common "build an image from a Dockerfile" case -
-  # but their AnsibleModule VALIDATION surface is fully implemented
-  # below (required/choices/type conversion/sub-spec required_if/
-  # mutually_exclusive/no_log censoring), because Ansible runs all
-  # of it in AnsibleModule setup BEFORE the module body's buildx probe
-  # and path checks.
+  # etc_hosts (--add-host), shm_size (--shm-size via human_to_bytes),
+  # secrets (--secret; type=value rides a random environ_update variable
+  # exactly like real) and outputs (--output, including real's
+  # auto-appended type=image entry) are implemented as build features
+  # (issue #2597: krikri used to drop them and always pass --tag, which
+  # diverged from real's recorded `command` on every such task) - as is
+  # ImageBuilder.__init__'s own validation surface: the shm_size
+  # conversion (before the buildx gate), the buildx-version gates for
+  # env/value secrets and multi-output builds, the path/dockerfile
+  # checks, and the tag-validity / digest-name checks in real's order.
   class DockerImageBuildPlugin < BasePlugin
     include PluginHelpers::AnsibleArgValidation
     # Ansible module's argument_spec (community.docker docker_image_build.py
@@ -128,6 +130,10 @@ module Krikri
     NO_LOG_SUBOPTIONS = {"secrets" => ["value"], "outputs" => [] of String}
 
     @no_log_values = [] of String
+    # The shm_size converted to bytes by convert_to_bytes (nil when the
+    # param is absent); add_args appends --shm-size only when non-zero,
+    # like real's `if self.shm_size:`.
+    @shm_size_bytes : Int128? = nil
 
     # Real registered-result key order (live-verified vs ansible-core
     # 2.19.11 + community.docker 5.2.1 driving a real BuildKit builder -
@@ -173,6 +179,16 @@ module Krikri
         return probe_failure_result(failure)
       end
 
+      # convert_to_bytes(shm_size) runs in ImageBuilder.__init__'s FIRST
+      # block of assignments - before the buildx gate, even before the
+      # __init__'s super().__init__() side effects matter - so a bad
+      # shm_size fails here ahead of every other module-body check
+      # (live-verified vs ansible-playbook 2.21.6: the convert error
+      # masks both a missing buildx plugin and a nonexistent path).
+      if err = convert_shm_size
+        return err
+      end
+
       # Real's ImageBuilder.__init__ gates on the buildx CLI plugin
       # BEFORE any path/tag validation and before any Engine-API use:
       # `docker info --format '{{ json . }}'`, then a scan of
@@ -180,8 +196,43 @@ module Krikri
       # but no buildx plugin fails right here ("Docker CLI <cli> does
       # not have the buildx plugin installed", plain fail_json shape)
       # instead of reaching the image lookup or the build.
-      if failure = PluginHelpers::DockerCliProbe.buildx_check(->(cmd : String) { remote_exec(cmd) }, probe.cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
+      buildx = PluginHelpers::DockerCliProbe.buildx_version(->(cmd : String) { remote_exec(cmd) }, probe.cli, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
+      if failure = buildx.failure
         return probe_failure_result(failure)
+      end
+      # `buildx["Version"].lstrip("v")` raises inside __init__ on a
+      # missing key (KeyError) or a non-string Version (AttributeError),
+      # escaping the module's DockerException catch as a module_crash.
+      buildx_version = buildx.version
+      if buildx_version.nil?
+        return PluginResult.module_crash(buildx.crash || "", key_order: FATAL_MODULE_KEY_ORDER, include_detail: false)
+      end
+
+      # The buildx-version gates __init__ runs right after the plugin
+      # scan (version = plugin Version lstrip("v")): env/value secrets
+      # need buildx >= 0.6.0, more than one output needs >= 0.13.0. A
+      # version whose components pair a str with an int at the first
+      # difference crashes the LooseVersion compare in real (a
+      # module_crash), which #loose_version_compare reports as a detail.
+      secrets = parsed_dict_list("secrets")
+      if secrets.any? { |secret| %w[env value].includes?(secret["type"]?.try(&.as_s?) || "") }
+        compare = PluginHelpers::DockerImageBuildArgs.loose_version_compare(buildx_version, "0.6.0")
+        if crash = compare[1]
+          return PluginResult.module_crash(crash, key_order: FATAL_MODULE_KEY_ORDER, include_detail: false)
+        end
+        if compare[0]
+          return PluginResult.new(changed: false, failed: true, msg: "The Docker buildx plugin has version #{buildx_version}, but 0.6.0 is needed for secrets of type=env and type=value")
+        end
+      end
+      outputs = parsed_dict_list("outputs")
+      if outputs.size > 1
+        compare = PluginHelpers::DockerImageBuildArgs.loose_version_compare(buildx_version, "0.13.0")
+        if crash = compare[1]
+          return PluginResult.module_crash(crash, key_order: FATAL_MODULE_KEY_ORDER, include_detail: false)
+        end
+        if compare[0]
+          return PluginResult.new(changed: false, failed: true, msg: "The Docker buildx plugin has version #{buildx_version}, but 0.13.0 is needed to specify more than one output")
+        end
       end
 
       path = @params["path"]?.to_s
@@ -189,14 +240,45 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: "\"#{path}\" is not an existing directory")
       end
 
-      dockerfile = @params["dockerfile"]?
+      dockerfile = @params["dockerfile"]?.presence
       if dockerfile && !remote_file_exists?(File.join(path, dockerfile))
         return PluginResult.new(changed: false, failed: true, msg: "\"#{File.join(path, dockerfile)}\" is not an existing file")
       end
 
-      name = @params["name"]?.to_s
-      ref_name, default_tag = PluginHelpers::DockerRef.split(name)
-      tag = @params["tag"]? || default_tag
+      raw_name = @params["name"]?.to_s
+      final_tag = @params["tag"]? || "latest"
+      # __init__'s tag/digest block, in real's order: the tag PARAM
+      # (default latest) must be a valid tag (empty allowed), the name
+      # must not BE a digest; then name's own :tag/@digest takes
+      # precedence over the tag param (parse_repository_tag), and the
+      # resulting tag must not be a digest either.
+      unless PluginHelpers::DockerImageBuildArgs.valid_tag?(final_tag, allow_empty: true)
+        return PluginResult.new(changed: false, failed: true, msg: "\"#{final_tag}\" is not a valid docker tag")
+      end
+      if PluginHelpers::DockerImageBuildArgs.image_name_id?(raw_name)
+        return PluginResult.new(changed: false, failed: true, msg: "Image name must not be a digest")
+      end
+      ref_name, name_tag = PluginHelpers::DockerImageBuildArgs.parse_repository_tag(raw_name)
+      final_tag = name_tag if name_tag && !name_tag.empty?
+      if PluginHelpers::DockerImageBuildArgs.image_name_id?(final_tag)
+        return PluginResult.new(changed: false, failed: true, msg: "Image name must not contain a digest, but have a tag")
+      end
+
+      # __init__'s outputs fix-up: an image-type output without a name
+      # gets [name:tag]; if no image output carries name:tag, one is
+      # appended (failing on buildx < 0.13.0, which supports only one
+      # output). The normalized list is what add_args renders - real's
+      # add_args reads the post-fix-up self.outputs, which is how the
+      # appended --output reaches the recorded command.
+      normalized = PluginHelpers::DockerImageBuildArgs.normalize_outputs(outputs, "#{ref_name}:#{final_tag}", buildx_version)
+      if crash = normalized[:crash]
+        return PluginResult.module_crash(crash, key_order: FATAL_MODULE_KEY_ORDER, include_detail: false)
+      end
+      if error = normalized[:error]
+        return PluginResult.new(changed: false, failed: true, msg: error)
+      end
+      outputs = normalized[:outputs]
+      tag = final_tag
       rebuild = @params["rebuild"]? || "never"
       check_mode = true?(@params["_ansible_check_mode"]?)
 
@@ -232,7 +314,7 @@ module Krikri
       # true with no msg.
       return no_build_result(existing_image || JSON.parse("{}"), changed: true) if check_mode
 
-      args = build_args(ref_name, tag, path)
+      args, environ_update = PluginHelpers::DockerImageBuildArgs.argv(@params, ref_name, tag, path, @shm_size_bytes, outputs)
       # Real runs the build through call_cli, i.e.
       # self._cli_base + args - the CLI binary with `--host
       # <docker_host>` in front (see DockerCliProbe.base_args), the same
@@ -240,7 +322,12 @@ module Krikri
       # `command` stays the bare buildx argv: real's fail_json/exit_json
       # records `command=args`, without the base args.
       build_cmd = PluginHelpers::DockerCliProbe.base_command(@params["docker_cli"]?, PluginHelpers::DockerClient.resolved_docker_host(@params), @params["cli_context"]?, @params)
-      build_result = remote_exec("#{build_cmd} #{args.map { |arg| shell_quote(arg) }.join(" ")}")
+      build_line = "#{build_cmd} #{args.map { |arg| shell_quote(arg) }.join(" ")}"
+      # call_cli(environ_update=...) for type=value secrets hands the value
+      # to the buildx process's own environment. Passing it through
+      # #remote_exec's child environment keeps it out of the command string,
+      # where any local `ps` could read it.
+      build_result = remote_exec(build_line, extra_env: environ_update)
 
       unless build_result[:exit_code] == 0
         result = PluginResult.new(changed: false, failed: true,
@@ -774,67 +861,29 @@ module Krikri
       msg
     end
 
-    # The buildx argv EXACTLY as Ansible's module builds it (the same list
-    # real registers under `command`) - unquoted here; shell quoting for
-    # #remote_exec happens at the call site.
-    private def build_args(ref_name : String, tag : String, path : String) : Array(String)
-      args = ["buildx", "build", "--progress", "plain", "--tag", "#{ref_name}:#{tag}"]
+    # __init__'s shm_size block: convert_to_bytes(shm_size) - a bad value
+    # fails with the human_to_bytes wording BEFORE the buildx gate.
+    private def convert_shm_size : PluginResult?
+      raw = @params["shm_size"]?
+      return nil unless raw
+      value, error = PluginHelpers::DockerImageBuildArgs.human_to_bytes(raw)
+      return PluginResult.new(changed: false, failed: true, msg: "Failed to convert shm_size to bytes: #{error}") if error
+      @shm_size_bytes = value
+      nil
+    end
 
-      if dockerfile = @params["dockerfile"]?
-        args << "--file" << File.join(path, dockerfile)
-      end
-      each_list_param("cache_from") { |v| args << "--cache-from" << v }
-      args << "--pull" if true?(@params["pull"]?)
-      if network = @params["network"]?
-        args << "--network" << network
-      end
-      args << "--no-cache" if true?(@params["nocache"]?)
-      each_dict_param("args") { |k, v| args << "--build-arg" << "#{k}=#{v}" }
-      if target = @params["target"]?
-        args << "--target" << target
-      end
-      each_list_param("platform") { |v| args << "--platform" << v }
-      each_dict_param("labels") { |k, v| args << "--label" << "#{k}=#{v}" }
-
-      args << "--" << path
-      args
+    # The dict elements of a list-of-dict param (secrets/outputs) as
+    # typed hashes; a non-list/non-dict value contributes no elements
+    # (validation already rejected the non-dict-element shapes, and the
+    # string-element shapes by the time the build runs).
+    private def parsed_dict_list(param : String) : Array(Hash(String, JSON::Any))
+      raw = @params[param]?
+      return [] of Hash(String, JSON::Any) unless raw
+      parse_list_param(raw).compact_map(&.as_h?)
     end
 
     private def json_string_array(values : Array(String)) : JSON::Any
       JSON::Any.new(values.map { |value| JSON::Any.new(value) })
-    end
-
-    private def each_list_param(key : String, &) : Nil
-      raw = @params[key]?
-      return unless raw
-
-      # ONLY valid JSON - never a Python-repr repair pass: a value that
-      # merely LOOKS like a container is a plain STRING in
-      # ansible-core (live-verified vs ansible-playbook 2.19.11, see
-      # apt.cr's parse_package_names). A whole-value `{{ list_var }}`
-      # container arg arrives as the double-quoted JSON the wire
-      # serialized it to (see substitute_task_params's whole-single-span
-      # comment).
-      values = begin
-        JSON.parse(raw).as_a.map(&.as_s)
-      rescue
-        [raw]
-      end
-
-      values.each { |v| yield v }
-    end
-
-    private def each_dict_param(key : String, &) : Nil
-      raw = @params[key]?
-      return unless raw
-
-      hash = begin
-        JSON.parse(raw).as_h
-      rescue
-        return
-      end
-
-      hash.each { |k, v| yield k, v.to_s }
     end
 
     private def shell_quote(str : String) : String

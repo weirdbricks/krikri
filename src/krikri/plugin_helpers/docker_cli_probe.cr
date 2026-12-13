@@ -535,12 +535,58 @@ module Krikri
       #   information. Are you maybe using podman instead of docker?".
       # The plugin-version comparisons real does next (LooseVersion vs
       # 0.6.0 for secrets of type=env/value, vs 0.13.0 for more than one
-      # output) never fire here: secrets/outputs are rejected by the
-      # plugin's unsupported-parameters validation before this runs.
+      # output) fire in docker_image_build's own #buildx_version caller
+      # (issue #2597: secrets/outputs are implemented there now, so the
+      # version gates are live).
       def self.buildx_check(run : Runner, cli : String, docker_host : String?, cli_context : String?, params : Hash(String, String) = {} of String => String) : Failure?
         check = plugin_check(run, cli, docker_host, cli_context, "buildx", params)
         return check if check
         nil
+      end
+
+      # buildx's result record for docker_image_build: the Failure the
+      # plugin gate produces (nil when buildx is present) plus the
+      # plugin's Version with leading "v"s stripped (real's
+      # `buildx["Version"].lstrip("v")`). `buildx["Version"]` on a plugin
+      # dict without the key raises KeyError, and a non-string Version
+      # raises AttributeError on .lstrip; both escape the module's
+      # DockerException catch as a module_crash, so the record carries
+      # that exception's own text (verified vs a stub CLI: the shapes are
+      # `'Version'` and `'NoneType' object has no attribute 'lstrip'`).
+      record BuildxResult, failure : Failure?, version : String?, crash : String?
+
+      def self.buildx_version(run : Runner, cli : String, docker_host : String?, cli_context : String?, params : Hash(String, String) = {} of String => String) : BuildxResult
+        payload = plugin_info(run, cli, docker_host, cli_context, params)
+        return BuildxResult.new(payload, nil, nil) if payload.is_a?(Failure)
+        _info, client_info = payload
+
+        plugins = client_info.as_h["Plugins"]?
+        plugins = nil unless plugins && plugins.raw.is_a?(Array)
+        found = plugins.try(&.as_a.find do |plugin|
+          next false unless plugin.raw.is_a?(Hash)
+          plugin.as_h["Name"]?.try(&.as_s?) == "buildx"
+        end)
+        return BuildxResult.new(plain_failure("Docker CLI #{cli} does not have the buildx plugin installed"), nil, nil) unless found
+
+        plugin = found.as_h
+        return BuildxResult.new(nil, nil, "'Version'") unless plugin.has_key?("Version")
+        version = plugin["Version"].as_s?
+        return BuildxResult.new(nil, version.lstrip('v'), nil) if version
+        BuildxResult.new(nil, nil, lstrip_crash_detail(plugin["Version"]))
+      end
+
+      # `buildx["Version"].lstrip("v")`'s AttributeError text, per the JSON
+      # value's Python type.
+      private def self.lstrip_crash_detail(raw : JSON::Any) : String
+        kind = case raw.raw
+               when Nil     then "NoneType"
+               when Bool    then "bool"
+               when Int64   then "int"
+               when Float64 then "float"
+               when Array   then "list"
+               else              "dict"
+               end
+        "'#{kind}' object has no attribute 'lstrip'"
       end
 
       # The `docker info` payload behind #plugin_check, or the Failure
