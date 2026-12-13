@@ -1,0 +1,97 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - ansible.builtin.dpkg_selections: {selection: hold}
+      register: r_both_missing_name
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "bothmissing_nameonly={{ r_both_missing_name | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: null
+        selection: hold
+      register: r_null_name
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "null_name={{ r_null_name | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: fakepkg
+        selection: null
+      register: r_null_sel
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "null_sel={{ r_null_sel | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: fakepkg
+        selection: 123
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_int_sel
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "int_sel={{ r_int_sel | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: 123
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_int_name
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "int_name={{ r_int_name | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: {a: 1}
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_dict_name
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "dict_name={{ r_dict_name | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: [fakepkg]
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_list_name
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "list_name={{ r_list_name | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: fakepkg
+        selection: [hold]
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_list_sel
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "list_sel={{ r_list_sel | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: fakepkg
+        selection: false
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_bool_sel
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "bool_sel={{ r_bool_sel | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: unknownpkg
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_unknown
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "unknown={{ r_unknown | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: emptyout
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_emptyout
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "emptyout={{ r_emptyout | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: onearg
+        selection: hold
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log"}
+      register: r_onearg
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "onearg={{ r_onearg | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: "$KRIKRI_CASE_PKG"
+        selection: install
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log", KRIKRI_CASE_PKG: fakepkg}
+      register: r_expand
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "expand={{ r_expand | to_json }}"}
+    - ansible.builtin.dpkg_selections:
+        name: fakepkg
+        selection: install
+      environment: {PATH: "./fakebin:/usr/bin:/bin", DPKG_LOG: "./dpkg.log", FAKE_SET_FAIL: "3"}
+      register: r_setfail
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "setfail={{ r_setfail | to_json }}"}
