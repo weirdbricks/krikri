@@ -7174,6 +7174,25 @@ module Krikri
       hash["_ansible_task_error_msg_only"] = JSON::Any.new(true)
       hash["_ansible_register_changed"] = JSON::Any.new(false)
       inner = detail[DEBUG_VAR_EXPRESSION_PREFIX.size..]
+      # A trust refusal is raised by evaluate_expression against the argument
+      # itself, so its second and third chain records both sit at the var:
+      # value token (real's obj is the finalized value carrying that
+      # Origin). There is no deeper variable-definition record to look for.
+      if inner == ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE
+        origin = hash["_ansible_debug_untrusted_origin"]?.try(&.as_s?)
+        if !origin && (raw_var = task.params["var"]?) &&
+           (bare = raw_var.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\z/))
+          # A bare reference whose target value is itself a template renders
+          # to an untrusted string; real blames that value's declaration.
+          origin = ResultDisplay.variable_definition_origin(task.source_file, bare[1])
+        end
+        origin ||= ResultDisplay.task_param_value_origin(task, "var") ||
+                   ResultDisplay.module_defaults_param_value_origin(task, task.module_name || "debug", "var")
+        return unless origin
+        hash["_ansible_var_chain_inner"] = JSON::Any.new(inner)
+        hash["_ansible_var_chain_origin"] = JSON::Any.new(origin)
+        return
+      end
       origin = undef_chain_origin_block(task, inner)
       return unless origin
       hash["_ansible_var_chain_inner"] = JSON::Any.new(inner)

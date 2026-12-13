@@ -2381,11 +2381,22 @@ module Krikri
       if msg.starts_with?(DEBUG_VAR_EXPRESSION_PREFIX) &&
          source_task.module_name.try { |name| name.split(".").last == "debug" }
         inner = result["_ansible_var_chain_inner"]?.try(&.as_s?)
+        chain_origin = result["_ansible_var_chain_origin"]?.try(&.as_s?)
+        mid_origin = if inner == UNTRUSTED_EXPRESSION_MESSAGE && chain_origin
+                       # A trust refusal points both records at the value whose
+                       # own template built the untrusted string.
+                       chain_origin
+                     else
+                       task_param_value_origin(source_task, "var")
+                     end
         cause = ErrorBlock::Node.new(inner ? "Error while resolving `var` expression." : msg,
-          source_context: task_param_value_origin(source_task, "var"))
+          source_context: mid_origin)
         if inner
-          cause = cause.with_chain(ErrorBlock::DIRECT_CAUSE, true,
-            ErrorBlock::Node.new(inner, source_context: result["_ansible_var_chain_origin"]?.try(&.as_s?)))
+          leaf = ErrorBlock::Node.new(inner, source_context: chain_origin)
+          # TemplateTrustCheckFailedError carries this help paragraph, which
+          # real prints after the chain block (live-verified vs 2.21.6).
+          leaf.help_text = UNTRUSTED_EXPRESSION_HELP if inner == UNTRUSTED_EXPRESSION_MESSAGE
+          cause = cause.with_chain(ErrorBlock::DIRECT_CAUSE, true, leaf)
         end
         ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
           .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
@@ -2554,13 +2565,18 @@ module Krikri
     # the var: line only when no matching element line exists.
     private def self.emit_debug_template_error_warning(task : Task?, result : JSON::Any, loop_item : JSON::Any? = nil) : Nil
       return unless task && (hash = result.as_h?)
+      # The executor captured the finalized value's own Origin when the raw
+      # argument was a bare reference to a trusted variable (`var: "{{ foo }}"`
+      # evaluates bar and blames foo's declaration); real's marker uses that,
+      # not the var: render site.
+      preferred_origin = hash["_ansible_debug_var_origin"]?.try(&.as_s?)
       hash.each_value do |value|
         next unless (text = value.as_s?) && (m = text.match(/\A<< error (\d+) - (.*) >>\z/))
         path = task.source_file
         next unless path && task.source_line > 0 && File.file?(path)
         lines = File.read_lines(path)
-        origin = nil
-        if item_text = loop_item.try(&.as_s?)
+        origin = preferred_origin
+        if !origin && (item_text = loop_item.try(&.as_s?))
           origin = loop_item_origin(path, lines, task.source_line - 1, item_text)
         end
         unless origin
@@ -2962,6 +2978,79 @@ module Krikri
     # VarSubstitutor#current_task_param), use param_value_origin.
     def self.task_param_value_origin(task : Task, key : String) : String?
       param_value_origin(task.source_file, task.source_line, key)
+    end
+
+    # The Origin of a variable's own `name:` declaration. Real attributes a
+    # trust refusal to the value that built the untrusted string, so a bare
+    # `var: "{{ tmpl }}"` whose target value is itself a template points here
+    # rather than at the var: line (live-verified vs 2.21.6).
+    def self.variable_definition_origin(path : String?, name : String) : String?
+      return nil unless path && File.file?(path)
+      File.read_lines(path).each_with_index do |line, idx|
+        next unless match = line.match(/^\s*#{Regex.escape(name)}:\s*(\S.*)$/)
+        return ErrorBlock.origin_context(path, idx + 1, match.begin(1) + 1)
+      end
+      nil
+    end
+
+    # The Origin of a param supplied by `module_defaults:` rather than by the
+    # task itself. A `var: "{{ 'foo' }}"` default is still module args to
+    # ansible, so the trust refusal's chain points at the default's value
+    # token in the playbook, not at the task that consumed it (live-verified
+    # vs 2.21.6). Best-effort source scan like the other Origin helpers.
+    def self.module_defaults_param_value_origin(task : Task, module_name : String, key : String) : String?
+      path = task.source_file
+      return nil unless path && File.file?(path)
+      lines = File.read_lines(path)
+      short = module_name.split(".").last
+      names = [short, "ansible.builtin.#{short}", "ansible.legacy.#{short}"]
+      best = nil.as(Tuple(Int32, Int32)?)
+      idx = 0
+      while idx < lines.size
+        header = lines[idx].match(/^(\s*)module_defaults:\s*$/)
+        unless header
+          idx += 1
+          next
+        end
+        md_indent = header[1].size
+        j = idx + 1
+        while j < lines.size
+          line = lines[j]
+          indent = line.size - line.lstrip.size
+          break if !line.strip.empty? && indent <= md_indent
+          mod = line.match(/^\s*([A-Za-z0-9_.]+):\s*$/)
+          if mod && names.includes?(mod[1])
+            mod_indent = indent
+            k = j + 1
+            while k < lines.size
+              param_line = lines[k]
+              param_indent = param_line.size - param_line.lstrip.size
+              break if !param_line.strip.empty? && param_indent <= mod_indent
+              if positions = mapping_key_positions(param_line, key)
+                col = positions[1]
+                while col < param_line.size && param_line[col] == ' '
+                  col += 1
+                end
+                candidate = {k, col}
+                # The nearest declaration above the task is the one ansible
+                # folded in; a later play's defaults must not win.
+                if k < task.source_line - 1
+                  if (current = best).nil? || k > current[0]
+                    best = candidate
+                  end
+                elsif best.nil?
+                  best = candidate
+                end
+              end
+              k += 1
+            end
+          end
+          j += 1
+        end
+        idx = j
+      end
+      return nil unless best
+      ErrorBlock.origin_context(path, best[0] + 1, best[1] + 1)
     end
 
     # *text* is the raw value being rendered when the caller knows it: a

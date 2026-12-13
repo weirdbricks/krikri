@@ -1,0 +1,190 @@
+
+PLAY [untrusted var templates] *************************************************
+
+TASK [literal expression] ******************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6     tmpl_value: "{{ 'x' }}"
+7   tasks:
+8     - name: literal expression
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: literal expression
+ 9       debug:
+10         var: "{{ 'foo' }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: literal expression
+ 9       debug:
+10         var: "{{ 'foo' }}"
+                ^ column 14
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [filter expression] *******************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:12:7
+
+10         var: "{{ 'foo' }}"
+11       ignore_errors: true
+12     - name: filter expression
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: filter expression
+13       debug:
+14         var: "{{ foo | upper }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:14:14
+
+12     - name: filter expression
+13       debug:
+14         var: "{{ foo | upper }}"
+                ^ column 14
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [trusted bare template] ***************************************************
+ok: [localhost] => {
+    "bar": "<< error 1 - 'bar' is undefined >>"
+}
+
+TASK [bare variable] ***********************************************************
+ok: [localhost] => {
+    "foo": "bar"
+}
+
+TASK [literal word] ************************************************************
+ok: [localhost] => {
+    "sometext": "<< error 1 - 'sometext' is undefined >>"
+}
+
+TASK [template-valued variable] ************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25         var: "sometext"
+26       ignore_errors: true
+27     - name: template-valued variable
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression.
+Origin: <WORK>/playbook.yml:6:17
+
+4   vars:
+5     foo: bar
+6     tmpl_value: "{{ 'x' }}"
+                  ^ column 17
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:6:17
+
+4   vars:
+5     foo: bar
+6     tmpl_value: "{{ 'x' }}"
+                  ^ column 17
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Encountered untrusted template or expression."}
+...ignoring
+
+TASK [templated msg control] ***************************************************
+ok: [localhost] => {
+    "msg": "bar"
+}
+
+PLAY [module defaults var] *****************************************************
+
+TASK [defaults var] ************************************************************
+[ERROR]: Task failed: Error while resolving `var` expression: Encountered untrusted template or expression.
+
+Task failed.
+Origin: <WORK>/playbook.yml:42:7
+
+40       var: "{{ 'foo' }}"
+41   tasks:
+42     - name: defaults var
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving `var` expression.
+Origin: <WORK>/playbook.yml:40:12
+
+38   module_defaults:
+39     debug:
+40       var: "{{ 'foo' }}"
+              ^ column 12
+
+<<< caused by >>>
+
+Encountered untrusted template or expression.
+Origin: <WORK>/playbook.yml:40:12
+
+38   module_defaults:
+39     debug:
+40       var: "{{ 'foo' }}"
+              ^ column 12
+
+Templates and expressions must be defined by trusted sources such as playbooks or roles, not untrusted sources such as module results.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error while resolving `var` expression: Encountered untrusted template or expression."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'bar' is undefined
+Origin: <WORK>/playbook.yml:5:10
+
+3   gather_facts: false
+4   vars:
+5     foo: bar
+           ^ column 10
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'sometext' is undefined
+Origin: <WORK>/playbook.yml:25:14
+
+23     - name: literal word
+24       debug:
+25         var: "sometext"
+                ^ column 14
+

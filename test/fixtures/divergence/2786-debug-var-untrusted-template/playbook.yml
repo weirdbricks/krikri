@@ -1,0 +1,44 @@
+- name: untrusted var templates
+  hosts: localhost
+  gather_facts: false
+  vars:
+    foo: bar
+    tmpl_value: "{{ 'x' }}"
+  tasks:
+    - name: literal expression
+      debug:
+        var: "{{ 'foo' }}"
+      ignore_errors: true
+    - name: filter expression
+      debug:
+        var: "{{ foo | upper }}"
+      ignore_errors: true
+    - name: trusted bare template
+      debug:
+        var: "{{ foo }}"
+      ignore_errors: true
+    - name: bare variable
+      debug:
+        var: foo
+    - name: literal word
+      debug:
+        var: "sometext"
+      ignore_errors: true
+    - name: template-valued variable
+      debug:
+        var: "{{ tmpl_value }}"
+      ignore_errors: true
+    - name: templated msg control
+      debug:
+        msg: "{{ foo }}"
+
+- name: module defaults var
+  hosts: localhost
+  gather_facts: false
+  module_defaults:
+    debug:
+      var: "{{ 'foo' }}"
+  tasks:
+    - name: defaults var
+      debug: {}
+      ignore_errors: true
