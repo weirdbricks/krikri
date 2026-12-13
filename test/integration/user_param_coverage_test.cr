@@ -24,7 +24,7 @@ require "file_utils"
 # real account database, and every command the plugin would issue is
 # genuinely constructed and observed, not shape-matched.
 
-private def with_user_shims(passwd : String, shadow : String, group : String, &)
+private def with_user_shims(passwd : String, shadow : String, group : String, echo : Bool = false, &)
   dir = File.join(Dir.tempdir, "krikri-user-param-#{Random.rand(1_000_000)}")
   log = File.join(dir, "calls.log")
   fake_passwd = File.join(dir, "passwd")
@@ -47,6 +47,7 @@ private def with_user_shims(passwd : String, shadow : String, group : String, &)
     File.write(File.join(shim, name), <<-'SHIM')
       #!/bin/sh
       echo "$(basename $0) $*" >> "$KRIKRI_USER_LOG"
+      if [ -n "$KRIKRI_USER_ECHO" ]; then echo "$(basename $0) $*"; fi
       exit 0
     SHIM
   end
@@ -60,6 +61,9 @@ private def with_user_shims(passwd : String, shadow : String, group : String, &)
         ;;
       group)
         if [ -n "$key" ]; then grep "^$key:" "$KRIKRI_FAKE_GROUP"; else cat "$KRIKRI_FAKE_GROUP"; fi
+        ;;
+      shadow)
+        if [ -n "$key" ]; then grep "^$key:" "$KRIKRI_FAKE_SHADOW"; else cat "$KRIKRI_FAKE_SHADOW"; fi
         ;;
     esac
   SHIM
@@ -83,8 +87,9 @@ private def with_user_shims(passwd : String, shadow : String, group : String, &)
     "KRIKRI_FAKE_PASSWD" => fake_passwd,
     "KRIKRI_FAKE_SHADOW" => fake_shadow,
     "KRIKRI_FAKE_GROUP"  => fake_group,
-  }.to_json
-  yield env, log
+  }
+  env["KRIKRI_USER_ECHO"] = "1" if echo
+  yield env.to_json, log
 ensure
   FileUtils.rm_rf(dir) if dir
   # The modify path really mkdir -p's the (fake) relocated home.
@@ -209,15 +214,23 @@ describe "user plugin - parameter coverage" do
     end
 
     it "uses the skeleton dir as the copy source when the modify path creates a relocated home" do
-      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
-        result = PluginSpecHelper.run("user", {
-          "name" => EXISTING_USER, "home" => NEW_HOME,
-          "skeleton" => "/etc/skel.custom", "_environment" => env,
-        })
-        expect_ok(result)
-        cp = call_for(log, "cp")
-        cp.must_include("/etc/skel.custom")
-        cp.must_include(NEW_HOME)
+      # real's create_homedir only copytree()s a skeleton that really
+      # exists (else os.makedirs), so the shim world needs a real dir.
+      skel = File.join(Dir.tempdir, "krikri-user-skel-#{Random.rand(1_000_000)}")
+      Dir.mkdir(skel)
+      begin
+        with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, EXISTING_GROUP) do |env, log|
+          result = PluginSpecHelper.run("user", {
+            "name" => EXISTING_USER, "home" => NEW_HOME,
+            "skeleton" => skel, "_environment" => env,
+          })
+          expect_ok(result)
+          cp = call_for(log, "cp")
+          cp.must_include(skel)
+          cp.must_include(NEW_HOME)
+        end
+      ensure
+        FileUtils.rm_rf(skel)
       end
     end
   end
@@ -447,6 +460,121 @@ describe "user plugin - parameter coverage" do
         })
         expect_ok(result)
         call_for(log, "luserdel").must_include("-r")
+      end
+    end
+  end
+
+  # Issue #2579: the create path's argv and the module-result values that
+  # surround it, live-verified against ansible-core 2.21.6's generic
+  # User.create_user_useradd + main().
+  describe "create argv, no_log and issue #2579 shapes" do
+    it "emits expires/inactive/password before the create_home branch and censors the hash" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP, echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name"                            => "shim-new",
+          "expires"                         => "1893456000",
+          "password_expire_account_disable" => "30",
+          "password"                        => "$6$salt$hash",
+          "_environment"                    => env,
+        })
+        expect_ok(result)
+        # real: useradd -e 2030-01-01 -f 30 -p <hash> -m <name>, and
+        # exit_json's remove_values turns the hash into eight stars.
+        result["stdout"].as_s.must_equal("useradd -e 2030-01-01 -f 30 -p ******** -m shim-new\n")
+        result["stdout"].as_s.wont_include("$6$salt$hash")
+        result["password"].as_s.must_equal("NOT_LOGGING_PASSWORD")
+      end
+    end
+
+    it "keeps an empty-string password as a given value (`is not None`)" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP, echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name" => "shim-new", "password" => "", "_environment" => env,
+        })
+        expect_ok(result)
+        result["password"].as_s.must_equal("NOT_LOGGING_PASSWORD")
+        result["stdout"].as_s.must_include("-p")
+      end
+    end
+
+    it "appends uid_min/uid_max as -K flags after -r" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP, echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name" => "shim-svc", "uid_min" => "1000", "uid_max" => "2000",
+          "system" => "true", "_environment" => env,
+        })
+        expect_ok(result)
+        result["stdout"].as_s.must_equal("useradd -m -r -K UID_MIN=1000 -K UID_MAX=2000 shim-svc\n")
+      end
+    end
+
+    it "turns a native boolean expires: into time.gmtime(true)'s 1970-01-01" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP, echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name"         => "shim-new",
+          "expires"      => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(true).to_json,
+          "_environment" => env,
+        })
+        expect_ok(result)
+        result["stdout"].as_s.must_include("-e 1970-01-01")
+      end
+    end
+
+    it "fails an expires: beyond the platform time_t with real's __init__ wording" do
+      result = PluginSpecHelper.run("user", {
+        "name"    => "shim-new",
+        "expires" => Krikri::NON_STRING_PARAM_PREFIX + JSON::Any.new(1.0e20).to_json,
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Invalid value for 'expires' None: timestamp out of range for platform time_t")
+    end
+
+    it "accumulates the local create tail's stdout (luseradd, lchage, lgroupmod)" do
+      with_user_shims(NO_USER, NO_SHADOW, "root:x:0:\n", echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name" => "shim-new", "local" => "true", "groups" => "root",
+          "expires" => "1893456000", "_environment" => env,
+        })
+        expect_ok(result)
+        result["stdout"].as_s.must_equal(
+          "luseradd shim-new\nlchage -E 21915 shim-new\nlgroupmod -M shim-new root\n")
+      end
+    end
+
+    it "keeps a whitespace-only groups: entry as the empty group (and fails it)" do
+      result = PluginSpecHelper.run("user", {
+        "name" => "shim-new", "groups" => " ",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Group  does not exist")
+    end
+
+    it "fails an empty-string group: like real's `is not None` check" do
+      result = PluginSpecHelper.run("user", {
+        "name" => "shim-new", "group" => "",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["msg"].as_s.must_equal("Group  does not exist")
+    end
+
+    it "resolves a numeric groups: gid to the group NAME for usermod" do
+      with_user_shims(EXISTING_PASSWD, EXISTING_SHADOW, "sudo:x:27:\n", echo: true) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name" => EXISTING_USER, "groups" => "27", "_environment" => env,
+        })
+        expect_ok(result)
+        result["stdout"].as_s.must_equal("usermod -G sudo shim-user\n")
+      end
+    end
+
+    it "fails home: '' in create_homedir with Python's ENOENT wording" do
+      with_user_shims(NO_USER, NO_SHADOW, NO_GROUP) do |env, _log|
+        result = PluginSpecHelper.run("user", {
+          "name" => "shim-new", "home" => "", "_environment" => env,
+        })
+        result["failed"].as_bool.must_equal(true)
+        result["msg"].as_s.must_equal("[Errno 2] No such file or directory: ''")
+        result["msg"].as_s.empty?.must_equal(false)
       end
     end
   end

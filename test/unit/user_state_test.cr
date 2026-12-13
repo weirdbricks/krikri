@@ -35,9 +35,9 @@ describe UserState do
       args.must_equal(["-M", "'bob'"])
     end
 
-    it "includes -r for a system account" do
+    it "includes -r for a system account (after the create_home branch, like real)" do
       args = UserState.useradd_args("svc", nil, nil, nil, nil, nil, nil, true, false)
-      args.must_equal(["-r", "-M", "'svc'"])
+      args.must_equal(["-M", "-r", "'svc'"])
     end
 
     it "includes supplementary groups and a quoted comment" do
@@ -57,7 +57,7 @@ describe UserState do
       # were "-G"'s value, producing useradd's own confusing "group
       # '-c' does not exist".
       args = UserState.useradd_args("vault", nil, "bin", "", nil, nil, "Vault user", true, false)
-      args.must_equal(["-g 'bin'", "-c 'Vault user'", "-r", "-M", "'vault'"])
+      args.must_equal(["-g 'bin'", "-c 'Vault user'", "-M", "-r", "'vault'"])
     end
 
     it "omits -G when groups renders to the empty-list text \"[]\"" do
@@ -116,12 +116,12 @@ describe UserState do
     end
 
     it "passes skeleton/umask as -k/-K UMASK inside the create_home branch and -f for password_expire_account_disable" do
-      # Live-verified against ansible-core 2.19.4's create_user_useradd
-      # via shimmed useradd: `useradd -u 60000 -o -e 2030-01-01 -f 30
-      # -m -k /etc/skel.custom -K UMASK=027 <name>`.
+      # Live-verified against ansible-core 2.21.6's create_user_useradd
+      # via an echoing useradd stub: `useradd -u 60000 -o -d /home/sk
+      # -f 30 -m -k /etc/skel.custom -K UMASK=027 <name>`.
       args = UserState.useradd_args("sk", "60000", nil, nil, nil, "/home/sk", nil, false, true,
         non_unique: true, skeleton: "/etc/skel.custom", umask: "027", inactive: "30")
-      args.must_equal(["-u '60000'", "-o", "-d '/home/sk'", "-m", "-k '/etc/skel.custom'", "-K 'UMASK=027'", "-f '30'", "'sk'"])
+      args.must_equal(["-u '60000'", "-o", "-d '/home/sk'", "-f '30'", "-m", "-k '/etc/skel.custom'", "-K 'UMASK=027'", "'sk'"])
     end
 
     it "silently drops skeleton/umask when create_home is off (Ansible ignores them there too)" do
@@ -136,7 +136,7 @@ describe UserState do
       # lgroupmod/lchage tail instead).
       args = UserState.useradd_args("loc", nil, nil, "adm", nil, "/home/loc", nil, false, true,
         skeleton: "/etc/skel.custom", inactive: "30", local: true)
-      args.must_equal(["-d '/home/loc'", "-k '/etc/skel.custom'", "-f '30'", "'loc'"])
+      args.must_equal(["-d '/home/loc'", "-f '30'", "-k '/etc/skel.custom'", "'loc'"])
     end
 
     it "passes an empty-string shell/home/comment through as a real flag value (Ansible's `is not None`)" do
@@ -145,7 +145,91 @@ describe UserState do
       # is a requested value there, not an absent one (issue #2412's
       # sibling case on the create path).
       args = UserState.useradd_args("blank", nil, nil, nil, "", "", "", false, false)
-      args.must_equal(["-s ''", "-d ''", "-c ''", "-M", "'blank'"])
+      args.must_equal(["-c ''", "-d ''", "-s ''", "-M", "'blank'"])
+    end
+  end
+
+  # Live-verified against ansible-core 2.21.6's generic
+  # User.create_user_useradd via an echoing useradd stub: a create with
+  # password: + expires: + password_expire_account_disable: runs
+  # `useradd -e 2030-01-01 -f 30 -p <hash> -m <name>`. The previous
+  # builder appended -p AFTER the name and re-inserted -e by popping the
+  # last argument, so the two together emitted
+  # `useradd ... <name> -p -e 2030-01-01 <hash>` - useradd read "-e" as
+  # the password and the date as a second operand (issue #2579).
+  describe ".useradd_args flag order" do
+    it "places expires/inactive/password before the create_home branch, like real" do
+      args = UserState.useradd_args("pw", nil, nil, nil, nil, nil, nil, false, true,
+        password: "$6$salt$hash", password_locked: nil, expires: 1893456000_i64,
+        inactive: "30")
+      args.must_equal(["-e", "'2030-01-01'", "-f '30'", "-p", "'$6$salt$hash'", "-m", "'pw'"])
+    end
+
+    it "prefixes a locked password with ! like real's password_lock branch" do
+      args = UserState.useradd_args("pw", nil, nil, nil, nil, nil, nil, false, true,
+        password: "$6$salt$hash", password_locked: true)
+      args.must_equal(["-p", "'!$6$salt$hash'", "-m", "'pw'"])
+    end
+
+    it "appends uid_min/uid_max as -K after -r, str(int)-formatted" do
+      args = UserState.useradd_args("svc", nil, nil, nil, nil, nil, nil, true, false,
+        uid_min: " 1000 ", uid_max: "2000")
+      args.must_equal(["-M", "-r", "-K 'UID_MIN=1000'", "-K 'UID_MAX=2000'", "'svc'"])
+    end
+
+    it "uses libuser's -n for no_user_group on the local path" do
+      args = UserState.useradd_args("loc", nil, nil, nil, nil, nil, nil, false, true,
+        local: true, no_user_group: true)
+      args.must_equal(["-n", "'loc'"])
+    end
+
+    it "places -N where real's group branch would, before -G" do
+      args = UserState.useradd_args("grp", nil, nil, "adm", nil, nil, nil, false, true,
+        no_user_group: true)
+      args.must_equal(["-N", "-G 'adm'", "-m", "'grp'"])
+    end
+  end
+
+  describe ".home_mode" do
+    # real's create_homedir reads /etc/login.defs: HOME_MODE wins over
+    # UMASK, and 0755 is the fallback when neither is set.
+    it "returns HOME_MODE when present" do
+      UserState.home_mode("HOME_MODE\t0755\nUMASK 027\n").must_equal(0o755)
+    end
+
+    it "falls back to 0777 & ~UMASK" do
+      UserState.home_mode("UMASK 027\n").must_equal(0o750)
+    end
+
+    it "defaults to 0755 when neither is set" do
+      UserState.home_mode("SYS_UID_MIN 101\n").must_equal(0o755)
+    end
+  end
+
+  describe ".split_groups" do
+    # real: set(x.strip() for x in groups.split(',') if x) - a piece is
+    # dropped only when it is empty BEFORE the strip, so a spaces-only
+    # entry becomes the empty group name (and fails group_exists).
+    it "splits, strips, and keeps a spaces-only entry as the empty name" do
+      UserState.split_groups("adm, sudo").must_equal(["adm", "sudo"])
+      UserState.split_groups("root,").must_equal(["root"])
+      UserState.split_groups(" ").must_equal([""])
+      UserState.split_groups("").must_equal([] of String)
+    end
+
+    it "normalizes the bracketed JSON list text first" do
+      UserState.split_groups(%(["a", "b"])).must_equal(["a", "b"])
+      UserState.split_groups("[]").must_equal([] of String)
+    end
+  end
+
+  describe ".chage_flags" do
+    # libc fills a missing /etc/shadow min/max/warn field with -1, and
+    # real compares the int param against that: -1 is already converged.
+    it "treats a negative value as converged against an empty shadow field" do
+      current = UserState::ShadowAgeing.new(nil, nil, nil)
+      UserState.chage_flags(current, "-1", nil, nil).must_equal([] of String)
+      UserState.chage_flags(current, "0", nil, nil).must_equal(["-m '0'"])
     end
   end
 
@@ -260,21 +344,6 @@ describe UserState do
 
     it "does not match a genuinely different hash" do
       UserState.password_matches?("$6$abc$hash", "$6$xyz$other").must_equal(false)
-    end
-  end
-
-  describe ".useradd_password_args" do
-    it "is empty when no password is given" do
-      UserState.useradd_password_args(nil, nil).must_equal([] of String)
-    end
-
-    it "passes the hash straight through when not locked" do
-      UserState.useradd_password_args("$6$abc$hash", nil).must_equal(["-p", "$6$abc$hash"])
-      UserState.useradd_password_args("$6$abc$hash", false).must_equal(["-p", "$6$abc$hash"])
-    end
-
-    it "prefixes the hash with ! when password_lock: true" do
-      UserState.useradd_password_args("$6$abc$hash", true).must_equal(["-p", "!$6$abc$hash"])
     end
   end
 

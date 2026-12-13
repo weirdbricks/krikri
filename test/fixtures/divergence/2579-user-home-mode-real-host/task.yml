@@ -1,0 +1,25 @@
+- name: create the probe account without a home
+  ansible.builtin.user:
+    name: krikri2579probe
+    create_home: false
+    shell: /bin/sh
+- name: relocate to a home whose parent chain is missing
+  ansible.builtin.user:
+    name: krikri2579probe
+    home: /var/lib/krikri2579/deep/home
+- name: read the built home
+  ansible.builtin.stat:
+    path: /var/lib/krikri2579/deep/home
+  register: krikri2579home
+- name: dump the built home's mode and owner
+  ansible.builtin.debug:
+    msg: "exists={{ krikri2579home.stat.exists }} mode={{ krikri2579home.stat.mode }} uid={{ krikri2579home.stat.uid }} gid={{ krikri2579home.stat.gid }} owner={{ krikri2579home.stat.pw_name }} group={{ krikri2579home.stat.gr_name }}"
+- name: remove the probe account and its home
+  ansible.builtin.user:
+    name: krikri2579probe
+    state: absent
+    remove: true
+- name: remove the parent chain
+  ansible.builtin.file:
+    path: /var/lib/krikri2579
+    state: absent

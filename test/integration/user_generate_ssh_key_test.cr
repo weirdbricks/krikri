@@ -92,6 +92,49 @@ describe "user plugin generate_ssh_key" do
 
       result["changed"].as_bool.must_equal(true)
       File.exists?(key_path).must_equal(false)
+      # Issue #2579: main()'s ssh-key tail sets all three fields on the
+      # check-mode rc-0 path too. The key file was not created, so
+      # ssh_key_fingerprint's `err.strip()` (empty) is the fingerprint and
+      # the public key is null.
+      result["ssh_fingerprint"].as_s.must_equal("")
+      result["ssh_key_file"].as_s.must_equal(key_path)
+      result["ssh_public_key"]?.try(&.raw).must_be_nil
+    ensure
+      FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+    end
+  end
+
+  # Issue #2579: real's force branch warns once per existing key file and
+  # os.unlink()s the public key BEFORE the check-mode guard, so a
+  # --check force run still deletes the .pub; krikri neither warned nor
+  # touched it and dropped the ssh_key_* fields.
+  it "warns for both existing files and unlinks the .pub in check mode when force is set" do
+    dir = File.tempname("krikri-ssh-key-force")
+    Dir.mkdir_p(dir)
+    key_path = File.join(dir, "id_ed25519")
+    File.write(key_path, "not a real key")
+    File.write(key_path + ".pub", "ssh-ed25519 AAAA krikri-spec")
+
+    begin
+      result = PluginSpecHelper.run("user", {
+        "name"                => TEST_USER,
+        "generate_ssh_key"    => "true",
+        "ssh_key_file"        => key_path,
+        "force"               => "true",
+        "_ansible_check_mode" => "true",
+      })
+
+      result["changed"].as_bool.must_equal(true)
+      warnings = result["warnings"].as_a.map(&.as_s)
+      warnings.must_equal([
+        "Overwriting existing ssh key private file \"#{key_path}\"",
+        "Overwriting existing ssh key public file \"#{key_path}.pub\"",
+      ])
+      File.exists?(key_path + ".pub").must_equal(false)
+      File.exists?(key_path).must_equal(true)
+      result["ssh_key_file"].as_s.must_equal(key_path)
+      result["ssh_public_key"]?.try(&.raw).must_be_nil
+      result["ssh_fingerprint"].as_s.empty?.must_equal(false)
     ensure
       FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
     end

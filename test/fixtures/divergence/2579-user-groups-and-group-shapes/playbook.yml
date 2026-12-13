@@ -1,0 +1,32 @@
+# Issue #2579: get_groups_set keeps a whitespace-only entry as the empty
+# group name (and fails group_exists), group: is compared with
+# `is not None` so an empty string is a requested-and-missing group, and
+# a numeric groups: entry is a gid that usermod gets as the group NAME.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: whitespace-only groups entry
+      ansible.builtin.user:
+        name: krikri-user-2579-space
+        groups: ' '
+      register: r_space
+      ignore_errors: true
+
+    - name: empty group
+      ansible.builtin.user:
+        name: krikri-user-2579-group
+        group: ''
+      register: r_group
+      ignore_errors: true
+
+    - name: numeric gid in groups on an existing account
+      ansible.builtin.user:
+        name: root
+        groups: 0
+      register: r_gid
+      ignore_errors: true
+
+    - name: dump
+      ansible.builtin.debug:
+        msg: "{{ [r_space, r_group, r_gid] | map('to_json') | list }}"
