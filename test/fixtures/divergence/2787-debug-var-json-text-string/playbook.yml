@@ -1,0 +1,48 @@
+- name: json text var
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: list text
+      debug:
+        var: "[1, 2]"
+      ignore_errors: true
+    - name: empty list text
+      debug:
+        var: "[]"
+      ignore_errors: true
+    - name: spaced empty list text
+      debug:
+        var: "[ ]"
+      ignore_errors: true
+    - name: compact list text
+      debug:
+        var: "[1,2]"
+      ignore_errors: true
+    - name: single quoted dict text
+      debug:
+        var: "{'a': 1}"
+      ignore_errors: true
+    - name: true text
+      debug:
+        var: "true"
+      ignore_errors: true
+    - name: null text
+      debug:
+        var: "null"
+      ignore_errors: true
+    - name: num text
+      debug:
+        var: "1"
+      ignore_errors: true
+    - name: genuine list
+      debug:
+        var: [1, 2]
+      ignore_errors: true
+    - name: genuine num
+      debug:
+        var: 1
+      ignore_errors: true
+    - name: genuine true
+      debug:
+        var: true
+      ignore_errors: true

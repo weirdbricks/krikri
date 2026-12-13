@@ -2270,9 +2270,15 @@ module Krikri
     # itself (neither required nor defaulted), so a bare `var:` never
     # fails (live-verified vs 2.19.11: var: 5 / var: true / var: [a, b]).
     private def str_no_conversion_type_error(name : String, raw : String, kind : Symbol, native : JSON::Any?) : String?
-      # A marked non-string YAML literal keeps its own class; an unmarked
-      # wire value that is not a plain string is a container.
-      return nil if native.nil? && kind == :str
+      # An UNMARKED wire string is a Python str, even when its text happens
+      # to parse as JSON: `var: "[1, 2]"` is a quoted YAML string that real
+      # evaluates as a Jinja list expression, and `var: "true"` evaluates
+      # to the boolean true. Only a value that arrived as a real YAML
+      # container carries a native marker (scalar_option_container_wire),
+      # so the JSON probe must not reclassify a plain string. A JSON object
+      # keeps its dict report because a genuine `var: {a: 1}` mapping also
+      # reaches the wire as bare JSON text (live-verified vs 2.21.6).
+      return nil if native.nil? && kind != :dict && kind != :int
       reported =
         if native
           # A marked CONTAINER is not a str at all: check_type_str's
@@ -2286,7 +2292,7 @@ module Krikri
           end
         elsif kind == :int
           bigint_text(raw)
-        elsif kind == :list || kind == :dict
+        elsif kind == :dict
           python_repr(kind, raw, strict_quoting: true)
         else
           raw
