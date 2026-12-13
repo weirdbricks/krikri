@@ -185,3 +185,99 @@ describe "zypper resolution" do
     Krikri::PlaybookParser.validate(playbook).must_equal([] of String)
   end
 end
+
+# Issue #2541 widened the pre-probe surface from a live matrix against
+# ansible-core 2.21.6 + community.general 12.5.0 (no zypper on PATH):
+# alias resolution, name/choice type wordings, the ~ removal prefix and
+# the unchanged exit_json shape all decide before any zypper binary is
+# needed, so they pin here in-process; the post-probe package work
+# itself needs a live SUSE host (live/cases.txt).
+describe "zypper alias and type parity (issue 2541)" do
+  it "resolves pkg over an empty canonical name and probes" do
+    result = PluginSpecHelper.run("zypper",
+      {"name" => "", "pkg" => "foo", "state" => "present"},
+      env: {"PATH" => "/nonexistent-krikri-zypper-path"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/\AFailed to find required executable "zypper" in paths: /)
+    result["warnings"].as_a.map(&.as_s).must_equal(["Both option name and its alias pkg are set."])
+  end
+
+  it "resolves refresh over update_cache with the both-spelled warning" do
+    result = PluginSpecHelper.run("zypper",
+      {"name" => "foo", "update_cache" => "false", "refresh" => "true", "state" => "present"},
+      env: {"PATH" => "/nonexistent-krikri-zypper-path"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/\AFailed to find required executable "zypper" in paths: /)
+    result["warnings"].as_a.map(&.as_s).must_equal(["Both option update_cache and its alias refresh are set."])
+  end
+
+  it "fails a null name with the list conversion wording" do
+    result = PluginSpecHelper.run_raw("zypper", {
+      "name"  => JSON::Any.new(nil),
+      "state" => JSON::Any.new("present"),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "argument 'name' is of type NoneType and we were unable to convert to list: " \
+      "<class 'NoneType'> cannot be converted to a list")
+  end
+
+  it "fails a dict name with the list conversion wording" do
+    result = PluginSpecHelper.run_raw("zypper", {
+      "name"  => JSON::Any.new({"a" => JSON::Any.new("b")}),
+      "state" => JSON::Any.new("present"),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "argument 'name' is of type dict and we were unable to convert to list: " \
+      "<class 'dict'> cannot be converted to a list")
+  end
+
+  it "fails a null state as an empty choices got" do
+    result = PluginSpecHelper.run_raw("zypper", {
+      "name"  => JSON::Any.new("foo"),
+      "state" => JSON::Any.new(nil),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "value of state must be one of: absent, installed, latest, present, removed, dist-upgrade, got: ")
+  end
+
+  it "fails a list state with Python repr in the choices got" do
+    result = PluginSpecHelper.run_raw("zypper", {
+      "name"  => JSON::Any.new("foo"),
+      "state" => JSON::Any.new([JSON::Any.new("present")]),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "value of state must be one of: absent, installed, latest, present, removed, dist-upgrade, got: ['present']")
+  end
+
+  it "probes a tilde absent spec instead of refusing it as a plus prefix" do
+    result = PluginSpecHelper.run("zypper",
+      {"name" => "~foo", "state" => "absent"},
+      env: {"PATH" => "/nonexistent-krikri-zypper-path"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/\AFailed to find required executable "zypper" in paths: /)
+  end
+
+  it "echoes the unchanged exit_json shape for an empty name" do
+    result = PluginSpecHelper.run("zypper",
+      {"name" => "", "state" => "present"},
+      env: {"PATH" => "/nonexistent-krikri-zypper-path"})
+
+    result["failed"]?.try(&.as_bool?).must_be_nil
+    result["changed"].as_bool.must_equal(false)
+    result["rc"].as_i64.must_equal(0)
+    result["name"].as_a.must_equal([] of JSON::Any)
+    result["state"].as_s.must_equal("present")
+    result["update_cache"].as_bool.must_equal(false)
+  end
+end

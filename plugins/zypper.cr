@@ -15,6 +15,12 @@
 # Ported here: the module's AnsibleModule argument-validation surface and
 # the get_bin_path probe, including main()'s branches that decide whether
 # the probe runs at all. A host without zypper now fails exactly like real.
+# Issue #2541 widened that pre-probe surface from the live matrix: real
+# resolves pkg/refresh aliases over the canonical keys (warning when both
+# are spelled), type-checks name as list-of-str and state/type nulls as
+# choices failures, maps a leading ~/ to a removal in get_want_state, and
+# its unchanged exit echoes rc/name/state/update_cache - all before any
+# zypper binary is needed, so all of it is observable on a zypper-less host.
 #
 # NOT ported: every zypper command behind a successful probe (the
 # package/pattern/patch/product state machine and the XML result shapes).
@@ -72,11 +78,11 @@ module Krikri
 
     def execute : PluginResult
       if error = validate_arguments
-        return error
+        return attach_alias_warnings(error)
       end
 
       names = requested_names
-      state = @params["state"]? || "present"
+      state = coerced_state
       check_mode = true?(@params["_ansible_check_mode"]?)
 
       # main(): the repository refresh runs first, and only outside check
@@ -85,17 +91,22 @@ module Krikri
       # dist-upgrade, for instance).
       if update_cache? && !check_mode
         if error = probe_zypper
-          return error
+          return attach_alias_warnings(error)
         end
       end
 
-      return update_all if update_all?(names, state)
+      result = dispatch(names, state)
+      attach_alias_warnings(result)
+    end
+
+    private def dispatch(names : Array(String), state : String) : PluginResult
+      return update_all(names, state) if update_all?(names, state)
       return dist_upgrade_refusal if state == "dist-upgrade"
 
       packages, urls = split_names(names, remove: absent?(state))
-      return absent_result(packages, urls) if absent?(state)
+      return absent_result(packages, urls, names, state) if absent?(state)
 
-      present_result(packages, urls)
+      present_result(packages, urls, names, state)
     end
 
     private def absent?(state : String) : Bool
@@ -111,8 +122,8 @@ module Krikri
     end
 
     # package_update_all: its get_cmd probe is the first zypper contact.
-    private def update_all : PluginResult
-      probe_zypper || success
+    private def update_all(names : Array(String), state : String) : PluginResult
+      probe_zypper || post_probe_success(names, state)
     end
 
     private def dist_upgrade_refusal : PluginResult
@@ -123,7 +134,7 @@ module Krikri
     # package_absent's own refusals all precede get_installed_state, whose
     # command builder is the one that probes for zypper (even for an empty
     # package list, which it queries before the "nothing to remove" return).
-    private def absent_result(packages : Array(String), urls : Array(String)) : PluginResult
+    private def absent_result(packages : Array(String), urls : Array(String), names : Array(String), state : String) : PluginResult
       if packages.any?(&.starts_with?('+'))
         return PluginResult.new(changed: false, failed: true,
           msg: "Can not combine '+' prefix with state=remove/absent.")
@@ -132,14 +143,18 @@ module Krikri
       if @params["type"]? == "patch"
         return PluginResult.new(changed: false, failed: true, msg: "Can not remove patches.")
       end
-      probe_zypper || success
+      probe_zypper || post_probe_success(names, state)
     end
 
-    # package_present: nothing to install/remove and no URL to fetch means
-    # no zypper invocation at all, so no probe either.
-    private def present_result(packages : Array(String), urls : Array(String)) : PluginResult
-      return success if packages.empty? && urls.empty?
-      probe_zypper || success
+    # package_present: for state=present an already-installed package is
+    # filtered out by a search probe BEFORE any early return, so a
+    # versionless spec probes even though krikri cannot run the search;
+    # a versioned spec skips that search but still probes at install.
+    # Either way a non-empty present/latest task probes - only the empty
+    # list returns without touching zypper (issue #2541).
+    private def present_result(packages : Array(String), urls : Array(String), names : Array(String), state : String) : PluginResult
+      return success(names, state) if packages.empty? && urls.empty?
+      probe_zypper || post_probe_success(names, state)
     end
 
     # Real's AnsibleModule self._name is the task's own action string, so
@@ -154,18 +169,26 @@ module Krikri
         "community.general.zypper"
     end
 
-    # AnsibleModule construction: required params, bool/choices conversion,
-    # unsupported params LAST - all of it before main() ever reaches the
-    # zypper binary. The order is real's (module_utils/common/arg_spec.py
-    # runs check_required_arguments and the type/value checks before
-    # appending the UnsupportedError at the very end), and a module
+    # AnsibleModule construction, in arg_spec.py's own order: aliases are
+    # resolved first (an alias spelling overwrites the canonical key and
+    # warns when both are given), then required, then types in spec
+    # declaration order (name list-of-str, bools, then the values pass for
+    # state/type choices), with unsupported params appended LAST - all of
+    # it before main() ever reaches the zypper binary, and a module
     # surfaces its FIRST error, so a task carrying both a typo and a
     # missing `name:` fails "missing required arguments: name"
-    # (live-verified vs 2.21.6, issue #2170).
+    # (live-verified vs 2.21.6, issue #2170; alias/type/null widening
+    # issue #2541).
     private def validate_arguments : PluginResult?
-      unless @params["name"]? || @params["pkg"]?
+      resolve_param_aliases!(SPEC)
+
+      unless @params.has_key?("name")
         return PluginResult.new(changed: false, failed: true,
           msg: "missing required arguments: name")
+      end
+
+      if error = name_type_error
+        return error
       end
 
       begin
@@ -174,14 +197,11 @@ module Krikri
         return PluginResult.new(changed: false, failed: true, msg: error.message || "")
       end
 
-      state = @params["state"]?
-      if state && !STATE_CHOICES.includes?(state)
-        return choices_error("state", STATE_CHOICES, state)
+      if error = choice_error("state", STATE_CHOICES)
+        return error
       end
-
-      type = @params["type"]?
-      if type && !TYPE_CHOICES.includes?(type)
-        return choices_error("type", TYPE_CHOICES, type)
+      if error = choice_error("type", TYPE_CHOICES)
+        return error
       end
 
       unsupported = unsupported_param_keys(@params, SPEC)
@@ -192,9 +212,125 @@ module Krikri
       nil
     end
 
+    # _handle_aliases warns once per option spelled both ways and the
+    # warning rides every result (live-verified vs 2.21.6, issue #2541;
+    # same rule rpm_package implements for yum/dnf). Attached here rather
+    # than relying on the controller's spec-table pass because this
+    # plugin resolves aliases itself, before any failure can return.
+    private def attach_alias_warnings(result : PluginResult) : PluginResult
+      warnings = [] of String
+      warnings << "Both option name and its alias pkg are set." if @params.has_key?("name") && @params.has_key?("pkg")
+      if @params.has_key?("update_cache") && @params.has_key?("refresh")
+        warnings << "Both option update_cache and its alias refresh are set."
+      end
+      return result if warnings.empty?
+      existing = result.extra["warnings"]?.try(&.as_a?) || [] of JSON::Any
+      texts = existing.map { |entry| entry.as_s? || entry.to_s }
+      warnings.each { |warning| texts << warning unless texts.includes?(warning) }
+      result.extra["warnings"] = JSON::Any.new(texts.map { |text| JSON::Any.new(text) })
+      result
+    end
+
+    # check_type_list + elements='str': a comma string splits, a number
+    # becomes its one string, a dict/None cannot convert, and a list
+    # member is str-coerced (None members become "" via check_type_str).
+    # The demoted @params text has already lost the container/null
+    # distinction, so the native value is consulted where the wire kept
+    # it and the null bookkeeping where it did not.
+    private def name_type_error : PluginResult?
+      if explicit_null_param?("name")
+        return PluginResult.new(changed: false, failed: true,
+          msg: "argument 'name' is of type NoneType and we were unable to convert to list: " \
+               "<class 'NoneType'> cannot be converted to a list")
+      end
+      native = non_string_param("name") || non_string_member_list("name")
+      return nil unless native
+      raw = native.is_a?(Array(JSON::Any)) ? native.first? : native
+      return nil unless raw
+      value = raw.is_a?(Array(JSON::Any)) ? nil : raw
+      return nil unless value
+      case value.raw
+      when Hash
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument 'name' is of type dict and we were unable to convert to list: " \
+               "<class 'dict'> cannot be converted to a list")
+      end
+    end
+
+    # The values pass: state/type carry no type= in the spec, so
+    # check_type_str (default) converts first - None becomes "" (which
+    # then fails choices as an empty got:), a container reprs Python-style,
+    # and a native bool/int/float stringifies before the comparison.
+    private def choice_error(param : String, allowed : Array(String)) : PluginResult?
+      return nil unless @params.has_key?(param)
+      return choices_error(param, allowed, "") if explicit_null_param?(param)
+      if native = non_string_param(param)
+        case native.raw
+        when Hash, Array
+          return choices_error(param, allowed, python_repr(native))
+        when Bool, Int64, Float64
+          text = Krikri.python_str_scalar(native)
+          return choices_error(param, allowed, text) unless allowed.includes?(text)
+          return nil
+        else
+          return nil
+        end
+      end
+      value = @params[param]?
+      return nil unless value
+      return nil if allowed.includes?(value)
+      choices_error(param, allowed, value)
+    end
+
+    # state after argspec: the explicit-null "" and every non-choice
+    # spelling already failed validation, so an absent state is the
+    # spec default and a present one is the validated choice.
+    private def coerced_state : String
+      @params["state"]? || "present"
+    end
+
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil            then "None"
+      when Bool           then raw ? "True" : "False"
+      when Int64, Float64 then raw.to_s
+      when String         then python_repr_string(raw)
+      when Array          then "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
+      when Hash           then "{" + value.as_h.map { |key, item| "#{python_repr_string(key)}: #{python_repr(item)}" }.join(", ") + "}"
+      else                     raw.to_s
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?('\'') && !raw.includes?('"') ? "\"" : "'"
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'     then io << "\\\\"
+          when '\n'     then io << "\\n"
+          when '\r'     then io << "\\r"
+          when '\t'     then io << "\\t"
+          when quote[0] then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
     # get_want_state: anything URL-shaped is fetched rather than named,
-    # everything else is a package spec. The returned list keeps the
-    # leading +/- some specs carry.
+    # everything else is a package spec. split_name_version keeps a
+    # leading +/- (mapping ~/ to -, a removal), strips it before the
+    # version split, and get_want_state re-adds the state's sign only
+    # when no sign was given - so a `~foo` present spec is a removal and
+    # a `-foo` absent spec stays one, while `+foo` absent is refused by
+    # package_absent before any probe. No whitespace stripping: a
+    # leading space is part of the package name real queries.
     private def split_names(names : Array(String), remove : Bool) : {Array(String), Array(String)}
       packages = [] of String
       urls = [] of String
@@ -202,20 +338,68 @@ module Krikri
         if name.includes?("://") || name.ends_with?(".rpm")
           urls << name
         else
-          stripped = name.strip
-          prefix = stripped[0]?
+          prefix, pname, _version = split_name_version(name)
           if prefix != '-' && prefix != '+'
-            stripped = (remove ? "-" : "+") + stripped
+            prefix = remove ? "-" : "+"
           end
-          packages << stripped
+          packages << prefix + pname
         end
       end
       {packages, urls}
     end
 
+    # split_name_version's own split (12.5.0): the sign prefix, then the
+    # first version comparator. The version text is returned for the
+    # callers that need shouldinstall's distinction, but the probe-only
+    # branches only need the signed name package_absent/package_present
+    # would build.
+    private def split_name_version(name : String) : {String, String, String}
+      return {"", name, ""} if name.empty?
+      prefix = ""
+      body = name
+      first = body[0]
+      if first == '-' || first == '~' || first == '+'
+        prefix = first == '~' ? "-" : first.to_s
+        body = body[1..]
+      end
+      if match = body.match(/(.*?)((?:<|>|<=|>=|=)[0-9.\-]*)?$/)
+        pname = match[1]
+        version = match[2]? || ""
+        {prefix, pname, version}
+      else
+        {prefix, body, ""}
+      end
+    end
+
+    # main()'s filtered list: the argspec-coerced name (comma string
+    # split, list members str-coerced) minus empty spellings. List
+    # members arrive comma-joined on the demoted wire, so re-splitting
+    # the joined text reproduces check_type_list's split - except a
+    # member that itself carried a comma, which real keeps whole; the
+    # native member list is consulted for that case.
     private def requested_names : Array(String)
-      raw = @params["name"]? || @params["pkg"]? || ""
+      if members = non_string_member_list("name")
+        return members.compact_map { |member| Krikri.python_str_scalar(member) unless member.raw.nil? }.reject(&.empty?)
+      end
+      if native = non_string_param("name")
+        case native.raw
+        when Array
+          return native.as_a.map { |member| member.raw.nil? ? "" : list_member_text(member) }.reject(&.empty?)
+        when Int64, Float64, Bool
+          return [Krikri.python_str_scalar(native)]
+        end
+      end
+      raw = @params["name"]? || ""
       raw.split(',').reject(&.empty?)
+    end
+
+    private def list_member_text(member : JSON::Any) : String
+      case member.raw
+      when String               then member.as_s
+      when Bool, Int64, Float64 then Krikri.python_str_scalar(member)
+      when Hash, Array          then python_repr(member)
+      else                           member.to_s
+      end
     end
 
     private def probe_zypper : PluginResult?
@@ -224,10 +408,31 @@ module Krikri
         msg: PluginHelpers::GetBinPath.missing_executable_error("zypper", @bin_searched_paths))
     end
 
-    # Post-probe surface unported (see header): the module reports its own
-    # unchanged result here.
-    private def success : PluginResult
-      PluginResult.new(changed: false, failed: false)
+    # The result main()'s exit_json emits when nothing changed: the
+    # probe-only port answers for the branches that return before any
+    # zypper run (empty name, absent with nothing installed to query is
+    # still probed, so only present/latest no-ops land here), and real
+    # deletes stdout/stderr from that unchanged result, leaving
+    # rc/name/state/update_cache beside changed. `name` is the filtered
+    # list main() echoes (empty spellings removed, alias-resolved),
+    # never the raw task value.
+    private def success(names : Array(String), state : String) : PluginResult
+      result = PluginResult.new(changed: false, failed: false,
+        key_order: %w[changed rc name state update_cache])
+      result.extra["rc"] = JSON::Any.new(0_i64)
+      result.extra["name"] = JSON::Any.new(names.map { |entry| JSON::Any.new(entry) })
+      result.extra["state"] = JSON::Any.new(state)
+      result.extra["update_cache"] = JSON::Any.new(update_cache?)
+      result
+    end
+
+    # Post-probe surface unported (see header): a task whose probe
+    # succeeds but whose real work is not modelled still answers
+    # unchanged, but with the same exit_json keys real would carry - so a
+    # debug/register consumer sees rc/name/state/update_cache instead of
+    # an empty result (issue #2541).
+    private def post_probe_success(names : Array(String), state : String) : PluginResult
+      success(names, state)
     end
   end
 end

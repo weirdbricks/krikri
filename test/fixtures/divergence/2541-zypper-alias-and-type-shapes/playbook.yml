@@ -1,0 +1,117 @@
+---
+# community.general.zypper task shapes that diverge before any zypper
+# binary is needed (issue #2541): alias resolution (pkg overwrites name,
+# refresh overwrites update_cache, both-spelled warnings ride every
+# result), name's list-of-str type errors (null/dict), state null/list
+# choices failures, the ~/ removal prefix, and the unchanged exit_json
+# shape (rc/name/state/update_cache) an empty name returns. All run
+# under --check on a host with no zypper, so the probe failure is the
+# only host-dependent surface - the same condition the kpg rounds hit.
+- name: zypper pre-probe shapes
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    # pkg overwrites name: real probes (foo), the old port probed the
+    # canonical-empty name and answered ok.
+    - name: 'alias pkg wins over empty name'
+      community.general.zypper:
+        name: ''
+        pkg: foo
+        state: present
+      register: r0
+      ignore_errors: true
+
+    - name: dump0
+      ansible.builtin.debug:
+        var: r0
+
+    # refresh overwrites update_cache (false -> true): real probes for
+    # the refresh even under --check's sibling branch order matters not;
+    # here check mode means the refresh branch is skipped and the
+    # install probe fires - same failure text either way.
+    - name: 'alias refresh wins over update_cache'
+      community.general.zypper:
+        name: foo
+        update_cache: false
+        refresh: true
+        state: present
+      register: r1
+      ignore_errors: true
+
+    - name: dump1
+      ansible.builtin.debug:
+        var: r1
+
+    # name: ~ is a list type failure, not a missing-argument failure.
+    - name: 'null name'
+      community.general.zypper:
+        name: ~
+        state: present
+      register: r2
+      ignore_errors: true
+
+    - name: dump2
+      ansible.builtin.debug:
+        var: r2
+
+    # name as a dict cannot convert to a list.
+    - name: 'dict name'
+      community.general.zypper:
+        name: {a: b}
+        state: present
+      register: r3
+      ignore_errors: true
+
+    - name: dump3
+      ansible.builtin.debug:
+        var: r3
+
+    # state: ~ stringifies to '' and fails choices with an empty got:.
+    - name: 'null state'
+      community.general.zypper:
+        name: foo
+        state: ~
+      register: r4
+      ignore_errors: true
+
+    - name: dump4
+      ansible.builtin.debug:
+        var: r4
+
+    # state as a list reprs Python-style in the choices failure.
+    - name: 'list state'
+      community.general.zypper:
+        name: foo
+        state: [present]
+      register: r5
+      ignore_errors: true
+
+    - name: dump5
+      ansible.builtin.debug:
+        var: r5
+
+    # ~foo is a removal spec: present probes like any other spec, and
+    # absent does NOT hit the '+' refusal the old strip-and-reprefix
+    # port produced - it probes.
+    - name: 'tilde absent probes'
+      community.general.zypper:
+        name: '~foo'
+        state: absent
+      register: r6
+      ignore_errors: true
+
+    - name: dump6
+      ansible.builtin.debug:
+        var: r6
+
+    # An empty name answers ok with real's exit_json shape.
+    - name: 'empty name ok shape'
+      community.general.zypper:
+        name: ''
+        state: present
+      register: r7
+      ignore_errors: true
+
+    - name: dump7
+      ansible.builtin.debug:
+        var: r7
