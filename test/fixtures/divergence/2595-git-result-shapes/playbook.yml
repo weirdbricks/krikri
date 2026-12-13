@@ -1,0 +1,405 @@
+# ansible.builtin.git's result shapes and argument handling, one task per
+# divergence found in the 2595 review. Every fixture is built inside the case
+# tree with pinned commit metadata, so each sha the transcript prints is the
+# same on every capture and replay.
+- name: "2595: git result shapes"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    repo: "{{ playbook_dir }}/fixture/repo.git"
+    work: "{{ playbook_dir }}/out"
+  tasks:
+    - name: build the fixture repositories
+      check_mode: false
+      ansible.builtin.shell: |
+        set -e
+        export GIT_AUTHOR_NAME=kpg GIT_AUTHOR_EMAIL=kpg@example.com
+        export GIT_COMMITTER_NAME=kpg GIT_COMMITTER_EMAIL=kpg@example.com
+        export GIT_AUTHOR_DATE="2020-01-01T00:00:00 +0000"
+        export GIT_COMMITTER_DATE="2020-01-01T00:00:00 +0000"
+        rm -rf "{{ playbook_dir }}/fixture" "{{ work }}"
+        mkdir -p "{{ playbook_dir }}/fixture" "{{ work }}/taken"
+        touch "{{ work }}/taken/keep"
+
+        git init -q -b main "{{ playbook_dir }}/fixture/sub"
+        cd "{{ playbook_dir }}/fixture/sub"
+        git config user.email kpg@example.com; git config user.name kpg
+        git config commit.gpgsign false; git config tag.gpgsign false
+        printf 'sub\n' > sub.txt && git add sub.txt && git commit -q -m 'sub one'
+
+        git init -q -b main "{{ playbook_dir }}/fixture/work"
+        cd "{{ playbook_dir }}/fixture/work"
+        git config user.email kpg@example.com; git config user.name kpg
+        git config commit.gpgsign false; git config tag.gpgsign false
+        printf 'one\n' > file.txt && git add file.txt && git commit -q -m one
+        git tag v1
+        printf 'two\n' > file.txt && git commit -q -am two
+        git checkout -q -b release/1.x
+        printf 'three\n' > file.txt && git commit -q -am 'three on release/1.x'
+        git checkout -q main
+        git clone -q --bare "{{ playbook_dir }}/fixture/work" "{{ playbook_dir }}/fixture/repo.git"
+
+        git init -q -b release/1.x "{{ playbook_dir }}/fixture/slash"
+        cd "{{ playbook_dir }}/fixture/slash"
+        git config user.email kpg@example.com; git config user.name kpg
+        printf 'slash\n' > slash.txt && git add slash.txt && git commit -q -m slash
+        git clone -q --bare "{{ playbook_dir }}/fixture/slash" "{{ playbook_dir }}/fixture/slash.git"
+
+        git init -q -b main "{{ playbook_dir }}/fixture/withsub"
+        cd "{{ playbook_dir }}/fixture/withsub"
+        git config user.email kpg@example.com; git config user.name kpg
+        git config commit.gpgsign false; git config tag.gpgsign false
+        printf 'super\n' > super.txt && git add super.txt && git commit -q -m super
+        git -c protocol.file.allow=always submodule add -q ../sub sub
+        git commit -q -m 'add submodule'
+        git clone -q --bare "{{ playbook_dir }}/fixture/withsub" "{{ playbook_dir }}/fixture/withsub.git"
+
+        git init -q -b main "{{ work }}/empty"
+        mkdir -p "{{ work }}/broken"
+        printf 'gitdir: %s/nonexistent-gitdir\n' "{{ work }}" > "{{ work }}/broken/.git"
+
+    - name: "alias: name: is repo:"
+      ansible.builtin.git:
+        name: "{{ repo }}"
+        dest: "{{ work }}/alias"
+      register: r_alias
+
+    - name: show alias clone
+      ansible.builtin.debug:
+        var: r_alias
+
+    - name: idempotent update
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+      register: r_update
+
+    - name: show idempotent update
+      ansible.builtin.debug:
+        var: r_update
+
+    - name: update no
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        update: false
+      register: r_update_no
+
+    - name: show update no
+      ansible.builtin.debug:
+        var: r_update_no
+
+    - name: clone no
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/never"
+        clone: false
+      register: r_clone_no
+
+    - name: show clone no
+      ansible.builtin.debug:
+        var: r_clone_no
+
+    - name: check mode clone
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/would-clone"
+      check_mode: true
+      register: r_check_clone
+
+    - name: show check mode clone
+      ansible.builtin.debug:
+        var: r_check_clone
+
+    - name: check mode update
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+      check_mode: true
+      register: r_check_update
+
+    - name: show check mode update
+      ansible.builtin.debug:
+        var: r_check_update
+
+    - name: local modifications with force no
+      ansible.builtin.copy:
+        content: dirty
+        dest: "{{ work }}/alias/file.txt"
+
+    - name: refuse local modifications
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+      register: r_local_mods
+      ignore_errors: true
+
+    - name: show local modifications refusal
+      ansible.builtin.debug:
+        var: r_local_mods
+
+    - name: discard local modifications
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        force: true
+      register: r_force
+
+    - name: show forced update
+      ansible.builtin.debug:
+        var: r_force
+
+    - name: relative dest
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "out/relative"
+      register: r_relative
+
+    - name: show relative dest
+      ansible.builtin.debug:
+        var: r_relative
+
+    - name: dirty the relative-dest checkout
+      ansible.builtin.copy:
+        content: dirty
+        dest: out/relative/file.txt
+
+    - name: relative dest with local modifications
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: out/relative
+      register: r_relative_mods
+      ignore_errors: true
+
+    - name: show relative dest refusal
+      ansible.builtin.debug:
+        var: r_relative_mods
+
+    - name: depth zero means no depth
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/depth-zero"
+        depth: 0
+      register: r_depth_zero
+
+    - name: show depth zero
+      ansible.builtin.debug:
+        var: r_depth_zero
+
+    - name: shallow clone
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/shallow"
+        depth: 1
+      register: r_shallow
+
+    - name: show shallow clone
+      ansible.builtin.debug:
+        var: r_shallow
+
+    - name: shallow re-run
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/shallow"
+        depth: 1
+      register: r_shallow_again
+
+    - name: show shallow re-run
+      ansible.builtin.debug:
+        var: r_shallow_again
+
+    - name: slash named default branch
+      ansible.builtin.git:
+        repo: "{{ playbook_dir }}/fixture/slash.git"
+        dest: "{{ work }}/slash"
+      register: r_slash
+
+    - name: show slash branch clone
+      ansible.builtin.debug:
+        var: r_slash
+
+    - name: slash named default branch re-run
+      ansible.builtin.git:
+        repo: "{{ playbook_dir }}/fixture/slash.git"
+        dest: "{{ work }}/slash"
+      register: r_slash_again
+
+    - name: show slash branch re-run
+      ansible.builtin.debug:
+        var: r_slash_again
+
+    - name: submodule clone
+      ansible.builtin.git:
+        repo: "{{ playbook_dir }}/fixture/withsub.git"
+        dest: "{{ work }}/withsub"
+      environment:
+        GIT_ALLOW_PROTOCOL: file
+      register: r_submodules
+
+    - name: show submodule clone
+      ansible.builtin.debug:
+        var: r_submodules
+
+    - name: submodule re-run
+      ansible.builtin.git:
+        repo: "{{ playbook_dir }}/fixture/withsub.git"
+        dest: "{{ work }}/withsub"
+      environment:
+        GIT_ALLOW_PROTOCOL: file
+      register: r_submodules_again
+
+    - name: show submodule re-run
+      ansible.builtin.debug:
+        var: r_submodules_again
+
+    - name: accept new host keys with an ssh client that lacks accept-new
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/accept-new"
+        accept_newhostkey: true
+      environment:
+        PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+      register: r_accept_new
+
+    - name: show accept_newhostkey warning
+      ansible.builtin.debug:
+        var: r_accept_new
+
+    - name: archive
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        archive: "{{ work }}/repo.tar"
+      register: r_archive
+
+    - name: show archive
+      ansible.builtin.debug:
+        var: r_archive
+
+    - name: archive re-run
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        archive: "{{ work }}/repo.tar"
+      register: r_archive_again
+
+    - name: show archive re-run
+      ansible.builtin.debug:
+        var: r_archive_again
+
+    - name: archive with a prefix
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        archive: "{{ work }}/repo.zip"
+        archive_prefix: prefix
+      register: r_archive_prefix
+
+    - name: show prefixed archive
+      ansible.builtin.debug:
+        var: r_archive_prefix
+
+    - name: archive with an unsupported extension
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        archive: "{{ work }}/repo.rar"
+      register: r_archive_ext
+      ignore_errors: true
+
+    - name: show extension failure
+      ansible.builtin.debug:
+        var: r_archive_ext
+
+    - name: archive to a missing directory
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        archive: "{{ work }}/nodir/repo.tar"
+      register: r_archive_fail
+      ignore_errors: true
+
+    - name: show archive failure
+      ansible.builtin.debug:
+        var: r_archive_fail
+
+    - name: verify an unsigned commit
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/unsigned"
+        verify_commit: true
+      register: r_verify
+      ignore_errors: true
+
+    - name: show verify failure
+      ansible.builtin.debug:
+        var: r_verify
+
+    - name: relocate the git dir
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/relocated"
+        separate_git_dir: "{{ work }}/relocated-gitdir"
+      register: r_relocate
+
+    - name: show relocation
+      ansible.builtin.debug:
+        var: r_relocate
+
+    - name: check mode relocation
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        separate_git_dir: "{{ work }}/alias-gitdir"
+      check_mode: true
+      register: r_relocate_check
+
+    - name: show check mode relocation
+      ansible.builtin.debug:
+        var: r_relocate_check
+
+    - name: broken git dir pointer
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/broken"
+      register: r_broken
+      ignore_errors: true
+
+    - name: show broken pointer
+      ansible.builtin.debug:
+        var: r_broken
+
+    - name: update no over an empty repository
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/empty"
+        update: false
+      register: r_empty
+
+    - name: show empty repository
+      ansible.builtin.debug:
+        var: r_empty
+
+    - name: clone into a non-empty directory
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/taken"
+      register: r_taken
+      ignore_errors: true
+
+    - name: show clone failure
+      ansible.builtin.debug:
+        var: r_taken
+
+    - name: unresolvable revision
+      ansible.builtin.git:
+        repo: "{{ repo }}"
+        dest: "{{ work }}/alias"
+        version: 0123456789abcdef0123456789abcdef01234567
+      register: r_bad_rev
+      ignore_errors: true
+
+    - name: show unresolvable revision
+      ansible.builtin.debug:
+        var: r_bad_rev
