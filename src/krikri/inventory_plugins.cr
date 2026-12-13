@@ -47,7 +47,10 @@ module Krikri
     # OTHER sources in the same directory, so they must be applied after
     # every other source is merged (Ansible behaves the same way).
     def self.constructed_source?(path : String) : Bool
-      return false unless path.ends_with?(".yml") || path.ends_with?(".yaml")
+      # `.json` is a YAML inventory extension too (see InventoryParser's
+      # YAML_INVENTORY_EXTENSIONS), so a JSON constructed source defers
+      # like its `.yml`/`.yaml` siblings.
+      return false unless path.ends_with?(".yml") || path.ends_with?(".yaml") || path.ends_with?(".json")
       doc = YAML.parse(File.read(path))
       plugin_name(doc) == "constructed"
     rescue

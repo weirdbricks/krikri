@@ -378,6 +378,17 @@ module Krikri
       .pyc .pyo .swp .bak ~ .rpm .md .txt .rst .orig .cfg .retry
     ]
 
+    # Extensions the `yaml` inventory plugin claims by default
+    # (`yaml_extensions` = ['.yaml', '.yml', '.json']). JSON is a YAML
+    # subset, and real hands a `.json` source to that plugin, so it gets
+    # the YAML inventory shape (groups/hosts/vars/children) rather than
+    # being read as INI.
+    YAML_INVENTORY_EXTENSIONS = %w[.yaml .yml .json]
+
+    def self.yaml_inventory_source?(path : String) : Bool
+      YAML_INVENTORY_EXTENSIONS.any? { |extension| path.ends_with?(extension) }
+    end
+
     # Parse inventory from a file, a directory of inventory sources, or a
     # comma-separated host list (auto-detect).
     #
@@ -478,7 +489,7 @@ module Krikri
       end
 
       # Detect format by extension or content
-      if path.ends_with?(".yml") || path.ends_with?(".yaml")
+      if yaml_inventory_source?(path)
         parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
       else
         # Default to INI format
@@ -520,7 +531,7 @@ module Krikri
         # parse(source), whose own rescue raises the user-facing
         # "Invalid YAML in inventory file" message (and for a
         # non-YAML-extension source, parse routes to the INI parser).
-        is_yaml_source = source.ends_with?(".yml") || source.ends_with?(".yaml")
+        is_yaml_source = yaml_inventory_source?(source)
         if is_yaml_source
           # Read once: the text feeds both the parse and the source map
           # that labels the inventory vars' origins.
