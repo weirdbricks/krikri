@@ -1,0 +1,104 @@
+---
+# known_hosts alias and failure-shape audit (issue #2563): the module's
+# option/alias warning (on a success and on a module-level spec rejection),
+# get_bin_path's missing-ssh-keygen failure, the uncaught "Failed to read"
+# crash for a directory path, the whitespace-key divide (sanity_check vs
+# hash_host_key's IndexError), and ssh-keygen -R's run_command(check_rc)
+# failure.
+- name: known_hosts alias and failure shapes
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Spell both the option and its alias
+      ansible.builtin.known_hosts:
+        host: example.com
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/both-alias"
+      register: both_alias
+
+    - name: Both-alias result
+      ansible.builtin.debug:
+        msg: "{{ both_alias | to_json }}"
+
+    - name: Spell both with an invalid state
+      ansible.builtin.known_hosts:
+        host: other.example
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/both-alias-bad-state"
+        state: bogus
+      register: both_alias_bad_state
+      ignore_errors: true
+
+    - name: Both-alias spec rejection result
+      ansible.builtin.debug:
+        msg: "{{ both_alias_bad_state | to_json }}"
+
+    - name: Run where ssh-keygen is not on PATH
+      ansible.builtin.known_hosts:
+        name: example.com
+        state: absent
+        path: "{{ playbook_dir }}/no-binary"
+      environment:
+        PATH: "{{ playbook_dir }}/no-such-bin"
+      register: no_binary
+      ignore_errors: true
+
+    - name: Missing-binary result
+      ansible.builtin.debug:
+        msg: "{{ no_binary | to_json }}"
+
+    - name: Point the path at a directory
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/khdir"
+      register: dir_path
+      ignore_errors: true
+
+    - name: Directory-path result
+      ansible.builtin.debug:
+        msg: "{{ dir_path | to_json }}"
+
+    - name: Use a whitespace-only key
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: " "
+        path: "{{ playbook_dir }}/blank-key"
+      register: blank_key
+      ignore_errors: true
+
+    - name: Whitespace-key result
+      ansible.builtin.debug:
+        msg: "{{ blank_key | to_json }}"
+
+    - name: Use a whitespace-only key with hash_host
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: " "
+        hash_host: true
+        path: "{{ playbook_dir }}/blank-key-hash"
+      register: blank_key_hash
+      ignore_errors: true
+
+    - name: Whitespace-key hash result
+      ansible.builtin.debug:
+        msg: "{{ blank_key_hash | to_json }}"
+
+    - name: Make the removal directory read-only
+      ansible.builtin.command:
+        cmd: "chmod 0555 {{ playbook_dir }}/rmfail"
+      changed_when: false
+
+    - name: Remove a whole host from the read-only directory
+      ansible.builtin.known_hosts:
+        name: example.com
+        state: absent
+        path: "{{ playbook_dir }}/rmfail/kh"
+      register: rm_failure
+      ignore_errors: true
+
+    - name: Removal-failure result
+      ansible.builtin.debug:
+        msg: "{{ rm_failure | to_json }}"
