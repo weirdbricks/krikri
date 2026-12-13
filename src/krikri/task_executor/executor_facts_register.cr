@@ -763,6 +763,11 @@ module Krikri
       return result unless stamp
       facts_result, warnings, display_warnings = stamp
       hash = result.as_h?.try(&.dup) || return result
+      # Marks the commit for run_until_retries, which has to undo it when
+      # this attempt is retried (see discard_retried_interpreter_discovery).
+      # Ansible's `_ansible_*` keys never reach register or the console, and
+      # both paths strip them by prefix.
+      hash["_ansible_discovery_committed"] = JSON::Any.new(true) if persist && stamp_fact
       if stamp_fact
         # The fact host is the delegate under delegate_facts, the origin
         # otherwise - the same store merge_ansible_facts will write to.
@@ -792,6 +797,29 @@ module Krikri
       stamped
     end
 
+    # Undoes an attempt's discovery commit when run_until_retries is about
+    # to run another attempt. Real's strategy applies only the FINAL
+    # attempt's pending facts (plugins/strategy/__init__.py walks
+    # register_host_variables for the result it received, and every retry
+    # replaces the attempt that produced the previous one), so a retried
+    # task's discovery never reaches the host fact store - the next module
+    # contact discovers and stamps it again (live-verified vs 2.21.6:
+    # `command: /bin/true` with `until: false`, retries: 2 followed by a
+    # failing `command:` carries the interpreter fact and its warning on
+    # that later result too, issue #2700). The fact stays on this
+    # attempt's own result, which the retry discards, and the task vars'
+    # `ansible_facts` keep it for the retry's interpreter resolution.
+    private def discard_retried_interpreter_discovery(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any) : Nil
+      return unless result.as_h?.try(&.["_ansible_discovery_committed"]?).try(&.as_bool?) == true
+      fact_host = (task.delegate_facts? && task.delegate_to) ? exec_host : host
+      @facts[fact_host.name]?.try &.delete("discovered_interpreter_python")
+      @facts_dict_cache.delete(fact_host.name)
+      @hv_generation += 1
+      if key = interpreter_discovery_key(host, exec_host, vars_context)
+        @interpreter_discovery_done.delete(key)
+      end
+    end
+
     private def interpreter_discovery_applies?(task : Task, vars_context : Hash(String, JSON::Any)) : Bool
       name = (task.action_name || task.module_name).split(".").last
       return false if name.in?("raw", "script", "setup", "gather_facts", "debug", "assert", "fail", "pause", "set_fact", "set_stats", "group_by", "add_host", "reboot")
@@ -816,6 +844,23 @@ module Krikri
       # task without delegate_facts stamps nothing anywhere real caches
       # from, so the next contact on that connection discovers again.
       fact_host_name = (task.delegate_facts? && task.delegate_to) ? exec_host.name : host.name
+      # Real resolves a module's interpreter from the TASK VARS' own
+      # `ansible_facts` namespace: module_common's _get_shebang raises
+      # InterpreterDiscoveryRequiredError only when
+      # `discovered_interpreter_python` is absent there. An attempt loop
+      # merges each attempt's facts into those vars (task_executor.py's
+      # update_task_vars) and recreates the action handler for the retry,
+      # so the later attempts of an until:/retries: task run under the
+      # interpreter the FIRST attempt discovered and never discover, stamp
+      # or carry the fact again (live-verified vs 2.21.6, issue #2700: the
+      # exhausted retry's registered result has no ansible_facts while a
+      # plain failure keeps it). The task vars describe the PLAYED host, so
+      # this only speaks for a fact destined for that host's own store; the
+      # store itself stays untouched, leaving discovery pending for the
+      # next module contact.
+      if fact_host_name == host.name && vars_context["ansible_facts"]?.try(&.["discovered_interpreter_python"]?)
+        return nil
+      end
       return nil if discovered_stored_for?(fact_host_name)
       key = interpreter_discovery_key(host, exec_host, vars_context) || return nil
       return nil if @interpreter_discovery_done.includes?(key)
