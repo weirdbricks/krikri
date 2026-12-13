@@ -1,0 +1,36 @@
+#!/bin/sh
+# Stub docker CLI for issue #2597's corpus case (see NOTES.md). The module
+# only needs the version probe, the buildx plugin scan and the image lookup
+# to answer, and the build itself to succeed; the daemon is never consulted,
+# so this case runs without Docker. FAKE_BUILDX_MISSING / FAKE_BUILDX_VERSION
+# come from the task's own environment:, which is how one case pins both the
+# buildx gate and the buildx-version gate.
+for arg in "$@"; do
+  case "$arg" in
+    version)
+      printf '%s\n' '{"Client":{"Version":"29.1.3"},"Server":{"Version":"29.1.3"}}'
+      exit 0
+      ;;
+    info)
+      if [ -n "$FAKE_BUILDX_MISSING" ]; then
+        printf '%s\n' '{"ClientInfo":{"Plugins":[]}}'
+        exit 0
+      fi
+      printf '{"ClientInfo":{"Plugins":[{"Name":"buildx","Version":"%s"}]}}\n' "${FAKE_BUILDX_VERSION:-v0.23.0}"
+      exit 0
+      ;;
+    buildx)
+      printf 'fake buildx stdout\n'
+      printf 'fake buildx stderr\n' >&2
+      exit 0
+      ;;
+    ls)
+      exit 0
+      ;;
+    inspect)
+      printf '[]\n'
+      exit 0
+      ;;
+  esac
+done
+exit 0
