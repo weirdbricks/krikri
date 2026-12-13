@@ -10531,6 +10531,17 @@ module Krikri
             # plugins/copy.cr while the argspec checks still see the
             # previous plain text (issue #1959).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif module_name.split('.').last == "fetch" && key.to_s.in?({"src", "dest"}) &&
+                (value.as_h? || value.as_a?)
+            # fetch's action plugin isinstance-checks src/dest as str
+            # before any module runs, so a YAML list/dict there fails with
+            # "Invalid type supplied for source/dest option, it must be a
+            # string" (live-verified vs 2.21.6). The generic wires below
+            # comma-join a scalar list and emit a dict's JSON text - both
+            # indistinguishable from a user-authored path - so the native
+            # container rides NON_STRING_PARAM_PREFIX for
+            # FetchPlugin#non_string_param.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.builtin.set_stats" || module_name == "set_stats") && key.to_s == "data" && value.as_h?
             # set_stats is a controller-side ACTION plugin, and its `data`
             # is templated natively before the dict-shape check: a YAML

@@ -1,0 +1,227 @@
+---
+# ansible.builtin.fetch against ansible-core 2.21.6 (issue #2583). Every
+# task below diverged from real before the fix:
+#
+#  1. a changed result carries `file` (2.21 added it to the dict) and
+#     `checksum` is the LOCAL digest written back;
+#  2. an already-present dest reports changed/ok with no msg;
+#  3. a directory src fails with fetch.py's own message (the module-level
+#     "remote path is a directory, not a file" was never real's wording)
+#     and no `file` key, and fail_on_missing: false turns it into an ok;
+#  4. a flat dest that is an existing directory fails before any write;
+#  5. a flat dest/' with a basename that resolves to an existing directory
+#     fails with fetch.py's "calculated dest" message;
+#  6. a YAML list/dict src or dest is refused by the action's isinstance
+#     checks instead of being comma-joined / JSON-stringified into a path;
+#  7. a missing src keeps the slurp module's msg shape, and
+#     fail_on_missing: false keeps file + the rewritten msg;
+#  8. an unreadable src is slurp's "File is not readable" (no msg at all
+#     under fail_on_missing: false);
+#  9. a src whose parent directory is unsearchable is stat's own failure
+#     ("Failed to get information on remote file (...)") with a `file` key;
+# 10. a dest the transfer cannot reproduce (a symlink to /dev/null) is
+#     re-hashed and fails with "checksum mismatch" - and still succeeds
+#     with validate_checksum: false, reporting the local digest;
+# 11. check mode skips with the module's fixed message;
+# 12. failed_when keeps its verdict shape over either leg;
+# 13. an existing dest that cannot be READ is secure_hash's AnsibleError
+#     ("Error while accessing the file '<dest>'"), raised before any
+#     transfer;
+# 14. an existing dest that cannot be WRITTEN is local.py's
+#     "Failed to transfer file to '<dest>'" AnsibleError.
+#
+# The unreadable / unsearchable cases assume the non-root corpus user; root
+# can read both and the recording would not hold.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    base: "{{ playbook_dir }}/work"
+  pre_tasks:
+    - name: stage inputs
+      ansible.builtin.shell: |
+        mkdir -p {{ base }}/src {{ base }}/sub/sub {{ base }}/outdir {{ base }}/locked
+        printf 'hello\n' > {{ base }}/src/f.txt
+        printf 'sub\n' > {{ base }}/src/sub
+        printf 'secret\n' > {{ base }}/src/unreadable.txt
+        chmod 000 {{ base }}/src/unreadable.txt
+        printf 'hidden\n' > {{ base }}/locked/f.txt
+        chmod 000 {{ base }}/locked
+        ln -sf /dev/null {{ base }}/devnull
+        printf 'old\n' > {{ base }}/tree.txt
+        chmod 000 {{ base }}/tree.txt
+        printf 'old\n' > {{ base }}/tree2.txt
+        chmod 0444 {{ base }}/tree2.txt
+      changed_when: false
+  tasks:
+    - name: 1 changed result
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/tree"
+      register: r
+    - ansible.builtin.debug: {msg: "1 {{ r | to_json }}"}
+
+    - name: 2 unchanged result
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/tree"
+      register: r
+    - ansible.builtin.debug: {msg: "2 {{ r | to_json }}"}
+
+    - name: 3 directory src
+      ansible.builtin.fetch:
+        src: "{{ base }}/src"
+        dest: "{{ base }}/tree"
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "3 {{ r | to_json }}"}
+
+    - name: 4 directory src ignored
+      ansible.builtin.fetch:
+        src: "{{ base }}/src"
+        dest: "{{ base }}/tree"
+        fail_on_missing: false
+      register: r
+    - ansible.builtin.debug: {msg: "4 {{ r | to_json }}"}
+
+    - name: 5 flat dest is an existing directory
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/outdir"
+        flat: true
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "5 {{ r | to_json }}"}
+
+    - name: 6 calculated dest is an existing directory
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/sub"
+        dest: "{{ base }}/sub/"
+        flat: true
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "6 {{ r | to_json }}"}
+
+    - name: 7 list src
+      ansible.builtin.fetch:
+        src: [a, b]
+        dest: "{{ base }}/tree"
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "7 {{ r | to_json }}"}
+
+    - name: 8 dict dest
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: {a: 1}
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "8 {{ r | to_json }}"}
+
+    - name: 9 missing src
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/nope.txt"
+        dest: "{{ base }}/tree"
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "9 {{ r | to_json }}"}
+
+    - name: 10 missing src ignored
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/nope.txt"
+        dest: "{{ base }}/tree"
+        fail_on_missing: false
+      register: r
+    - ansible.builtin.debug: {msg: "10 {{ r | to_json }}"}
+
+    - name: 11 unreadable src
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/unreadable.txt"
+        dest: "{{ base }}/tree"
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "11 {{ r | to_json }}"}
+
+    - name: 12 unreadable src ignored
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/unreadable.txt"
+        dest: "{{ base }}/tree"
+        fail_on_missing: false
+      register: r
+    - ansible.builtin.debug: {msg: "12 {{ r | to_json }}"}
+
+    - name: 13 unsearchable src parent
+      ansible.builtin.fetch:
+        src: "{{ base }}/locked/f.txt"
+        dest: "{{ base }}/tree"
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "13 {{ r | to_json }}"}
+
+    - name: 14 unsearchable src parent ignored
+      ansible.builtin.fetch:
+        src: "{{ base }}/locked/f.txt"
+        dest: "{{ base }}/tree"
+        fail_on_missing: false
+      register: r
+    - ansible.builtin.debug: {msg: "14 {{ r | to_json }}"}
+
+    - name: 15 checksum mismatch
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/devnull"
+        flat: true
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "15 {{ r | to_json }}"}
+
+    - name: 16 checksum mismatch ignored
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/devnull"
+        flat: true
+      register: r
+      failed_when: false
+    - ansible.builtin.debug: {msg: "16 {{ r | to_json }}"}
+
+    - name: 17 checksum mismatch unvalidated
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/devnull"
+        flat: true
+        validate_checksum: false
+      register: r
+    - ansible.builtin.debug: {msg: "17 {{ r | to_json }}"}
+
+    - name: 18 check mode
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/checkmode"
+      check_mode: true
+      register: r
+    - ansible.builtin.debug: {msg: "18 {{ r | to_json }}"}
+
+    - name: 19 unreadable existing dest
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/tree.txt"
+        flat: true
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "19 {{ r | to_json }}"}
+
+    - name: 20 unwritable existing dest
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/f.txt"
+        dest: "{{ base }}/tree2.txt"
+        flat: true
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "20 {{ r | to_json }}"}
+
+    - name: 21 failed_when over a missing src
+      ansible.builtin.fetch:
+        src: "{{ base }}/src/nope.txt"
+        dest: "{{ base }}/tree"
+      register: r
+      failed_when: r.msg is search('not transferring')

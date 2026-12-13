@@ -2387,6 +2387,18 @@ module Krikri
           .with_chain(ErrorBlock::DIRECT_CAUSE, true, cause))
         return
       end
+      # A controller-side ACTION plugin that RETURNED a failed result instead
+      # of raising (fetch's directory src, stat failure, checksum mismatch):
+      # real's executor wraps it in an AnsibleActionFail, so the block keeps
+      # the "Action failed." middle segment - unlike a raised, bare
+      # AnsibleActionFail or a module's own fail_json (live-verified vs
+      # 2.21.6).
+      if result["_ansible_action_failed_result"]?.try(&.as_bool?) == true
+        ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
+          .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+            ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))))
+        return
+      end
       # A plugin flagging _ansible_action_level failed in Ansible's controller-
       # side ACTION plugin (a bare AnsibleActionFail: no "Module failed."
       # middle segment), e.g. assemble's remote_src: false isdir() check.

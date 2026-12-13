@@ -8,14 +8,13 @@ require "file_utils"
 # plugin's run() (makedirs_safe). When an ancestor is a non-directory -
 # dest=/etc/passwd on a local connection lands the file at
 # /etc/passwd/target/etc/hostname, and /etc/passwd is a file - the
-# AnsibleError escapes run() uncaught, so the failure result is the
-# executor's {failed, msg} shape with NO `changed` key at all. A
-# registered variable from that failure has `changed` UNDEFINED (not
-# false), and `when: r.changed` on it raises the same "has no attribute"
-# error Ansible raises. fetch.cr previously let mkdir_p's exception
-# bubble into the generic rescue (changed: false, msg
-# "Plugin execution failed: ..."), defining `changed` where Ansible
-# leaves it undefined.
+# AnsibleError escapes run() uncaught: CPython's os.makedirs reports the
+# first component it failed to mkdir ("[Errno 20] Not a directory:
+# b'<path>'"), the executor prefixes the registered msg with
+# "Task failed: ", and the result carries no `file` key (live-verified vs
+# ansible-core 2.21.6). fetch.cr previously reported Crystal's own
+# mkdir_p wording ("Unable to create local directories(<dir>): Unable to
+# create directory: ... File exists").
 private def with_temp_dir(&)
   dir = File.tempname("fetch-destdir-spec")
   Dir.mkdir_p(dir)
@@ -27,7 +26,7 @@ private def with_temp_dir(&)
 end
 
 describe "fetch dest-dir creation failure" do
-  it "fails without a changed key when a dest ancestor is a file (controller-side AnsibleError shape)" do
+  it "fails with makedirs_safe's message when a dest ancestor is a file (controller-side AnsibleError shape)" do
     with_temp_dir do |dir|
       parent = File.join(dir, "parent")
       File.write(parent, "i am a file, not a directory\n")
@@ -41,9 +40,12 @@ describe "fetch dest-dir creation failure" do
       })
 
       result["failed"].as_bool.must_equal(true)
-      result["msg"].as_s.must_include("Unable to create local directories")
-      # The load-bearing assertion: no `changed` key at all.
-      result["changed"]?.must_be_nil
+      result["changed"].as_bool.must_equal(false)
+      dest_dir = File.dirname(File.join(parent, "target", "etc", "localhost", src))
+      result["msg"].as_s.must_equal(
+        "Task failed: Unable to create local directories '#{dest_dir}': " \
+        "[Errno 20] Not a directory: b'#{File.join(parent, "target")}'")
+      result["file"]?.must_be_nil
     end
   end
 end
