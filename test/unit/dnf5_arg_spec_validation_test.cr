@@ -58,6 +58,24 @@ describe "dnf5: argument-spec validation" do
                                   "<class 'NoneType'> cannot be converted to a list")
   end
 
+  # issue #2553: _handle_aliases lets a present alias spelling overwrite the
+  # canonical option's value before any type check, so it is the ALIAS's
+  # value that must convert (live-verified vs ansible-core 2.21.6).
+  it "type-checks the expire-cache alias value over a non-boolean update_cache" do
+    result = run_dnf5(%({"expire-cache": "true", "update_cache": "nope", "auto_install_module_deps": false, "_libdnf5_probe": "absent"}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Could not import the libdnf5 python module")
+    result["warnings"].as_a.map(&.as_s).must_include("Both option update_cache and its alias expire-cache are set.")
+  end
+
+  it "does not warn about pkg when the task never spelled name" do
+    result = run_dnf5(%({"pkg": null, "auto_install_module_deps": false}))
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("argument 'name' is of type NoneType and we were unable to convert to list: " \
+                                  "<class 'NoneType'> cannot be converted to a list")
+    result["warnings"]?.must_be_nil
+  end
+
   it "carries the empty results list on the autoremove rejection" do
     # The autoremove/state check lives in the yumdnf module_utils shared
     # with dnf, whose fail_json passes results=[] - dnf5's registered

@@ -541,12 +541,10 @@ module Krikri
     # the per-element type checks (elements=int) need the members' native
     # types, which the stripped wire text has lost.
     private def collect_non_string_lists(entry : JSON::Any, params : Hash(String, String)) : Hash(String, JSON::Any)
-      alias_lookup = alias_map(entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new)
       lists = {} of String => JSON::Any
-      params.each do |key, value|
-        next if INTERNAL_KEYS.includes?(key)
+      each_alias_resolved_param(entry, params) do |key, value|
         if members = Krikri.non_string_list_members(value)
-          lists[alias_lookup[key]? || key] = JSON::Any.new(members)
+          lists[key] = JSON::Any.new(members)
         end
       end
       lists
@@ -555,10 +553,8 @@ module Krikri
     # The natively-typed params captured under their canonical (alias
     # resolved) option name, before the markers below are stripped.
     private def collect_non_string_natives(entry : JSON::Any, params : Hash(String, String)) : Hash(String, JSON::Any)
-      alias_lookup = alias_map(entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new)
       non_string_natives = {} of String => JSON::Any
-      params.each do |key, value|
-        next if INTERNAL_KEYS.includes?(key)
+      each_alias_resolved_param(entry, params) do |key, value|
         # A NATIVE_TYPED_PREFIX assert msg param (a literal dict/null
         # `fail_msg:` marked at parse time) carries its native type the
         # same way - value_kind's JSON probe would otherwise read the
@@ -567,10 +563,38 @@ module Krikri
         # 2.21.6).
         native = Krikri.non_string_scalar(value) || Krikri.native_typed_scalar(value)
         if native
-          non_string_natives[alias_lookup[key]? || key] = native
+          non_string_natives[key] = native
         end
       end
       non_string_natives
+    end
+
+    # Wire params under their canonical option names, in Ansible's
+    # _handle_aliases order: every plain key first, then each alias
+    # spelling of a CANONICAL option, in argument_spec order - so an
+    # alias's value always OVERWRITES the canonical option's, no matter
+    # where the two keys happen to sit in the wire params (and among
+    # several aliases the last one the spec lists wins). Iterating the
+    # wire as-is let its own order decide instead, so
+    # `{expire-cache: true, update_cache: nope}` type-checked `nope` on
+    # this engine where real checks the alias's `true` - issue #2553,
+    # reproduced against ansible-core 2.21.6 (also `name: {a: b}` beside
+    # a scalar `pkg:`, which real accepts). Callers that must also see
+    # unknown keys (collect_provided's unsupported list) walk the wire
+    # themselves and use the same alias_map; this helper is for
+    # canonical-only views.
+    private def each_alias_resolved_param(entry : JSON::Any, params : Hash(String, String), &block : String, String ->)
+      options = entry["options"]?.try(&.as_h?) || Hash(String, JSON::Any).new
+      alias_lookup = alias_map(options)
+      params.each do |key, value|
+        next if INTERNAL_KEYS.includes?(key)
+        next if alias_lookup.has_key?(key)
+        block.call(key, value)
+      end
+      alias_lookup.each do |alias_name, canonical|
+        next unless params.has_key?(alias_name)
+        block.call(canonical, params[alias_name])
+      end
     end
 
     # The params as the action plugin leaves them for the module: debug's
@@ -1211,15 +1235,24 @@ module Krikri
       provided = Hash(String, String).new
       unsupported = [] of String
       aliases = alias_map(options)
+      # Plain keys first, then the alias spellings in argument_spec order:
+      # _handle_aliases overwrites a canonical option's value with its
+      # alias's, independent of wire order (issue #2553 - see
+      # each_alias_resolved_param).
       params.each do |key, value|
         next if key.starts_with?("_ansible_") || INTERNAL_KEYS.includes?(key)
         next if consumed.includes?(key)
-        canonical = aliases[key]? || (options.has_key?(key) ? key : nil)
-        if canonical
-          provided[canonical] = value
+        next if aliases.has_key?(key)
+        if options.has_key?(key)
+          provided[key] = value
         else
           unsupported << key
         end
+      end
+      aliases.each do |alias_name, canonical|
+        next unless params.has_key?(alias_name)
+        next if consumed.includes?(alias_name)
+        provided[canonical] = params[alias_name]
       end
       {provided, unsupported}
     end

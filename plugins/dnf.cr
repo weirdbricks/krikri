@@ -271,8 +271,15 @@ module Krikri
       # explicit-null gate (not a plain empty-string check) is what
       # keeps an omitted param - and a legitimately empty string -
       # working exactly as before.
-      dnf_list_params = {"name", "enablerepo", "disablerepo", "exclude"}
-      null_list = dnf_list_params.select { |key| explicit_null_param?(key) }.sort!
+      # The six `type: list` options in yumdnf_argument_spec's own
+      # declaration order (disable_plugin, disablerepo, enable_plugin,
+      # enablerepo, exclude, name): _validate_argument_types reports the
+      # FIRST failing option, so the order decides which null is named
+      # (live-verified vs 2.21.6, issue #2553). `name` is last because
+      # the spec declares it there; the pkg alias overwrite has already
+      # folded any pkg spelling into it.
+      dnf_list_params = %w[disable_plugin disablerepo enable_plugin enablerepo exclude name]
+      null_list = yumdnf_effective_null_list_params(dnf_list_params)
       unless null_list.empty?
         return PluginResult.new(
           changed: false,
@@ -317,6 +324,7 @@ module Krikri
     end
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      yumdnf_resolve_aliases!
       resolve_backend
 
       if failure = arg_spec_rejection

@@ -155,9 +155,16 @@ module Krikri
       protected def validate_bool_params_in!(raw_params : Hash(String, JSON::Any)) : Nil
         aliases = bool_param_aliases
         bool_params.each do |canonical|
-          key = raw_params.has_key?(canonical) ? canonical : aliases.find do |alias_name, canon|
-            canon == canonical && raw_params.has_key?(alias_name)
-          end.try(&.[0])
+          # Real's _handle_aliases runs before type validation and an
+          # alias spelling OVERWRITES the canonical key's value, so when
+          # both spellings are given the alias's value is the one
+          # type-checked (live-verified vs 2.21.6 for dnf5's
+          # update_cache/expire-cache, issue #2553: `expire-cache: true`
+          # with `update_cache: nope` passes, the reverse fails under the
+          # canonical name). Later-registered aliases win among
+          # themselves, matching parameters.py's spec-order iteration.
+          key = aliases.to_a.reverse_each.find { |pair| pair[1] == canonical && raw_params.has_key?(pair[0]) }.try(&.[0]) ||
+                (raw_params.has_key?(canonical) ? canonical : nil)
           next unless key
           # A parser-marked non-string YAML literal (NON_STRING_PARAM_PREFIX)
           # rides the raw wire as a prefixed STRING - decode it back to its

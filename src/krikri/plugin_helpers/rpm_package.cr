@@ -255,6 +255,66 @@ module Krikri
         FactsGatherer.discover_python_interpreter[0]
       end
 
+      # _handle_aliases's both-spellings warnings, snapshotted before
+      # yumdnf_resolve_aliases! folded the aliases into their canonical
+      # keys (a purely `pkg:`-spelled task has no `name` on the wire, so
+      # real does not warn about it).
+      @yumdnf_alias_warnings = [] of String
+
+      # Real's _handle_aliases (module_utils/common/parameters.py),
+      # which AnsibleModule runs before any other argument check: a
+      # present `pkg` overwrites `name` and a present `expire-cache`
+      # overwrites `update_cache` - value, explicit-null marker and
+      # native non-string value alike - while both spellings stay in
+      # the params dict (the warnings below key off that). Resolving
+      # once here keeps every later check (null-list gate, name-dict
+      # gate, space-separated check, cache refresh) reading the same
+      # winning values real reads. Live-verified vs 2.21.6, issue
+      # #2553: `name: "htop vim"` with `pkg: zed` proceeds (zed wins),
+      # `pkg: "a b"` with a clean name fails the space check,
+      # `pkg: null` fails the NoneType list gate, `name: {a: b}` with a
+      # scalar pkg passes while the reverse fails as dict-typed name.
+      private def yumdnf_resolve_aliases! : Nil
+        # _handle_aliases only WARNS when both spellings were in the task
+        # args (`if k in parameters` before the overwrite adds the
+        # canonical key). Snapshot that here, before the fold below adds
+        # `name`/`update_cache`: a task spelling only `pkg:` must not warn
+        # (issue #2553, live-verified vs 2.21.6).
+        @yumdnf_alias_warnings = [] of String
+        if @params.has_key?("pkg") && @params.has_key?("name")
+          @yumdnf_alias_warnings << "Both option name and its alias pkg are set."
+        end
+        if @params.has_key?("expire-cache") && @params.has_key?("update_cache")
+          @yumdnf_alias_warnings << "Both option update_cache and its alias expire-cache are set."
+        end
+        if @params.has_key?("pkg")
+          @params["name"] = @params["pkg"]
+          if explicit_null_param?("pkg")
+            @null_params << "name"
+          else
+            @null_params.delete("name")
+          end
+          if (native = non_string_param("pkg"))
+            @non_string_params["name"] = native
+          else
+            @non_string_params.delete("name")
+          end
+        end
+        if @params.has_key?("expire-cache")
+          @params["update_cache"] = @params["expire-cache"]
+          if explicit_null_param?("expire-cache")
+            @null_params << "update_cache"
+          else
+            @null_params.delete("update_cache")
+          end
+          if (native = non_string_param("expire-cache"))
+            @non_string_params["update_cache"] = native
+          else
+            @non_string_params.delete("update_cache")
+          end
+        end
+      end
+
       # AnsibleModule's _handle_aliases warn()s "Both option <opt> and
       # its alias <alias> are set." during argument validation when a
       # task gives both spellings, and the warning rides EVERY result
@@ -263,10 +323,7 @@ module Krikri
       # name+pkg, issue #2538). yumdnf's two aliased options are name/pkg
       # and update_cache/expire-cache.
       private def yumdnf_alias_warnings : Array(String)
-        warnings = [] of String
-        warnings << "Both option name and its alias pkg are set." if @params.has_key?("name") && @params.has_key?("pkg")
-        warnings << "Both option update_cache and its alias expire-cache are set." if @params.has_key?("update_cache") && @params.has_key?("expire-cache")
-        warnings
+        @yumdnf_alias_warnings
       end
 
       private def attach_yumdnf_alias_warnings(result : PluginResult) : PluginResult
@@ -831,7 +888,7 @@ module Krikri
         # "Install extra packages" task (round 601447), which failed here
         # outright while ansible-playbook reported ok. Mirrors
         # apt.cr's identical fix for the same bug class (round 84000).
-        if @params["name"]? || @params["pkg"]?
+        if @params["name"]?
           # ansible's fill_sack() runs before the empty-request "Nothing
           # to do" verdict, so an unloadable repo fails here too (issue
           # #1031) - the update_cache branch above already loads (and
@@ -1033,14 +1090,26 @@ module Krikri
         nil
       end
 
+      # The `type: list` options carrying an effective explicit None, in
+      # argument-spec order. yumdnf_resolve_aliases! has already copied a
+      # present `pkg` onto `name` (both value and null marker), so
+      # `pkg: null` makes name None (and a non-null pkg rescues a null
+      # name) - live-verified vs 2.21.6, issue #2553. The caller reports
+      # the first entry, matching real's first-recorded type error.
+      private def yumdnf_effective_null_list_params(canonicals : Array(String)) : Array(String)
+        canonicals.select { |key| explicit_null_param?(key) }
+      end
+
       # AnsibleModule's check_type_list rejects a dict value outright
       # ("<class 'dict'> cannot be converted to a list"),
       # live-verified vs 2.21.6 for `name: {a: b}` (issue #2538: real
       # failed at argspec while this engine demoted the dict to JSON
-      # text and ran its transaction). Only the dict shape is pinned
-      # here - every other non-list value's coercion stays as-is.
+      # text and ran its transaction). yumdnf_resolve_aliases! folds
+      # `pkg` into `name` first, so only the winning value is checked
+      # (issue #2553). Only the dict shape is pinned here - every other
+      # non-list value's coercion stays as-is.
       private def yumdnf_name_dict_rejection : PluginResult?
-        return nil unless native = non_string_param("name") || non_string_param("pkg")
+        return nil unless native = non_string_param("name")
         return nil unless native.raw.is_a?(Hash)
 
         PluginResult.new(
@@ -1098,14 +1167,20 @@ module Krikri
       private def parse_package_names : Array(String)
         names = names_from_name_param || [] of String
 
-        # Try 'list' parameter (array of packages)
+        # Try 'list' parameter (array of packages). A scalar `list:` is a
+        # QUERY (list_query_result intercepts it before this runs on the
+        # transaction paths), never a package spec - so it must not feed
+        # the space-separated-name sanity check either: real's
+        # YumDnf.__init__ checks only `names`, and a dict-shaped `list:`
+        # demoted here to '{"a": "b"}' carries a space that read as a
+        # bogus space-separated name (live-verified vs 2.21.6, issue
+        # #2553: `list: {a: b}` reached the libdnf5 gate on real).
         if list_param = @params["list"]?
           begin
             list_names = JSON.parse(list_param).as_a.map(&.as_s)
             names.concat(list_names)
           rescue
-            # If parsing fails, treat as single package
-            names << list_param
+            # Not a JSON array: leave names alone (scalar list query).
           end
         end
 
@@ -1123,8 +1198,11 @@ module Krikri
       end
 
       private def names_from_name_param : Array(String)?
-        name_param = @params["name"]? || @params["pkg"]?
-        return unless name_param
+        # yumdnf_resolve_aliases! has already folded `pkg` into `name`
+        # (issue #2553); the demoted empty string of an explicit-null
+        # name is not a request (the null-list gate rejects it first).
+        name_param = @params["name"]?
+        return if name_param.nil? || name_param.empty?
 
         parsed_json = parse_name_param_as_json(name_param.strip)
 
