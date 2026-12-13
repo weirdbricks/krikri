@@ -52,11 +52,11 @@ module Krikri
           result = lists.reduce([[] of JSON::Any]) { |acc, list| acc.flat_map { |row| list.map { |item| row + [item] } } }
           lookup_single_element_result(result.map { |row| JSON::Any.new(row) }, kwargs, query_mode)
         when "lines"
-          lookup_lines(parts, kwargs)
+          lookup_lines(parts, kwargs, query_mode)
         when "varnames"
-          evaluate_lookup_varnames(parts)
+          evaluate_lookup_varnames(parts, kwargs, query_mode)
         when "fileglob"
-          evaluate_lookup_fileglob(parts)
+          evaluate_lookup_fileglob(parts, kwargs, query_mode)
         end
       end
 
@@ -92,9 +92,10 @@ module Krikri
       # #evaluate_lookup_list's own case dispatch to keep that method's
       # cyclomatic complexity under the repo's threshold - purely a
       # split, no behavior change.
-      private def evaluate_lookup_varnames(parts : Array(String)) : String
+      private def evaluate_lookup_varnames(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         patterns = parts[1..].compact_map { |part| quoted_string_literal(part.strip).try(&.as_s?) }.compact_map { |pth| VariableSubstitutor::FilterEngine.cached_regex(pth) rescue nil }
-        @vars.keys.select { |name| patterns.any?(&.matches?(name)) }.to_json
+        names = @vars.keys.select { |name| patterns.any?(&.matches?(name)) }
+        lookup_scalar_result(names.map { |name| JSON::Any.new(name) }, kwargs, query_mode)
       end
 
       # The community.general Cartesian lookup: an itertools.product over
@@ -157,6 +158,27 @@ module Krikri
 
       private def lookup_array(value : JSON::Any?) : Array(JSON::Any)
         value.try(&.as_a?) || [] of JSON::Any
+      end
+
+      # Runs a per-TERM lookup body once for every term and combines the
+      # results the way ansible-core's _invoke_lookup does: query() and
+      # wantlist=True hand the sequence back as a JSON list, a plain
+      # lookup() comma-joins it. Every scalar arm used to read parts[1]
+      # only, so `lookup('file', a, b)` silently dropped every term after
+      # the first and wantlist=True was not a list at all.
+      private def lookup_terms_sequence(parts : Array(String), kwargs : Array(String), query_mode : Bool,
+                                        & : String -> String) : String
+        return "undefined" if parts.size < 2
+        values = [] of String
+        parts[1..].each do |term|
+          rendered = yield term
+          return "undefined" if rendered == "undefined"
+          values << rendered
+        end
+        if query_mode || kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
+          return values.to_json
+        end
+        values.join(",")
       end
 
       # A scalar `lookup(...)`'s list-producing result: ansible-core's

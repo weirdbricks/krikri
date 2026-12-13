@@ -1,0 +1,20 @@
+# The `file` lookup's rstrip/lstrip options (issue #2742): real strips ALL
+# trailing whitespace by default, leaves the file untouched under
+# rstrip=false, and applies lstrip before the rstrip.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Default rstrip
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'pads.txt') | to_json }}"
+    - name: rstrip=false
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'pads.txt', rstrip=false) | to_json }}"
+    - name: lstrip=true
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'pads.txt', lstrip=true) | to_json }}"
+    - name: Hand-rolled evaluator path (a command argument)
+      ansible.builtin.command: printf '%s' "X{{ lookup('ansible.builtin.file', 'pads.txt', rstrip=false) }}Y"
+      register: file_lookup_arg
+    - ansible.builtin.debug:
+        var: file_lookup_arg.stdout

@@ -31,15 +31,15 @@ module Krikri
             raise ex
           end
         when "env"
-          lookup_env(parts, kwargs)
+          lookup_env(parts, kwargs, query_mode)
         when "config"
           lookup_config(parts, kwargs)
         when "inventory_hostnames"
           lookup_inventory_hostnames(parts, kwargs, query_mode)
         when "url"
-          lookup_url(parts, kwargs)
+          lookup_url(parts, kwargs, query_mode)
         when "vars"
-          lookup_vars(parts, kwargs)
+          lookup_vars(parts, kwargs, query_mode)
         end
       end
 
@@ -57,32 +57,40 @@ module Krikri
       # in; "undefined" is a non-empty string, so default() never
       # replaced it, leaving the literal text "undefined" as the
       # real Vault version used to build the download URL.
-      private def lookup_env(parts : Array(String), kwargs : Array(String)) : String
-        var_name = parts[1]?.try { |part| resolve_plus_operand(part.strip) }.try(&.as_s?)
-        if var_name.nil?
-          "undefined"
-        elsif (value = ENV[var_name]?)
-          value
-        elsif default_kwarg = kwargs.find(&.strip.downcase.starts_with?("default="))
-          # Ansible's env lookup falls back to its `default=` option for a
-          # missing variable, and the option value is TEMPLATED like the
-          # vars lookup's (`lookup('env', 'X', default='fallback')`
-          # renders "fallback", live-verified vs 2.19.11). The
-          # `default=undef()` shape evaluates to ansible's undefined
-          # marker with the plugin's own hint ("The environment variable
-          # 'X' is not set."): a strict consumer fails the task with it
-          # and `is defined` answers False - philnewm.houdini probes its
-          # download credentials with `lookup('env', 'SIDEFX_CLIENT_ID',
-          # default=undef()) is defined` and must fail the play when the
-          # env vars are absent. The lenient "undefined" sentinel alone
-          # cannot express the strict side, so the provenance rides in
-          # @lookup_undef_default for the bare-call renderers to raise
-          # with (see evaluate_bare_lookup_call).
-          evaluated = evaluate(default_kwarg.split("=", 2)[1].strip)
-          @lookup_undef_default = var_name if evaluated == "undefined"
-          evaluated
-        else
-          ""
+      private def lookup_env(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
+        default_kwarg = kwargs.find(&.strip.downcase.starts_with?("default="))
+        lookup_terms_sequence(parts, kwargs, query_mode) do |term|
+          var_name = resolve_plus_operand(term.strip).as_s?
+          if var_name.nil?
+            "undefined"
+          else
+            # ansible's env plugin reads only `term.split()[0]`, so a term
+            # carrying trailing words still names its first word.
+            name = var_name.split(' ', remove_empty: true).first? || var_name
+            if (value = ENV[name]?)
+              value
+            elsif default_kwarg
+              # Ansible's env lookup falls back to its `default=` option for a
+              # missing variable, and the option value is TEMPLATED like the
+              # vars lookup's (`lookup('env', 'X', default='fallback')`
+              # renders "fallback", live-verified vs 2.19.11). The
+              # `default=undef()` shape evaluates to ansible's undefined
+              # marker with the plugin's own hint ("The environment variable
+              # 'X' is not set."): a strict consumer fails the task with it
+              # and `is defined` answers False - philnewm.houdini probes its
+              # download credentials with `lookup('env', 'SIDEFX_CLIENT_ID',
+              # default=undef()) is defined` and must fail the play when the
+              # env vars are absent. The lenient "undefined" sentinel alone
+              # cannot express the strict side, so the provenance rides in
+              # @lookup_undef_default for the bare-call renderers to raise
+              # with (see evaluate_bare_lookup_call).
+              evaluated = evaluate(default_kwarg.split("=", 2)[1].strip)
+              @lookup_undef_default = name if evaluated == "undefined"
+              evaluated
+            else
+              ""
+            end
+          end
         end
       end
 
@@ -162,7 +170,7 @@ module Krikri
         list_form ? hosts.to_json : hosts.join(",")
       end
 
-      private def lookup_url(parts : Array(String), kwargs : Array(String)) : String
+      private def lookup_url(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         # lookup('url', url_expr, wantlist=True) - Ansible's own
         # url lookup plugin, fetching a URL from the CONTROLLER (same
         # controller-side rule as env/first_found above). Entirely
@@ -178,8 +186,7 @@ module Krikri
         # so it's rendered via the full #evaluate (not
         # #resolve_plus_operand, which only understands a single
         # operand) rather than a bare variable/literal lookup.
-        url = parts[1]?.try { |part| evaluate(part.strip) }
-        return "undefined" unless url
+        return "undefined" if parts.size < 2
 
         # Ansible's `lookup()` Jinja function only returns a real
         # LIST when the call site explicitly passes `wantlist=True` -
@@ -193,7 +200,6 @@ module Krikri
         # kubectl_version_url) }}/bin/..."`, fetching a single-line
         # version file - got the literal text `["v1.31.0"]` spliced
         # into the URL instead of the plain string `v1.31.0`, a 404.
-        wantlist = kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
         # split_lines=False (Ansible's own url lookup option, type: bool)
         # returns the WHOLE response body as one untouched string -
         # diodonfrost.puppet_agent feeds a PGP key through it into
@@ -204,59 +210,82 @@ module Krikri
           key, sep, value = part.strip.downcase.partition('=')
           sep.empty? ? false : key == "split_lines" && value.in?("false", "no", "0", "off", "")
         end
-        lines_json = fetch_url_lines(url, split_lines: split_lines)
-        return lines_json if wantlist
-
-        (JSON.parse(lines_json).as_a?.try(&.map(&.as_s).join(",")) rescue nil) || "undefined"
+        lines = [] of JSON::Any
+        parts[1..].each do |part|
+          url = evaluate(part.strip)
+          lines_json = fetch_url_lines(url, split_lines: split_lines)
+          return "undefined" if lines_json == "undefined"
+          lines.concat(JSON.parse(lines_json).as_a? || [] of JSON::Any)
+        end
+        # The plugin returns one entry per line of every term;
+        # query()/wantlist=True keep that list, a plain lookup()
+        # comma-joins it and an empty response stays an empty list - all
+        # of it ansible's _invoke_lookup convention, which a query() call
+        # used to miss (it came back as the joined STRING wrapped in a
+        # one-element list).
+        lookup_scalar_result(lines, kwargs, query_mode)
       end
 
-      private def lookup_vars(parts : Array(String), kwargs : Array(String)) : String
-        # lookup('vars', 'variable_name') - Ansible's own vars
-        # lookup plugin: an INDIRECT variable lookup, the name itself
+      private def lookup_vars(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
+        # lookup('vars', 'variable_name'[, 'other_name', ...]) - Ansible's own
+        # vars lookup plugin: an INDIRECT variable lookup, the name itself
         # coming from an expression (commonly a computed string, e.g.
         # `lookup('vars', 'nginx_' + ansible_distribution)`) rather
         # than being written as a literal `{{ }}` reference. Entirely
         # unimplemented before, fell through to "undefined".
-        var_name = parts[1]?.try { |part| evaluate(part.strip) }
-        return "undefined" unless var_name
-        resolved = @lookup.resolve(var_name)
-        if resolved
-          # Ansible's vars lookup runs the found value through the templar
-          # before returning it, so a lazily-templated role var
-          # (`vars/main.yml: "_quiet: '{{ ext_quiet | default(...) }}'"`)
-          # renders AT the lookup instead of surfacing as raw `{{ }}` text -
-          # the direct `{{ _quiet }}` reference path already re-rendered,
-          # only the by-name fetch skipped it (round 5250000,
-          # sscheib.openwrt_extroot's assert loop validating
-          # `lookup('ansible.builtin.vars', '_ext_quiet_assert')`).
-          @lookup.format_value(@lookup.rerender_var_value(resolved))
-        elsif default_kwarg = kwargs.find(&.strip.downcase.starts_with?("default="))
-          # `lookup('vars', key, default=...)` - the real plugin's own
-          # escape hatch for a missing key: an explicit default is
-          # rendered (Ansible templates the option value through
-          # the templar) and used INSTEAD of raising, so the common
-          # `lookup('vars', 'pkg_' ~ distro, default='http://...')`
-          # idiom keeps working. Only a missing key WITH a default
-          # takes this branch - an existing key never gets here.
-          evaluate(default_kwarg.split("=", 2)[1].strip)
+        return "undefined" if parts.size < 2
+        default_kwarg = kwargs.find(&.strip.downcase.starts_with?("default="))
+        values = [] of JSON::Any
+        parts[1..].each do |part|
+          var_name = evaluate(part.strip)
+          resolved = @lookup.resolve(var_name)
+          if resolved
+            # Ansible's vars lookup runs the found value through the templar
+            # before returning it, so a lazily-templated role var
+            # (`vars/main.yml: "_quiet: '{{ ext_quiet | default(...) }}'"`)
+            # renders AT the lookup instead of surfacing as raw `{{ }}` text -
+            # the direct `{{ _quiet }}` reference path already re-rendered,
+            # only the by-name fetch skipped it (round 5250000,
+            # sscheib.openwrt_extroot's assert loop validating
+            # `lookup('ansible.builtin.vars', '_ext_quiet_assert')`).
+            values << @lookup.rerender_var_value(resolved)
+          elsif default_kwarg
+            # `lookup('vars', key, default=...)` - the real plugin's own
+            # escape hatch for a missing key: an explicit default is
+            # rendered (Ansible templates the option value through
+            # the templar) and used INSTEAD of raising, so the common
+            # `lookup('vars', 'pkg_' ~ distro, default='http://...')`
+            # idiom keeps working. Only a missing key WITH a default
+            # takes this branch - an existing key never gets here.
+            values << JSON::Any.new(evaluate(default_kwarg.split("=", 2)[1].strip))
+          else
+            # Ansible's own vars lookup plugin raises
+            # AnsibleUndefinedVariable for a missing key with no default -
+            # it does NOT fall back to a placeholder - so the whole
+            # enclosing task fails right at the lookup instead of splicing
+            # the literal text "undefined" into a fact and letting the play
+            # sail on with a bogus value (found via galaxyproject.
+            # galaxy's `set_fact: "{{ item }}": "{{ lookup('vars',
+            # '__' ~ item) }}"`, where the bogus value silently
+            # poisoned 20+ downstream tasks before the engines
+            # diverged anywhere visible). Raising UndefinedVariableError
+            # (not a bare Exception) routes through the same
+            # degrade-to-failed-task handling as the evaluator's other
+            # strict-undefined violations. The message text is
+            # ansible-core 2.21.6's own vars.py wording, live-verified.
+            raise UndefinedVariableError.new("No variable named '#{var_name}' was found.")
+          end
+        end
+        # Preserve the single-term rendering exactly; multiple terms follow
+        # ansible's `",".join` over the plugin's per-term value sequence.
+        if values.size == 1
+          return @lookup.format_value(values[0])
+        end
+        return values.to_json if query_mode || kwargs.any? { |part| part.strip.downcase.starts_with?("wantlist=true") }
+        if values.all? { |value| value.raw.is_a?(String) }
+          values.map { |value| @lookup.format_value(value) }.join(",")
         else
-          # Ansible's own vars lookup plugin raises
-          # AnsibleUndefinedVariable ("No variable found with this
-          # name: <key>") for a missing key with no default - it does
-          # NOT fall back to a placeholder - so the whole enclosing
-          # task fails right at the lookup instead of splicing the
-          # literal text "undefined" into a fact and letting the play
-          # sail on with a bogus value (found via galaxyproject.
-          # galaxy's `set_fact: "{{ item }}": "{{ lookup('vars',
-          # '__' ~ item) }}"`, where the bogus value silently
-          # poisoned 20+ downstream tasks before the engines
-          # diverged anywhere visible). Raising UndefinedVariableError
-          # (not a bare Exception) routes through the same
-          # degrade-to-failed-task handling as the evaluator's other
-          # strict-undefined violations. NOTE: the message text is
-          # ansible-core's own vars.py wording from reading its
-          # source, NOT verified against a live ansible-playbook run.
-          raise UndefinedVariableError.new("No variable named '#{var_name}' was found.")
+          values.to_json
         end
       end
 

@@ -1433,9 +1433,14 @@ describe Krikri::VariableSubstitutor::JinjaRenderer do
     v["nginx_port"] = JSON::Any.new(80_i64)
     renderer = Krikri::VariableSubstitutor::JinjaRenderer.new(v)
 
-    renderer.render(%({{ lookup('lines', 'printf "a\\nb\\n"') }})).must_equal("['a', 'b']")
-    renderer.render(%({{ lookup('sequence', 'start=1 end=3') }})).must_equal("['1', '2', '3']")
-    renderer.render(%({{ lookup('varnames', '^nginx_') }})).must_equal("['nginx_port']")
+    # A plain lookup() comma-joins the plugin's list result (live-verified
+    # vs 2.21.6); query() keeps it as a list.
+    renderer.render(%({{ lookup('lines', 'printf "a\\nb\\n"') }})).must_equal("a,b")
+    renderer.render(%({{ query('lines', 'printf "a\\nb\\n"') }})).must_equal("['a', 'b']")
+    renderer.render(%({{ lookup('sequence', 'start=1 end=3') }})).must_equal("1,2,3")
+    renderer.render(%({{ query('sequence', 'start=1 end=3') }})).must_equal("['1', '2', '3']")
+    renderer.render(%({{ lookup('varnames', '^nginx_') }})).must_equal("nginx_port")
+    renderer.render(%({{ query('varnames', '^nginx_') }})).must_equal("['nginx_port']")
   end
 
   it "renders lookup('subelements'/'csvfile'/'ini'/'unvault', ...)" do

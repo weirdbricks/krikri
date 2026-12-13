@@ -1,0 +1,46 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [items comma-join] ********************************************************
+ok: [localhost] => {
+    "msg": "\"a,b\""
+}
+
+TASK [items single term] *******************************************************
+ok: [localhost] => {
+    "msg": "\"a\""
+}
+
+TASK [list comma-join] *********************************************************
+ok: [localhost] => {
+    "msg": "\"a,b\""
+}
+
+TASK [lines comma-join] ********************************************************
+ok: [localhost] => {
+    "msg": "\"1,2\""
+}
+
+TASK [varnames comma-join] *****************************************************
+ok: [localhost] => {
+    "msg": "\"krikri_case_only_var\""
+}
+
+TASK [query() of url keeps the line list] **************************************
+ok: [localhost] => {
+    "msg": "[\"a\", \"b\", \"c\"]"
+}
+
+TASK [sequence comma-join] *****************************************************
+ok: [localhost] => {
+    "msg": "\"1,2\""
+}
+
+TASK [fileglob comma-join (single match, order-independent)] *******************
+ok: [localhost] => {
+    "msg": "\"<WORK>/only.single\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

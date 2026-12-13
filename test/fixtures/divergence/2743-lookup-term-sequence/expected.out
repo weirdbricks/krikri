@@ -1,0 +1,59 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [lookup() comma-joins every term] *****************************************
+ok: [localhost] => {
+    "msg": "\"A,B\""
+}
+
+TASK [query() keeps every term] ************************************************
+ok: [localhost] => {
+    "msg": "[\"A\", \"B\"]"
+}
+
+TASK [wantlist=True keeps the sequence] ****************************************
+ok: [localhost] => {
+    "msg": "[\"A\"]"
+}
+
+TASK [env lookup over two terms] ***********************************************
+ok: [localhost] => {
+    "msg": "\"one,two\""
+}
+
+TASK [env lookup wantlist] *****************************************************
+ok: [localhost] => {
+    "msg": "[\"one\"]"
+}
+
+TASK [template lookup over two terms] ******************************************
+ok: [localhost] => {
+    "msg": "\"T1=3\\n,T1=3\\n\""
+}
+
+TASK [pipe lookup over two terms] **********************************************
+ok: [localhost] => {
+    "msg": "\"one,two\""
+}
+
+TASK [vars lookup over two terms] **********************************************
+ok: [localhost] => {
+    "msg": "\"one,two\""
+}
+
+TASK [query() of vars over two terms] ******************************************
+ok: [localhost] => {
+    "msg": "[\"one\", \"two\"]"
+}
+
+TASK [Hand-rolled evaluator path (a command argument)] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "file_lookup_arg.stdout": "['A']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
