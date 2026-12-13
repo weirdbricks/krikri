@@ -819,10 +819,10 @@ module Krikri
     #                    contents ..." block on STDOUT plus
     #                    {"changed": false, "msg": ...}
     #                    (fail_include_tasks_file_not_found)
-    #   non-list file -> plain "[ERROR]: included task files must contain
-    #                    a list of tasks" plus an include/reason fatal
-    #                    line (2.19 shape; 2.21 also adds the Origin block
-    #                    and narrows the dump to msg - not fixed here)
+    #   non-list file -> "[ERROR]: included task files must contain a list
+    #                    of tasks" with the file's Origin context, plus a
+    #                    changed+msg fatal line (shared with the
+    #                    regular-task path via #fail_include_non_list)
     private def load_handler_include_file(handler : Task, host : Host, vars_context : Hash(String, JSON::Any)) : {String, Array(Task), Bool}
       path_substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
       file_rel = with_include_tasks_path_site(handler) do
@@ -845,14 +845,10 @@ module Krikri
       # "included task files must contain a list of tasks" refusal.
       return {resolved_path, [] of Task, false} if yaml.raw.nil?
       unless yaml.as_a?
-        message = "included task files must contain a list of tasks"
-        ErrorBlock.emit_stderr(ErrorBlock::Node.new(message))
-        include_json = handler.include_file_native.try(&.to_json) || handler.include_file.to_s.to_json
-        delegate_target = delegate_display_target(handler, host, vars_context)
-        fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : host.name
-        puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"include\": #{include_json}, \"reason\": #{message.to_json}}".colorize(:red)
-        @results[host.name]["failed"] += 1
-        halt_if_failed(handler, host, true, force_halt: true)
+        # Same 2.21.6 fatal shape the regular-task path emits - the
+        # [ERROR] block with the file's own Origin and a changed+msg dump
+        # (see #fail_include_non_list).
+        fail_include_non_list(handler, host, resolved_path)
         return {resolved_path, [] of Task, true}
       end
 
@@ -872,6 +868,13 @@ module Krikri
       # for this list AND for any further include below it.
       mark_tag_exempt(included_tasks)
       propagate_role_context(handler, included_tasks)
+      # The handler statement's own vars: reach the loaded tasks at
+      # ansible-core's include-params tier, exactly like a regular
+      # include_tasks: (real's loader registers the same IncludedFile, so the
+      # handler form gets Task#get_include_params too). Without this the
+      # handler's `vars:` only rendered into the handler's own context and a
+      # set_fact of the same name won inside the included file.
+      propagate_include_task_vars(handler, included_tasks)
       # A handler's include_tasks: inherits the handler's own loop binding
       # exactly like a regular task's include does - through the one shared
       # binder every run-time include path uses. Missing here, the loaded

@@ -1016,6 +1016,17 @@ module Krikri
     # carried on the Task and propagated at execution time, same as loop:'s
     # item).
     property include_vars : Hash(String, JSON::Any)?
+    # The include-params precedence tier: every dynamic include_tasks:'s
+    # `vars:`, merged down the chain of dynamic includes that loaded this
+    # task (outermost first, so the innermost include wins). ansible-core
+    # merges Task#get_include_params() AFTER the task-vars tier and after
+    # include_vars/set_fact (vars/manager.py), so an include's vars: outrank
+    # both the included task's own `vars:` and a set_fact of the same name -
+    # krikri used to write them into Task#vars, where set_fact won instead.
+    # A loading statement's own vars: join this tier for the statement
+    # itself (Task#get_include_params merges self.vars for includes);
+    # build_vars_context adds include_vars on top for that case.
+    property include_params : Hash(String, JSON::Any)?
     # apply: on an include_tasks:/include_role: statement - Ansible builds an
     # implicit parent BLOCK from that mapping (task_include.py's
     # build_parent_block), so every task the include loads inherits these as
@@ -1277,6 +1288,7 @@ module Krikri
       @include_file_dir = nil
       @include_file_origin = nil
       @include_vars = nil
+      @include_params = nil
       @include_vars_file = nil
       @include_vars_name = nil
       @include_vars_hash_behaviour = nil

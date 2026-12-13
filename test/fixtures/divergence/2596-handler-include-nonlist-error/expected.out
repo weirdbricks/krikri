@@ -1,0 +1,18 @@
+
+PLAY [all] *********************************************************************
+
+TASK [trigger] *****************************************************************
+changed: [localhost]
+
+RUNNING HANDLER [bad handler] **************************************************
+[ERROR]: included task files must contain a list of tasks
+Origin: <WORK>/hinc.yml:1:1
+
+1 just: a mapping
+  ^ column 1
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "included task files must contain a list of tasks"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

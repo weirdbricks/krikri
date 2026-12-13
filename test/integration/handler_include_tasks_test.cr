@@ -342,8 +342,14 @@ describe "handler include_tasks display" do
 
     status, output = run_fixture(dir)
     status.exit_code.must_equal(2)
+    # ansible-core 2.21.6: the [ERROR] block carries the included file's
+    # own Origin context (1:1 plus the first source line) and the fatal
+    # result dump is changed+msg only - no 2.19-era include/reason keys.
     output.must_include("[ERROR]: included task files must contain a list of tasks")
-    output.must_include("\"reason\": \"included task files must contain a list of tasks\"")
+    output.must_include("Origin: FIXDIR/notlist.yml:1:1")
+    output.must_include("1 a: 1")
+    output.must_include("\"msg\": \"included task files must contain a list of tasks\"")
+    output.wont_include("\"reason\":")
     output.must_include("localhost                  : ok=1    changed=1    unreachable=0    failed=1")
   end
 

@@ -1,0 +1,15 @@
+
+PLAY [all] *********************************************************************
+
+TASK [included file is not a task list] ****************************************
+[ERROR]: included task files must contain a list of tasks
+Origin: <WORK>/scal.yml:1:1
+
+1 just: a mapping
+  ^ column 1
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "included task files must contain a list of tasks"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

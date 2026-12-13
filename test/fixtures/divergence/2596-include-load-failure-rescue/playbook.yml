@@ -1,0 +1,26 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: non-list include in a block
+      block:
+        - include_tasks: scal.yml
+          register: nonlist_reg
+      rescue:
+        - name: rescue shows the include result
+          debug:
+            var: nonlist_reg
+        - debug:
+            msg: rescued the non-list include
+    - name: missing include in a block
+      block:
+        - include_tasks: nope.yml
+          register: missing_reg
+      rescue:
+        - name: rescue shows the missing include result
+          debug:
+            var: missing_reg
+        - debug:
+            msg: rescued the missing include
+    - name: after
+      debug:
+        msg: after

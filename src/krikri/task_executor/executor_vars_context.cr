@@ -412,6 +412,19 @@ module Krikri
       # live in the context itself and not only in the copy VarSubstitutor
       # makes.
       base_context_b_for(host).each { |key, value| vars_context[key] = value }
+
+      # ansible-core's INCLUDE-PARAMS tier: a dynamic include_tasks:'s
+      # vars: (Task#include_params, merged down the include chain) plus, for
+      # the include statement itself, its own vars: (Task#get_include_params
+      # merges self.vars for includes). vars/manager.py merges this AFTER
+      # task vars, include_vars and set_fact and BEFORE extra vars, so the
+      # raw values are re-seeded here - the render_task_vars pass below then
+      # renders them exactly like a task-level vars: value - and extra vars
+      # still override them further down. Magic vars keep their real rank
+      # above include params by being applied after this.
+      task.include_params.try(&.each { |key, value| vars_context[key] = value })
+      task.include_vars.try(&.each { |key, value| vars_context[key] = value })
+
       apply_host_magic_vars(vars_context, task, host)
 
       # ansible_delegated_vars - the delegate's own variable set, keyed by
