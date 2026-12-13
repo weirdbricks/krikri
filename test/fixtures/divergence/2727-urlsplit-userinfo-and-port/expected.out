@@ -1,0 +1,81 @@
+
+PLAY [local] *******************************************************************
+
+TASK [urlsplit returns the full breakdown] *************************************
+ok: [localhost] => {
+    "msg": {
+        "fragment": "frag",
+        "hostname": "example.com",
+        "netloc": "user:pass@example.com:8080",
+        "password": "pass",
+        "path": "/path",
+        "port": 8080,
+        "query": "q=1",
+        "scheme": "https",
+        "username": "user"
+    }
+}
+
+TASK [urlsplit netloc keeps the userinfo] **************************************
+ok: [localhost] => {
+    "msg": "user:pass@example.com:8080"
+}
+
+TASK [urlsplit port is an int] *************************************************
+ok: [localhost] => {
+    "msg": "int"
+}
+
+TASK [urlsplit IPv6 hostname drops the brackets] *******************************
+ok: [localhost] => {
+    "msg": "::1"
+}
+
+TASK [urlsplit absent username is null, not an empty string] *******************
+ok: [localhost] => {
+    "msg": "none"
+}
+
+TASK [urlsplit rejects an unknown component] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: urlsplit: unknown URL component: nope
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ 'https://example.com/p' | urlsplit('username') | default('none', true) }}"
+28
+29     - name: urlsplit rejects an unknown component
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28
+29     - name: urlsplit rejects an unknown component
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: urlsplit: unknown URL component: nope
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: urlsplit rejects an unknown component
+30       debug:
+31         msg: "{{ 'https://x/y' | urlsplit('nope') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.urlsplit' failed: urlsplit: unknown URL component: nope"}
+...ignoring
+
+TASK [urlsplit in a set_fact] **************************************************
+ok: [localhost]
+
+TASK [urlsplit in a .j2 template] **********************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

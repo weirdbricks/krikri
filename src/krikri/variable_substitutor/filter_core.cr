@@ -311,6 +311,180 @@ module Krikri
         {root, ext}
       end
 
+      # Python's str.split(sep, maxsplit). A nil separator is the no-arg
+      # split: runs of whitespace delimit fields and leading/trailing
+      # whitespace never produces an empty field. An explicit separator is
+      # literal, so empty fields survive; an empty separator raises
+      # Python's ValueError text, and a non-negative maxsplit keeps the
+      # remainder - trailing whitespace and all - as the final field.
+      SPLIT_WHITESPACE = /[ \t\n\r\f\v]+/
+
+      def self.split_string(text : String, separator : String?, maxsplit : Int64 = -1_i64) : Array(String)
+        unless separator
+          parts = [] of String
+          offset = 0
+          size = text.size
+          if leading = SPLIT_WHITESPACE.match(text)
+            offset = leading.end(0) if leading.begin(0) == 0
+          end
+          while offset < size
+            if maxsplit >= 0 && parts.size.to_i64 >= maxsplit
+              parts << text[offset..]
+              break
+            end
+            if run = SPLIT_WHITESPACE.match(text, offset)
+              parts << text[offset...run.begin(0)]
+              offset = run.end(0)
+            else
+              parts << text[offset..]
+              break
+            end
+          end
+          return parts
+        end
+
+        raise ArgumentError.new("empty separator") if separator.empty?
+        return text.split(separator, remove_empty: false) if maxsplit < 0
+
+        parts = [] of String
+        offset = 0
+        splits = 0_i64
+        while splits < maxsplit
+          index = text.index(separator, offset)
+          break unless index
+          parts << text[offset...index]
+          offset = index + separator.size
+          splits += 1
+        end
+        parts << text[offset..]
+        parts
+      end
+
+      # urlsplit(value, query='', alias='urlsplit') - Python's
+      # urllib.parse.urlsplit through ansible's helpers.object_to_dict:
+      # the netloc is the RAW text (userinfo included), the attributes are
+      # returned untouched (hostname lowercased with IPv6 brackets
+      # stripped, port an int or null, username/password null when absent,
+      # path/query/fragment empty strings), and the dict is built in the
+      # order dir() returns SplitResult's attributes.
+      URLSPLIT_KEYS = %w(fragment hostname netloc password path port query scheme username)
+
+      def self.urlsplit(text : String, component : String? = nil, alias_name : String = "urlsplit") : JSON::Any
+        scheme, rest = split_url_scheme(text)
+        netloc, rest = split_url_netloc(rest)
+        path, query, fragment = split_url_query_fragment(rest)
+        hostname, port, username, password = parse_urlsplit_netloc(netloc)
+
+        values = {
+          "fragment" => JSON::Any.new(fragment),
+          "hostname" => hostname ? JSON::Any.new(hostname) : JSON::Any.new(nil),
+          "netloc"   => JSON::Any.new(netloc),
+          "password" => password ? JSON::Any.new(password) : JSON::Any.new(nil),
+          "path"     => JSON::Any.new(path),
+          "port"     => port ? JSON::Any.new(port) : JSON::Any.new(nil),
+          "query"    => JSON::Any.new(query),
+          "scheme"   => JSON::Any.new(scheme),
+          "username" => username ? JSON::Any.new(username) : JSON::Any.new(nil),
+        }
+        return JSON::Any.new(values) if component.nil? || component.empty?
+
+        values[component]? ||
+          raise ArgumentError.new("#{alias_name}: unknown URL component: #{component}")
+      end
+
+      # urlsplit's "//" netloc: everything after the scheme up to the first
+      # '/', '?' or '#'.
+      private def self.split_url_netloc(rest : String) : {String, String}
+        return {"", rest} unless rest.starts_with?("//")
+
+        after = rest[2..]
+        cut = after.size
+        after.each_char_with_index do |char, index|
+          if char == '/' || char == '?' || char == '#'
+            cut = index
+            break
+          end
+        end
+        {after[0...cut], after[cut..]}
+      end
+
+      # The path/?query/#fragment split, hashed off from the right in that
+      # order like urlsplit does.
+      private def self.split_url_query_fragment(rest : String) : {String, String, String}
+        fragment = ""
+        if hash = rest.index('#')
+          fragment = rest[(hash + 1)..]
+          rest = rest[0...hash]
+        end
+        query = ""
+        if question = rest.index('?')
+          query = rest[(question + 1)..]
+          rest = rest[0...question]
+        end
+        {rest, query, fragment}
+      end
+
+      # The SplitResult._hostinfo/#username/#password reads over one
+      # netloc: userinfo is everything before the LAST '@', the host and port
+      # split on the FIRST ':' (or after ']' for a bracketed IPv6 host), and
+      # an empty host is None.
+      private def self.parse_urlsplit_netloc(netloc : String) : {String?, Int64?, String?, String?}
+        return {nil, nil, nil, nil} if netloc.empty?
+
+        hostport = netloc
+        username : String? = nil
+        password : String? = nil
+        if at = netloc.rindex('@')
+          userinfo = netloc[0...at]
+          hostport = netloc[(at + 1)..]
+          if colon = userinfo.index(':')
+            username = userinfo[0...colon]
+            password = userinfo[(colon + 1)..]
+          else
+            username = userinfo
+          end
+        end
+
+        port : Int64? = nil
+        host = if hostport.starts_with?('[')
+                 close = hostport.index(']') ||
+                         raise ArgumentError.new("Invalid IPv6 URL")
+                 tail = hostport[(close + 1)..]
+                 if colon = tail.index(':')
+                   port = parse_urlsplit_port(tail[(colon + 1)..])
+                 end
+                 hostport[1...close]
+               elsif colon = hostport.index(':')
+                 port = parse_urlsplit_port(hostport[(colon + 1)..])
+                 hostport[0...colon]
+               else
+                 hostport
+               end
+        {host.empty? ? nil : host.downcase, port, username, password}
+      end
+
+      private def self.split_url_scheme(text : String) : {String, String}
+        if colon = text.index(':')
+          candidate = text[0...colon]
+          if !candidate.empty? && candidate[0].ascii_letter? &&
+             candidate.each_char.all? { |char| char.ascii_alphanumeric? || char == '+' || char == '-' || char == '.' }
+            return {candidate.downcase, text[(colon + 1)..]}
+          end
+        end
+        {"", text}
+      end
+
+      private def self.parse_urlsplit_port(text : String) : Int64?
+        return nil if text.empty?
+
+        port = text.to_i64? ||
+               raise ArgumentError.new("Port could not be cast to integer value as '#{text}'")
+        unless 0_i64 <= port <= 65_535_i64
+          raise ArgumentError.new("Port out of range 0-65535")
+        end
+        port
+      end
+
       # commonpath() - mirrors Python's os.path.commonpath: the longest
       # shared leading sequence of path SEGMENTS (not a naive character
       # prefix) across every path in *paths*.
@@ -612,47 +786,113 @@ module Krikri
           right.reject { |i| left_json.includes?(i.to_json) })
       end
 
-      HUMAN_READABLE_SUFFIXES     = {"Bytes", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB"}
-      HUMAN_READABLE_BIT_SUFFIXES = {"bits", "Kb", "Mb", "Gb", "Tb", "Pb", "Eb", "Zb", "Yb"}
+      # The unit ladder ansible-core's formatters.bytes_to_human and
+      # formatters.human_to_bytes both walk. Kept as exponents so the
+      # 1024 limits stay exact whether they are read as Float64 or BigInt.
+      HUMAN_SIZE_BITS = [
+        {"Y", 80}, {"Z", 70}, {"E", 60}, {"P", 50}, {"T", 40},
+        {"G", 30}, {"M", 20}, {"K", 10}, {"B", 0},
+      ]
+      HUMAN_UNIT_PREFIXES = {
+        "K" => "kilo", "M" => "mega", "G" => "giga", "T" => "tera",
+        "P" => "peta", "E" => "exa", "Z" => "zeta", "Y" => "yotta",
+      }
+      HUMAN_TO_BYTES_RANGES = {
+        "Y" => 80, "Z" => 70, "E" => 60, "P" => 50, "T" => 40,
+        "G" => 30, "M" => 20, "K" => 10, "B" => 0,
+      }
 
-      # human_readable(isbits=False) - formats a byte count as e.g.
-      # "1.00 KB" (1024-based). Mirrors Ansible's own
-      # bytes_to_human: `isbits:` selects the bit-count suffix table
-      # (and multiplies by 8 first) rather than a base-1000 divisor
-      # (a common misconception is that "bits" implies SI units - it
-      # doesn't, here).
-      def self.format_human_readable(bytes : Int64, isbits : Bool) : String
-        value = isbits ? bytes.to_f * 8 : bytes.to_f
-        suffixes = isbits ? HUMAN_READABLE_BIT_SUFFIXES : HUMAN_READABLE_SUFFIXES
-        suffixes.each_with_index do |suffix, i|
-          unit = 1024.0 ** i
-          next_unit = 1024.0 ** (i + 1)
-          if value < next_unit || i == suffixes.size - 1
-            return i == 0 ? "#{value.to_i} #{suffix}" : "%.2f %s" % [value / unit, suffix]
-          end
+      # human_readable(isbits=False, unit=None) - formatters.bytes_to_human:
+      # the largest unit the value reaches, always formatted with two
+      # decimals (`100` is "100.00 Bytes", never "100 Bytes"). `isbits`
+      # only selects the bit suffix - it does NOT scale the value
+      # (live-verified vs ansible-playbook 2.21.6: 1024 with isbits=true is
+      # "1.00 Kb", not "8.00 Kb"). `unit` is the plugin's force-unit; the
+      # real loop compares the WHOLE unit string against one suffix
+      # character, so a two-letter unit never matches and falls through to
+      # Bytes.
+      def self.format_human_readable(size : Int64 | Float64, isbits : Bool, unit : String? = nil) : String
+        value = size.to_f
+        base = isbits ? "bits" : "Bytes"
+        suffix = "B"
+        limit = 1.0
+        HUMAN_SIZE_BITS.each do |entry|
+          suffix = entry[0]
+          limit = 2.0 ** entry[1]
+          break if (unit.nil? && value >= limit) || (!unit.nil? && unit.upcase == suffix)
         end
-        "#{bytes} Bytes"
+        suffix = limit == 1.0 ? base : suffix + base[0]
+        "%.2f %s" % [value / limit, suffix]
       end
 
-      # human_to_bytes(default_unit=None, isbits=False) - the inverse
-      # of human_readable: parses "10GB"/"1.5 MB" back into a raw byte
-      # count.
-      def self.parse_human_to_bytes(s : String) : Int64
-        match = s.strip.match(/^([\d.]+)\s*([A-Za-z]*)$/)
-        return s.to_i64? || 0_i64 unless match
+      # human_to_bytes(default_unit=None, isbits=False) - the inverse of
+      # human_readable, matching formatters.human_to_bytes: the unit is
+      # keyed off its FIRST letter (so '1K', '12M', '1.15 GB' all
+      # convert), the result is a Python int (banker's-rounded), and
+      # anything PyYAML's regex/suffix validation rejects raises the
+      # ValueError text mathstuff.human_to_bytes wraps.
+      def self.human_to_bytes(text : String, default_unit : String? = nil, isbits : Bool = false) : JSON::Any
+        match = /\A([0-9]*\.?[0-9]+)(?:\s*([A-Za-z]+))?\s*\z/.match(text)
+        raise ArgumentError.new("human_to_bytes() can't interpret following string: #{text}") unless match
+        number = match[1]
+        unit = match[2]? || default_unit
+        return round_human_to_bytes(number, BigInt.new(1)) if unit.nil?
 
-        number = match[1].to_f
-        unit = match[2].downcase
-        multiplier = case unit
-                     when "", "b", "bytes" then 1_i64
-                     when "kb"             then 1024_i64
-                     when "mb"             then 1024_i64 ** 2
-                     when "gb"             then 1024_i64 ** 3
-                     when "tb"             then 1024_i64 ** 4
-                     when "pb"             then 1024_i64 ** 5
-                     else                       1_i64
-                     end
-        (number * multiplier).to_i64
+        bits = human_to_bytes_bits(unit, isbits, text)
+        round_human_to_bytes(number, BigInt.new(1) << bits)
+      end
+
+      # The unit-suffix validation formatters.human_to_bytes performs: the
+      # first letter selects the 1024 power, and a multi-character unit must
+      # be either the 1/2-letter spelling (`KB`/`Mb`) or the long singular
+      # name (`kilobyte`/`megabyte`); everything else raises the same
+      # ValueError text.
+      private def self.human_to_bytes_bits(unit : String, isbits : Bool, text : String) : Int32
+        range_key = unit[0].upcase.to_s
+        bits = HUMAN_TO_BYTES_RANGES[range_key]? ||
+               raise ArgumentError.new(
+                 "human_to_bytes() failed to convert #{text} (unit = #{unit}). " \
+                 "The suffix must be one of Y, Z, E, P, T, G, M, K, B")
+        return bits if unit.size == 1
+
+        cluster = isbits ? "bit" : "byte"
+        two_letter = "#{range_key}#{isbits ? "b" : "B"}"
+        expected = if range_key == "B"
+                     "expect #{isbits ? "b" : "B"} or #{cluster}"
+                   else
+                     "expect #{two_letter} or #{range_key}"
+                   end
+        long_name = range_key == "B" ? cluster : "#{HUMAN_UNIT_PREFIXES[range_key]}#{cluster}"
+        unless unit.downcase == long_name || unit == two_letter
+          raise ArgumentError.new(
+            "human_to_bytes() failed to convert #{text}. Value is not a valid string (#{expected})")
+        end
+        bits
+      end
+
+      # Python's round() over num*limit with the numeric text kept exact
+      # (half-to-even on the decimal digits), then an int return -
+      # including a bigint-sentinel string for a result wider than Int64,
+      # which is how every renderer prints Ansible's Python int.
+      private def self.round_human_to_bytes(number : String, limit : BigInt) : JSON::Any
+        if dot = number.index('.')
+          digits = number.gsub(".", "").lstrip("0")
+          digits = "0" if digits.empty?
+          value = BigInt.new(digits)
+          denominator = BigInt.new(10) ** (number.size - dot - 1)
+        else
+          digits = number.lstrip("0")
+          value = BigInt.new(digits.empty? ? "0" : digits)
+          denominator = BigInt.new(1)
+        end
+        total = value * limit
+        quotient = total // denominator
+        remainder = total % denominator
+        doubled = remainder * 2
+        quotient += 1 if doubled > denominator || (doubled == denominator && quotient.odd?)
+        return JSON::Any.new(quotient.to_i64) if quotient <= Int64::MAX.to_big_i
+
+        JSON::Any.new(Krikri.bigint_sentinel(quotient.to_s))
       end
 
       # type_debug - Python's type name for the value (matching

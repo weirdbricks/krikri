@@ -1,0 +1,41 @@
+# Issue #2727: urlsplit returns urllib.parse.urlsplit through
+# helpers.object_to_dict - raw netloc with the userinfo, int/null port,
+# null absent components, bracket-free IPv6 hostname, dir()-ordered keys,
+# and the plugin error for an unknown component. Task-argument, set_fact
+# and .j2 shapes are covered.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: urlsplit returns the full breakdown
+      debug:
+        msg: "{{ 'https://user:pass@example.com:8080/path?q=1#frag' | urlsplit }}"
+
+    - name: urlsplit netloc keeps the userinfo
+      debug:
+        msg: "{{ 'https://user:pass@example.com:8080/p' | urlsplit('netloc') }}"
+
+    - name: urlsplit port is an int
+      debug:
+        msg: "{{ 'https://example.com:8443/p' | urlsplit('port') | type_debug }}"
+
+    - name: urlsplit IPv6 hostname drops the brackets
+      debug:
+        msg: "{{ 'http://[::1]:8080/p' | urlsplit('hostname') }}"
+
+    - name: urlsplit absent username is null, not an empty string
+      debug:
+        msg: "{{ 'https://example.com/p' | urlsplit('username') | default('none', true) }}"
+
+    - name: urlsplit rejects an unknown component
+      debug:
+        msg: "{{ 'https://x/y' | urlsplit('nope') }}"
+      ignore_errors: true
+
+    - name: urlsplit in a set_fact
+      set_fact:
+        parts: "{{ 'https://u:p@h:99/x' | urlsplit }}"
+
+    - name: urlsplit in a .j2 template
+      template:
+        src: url.j2
+        dest: "{{ playbook_dir }}/url.txt"

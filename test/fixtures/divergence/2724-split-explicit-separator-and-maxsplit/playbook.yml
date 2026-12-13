@@ -1,0 +1,46 @@
+# Issue #2724: `split` is Python's str.split, so an explicit separator is
+# literal (empty fields survive), maxsplit keeps the remainder, an explicit
+# None is the whitespace split, and an empty separator fails. Task-argument,
+# set_fact and .j2 template shapes are all covered; the two failures are
+# ignored so one run pins every shape.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: split with an explicit space keeps empty fields
+      debug:
+        msg: "{{ 'a  b' | split(' ') }}"
+
+    - name: split with a leading space keeps the leading empty field
+      debug:
+        msg: "{{ ' x' | split(' ') }}"
+
+    - name: split honours maxsplit
+      debug:
+        msg: "{{ 'a|b|c' | split('|', 1) }}"
+
+    - name: split honours maxsplit as a keyword
+      debug:
+        msg: "{{ 'a|b|c' | split('|', maxsplit=1) }}"
+
+    - name: split with none is the no-argument whitespace split
+      debug:
+        msg: "{{ 'a b' | split(none) }}"
+
+    - name: split with an empty separator fails
+      debug:
+        msg: "{{ 'abc' | split('') }}"
+      ignore_errors: true
+
+    - name: split on a non-string operand fails
+      debug:
+        msg: "{{ 123 | split }}"
+      ignore_errors: true
+
+    - name: split in a set_fact
+      set_fact:
+        parts: "{{ 'a|b|c' | split('|', 2) }}"
+
+    - name: split in a .j2 template
+      template:
+        src: parts.j2
+        dest: "{{ playbook_dir }}/parts.txt"

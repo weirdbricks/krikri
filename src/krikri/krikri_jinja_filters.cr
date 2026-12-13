@@ -335,6 +335,69 @@ module Krikri
       "The 'boolean' argument must be of type 'bool', not '#{py_raw_type_name(raw)}'."
     end
 
+    # str.split's own TypeError/ValueError surface wrapped the way
+    # ansible names the filter plugin (issue #2724).
+    private def self.raise_split_error(detail : String) : NoReturn
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "ansible.builtin.split", detail), 0)
+    end
+
+    private def self.split_maxsplit(value : JSON::Any?) : Int64
+      return -1_i64 unless value
+      case raw = value.raw
+      when Nil     then -1_i64
+      when Bool    then raw ? 1_i64 : 0_i64
+      when Int64   then raw
+      when String  then raise_split_error("'str' object cannot be interpreted as an integer")
+      when Float64 then raise_split_error("'float' object cannot be interpreted as an integer")
+      else              raise_split_error("'#{py_type_name(value)}' object cannot be interpreted as an integer")
+      end
+    end
+
+    private def self.human_readable_size(value : JSON::Any) : Float64
+      case raw = value.raw
+      when Int64   then raw.to_f
+      when Float64 then raw
+      when Bool    then raw ? 1.0 : 0.0
+      when String
+        if digits = Krikri.bigint_digits(raw)
+          digits.to_f
+        else
+          raise_human_readable_input_error(value)
+        end
+      else
+        raise_human_readable_input_error(value)
+      end
+    end
+
+    # The type name real's str.split TypeError reports for an operand:
+    # plain Python names for scalars, but the controller's lazy container
+    # wrapper for a list/dict value (live-verified vs 2.21.6).
+    private def self.split_operand_type(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "_AnsibleTaggedFloat"
+      when Array   then "_AnsibleLazyTemplateList"
+      when Hash    then "_AnsibleLazyTemplateDict"
+      when String  then Krikri.bigint_digits(raw) ? "int" : "str"
+      else              py_type_name(value)
+      end
+    end
+
+    private def self.raise_human_readable_input_error(value : JSON::Any) : NoReturn
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "ansible.builtin.human_readable",
+          "human_readable() failed on bad input: '>=' not supported between instances of " \
+          "'#{split_operand_type(value)}' and 'int'"), 0)
+    end
+
+    private def self.raise_urlsplit_error(detail : String) : NoReturn
+      raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", "ansible.builtin.urlsplit", detail), 0)
+    end
+
     # Python's `str()` of a JSON value, for tests that read their operand as
     # text (path and pattern tests).
     def self.py_str(value : JSON::Any) : String
@@ -1140,7 +1203,6 @@ module Krikri
         "md5"             => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
         "sha1"            => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
         "netmask_to_cidr" => ->(s : String) { VariableSubstitutor::FilterCore.netmask_to_cidr(s).to_s },
-        "human_to_bytes"  => ->(s : String) { VariableSubstitutor::FilterCore.parse_human_to_bytes(s).to_s },
         "quote"           => ->(s : String) { Process.quote(s) },
       }.each do |name, handler|
         if undefined_passthrough_string_filters.includes?(name)
@@ -1171,9 +1233,28 @@ module Krikri
         JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(value.to_s, namespace.to_s))
       end
 
-      KrikriJinja.register_default_json_filter("human_readable") do |value, _args, kwargs|
-        isbits = kwargs["isbits"]? ? py_truthy(kwargs["isbits"]) : false
-        JSON::Any.new(VariableSubstitutor::FilterCore.format_human_readable(value.to_s.to_i64? || 0_i64, isbits))
+      # human_readable(isbits=False, unit=None) and
+      # human_to_bytes(default_unit=None, isbits=False) are ports of
+      # ansible-core's formatters (issue #2725): a string/None size is
+      # bytes_to_human's own TypeError, a unit's first letter selects the
+      # 1024 power, and human_to_bytes returns a real int.
+      KrikriJinja.register_default_json_filter("human_readable") do |value, args, kwargs|
+        isbits = py_truthy(args[1]? || kwargs["isbits"]? || JSON::Any.new(false))
+        unit = (args[2]? || kwargs["unit"]?).try(&.as_s?)
+        size = human_readable_size(value)
+        JSON::Any.new(VariableSubstitutor::FilterCore.format_human_readable(size, isbits, unit))
+      end
+
+      KrikriJinja.register_default_json_filter("human_to_bytes") do |value, args, kwargs|
+        default_unit = (args[0]? || kwargs["default_unit"]?).try(&.as_s?)
+        isbits = py_truthy(args[1]? || kwargs["isbits"]? || JSON::Any.new(false))
+        begin
+          VariableSubstitutor::FilterCore.human_to_bytes(py_str(value), default_unit, isbits)
+        rescue ex : ArgumentError
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.human_to_bytes",
+              "human_to_bytes() can't interpret the input: #{ex.message}"), 0)
+        end
       end
 
       KrikriJinja.register_default_json_filter("commonpath") do |value, _args, _kwargs|
@@ -1286,15 +1367,26 @@ module Krikri
         KrikriJinja.from_json_any(JSON::Any.new(VariableSubstitutor::FilterCore.path_join(parts)))
       end
 
-      KrikriJinja.register_default_json_filter("split") do |value, args, _kwargs|
-        text = value.to_s
-        separator = args[0]?.try(&.as_s) || " "
-        parts = if separator == " "
-                  text.split(/[ \t\r\n]+/).reject(&.empty?)
-                else
-                  text.split(separator, remove_empty: false)
-                end
-        JSON::Any.new(any_list(parts))
+      # Python's str.split(sep, maxsplit) (issue #2724): the separator is
+      # literal (no whitespace collapsing) and maxsplit keeps the
+      # remainder; an empty separator is a ValueError and a non-string
+      # operand is str.split's descriptor TypeError.
+      KrikriJinja.register_default_json_filter("split") do |value, args, kwargs|
+        separator_arg = args[0]? || kwargs["sep"]?
+        separator = if separator_arg.nil? || separator_arg.raw.nil?
+                      nil
+                    else
+                      separator_arg.as_s? || raise_split_error(
+                        "must be str or None, not #{py_type_name(separator_arg)}")
+                    end
+        maxsplit = split_maxsplit(args[1]? || kwargs["maxsplit"]?)
+        text = value.as_s? || raise_split_error(
+          "descriptor 'split' for 'str' objects doesn't apply to a '#{split_operand_type(value)}' object")
+        begin
+          JSON::Any.new(any_list(VariableSubstitutor::FilterCore.split_string(text, separator, maxsplit)))
+        rescue ex : ArgumentError
+          raise_split_error(ex.message || "empty separator")
+        end
       end
 
       # Fourth batch: the ansible.utils ipaddr family, jmespath, and the
@@ -1311,7 +1403,6 @@ module Krikri
         vault unvault splitlines
         expandvars hash
         map_format password_hash realpath strftime to_json
-        urlsplit
       ).each do |filter_name|
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           host = ctx.host_context
@@ -1324,6 +1415,19 @@ module Krikri
           result = VariableSubstitutor::FilterEngine.new(vars)
             .apply(json_value, "#{filter_name}(#{parts.join(", ")})")
           KrikriJinja.from_json_any(result)
+        end
+      end
+
+      # urlsplit(value, query='', alias='urlsplit') - see
+      # FilterCore.urlsplit for the Python model (issue #2727).
+      KrikriJinja.register_default_json_filter("urlsplit") do |value, args, kwargs|
+        component = (args[0]? || kwargs["query"]?).try(&.as_s?)
+        alias_name = kwargs["alias"]?.try(&.as_s?) || "urlsplit"
+        text = value.as_s? || raise_urlsplit_error("#{py_type_name(value).inspect} object has no attribute 'decode'")
+        begin
+          VariableSubstitutor::FilterCore.urlsplit(text, component, alias_name)
+        rescue ex : ArgumentError
+          raise_urlsplit_error(ex.message || "Invalid IPv6 URL")
         end
       end
 

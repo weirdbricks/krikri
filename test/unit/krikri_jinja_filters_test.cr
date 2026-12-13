@@ -425,4 +425,52 @@ describe "Krikri::KrikriJinjaFilters Ansible tests and remaining filters" do
     Krikri::CryptoFilterCore.split_pem("junk").must_equal([] of String)
     render("{{ certs | community.crypto.split_pem | length }}", {"certs" => JSON::Any.new(bundle)}).must_equal("2")
   end
+
+  # issue #2724: Python's str.split(sep, maxsplit), live-verified against
+  # ansible-playbook 2.21.6.
+  it "split treats an explicit separator literally and honours maxsplit" do
+    render("{{ 'a  b' | split(' ') | to_json }}").must_equal(%(["a", "", "b"]))
+    render("{{ ' x' | split(' ') | to_json }}").must_equal(%(["", "x"]))
+    render("{{ 'a|b|c' | split('|', 1) | to_json }}").must_equal(%(["a", "b|c"]))
+    render("{{ 'a|b|c' | split('|', maxsplit=1) | to_json }}").must_equal(%(["a", "b|c"]))
+    render("{{ 'a b' | split(none) | to_json }}").must_equal(%(["a", "b"]))
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'abc' | split('') }}") }
+    ex.message.to_s.must_include("The filter plugin 'ansible.builtin.split' failed: empty separator")
+  end
+
+  # issue #2725: formatters.bytes_to_human / human_to_bytes.
+  it "human_readable matches bytes_to_human's two-decimal, suffix-only isbits form" do
+    render("{{ 100 | human_readable }}").must_equal("100.00 Bytes")
+    render("{{ 1024 | human_readable }}").must_equal("1.00 KB")
+    render("{{ 1024 | human_readable(isbits=true) }}").must_equal("1.00 Kb")
+    render("{{ 1024 | human_readable(unit='M') }}").must_equal("0.00 MB")
+    render("{{ 1.5 | human_readable }}").must_equal("1.50 Bytes")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'x' | human_readable }}") }
+    ex.message.to_s.must_include("human_readable() failed on bad input: '>=' not supported between instances of 'str' and 'int'")
+  end
+
+  it "human_to_bytes keys the unit off its first letter and returns an int" do
+    render("{{ '1K' | human_to_bytes | to_json }}").must_equal("1024")
+    render("{{ '1.5M' | human_to_bytes | to_json }}").must_equal("1572864")
+    render("{{ '1.15' | human_to_bytes(default_unit='G') | to_json }}").must_equal("1234803098")
+    render("{{ '1.15' | human_to_bytes('G') | to_json }}").must_equal("1234803098")
+    render("{{ '12Megabyte' | human_to_bytes | to_json }}").must_equal("12582912")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ 'abc' | human_to_bytes }}") }
+    ex.message.to_s.must_include("human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: abc")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ '12X' | human_to_bytes }}") }
+    ex.message.to_s.must_include("The suffix must be one of Y, Z, E, P, T, G, M, K, B")
+  end
+
+  # issue #2727: urllib.parse.urlsplit through helpers.object_to_dict.
+  it "urlsplit matches urlsplit/object_to_dict, userinfo and int port included" do
+    render("{{ url | urlsplit | to_json }}", {"url" => JSON::Any.new("https://user:pass@example.com:8080/path?q=1#frag")}).must_equal(
+      %({"fragment": "frag", "hostname": "example.com", "netloc": "user:pass@example.com:8080", "password": "pass", "path": "/path", "port": 8080, "query": "q=1", "scheme": "https", "username": "user"})
+    )
+    render("{{ url | urlsplit('netloc') }}", {"url" => JSON::Any.new("https://user:pass@example.com:8080/p")}).must_equal("user:pass@example.com:8080")
+    render("{{ url | urlsplit('port') | type_debug }}", {"url" => JSON::Any.new("https://example.com:8443/p")}).must_equal("int")
+    render("{{ url | urlsplit('hostname') }}", {"url" => JSON::Any.new("http://[::1]:8080/p")}).must_equal("::1")
+    render("{{ url | urlsplit('port') | default('none', true) }}", {"url" => JSON::Any.new("https://example.com/p")}).must_equal("none")
+    ex = assert_raises(KrikriJinja::TemplateError) { render("{{ url | urlsplit('nope') }}", {"url" => JSON::Any.new("https://x/y")}) }
+    ex.message.to_s.must_include("urlsplit: unknown URL component: nope")
+  end
 end
