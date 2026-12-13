@@ -1,0 +1,16 @@
+
+PLAY [all] *********************************************************************
+
+TASK [host_vars file beats the inline host line] *******************************
+ok: [web1] => {
+    "v_inline": "host_file"
+}
+
+TASK [inline host line still beats group_vars] *********************************
+ok: [web1] => {
+    "v_group": "inline"
+}
+
+PLAY RECAP *********************************************************************
+web1                       : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

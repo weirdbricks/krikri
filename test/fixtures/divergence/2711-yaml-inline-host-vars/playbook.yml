@@ -1,0 +1,6 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: host_vars file beats YAML inline host var
+      ansible.builtin.debug:
+        var: v_yaml

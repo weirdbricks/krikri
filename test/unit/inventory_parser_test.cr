@@ -547,12 +547,31 @@ describe Krikri::InventoryParser do
       inventory.hosts["web1"].vars["env"].as_s.must_equal("production")
     end
 
-    it "lets an inline host var win over the same key in host_vars/" do
+    # Real 2.21.6 ranks a host_vars file above the inventory file's inline
+    # host line (issue #2711); this used to assert the reverse.
+    it "lets a host_vars file win over the same key on an inline host line" do
       write(File.join(root, "inventory.ini"), <<-INI)
         web1 ansible_user=inline_user
         INI
       write(File.join(root, "host_vars", "web1.yml"), <<-YAML)
         ansible_user: file_user
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.hosts["web1"].user.must_equal("file_user")
+      inventory.hosts["web1"].vars["ansible_user"].as_s.must_equal("file_user")
+    end
+
+    # Inline host vars do outrank every group_vars layer, just not a
+    # host_vars file: keep that half of the old relationship pinned.
+    it "lets an inline host var win over the same key in group_vars/" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1 ansible_user=inline_user
+        INI
+      write(File.join(root, "group_vars", "web.yml"), <<-YAML)
+        ansible_user: group_user
         YAML
 
       inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))

@@ -1,0 +1,21 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: inventory host_vars beats playbook group_vars
+      ansible.builtin.debug:
+        var: v_inv_host
+    - name: inventory group_vars beats playbook group_vars/all
+      ansible.builtin.debug:
+        var: v_inv_group
+    - name: playbook host_vars beats the inventory inline host line
+      ansible.builtin.debug:
+        var: v_inline
+    - name: playbook named-group file beats a deeper inventory named-group file
+      ansible.builtin.debug:
+        var: v_depth
+    - name: playbook host_vars is the top host_vars layer
+      ansible.builtin.debug:
+        var: v_play_host
+    - name: playbook group_vars applies normally
+      ansible.builtin.debug:
+        var: v_play_group

@@ -1,0 +1,16 @@
+
+PLAY [all] *********************************************************************
+
+TASK [deeper group file beats its parent] **************************************
+ok: [web1] => {
+    "v_depth": "child_file"
+}
+
+TASK [group_vars/all still fills keys no group file defines] *******************
+ok: [web1] => {
+    "v_all": "all_file"
+}
+
+PLAY RECAP *********************************************************************
+web1                       : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

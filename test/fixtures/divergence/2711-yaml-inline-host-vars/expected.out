@@ -1,0 +1,11 @@
+
+PLAY [all] *********************************************************************
+
+TASK [host_vars file beats YAML inline host var] *******************************
+ok: [web1] => {
+    "v_yaml": "host_file"
+}
+
+PLAY RECAP *********************************************************************
+web1                       : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
