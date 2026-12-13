@@ -1166,11 +1166,35 @@ module Krikri
       res
     end
 
+    # Python's `int(value, 8)`, which is exactly what pip.py runs umask:
+    # through: it accepts a `0o`/`0O` prefix, an optional sign and single
+    # underscores between digits, and rejects any other digit. Crystal's
+    # String#to_i(8) rejects the `0o` spelling, so `umask: "0o22"` (18 to
+    # real, via int("0o22", 8)) failed krikri's validation (issue #2687).
+    # nil is the ValueError whose text becomes the task's details key.
+    private def python_int_base8(value : String) : Int64?
+      text = value.strip
+      return nil if text.empty?
+
+      negative = false
+      if text.starts_with?('+') || text.starts_with?('-')
+        negative = text.starts_with?('-')
+        text = text[1..]
+      end
+      text = text[2..] if text.starts_with?("0o") || text.starts_with?("0O")
+      return nil if text.empty? || text.starts_with?('_') || text.ends_with?('_') || text.includes?("__")
+
+      digits = text.delete('_')
+      return nil unless digits.matches?(/\A[0-7]+\z/)
+      number = digits.to_i64(8)
+      negative ? -number : number
+    end
+
     # Validate the umask: parameter, if given. Returns the failure
     # result for an invalid (non-octal) value, or nil.
     private def umask_error : PluginResult?
       if umask = @params["umask"]?
-        unless umask.to_i?(8)
+        if python_int_base8(umask).nil?
           return PluginResult.new(changed: false, failed: true, msg: "umask must be an octal integer",
             details: "invalid literal for int() with base 8: '#{umask}'")
         end
@@ -1229,7 +1253,12 @@ module Krikri
 
     private def with_umask(command : String) : String
       return command unless umask = @params["umask"]?
-      "umask #{umask}; #{command}"
+      # pip.py's os.umask() takes the CONVERTED integer, so the shell prefix
+      # must carry that same value: `umask 0o22` is not valid shell syntax
+      # even though real accepted it as 18 (issue #2687).
+      converted = python_int_base8(umask)
+      return command unless converted
+      "umask #{converted.to_s(8)}; #{command}"
     end
 
     # `version:` uses Ansible's own Python truthiness (`if
@@ -1460,7 +1489,13 @@ module Krikri
           return PluginResult.new(changed: false, failed: true, msg: "virtualenv_python should not be used when using the venv module or pyvenv as virtualenv_command")
         end
       else
-        parts << "-p#{@params["virtualenv_python"]? || "python3"}"
+        # pip.py appends `-p%s` % sys.executable when virtualenv_python: is
+        # absent - the interpreter the MODULE runs under (a host's
+        # ansible_python_interpreter pin, else interpreter discovery's
+        # answer), never a literal `python3` (issue #2687: real recorded
+        # ["/usr/bin/python3", "-p/usr/bin/python3", ...], krikri
+        # "-ppython3").
+        parts << "-p#{@params["virtualenv_python"]?.presence || module_python_executable}"
       end
 
       parts << venv
@@ -1482,6 +1517,17 @@ module Krikri
       @virtualenv_creation_stderr = result[:stderr]
 
       nil
+    end
+
+    # sys.executable of the interpreter pip.py's own module process runs
+    # under: the task's ansible_python_interpreter pin when set, otherwise
+    # Ansible's interpreter discovery answer. krikri's plugin has no module
+    # interpreter of its own, so it asks the interpreter the module would
+    # run under for its own sys.executable - the value setup_virtualenv's
+    # `-p` argument carries (issue #2687).
+    private def module_python_executable : String
+      interpreter = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
+      interpreter ? Krikri.python_executable(interpreter) : "python3"
     end
 
     # A command's output as pip.py's main() accumulates it: whatever the
