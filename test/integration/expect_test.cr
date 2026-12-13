@@ -36,7 +36,7 @@ describe "expect plugin" do
     result["msg"].as_s.must_equal("non-zero return code")
   end
 
-  it "fails with Ansible's 'command exceeded timeout' wording and rc None when no prompt ever matches" do
+  it "fails with Ansible's 'command exceeded timeout' wording and omits rc when no prompt ever matches" do
     result = PluginSpecHelper.run("expect", {
       "command"   => "/bin/sleep 5",
       "responses" => {"never-appears" => "x"}.to_json,
@@ -45,7 +45,14 @@ describe "expect plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("command exceeded timeout")
-    result["rc"].raw.must_be_nil
+    # expect.py seeds its result dict (cmd, stdout, rc, start, end, delta)
+    # BEFORE the rc check, so a timeout still carries the timing fields;
+    # its rc is None and Ansible drops a None value, so the exported dict
+    # has no rc key at all (issue #2588, live-verified vs 2.21.6).
+    result.as_h.has_key?("rc").must_equal(false)
+    %w[cmd start end delta stdout_lines].each do |key|
+      result.as_h.has_key?(key).must_equal(true)
+    end
   end
 
   it "fails when responses is missing, with parameters.py's plural wording" do
