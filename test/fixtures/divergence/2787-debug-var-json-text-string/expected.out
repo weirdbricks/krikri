@@ -1,0 +1,99 @@
+
+PLAY [json text var] ***********************************************************
+
+TASK [list text] ***************************************************************
+ok: [localhost] => {
+    "[1, 2]": [
+        1,
+        2
+    ]
+}
+
+TASK [empty list text] *********************************************************
+ok: [localhost] => {
+    "[]": []
+}
+
+TASK [spaced empty list text] **************************************************
+ok: [localhost] => {
+    "[ ]": []
+}
+
+TASK [compact list text] *******************************************************
+ok: [localhost] => {
+    "[1,2]": [
+        1,
+        2
+    ]
+}
+
+TASK [single quoted dict text] *************************************************
+ok: [localhost] => {
+    "{'a': 1}": {
+        "a": 1
+    }
+}
+
+TASK [true text] ***************************************************************
+ok: [localhost] => {
+    "true": true
+}
+
+TASK [null text] ***************************************************************
+ok: [localhost] => {
+    "null": "<< error 1 - 'null' is undefined >>"
+}
+
+TASK [num text] ****************************************************************
+ok: [localhost] => {
+    "1": 1
+}
+
+TASK [genuine list] ************************************************************
+[ERROR]: Task failed: argument 'var' is of type list and we were unable to convert to _check_type_str_no_conversion: '[1, 2]' is not a string and conversion is not allowed
+Origin: <WORK>/playbook.yml:37:7
+
+35         var: "1"
+36       ignore_errors: true
+37     - name: genuine list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "argument 'var' is of type list and we were unable to convert to _check_type_str_no_conversion: '[1, 2]' is not a string and conversion is not allowed"}
+...ignoring
+
+TASK [genuine num] *************************************************************
+[ERROR]: Task failed: argument 'var' is of type int and we were unable to convert to _check_type_str_no_conversion: '1' is not a string and conversion is not allowed
+Origin: <WORK>/playbook.yml:41:7
+
+39         var: [1, 2]
+40       ignore_errors: true
+41     - name: genuine num
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "argument 'var' is of type int and we were unable to convert to _check_type_str_no_conversion: '1' is not a string and conversion is not allowed"}
+...ignoring
+
+TASK [genuine true] ************************************************************
+[ERROR]: Task failed: argument 'var' is of type bool and we were unable to convert to _check_type_str_no_conversion: 'True' is not a string and conversion is not allowed
+Origin: <WORK>/playbook.yml:45:7
+
+43         var: 1
+44       ignore_errors: true
+45     - name: genuine true
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"msg": "argument 'var' is of type bool and we were unable to convert to _check_type_str_no_conversion: 'True' is not a string and conversion is not allowed"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'null' is undefined
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: null text
+30       debug:
+31         var: "null"
+                ^ column 14
+

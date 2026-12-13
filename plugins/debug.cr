@@ -61,7 +61,8 @@ module Krikri
         return PluginResult.new(
           changed: false,
           failed: false,
-          skipped: true
+          skipped: true,
+          skipped_reason: "Verbosity threshold not met."
         )
       end
 

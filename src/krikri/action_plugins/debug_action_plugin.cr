@@ -6,6 +6,7 @@ require "../variable_substitutor"
 require "../task_executor/result_display"
 require "../variable_substitutor/variable_lookup"
 require "../template_syntax_error_text"
+require "../conditional_evaluator"
 
 module Krikri
   # debug: (ansible.builtin.debug) as a controller-side action plugin -
@@ -59,7 +60,11 @@ module Krikri
         # podman-diff debug_edge_cases D3 - a follow-up
         # `d3.msg | default('none')` prints 'none' on real). The old
         # msg: "skipped" leaked into the registered var.
-        return ActionResult.final(result_json(changed: false, failed: false, msg: "", extra: {"skipped" => JSON::Any.new(true)}))
+        # Real's below-threshold branch also records the reason, which its
+        # callback prints in the -v skip line (the standard skip keys are
+        # filtered out before the dump but skipped_reason is not).
+        return ActionResult.final(result_json(changed: false, failed: false, msg: "",
+          extra: {"skipped" => JSON::Any.new(true), "skipped_reason" => JSON::Any.new("Verbosity threshold not met.")}))
       end
 
       # Ansible.builtin.debug documents msg as defaulting to
@@ -135,7 +140,64 @@ module Krikri
       value.to_i? || 0
     end
 
+    # Whether finalizing *raw* produces a string ansible's expression
+    # evaluator would refuse as untrusted, plus the Origin real blames when
+    # that string was built by a VARIABLE's own template (a bare reference to
+    # a plain value is trusted; `a: "{{ b }}"` inherits b's trust, while
+    # `a: "{{ 'x' }}"` renders to a fresh string). Every other template shape
+    # constructs its text in the argument itself, so the caller keeps the
+    # var: value as the Origin.
+    private def var_template_untrusted(raw : String) : {Bool, String?}
+      return {false, nil} unless raw.includes?("{{") || raw.includes?("{%") || raw.includes?("{#")
+      if match = raw.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\z/)
+        return untrusted_var_value_chain(match[1])
+      end
+      {true, nil}
+    end
+
+    # Follow a variable's stored value through bare references only. An
+    # execution-resolved root (registered result, set_fact, fact) is
+    # AnsibleUnsafe, so templating it yields untrusted text (live-verified vs
+    # 2.21.6: `var: "{{ r.stdout }}"` fails while a bare `var: r.stdout`
+    # succeeds). A value that is itself one bare reference inherits its
+    # target's verdict; any other template text builds a fresh string and is
+    # blamed on that value's own definition.
+    private def untrusted_var_value_chain(name : String) : {Bool, String?}
+      return {true, nil} if VarSubstitutor.unsafe_root?(@vars, name)
+      value = @vars[name]?
+      text = value.try(&.as_s?)
+      return {false, nil} unless text
+      return {false, nil} unless text.includes?("{{") || text.includes?("{%") || text.includes?("{#")
+      if match = text.match(/\A\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\z/)
+        return untrusted_var_value_chain(match[1])
+      end
+      {true, VarSubstitutor.published_var_origin(@host.name, name)}
+    end
+
+    private def untrusted_var_failure(value_origin : String?) : ActionResult
+      result = ActionResult.crash_failure("#{Krikri::DEBUG_VAR_EXPRESSION_PREFIX}#{ConditionalEvaluator::UNTRUSTED_EXPRESSION_MESSAGE}")
+      if value_origin && (hash = result.final_result.try(&.as_h?))
+        hash["_ansible_debug_untrusted_origin"] = JSON::Any.new(value_origin)
+      end
+      result
+    end
+
     private def debug_var(var_name : String) : ActionResult
+      # ansible's task-arg finalizer templates `var:` before the action runs,
+      # but only a bare reference to a trusted variable (or a literal) keeps
+      # the result trusted. Anything the template BUILDS - a literal in the
+      # expression (`{{ 'foo' }}`), a filter's result (`{{ foo | upper }}`),
+      # a variable whose own value is itself a template - is a fresh string
+      # carrying no trusted tag, so evaluate_expression refuses it. The
+      # executor already templated the argument (and would have raised the
+      # "Finalization of task args" error for an undefined reference), so
+      # the raw text is only needed to recover that trust distinction.
+      if raw_var = @params["_ansible_debug_raw_var"]?
+        untrusted, value_origin = var_template_untrusted(raw_var)
+        if untrusted
+          return untrusted_var_failure(value_origin)
+        end
+      end
       var_value = VariableSubstitutor::VariableLookup.new(@vars).resolve(var_name)
       # ansible-core decides what `var:` MEANS by evaluating its raw text as
       # a Jinja EXPRESSION (action/debug.py: evaluate_expression(
@@ -244,10 +306,19 @@ module Krikri
     # NOT DEFINED!"). The marker's origin/excerpt warning block is emitted
     # later by ResultDisplay off this text.
     private def undefined_var_result(var_name : String, undefined_msg : String) : ActionResult
-      ActionResult.final(result_json(false, false, "", {
+      extra = {
         "_ansible_verbose_always" => JSON::Any.new(true),
         var_name                  => JSON::Any.new("<< error 1 - #{undefined_msg} >>"),
-      }, key_order: [var_name, "failed", "changed"]))
+      }
+      # Real evaluates the FINALIZED argument, so an unresolvable expression
+      # it produces carries that value's own Origin: `var: "{{ foo }}"` with
+      # foo: bar evaluates "bar" and blames bar's declaration, not the var:
+      # line. The executor resolved that Origin; the warning renderer uses it
+      # in place of its var: line scan.
+      if origin = @params["_ansible_debug_var_origin"]?
+        extra["_ansible_debug_var_origin"] = JSON::Any.new(origin)
+      end
+      ActionResult.final(result_json(false, false, "", extra, key_order: [var_name, "failed", "changed"]))
     end
 
     # The name real debug's inline marker quotes for an unresolvable `var:`

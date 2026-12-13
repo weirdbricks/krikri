@@ -197,6 +197,31 @@ module Krikri
       # reads it back from here.
       params["_ansible_check_mode"] = check_mode.to_s
 
+      # Execute action on controller. debug:'s `var:` is resolved inside
+      # the plugin (real's action/debug.py evaluates it through the
+      # Templar), so the param's own source position has to be registered
+      # here for a deprecation that read trips to carry the Origin real
+      # prints - the task-param substitution sites that normally provide
+      # it have already been popped by this point. The site's TEXT always
+      # names the variable the read resolved, because a read's Origin is
+      # only claimed for a site whose template NAMES it
+      # (VarSubstitutor#deprecation_site_names?) - see #debug_var_site.
+      var_site = debug_var_site(task_raw_params, params, vars, host, task_source_file, task_source_line)
+      # debug's `var:` is special-cased by ansible's task-arg finalizer: the
+      # action evaluates its FINALIZED text as an expression, and whether
+      # that text is trusted depends on how it was built. The plugin cannot
+      # reconstruct that from the substituted string alone (a literal
+      # `{{ 'foo' }}` and a bare `{{ foo }}` both arrive as plain text), so
+      # hand it the raw argument and the value's defining Origin. Both are
+      # internal bookkeeping and never reach the result.
+      raw_var = task_raw_params.try(&.["var"]?)
+      if debug_var_param?(module_name, params)
+        params["_ansible_debug_raw_var"] = raw_var if raw_var
+        if (origin = var_site.origin) && !origin.empty?
+          params["_ansible_debug_var_origin"] = origin
+        end
+      end
+
       # Create and execute action plugin
       # The task's EFFECTIVE diff mode (a task-level `diff:` keyword
       # overrides --diff), the same value build_plugin_config hands a
@@ -210,16 +235,6 @@ module Krikri
         return ActionResult.pass_through
       end
 
-      # Execute action on controller. debug:'s `var:` is resolved inside
-      # the plugin (real's action/debug.py evaluates it through the
-      # Templar), so the param's own source position has to be registered
-      # here for a deprecation that read trips to carry the Origin real
-      # prints - the task-param substitution sites that normally provide
-      # it have already been popped by this point. The site's TEXT always
-      # names the variable the read resolved, because a read's Origin is
-      # only claimed for a site whose template NAMES it
-      # (VarSubstitutor#deprecation_site_names?) - see #debug_var_site.
-      var_site = debug_var_site(task_raw_params, params, vars, host, task_source_file, task_source_line)
       result = if debug_var_param?(module_name, params) && task_source_file
                  VarSubstitutor.set_current_task_param(task_source_file, task_source_line, "var", var_site.text, var_site.origin)
                  begin

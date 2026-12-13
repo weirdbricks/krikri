@@ -1,0 +1,20 @@
+- name: verbosity skip reason
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: runs at default
+      debug:
+        msg: shown
+        verbosity: 0
+    - name: skips at minus v
+      debug:
+        msg: hidden
+        verbosity: 2
+      register: r2
+    - name: dump registered
+      debug:
+        var: r2
+    - name: skips unregistered
+      debug:
+        msg: hidden too
+        verbosity: 2

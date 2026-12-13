@@ -1756,7 +1756,7 @@ module Krikri
       index = handler.index_var.try do |name|
         vars_context[name]?.try(&.as_i?).try(&.to_i32)
       end
-      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index)}").colorize(:cyan)
+      puts Krikri::Oneline.skip_line(host.name, "#{suffix}#{Krikri::ResultDisplay.skip_result_suffix(result, item, handler.loop_var, handler.index_var, index, module_name: handler.module_name)}").colorize(:cyan)
     end
   end
 end
