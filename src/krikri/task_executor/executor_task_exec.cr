@@ -5321,6 +5321,14 @@ module Krikri
       # module-level failures take this path: an action-plugin-level one
       # never reaches the module at all.
       unless action_level_only
+        # The module's AnsibleModule init would have emitted
+        # _handle_aliases's option/alias warning before reaching the
+        # failing spec check; a module CRASH result drops it (its wrapper
+        # rebuilds the result without the collected warnings).
+        unless failure.module_crash?
+          alias_warnings = ArgspecValidator.alias_warnings(task.module_name, params)
+          result["warnings"] = JSON::Any.new(alias_warnings.map { |text| JSON::Any.new(text) }) unless alias_warnings.empty?
+        end
         collection_version = CollectionIndex.module_provider_version(task.module_name)
         if texts = module_utils_import_deprecation_texts(task.module_name, collection_version)
           result["deprecations"] = JSON::Any.new(

@@ -1,0 +1,62 @@
+
+PLAY [known_hosts result and computation shapes] *******************************
+
+TASK [Add an entry with the default state] *************************************
+changed: [localhost]
+
+TASK [Default-state result] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"before_header\": \"/dev/null\", \"after_header\": \"<WORK>/default-state\", \"before\": \"\", \"after\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\\n\"}, \"key\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\", \"name\": \"example.com\", \"path\": \"<WORK>/default-state\", \"hash_host\": false, \"state\": \"file\", \"uid\": 1000, \"gid\": 1000, \"owner\": \"labros\", \"group\": \"labros\", \"mode\": \"0664\", \"size\": 93}"
+}
+
+TASK [Add an entry spelled through the host alias] *****************************
+changed: [localhost]
+
+TASK [Alias result] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"before_header\": \"/dev/null\", \"after_header\": \"<WORK>/alias\", \"before\": \"\", \"after\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\\n\"}, \"host\": \"example.com\", \"key\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\", \"path\": \"<WORK>/alias\", \"name\": \"example.com\", \"hash_host\": false, \"state\": \"file\", \"uid\": 1000, \"gid\": 1000, \"owner\": \"labros\", \"group\": \"labros\", \"mode\": \"0664\", \"size\": 93}"
+}
+
+TASK [Remove a host that is not in the file] ***********************************
+ok: [localhost]
+
+TASK [Absent-without-key result] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"diff\": {\"before_header\": \"<WORK>/other-host\", \"after_header\": \"<WORK>/other-host\", \"before\": \"other.com ssh-rsa AAAA\\n\", \"after\": \"other.com ssh-rsa AAAA\\n\"}, \"name\": \"example.com\", \"path\": \"<WORK>/other-host\", \"state\": \"file\", \"hash_host\": false, \"key\": null, \"uid\": 1000, \"gid\": 1000, \"owner\": \"labros\", \"group\": \"labros\", \"mode\": \"0644\", \"size\": 23}"
+}
+
+TASK [Remove with an explicit null key] ****************************************
+ok: [localhost]
+
+TASK [Null-key result] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"diff\": {\"before_header\": \"/dev/null\", \"after_header\": \"<WORK>/null-key\", \"before\": \"\", \"after\": \"\"}, \"key\": null, \"name\": \"example.com\", \"path\": \"<WORK>/null-key\", \"state\": \"absent\", \"hash_host\": false}"
+}
+
+TASK [Add an entry to a CRLF file] *********************************************
+changed: [localhost]
+
+TASK [CRLF result] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"before_header\": \"<WORK>/crlf\", \"after_header\": \"<WORK>/crlf\", \"before\": \"other.com ssh-rsa AAAA\\n\", \"after\": \"other.com ssh-rsa AAAA\\nexample.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\\n\"}, \"key\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\", \"name\": \"example.com\", \"path\": \"<WORK>/crlf\", \"hash_host\": false, \"state\": \"file\", \"uid\": 1000, \"gid\": 1000, \"owner\": \"labros\", \"group\": \"labros\", \"mode\": \"0644\", \"size\": 116}"
+}
+
+TASK [Add an entry under an environment-variable path] *************************
+changed: [localhost]
+
+TASK [Environment-variable path result] ****************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"before_header\": \"/dev/null\", \"after_header\": \"<WORK>/home/env-path\", \"before\": \"\", \"after\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\\n\"}, \"key\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\", \"name\": \"example.com\", \"path\": \"<WORK>/home/env-path\", \"hash_host\": false, \"state\": \"file\", \"uid\": 1000, \"gid\": 1000, \"owner\": \"labros\", \"group\": \"labros\", \"mode\": \"0664\", \"size\": 93}"
+}
+
+TASK [Check a new entry] *******************************************************
+changed: [localhost]
+
+TASK [Check-mode result] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"diff\": {\"before_header\": \"/dev/null\", \"after_header\": \"<WORK>/check\", \"before\": \"\", \"after\": \"example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\\n\"}}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

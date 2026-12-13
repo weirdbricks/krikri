@@ -293,6 +293,24 @@ module Krikri
       spec["type"]?.try(&.as_s?) || "str"
     end
 
+    # AnsibleModule._handle_aliases's console warnings for one module
+    # invocation: when the task spelled BOTH an option and one of its
+    # aliases, the module warns once per such pair (and the alias's value
+    # overwrites the canonical one). The wording and pair order are
+    # ansible-core's ("Both option <canonical> and its alias <alias> are
+    # set."), live-verified vs 2.21.6. Only the module's own bootstrap
+    # emits these, so callers attach them to MODULE-level failures (and
+    # never to an uncaught module crash, whose result drops them).
+    def alias_warnings(module_name : String, params : Hash(String, String)) : Array(String)
+      entry = table[module_name]?
+      return [] of String unless entry
+      options = entry["options"]?.try(&.as_h?) || return [] of String
+      alias_map(options).compact_map do |alias_name, canonical|
+        next unless params.has_key?(alias_name) && params.has_key?(canonical)
+        "Both option #{canonical} and its alias #{alias_name} are set."
+      end
+    end
+
     # The action-plugin-level failures whose text is not a spec-check
     # message (Ansible's action plugins check these before the module's own
     # AnsibleModule init runs), keyed by module; every one of these
