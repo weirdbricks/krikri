@@ -1,0 +1,9 @@
+- import_playbook: sub/vars_child.yml
+  vars:
+    x: from-import-line
+- import_playbook: sub/hosts_child.yml
+  vars:
+    target_hosts: localhost
+- import_playbook: sub/precedence_child.yml
+  vars:
+    x: from-entry

@@ -1,0 +1,7 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    task_cond: true
+  tasks:
+    - debug: {msg: "entry false task true"}
+      when: task_cond

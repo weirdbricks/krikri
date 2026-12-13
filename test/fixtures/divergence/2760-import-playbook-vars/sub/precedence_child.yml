@@ -1,0 +1,6 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    x: from-childplay
+  tasks:
+    - debug: {msg: "x={{ x }}"}

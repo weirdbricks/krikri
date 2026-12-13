@@ -389,6 +389,16 @@ module Krikri
     # truth for every non-strict consumer (loop pre-gates, register:/
     # batcher scans, block/import inheritance display).
     property when_condition_list : Array(String)?
+    # The `when:` an `import_playbook:` entry carried, stamped onto each
+    # play it splices in. real's PlaybookInclude stores it as the play's
+    # `_included_conditional`; PlayIterator copies that onto the implicit
+    # Gathering Facts task as well as prepending it to every top-level
+    # block, so a false condition skips fact gathering too (live-verified
+    # vs 2.21.6: `when: false` over a child with default gathering prints
+    # a `skipping:` line for Gathering Facts too). The executor's gather
+    # path reads this off the play's tasks/handlers - it is constructed
+    # from the play's flattened lists, never from the Play object itself.
+    property included_play_when : Array(String)?
     # The clauses a `block:` contributes to this task through Ansible's
     # PARENT CHAIN, kept apart from the merged `when_condition` because
     # that chain also reaches the tasks a dynamic include loads: real
@@ -2031,6 +2041,63 @@ module Krikri
     end
   end
 
+  # A playbook a static `import_playbook:` names but the loader cannot
+  # find. real's DataLoader raises AnsibleFileNotFound, which the parser
+  # turns into the whole-run refusal "[ERROR]: Unable to retrieve file
+  # contents. ...", on STDERR with NO Origin block and the generic-error
+  # rc=1 (live-verified vs 2.21.6). The render is that release's single
+  # collapsed line, cause and remote_src hint included.
+  class ImportedPlaybookFileNotFoundError < Exception
+    getter render : String
+
+    def initialize(path : String)
+      expanded = File.expand_path(path)
+      message = "Unable to retrieve file contents. Could not find or access '#{expanded}' on the Ansible Controller: " \
+                "[Errno 2] No such file or directory: '#{expanded}' " \
+                "If you are using a module and expect the file to exist on the remote, see the remote_src option."
+      super(message)
+      @render = "[ERROR]: #{message}\n"
+    end
+  end
+
+  # A playbook path that exists but cannot be read as a file - a directory
+  # is the reachable case. real's DataLoader raises AnsibleParserError,
+  # "An error occurred while trying to read the file '<path>': [Errno N]
+  # <strerror>: '<path>'", on STDERR with no Origin and parser-error rc=4
+  # (live-verified vs 2.21.6).
+  class ImportedPlaybookUnreadableError < Exception
+    getter render : String
+
+    def initialize(path : String, error : IO::Error)
+      expanded = File.expand_path(path)
+      detail = case os_error = error.os_error
+               when Errno
+                 "[Errno #{os_error.value}] #{os_error.message}: '#{expanded}'"
+               else
+                 error.message || "unknown error"
+               end
+      message = "An error occurred while trying to read the file '#{expanded}': #{detail}"
+      super(message)
+      @render = "[ERROR]: #{message}\n"
+    end
+  end
+
+  # A playbook document that loads as None (empty or comment-only). real's
+  # Playbook._load_playbook_data refuses it with "Empty playbook, nothing
+  # to do: <path>" on STDERR, no Origin block, parser-error rc=4
+  # (live-verified vs 2.21.6). This applies to the top-level playbook and
+  # to one reached through import_playbook: alike.
+  class EmptyPlaybookError < Exception
+    getter render : String
+
+    def initialize(path : String)
+      path = File.expand_path(path)
+      message = "Empty playbook, nothing to do: #{path}"
+      super(message)
+      @render = "[ERROR]: #{message}\n"
+    end
+  end
+
   # A pre-2.x include-timeout hint attribute (`static:`) sitting beside a
   # NON-include action. ansible-core's ModuleArgsParser resolves `static`
   # as a task attribute (it belongs to TaskInclude/IncludeRole only), so
@@ -3044,10 +3111,23 @@ module Krikri
     def self.parse(path : String, default_become : Bool = false, default_become_user : String? = nil) : Playbook
       collecting_reserved_warnings do
         unless File.exists?(path)
-          raise "Playbook file not found: #{path}"
+          raise ImportedPlaybookFileNotFoundError.new(path)
         end
 
-        content = Vault.maybe_decrypt(File.read(path))
+        # Every one of these is real's own DataLoader refusal for a file a
+        # playbook load reaches: a vault blob with no secret prints the
+        # [ERROR] + Origin block at rc=1, an unreadable file (a directory)
+        # the read-error line at rc=4. Both used to escape as a bare
+        # exception the import_playbook: rescue degraded into a warning.
+        content = begin
+          Vault.maybe_decrypt(File.read(path))
+        rescue Vault::NoSecretsError
+          raise VaultFileError.new(path, "Attempting to decrypt but no vault secrets found.")
+        rescue Vault::Error
+          raise VaultFileError.new(path, "Decryption failed (no vault secrets were found that could decrypt).")
+        rescue ex : IO::Error
+          raise ImportedPlaybookUnreadableError.new(path, ex)
+        end
         parse_string(content, path, default_become, default_become_user)
       end
     end
@@ -3109,6 +3189,13 @@ module Krikri
         raise YamlSyntaxError.new(path, content, ex)
       end
 
+      # real's loader returns None for an empty (or comment-only) file and
+      # Playbook._load_playbook_data refuses that as "Empty playbook,
+      # nothing to do: <path>" (rc=4) - not the non-list NoneType message
+      # this used to report (live-verified vs 2.21.6, top-level and
+      # imported alike).
+      raise EmptyPlaybookError.new(path) if yaml.raw.nil?
+
       # libyaml accepts what Ansible refuses: a file whose unquoted
       # template parses as a collection used as a mapping key. The check
       # sits AFTER the parse so a genuine syntax error keeps its own
@@ -3166,8 +3253,20 @@ module Krikri
           if (imp_pb_vars_raw = play_yaml["vars"]?) && !imp_pb_vars_raw.raw.nil? && imp_pb_vars_raw.as_h?.nil?
             raise_non_dict_vars("PlaybookInclude", File.expand_path(path), source_map, index.to_s)
           end
+          # PlaybookInclude carries its own vars:/tags:/when: onto every
+          # play the imported file contributes - see
+          # apply_import_playbook_entry's own comment.
+          entry_vars = yaml_vars_hash(play_yaml["vars"]?)
+          entry_tags = play_yaml["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
+          unless entry_tags.empty?
+            warn_reserved_tagnames(play_yaml["tags"], path, source_map, "#{index}/tags")
+          end
+          entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
+          entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
           begin
             imported = parse(File.expand_path(import_path, playbook_dir), default_become, default_become_user)
+            apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
+              path, source_map, index)
             playbook.plays.concat(imported.plays)
           rescue ex : RemovedActionError
             raise ex
@@ -3202,6 +3301,12 @@ module Krikri
           rescue ex : YamlSyntaxError
             # Same bypass - a syntax error in the imported file is real's
             # whole-run YAML parsing refusal.
+            raise ex
+          rescue ex : ImportedPlaybookFileNotFoundError | ImportedPlaybookUnreadableError | EmptyPlaybookError | PlaybookNotListError | VaultFileError
+            # Same bypass - a loader refusal for the imported file itself
+            # is Ansible's whole-run load error (each class's own comment
+            # carries its rc and stream), never a per-import warning plus
+            # the generic "No valid plays found" block (issue #2759).
             raise ex
           rescue ex : StaticImportNonStringFileError
             # Same bypass - see that class's own comment.
@@ -3425,7 +3530,96 @@ module Krikri
       nil
     end
 
-    # Parse a single play
+    # PlaybookInclude applies the import line's vars:, tags: and when: to
+    # every play the imported file contributes (playbook_include.py's
+    # load_data loop). Verified against ansible-core 2.21.6:
+    #  * vars:  `entry.vars | new_obj.vars` - the import line's values WIN
+    #    over the child play's own same-named vars: (and are visible while
+    #    the child's templated `hosts:` is resolved);
+    #  * tags:  unioned onto the play, which real's extend=True tag chain
+    #    then inherits onto every task in it;
+    #  * when:  PREPENDED to every imported top-level block and onto the
+    #    implicit Gathering Facts task (Task#included_play_when).
+    private def self.apply_import_playbook_entry(imported : Playbook,
+                                                 entry_vars : Hash(String, JSON::Any),
+                                                 entry_tags : Array(String),
+                                                 entry_when : String?,
+                                                 entry_when_list : Array(String)?,
+                                                 importing_file : String,
+                                                 source_map : YamlSourceMap,
+                                                 entry_index : Int32) : Nil
+      var_origins = Hash(String, {Int32, Int32}).new
+      entry_vars.each_key do |key|
+        next unless pos = source_map.at?("#{entry_index}/vars/#{key}")
+        var_origins[key] = pos
+      end
+      parent_items = entry_when ? (entry_when_list || [entry_when]) : nil
+      expanded_importer = File.expand_path(importing_file)
+      imported.plays.each do |play|
+        entry_vars.each do |key, value|
+          play.vars[key] = value
+          if pos = var_origins[key]?
+            play.var_origins[key] = FileVarOrigin.new(expanded_importer, pos[0], pos[1])
+          end
+        end
+        play.tags = (play.tags + entry_tags).uniq unless entry_tags.empty?
+        render_imported_play_hosts(play, imported.path)
+        next unless parent_items
+        play.tasks.each do |task|
+          own_when = task.when_condition
+          own_items = task.when_condition_list || (own_when ? [own_when] : [] of String)
+          task.when_condition = own_when ? "(#{entry_when}) and (#{own_when})" : entry_when
+          task.when_condition_list = parent_items + own_items
+          task.included_play_when = parent_items
+        end
+        # real does NOT prepend the import's when: to handlers (only
+        # pre_tasks/roles/tasks/post_tasks), so the marker is recorded but
+        # no condition is merged: it only lets the gather path see the
+        # play's conditional when the play itself has no tasks.
+        play.handlers.each { |handler| handler.included_play_when = parent_items }
+      end
+    end
+
+    # real's Play.post_validate templates a play's `hosts:` before the
+    # pattern is matched, so an imported play may name its target through
+    # the import line's vars: (`hosts: "{{ target_hosts }}"` with
+    # `vars: {target_hosts: web}` on the import_playbook: entry - verified
+    # vs 2.21.6). krikri resolves hosts without templating, so do the one
+    # case the import machinery is responsible for: render with the vars
+    # the entry just contributed (plus play vars, vars_files and
+    # extra-vars). A value still holding `{{ }}` is left for the old
+    # unmatched-pattern path rather than guessed at.
+    private def self.render_imported_play_hosts(play : Play, imported_path : String) : Nil
+      vars = parse_time_vars(play, File.dirname(imported_path))
+      RunOptions.extra_vars.each { |key, value| vars[key] = value }
+      substitutor = VarSubstitutor.new(vars: vars)
+      case hosts = play.hosts
+      when String
+        return unless hosts.includes?("{{")
+        rendered = begin
+          substitutor.substitute(hosts)
+        rescue
+          return
+        end
+        return if rendered.includes?("{{")
+        play.hosts = rendered
+        play.name = rendered if play.name == hosts
+      when Array(String)
+        rendered_items = hosts.map do |host|
+          next host unless host.includes?("{{")
+          begin
+            rendered = substitutor.substitute(host)
+            rendered.includes?("{{") ? host : rendered
+          rescue
+            host
+          end
+        end
+        return if rendered_items == hosts
+        play.hosts = rendered_items
+        play.name = rendered_items.join(",") if play.name == hosts.join(",")
+      end
+    end
+
     # Parses a `module_defaults:` mapping into {module name => {arg =>
     # value}}. Keys are normalized to the bare module name, because
     # Ansible matches a short key against an FQCN task and vice versa -

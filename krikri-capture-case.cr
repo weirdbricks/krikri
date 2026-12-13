@@ -149,6 +149,16 @@ begin
   transcript = Krikri::DivergenceTranscript.combine(stdout, stderr, work)
   expected_path = File.join(case_dir, "expected.out")
   File.write(expected_path, transcript)
+  # A nonzero real exit status is part of a case's behaviour when the
+  # divergence is which refusal shape fires (issue #2759: rc=1 vs 4);
+  # record it beside the transcript so the replay asserts it too. A
+  # zero-exit case keeps no file (and a stale one is removed).
+  exit_code_path = File.join(case_dir, Krikri::DivergenceCase::EXIT_CODE)
+  if rc == 0
+    File.delete(exit_code_path) if File.exists?(exit_code_path)
+  else
+    File.write(exit_code_path, "#{rc}\n")
+  end
   STDOUT.puts "captured #{expected_path} (ansible exit #{rc}, #{transcript.bytesize} bytes)"
 ensure
   FileUtils.rm_rf(scratch)

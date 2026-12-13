@@ -27,6 +27,10 @@ module Krikri
     # vars/loop_control loads, an unresolvable module name, and a file
     # that is not valid YAML.
     def self.handles?(ex : Exception) : Bool
+      # The file-load refusals (a missing import target, one the loader
+      # cannot read, an empty one, a vault blob with no secret) are at the
+      # end of the list; they reach the same whole-run refusal from a
+      # playbook/import load before any play content is parsed.
       case ex
       when ConflictingActionStatementsError,
            InvalidTaskAttributeError,
@@ -38,7 +42,10 @@ module Krikri
            PlaybookParser::LoopControlError,
            RoleVarsNotDictError,
            UnresolvedModuleError,
-           YamlSyntaxError
+           YamlSyntaxError,
+           ImportedPlaybookFileNotFoundError,
+           ImportedPlaybookUnreadableError,
+           EmptyPlaybookError
         true
       else
         false
@@ -69,7 +76,9 @@ module Krikri
       else
         STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
       end
-      exit 4
+      # A playbook file real's DataLoader simply cannot find is the
+      # generic-error rc=1; every other refusal here is a parser error.
+      exit(ex.is_a?(ImportedPlaybookFileNotFoundError) ? 1 : 4)
     end
 
     private def self.refusal_render(ex : Exception) : String?
@@ -85,6 +94,18 @@ module Krikri
       when RoleVarsNotDictError                         then ex.render
       when UnresolvedModuleError                        then ex.render
       when YamlSyntaxError                              then ex.render
+      else
+        load_refusal_render(ex)
+      end
+    end
+
+    # The file-load refusals a playbook/import reaches before parsing its
+    # content; split out only to keep each case ladder small.
+    private def self.load_refusal_render(ex : Exception) : String?
+      case ex
+      when ImportedPlaybookFileNotFoundError then ex.render
+      when ImportedPlaybookUnreadableError   then ex.render
+      when EmptyPlaybookError                then ex.render
       end
     end
   end

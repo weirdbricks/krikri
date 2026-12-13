@@ -257,10 +257,23 @@ module Krikri
     FLAGS     = "flags.txt"
     ENV_FILE  = "env.txt"
     UMASK     = "umask.txt"
+    EXIT_CODE = "exit_code.txt"
 
     # The case's recorded result, not part of its input. Never copied into a
     # scratch run and never fed back into a capture.
-    RECORDED = {"expected.out", "NOTES.md"}
+    RECORDED = {"expected.out", "NOTES.md", EXIT_CODE}
+
+    # Some divergences are in the PROCESS STATUS, not the transcript: an
+    # import_playbook: load refusal is rc=1 for a missing file or a vault
+    # blob with no secret and rc=4 for the parser-error shapes, and the
+    # transcript alone cannot distinguish those exits. A case whose rc is
+    # part of its behaviour ships `exit_code.txt`, written by the capture
+    # tool from real ansible's exit status (so a zero-exit case has none).
+    def self.expected_exit_code(case_dir : String) : Int32?
+      path = File.join(case_dir, EXIT_CODE)
+      return unless File.exists?(path)
+      File.read(path).strip.to_i?
+    end
 
     # One CLI flag per line, e.g. `--check` or `-e` followed by
     # `name=value` on the next line. Blank lines and surrounding whitespace
