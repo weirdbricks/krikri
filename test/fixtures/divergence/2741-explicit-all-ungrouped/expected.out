@@ -1,0 +1,43 @@
+
+PLAY [all_host] ****************************************************************
+
+TASK [report membership of a host under an explicit all] ***********************
+ok: [all_host] => {
+    "group_names": [
+        "ungrouped"
+    ]
+}
+
+PLAY [nogroup_host] ************************************************************
+
+TASK [report membership of a host with no group at all] ************************
+ok: [nogroup_host] => {
+    "group_names": [
+        "ungrouped"
+    ]
+}
+
+PLAY [web_host] ****************************************************************
+
+TASK [report membership of a host in a child group of all] *********************
+ok: [web_host] => {
+    "group_names": [
+        "web"
+    ]
+}
+
+PLAY [yaml_all_host] ***********************************************************
+
+TASK [report membership of a YAML host under all] ******************************
+ok: [yaml_all_host] => {
+    "group_names": [
+        "ungrouped"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+all_host                   : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+nogroup_host               : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+web_host                   : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+yaml_all_host              : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

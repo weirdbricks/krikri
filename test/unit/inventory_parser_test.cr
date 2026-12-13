@@ -686,6 +686,65 @@ describe Krikri::InventoryParser do
     end
   end
 
+  # Issue #2741: ansible's reconcile_inventory() puts every host that
+  # belongs to no group other than the implicit `all` into `ungrouped`.
+  # `group_names` excludes `all`, so without that membership a host
+  # declared under an explicit [all] read as no groups at all.
+  describe "ungrouped membership" do
+    it "reports ungrouped for a host declared only under an explicit [all]" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [all]
+        h1
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.groups_for("h1").must_equal(["ungrouped"])
+      inventory.hosts_in_group("ungrouped").map(&.name).must_equal(["h1"])
+    end
+
+    it "reports ungrouped for a YAML inventory host under all" do
+      write(File.join(root, "inventory.yml"), <<-YAML)
+        all:
+          hosts:
+            y1:
+        YAML
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.yml"))
+
+      inventory.groups_for("y1").must_equal(["ungrouped"])
+    end
+
+    it "keeps a child group's name instead of ungrouped" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [all:children]
+        web
+
+        [web]
+        w1
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.groups_for("w1").must_equal(["web"])
+    end
+
+    it "does not put a host with a named group into ungrouped" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [all]
+        h1
+
+        [web]
+        h1
+        INI
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.groups_for("h1").must_equal(["web"])
+      inventory.hosts_in_group("ungrouped").must_be_empty
+    end
+  end
+
   describe "dynamic (executable script) inventory" do
     it "is detected by the executable bit, not the filename" do
       write_script(File.join(root, "dynamic-inventory"), <<-SH)

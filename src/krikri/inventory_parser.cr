@@ -301,6 +301,33 @@ module Krikri
       hash
     end
 
+    # ansible's InventoryData.reconcile_inventory() puts every host that is
+    # a member of no group other than the implicit `all` into `ungrouped`.
+    # `group_names` excludes `all` (#groups_for), so without this a host
+    # declared under an explicit [all] - or in the `hosts:` of a YAML
+    # inventory's `all:` group - reported no groups at all. Live-verified
+    # vs 2.21.6: such a host reads `group_names: ["ungrouped"]`, while a
+    # host in any named (or child) group is left out of ungrouped and keeps
+    # only that group's name.
+    #
+    # Runs after every source is merged, never per source: a host ungrouped
+    # in one source may gain a real group from a later one.
+    def reconcile_ungrouped! : Nil
+      return if @hosts.empty?
+
+      grouped = Set(String).new
+      @groups.each do |name, _group|
+        next if name == "all" || name == "ungrouped"
+        hosts_in_group(name).each { |host| grouped.add?(host.name) }
+      end
+
+      ungrouped = get_or_create_group("ungrouped")
+      @hosts.each_value do |host|
+        ungrouped.add_host(host) unless grouped.includes?(host.name)
+      end
+      @groups_by_host_cache = nil
+    end
+
     # Add a host
     def add_host(host : Host) : Nil
       @hosts[host.name] = host
@@ -458,6 +485,7 @@ module Krikri
         end
       end
 
+      merged.reconcile_ungrouped!
       apply_inventory_vars(merged, adjacent_dirs, playbook_dir)
       # Custom vars plugins see every source's own directory, once, after
       # the merge - the same single pass a one-source inventory gets.
@@ -1248,6 +1276,7 @@ module Krikri
     # files all load in sorted order - #vars_files_for resolves one layer's
     # files the way ansible's host_group_vars plugin does.
     private def self.load_group_and_host_vars(inventory : Inventory, inventory_dir : String?, playbook_dir : String? = nil) : Nil
+      inventory.reconcile_ungrouped!
       apply_inventory_vars(inventory, [inventory_dir], playbook_dir)
     end
 

@@ -1,0 +1,27 @@
+- hosts: all_host
+  gather_facts: false
+  tasks:
+    - name: report membership of a host under an explicit all
+      ansible.builtin.debug:
+        var: group_names
+
+- hosts: nogroup_host
+  gather_facts: false
+  tasks:
+    - name: report membership of a host with no group at all
+      ansible.builtin.debug:
+        var: group_names
+
+- hosts: web_host
+  gather_facts: false
+  tasks:
+    - name: report membership of a host in a child group of all
+      ansible.builtin.debug:
+        var: group_names
+
+- hosts: yaml_all_host
+  gather_facts: false
+  tasks:
+    - name: report membership of a YAML host under all
+      ansible.builtin.debug:
+        var: group_names
