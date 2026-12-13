@@ -624,23 +624,37 @@ module Krikri
       requirement_present?(probe.requirement, freeze_out)
     end
 
+    # A PEP 508 direct reference (`name [extras] @ url [; marker]`) as
+    # packaging's Requirement parses it. `url` keeps the text before a
+    # whitespace-separated `;` (a semicolon glued to the URL is part of the
+    # URL, exactly as packaging's URL token is greedily read), and `marker`
+    # is the raw text after that separator.
+    record DirectReference, name : String, extras : String?, url : String, marker : String?
+
+    private def direct_reference(package : String) : DirectReference?
+      parsed = /\A([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[([^\]]*)\])?\s*@\s*(\S+)(?:\s+;\s*(.+))?\z/m.match(package.strip)
+      return nil unless parsed
+      DirectReference.new(parsed[1], parsed[2]?, parsed[3], parsed[4]?)
+    end
+
     # pip.py's Package.has_requirement is literally `self._requirement is
     # not None`, i.e. "the packaging grammar accepted this string" - true
     # for a bare `six` too, whose specifier is simply empty. So the refs
     # _resolve_package_names replaces with a resolved name==version are
-    # the ones that grammar REJECTS: VCS urls, local file paths/archives
-    # and a direct `name @ url` reference (`six` alone parses,
-    # `git+https://host/x.git` and `/tmp/x.tar.gz` do not). What follows
-    # the name must be a versionspec packaging accepts (spaces around it
-    # are allowed, as is a trailing `; marker`); a bare word after the
-    # name does not parse, which is how pip.py's own space-joined
+    # the ones that grammar REJECTS: VCS urls and local file paths/archives
+    # (`six` alone parses, `git+https://host/x.git` and `/tmp/x.tar.gz` do
+    # not). A `name @ url` direct reference IS a parseable requirement to
+    # packaging (issue #2686: krikri rejected every `@`, so check mode took
+    # the resolver path and the argv kept a space before the `@`). What
+    # follows the name must be a versionspec packaging accepts (spaces
+    # around it are allowed, as is a trailing `; marker`); a bare word
+    # after the name does not parse, which is how pip.py's own space-joined
     # `name version` fold of a rejected version reaches this path.
     private def parsable_requirement?(package : String) : Bool
       piece = package.strip
       return false if piece.empty?
-      return false if piece.includes?("://") || piece.includes?('@')
-      return false if {"git+", "hg+", "bzr+", "svn+"}.any? { |prefix| piece.starts_with?(prefix) }
-      return false if piece.starts_with?('/') || piece.starts_with?('.') || piece.starts_with?('~')
+      return true if direct_reference(piece)
+      return false if reference_like?(piece)
 
       # PEP 508's name rule: alphanumerics at both ends, `-_.` inside,
       # optionally followed by `[extras]`.
@@ -655,11 +669,22 @@ module Krikri
       versionspec.split(',').all? { |spec| parsable_versionspec?(spec.strip) }
     end
 
+    # A ref pip.py's Package cannot parse as a plain requirement: a URL, a
+    # VCS url or a local file path/archive. These keep pip.py's raw
+    # Package.package_name fallback (a direct `name @ url` reference is NOT
+    # one of them - packaging parses it).
+    private def reference_like?(piece : String) : Bool
+      return true if piece.includes?("://") || piece.includes?('@')
+      return true if {"git+", "hg+", "bzr+", "svn+"}.any? { |prefix| piece.starts_with?(prefix) }
+      piece.starts_with?('/') || piece.starts_with?('.') || piece.starts_with?('~')
+    end
+
     # pip.py's Package.has_version_specifier: the requirement parsed AND
     # carries a non-empty SpecifierSet. A bare name, extras-only and every
     # unparseable ref (VCS url, path) are False; what remains after the
     # name/extras with any `; marker` stripped is the specifier.
     private def has_version_specifier?(package : String) : Bool
+      return false if direct_reference(package.strip)
       return false unless parsable_requirement?(package)
       match = /\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/.match(package.strip)
       return false unless match
@@ -734,6 +759,9 @@ module Krikri
     # pip.py's own raw fallback: `Package.package_name` is the string it
     # was built from, so VCS urls and file paths pass through verbatim.
     private def canonical_requirement(package : String) : String
+      if direct = direct_reference(package.strip)
+        return canonical_direct_reference(direct)
+      end
       return package unless parsable_requirement?(package)
       match = /\A([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[([^\]]*)\])?(.*)\z/.match(package.strip)
       return package unless match
@@ -762,6 +790,23 @@ module Krikri
         str << "; " << marker if marker
       end
       canonical
+    end
+
+    # `str(packaging Requirement)` for a direct reference: `name@ url` -
+    # no space before the `@`, one after - with extras sorted the same way
+    # and a marker reintroduced after ` ; `. krikri used to echo the role's
+    # own `six @ url` text, which the result's cmd key then spelled
+    # differently from real's `six@ url` (issue #2686).
+    private def canonical_direct_reference(direct : DirectReference) : String
+      String.build do |str|
+        str << direct.name
+        if extras = direct.extras
+          items = canonical_extras(extras)
+          str << '[' << items.join(',') << ']' unless items.empty?
+        end
+        str << "@ " << direct.url
+        str << " ; " << direct.marker if direct.marker
+      end
     end
 
     # packaging keeps a requirement's extras in a frozenset, so
@@ -1504,6 +1549,13 @@ module Krikri
     private def distribution_name(package : String) : String
       if vcs_name = vcs_distribution_name(package)
         return vcs_name
+      end
+      # A direct reference's distribution name is the part before the `@`;
+      # packaging's Package.package_name is canonicalized from
+      # Requirement.name, so `pip show`/the freeze comparison must look up
+      # `pip`, never the whole `pip@ url` text (issue #2686).
+      if direct = direct_reference(package.strip)
+        return direct.name
       end
       package.split(/[=<>!~]/, 2)[0].sub(/\[[^\]]*\]\z/, "").strip
     end

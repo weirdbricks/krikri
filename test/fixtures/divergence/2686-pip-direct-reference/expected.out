@@ -1,0 +1,23 @@
+
+PLAY [local] *******************************************************************
+
+TASK [direct reference in check mode] ******************************************
+ok: [localhost]
+
+TASK [direct reference argv] ***************************************************
+[ERROR]: Task failed: Module failed: 
+:stderr: fake pip: boom
+
+Origin: <WORK>/playbook.yml:14:7
+
+12       check_mode: true
+13
+14     - name: direct reference argv
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["<WORK>/fakepip", "install", "six@ https://example.invalid/six.whl"], "msg": "\n:stderr: fake pip: boom\n"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
