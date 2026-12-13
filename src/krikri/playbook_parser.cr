@@ -2028,6 +2028,20 @@ module Krikri
     end
   end
 
+  # A play-level key ansible-core's Play.fattributes does not declare -
+  # Base._validate_attributes refuses the whole playbook at load time
+  # with "'<key>' is not a valid attribute for a Play", rc=4, the Origin
+  # at the key (live-verified vs 2.21.6, issue #2694 for `become_pass:`).
+  # Carries the rendered stderr block for krikri-playbook.cr to print
+  # verbatim.
+  class InvalidPlayAttributeError < Exception
+    getter render : String?
+
+    def initialize(message : String, @render : String? = nil)
+      super(message)
+    end
+  end
+
   # A bad argument on an include/include-role directive (`include_role:`,
   # `import_role:`, `import_tasks:`, `include_tasks:`), rejected by
   # ansible-core at PLAYBOOK-LOAD time - TaskInclude.check_options /
@@ -2567,11 +2581,18 @@ module Krikri
     # spellings of the structural directives. A Set constant built once
     # at load: this used to be rebuilt as a ~110-element array with two
     # map copies per parsed task, then linear-scanned per key.
+    #
+    # `become_pass` is deliberately absent: it is not an ansible-core
+    # task field (only the CLI/connection `ansible_become_password`
+    # option exists), so real treats it as a second action key beside
+    # the real module and refuses the playbook with "conflicting action
+    # statements: ..." (live-verified vs 2.21.6, issue #2694). Listing it
+    # here silently swallowed the password and ran the task instead.
     SPECIAL_KEYS = begin
       keys = Set{
         "name", "when", "register", "ignore_errors", "check_mode",
         "diff", "become", "become_user", "become_method", "become_flags",
-        "become_pass", "become_exe", "tags", "args", "listen", "with_items", "loop",
+        "become_exe", "tags", "args", "listen", "with_items", "loop",
         # `timeout:` is a real task keyword in ansible-core (per-task
         # time limit, ansibleguy.addons_nftables/sw_mailcow round
         # 2300479/2300709) - treated as a second action it aborted whole
@@ -3131,6 +3152,10 @@ module Krikri
             # Same bypass - an invalid task attribute is Ansible's own
             # playbook-load refusal (rc=4), not a per-task degradation.
             raise ex
+          rescue ex : InvalidPlayAttributeError
+            # Same bypass - an unknown play key is Ansible's own
+            # playbook-load refusal (rc=4), not a per-import warning.
+            raise ex
           rescue ex : HandlerNotFoundError
             raise ex
           rescue ex : StaticImportRoleUndefinedError
@@ -3209,6 +3234,11 @@ module Krikri
         rescue ex : InvalidTaskAttributeError
           # Same bypass - an invalid task attribute is Ansible's own
           # playbook-load refusal (rc=4), not a per-task degradation.
+          raise ex
+        rescue ex : InvalidPlayAttributeError
+          # Same bypass - an unknown play key refuses the whole playbook
+          # (rc=4), not a per-play soft-skip into "Warning: Failed to
+          # parse play N" (issue #2694).
           raise ex
         rescue ex : HandlerNotFoundError
           # Same bypass as RemovedActionError above - see that class's
@@ -3462,6 +3492,12 @@ module Krikri
       unless yaml.as_h?
         raise "Play must be a YAML mapping (hash)"
       end
+
+      # Real validates the play's keys against Play.fattributes before any
+      # field is read, so the first unknown key in playbook order refuses
+      # the whole run (issue #2694). Runs before the parse below so a bad
+      # key can never be silently dropped.
+      validate_play_attributes(yaml, source_file, source_map, index)
 
       # Get play name
       # `name:` present but empty (nil) must behave like a MISSING name,
@@ -8885,6 +8921,46 @@ module Krikri
         propagate_delegate_to_descendants(child.block_tasks || [] of Task, effective)
         propagate_delegate_to_descendants(child.rescue_tasks || [] of Task, effective)
         propagate_delegate_to_descendants(child.always_tasks || [] of Task, effective)
+      end
+    end
+
+    # Real's Play.fattributes (ansible-core 2.21.6). Base._validate_attributes
+    # walks the play's keys in source order and refuses the first one that
+    # is not here with "'<key>' is not a valid attribute for a Play", rc=4
+    # (live-verified vs 2.21.6, issue #2694 for `become_pass:`). Keys real
+    # accepts but this engine does not otherwise consume (become_exe, diff,
+    # no_log, port, validate_argspec) stay listed: real accepts them, so
+    # they must keep parsing as the silent no-ops they already are - only a
+    # key real itself refuses is rejected here.
+    PLAY_ATTRIBUTES = Set{
+      "any_errors_fatal", "become", "become_exe", "become_flags",
+      "become_method", "become_user", "check_mode", "collections",
+      "connection", "debugger", "diff", "environment", "fact_path",
+      "force_handlers", "gather_facts", "gather_subset", "gather_timeout",
+      "handlers", "hosts", "ignore_errors", "ignore_unreachable",
+      "max_fail_percentage", "module_defaults", "name", "no_log", "order",
+      "port", "post_tasks", "pre_tasks", "remote_user", "roles", "run_once",
+      "serial", "strategy", "tags", "tasks", "throttle", "timeout",
+      "validate_argspec", "vars", "vars_files", "vars_prompt",
+    }
+
+    private def self.validate_play_attributes(yaml : YAML::Any, source_file : String?, source_map : YamlSourceMap?, index : Int32) : Nil
+      hash = yaml.as_h? || return
+      hash.each_key do |key|
+        key_str = key.to_s
+        next if PLAY_ATTRIBUTES.includes?(key_str)
+        render = nil
+        if source_map && (pos = source_map.at?("#{task_source_prefix("", index)}/#{key_str}"))
+          if (line = pos[0]) > 0 && source_file && File.file?(source_file)
+            src_line = File.read_lines(source_file)[line - 1]?
+            key_idx = src_line.try(&.index("#{key_str}:"))
+            pos = {line, key_idx + 1} if key_idx && key_idx > 0
+          end
+          render = origin_error_render_at(
+            "'#{key_str}' is not a valid attribute for a Play",
+            source_file, source_map, pos)
+        end
+        raise InvalidPlayAttributeError.new("'#{key_str}' is not a valid attribute for a Play", render)
       end
     end
 

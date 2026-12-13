@@ -1,0 +1,8 @@
+[ERROR]: conflicting action statements: become_pass, debug
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - become_pass: hunter2
+        ^ column 7
+
