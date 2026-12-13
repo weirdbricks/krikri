@@ -1,0 +1,75 @@
+# #2701 - copy: a remote_src DIRECTORY with any `checksum:` fails in
+# real ansible before anything is copied, because copy.py hashes the
+# source only when it is a file and therefore compares `None` against
+# the caller's string. The local-src tree copy has no such up-front
+# module run: its per-file copy does validate the checksum (the failing
+# file's sha1 under `checksum`), except where an already-matching file
+# takes the file-module path and where --check returns before the
+# transfer. The source tree lives beside this playbook so the replay is
+# self-contained; the trailing tasks pin the local controls.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the already-equal local destination tree
+      ansible.builtin.shell:
+        cmd: >-
+          mkdir -p {{ playbook_dir }}/local-equal/src_tree/sub &&
+          cp {{ playbook_dir }}/files/src_tree/a.txt {{ playbook_dir }}/local-equal/src_tree/a.txt &&
+          cp {{ playbook_dir }}/files/src_tree/sub/b.txt {{ playbook_dir }}/local-equal/src_tree/sub/b.txt
+      changed_when: false
+    - name: Copy remote_src directory with a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/remote-wrong'
+        remote_src: true
+        checksum: 0123456789abcdef0123456789abcdef01234567
+      ignore_errors: true
+    - name: Copy remote_src directory with the checksum of a file inside it
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/remote-inner'
+        remote_src: true
+        checksum: 08a9e44552e082fa365f66836e0173ea2f7a000d
+      ignore_errors: true
+    - name: Copy remote_src directory with a trailing slash and a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree/'
+        dest: '{{ playbook_dir }}/remote-slash'
+        remote_src: true
+        checksum: '1111111111111111111111111111111111111111'
+      ignore_errors: true
+    - name: Copy remote_src directory with an empty checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/remote-empty'
+        remote_src: true
+        checksum: ''
+      ignore_errors: true
+    - name: Copy remote_src directory with a wrong checksum in check mode
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/remote-check'
+        remote_src: true
+        checksum: 4444444444444444444444444444444444444444
+      check_mode: true
+      ignore_errors: true
+    - name: Copy a local directory with a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/local-wrong'
+        checksum: '2222222222222222222222222222222222222222'
+      ignore_errors: true
+    - name: Copy a local directory whose tree already matches with a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/local-equal'
+        checksum: '3333333333333333333333333333333333333333'
+      ignore_errors: true
+    - name: Copy a local directory with a wrong checksum in check mode
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/files/src_tree'
+        dest: '{{ playbook_dir }}/local-check'
+        checksum: '5555555555555555555555555555555555555555'
+      check_mode: true
+      ignore_errors: true
