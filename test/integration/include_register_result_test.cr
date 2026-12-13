@@ -44,7 +44,11 @@ describe "register: on an include_tasks:/include_role: statement" do
     File.delete(playbook) if playbook && File.exists?(playbook)
   end
 
-  it "registers the include's own result shape, matching Ansible's include/include_args keys" do
+  it "registers only changed/failed for a successful include (2.21.6 shape)" do
+    # ansible-core 2.21.6's UnifiedTaskResult exports only changed and
+    # failed for an include's own result: include_file/include_args are
+    # internal fields with no export metadata, so the 2.19-era
+    # include/include_args keys are gone (live-verified vs 2.21.6).
     tasks_file = File.tempname("include-register-shape-tasks", ".yml")
     File.write(tasks_file, "- ansible.builtin.debug:\n    msg: x\n")
     playbook = File.tempname("include-register-shape", ".yml")
@@ -64,8 +68,9 @@ describe "register: on an include_tasks:/include_role: statement" do
 
     status.success?.must_equal(true)
     output.to_s.must_include(%("changed": false))
-    output.to_s.must_include(%("include": #{tasks_file.inspect}))
-    output.to_s.must_include(%("include_args": {}))
+    output.to_s.must_include(%("failed": false))
+    output.to_s.wont_include(%("include":))
+    output.to_s.wont_include(%("include_args":))
   ensure
     File.delete(tasks_file) if tasks_file && File.exists?(tasks_file)
     File.delete(playbook) if playbook && File.exists?(playbook)
@@ -152,10 +157,12 @@ describe "register: on an include_tasks:/include_role: statement" do
     FileUtils.rm_rf(src_dir) if src_dir && Dir.exists?(src_dir)
   end
 
-  it "registers the include_role's include_args with the rendered role name" do
+  it "registers only changed/failed for a successful include_role (2.21.6 shape)" do
     # Same layout the other role integration specs use: a tempdir with a
     # roles/ subtree next to the playbook, so the role resolves without any
-    # roles-path plumbing.
+    # roles-path plumbing. 2.21.6 no longer exports the rendered
+    # include_args (see the include_tasks shape test above), and a
+    # templated role name still resolves for the run itself.
     src_dir = File.tempname("include-register-role")
     Dir.mkdir_p(File.join(src_dir, "roles", "kpg_register_role", "tasks"))
     File.write(File.join(src_dir, "roles", "kpg_register_role", "tasks", "main.yml"), <<-YAML)
@@ -180,11 +187,11 @@ describe "register: on an include_tasks:/include_role: statement" do
     status = Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: src_dir)
 
     status.success?.must_equal(true)
-    output.to_s.must_include(%("include_args": {))
-    output.to_s.must_include(%("name": "kpg_register_role"))
-    # The RENDERED role name, not the template text (live-verified vs
-    # 2.19.11).
-    output.to_s.wont_include(%("name": "{{ role_name_var }}"))
+    output.to_s.must_include(%("msg": "inside role"))
+    output.to_s.must_include(%("changed": false))
+    output.to_s.must_include(%("failed": false))
+    output.to_s.wont_include(%("include_args":))
+    output.to_s.wont_include(%("name": "kpg_register_role"))
   ensure
     FileUtils.rm_rf(src_dir) if src_dir && Dir.exists?(src_dir)
   end
@@ -233,5 +240,76 @@ describe "register: on an include_tasks:/include_role: statement" do
     output.to_s.must_match(/ignored=1/)
   ensure
     FileUtils.rm_rf(src_dir) if src_dir && Dir.exists?(src_dir)
+  end
+end
+
+describe "register: on a looped include_tasks: statement" do
+  it "aggregates the 2.21.6 shape (no skipped:false, no per-item include keys)" do
+    # live-verified vs ansible-core 2.21.6: a completed looped include's
+    # aggregate carries results/msg/changed/failed but NO `skipped` key (it
+    # exports only when true), and each result entry is just the loop
+    # bindings plus changed/failed - include/include_args are gone with the
+    # UnifiedTaskResult export change.
+    dir = File.tempname("include-register-loop")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "a.yml"), "- debug: {msg: a}\n")
+    File.write(File.join(dir, "b.yml"), "- debug: {msg: b}\n")
+    File.write(File.join(dir, "site.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          files: [a.yml, b.yml]
+        tasks:
+          - include_tasks: "{{ item }}"
+            loop: "{{ files }}"
+            register: loop_reg
+          - debug:
+              var: loop_reg
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "site.yml"], output: output, error: output, chdir: dir)
+
+    status.success?.must_equal(true)
+    text = output.to_s
+    text.must_include(%("msg": "All items completed"))
+    text.wont_include(%("skipped": false))
+    text.wont_include(%("include":))
+    text.wont_include(%("include_args":))
+    text.scan(/"ansible_loop_var": "item"/).size.must_equal(2)
+  ensure
+    FileUtils.rm_rf(dir) if dir
+  end
+
+  it "carries both reason keys on an empty loop and warns when one is read" do
+    # 2.21's zero-item aggregate carries skip_reason AND the deprecated
+    # skipped_reason; consuming the latter in a later template prints the
+    # deprecation block (live-verified vs 2.21.6).
+    dir = File.tempname("include-register-empty-loop")
+    Dir.mkdir_p(dir)
+    File.write(File.join(dir, "site.yml"), <<-YAML)
+      - hosts: localhost
+        gather_facts: false
+        vars:
+          files: []
+        tasks:
+          - include_tasks: "{{ item }}"
+            loop: "{{ files }}"
+            register: loop_reg
+          - debug:
+              var: loop_reg
+      YAML
+
+    output = IO::Memory.new
+    status = Process.run(BINARY, ["-i", INVENTORY, "site.yml"], output: output, error: output, chdir: dir)
+
+    status.success?.must_equal(true)
+    text = output.to_s
+    text.must_include(%("skip_reason": "No items in the list"))
+    text.must_include(%("skipped_reason": "No items in the list"))
+    text.must_include(%("skipped": true))
+    text.must_include("The 'skipped_reason' value is deprecated")
+  ensure
+    FileUtils.rm_rf(dir) if dir
   end
 end

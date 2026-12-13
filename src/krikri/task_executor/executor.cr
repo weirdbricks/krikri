@@ -663,6 +663,14 @@ module Krikri
       # ansible_failed_result vars (real exposes both inside rescue and always
       # only after a block failure; cleared when the rescue finishes).
       @failed_task_info = Hash(String, {Task, JSON::Any}).new
+      # Real's include-load failures are booked by the strategy itself
+      # (linear.py increments 'failures' and calls mark_host_failed), not
+      # through a task result's normal failure branch - so a surrounding
+      # block's rescue: runs but the count is NEVER moved into 'rescued'
+      # (recap failed=1 rescued=0, live-verified vs 2.21.6). This counter
+      # lets the block paths exclude those failures from their own
+      # failed->rescued conversion.
+      @strategy_include_failures = Hash(String, Int32).new(0)
       @failure_vars = Hash(String, Hash(String, JSON::Any)).new
       @ended_hosts = Set(String).new
       @cleared_error_hosts = Set(String).new

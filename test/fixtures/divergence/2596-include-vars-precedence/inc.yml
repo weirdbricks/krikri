@@ -1,0 +1,11 @@
+- name: reads who
+  debug:
+    var: who
+- name: task var overrides
+  debug:
+    var: who
+  vars:
+    who: task
+- name: inherited include param
+  debug:
+    var: outer_only

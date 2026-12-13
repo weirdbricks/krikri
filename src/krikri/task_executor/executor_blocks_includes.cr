@@ -94,6 +94,8 @@ module Krikri
 
       failed_before = Hash(String, Int32).new
       run_hosts.each { |host| failed_before[host.name] = @results[host.name]["failed"] }
+      include_failures_before = Hash(String, Int32).new
+      run_hosts.each { |host| include_failures_before[host.name] = @strategy_include_failures[host.name] }
       # A host can already be booked UNREACHABLE by the eager pre-upload
       # pass (or by an earlier task) without having lost a connection
       # here: only a body task that actually reports one takes the host
@@ -140,7 +142,8 @@ module Krikri
         # ansible-core 2.19.12, round173 - failing block + failing
         # rescue recaps as `failed=1 rescued=1`).
         rescue_hosts.each do |host|
-          recovered = @results[host.name]["failed"] - failed_before[host.name]
+          recovered = @results[host.name]["failed"] - failed_before[host.name] -
+                      (@strategy_include_failures[host.name] - include_failures_before[host.name])
           if recovered > 0
             @results[host.name]["failed"] -= recovered
             @results[host.name]["rescued"] += recovered
@@ -228,7 +231,6 @@ module Krikri
       end
 
       run_groups = Hash(String, Array(Host)).new { |hash, key| hash[key] = [] of Host }
-      include_names = {} of String => String
       # Per-host resolved no_log for the included: line's censored-item
       # suffix - the suffix appears for ANY no_log include, looped or not
       # (issue #805), so the batched path needs each host's resolution
@@ -302,7 +304,6 @@ module Krikri
         end
 
         run_groups[resolved_path] << host
-        include_names[resolved_path] = file_rel
       end
 
       run_groups.each do |resolved_path, group_hosts|
@@ -347,7 +348,7 @@ module Krikri
             included_label = no_log_by_host[group_hosts.first.name]? ? "(censored due to no_log)" : nil
             suffix = included_label ? " => (item=#{included_label})" : ""
             puts "included: #{resolved_path} for #{connection_names.join(", ")}#{suffix}".colorize(:cyan)
-            group_hosts.each { |host| register_include_result(task, host, Hash(String, JSON::Any).new, include_names[resolved_path]) }
+            group_hosts.each { |host| register_include_result(task, host) }
             # A running include's "included:" display never shows the
             # readings its statement captured - real drops them with the
             # result, so they die here.
@@ -356,7 +357,7 @@ module Krikri
           end
           unless yaml.as_a?
             group_hosts.each do |host|
-              fail_include(task, host, "Included tasks file must be a YAML list: #{resolved_path}")
+              fail_include_non_list(task, host, resolved_path)
             end
             next
           end
@@ -400,7 +401,7 @@ module Krikri
           group_hosts.each { |host| mark_role_dep_ran(task, host) }
           # The include's own registered result goes down BEFORE the
           # included tasks run, matching Ansible (issue #888).
-          group_hosts.each { |host| register_include_result(task, host, Hash(String, JSON::Any).new, include_names[resolved_path]) }
+          group_hosts.each { |host| register_include_result(task, host) }
 
           connection_names = group_hosts.map { |host| host.name }
           # Same no_log censored-item suffix as the zero-task branch above
@@ -510,23 +511,52 @@ module Krikri
       puts "task path: #{File.expand_path(file)}:#{task.source_line}"
     end
 
-    # Carries an include_tasks: statement's own `vars:` into the tasks its
-    # file loaded, ORIGINS included. The values are what those tasks
-    # resolve against; the origins are what ansible's error chain reports
-    # when one of the values fails to render, because every stored value is
-    # tagged with the position it was written at and the innermost stanza
-    # of a finalization chain points there rather than at the task that
-    # read it (issue #2346, buluma.perforce's
-    # `_perforce_key_dir: "{{ _perforce_rpm_key_dir.path }}"` on the
-    # include statement, failing inside the included get_url's dest:).
-    # Without the origins the var-definition scan behind that stanza finds
-    # the value but no defining site and drops the stanza. An
-    # include_role: already carries both (its own vars_origins slice).
+    # Carries a dynamic include_tasks: statement's vars: into the tasks its
+    # file loaded, at ansible-core's INCLUDE-PARAMS tier (Task#include_params;
+    # see that property's comment for why this cannot be Task#vars - a
+    # set_fact would win there), ORIGINS included. A nested include's tasks
+    # receive the whole chain: the outer include's params plus this
+    # statement's own vars:, innermost last, so the inner include's value
+    # wins exactly like Task#get_include_params' parent-chain merge. The
+    # origins are what ansible's error chain reports when one of the values
+    # fails to render, because every stored value is tagged with the position
+    # it was written at and the innermost stanza of a finalization chain
+    # points there rather than at the task that read it (issue #2346,
+    # buluma.perforce's `_perforce_key_dir: "{{
+    # _perforce_rpm_key_dir.path }}"` on the include statement, failing
+    # inside the included get_url's dest:). Without the origins the
+    # var-definition scan behind that stanza finds the value but no defining
+    # site and drops the stanza. An include_role: already carries both (its
+    # own vars_origins slice).
     private def propagate_include_task_vars(task : Task, included_tasks : Array(Task)) : Nil
-      return unless include_vars = task.include_vars
+      own = task.include_vars
+      inherited = task.include_params
+      return if own.nil? && inherited.nil?
+
+      effective = Hash(String, JSON::Any).new
+      inherited.try(&.each { |key, value| effective[key] = value })
+      own.try(&.each { |key, value| effective[key] = value })
+      return if effective.empty?
+
       included_tasks.each do |included_task|
-        include_vars.each do |key, value|
+        params = included_task.include_params ||= Hash(String, JSON::Any).new
+        # A nested include statement's parser aliases Task#vars and
+        # Task#include_vars to one hash; duplicating `vars` before the
+        # inherited params are merged in keeps that statement's own vars:
+        # intact for the file IT goes on to load (otherwise the outer
+        # include's value would overwrite the inner one).
+        included_task.vars = included_task.vars.dup unless included_task.include_vars.nil?
+        effective.each do |key, value|
+          params[key] = value
+          # The value also rides Task#vars so it renders through the same
+          # eager pass a task's own vars: gets (attribution and lazy-miss
+          # handling included); build_vars_context re-seeds the raw value
+          # after the set_fact/include_vars tier so the include-params rank
+          # above those layers is preserved.
           included_task.vars[key] = value
+          # The include-params tier's own defining site wins over the
+          # included task's same-named `vars:` site, since the include value
+          # is the one that survives on the precedence ladder.
           if origin = task.vars_origins[key]?
             included_task.vars_origins[key] = origin
           end
@@ -673,48 +703,32 @@ module Krikri
     end
 
     # Ansible registers a RESULT for a successful include_tasks:/include_role:
-    # statement itself (live-verified vs 2.19.11): include_tasks gives
-    # `{"changed": false, "include": <the rendered file path>, "include_args":
-    # {}}`, include_role gives `{"changed": false, "include_args": <the
-    # rendered include_role args>}`. krikri executed the included tasks but
-    # never defined the variable, so any later `when:` referencing it died
-    # with "'x' is undefined" where real proceeded (issue #888) - the register
-    # goes down before the included tasks run, matching real's ordering (a
-    # task inside the included file sees it too).
-    private def register_include_result(task : Task, host : Host, vars_context : Hash(String, JSON::Any), rendered_file : String?) : Nil
+    # statement itself (issue #888: krikri used to leave the name undefined,
+    # so any later `when:` referencing it died with "'x' is undefined" where
+    # real proceeded; the register goes down before the included tasks run,
+    # matching real's ordering, and a task inside the included file sees it
+    # too). ansible-core 2.21.6's UnifiedTaskResult exports only `changed`
+    # and `failed` for this result: its include_file/include_args fields carry
+    # no export metadata (ansible/_internal/_task.py), so the 2.19-era
+    # `include`/`include_args` keys are gone (live-verified vs 2.21.6 for
+    # both include_tasks: and include_role:). register_result supplies the
+    # `failed: false`.
+    private def register_include_result(task : Task, host : Host) : Nil
       register_name = task.register
       return if register_name.nil? || register_name.empty?
       return if task.is_static_import?
 
-      result = Hash(String, JSON::Any).new
-      result["changed"] = JSON::Any.new(false)
-      result["include"] = JSON::Any.new(rendered_file) if rendered_file
-      result["include_args"] = include_role_args_result(task, vars_context, host.name)
-      register_result(host, register_name, JSON::Any.new(result))
-    end
-
-    # The include_role args as real registers them: rendered per invocation
-    # (a templated `name: "{{ rn }}"` comes back resolved - live-verified vs
-    # 2.19.11). include_tasks carries an empty include_args regardless of its
-    # own file: arg, so a task without include_role_args gets exactly that.
-    private def include_role_args_result(task : Task, vars_context : Hash(String, JSON::Any), host_name : String) : JSON::Any
-      raw = task.include_role_args
-      return JSON::Any.new(Hash(String, JSON::Any).new) unless raw
-      rendered = Hash(String, JSON::Any).new
-      raw.each { |key, value| rendered[key] = render_include_role_var_value(value, vars_context, host_name) }
-      JSON::Any.new(rendered)
+      register_result(host, register_name, JSON::Any.new({"changed" => JSON::Any.new(false)} of String => JSON::Any))
     end
 
     # A looped include's per-iteration entry inside the registered aggregate:
-    # the include's own result plus Ansible's loop bindings (ansible_loop_var
-    # + the item under the loop var's name), same convention the ordinary
-    # looped task register uses (append_loop_item_bindings). A looped include
-    # entry carries NO `changed` key - unlike the non-looped register, which
-    # does (live-verified vs 2.19.11, issue #888).
-    private def include_loop_success_entry(task : Task, item : JSON::Any, idx : Int32, rendered_file : String?, vars_context : Hash(String, JSON::Any), host_name : String) : JSON::Any
+    # only Ansible's loop bindings (ansible_loop_var + the item under the
+    # loop var's name), the same convention the ordinary looped task register
+    # uses (append_loop_item_bindings). 2.21.6's UnifiedTaskResult export no
+    # longer carries include/include_args (see #register_include_result), and
+    # register_result supplies changed/failed.
+    private def include_loop_success_entry(task : Task, item : JSON::Any, idx : Int32) : JSON::Any
       entry = Hash(String, JSON::Any).new
-      entry["include"] = JSON::Any.new(rendered_file) if rendered_file
-      entry["include_args"] = include_role_args_result(task, vars_context, host_name)
       append_loop_item_bindings(task, entry, item, idx)
       JSON::Any.new(entry)
     end
@@ -735,14 +749,14 @@ module Krikri
     end
 
     # The looped include register: Ansible aggregates a looped task's register
-    # into `{"changed": false, "msg": ..., "results": [...], "skipped": ...}`
-    # (same shape family finish_looped_task builds for ordinary looped tasks;
-    # an empty loop source gets the distinct "No items in the list" shape).
-    # Live-verified vs 2.19.11 for all-success, mixed skip, all-skipped and
-    # empty-loop includes. Iterations whose when: RAISED contribute no entry
-    # (their failure shape is already registered by swallow_when_error) and
-    # the caller skips this aggregate for such a loop, leaving that failed
-    # registration standing.
+    # into `{"changed": false, "failed": false, "msg": ..., "results":
+    # [...], "skipped": ...}` (same shape family finish_looped_task builds
+    # for ordinary looped tasks; an empty loop source gets the distinct "No
+    # items in the list" shape). Live-verified vs 2.21.6 for all-success,
+    # mixed skip, all-skipped and empty-loop includes. Iterations whose when:
+    # RAISED contribute no entry (their failure shape is already registered by
+    # swallow_when_error) and the caller skips this aggregate for such a
+    # loop, leaving that failed registration standing.
     private def register_include_loop_aggregate(task : Task, host : Host, entries : Array(JSON::Any), empty_loop : Bool) : Nil
       register_name = task.register
       return if register_name.nil? || register_name.empty?
@@ -752,12 +766,24 @@ module Krikri
       if empty_loop
         aggregate["changed"] = JSON::Any.new(false)
         aggregate["skipped"] = JSON::Any.new(true)
+        # 2.21's empty-loop aggregate carries BOTH reason keys with the same
+        # text (live-verified vs 2.21.6), exactly like a module loop's own
+        # empty aggregate (executor_loops.cr). The skipped_reason leaf is the
+        # one value ansible-core tags with deprecate_value, so any later
+        # templating operation that consumes it warns - see
+        # ResultDisplay.emit_skipped_reason_deprecation.
+        aggregate["skip_reason"] = JSON::Any.new("No items in the list")
         aggregate["skipped_reason"] = JSON::Any.new("No items in the list")
+        Krikri::ResultDisplay.mark_deprecated_skipped_reason("No items in the list")
         aggregate["results"] = JSON::Any.new([] of JSON::Any)
       else
         all_skipped = entries.all? { |entry| entry.as_h["skipped"]?.try(&.as_bool) == true }
         aggregate["results"] = JSON::Any.new(entries)
-        aggregate["skipped"] = JSON::Any.new(all_skipped)
+        # `skipped` exports only when TRUE (UnifiedTaskResult's `result or
+        # None`), so a completed or mixed loop carries no key at all -
+        # 2.21.6 prints none (live-verified vs 2.21.6; the old `false` here
+        # was a 2.19-era shape).
+        aggregate["skipped"] = JSON::Any.new(true) if all_skipped
         aggregate["msg"] = JSON::Any.new(all_skipped ? "All items skipped" : "All items completed")
         aggregate["changed"] = JSON::Any.new(false)
       end
@@ -2644,6 +2670,7 @@ module Krikri
       end
 
       failed_before = @results[host.name]["failed"]
+      include_failures_before = @strategy_include_failures[host.name]
       # Same snapshot as execute_block_multi's own: a host already booked
       # UNREACHABLE by the eager pass has not lost anything HERE unless
       # this block's own tasks raised the count.
@@ -2682,7 +2709,8 @@ module Krikri
         # failure is still rescued, and only the rescue's own failure
         # counts. Converting here (before running the rescue) keeps the
         # rescue's own failures counting normally afterwards.
-        recovered = @results[host.name]["failed"] - failed_before
+        recovered = @results[host.name]["failed"] - failed_before -
+                    (@strategy_include_failures[host.name] - include_failures_before)
         if recovered > 0
           @results[host.name]["failed"] -= recovered
           @results[host.name]["rescued"] += recovered
@@ -3526,15 +3554,15 @@ module Krikri
         # The zero-task include still registers (issue #888).
         if entries = loop_entries
           if item = vars_context[task.loop_var || "item"]?
-            entries << include_loop_success_entry(task, item, loop_index || 0, file_rel, vars_context, host.name)
+            entries << include_loop_success_entry(task, item, loop_index || 0)
           end
         else
-          register_include_result(task, host, vars_context, file_rel)
+          register_include_result(task, host)
         end
         return :ok
       end
       unless yaml.as_a?
-        fail_include(task, host, "Included tasks file must be a YAML list: #{resolved_path}")
+        fail_include_non_list(task, host, resolved_path)
         return :ok
       end
 
@@ -3628,10 +3656,10 @@ module Krikri
       # looped caller collects the entry for its aggregate instead.
       if entries = loop_entries
         if item = vars_context[task.loop_var || "item"]?
-          entries << include_loop_success_entry(task, item, loop_index || 0, file_rel, vars_context, host.name)
+          entries << include_loop_success_entry(task, item, loop_index || 0)
         end
       else
-        register_include_result(task, host, vars_context, file_rel)
+        register_include_result(task, host)
       end
 
       # The multi-host looped caller runs the parked list itself, once
@@ -3709,8 +3737,35 @@ module Krikri
         @results[host.name]["ignored"] += 1
       else
         @results[host.name]["failed"] += 1
+        @strategy_include_failures[host.name] += 1
       end
       halt_if_failed(task, host, true)
+    end
+
+    # An included tasks file that parses to a non-list value: real's
+    # _load_included_file raises `AnsibleError("included task files must
+    # contain a list of tasks", obj=data)`, which the default callback renders
+    # as its own "[ERROR]:" event on STDOUT with the file's first source line
+    # as the Origin context, followed by the familiar fatal result carrying
+    # only changed+msg (live-verified vs 2.21.6). The failure is booked
+    # regardless of ignore_errors: - the strategy marks the host failed
+    # outside task-result processing, so an `ignore_errors: true` include
+    # still ends the run with failed=1 (live-verified vs 2.21.6). The include
+    # statement's own result is registered first, because in real that
+    # (successful) task result exists before the load failure is raised - a
+    # surrounding block's rescue: can therefore read the variable.
+    private def fail_include_non_list(task : Task, host : Host, resolved_path : String) : Nil
+      replay_include_statement_readings(host)
+      message = "included task files must contain a list of tasks"
+      ErrorBlock.emit(ErrorBlock::Node.new(message, source_context: ErrorBlock.origin_context(resolved_path, 1, 1)))
+      register_include_result(task, host)
+      connection_host = host.name
+      delegate_target = delegate_display_target(task, host)
+      fatal_host_label = delegate_target ? "#{connection_host} -> #{delegate_target}" : connection_host
+      puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
+      @results[host.name]["failed"] += 1
+      @strategy_include_failures[host.name] += 1
+      halt_if_failed(task, host, true, force_halt: true)
     end
 
     # include_tasks: whose path template references an undefined variable -
@@ -3765,7 +3820,13 @@ module Krikri
         fatal_host_label = delegate_target ? "#{host.name} -> #{delegate_target}" : connection_host
         puts "fatal: [#{fatal_host_label}]: FAILED! => {\"changed\": false, \"msg\": #{message.to_json}}".colorize(:red)
       end
+      # The include statement's own (successful) result is registered before
+      # the loader's failure, so a surrounding block's rescue: can read it -
+      # real registers {changed: false, failed: false} (live-verified vs
+      # 2.21.6), the same result a running include gets.
+      register_include_result(task, host)
       @results[host.name]["failed"] += 1
+      @strategy_include_failures[host.name] += 1
       halt_if_failed(task, host, true, force_halt: true)
     end
 
@@ -3958,6 +4019,7 @@ module Krikri
           end
         end
         @results[host.name]["failed"] += 1
+        @strategy_include_failures[host.name] += 1
         halt_if_failed(task, host, true, force_halt: true)
       end
     end
@@ -4726,10 +4788,10 @@ module Krikri
         # looped caller collects the entry for its aggregate instead.
         if entries = loop_entries
           if item = vars_context[task.loop_var || "item"]?
-            entries << include_loop_success_entry(task, item, loop_index || 0, nil, vars_context, host.name)
+            entries << include_loop_success_entry(task, item, loop_index || 0)
           end
         else
-          register_include_result(task, host, vars_context, nil)
+          register_include_result(task, host)
         end
       end
       # A successful dynamic include statement itself books an `ok` (line
