@@ -310,6 +310,86 @@ module Krikri
         end
       end
 
+      # The vendored SDK client's first round trip after construction:
+      # Client.__init__'s _retrieve_server_version GETs the UNVERSIONED
+      # /version (versioned_api=False) and AnsibleDockerClientBase wraps
+      # any failure in "Error connecting: ". API failures carry the
+      # unversioned URL, and a JSON error body without a "message" key
+      # escapes create_api_error_from_http_exception as a bare KeyError,
+      # which is why real prints "'message'" for those.
+      def self.daemon_version(client : KrikriDocker::Client, params : Hash(String, String)) : String
+        response = client.request("GET", "/version")
+        unless response.success?
+          raise DockerClientConfigError.new(
+            "Error connecting: Error while fetching server API version: #{version_api_error_text(response, params, client)}")
+        end
+        parsed = begin
+          JSON.parse(response.body)
+        rescue
+          # requests' response.json() raises JSONDecodeError, whose str()
+          # is Python's own JSON parser wording.
+          raise DockerClientConfigError.new(
+            "Error connecting: Error while fetching server API version: Expecting value: line 1 column 1 (char 0)")
+        end
+        version = parsed["ApiVersion"]?.try(&.as_s?)
+        unless version
+          raise DockerClientConfigError.new(
+            "Error connecting: Invalid response from docker daemon: key \"ApiVersion\" is missing.")
+        end
+        version
+      end
+
+      # The version APIError rendering. requests only raises for 4xx/5xx,
+      # so only those get the Client/Server Error prefix; the explanation
+      # is the body's "message" when the JSON carries one, otherwise the
+      # raw body, and no parenthetical when it is empty.
+      private def self.version_api_error_text(response : KrikriDocker::Response, params : Hash(String, String), client : KrikriDocker::Client) : String
+        status = response.status_code
+        kind = 400 <= status < 500 ? "Client" : "Server"
+        base = DockerSdkError.sdk_base_url(params, client)
+        text = "#{status} #{kind} Error for #{base}/version: #{response.reason}"
+        parsed = begin
+          JSON.parse(response.body)
+        rescue
+          nil
+        end
+        explanation =
+          if parsed.nil?
+            response.body.strip
+          elsif fields = parsed.as_h?
+            if message = fields["message"]?
+              case raw = message.raw
+              when String then raw
+              when Nil    then nil
+              else             raw.to_s
+              end
+            else
+              # create_api_error_from_http_exception indexes ['message'];
+              # the KeyError escapes and _retrieve_server_version quotes
+              # its repr.
+              return "'message'"
+            end
+          else
+            # response.json() indexing a list/scalar is a TypeError whose
+            # text is the Python one.
+            return "list indices must be integers or slices, not str"
+          end
+        if explanation && !explanation.empty?
+          "#{text} (\"#{explanation}\")"
+        else
+          text
+        end
+      end
+
+      # AnsibleDockerClientBase's own minimum-version gate, compared
+      # against the FETCHED version (its pinned api_version twin is
+      # validate_api_version! above).
+      def self.require_daemon_api_version!(version : String) : Nil
+        if loose_version_lt?(version, 1, 25)
+          raise DockerClientConfigError.new("Docker API version is #{version}. Minimum version required is 1.25.")
+        end
+      end
+
       # "Error connecting: ..." for a failure while building or using the
       # client: an unparsable docker_host: carries the SDK's own text (its
       # client construction fails before the version round trip), any
