@@ -117,12 +117,15 @@ module Krikri
     end
 
     def execute : PluginResult # ameba:disable Metrics/CyclomaticComplexity
+      # Real's _handle_aliases resolves pkg->name and
+      # expire-cache->update_cache (alias overwrites canonical) before
+      # any validation reads a param (issue #2553).
+      yumdnf_resolve_aliases!
       if failure = arg_spec_rejection
         return failure
       end
 
       normalize_best_param
-      normalize_expire_cache_alias
 
       # argspec choices validation precedes ALL module-body work: an
       # explicit bad state must be reported before list queries or the
@@ -252,9 +255,13 @@ module Krikri
     # AnsibleModule's `type: list` coercion fails an EXPLICIT None
     # with its generic list-conversion message; an omitted param and an
     # empty string both coerce to an empty list and pass (see plugins/
-    # dnf.cr's identical gate for the story).
+    # dnf.cr's identical gate for the story). All six of the shared
+    # spec's `type: list` options take part, in yumdnf_argument_spec's
+    # declaration order: real reports the FIRST failure, so an explicit
+    # null enable_plugin fails (live-verified vs 2.21.6, issue #2553)
+    # where this gate used to miss it and reach the libdnf5 bootstrap.
     private def null_list_rejection : PluginResult?
-      nulls = {"name", "enablerepo", "disablerepo", "exclude"}.select { |key| explicit_null_param?(key) }.sort!
+      nulls = yumdnf_effective_null_list_params(%w[disable_plugin disablerepo enable_plugin enablerepo exclude name])
       return nil if nulls.empty?
 
       PluginResult.new(
@@ -286,14 +293,9 @@ module Krikri
       @params["nobest"] = true?(best) ? "false" : "true"
     end
 
-    # `update_cache:` is aliased to `expire-cache:` in the shared spec; the
-    # shared empty-names handler only reads `update_cache`.
-    private def normalize_expire_cache_alias : Nil
-      ec = @params["expire-cache"]?
-      return if ec.nil?
-      existing = @params["update_cache"]?
-      @params["update_cache"] = ec if existing.nil? || existing.strip.empty?
-    end
+    # (expire-cache -> update_cache alias resolution now happens in
+    # RpmPackage#yumdnf_resolve_aliases! at the top of execute, issue
+    # #2553.)
 
     # ----- libdnf5 python-bindings bootstrap (dnf5.py's _ensure_dnf) -----
 

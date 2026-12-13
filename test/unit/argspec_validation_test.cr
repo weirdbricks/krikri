@@ -203,6 +203,24 @@ describe Krikri::ArgspecValidator do
       "Unsupported parameters for (community.docker.docker_image) module: bogus_thing. ")
   end
 
+  # Issue #2553: _handle_aliases runs before every check and a present
+  # alias spelling OVERWRITES its canonical option's value, regardless of
+  # where the two keys sit in the wire params - live-verified vs
+  # ansible-core 2.21.6 (dnf5 `{expire-cache: true, update_cache: nope}`
+  # passes the bool check; the reverse fails on 'nope').
+  it "type-checks the last dotted alias spelling over its canonical option" do
+    Krikri::ArgspecValidator.validate(
+      "ansible.builtin.dnf5", "ansible.builtin.dnf5",
+      {"expire-cache" => "true", "update_cache" => "nope",
+       "_ansible_check_mode" => "false"}, vars).must_be_nil
+    failure = Krikri::ArgspecValidator.validate(
+      "ansible.builtin.dnf5", "ansible.builtin.dnf5",
+      {"expire-cache" => "nope", "update_cache" => "true",
+       "_ansible_check_mode" => "false"}, vars)
+    failure.as(Failure).msg.starts_with?(
+      "argument 'update_cache' is of type str and we were unable to convert to bool: ")
+  end
+
   it "emits Ansible's exact bool-conversion failure wording" do
     failure = Krikri::ArgspecValidator.validate(
       "lineinfile", "ansible.builtin.lineinfile",
