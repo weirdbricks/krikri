@@ -4,6 +4,9 @@ require "json"
 require "random/secure"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_arg_validation"
+require "../src/krikri/plugin_helpers/openssl_pkey"
+require "../src/krikri/plugin_helpers/crypto_time_spec"
+require "../src/krikri/plugin_helpers/x509_cert_info"
 
 module Krikri
   # x509_certificate plugin (community.crypto.x509_certificate) -
@@ -37,6 +40,13 @@ module Krikri
   #   * validity timestamps are NOT compared (ignore_timestamps
   #     defaults to true), or every run with a relative `+3650d` would
   #     reissue
+  #
+  # The result reproduces the backends' dump(): the certificate info of
+  # both the existing file and the file left behind under `diff` (kpg runs
+  # --diff, where a missing diff is printed-output loss - issue #2590),
+  # the ownca CA paths, null privatekey/csr for state=absent, the
+  # certificate's serial as a Python-width int, and check mode's would-be
+  # dates/serial instead of a file that was never written.
   class X509CertificatePlugin < BasePlugin
     include PluginHelpers::AnsibleArgValidation
 
@@ -91,18 +101,35 @@ module Krikri
       "unsafe_writes"                            => [] of String,
     }
 
-    # Live-verified against ansible-core 2.19.11 (community.crypto
-    # 3.1.1) via `{{ r | to_json }}` dumps. Present and absent build their
-    # results differently, so they get separate orders: present is
-    # dump()-first (privatekey/csr, then the certificate details diff/
-    # notBefore/notAfter/serial_number, changed, filename, backup_file),
-    # absent leads with changed. certificate only appears with
-    # return_content; ansible_facts is controller-added, warnings trails.
+    # The module's own dump() key order (community.crypto 3.1.1, live-checked
+    # against ansible-core 2.21.6): privatekey/csr, then certificate
+    # (return_content only), diff, the ownca CA paths, the certificate
+    # details, and changed/filename/backup_file last. The registered result
+    # reorders diff after changed/failed on its own (ResultShape's declared
+    # fields), so this stays the module dict's order. absent builds
+    # changed/filename/privatekey/csr/backup_file/certificate.
     PRESENT_KEY_ORDER = %w[
-      privatekey csr certificate diff notBefore notAfter serial_number
-      changed filename backup_file ansible_facts failed warnings
+      privatekey csr certificate diff ca_cert ca_privatekey notBefore
+      notAfter serial_number changed filename backup_file ansible_facts
+      failed warnings
     ]
-    ABSENT_KEY_ORDER = %w[changed filename privatekey csr backup_file failed warnings]
+    ABSENT_KEY_ORDER = %w[changed filename privatekey csr backup_file certificate failed warnings]
+
+    # CertificateBackend._get_info's own key order (community.crypto
+    # 3.1.1 certificate_info.py), used for the `diff` sides so a registered
+    # result serializes key-for-key like the module's. `can_parse_certificate`
+    # closes the dict.
+    INFO_KEY_ORDER = %w[
+      signature_algorithm subject subject_ordered issuer issuer_ordered
+      version key_usage key_usage_critical extended_key_usage
+      extended_key_usage_critical basic_constraints basic_constraints_critical
+      ocsp_must_staple ocsp_must_staple_critical subject_alt_name
+      subject_alt_name_critical not_before not_after expired public_key
+      public_key_type public_key_data public_key_fingerprints fingerprints
+      subject_key_identifier authority_key_identifier authority_cert_issuer
+      authority_cert_serial_number serial_number extensions_by_oid ocsp_uri
+      issuer_uri can_parse_certificate
+    ]
 
     def execute : PluginResult
       if err = validate_arguments
@@ -123,33 +150,70 @@ module Krikri
           return failure("The provider '#{provider}' is not supported by this implementation; only 'selfsigned' and 'ownca' are.")
         end
 
-        csr_path = resolve_content_param(temp_files, "csr_path", "csr_content")
-        return failure("csr_path is required") unless csr_path
-        return failure("The certificate signing request file #{csr_path} does not exist") unless File.exists?(csr_path)
+        # The module's main() checks the destination directory before it
+        # selects a provider or reads any input file, and reports the
+        # missing parent under `name` as well as `msg`
+        # (x509_certificate.py: module.fail_json(name=base_dir, msg=...)).
+        base_dir = File.dirname(path)
+        unless Dir.exists?(base_dir)
+          return failure("The directory #{base_dir} does not exist or the file is not a directory",
+            {"name" => JSON::Any.new(base_dir)})
+        end
 
+        # CertificateProvider.validate_module_args, in provider order, ahead
+        # of the backend's file reads (certificate_selfsigned.py /
+        # certificate_ownca.py).
+        if provider == "selfsigned"
+          unless @params["privatekey_path"]? || @params["privatekey_content"]?
+            return failure("One of privatekey_path and privatekey_content must be specified for the selfsigned provider.")
+          end
+        else
+          unless @params["ownca_path"]? || @params["ownca_content"]?
+            return failure("One of ownca_path and ownca_content must be specified for the ownca provider.")
+          end
+          unless @params["ownca_privatekey_path"]? || @params["ownca_privatekey_content"]?
+            return failure("One of ownca_privatekey_path and ownca_privatekey_content must be specified for the ownca provider.")
+          end
+        end
+
+        csr_path = resolve_content_param(temp_files, "csr_path", "csr_content")
         privatekey_path = resolve_content_param(temp_files, "privatekey_path", "privatekey_content")
         ownca_path = resolve_content_param(temp_files, "ownca_path", "ownca_content")
         ownca_privatekey_path = resolve_content_param(temp_files, "ownca_privatekey_path", "ownca_privatekey_content")
 
         if provider == "selfsigned"
-          return failure("privatekey_path is required for the selfsigned provider") unless privatekey_path
-          return failure("The private key #{privatekey_path} does not exist") unless File.exists?(privatekey_path)
+          # csr is optional for selfsigned: the real backend builds an
+          # empty CSR when neither csr_path nor csr_content is given
+          # (certificate_selfsigned.py: "Create empty CSR on the fly").
+          if csr_path && !File.exists?(csr_path)
+            return failure("The certificate signing request file #{csr_path} does not exist")
+          end
+          return failure("The private key file #{privatekey_path} does not exist") unless privatekey_path && File.exists?(privatekey_path)
+          if error = validate_private_key(privatekey_path, @params["privatekey_passphrase"]?)
+            return failure(error)
+          end
         else
-          return failure("ownca_path is required for the ownca provider") unless ownca_path
-          return failure("ownca_privatekey_path is required for the ownca provider") unless ownca_privatekey_path
-          return failure("The CA certificate #{ownca_path} does not exist") unless File.exists?(ownca_path)
-          return failure("The CA private key #{ownca_privatekey_path} does not exist") unless File.exists?(ownca_privatekey_path)
+          return failure("csr_path or csr_content is required for ownca provider") unless csr_path
+          return failure("The certificate signing request file #{csr_path} does not exist") unless File.exists?(csr_path)
+          return failure("The CA certificate file #{ownca_path} does not exist") unless ownca_path && File.exists?(ownca_path)
+          return failure("The CA private key file #{ownca_privatekey_path} does not exist") unless ownca_privatekey_path && File.exists?(ownca_privatekey_path)
+          if error = validate_private_key(ownca_privatekey_path, @params["ownca_privatekey_passphrase"]?)
+            return failure(error)
+          end
         end
 
-        base_dir = File.dirname(path)
-        return failure("The directory #{base_dir} does not exist or the file is not a directory") unless Dir.exists?(base_dir)
-
+        # The real backend snapshots the existing certificate's info before
+        # any generation and reports it as diff.before, so this must be read
+        # before generate() overwrites the path.
+        before_info = certificate_info(path)
         changed = true?(@params["force"]?) || !File.exists?(path) ||
                   needs_regeneration?(path, provider, privatekey_path, csr_path, ownca_path)
 
         if changed && !check_mode
           backup_file = backup(path)
-          if error = generate(path, provider, privatekey_path, csr_path, ownca_path, ownca_privatekey_path)
+          signing_csr = csr_path || empty_csr(temp_files, privatekey_path)
+          return failure("openssl req failed to create an empty certificate signing request") unless signing_csr
+          if error = generate(path, provider, privatekey_path, signing_csr, ownca_path, ownca_privatekey_path)
             return failure(error)
           end
           # A certificate is public: the umask decides unless the user
@@ -158,13 +222,18 @@ module Krikri
           # gets).
           File.chmod(path, 0o666 & ~current_umask) unless @params["mode"]?
           apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-          return result(true, path, privatekey_path, csr_path, backup_file)
+          return result(true, path, provider, backup_file, before_info, certificate_info(path), check_mode: false)
         end
 
-        return result(true, path, privatekey_path, csr_path, nil) if changed
+        # In check mode the backend never generates, so diff.before and
+        # diff.after are both the existing certificate's info, and the
+        # top-level notBefore/notAfter/serial_number are the values the
+        # would-be certificate would carry (certificate_ownca.py /
+        # certificate_selfsigned.py dump()'s check_mode branch).
+        return result(true, path, provider, nil, before_info, before_info, check_mode: true) if changed
 
-        attrs_changed = apply_attrs(path)
-        result(attrs_changed, path, privatekey_path, csr_path, nil)
+        attrs_changed = apply_attrs(path, check_mode)
+        result(attrs_changed, path, provider, nil, before_info, before_info, check_mode: check_mode)
       ensure
         temp_files.each { |file| File.delete(file) rescue nil }
       end
@@ -188,8 +257,18 @@ module Krikri
       nil
     end
 
-    private def failure(msg : String) : PluginResult
-      PluginResult.new(changed: false, failed: true, msg: msg)
+    private def failure(msg : String, extra : Hash(String, JSON::Any)? = nil) : PluginResult
+      res = PluginResult.new(changed: false, failed: true, msg: msg)
+      extra.try &.each { |key, value| res.extra[key] = value }
+      res
+    end
+
+    # The path values the module itself reports: params, not the temp files
+    # a *_content variant was materialized into, and null when only content
+    # was given (certificate.py's dump(): self.privatekey_path/self.csr_path).
+    private def param_path(name : String) : String?
+      value = @params[name]?
+      value ? expand_tilde(value) : nil
     end
 
     # AnsibleModule validation order (ArgumentSpecValidator.validate):
@@ -274,8 +353,14 @@ module Krikri
         File.delete(path)
       end
       res = PluginResult.new(changed: exists, failed: false, msg: "", key_order: ABSENT_KEY_ORDER)
+      # CertificateAbsent.dump() carries these even though state=absent may
+      # name neither option: a registered removal shows privatekey/csr (and
+      # certificate with return_content) as null (issue #2590).
       res.extra["filename"] = JSON::Any.new(path)
+      res.extra["privatekey"] = JSON::Any.new(param_path("privatekey_path"))
+      res.extra["csr"] = JSON::Any.new(param_path("csr_path"))
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
+      res.extra["certificate"] = JSON::Any.new(nil) if true?(@params["return_content"]?)
       res
     end
 
@@ -359,6 +444,14 @@ module Krikri
       (Random::Secure.rand(Int64::MAX - 1) + 1).to_i64
     end
 
+    # x509.random_serial_number's shape for check mode's not-yet-issued
+    # serial: 20 random bytes with the top bit cleared, reported as the
+    # JSON int the module returns (json_int carries it past Int64).
+    private def random_serial_hex : String
+      hex = Random::Secure.hex(20)
+      "#{Random::Secure.rand(8)}#{hex[1..]}"
+    end
+
     # `+3650d` and friends: relative offsets are what the module
     # defaults to and what roles use. An absolute ASN.1 timestamp
     # (YYYYMMDDHHMMSSZ) is converted to a day count from now, since
@@ -403,17 +496,24 @@ module Krikri
     # --- idempotency -----------------------------------------------------
 
     private def needs_regeneration?(path : String, provider : String, privatekey_path : String?,
-                                    csr_path : String, ownca_path : String?) : Bool
+                                    csr_path : String?, ownca_path : String?) : Bool
       cert_pubkey = pubkey_of(["x509", "-in", path, "-noout", "-pubkey"])
       return true unless cert_pubkey
 
       return true if privatekey_mismatch?(cert_pubkey, privatekey_path)
 
-      csr_pubkey = pubkey_of(["req", "-in", csr_path, "-noout", "-pubkey"])
-      return true unless csr_pubkey && csr_pubkey == cert_pubkey
+      if csr_path
+        csr_pubkey = pubkey_of(["req", "-in", csr_path, "-noout", "-pubkey"])
+        return true unless csr_pubkey && csr_pubkey == cert_pubkey
 
-      return true unless subject_matches?(path, csr_path)
-      return true unless extensions_match?(path, csr_path)
+        return true unless subject_matches?(path, csr_path)
+        return true unless extensions_match?(path, csr_path)
+      else
+        # With no CSR the module signs an empty one, so the existing
+        # certificate only matches when it, too, has an empty subject.
+        return true unless empty_subject?(path)
+        return true unless has_subject_key_identifier?(path)
+      end
       if provider == "ownca"
         ca_path = ownca_path || return true
         return true if ownca_matches?(path, ca_path)
@@ -437,6 +537,16 @@ module Krikri
       csr_subject = field(["req", "-in", csr_path, "-noout", "-subject", "-nameopt", "RFC2253"])
       return false unless cert_subject && csr_subject
       cert_subject.sub(/\Asubject=\s*/, "") == csr_subject.sub(/\Asubject=\s*/, "")
+    end
+
+    private def empty_subject?(path : String) : Bool
+      subject = field(["x509", "-in", path, "-noout", "-subject", "-nameopt", "RFC2253"])
+      return false unless subject
+      subject.sub(/\Asubject=\s*/, "").empty?
+    end
+
+    private def has_subject_key_identifier?(path : String) : Bool
+      (extension_lines(path, csr: false) || [] of String).any?(&.starts_with?("X509v3 Subject Key Identifier"))
     end
 
     private def extensions_match?(path : String, csr_path : String) : Bool
@@ -517,22 +627,125 @@ module Krikri
 
     # --- reporting --------------------------------------------------------
 
-    private def result(changed : Bool, path : String, privatekey_path : String?,
-                       csr_path : String, backup_file : String?) : PluginResult
+    private def result(changed : Bool, path : String, provider : String, backup_file : String?,
+                       before_info : JSON::Any, after_info : JSON::Any, check_mode : Bool) : PluginResult
       res = PluginResult.new(changed: changed, failed: false, msg: "", key_order: PRESENT_KEY_ORDER)
       res.extra["filename"] = JSON::Any.new(path)
-      res.extra["privatekey"] = JSON::Any.new(privatekey_path) if privatekey_path
-      res.extra["csr"] = JSON::Any.new(csr_path)
+      # CertificateBackend.dump() always carries both diff sides: the
+      # existing certificate's info as diff.before, and the certificate the
+      # module leaves behind as diff.after (both empty when there was no
+      # file). Ansible's callback prints this under --diff and a registered
+      # result exposes it, so a missing diff is visible output (issue #2590).
+      res.extra["diff"] = JSON::Any.new({
+        "before" => before_info,
+        "after"  => after_info,
+      } of String => JSON::Any)
+      res.extra["privatekey"] = JSON::Any.new(param_path("privatekey_path"))
+      res.extra["csr"] = JSON::Any.new(param_path("csr_path"))
+      if true?(@params["return_content"]?)
+        res.extra["certificate"] = JSON::Any.new(File.exists?(path) ? File.read(path) : nil)
+      end
+      # CertificateOwncaBackend.dump() adds the CA paths for ownca (null
+      # when the content variants supplied them).
+      if provider == "ownca"
+        res.extra["ca_cert"] = JSON::Any.new(param_path("ownca_path"))
+        res.extra["ca_privatekey"] = JSON::Any.new(param_path("ownca_privatekey_path"))
+      end
+      if check_mode
+        # No certificate is generated, so the backends report the timespec
+        # they resolved and the serial they would have used instead of
+        # reading a file (certificate_ownca.py/certificate_selfsigned.py
+        # dump(), check_mode branch). x509.random_serial_number() is a
+        # 159-bit int, so this one is too.
+        res.extra["notBefore"] = JSON::Any.new(provider_time(provider, "not_before").to_s("%Y%m%d%H%M%SZ"))
+        res.extra["notAfter"] = JSON::Any.new(provider_time(provider, "not_after").to_s("%Y%m%d%H%M%SZ"))
+        res.extra["serial_number"] = X509CertInfo.json_int(X509CertInfo.big_hex_to_decimal(random_serial_hex))
+      else
+        add_certificate_details(res, path)
+      end
       res.extra["backup_file"] = JSON::Any.new(backup_file) if backup_file
-
-      add_certificate_details(res, path) if File.exists?(path)
       res
     end
 
     private def add_certificate_details(res : PluginResult, path : String) : Nil
       add_dates(res, path)
       add_serial(res, path)
-      res.extra["certificate"] = JSON::Any.new(File.read(path)) if true?(@params["return_content"]?)
+    end
+
+    # CertificateBackend._get_info: the certificate's info dict, or {} when
+    # there is no certificate and {"can_parse_certificate": false} when the
+    # file cannot be loaded as a certificate (the backend's rescue).
+    private def certificate_info(path : String) : JSON::Any
+      return JSON::Any.new({} of String => JSON::Any) unless File.exists?(path)
+      info = begin
+        X509CertInfo.parse(File.read(path))
+      rescue
+        nil
+      end
+      return JSON::Any.new({"can_parse_certificate" => JSON::Any.new(false)} of String => JSON::Any) unless info
+
+      ordered = {} of String => JSON::Any
+      INFO_KEY_ORDER.each do |key|
+        ordered[key] = info[key] if info.has_key?(key)
+      end
+      info.each do |key, value|
+        ordered[key] = value unless ordered.has_key?(key)
+      end
+      # prefer_one_fingerprint: the module asks for a single algorithm, and
+      # sha256 is first in PREFERRED_FINGERPRINTS and always available.
+      ordered["fingerprints"] = prefer_single_fingerprint(ordered["fingerprints"]?)
+      ordered["public_key_fingerprints"] = prefer_single_fingerprint(ordered["public_key_fingerprints"]?)
+      ordered["can_parse_certificate"] = JSON::Any.new(true)
+      JSON::Any.new(ordered)
+    end
+
+    private def prefer_single_fingerprint(value : JSON::Any?) : JSON::Any
+      if hash = value.try(&.as_h?)
+        if sha = hash["sha256"]?
+          return JSON::Any.new({"sha256" => sha} of String => JSON::Any)
+        end
+        unless hash.empty?
+          key, entry = hash.first
+          return JSON::Any.new({key => entry} of String => JSON::Any)
+        end
+      end
+      JSON::Any.new({} of String => JSON::Any)
+    end
+
+    # The datetime a provider's *_not_before/*_not_after spec resolves to;
+    # the real backends run both through get_relative_time_option at
+    # construction, so their dumps can report them in check mode.
+    private def provider_time(provider : String, which : String) : Time
+      raw = @params["#{provider}_#{which}"]? || (which == "not_before" ? "+0s" : "+3650d")
+      CryptoTimeSpec.resolve(raw) || Time.utc
+    end
+
+    # The backends load and validate the private key at construction; a
+    # bad or missing passphrase therefore fails before any regeneration is
+    # considered, with the module's cryptography-shaped message rather than
+    # openssl's stderr (support.py load_privatekey / issue #2590).
+    private def validate_private_key(path : String, passphrase : String?) : String?
+      data = File.read(path)
+      pkey, failure = PluginHelpers::Pkey.load_checked(data, passphrase)
+      if pkey
+        PluginHelpers::Pkey.free_pkey(pkey)
+      end
+      failure.try &.message
+    rescue
+      nil
+    end
+
+    # certificate_selfsigned.py builds an empty CSR when none was given.
+    private def empty_csr(temp_files : Array(String), privatekey_path : String?) : String?
+      return nil unless privatekey_path
+      file = File.tempname("x509-empty-csr")
+      temp_files << file
+      args = ["req", "-new", "-key", privatekey_path, "-subj", "/", "-out", file]
+      if (passphrase = @params["privatekey_passphrase"]?) && !passphrase.empty?
+        args.concat(["-passin", "pass:#{passphrase}"])
+      end
+      status = Process.run("openssl", args, output: IO::Memory.new, error: IO::Memory.new)
+      status.success? ? file : nil
     end
 
     private def add_dates(res : PluginResult, path : String) : Nil
@@ -545,14 +758,13 @@ module Krikri
       end
     end
 
+    # The module reports the certificate's serial as a Python int, however
+    # wide - a real 20-byte serial must stay a JSON number, not a hex
+    # string (json_int's sentinel carries it past Int64).
     private def add_serial(res : PluginResult, path : String) : Nil
       return unless serial_hex = field(["x509", "-in", path, "-noout", "-serial"])
       return unless value = serial_hex.split('=').last?
-      numeric = value.to_i64?(16)
-      # Falls back to the hex text for a certificate issued
-      # elsewhere with a serial too wide for an Int64 (the real
-      # module's own 20-byte serials, for instance).
-      res.extra["serial_number"] = numeric ? JSON::Any.new(numeric) : JSON::Any.new(value)
+      res.extra["serial_number"] = X509CertInfo.json_int(X509CertInfo.big_hex_to_decimal(value))
     end
 
     # openssl prints "Aug 26 14:03:39 2026 GMT"; the module reports the
@@ -564,11 +776,20 @@ module Krikri
       nil
     end
 
-    private def apply_attrs(path : String) : Bool
+    # AnsibleModule.set_fs_attributes_if_different never applies anything
+    # under --check: it only reports whether the attributes would change
+    # (basic.py's set_mode_if_different and friends return early on
+    # check_mode). A check-mode run that chmods the existing certificate
+    # leaves the host mutated, which real never does (issue #2590).
+    private def apply_attrs(path : String, check_mode : Bool) : Bool
       return false unless File.exists?(path)
-      before = File.info(path).permissions.value
+      return check_mode_attrs_differ?(path, File.info(path)) if check_mode
+      before = File.info(path)
       apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-      File.info(path).permissions.value != before
+      after = File.info(path)
+      after.owner_id != before.owner_id ||
+        after.group_id != before.group_id ||
+        after.permissions.value != before.permissions.value
     rescue
       false
     end

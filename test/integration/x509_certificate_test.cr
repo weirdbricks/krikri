@@ -234,6 +234,46 @@ describe "x509_certificate plugin" do
     PluginSpecHelper.run("x509_certificate", {"path" => path, "state" => "absent"})["changed"].as_bool.must_equal(false)
   end
 
+  # The backends' dump() check_mode branch reports the timespec they
+  # resolved and the serial they would have used, instead of reading a
+  # certificate that was never written (issue #2590).
+  it "reports the would-be dates and serial in check mode without writing" do
+    key = make_key("check.key")
+    csr = make_csr("check.csr", key, "check.example.com")
+    path = path_for("check.crt")
+
+    result = PluginSpecHelper.run("x509_certificate",
+      {"path" => path, "privatekey_path" => key, "csr_path" => csr,
+       "provider" => "selfsigned", "_ansible_check_mode" => "true"})
+
+    result["changed"].as_bool.must_equal(true)
+    File.exists?(path).must_equal(false)
+    result["notBefore"].as_s.must_match(/\A\d{14}Z\z/)
+    result["notAfter"].as_s.must_match(/\A\d{14}Z\z/)
+    result["diff"]["before"].as_h.must_be_empty
+    result["diff"]["after"].as_h.must_be_empty
+    # x509.random_serial_number() is a 159-bit int, so the wire value is
+    # a BIGINT_SENTINEL_PREFIX-marked string after the bigint-aware parse.
+    serial = result["serial_number"]
+    digits = serial.as_i64?.try(&.to_s) || serial.as_s?.try { |text| Krikri.bigint_digits(text) }
+    digits.to_s.must_match(/\A\d+\z/)
+  end
+
+  # certificate_selfsigned.py creates an empty CSR when neither csr_path
+  # nor csr_content is given, so a selfsigned task without a CSR succeeds
+  # and is idempotent (issue #2590).
+  it "issues from an empty CSR when selfsigned is given no csr" do
+    key = make_key("nocsr.key")
+    path = path_for("nocsr.crt")
+    params = {"path" => path, "privatekey_path" => key, "provider" => "selfsigned"}
+
+    first = PluginSpecHelper.run("x509_certificate", params)
+    first["changed"].as_bool.must_equal(true)
+    subject_line(path).must_equal("subject=")
+    second = PluginSpecHelper.run("x509_certificate", params)
+    second["changed"].as_bool.must_equal(false)
+  end
+
   it "rejects providers it does not implement instead of pretending" do
     key = make_key("a.key")
     csr = make_csr("a.csr", key, "self.example.com")

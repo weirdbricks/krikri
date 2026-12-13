@@ -238,8 +238,10 @@ describe "x509_certificate plugin result key order" do
     })
 
     result["changed"].as_bool.must_equal(true)
+    # 2.21.6's module dict carries the backend's diff right after csr; the
+    # registered form hoists diff to the front (ResultShape).
     result.as_h.keys.must_equal([
-      "privatekey", "csr", "notBefore", "notAfter", "serial_number",
+      "privatekey", "csr", "diff", "notBefore", "notAfter", "serial_number",
       "changed", "filename",
     ])
   end
@@ -266,7 +268,7 @@ describe "x509_certificate plugin result key order" do
 
     result["changed"].as_bool.must_equal(false)
     result.as_h.keys.must_equal([
-      "privatekey", "csr", "notBefore", "notAfter", "serial_number",
+      "privatekey", "csr", "diff", "notBefore", "notAfter", "serial_number",
       "changed", "filename",
     ])
   end
@@ -293,7 +295,8 @@ describe "x509_certificate plugin result key order" do
     })
 
     result["changed"].as_bool.must_equal(true)
-    result.as_h.keys.must_equal(["changed", "filename"])
+    # CertificateAbsent.dump() carries privatekey/csr as null.
+    result.as_h.keys.must_equal(["changed", "filename", "privatekey", "csr"])
   end
 end
 
