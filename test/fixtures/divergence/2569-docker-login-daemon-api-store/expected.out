@@ -1,0 +1,63 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [start the fake docker daemon] ********************************************
+changed: [localhost]
+
+TASK [log in to the fake registry] *********************************************
+changed: [localhost]
+
+TASK [show the login result] ***************************************************
+ok: [localhost] => {
+    "login": {
+        "changed": true,
+        "failed": false,
+        "login_result": {
+            "IdentityToken": "",
+            "Status": "Login Succeeded"
+        }
+    }
+}
+
+TASK [log in again (idempotent)] ***********************************************
+ok: [localhost]
+
+TASK [show the idempotent result] **********************************************
+ok: [localhost] => {
+    "relogin": {
+        "changed": false,
+        "failed": false,
+        "login_result": {
+            "email": null,
+            "serveraddress": "registry.example.com",
+            "username": "alice"
+        }
+    }
+}
+
+TASK [read the config file back] ***********************************************
+ok: [localhost]
+
+TASK [show the config file] ****************************************************
+ok: [localhost] => {
+    "msg": "{\n    \"auths\": {\n        \"registry.example.com\": {\n            \"auth\": \"YWxpY2U6c2VrcmV0\"\n        }\n    }\n}"
+}
+
+TASK [log out of the fake registry] ********************************************
+changed: [localhost]
+
+TASK [show the logout result] **************************************************
+ok: [localhost] => {
+    "logout": {
+        "changed": true,
+        "failed": false,
+        "login_result": {}
+    }
+}
+
+TASK [stop the fake docker daemon] *********************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

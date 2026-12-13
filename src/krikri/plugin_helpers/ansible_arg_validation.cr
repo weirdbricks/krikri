@@ -89,6 +89,22 @@ module Krikri
                "<class 'str'> cannot be converted to a float")
       end
 
+      # parameters.py's type validators are still run over an explicitly
+      # null value when the option HAS a default (None is only skipped for
+      # default-less options), so `reauthorize: ~` fails with this
+      # NoneType wording rather than a bad boolean literal.
+      def bool_none_type_error(param : String) : PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument '#{param}' is of type NoneType and we were unable to convert to bool: " \
+               "<class 'NoneType'> cannot be converted to a bool")
+      end
+
+      def int_none_type_error(param : String) : PluginResult
+        PluginResult.new(changed: false, failed: true,
+          msg: "argument '#{param}' is of type NoneType and we were unable to convert to int: " \
+               "\"None\" cannot be converted to an int")
+      end
+
       def choices_error(param : String, allowed : Array(String), value : String) : PluginResult
         PluginResult.new(changed: false, failed: true,
           msg: "value of #{param} must be one of: #{allowed.join(", ")}, got: #{value}")
