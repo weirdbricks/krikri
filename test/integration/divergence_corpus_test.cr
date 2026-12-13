@@ -66,8 +66,10 @@ private def divergence_live_issues : Set(Int32)
 end
 
 # Run krikri-playbook over a copy of the case in private scratch space, the
-# way the suite runs every playbook, and return its normalized transcript.
-private def replay_divergence_case(issue : Int32, slug : String) : String
+# way the suite runs every playbook, and return its normalized transcript plus
+# its exit status (a case whose `exit_code.txt` records real's rc needs
+# both: a refusal shape can differ in process status alone).
+private def replay_divergence_case_with_status(issue : Int32, slug : String) : {String, Int32}
   name = divergence_case_dir(issue, slug)
   source = File.join(DIVERGENCE_ROOT, name)
   dir = PluginSpecHelper.tmp_path("divergence-#{name}-#{Random::Secure.hex(4)}")
@@ -95,7 +97,7 @@ private def replay_divergence_case(issue : Int32, slug : String) : String
     DIVERGENCE_BINARY,
     Krikri::DivergenceCase.run_args(dir),
     Krikri::DivergenceCase.umask(dir))
-  Process.run(
+  status = Process.run(
     command,
     args,
     output: stdout,
@@ -106,7 +108,12 @@ private def replay_divergence_case(issue : Int32, slug : String) : String
 
   # stdout then stderr, normalized to <WORK>: the same combine the capture tool
   # writes expected.out with.
-  Krikri::DivergenceTranscript.combine(stdout.to_s, stderr.to_s, dir)
+  transcript = Krikri::DivergenceTranscript.combine(stdout.to_s, stderr.to_s, dir)
+  {transcript, status.exit_code}
+end
+
+private def replay_divergence_case(issue : Int32, slug : String) : String
+  replay_divergence_case_with_status(issue, slug).first
 end
 
 # The whole point of the corpus: the FULL transcript must equal real ansible's,
@@ -127,6 +134,18 @@ def divergence_transcripts(issue : Int32, slug : String) : {String, String, Stri
   expected = Krikri::DivergenceTranscript.normalize(File.read(File.join(DIVERGENCE_ROOT, name, "expected.out")), "")
   actual = replay_divergence_case(issue, slug)
   {expected, actual, "#{name}: #{Krikri::DivergenceTranscript.report(expected, actual)}"}
+end
+
+# The same replay, plus the process-status half of a case that recorded one
+# (`exit_code.txt` from the capture tool). Returns the recorded/actual
+# transcripts and the expected/actual exit codes; expected is nil for every
+# case whose exit status is not part of its behaviour.
+def divergence_transcripts_and_exit(issue : Int32, slug : String) : {String, String, String, Int32?, Int32}
+  name = divergence_case_dir(issue, slug)
+  expected = Krikri::DivergenceTranscript.normalize(File.read(File.join(DIVERGENCE_ROOT, name, "expected.out")), "")
+  actual, actual_rc = replay_divergence_case_with_status(issue, slug)
+  expected_rc = Krikri::DivergenceCase.expected_exit_code(File.join(DIVERGENCE_ROOT, name))
+  {expected, actual, "#{name}: #{Krikri::DivergenceTranscript.report(expected, actual)}", expected_rc, actual_rc}
 end
 
 describe "divergence corpus" do

@@ -2788,7 +2788,7 @@ describe Krikri::PlaybookParser do
       playbook.plays.map(&.name).must_equal(["sub play"])
     end
 
-    it "warns and continues (not a hard failure) when the imported file doesn't exist" do
+    it "refuses the whole run when the imported file doesn't exist" do
       root = PluginSpecHelper.tmp_path("import_playbook_missing_spec")
       FileUtils.rm_rf(root) if Dir.exists?(root)
       Dir.mkdir_p(root)
@@ -2800,9 +2800,14 @@ describe Krikri::PlaybookParser do
           tasks: []
         YAML
 
-      playbook = Krikri::PlaybookParser.parse(File.join(root, "site.yml"))
-
-      playbook.plays.map(&.name).must_equal(["main play"])
+      # real's loader refuses the whole run (rc=1) rather than warning and
+      # running the rest of the plays - see issue #2759 and the
+      # divergence case 2759-import-playbook-missing-file.
+      ex = assert_raises(Krikri::ImportedPlaybookFileNotFoundError) do
+        Krikri::PlaybookParser.parse(File.join(root, "site.yml"))
+      end
+      ex.render.must_include("[ERROR]: Unable to retrieve file contents.")
+      ex.render.must_include("does_not_exist.yml")
     end
 
     it "accepts the ansible.builtin.import_playbook spelling as an alias of the bare key" do

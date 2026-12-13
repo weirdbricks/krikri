@@ -1,0 +1,6 @@
+[ERROR]: A playbook must be a list of plays, got a <class 'ansible.module_utils._internal._datatag._AnsibleTaggedDict'> instead: <WORK>/sub/child.yml
+Origin: <WORK>/sub/child.yml:1:1
+
+1 foo: bar
+  ^ column 1
+
