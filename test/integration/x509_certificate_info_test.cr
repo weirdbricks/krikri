@@ -231,8 +231,8 @@ describe "x509_certificate_info plugin" do
     # 2.21: changed/failed hoist to the front (ResultShape's declared-field
     # lead); the module's own keys keep their relative order, so valid_at
     # stays the module dict's final key.
-    head = /"changed",\s*"failed",\s*"signature_algorithm"/
-    output.matches?(head).must_equal(true, "expected changed, failed lead, got: #{output}")
+    head = /"changed",\s*"failed",\s*"warnings",\s*"ansible_facts",\s*"signature_algorithm"/
+    output.matches?(head).must_equal(true, "expected changed, failed, warnings, ansible_facts lead, got: #{output}")
     tail = /"issuer_uri",\s*"valid_at"\s*\]/
     output.matches?(tail).must_equal(true, "expected valid_at as the final module key, got: #{output}")
   ensure
@@ -640,7 +640,7 @@ describe "x509_certificate_info: valid_at invocation echo" do
             msg: "{{ result.results[0].keys() | list | to_json }}"
     TASKS
 
-    output.must_include(%([\\"changed\\", \\"failed\\", \\"exception\\", \\"msg\\", \\"ansible_loop_var\\", \\"item\\", \\"invocation\\"]))
+    output.must_include(%([\\"changed\\", \\"failed\\", \\"warnings\\", \\"ansible_facts\\", \\"exception\\", \\"msg\\", \\"ansible_loop_var\\", \\"item\\", \\"invocation\\"]))
   end
 
   it "fails an invalid timespec with the uncaught-exception shape and no invocation echo" do

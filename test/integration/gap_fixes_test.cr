@@ -101,12 +101,16 @@ describe "find unreadable path handling" do
     File.chmod(hidden, 0o755)
     result["skipped_paths"].as_h.keys.must_equal([hidden])
     result["skipped_paths"][hidden].as_s.must_equal("[Errno 13] Permission denied: '#{hidden}'")
-    # Ansible keeps msg "All paths examined" and carries no warnings key for
-    # the os.walk onerror path (live-verified vs 2.19.11).
+    # Ansible keeps msg "All paths examined" and adds no find warning for
+    # the os.walk onerror path (live-verified vs 2.21.6); the only warning
+    # on the result is the interpreter-discovery one the first module
+    # contact carries.
     result["msg"].as_s.must_equal("All paths examined")
-    result.as_h.has_key?("warnings").must_equal(false)
+    warnings = result["warnings"].as_a.map(&.as_s)
+    warnings.size.must_equal(1)
+    warnings.first.includes?("is using the discovered Python interpreter").must_equal(true)
     result["files"].as_a.must_equal([] of JSON::Any)
-    output.includes?("[WARNING]").must_equal(false)
+    output.includes?("Skipped '#{hidden}' path due to this access issue").must_equal(false)
   ensure
     File.chmod(hidden, 0o755) if hidden && File.exists?(hidden)
   end
@@ -120,8 +124,14 @@ describe "find unreadable path handling" do
       T
     result["skipped_paths"][missing].as_s.must_equal("'#{missing}' is not a directory")
     result["msg"].as_s.must_equal("Not all paths examined, check warnings for details")
-    result["warnings"].as_a.size.must_equal(1)
-    result["warnings"].as_a.first.as_s.must_equal("Skipped '#{missing}' path due to this access issue: '#{missing}' is not a directory\n")
+    # The first module contact's discovery warning joins find's own warning.
+    # Ansible's warning ORDER is a cosmetic tier (KNOWN_MISSING), so pin the
+    # find wording exactly and that exactly one discovery warning rides along.
+    warnings = result["warnings"].as_a.map(&.as_s)
+    warnings.size.must_equal(2)
+    warnings.count { |warning| warning.includes?("is using the discovered Python interpreter") }.must_equal(1)
+    warnings.reject { |warning| warning.includes?("is using the discovered Python interpreter") }
+      .must_equal(["Skipped '#{missing}' path due to this access issue: '#{missing}' is not a directory\n"])
     output.includes?("Skipped '#{missing}' path due to this access issue").must_equal(true)
   end
 end
@@ -132,7 +142,7 @@ describe "package_facts registered shape" do
       - ansible.builtin.package_facts:
         register: r
       T
-    result.as_h.keys.must_equal(["changed", "failed", "ansible_facts"])
+    result.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 
@@ -144,7 +154,7 @@ describe "uri failure shapes" do
         register: r
         ignore_errors: true
       T
-    result.as_h.keys.must_equal(["changed", "failed", "exception", "msg"])
+    result.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg"])
     result["failed"].as_bool.must_equal(true)
     result["changed"].as_bool.must_equal(false)
     result["exception"].as_s.must_equal("(traceback unavailable)")
@@ -158,7 +168,7 @@ describe "uri failure shapes" do
         register: r
         ignore_errors: true
       T
-    result.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "redirected", "url", "status", "elapsed"])
+    result.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "redirected", "url", "status", "elapsed"])
     result["status"].as_i.must_equal(-1)
     result["redirected"].as_bool.must_equal(false)
     result["failed"].as_bool.must_equal(true)
@@ -235,7 +245,7 @@ describe "until retries attempts key" do
     # retry runner failed, not the module (live-verified vs 2.21.6:
     # changed,failed,msg,rc,attempts,<module keys>).
     result.as_h.has_key?("exception").must_equal(false)
-    result.as_h.keys.first(5).must_equal(["changed", "failed", "msg", "rc", "attempts"])
+    result.as_h.keys.first(5).must_equal(["changed", "failed", "warnings", "msg", "rc"])
     # 2.21 counts the retries REMAINING AFTER each one (live-verified vs
     # 2.21.6: retries: 2 prints 1 then 0), where 2.19 printed 2 then 1.
     output.matches?(/FAILED - RETRYING: \[localhost\]: .* \(1 retries left\)\./).must_equal(true)

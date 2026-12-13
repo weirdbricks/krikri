@@ -408,9 +408,10 @@ describe "--list-tasks with import_role" do
       YAML
 
     status, output = run_in(dir, ["--list-tasks"])
-    # ansible-core 2.19.11 (role/__init__.py, AnsibleParserError): empty
-    # stdout, a plain [ERROR]: line on stderr, no Origin block, rc=4.
-    status.exit_code.must_equal(4)
+    # ansible-core 2.21.6 (role/__init__.py, AnsibleParserError): empty
+    # stdout, a plain [ERROR]: line on stderr, no Origin block, rc=1 (the
+    # 2.19-era expectation was rc=4).
+    status.exit_code.must_equal(1)
     output.wont_include("play #1")
     output.must_include("[ERROR]: Could not find specified file in role: tasks/nonexistent")
   end

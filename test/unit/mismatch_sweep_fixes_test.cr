@@ -3,6 +3,7 @@ require "file_utils"
 require "../../src/krikri/host"
 require "../../src/krikri/inventory_parser"
 require "../../src/krikri/template_action_plugin"
+require "../../src/krikri/plugin_helpers/python_lib_gate"
 
 # Regression pins for the 2026-09 mismatch-sweep fixes (the six modules that
 # showed DIVERGENT in the full podman-diff sweep after the engine-wide
@@ -26,6 +27,17 @@ require "../../src/krikri/template_action_plugin"
 #
 # The live-engine side of each fix is confirmed by
 # testing/podman-diff/cases/{cron,mount,nsupdate,replace,template,file}_edge_cases.yml.
+# The gssapi missing-library pin only reproduces on a target whose python
+# cannot import gssapi; a dev/CI host that ships python3-gssapi can never
+# fire that gate, so skip it there instead of asserting an impossible
+# message.
+private def gssapi_importable? : Bool
+  python = Krikri.discovered_target_python
+  return false unless python
+  Process.run(python, {"-c", "import gssapi"},
+    output: Process::Redirect::Close, error: Process::Redirect::Close).success?
+end
+
 describe "mismatch-sweep fixes (cron/mount/nsupdate/replace/template/file)" do
   it "cron rejects special_time combined with explicit time fields" do
     result = PluginSpecHelper.run("cron", {
@@ -36,7 +48,9 @@ describe "mismatch-sweep fixes (cron/mount/nsupdate/replace/template/file)" do
     })
 
     result["failed"].as_bool.must_equal(true)
-    result["msg"].as_s.must_equal("You must specify time and date fields or special time.")
+    # ansible-core 2.21.6's cron.py wording (2.19 said "You must specify
+    # time and date fields or special time.").
+    result["msg"].as_s.must_equal("You cannot combine special_time with any of the time or day/date parameters.")
   end
 
   it "cron accepts special_time alone (defaults are not explicit fields)" do
@@ -100,6 +114,7 @@ describe "mismatch-sweep fixes (cron/mount/nsupdate/replace/template/file)" do
   end
 
   it "nsupdate wraps AnsibleModule's missing_required_lib wording for gssapi" do
+    skip "host python can import gssapi, so the missing-library gate cannot fire" if gssapi_importable?
     result = PluginSpecHelper.run("nsupdate", {
       "server"        => "127.0.0.1",
       "record"        => "a.example.org.",

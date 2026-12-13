@@ -112,7 +112,7 @@ describe "round 994002 kop_misc2 registered key order" do
           community.docker.current_container_facts:
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "ansible_facts"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
       if spec_in_container?
         value["ansible_facts"]["ansible_module_running_in_container"].as_bool.must_equal(true)
         value["ansible_facts"]["ansible_module_container_id"].as_s.wont_be_empty
@@ -157,7 +157,7 @@ describe "round 994002 kop_misc2 registered key order" do
             command: undefine
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "deprecations", "undefine"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "undefine"])
       value["undefine"].as_nil.must_be_nil
       value["failed"].as_bool.must_equal(false)
       value["changed"].as_bool.must_equal(false)
@@ -339,7 +339,7 @@ describe "round 994002 kop_misc2 registered key order" do
             state: active
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "msg"])
       value["changed"].as_bool.must_equal(true)
       value["msg"].raw.must_equal(0_i64)
       value["failed"].as_bool.must_equal(false)
@@ -374,7 +374,7 @@ describe "round 994002 kop_misc2 registered key order" do
             state: inactive
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "msg"])
       value["changed"].as_bool.must_equal(true)
       value["msg"].raw.must_equal(0_i64)
     end
@@ -388,7 +388,7 @@ describe "round 994002 kop_misc2 registered key order" do
             state: absent
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "deprecations", "msg"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts", "msg"])
       value["changed"].as_bool.must_equal(true)
       value["msg"].raw.must_equal(0_i64)
     end
@@ -402,7 +402,7 @@ describe "round 994002 kop_misc2 registered key order" do
             state: active
           register: KRIKRI_REGISTER
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "deprecations"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "deprecations", "ansible_facts"])
       value["changed"].as_bool.must_equal(true)
     end
   end
@@ -420,7 +420,7 @@ describe "round 994002 kop_misc2 registered key order" do
           register: KRIKRI_REGISTER
           ignore_errors: true
       YAML
-      value.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "diff", "checksum"])
+      value.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "diff", "checksum"])
       value["diff"].as_a.size.must_equal(0)
       value["msg"].as_s.must_equal("Destination directory #{missing_parent} does not exist")
       value["checksum"].as_s.must_equal(Digest::SHA1.hexdigest("#{content.strip}\n"))

@@ -294,28 +294,39 @@ module Krikri
     # Copy a case's INPUT (everything but RECORDED) into *work_dir*, which must
     # already exist. `FileUtils.cp_r` copies a file's permission bits but
     # creates directories with the process umask's mode - and a case's own
-    # directory mode in the checkout comes from the umask too, since git
-    # records no directory modes. Mirroring either one made a case's replay
-    # depend on who ran it: a `plugins/` root that is a normal 0755 in one
-    # checkout is 0775 under umask 002, and krikri's external plugin registry
-    # refuses a group/world-writable root, failing the replay before the
-    # playbook runs (issue #1757). Normalize instead of trusting either side;
-    # a directory mode no recording can reproduce is not part of the case.
+    # directory and file modes in the checkout come from the umask too, since
+    # git records only 100644/100755 at file level and no directory mode at
+    # all. Mirroring either one made a case's replay depend on who checked the
+    # tree out: a `plugins/` root that is 0755 in one checkout is 0775 under
+    # umask 002, and krikri's external plugin registry refuses a
+    # group/world-writable root, failing the replay before the playbook runs
+    # (issue #1757); a regular fixture copied from a umask-002 checkout is
+    # 0664, so a module that reports its mode (known_hosts, issue #2563)
+    # printed 0664 where the recording made on a umask-022 checkout said 0644.
+    # Normalize instead of trusting either side; a mode no recording can
+    # reproduce is not part of the case. Preserve the one distinction git DOES
+    # record for a file - its executable bit - so a stub transport like
+    # `always-fail` stays runnable.
     def self.copy_inputs(case_dir : String, work_dir : String) : Nil
       Dir.children(case_dir).each do |entry|
         next if RECORDED.includes?(entry)
         source = File.join(case_dir, entry)
         dest = File.join(work_dir, entry)
         FileUtils.cp_r(source, dest)
-        normalize_directory_modes(dest) if File.directory?(source)
+        normalize_input_modes(dest) unless File.symlink?(source)
       end
     end
 
-    private def self.normalize_directory_modes(dir : String) : Nil
-      File.chmod(dir, 0o755)
-      Dir.each_child(dir) do |entry|
-        child = File.join(dir, entry)
-        normalize_directory_modes(child) if File.directory?(child)
+    private def self.normalize_input_modes(path : String) : Nil
+      if File.directory?(path)
+        File.chmod(path, 0o755)
+        Dir.each_child(path) do |entry|
+          child = File.join(path, entry)
+          normalize_input_modes(child) unless File.symlink?(child)
+        end
+      else
+        executable = (File.info(path).permissions.value.to_i & 0o111) != 0
+        File.chmod(path, executable ? 0o755 : 0o644)
       end
     end
 

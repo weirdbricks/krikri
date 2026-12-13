@@ -223,7 +223,7 @@ describe "kop_pkg_misc round 993004 keyorder: openssl_csr/openssl_csr_info" do
       YAML
 
     dump = dumps["fail"]
-    dump.as_h.keys.must_equal(["changed", "failed", "exception", "msg"])
+    dump.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg"])
     dump["failed"].as_bool.must_equal(true)
     dump["msg"].as_s.must_equal(
       "Error while reading CSR file from disk: [Errno 2] No such file or directory: '#{tmp}/kop_nosuch.csr'"
@@ -263,7 +263,7 @@ describe "kop_pkg_misc round 993004 keyorder: apache2_module failure" do
       YAML
 
     dump = dumps["fail"]
-    dump.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines"])
+    dump.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "rc", "stdout", "stderr", "stdout_lines", "stderr_lines"])
     dump["rc"].as_i.must_equal(1)
     dump["stdout"].as_s.must_equal("")
     dump["stderr"].as_s.must_equal("ERROR: Module kop_bogus_module does not exist!\n")
@@ -321,7 +321,7 @@ describe "kop_pkg_misc round 993004 keyorder: subversion failure" do
       YAML
 
     dump = dumps["fail"]
-    dump.as_h.keys.must_equal(["changed", "failed", "exception", "msg", "rc", "cmd", "stdout", "stderr", "stdout_lines", "stderr_lines"])
+    dump.as_h.keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "exception", "msg", "rc", "cmd", "stdout", "stderr", "stdout_lines", "stderr_lines"])
     dump["cmd"].as_s.must_include("--non-interactive --no-auth-cache --trust-server-cert checkout -r HEAD file:///var/tmp/kop_nosuchrepo")
     dump["rc"].as_i.must_equal(1)
     dump["stdout"].as_s.must_equal("")

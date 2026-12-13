@@ -76,7 +76,7 @@ describe "ping plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
     YAML
-    keys.must_equal(["changed", "failed", "ping"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "ping"])
   end
 end
 
@@ -110,7 +110,7 @@ describe "getent plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
     YAML
-    keys.must_equal(["changed", "failed", "ansible_facts"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts"])
   end
 end
 
@@ -212,7 +212,7 @@ describe "wait_for plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
     YAML
-    keys.must_equal(["changed", "failed", "state", "port", "search_regex", "match_groups", "match_groupdict", "path", "elapsed", "uid", "gid", "owner", "group", "mode", "size"])
+    keys.must_equal(["changed", "failed", "warnings", "ansible_facts", "state", "port", "search_regex", "match_groups", "match_groupdict", "path", "elapsed", "uid", "gid", "owner", "group", "mode", "size"])
   end
 
   it "registers the check-mode skip as skipped, msg, failed, changed" do
@@ -233,7 +233,7 @@ describe "wait_for plugin result key order" do
                 {{ r | to_json }}
               dest: KRIKRI_DUMP_PATH
     YAML
-    keys.must_equal(["changed", "failed", "skipped", "msg"])
+    keys.must_equal(["changed", "failed", "skipped", "warnings", "ansible_facts", "msg"])
   end
 end
 

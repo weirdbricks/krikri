@@ -20,6 +20,7 @@ private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 private INVENTORY    = File.join(PROJECT_ROOT, "test", "fixtures", "inventory-explicit-localhost.ini")
 
+private DISCOVERY_WARNING   = "[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.\n"
 private HINT                = "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.\n"
 private MACITER_DEPRECATION = "[DEPRECATION WARNING]: Param 'maciter_size' is deprecated. " \
                               "See the module docs for more information. This feature will be removed from " \
@@ -55,7 +56,9 @@ describe "openssl_pkcs12 maciter_size deprecation gating" do
       YAML
 
     stdout, stderr = run_playbook(playbook)
-    stderr.must_equal("")
+    # The first module contact discovers the interpreter and warns on stderr;
+    # the module's own crash still carries no deprecation.
+    stderr.must_equal(DISCOVERY_WARNING)
     stdout.must_include("Task failed: Module failed: [Errno 2] No such file or directory")
     stdout.wont_include("DEPRECATION")
   ensure
@@ -86,7 +89,7 @@ describe "openssl_pkcs12 maciter_size deprecation gating" do
       YAML
 
     stdout, stderr = run_playbook(playbook)
-    stderr.must_equal(HINT + MACITER_DEPRECATION)
+    stderr.must_equal(DISCOVERY_WARNING + HINT + MACITER_DEPRECATION)
     stdout.must_include("ignored=1")
   ensure
     FileUtils.rm_rf(dir) if dir
