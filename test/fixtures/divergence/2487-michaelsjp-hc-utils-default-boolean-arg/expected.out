@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [michaelsjp.ansible_role_bootstrap : Check that the hc-utils .deb exists] ***
+ok: [localhost]
+
+TASK [michaelsjp.ansible_role_bootstrap : Download hc-utils] *******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'url': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'.
+
+Task failed.
+Origin: <WORK>/roles/michaelsjp.ansible_role_bootstrap/tasks/bootstrap_hc_utils.yml:6:3
+
+4   register: hc_utils_exists
+5
+6 - name: Download hc-utils
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.get_url' failed.
+Origin: <WORK>/roles/michaelsjp.ansible_role_bootstrap/tasks/bootstrap_hc_utils.yml:7:3
+
+5
+6 - name: Download hc-utils
+7   get_url:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'url': The filter plugin 'ansible.builtin.default' failed.
+Origin: <WORK>/roles/michaelsjp.ansible_role_bootstrap/tasks/bootstrap_hc_utils.yml:8:10
+
+6 - name: Download hc-utils
+7   get_url:
+8     url: "https://packages.hetzner.com/hcloud/deb/hc-utils_{{ bootstrap_hc_utils_version|default('', '0.0.3-1_all')...
+           ^ column 10
+
+<<< caused by >>>
+
+The 'boolean' argument must be of type 'bool', not 'str'.
+Origin: <unknown>
+
+0.0.3-1_all
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'url': The filter plugin 'ansible.builtin.default' failed: The 'boolean' argument must be of type 'bool', not 'str'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

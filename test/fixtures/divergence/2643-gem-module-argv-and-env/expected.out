@@ -1,0 +1,97 @@
+
+PLAY [gem module argv and environment parity] **********************************
+
+TASK [Remove a gem the OS provides as a default gem] ***************************
+[ERROR]: Task failed: Module failed: Failed to uninstall gem 'bundler': it is still present after 'gem uninstall'. This usually happens with default or system gems provided by the OS, which cannot be removed with the gem command.
+Origin: <WORK>/playbook.yml:9:7
+
+7     private_gem_dir: "{{ playbook_dir }}/gem-install-dir"
+8   tasks:
+9     - name: Remove a gem the OS provides as a default gem
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to uninstall gem 'bundler': it is still present after 'gem uninstall'. This usually happens with default or system gems provided by the OS, which cannot be removed with the gem command.", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "Gem bundler-2.5.22 cannot be uninstalled because it is a default gem\n", "stdout_lines": ["Gem bundler-2.5.22 cannot be uninstalled because it is a default gem"]}
+...ignoring
+
+TASK [Show the default-gem removal result] *************************************
+ok: [localhost] => {
+    "default_gem_removal": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to uninstall gem 'bundler': it is still present after 'gem uninstall'. This usually happens with default or system gems provided by the OS, which cannot be removed with the gem command.",
+        "rc": 0,
+        "stderr": "",
+        "stderr_lines": [],
+        "stdout": "Gem bundler-2.5.22 cannot be uninstalled because it is a default gem\n",
+        "stdout_lines": [
+            "Gem bundler-2.5.22 cannot be uninstalled because it is a default gem"
+        ]
+    }
+}
+
+TASK [Install a gem into a private install_dir] ********************************
+[ERROR]: Task failed: Module failed: ERROR:  Failed to build gem native extension.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ansible.builtin.debug:
+18         var: default_gem_removal
+19     - name: Install a gem into a private install_dir
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fake-gem install --norc --no-user-install --install-dir <WORK>/gem-install-dir --no-document nativeprobe", "msg": "ERROR:  Failed to build gem native extension.", "rc": 1, "stderr": "ERROR:  Failed to build gem native extension.\n", "stderr_lines": ["ERROR:  Failed to build gem native extension."], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Show the private install result] *****************************************
+ok: [localhost] => {
+    "private_install": {
+        "changed": false,
+        "cmd": "<WORK>/fake-gem install --norc --no-user-install --install-dir <WORK>/gem-install-dir --no-document nativeprobe",
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "ERROR:  Failed to build gem native extension.",
+        "rc": 1,
+        "stderr": "ERROR:  Failed to build gem native extension.\n",
+        "stderr_lines": [
+            "ERROR:  Failed to build gem native extension."
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [Remove a gem from a private install_dir] *********************************
+[ERROR]: Task failed: Module failed: ERROR:  While executing gem ... (Gem::InstallError)
+    krikriprobe is not installed in GEM_HOME
+Origin: <WORK>/playbook.yml:31:7
+
+29       ansible.builtin.debug:
+30         var: private_install
+31     - name: Remove a gem from a private install_dir
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fake-gem uninstall --norc --install-dir <WORK>/gem-install-dir --bindir <WORK>/gem-install-dir/bin --all --executable krikriprobe", "msg": "ERROR:  While executing gem ... (Gem::InstallError)\n    krikriprobe is not installed in GEM_HOME", "rc": 1, "stderr": "ERROR:  While executing gem ... (Gem::InstallError)\n    krikriprobe is not installed in GEM_HOME\n", "stderr_lines": ["ERROR:  While executing gem ... (Gem::InstallError)", "    krikriprobe is not installed in GEM_HOME"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Show the private removal result] *****************************************
+ok: [localhost] => {
+    "private_removal": {
+        "changed": false,
+        "cmd": "<WORK>/fake-gem uninstall --norc --install-dir <WORK>/gem-install-dir --bindir <WORK>/gem-install-dir/bin --all --executable krikriprobe",
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "ERROR:  While executing gem ... (Gem::InstallError)\n    krikriprobe is not installed in GEM_HOME",
+        "rc": 1,
+        "stderr": "ERROR:  While executing gem ... (Gem::InstallError)\n    krikriprobe is not installed in GEM_HOME\n",
+        "stderr_lines": [
+            "ERROR:  While executing gem ... (Gem::InstallError)",
+            "    krikriprobe is not installed in GEM_HOME"
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -1,0 +1,61 @@
+---
+# apham0001.pure_ftpd's tasks/configure.yml, verbatim except for the three
+# localhost adaptations the corpus needs: the destinations live in the scratch
+# tree (whose directories this play creates), the role's
+# `command: ls -1 {{ pureftpd_config_conf_dir }}` is replaced by a registered
+# literal list of the same shape, and the tasks drop `owner:`/`group:` - the
+# case runs as an unprivileged user.
+- name: Create the config directories.
+  file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  with_items:
+    - out
+    - "{{ pureftpd_config_conf_dir }}"
+
+- name: Upload Pure-FTPd global configuration file.
+  template:
+    src: pure-ftpd-common.j2
+    dest: "{{ pureftpd_global_config_file }}"
+    mode: '0644'
+  notify: restart Pure-FTPd
+
+- name: Compile Pure-FTPd configurations.
+  set_fact:
+    pureftpd_config_compiled: "{{ pureftpd_config }}"
+
+- include_tasks: configure-fortune.yml
+  when: pureftpd_fortune | length > 0
+
+- include_tasks: configure-mysql.yml
+  when: pureftpd_mysql | length > 0
+
+- include_tasks: configure-postgresql.yml
+  when: pureftpd_postgresql | length > 0
+
+- include_tasks: configure-ldap.yml
+  when: pureftpd_ldap | length > 0
+
+- name: Get current configuration.
+  set_fact:
+    pureftpd_current_config:
+      stdout_lines:
+        - MaxClientsPerIP
+        - old2.conf
+
+- name: Delete old configuration.
+  file:
+    path: "{{ pureftpd_config_conf_dir }}/{{ item }}"
+    state: absent
+  when: pureftpd_config_compiled[item] is not defined
+  with_items: "{{ pureftpd_current_config.stdout_lines }}"
+  notify: restart Pure-FTPd
+
+- name: Write configuration.
+  template:
+    src: config.j2
+    dest: "{{ pureftpd_config_conf_dir }}/{{ item.key }}"
+    mode: '0644'
+  with_dict: '{{ pureftpd_config_compiled }}'
+  notify: restart Pure-FTPd

@@ -1,0 +1,10 @@
+---
+# jiri_kremser.spark_operator's own tasks/main.yml, trimmed to the tasks
+# before and including the failing one (the role's later blocks never run:
+# real refuses the whole playbook at load). Line 14 is the bare `k8s_raw:`
+# task ansible-playbook refuses with kubernetes.core's tombstone message.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - jiri_kremser.spark_operator

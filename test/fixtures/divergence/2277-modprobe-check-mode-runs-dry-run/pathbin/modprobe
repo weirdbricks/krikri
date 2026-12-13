@@ -1,0 +1,12 @@
+#!/bin/sh
+# The stand-in modprobe this case puts first on the MODULE process's PATH.
+# community.general.modprobe resolves its binary with
+# module.get_bin_path("modprobe", True) and then runs it EVEN IN CHECK MODE,
+# with modprobe's own -n dry-run flag - so a refusal here is what real
+# ansible reports as a fatal task. The refusal wording is not one a real
+# modprobe prints, on purpose: a real refusal depends on the host's kernel
+# (which modules it reports builtin, which are in use), while this case
+# pins that the dry run was run at all - the half krikri got wrong in issue
+# #2277, where the plugin answered `changed` without running anything.
+echo "modprobe: krikri-2277 case shim refuses every invocation" >&2
+exit 1

@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [buluma.sudo : assert | Test if sudo_wait_for_host is set correctly] ******
+ok: [localhost]
+
+TASK [buluma.sudo : assert | Test if sudo_timeout is set correctly] ************
+ok: [localhost]
+
+TASK [buluma.sudo : Wait for port to be available] *****************************
+skipping: [localhost]
+
+TASK [buluma.sudo : Test connection] *******************************************
+skipping: [localhost]
+
+TASK [buluma.sudo : Gather ansible facts] **************************************
+ok: [localhost]
+
+TASK [buluma.sudo : Install sudo packages (package)] ***************************
+ok: [localhost] => (item=sudo)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

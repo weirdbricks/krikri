@@ -1,0 +1,29 @@
+#!/bin/sh
+# Stand-in for ufw (community.general.ufw's only external dependency), which
+# answers in the language it is HANDED: real ufw is a translated program, and
+# the module's own parsing is written for the English wording. The case's task
+# runs under LANG=de_DE.UTF-8, so whichever engine fails to pin LANG=C gets
+# "Status: aktiv"/"Logging: an" back and its result says so.
+case "${LANG:-C}" in
+  de*|fr*) active='aktiv'; onoff='an' ;;
+  *) active='active'; onoff='on' ;;
+esac
+case "$1" in
+  --version)
+    echo 'ufw 0.36.2'
+    ;;
+  status)
+    if [ "$2" = "numbered" ]; then
+      printf 'Status: %s\n\n' "$active"
+    else
+      printf 'Status: %s\nLogging: %s (low)\n' "$active" "$onoff"
+      printf 'Default: deny (incoming), allow (outgoing), disabled (routed)\n'
+    fi
+    ;;
+  -f)
+    printf 'Firewall is %s and enabled on system startup\n' "$active"
+    ;;
+  *)
+    echo 'Rules updated'
+    ;;
+esac

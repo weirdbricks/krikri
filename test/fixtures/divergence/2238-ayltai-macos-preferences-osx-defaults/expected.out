@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ayltai.macos_preferences : include_tasks] ********************************
+included: <WORK>/roles/ayltai.macos_preferences/tasks/preflight.yml for localhost
+
+TASK [ayltai.macos_preferences : checks System Integrity Protection status] ****
+skipping: [localhost]
+
+TASK [ayltai.macos_preferences : checks the status of System Integrity Protection] ***
+skipping: [localhost]
+
+TASK [ayltai.macos_preferences : include_tasks] ********************************
+included: <WORK>/roles/ayltai.macos_preferences/tasks/settings.yml for localhost
+
+TASK [ayltai.macos_preferences : changes Launchpad grid columns] ***************
+[ERROR]: Task failed: Module failed: Unable to locate defaults executable.
+Origin: <WORK>/roles/ayltai.macos_preferences/tasks/settings.yml:2:3
+
+1 ---
+2 - name: changes Launchpad grid columns
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to locate defaults executable."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=2    rescued=0    ignored=0   
+

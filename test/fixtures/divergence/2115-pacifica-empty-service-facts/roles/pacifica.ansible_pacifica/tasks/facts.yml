@@ -1,0 +1,23 @@
+---
+- name: Set Pacifica Service Facts.
+  set_fact:
+    default_vars: "{{ vars_result.results | items2dict(key_name='item', value_name='ansible_facts') }}"
+  tags:
+    - pacifica
+    - pacifica_python
+
+- name: Set Merge User Pacifica Service Facts.
+  set_fact:
+    vars: "{{ default_vars.get(item) | combine(pacifica_available_services.get(item, {})) }}"
+  register: vars_result
+  loop: "{{ pacifica_enabled_services }}"
+  tags:
+    - pacifica
+    - pacifica_python
+
+- name: Set Final Pacifica Service Facts.
+  set_fact:
+    services: "{{ vars_result.results | items2dict(key_name='item', value_name='ansible_facts') }}"
+  tags:
+    - pacifica
+    - pacifica_python

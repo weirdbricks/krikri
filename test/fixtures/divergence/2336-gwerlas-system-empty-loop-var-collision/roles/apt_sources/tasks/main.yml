@@ -1,0 +1,4 @@
+---
+- name: Run task sequence
+  ansible.builtin.include_tasks: "{{ role_path }}/tasks/{{ item }}.yml"
+  loop: "{{ system_sequence }}"

@@ -1,0 +1,37 @@
+# community.general.ufw's ufw_version() probes `ufw --version` before it runs a
+# rule and parses the first non-empty line with
+#   ^ufw.+(\d+)\.(\d+)(?:\.(\d+))?.*$
+# When that does not match it fails the module with
+#   fail_json(msg="Failed to get ufw version.", rc=0, out=out)
+# - and that fail_json, like the branch-level guards' ones, passes NO
+# `commands` kwarg (issue #2640).
+#
+# krikri attached the accumulated `commands:` list to every failed result, so
+# this one path reported three commands (`ufw status verbose`, the rule-file
+# grep, `ufw --version`) that real Ansible never reports. The debug dump below
+# pins the whole registered result, so the missing/extra key fails the replay.
+#
+# The `ufw` on the module's PATH is the case's own stand-in, answering
+# --version with something no version parser accepts; a case may not touch a
+# real firewall.
+---
+- name: community.general.ufw version-probe failure shape
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ufw_path: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+  tasks:
+    - name: Allow tcp port 25
+      community.general.ufw:
+        rule: allow
+        to_port: '25'
+        proto: tcp
+      environment:
+        PATH: '{{ ufw_path }}'
+      register: unparseable_version
+      ignore_errors: true
+
+    - name: Dump the version-probe failure
+      ansible.builtin.debug:
+        msg: '{{ unparseable_version }}'

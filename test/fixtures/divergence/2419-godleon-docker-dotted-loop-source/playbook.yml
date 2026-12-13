@@ -1,0 +1,22 @@
+---
+# The failing task from godleon.docker's roles/godleon.docker/tasks/ubuntu.yml
+# (issue #2419), copied verbatim except for the module: the role's `user:`
+# call would add the running user to the `docker` group, and a corpus case
+# may never mutate the machine. The divergence is raised while the loop's
+# ITEMS render, before any module runs, so `debug:` pins the identical
+# transcript.
+#
+# What the case pins: `loop: '{{ docker.users }}'` subscripts a role default
+# whose list holds `- "{{ ansible_user_id }}"`. Real hands the loop the
+# ACCESSED subtree, still tagged with each leaf's declaring position, so
+# rendering the item warns one block at defaults/main.yml:7:7 - a block
+# krikri dropped because the loop keyword's own text names `docker.users`,
+# never the fact. The item's own args read then warn at the msg's value
+# token and, because ansible echoes the tagged value back as `item`, one
+# `While processing 'item'` entry follows.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - godleon.docker

@@ -1,0 +1,12 @@
+# gantsign.backup's own tasks/main.yml, only the task that fails: the role
+# never ships a `backup_user` default, and its vars/main.yml declares
+# `backup_group: '{{ backup_user }}'`, which fails with the SAME
+# "'backup_user' is undefined" message from a definition the become_user:
+# template cannot reach. The earlier rsync install task is dropped because
+# it needs a real host and plays no part in the failure.
+---
+- hosts: localhost
+  gather_facts: false
+  become: true
+  roles:
+    - gantsign.backup

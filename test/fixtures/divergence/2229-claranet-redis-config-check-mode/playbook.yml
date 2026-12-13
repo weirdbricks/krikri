@@ -1,0 +1,46 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    _redis_conf_final:
+      appendfilename: 6379.aof
+      bind: 0.0.0.0
+      dbfilename: 6379.dbf
+      dir: /var/lib/redis
+      logfile: /var/log/redis/redis-server_6379.log
+      maxmemory: 806145228
+      maxmemory-policy: allkeys-lru
+      pidfile: /var/run/redis/redis-server_6379.pid
+      port: 6379
+      protected-mode: "no"
+      replica-priority: "100"
+      save: "900 1 300 100 60 10000"
+      supervised: systemd
+  tasks:
+    - name: Start the redis instance the role configures
+      ansible.builtin.shell: "setsid python3 {{ playbook_dir }}/fake_redis.py 6399 >/dev/null 2>&1 </dev/null &"
+      check_mode: false
+
+    - name: Wait for the redis instance
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: 6399
+        timeout: 20
+      check_mode: false
+
+    - name: ensure redis conf is set without password
+      community.general.redis:
+        command: config
+        name: "{{ item.key }}"
+        value: "{{ item.value }}"
+        login_host: "{{ _redis_conf_final.bind }}"
+        login_port: 6399
+      loop: "{{ _redis_conf_final | dict2items }}"
+      when: redis_server_password is not defined
+      environment:
+        PYTHONPATH: "{{ playbook_dir }}/pylib"
+
+    - name: Stop the redis instance
+      ansible.builtin.shell: "pkill -f '[f]ake_redis.py'"
+      check_mode: false
+      failed_when: false

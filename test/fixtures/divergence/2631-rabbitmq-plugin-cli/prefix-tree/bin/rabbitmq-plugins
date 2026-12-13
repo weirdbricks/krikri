@@ -1,0 +1,54 @@
+#!/bin/sh
+# Fake `rabbitmq-plugins` for divergence corpus case 2631-rabbitmq-plugin-cli.
+#
+# community.rabbitmq.rabbitmq_plugin (1.6.0) is a thin driver over three
+# `rabbitmq-plugins` subcommands - `list -E -m`, `enable --<broker_state>
+# <name>` and `disable --<broker_state> <name>` - so this fake answers exactly
+# those and pins the module's argv sequence, its `list` parsing and every
+# result/failure shape without a RabbitMQ install or a live broker.
+#
+# Every invocation is appended to $KRIKRI_RMQ_LOG (the case's own argv.log, so
+# the playbook can `cat` it) with each argv element bracketed, so an empty
+# plugin name (`names: 'a,'` enables "") stays visible as `[]` and a name with
+# a leading space as `[ x]`. The scenario for each task comes from that task's
+# own `environment:`:
+#   KRIKRI_RMQ_TASK        label recorded in front of each argv line
+#   KRIKRI_RMQ_LIST        basic|spaced|blank|none|notrail|fail, what `list`
+#                          prints (fail: rc 7 plus a stderr message)
+#   KRIKRI_RMQ_ENABLE_RC   exit code for `enable` (default 0)
+#   KRIKRI_RMQ_DISABLE_RC  exit code for `disable` (default 0)
+here=$(dirname "$0")
+log="${KRIKRI_RMQ_LOG:-$here/argv.log}"
+recorded=""
+for arg in "$@"; do
+  recorded="$recorded [$arg]"
+done
+printf '%s\n' "${KRIKRI_RMQ_TASK:-?}$recorded" >> "$log"
+case "$1" in
+  list)
+    case "${KRIKRI_RMQ_LIST:-basic}" in
+      basic) printf 'rabbitmq_management\nrabbitmq_shovel\n' ;;
+      spaced) printf 'rabbitmq_management\nrabbitmq_shovel 3.12.0\nrabbitmq_web_dispatch\n' ;;
+      blank) printf 'rabbitmq_management\n\nrabbitmq_shovel\n' ;;
+      none) printf '' ;;
+      notrail) printf 'rabbitmq_management' ;;
+      fail) printf 'the listing failed\n' >&2 ; exit 7 ;;
+    esac
+    ;;
+  enable)
+    if [ -n "${KRIKRI_RMQ_ENABLE_RC:-}" ]; then
+      printf 'enable refused by the fake\n' >&2
+      printf 'partial enable output\n'
+      exit "$KRIKRI_RMQ_ENABLE_RC"
+    fi
+    printf 'Enabling plugins on node rabbit@kpg:\n%s\n' "${3:-}"
+    ;;
+  disable)
+    if [ -n "${KRIKRI_RMQ_DISABLE_RC:-}" ]; then
+      printf 'disable refused by the fake\n' >&2
+      exit "$KRIKRI_RMQ_DISABLE_RC"
+    fi
+    printf 'Disabling plugins on node rabbit@kpg:\n'
+    ;;
+esac
+exit 0

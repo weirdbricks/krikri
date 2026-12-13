@@ -1,0 +1,16 @@
+---
+- name: Get list of origin firewall templates
+  uri:
+    url: "{{ hetzner_firewall_webservice_base_url }}/firewall/template"
+    method: GET
+    user: "{{ hetzner_firewall_webservice_username }}"
+    password: "{{ hetzner_firewall_webservice_password }}"
+    status_code:
+      - 200
+      - 404
+    force_basic_auth: yes
+  register: get_templates_response
+
+- name: Map origin firewall templates
+  set_fact:
+    origin_template_references: "{{ get_templates_response.json |  selectattr('firewall_template', 'defined') | map(attribute='firewall_template') | list }}"

@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Set java subversion] *****************************************************
+ok: [localhost]
+
+TASK [Log subversion] **********************************************************
+ok: [localhost] => {
+    "msg": "Subversion 0.1"
+}
+
+TASK [Set general internal variables for java > 8] *****************************
+[ERROR]: Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.length' failed: object of type '_AnsibleTaggedFloat' has no len()
+
+Task failed.
+Origin: <WORK>/playbook.yml:31:7
+
+29         msg: "Subversion {{ java_subversion }}"
+30
+31     - name: Set general internal variables for java > 8
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: The filter plugin 'ansible.builtin.length' failed: object of type '_AnsibleTaggedFloat' has no len()
+Origin: <WORK>/playbook.yml:34:13
+
+32       set_fact:
+33         jdk_version: "{{ java_version }}"
+34       when: java_version > 8 and java_subversion | length == 0
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: The filter plugin 'ansible.builtin.length' failed: object of type '_AnsibleTaggedFloat' has no len()"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

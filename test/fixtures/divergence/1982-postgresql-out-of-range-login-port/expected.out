@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [postgresql_db with port zero] ********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database: invalid port number: "0"
+
+Origin: <WORK>/playbook.yml:8:7
+
+6   # Host independent: no socket is ever dialed.
+7   tasks:
+8     - name: postgresql_db with port zero
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database: invalid port number: \"0\"\n"}
+...ignoring
+
+TASK [postgresql_db with a negative login_port] ********************************
+[ERROR]: Task failed: Module failed: unable to connect to database: invalid port number: "-1"
+
+Origin: <WORK>/playbook.yml:16:7
+
+14       ignore_errors: true
+15
+16     - name: postgresql_db with a negative login_port
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database: invalid port number: \"-1\"\n"}
+...ignoring
+
+TASK [postgresql_db with port 65536 on a unix socket path] *********************
+[ERROR]: Task failed: Module failed: unable to connect to database: invalid port number: "65536"
+
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: postgresql_db with port 65536 on a unix socket path
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database: invalid port number: \"65536\"\n"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

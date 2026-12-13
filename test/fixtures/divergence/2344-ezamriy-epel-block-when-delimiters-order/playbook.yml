@@ -1,0 +1,13 @@
+---
+# Issue #2344: ezamriy.epel's "Downloading/Installing/Deleting" block
+# (tasks/main.yml:8-21). The trimmed role keeps the status probe and that
+# block verbatim, plus the vars it reads. The block's whole-template
+# `when:` reads a top-level fact; real evaluates it on the block's
+# CHILDREN, after the first child's banner - whose templated name reads
+# `epel_release_file` first - so its INJECT_FACTS_AS_VARS block and the
+# delimiters one print in that order, once, behind the banner.
+- name: ezamriy.epel
+  hosts: localhost
+  gather_facts: true
+  roles:
+    - ezamriy.epel

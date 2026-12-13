@@ -1,0 +1,36 @@
+---
+
+- name: network cloud | get existing config
+  find:
+    file_type: file
+    paths: "{{ playbook_dir }}/absent"
+    patterns: "ifcfg-*"
+    recurse: no
+  register: network_cloud_existing
+
+- name: network cloud | add nics
+  template:
+    src: etc-sysconfig-network-scripts-ifcfg.j2
+    dest: "{{ playbook_dir }}/absent/ifcfg-{{ item }}"
+  when: >
+    (network_cloud_existing.files | selectattr("path", "equalto",
+       "/etc/sysconfig/network-scripts/ifcfg-" + item)
+       | list | length) == 0
+  with_items: >
+    {{
+      network_cloud_interfaces | default(ansible_interfaces) |
+      select('search', network_cloud_interface_regex) | list
+    }}
+  register: network_cloud_modified
+
+- name: network cloud | disable default routes
+  copy:
+    dest: "{{ playbook_dir }}/absent/dhclient-enter-hooks"
+    src: dhcp-dhclient-enter-hooks
+    mode: 0755
+
+- name: network cloud | start new nics
+  command: /usr/sbin/ifup {{ item.item }}
+  when: "{{ item | changed }}"
+  with_items:
+  - "{{ network_cloud_modified.results }}"

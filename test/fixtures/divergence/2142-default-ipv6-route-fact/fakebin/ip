@@ -1,0 +1,14 @@
+#!/bin/sh
+# Stands in for a host with an IPv6 default route, which is what makes real
+# ansible's ansible_default_ipv6 non-empty at all (see env.txt). Only the one
+# lookup LinuxNetwork.get_default_interfaces makes is answered; everything else
+# is the real `ip`, so every other fact stays the machine's own.
+if [ "$1" = "-6" ] && [ "$2" = "route" ] && [ "$3" = "get" ]; then
+  case "$4" in
+    2404:6800:400a:800::1012)
+      echo "$4 from :: via fe80::1 dev eth0 proto ra src 2001:db8::5 metric 100 pref medium"
+      exit 0
+      ;;
+  esac
+fi
+exec /usr/bin/ip "$@"

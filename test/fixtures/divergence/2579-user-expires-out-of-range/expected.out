@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [expires beyond time_t] ***************************************************
+[ERROR]: Task failed: Module failed: Invalid value for 'expires' None: timestamp out of range for platform time_t
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: expires beyond time_t
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid value for 'expires' None: timestamp out of range for platform time_t"}
+...ignoring
+
+TASK [expires beyond int64] ****************************************************
+[ERROR]: Task failed: Module failed: Invalid value for 'expires' None: timestamp out of range for platform time_t
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: expires beyond int64
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid value for 'expires' None: timestamp out of range for platform time_t"}
+...ignoring
+
+TASK [dump] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Invalid value for 'expires' None: timestamp out of range for platform time_t\"}",
+        "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Invalid value for 'expires' None: timestamp out of range for platform time_t\"}"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

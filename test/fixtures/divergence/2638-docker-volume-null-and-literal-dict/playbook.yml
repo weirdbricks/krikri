@@ -1,0 +1,33 @@
+---
+# #2638: the two dict-option shapes that reach PAST Ansible's argspec.
+# parameters.py skips a None outright when the option is not required and
+# its own spec default is None, so `labels:` with no value is ABSENT to
+# real (never the "dictionary requested, could not parse JSON or key=value"
+# failure krikri reported); and check_type_dict's brace branch falls back
+# to Python's literal_eval, so a single-quoted dict literal IS a dict.
+# Both tasks pin an unreachable docker_host, which is the first thing after
+# the argspec that can fail - so the transcript proves the option was
+# ACCEPTED without needing a daemon.
+- name: 'Krikri-playbook-generator: multi-task docker_volume null/literal'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: 'Docker_volume null labels'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        labels:
+        docker_host: unix:///nonexistent/krikri-2638-no-such.sock
+      register: kpg_labels_null
+      ignore_errors: true
+
+    - name: 'Docker_volume python-literal labels'
+      community.docker.docker_volume:
+        volume_name: kpgvol
+        labels: "{'a': 'b'}"
+        docker_host: unix:///nonexistent/krikri-2638-no-such.sock
+      register: kpg_labels_literal
+      ignore_errors: true
+
+    - name: show
+      ansible.builtin.debug:
+        msg: '{{ [kpg_labels_null, kpg_labels_literal] }}'

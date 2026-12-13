@@ -1,0 +1,29 @@
+---
+# The play krikri-role-tester generates for andrewrothstein.sshd, reduced to
+# the task that diverged: "Templatize sshd_config"
+# (roles/andrewrothstein.sshd/tasks/main.yml:20, copied verbatim below,
+# `become:` included) rendering the role's own templates/sshd_config.j2.
+#
+# The role's default `sshd_config:` is a YAML map of commented-out example
+# lines, i.e. it loads as None, and the template's first test is
+# `'Port' in sshd_config` - Python's "argument of type 'NoneType' is not
+# iterable". `become:`/`dest:` never come into play: the render fails on the
+# controller before anything is written or escalated.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    sshd_config:
+    sshd_privilege_escalation: true
+  tasks:
+    - name: Templatize sshd_config
+      when: sshd_config is defined and sshd_privilege_escalation | bool
+      become: true
+      become_user: root
+      with_items:
+        - f: sshd_config
+          d: /etc/ssh
+          m: '644'
+      ansible.builtin.template:
+        src: '{{ item.f }}.j2'
+        dest: '{{ item.d }}/{{ item.f }}'
+        mode: '{{ item.m }}'

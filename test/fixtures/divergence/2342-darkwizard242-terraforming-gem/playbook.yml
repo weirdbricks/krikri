@@ -1,0 +1,14 @@
+---
+# Issue #2342: darkwizard242.terraforming's "EL Family | Installing
+# terraforming" (tasks/install_el.yml:16), the task the round's EL branch ran
+# - the one krikri dropped as "uses unimplemented plugin: ansible.builtin.gem"
+# and reported as `skipping:` while real ansible ran it and failed on the gem
+# build.
+#
+# The role, its tasks/main.yml and its defaults are kept verbatim; see this
+# directory's NOTES.md for the two adaptations (a trimmed install_el.yml and
+# the gem executable pin).
+- hosts: target
+  gather_facts: false
+  roles:
+    - darkwizard242.terraforming

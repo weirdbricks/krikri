@@ -1,0 +1,124 @@
+---
+# issue #2632: pam_limits' check mode must not write the backup, a
+# missing dest with backup: true still echoes backup_file: "", `dest:` is
+# type=str so a leading ~ is not expanded, and Python's int() accepts a
+# whitespace-padded nice value.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}/work"
+  tasks:
+    - name: create the scratch directory
+      ansible.builtin.file:
+        path: "{{ work }}"
+        state: directory
+
+    - name: seed the limits file
+      ansible.builtin.copy:
+        content: |
+          # limits.conf
+          * soft nofile 512
+        dest: "{{ work }}/limits.conf"
+        mode: '0644'
+      check_mode: false
+
+    - name: change a limit in check mode with backup
+      community.general.pam_limits:
+        dest: "{{ work }}/limits.conf"
+        domain: '*'
+        limit_type: soft
+        limit_item: nofile
+        value: '2048'
+        backup: true
+      check_mode: true
+      register: kp_check
+
+    - name: count the backups a check run must not leave behind
+      ansible.builtin.find:
+        paths: "{{ work }}"
+        patterns: 'limits.conf.*'
+      register: kp_backups
+
+    - name: show the check-mode result
+      ansible.builtin.debug:
+        msg: "changed={{ kp_check.changed }} backups={{ kp_backups.matched }}"
+
+    - name: add an entry to a missing dest with backup
+      community.general.pam_limits:
+        dest: "{{ work }}/missing.conf"
+        domain: '*'
+        limit_type: soft
+        limit_item: nofile
+        value: '1024'
+        backup: true
+      register: kp_missing
+
+    - name: show the missing-dest result
+      ansible.builtin.debug:
+        msg: "has_backup_file={{ kp_missing.backup_file is defined }} empty={{ kp_missing.backup_file | default('x') == '' }}"
+
+    - name: a dest that begins with a tilde is not expanduser'd
+      community.general.pam_limits:
+        dest: '~/kp-limits.conf'
+        domain: '*'
+        limit_type: soft
+        limit_item: nofile
+        value: '42'
+      register: kp_tilde
+      ignore_errors: true
+
+    - name: show the tilde result
+      ansible.builtin.debug:
+        msg: "failed={{ kp_tilde.failed }} msg={{ kp_tilde.msg | default('') }}"
+
+    - name: a whitespace-padded nice value is valid
+      community.general.pam_limits:
+        dest: "{{ work }}/limits.conf"
+        domain: '*'
+        limit_type: soft
+        limit_item: nice
+        value: ' 5'
+      register: kp_nice
+
+    - name: read the resulting limits file
+      ansible.builtin.slurp:
+        src: "{{ work }}/limits.conf"
+      register: kp_file
+
+    - name: print the resulting limits file
+      ansible.builtin.debug:
+        msg: "nice_changed={{ kp_nice.changed }} content={{ (kp_file.content | b64decode) | to_json }}"
+
+    - name: create a directory at a dest path
+      ansible.builtin.file:
+        path: "{{ work }}/adir"
+        state: directory
+
+    - name: a dest that is a directory fails on the write like real
+      community.general.pam_limits:
+        dest: "{{ work }}/adir"
+        domain: '*'
+        limit_type: soft
+        limit_item: nofile
+        value: '1'
+      register: kp_dir
+      ignore_errors: true
+
+    - name: show the directory-dest failure
+      ansible.builtin.debug:
+        msg: "failed={{ kp_dir.failed }} msg={{ kp_dir.msg | default('') }}"
+
+    - name: a dest that is a directory succeeds in check mode
+      community.general.pam_limits:
+        dest: "{{ work }}/adir"
+        domain: '*'
+        limit_type: soft
+        limit_item: nofile
+        value: '1'
+      check_mode: true
+      register: kp_dir_check
+
+    - name: show the directory-dest check-mode result
+      ansible.builtin.debug:
+        msg: "failed={{ kp_dir_check.failed }} changed={{ kp_dir_check.changed }} msg={{ kp_dir_check.msg | default('') }} hasdiff={{ kp_dir_check.diff is defined }}"

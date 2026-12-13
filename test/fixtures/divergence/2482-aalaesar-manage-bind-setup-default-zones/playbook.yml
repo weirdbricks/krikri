@@ -1,0 +1,27 @@
+---
+# aalaesar.manage-bind's tasks/install_bind.yml "Setup default zones" task,
+# verbatim apart from its loop, destination and owner/group: the round's host
+# already had BIND's own copies of the other five zone files, so only db.root
+# reached the validator, and /usr/sbin/named-checkzone was not installed there
+# (issue #2482). The chown the role does first needs root, which a corpus case
+# cannot ask for, and it runs before the validation that this case pins.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}/work"
+  tasks:
+    - name: Create this case's scratch directory
+      ansible.builtin.file:
+        path: "{{ work }}"
+        state: directory
+        mode: "0755"
+
+    - name: Setup default zones
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/files/{{ item }}"
+        dest: "{{ work }}/{{ item }}"
+        mode: 0644
+        force: no
+        validate: "/usr/sbin/named-checkzone {{ item }} %s"
+      with_items:
+        - db.root

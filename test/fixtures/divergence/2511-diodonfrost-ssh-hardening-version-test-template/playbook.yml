@@ -1,0 +1,41 @@
+---
+# Issue #2511: diodonfrost.ssh_hardening's "Configfile openssh-server" task
+# (roles/diodonfrost.ssh_hardening/tasks/sshd.yml:11, copied verbatim below,
+# notify: dropped with the handler it would have called - the render fails
+# long before any change could notify it) rendering the role's own
+# templates/sshd_config.j2 (byte for byte).
+#
+# The role registers `openssh_version` from `ssh -V 2>&1 | sed -r ...`, and
+# the value this host produced leaves the banner's leading word in front of
+# the version, so LooseVersion compares that word (a str) against the
+# operator's '7.5' (an int) and the version test raises Python's
+# "'<' not supported between instances of 'str' and 'int'".
+#
+# The task's owner/group/dest never come into play: the render fails on the
+# controller before anything is written.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    sshd_config: /etc/ssh/sshd_config
+    sshd_config_owner: root
+    sshd_config_group: root
+    sshd_port: "22"
+    sshd_listening_address:
+      - 0.0.0.0
+    sshd_protocol_version: "2"
+    sshd_host_key_files: []
+    openssh_ciphers: []
+    openssh_macs: []
+    openssh_kexalgorithms: []
+    sshd_privilege_separation_59: "sandbox"
+    sshd_privilege_separation_53: "yes"
+    openssh_version:
+      stdout: "OpenSSH_8.7p1, OpenSSL 3.0.7 1 Nov 2022"
+  tasks:
+    - name: Configfile openssh-server
+      template:
+        src: sshd_config.j2
+        dest: "{{ sshd_config }}"
+        owner: "{{ sshd_config_owner }}"
+        group: "{{ sshd_config_group }}"
+        mode: 0600

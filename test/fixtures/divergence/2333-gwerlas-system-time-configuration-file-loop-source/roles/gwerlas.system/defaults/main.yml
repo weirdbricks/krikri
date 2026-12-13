@@ -1,0 +1,7 @@
+---
+# The role defaults the task reads. `system_manage_time` is the role's own
+# `{{ not in_container }}` flag in fact-flipping form (defaults/main/
+# feature-flipping.yml:6); it is pinned true here because the trimmed role
+# carries no fact gathering to derive `in_container` from.
+system_manage_time: true
+system_time_servers: []

@@ -1,0 +1,58 @@
+
+PLAY [ezamriy.epel] ************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [ezamriy.epel : Checking epel-release installation status] ****************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'rpm'
+Origin: <WORK>/roles/ezamriy.epel/tasks/main.yml:2:3
+
+1 ---
+2 - name: Checking epel-release installation status
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "rpm -q epel-release", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ezamriy.epel : Downloading epel-release-latest-7.noarch.rpm] *************
+skipping: [localhost]
+
+TASK [ezamriy.epel : Installing epel-release-latest-7.noarch.rpm] **************
+skipping: [localhost]
+
+TASK [ezamriy.epel : Deleting downloaded epel-release-latest-7.noarch.rpm] *****
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=1   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/ezamriy.epel/vars/main.yml:3:20
+
+1 ---
+2 epel_gpg_key_url: "http://dl.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-{{ ansible_distribution_major_version }}"
+3 epel_release_file: "epel-release-latest-{{ ansible_distribution_major_version }}.noarch.rpm"
+                     ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/ezamriy.epel/tasks/main.yml:21:9
+
+19     file: path="/tmp/{{ epel_release_file }}" state=absent
+20
+21   when: "{{ epel_installed.rc != 0 and ansible_distribution_major_version == '5' }}"
+           ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: Conditionals should not be surrounded by templating delimiters such as {{ }} or {% %}. This feature will be removed from ansible-core version 2.23.
+Origin: <WORK>/roles/ezamriy.epel/tasks/main.yml:21:9
+
+19     file: path="/tmp/{{ epel_release_file }}" state=absent
+20
+21   when: "{{ epel_installed.rc != 0 and ansible_distribution_major_version == '5' }}"
+           ^ column 9
+

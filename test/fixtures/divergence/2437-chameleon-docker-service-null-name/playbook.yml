@@ -1,0 +1,22 @@
+---
+# Issue #2437: chameleon.docker_service's "Ensure service is started and
+# enabled" (tasks/main.yml:28) - the task real ansible failed at in the
+# round's warm phase (its handlers/main.yml "restart service" is the same
+# shape and failed the cold phase).
+#
+# The task is the role's, with `become` dropped (a corpus case runs
+# unprivileged). `service_name` is the role's own default
+# (defaults/main.yml:2 - a bare `service_name:`, i.e. null), so
+# `name: "{{ service_name }}"` is a whole-span template over a null
+# variable, exactly as it rendered in the round: Python None.
+- name: Ensure service is started and enabled
+  hosts: localhost
+  gather_facts: false
+  vars:
+    service_name:
+  tasks:
+    - name: Ensure service is started and enabled
+      ansible.builtin.systemd_service:
+        name: "{{ service_name }}"
+        enabled: true
+        state: started

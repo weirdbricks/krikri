@@ -1,0 +1,103 @@
+---
+
+# deprecated
+- name: enable built-in redhat repos
+  ansible.builtin.command: subscription-manager config --rhsm.manage_repos=1
+  changed_when: true
+  ignore_errors: true
+
+- name: register
+  block:
+    - name: register with rhn
+      redhat_subscription:
+        state: present
+        username: "{{ rhn_username }}"
+        password: "{{ rhn_password }}"
+        auto_attach: "{{ rhn_auto_attach }}"
+        pool: "{{ rhn_pool }}"
+        force_register: "{{ rhn_force_register }}"
+      register: register_rhn
+      until: register_rhn is success
+      delay: 3
+      retries: 5
+      when:
+        - rhn_username is defined
+        - rhn_password is defined
+        - rhn_subscription is defined or (rhn_subscription is undefined and rhn_auto_attach|bool)
+
+  rescue:
+    - name: clean rhn registration if available
+      ansible.builtin.command: subscription-manager clean
+      changed_when: true
+      ignore_errors: true
+
+    - name: register with rhn
+      ansible.builtin.command: subscription-manager register --username {{ rhn_username }} --password {{ rhn_password }}
+      ignore_errors: true
+      changed_when: true
+      no_log: true
+      when:
+        - rhn_username is defined
+        - rhn_password is defined
+
+    - name: auto attach subscription
+      ansible.builtin.command: subscription-manager attach --auto
+      ignore_errors: true
+      changed_when: true
+      when: rhn_auto_attach|bool
+
+    - name: pool id
+      block:
+        - name: get pool id
+          ansible.builtin.shell: >
+            subscription-manager list
+            --all --available --matches "{{ rhn_subscription }}"
+            --pool-only | {{ rhn_pool_order }}
+          register: pool_id
+          until: pool_id is success
+          retries: 3
+          delay: 5
+          ignore_errors: true
+          changed_when: false
+
+        - name: debug pool id
+          ansible.builtin.debug:
+            msg: "{{ pool_id.stdout }}"
+
+        - name: add pool
+          ansible.builtin.command: subscription-manager attach --pool={{ pool_id.stdout }}
+          register: add_pool
+          until: add_pool is success
+          retries: 3
+          delay: 5
+          ignore_errors: true
+          changed_when: true
+          when:
+            - pool_id is succeeded
+            - pool_id.stdout | length > 0
+      when:
+        - not rhn_auto_attach|bool
+        - rhn_subscription is defined
+
+- name: enable repositories
+  block:
+    - name: enable repositories
+      rhsm_repository:
+        name: "{{ repo_channels }}"
+        purge: true
+
+  rescue:
+    - name: enable repositories
+      ansible.builtin.command: |
+        subscription-manager repos --disable "*" --enable={{ repo_channels | join(' --enable=') }}
+      when: rhn_subscription is defined
+      register: task_result
+      until: task_result is succeeded
+      retries: 3
+      delay: 5
+      changed_when: true
+
+- name: ensure yum-utils package present
+  ansible.builtin.yum:
+    name: yum-utils
+    state: present

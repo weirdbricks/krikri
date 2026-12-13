@@ -1,0 +1,53 @@
+
+PLAY [postgresql_privs review cases] *******************************************
+
+TASK [missing login_db and roles] **********************************************
+[ERROR]: Task failed: Module failed: missing required arguments: login_db, roles
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: missing login_db and roles
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: login_db, roles"}
+...ignoring
+
+TASK [bogus privs against unreachable server] **********************************
+[ERROR]: Task failed: Module failed: unable to connect to database: connection to server at "127.0.0.1", port 13399 failed: Connection refused
+	Is the server running on that host and accepting TCP/IP connections?
+
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: bogus privs against unreachable server
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database: connection to server at \"127.0.0.1\", port 13399 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\n"}
+...ignoring
+
+TASK [schema not allowed for database] *****************************************
+[ERROR]: Task failed: Module failed: Argument "schema" is not allowed for type "database".
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29
+30     - name: schema not allowed for database
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Argument \"schema\" is not allowed for type \"database\"."}
+...ignoring
+
+TASK [debug results] ***********************************************************
+ok: [localhost] => {
+    "msg": [
+        "missing required arguments: login_db, roles",
+        "unable to connect to database: connection to server at \"127.0.0.1\", port 13399 failed: Connection refused\n\tIs the server running on that host and accepting TCP/IP connections?\n",
+        "Argument \"schema\" is not allowed for type \"database\"."
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

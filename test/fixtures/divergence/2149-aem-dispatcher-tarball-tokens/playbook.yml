@@ -1,0 +1,49 @@
+---
+# wcm_io_devops.aem_dispatcher tasks/tarball_name.yml's three variable writes,
+# verbatim from the round's checkout. The role's own `shell: apachectl -v` is
+# the only task above them that needs a host - it just feeds apache_version -
+# so the play starts at "Build Dispatcher filename tokens" with the role's own
+# values supplied as play vars instead.
+#
+# The round diverged on these two writes' fact reads: the token list's fifth
+# leaf is a CONDITIONAL handing `ansible_architecture` through, which real
+# tags as the fact's own value, so the list `+` hands the tag on and both the
+# self-referencing rewrite (line 32) and the join (line 37) print the
+# INJECT_FACTS_AS_VARS deprecation again.
+- hosts: local
+  gather_facts: true
+  vars:
+    apache_version: "2.4.62"
+    aem_dispatcher_version: "4.3.3"
+    aem_dispatcher_libssl_version: "1.1.1w"
+    aem_dispatcher_ssl_support: true
+  tasks:
+    - name: Build Dispatcher filename tokens from environment.
+      set_fact:
+        aem_dispatcher_tarball_tokens:
+          - "dispatcher"
+          - "{{ aem_dispatcher_version }}"
+          - "apache{{ apache_version | regex_replace('(\\d+\\.\\d+).*', '\\1') }}"
+          - "{{ ansible_system | lower }}"
+          - "{{ ansible_architecture if aem_dispatcher_version is version('4.3.3', '>=')
+            else ansible_architecture | regex_replace('_', '-') }}"
+
+    - name: Create SSL token name from used libssl version.
+      set_fact:
+        aem_dispatcher_ssl_token: "{{ 'ssl' + aem_dispatcher_libssl_version | regex_replace('(\\d+\\.\\d+).*', '\\1')
+          if aem_dispatcher_version is version('4.3.3', '>=')
+          else 'ssl' }}"
+      when: aem_dispatcher_ssl_support
+
+    - name: Add SSL token to filename tokens.
+      set_fact:
+        aem_dispatcher_tarball_tokens: "{{ aem_dispatcher_tarball_tokens + [aem_dispatcher_ssl_token] }}"
+      when: aem_dispatcher_ssl_support
+
+    - name: Build dispatcher tarball name.
+      set_fact:
+        aem_dispatcher_tarball_name: "{{ aem_dispatcher_tarball_tokens | join('-') }}.tar.gz"
+
+    - name: Use the dispatcher tarball name.
+      debug:
+        msg: "the dispatcher tarball name was built"

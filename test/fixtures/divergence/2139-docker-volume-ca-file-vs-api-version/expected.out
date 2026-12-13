@@ -1,0 +1,18 @@
+
+PLAY [Krikri-playbook-generator: multi-task #12.0] *****************************
+
+TASK [Docker_volume #12.0] *****************************************************
+[ERROR]: Task failed: Module failed: Error connecting: invalid version number 'aoehtr'
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: 'Docker_volume #12.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error connecting: invalid version number 'aoehtr'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

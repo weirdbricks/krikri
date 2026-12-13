@@ -1,0 +1,28 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [aalaesar.install_nextcloud : [ENV] controls nextcloud_trusted_domain type] ***
+skipping: [localhost]
+
+TASK [aalaesar.install_nextcloud : [ENV] - Read the trusted domain] ************
+ok: [localhost] => {
+    "msg": "floridian-goat"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/aalaesar.install_nextcloud/defaults/main.yml:5:5
+
+3 # members are still-templated fact reads.
+4 nextcloud_trusted_domain:
+5   - "{{ ansible_fqdn }}"
+      ^ column 5
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

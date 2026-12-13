@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [azavea.java : Add OpenJDK PPA] *******************************************
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in template: No filter named 'version_compare'.
+
+Task failed.
+Origin: <WORK>/roles/azavea.java/tasks/openjdk.yml:2:3
+
+1 ---
+2 - name: Add OpenJDK PPA
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in template: No filter named 'version_compare'.
+Origin: <WORK>/roles/azavea.scala/meta/main.yml:17:9
+
+15   - { role: "azavea.java",
+16       when:
+17         "{{ ansible_distribution_version | version_compare('16.04','<') }}" }
+           ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Syntax error in template: No filter named 'version_compare'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/roles/azavea.java/tasks/openjdk.yml:3:3
+
+1 ---
+2 - name: Add OpenJDK PPA
+3   apt_repository: repo='ppa:openjdk-r/ppa'
+    ^ column 3
+
+[DEPRECATION WARNING]: apt_repository has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/roles/azavea.java/tasks/oracle.yml:3:3
+
+1 ---
+2 - name: Configure the WebUpd8 repository
+3   apt_repository: repo="ppa:webupd8team/java" state=present
+    ^ column 3
+

@@ -1,0 +1,1861 @@
+require "json"
+require "krikri-jinja/krikri_jinja"
+require "./plugin_failure"
+require "./variable_substitutor/filter_core"
+require "./ipaddr_core"
+require "./crypto_filter_core"
+require "./jmespath"
+require "./python_lookup_runner"
+require "./python_test_runner"
+require "./jinja_host_context"
+require "./variable_substitutor/filter_engine"
+require "./py_random"
+require "./vault"
+require "./task_executor/result_display"
+require "./krikri_jinja_lookups"
+require "./jinja_datetime"
+
+module KrikriJinja
+  # ansible-core's AnsibleEnvironment is built WITH its None->'' finalize, so
+  # every `{{ }}` node it compiles renders through it - a macro body's own
+  # nodes included.
+  ANSIBLE_OUTPUT_FINALIZE = ->(value : AnyValue) { Krikri::KrikriJinjaFilters.ansible_finalize(value) }
+
+  class MacroCallable
+    # ansible-core 2.19's AnsibleEnvironment.concat returns None for a body
+    # that emitted no nodes, so a macro whose output is entirely trimmed away
+    # yields None rather than '' (`{{ m() | indent(2) }}` then fails with
+    # "unsupported operand type(s) for +=: 'NoneType' and 'str'").
+    def call(args : Array(AnyValue), kwargs : Hash(String, AnyValue), ctx : Context) : AnyValue
+      result = previous_def
+      raw = result.raw
+      if (raw.is_a?(String) && raw.empty?) || (raw.is_a?(Markup) && raw.value.empty?)
+        AnyValue.new(nil)
+      else
+        result
+      end
+    end
+  end
+
+  class Evaluator
+    # A macro body is rendered by an evaluator the engine builds WITHOUT its
+    # host engine (MacroCallable#call, which passes neither engine nor the
+    # caller's finalize), so a None coming back from a macro call reached
+    # `{{ }}` unfinalized there and printed as Python's repr: the "None" line
+    # jonaspammer.apache2 wrote into its vhosts.conf, where real ansible wrote
+    # an empty line and `apache2ctl -t` passed (#2205). Real ansible carries
+    # the finalize on the environment itself, so every output node has it.
+    def initialize(@ctx, engine : Engine? = nil, buf : ::IO? = nil)
+      previous_def
+      @engine.finalize = ANSIBLE_OUTPUT_FINALIZE if @engine.finalize.nil?
+    end
+  end
+end
+
+module Krikri
+  # Ansible's own filters, registered directly on the krikri-jinja engine
+  # shared by the module-level `render` / `evaluate_expression` helpers, so
+  # expression evaluation and template rendering resolve the same names with
+  # the same semantics. This is the first batch: the filters whose behavior is
+  # pure value shaping and is already implemented against JSON::Any in
+  # FilterCore, with no Ansible-lookup or register-result dependencies.
+  module KrikriJinjaFilters
+    # Real Python/Jinja2 truthiness over JSON values: `false`, `0`, null,
+    # undefined, the empty string, and empty collections are falsy.
+    def self.py_truthy(value : JSON::Any) : Bool
+      case raw = value.raw
+      when Nil          then false
+      when Bool         then raw
+      when Int64, Int32 then raw != 0
+      when Float64      then raw != 0.0
+      when String       then !raw.empty?
+      when Array        then !raw.empty?
+      when Hash         then !raw.empty?
+      else                   true
+      end
+    end
+
+    def self.any_list(items : Array(String)) : Array(JSON::Any)
+      items.map { |item| JSON::Any.new(item) }
+    end
+
+    # YAML documents carry no JSON typing, so convert structurally rather
+    # than round-tripping through JSON text.
+    def self.yaml_to_json(node : YAML::Any) : JSON::Any
+      case raw = node.raw
+      when Nil     then JSON::Any.new(nil)
+      when Bool    then JSON::Any.new(raw)
+      when Int64   then JSON::Any.new(raw)
+      when Float64 then JSON::Any.new(raw)
+      when String  then JSON::Any.new(raw)
+      when Array   then JSON::Any.new(raw.map { |item| yaml_to_json(item) })
+      when Hash    then JSON::Any.new(raw.to_h { |key, item| {key.to_s, yaml_to_json(item)} })
+      else              JSON::Any.new(node.to_s)
+      end
+    end
+
+    # Role-local `filter_plugins/*.py` define filters on the controller at
+    # run time, so they are resolved per render (the rendering scope decides
+    # which role's plugin directory applies) and registered on that render's
+    # own engine.
+    def self.ensure_python_filter(name : String, vars : Hash(String, JSON::Any),
+                                  engine : KrikriJinja::Engine) : Bool
+      role_path = vars["role_path"]?.try(&.as_s?)
+      playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
+      return false unless PythonFilterRunner.defines_filter?(name, PythonFilterRunner.find_sources(role_path, playbook_dir))
+
+      engine.register_json_filter(name) do |value, args, kwargs|
+        sources = PythonFilterRunner.find_sources(
+          vars["role_path"]?.try(&.as_s?), vars["playbook_dir"]?.try(&.as_s?)
+        )
+        if sources.empty? || !PythonFilterRunner.defines_filter?(name, sources)
+          raise KrikriJinja::TemplateError.new("No filter named '#{name}'.", 0)
+        end
+        PythonFilterRunner.call_filter(name, sources, value, args, kwargs, vars)
+      end
+      true
+    end
+
+    # Role-local `test_plugins/*.py` define tests on the controller at run
+    # time, so they are resolved per render (the rendering scope decides
+    # which role's plugin directory applies) and registered on that render's
+    # own engine - the test-side twin of #ensure_python_filter (Aisbergg.
+    # networkmanager's `value is list`, round 2300110).
+    def self.ensure_python_test(name : String, vars : Hash(String, JSON::Any),
+                                engine : KrikriJinja::Engine) : Bool
+      role_path = vars["role_path"]?.try(&.as_s?)
+      playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
+      return false unless PythonTestRunner.defines_test?(name, PythonTestRunner.find_sources(role_path, playbook_dir))
+
+      engine.register_json_test(name) do |value, args, kwargs|
+        sources = PythonTestRunner.find_sources(
+          vars["role_path"]?.try(&.as_s?), vars["playbook_dir"]?.try(&.as_s?)
+        )
+        if sources.empty? || !PythonTestRunner.defines_test?(name, sources)
+          raise KrikriJinja::TemplateError.new("No test named '#{name}'.", 0)
+        end
+        py_truthy(PythonTestRunner.call_test(name, sources, value, args, kwargs, vars))
+      end
+      true
+    end
+
+    private def self.subelements_walk(elements : Array(JSON::Any), fields : Array(String),
+                                      skip_missing : Bool, results : Array(JSON::Any)) : Nil
+      field = fields[0]? || return
+      elements.each do |element|
+        found = element.as_h?.try(&.[field]?)
+        unless found
+          next if skip_missing
+          raise KrikriJinja::TemplateError.new("subelements: element missing key '#{field}': #{element.to_json}", 0)
+        end
+        if fields.size > 1
+          subelements_walk(found.as_a? || [] of JSON::Any, fields[1..], skip_missing, results)
+        elsif items = found.as_a?
+          items.each { |item| results << JSON::Any.new([element, item]) }
+        else
+          results << JSON::Any.new([element, found])
+        end
+      end
+    end
+
+    # Shared-engine twin of #ensure_python_filter, for the `{{ }}` expression
+    # path: the filter is registered once on the process-wide default engine,
+    # so it must resolve the rendering scope's plugin sources and variables
+    # from each call's host context, never from the scope that happened to
+    # register it (a later role would otherwise dispatch to the wrong
+    # role's plugin file).
+    def self.ensure_shared_python_filter(name : String, vars : Hash(String, JSON::Any)) : Bool
+      role_path = vars["role_path"]?.try(&.as_s?)
+      playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
+      return false unless PythonFilterRunner.defines_filter?(name, PythonFilterRunner.find_sources(role_path, playbook_dir))
+
+      KrikriJinja.register_default_filter(name) do |value, args, kwargs, ctx|
+        host = ctx.host_context
+        scope = host.is_a?(Krikri::JinjaHostContext) ? host.vars : {} of String => JSON::Any
+        sources = PythonFilterRunner.find_sources(
+          scope["role_path"]?.try(&.as_s?), scope["playbook_dir"]?.try(&.as_s?)
+        )
+        if sources.empty? || !PythonFilterRunner.defines_filter?(name, sources)
+          raise KrikriJinja::TemplateError.new("No filter named '#{name}'.", 0)
+        end
+        KrikriJinja.from_json_any(PythonFilterRunner.call_filter(
+          name, sources, KrikriJinja.to_json_any(value),
+          args.map { |arg| KrikriJinja.to_json_any(arg) },
+          kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }, scope
+        ))
+      end
+      true
+    end
+
+    # The filter name a krikri-jinja "unknown filter" error names, if any.
+    def self.unknown_filter_name(error : KrikriJinja::TemplateError) : String?
+      message = error.message || return nil
+      return nil unless message.includes?("unknown filter")
+      message.split('"')[1]?
+    end
+
+    # The test name a krikri-jinja "unknown test" error names, if any -
+    # the test-side twin of #unknown_filter_name.
+    def self.unknown_test_name(error : KrikriJinja::TemplateError) : String?
+      message = error.message || return nil
+      return nil unless message.includes?("unknown test")
+      message.split('"')[1]?
+    end
+
+    # Shared-engine twin of #ensure_python_test, for the `{{ }}` expression
+    # path: the test is registered once on the process-wide default engine,
+    # so it must resolve the rendering scope's plugin sources and variables
+    # from each call's host context, never from the scope that happened to
+    # register it (a later role would otherwise dispatch to the wrong role's
+    # plugin file). Mirrors #ensure_shared_python_filter.
+    def self.ensure_shared_python_test(name : String, vars : Hash(String, JSON::Any)) : Bool
+      role_path = vars["role_path"]?.try(&.as_s?)
+      playbook_dir = vars["playbook_dir"]?.try(&.as_s?)
+      return false unless PythonTestRunner.defines_test?(name, PythonTestRunner.find_sources(role_path, playbook_dir))
+
+      KrikriJinja.register_default_test(name) do |value, args, kwargs, ctx|
+        host = ctx.host_context
+        scope = host.is_a?(Krikri::JinjaHostContext) ? host.vars : {} of String => JSON::Any
+        sources = PythonTestRunner.find_sources(
+          scope["role_path"]?.try(&.as_s?), scope["playbook_dir"]?.try(&.as_s?)
+        )
+        if sources.empty? || !PythonTestRunner.defines_test?(name, sources)
+          raise KrikriJinja::TemplateError.new("No test named '#{name}'.", 0)
+        end
+        py_truthy(PythonTestRunner.call_test(
+          name, sources, KrikriJinja.to_json_any(value),
+          args.map { |arg| KrikriJinja.to_json_any(arg) },
+          kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }, scope
+        ))
+      end
+      true
+    end
+
+    # Python's type name for a JSON value, as Ansible's error messages
+    # report it.
+    def self.py_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when String  then "str"
+      when Array   then "list"
+      else              "dict"
+      end
+    end
+
+    # Ansible's `bool` filter (ansible/plugins/filter/core.py's to_bool):
+    # strings are lowercased and ints stringified before matching the fixed
+    # true/false keyword sets - bools are ints in Python, so `str(True)`
+    # lands on "true" - and anything else is matched as the raw object in
+    # `v in {set}` / `v == 1`, where only a float equal to 1 satisfies the
+    # fallback (1.0 -> True) and a list raises TypeError in the set
+    # membership check (caught as False). Every value that reaches the
+    # fallback instead of an early keyword return ALSO emits core's
+    # deprecation (removed in ansible-core 2.23), observed against real
+    # ansible-playbook 2.19: `{{ 1 | bool }}` -> True, `{{ 1.0 | bool }}`
+    # -> True with "coerced invalid value 1.0 (float)".
+    TRUE_KEYWORDS  = {"yes", "on", "true", "1"}
+    FALSE_KEYWORDS = {"no", "off", "false", "0"}
+
+    def self.ansible_bool(value : JSON::Any) : Bool
+      raw = value.raw
+      keyword = case raw
+                when String      then raw.downcase
+                when Int64, Bool then raw.to_s.downcase
+                end
+      if keyword
+        # Bools and recognized keyword spellings return early, never warn.
+        return true if TRUE_KEYWORDS.includes?(keyword)
+        return false if FALSE_KEYWORDS.includes?(keyword)
+      end
+      # Fallback: only a float equal to 1 is truthy (`v == 1`); strings,
+      # other ints (2 | bool is False), None, lists and dicts are False.
+      result = raw.is_a?(Float64) && raw == 1.0
+      ResultDisplay.emit_core_deprecation(
+        "The `bool` filter coerced invalid value #{ResultDisplay.python_repr(value)} " \
+        "(#{py_type_name(value)}) to #{result ? "True" : "False"}. " \
+        "This feature will be removed from ansible-core version 2.23."
+      )
+      result
+    end
+
+    # The engine hands native filters boxed AnyValue payloads (Markup,
+    # Undefined, tuples) that py_type_name's JSON::Any input can't carry, so
+    # an error raised from a native filter needs its own mapping to the
+    # Python type name ansible-core would report for the same value.
+    private def self.py_raw_type_name(raw) : String
+      case raw
+      when Nil                     then "NoneType"
+      when Bool                    then "bool"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when String                  then "str"
+      when Array                   then "list"
+      when Hash                    then "dict"
+      when KrikriJinja::TupleValue then "tuple"
+      else                              raw.class.to_s
+      end
+    end
+
+    # jinja2's default()/d() take (value, default_value, boolean): ansible
+    # validates that THIRD parameter as a real bool before doing anything
+    # else (`validate_arg_type('boolean', boolean, bool)` is ansible_default's
+    # first statement), so a role that writes its intended fallback in that
+    # slot fails the task with the argument's own Python type name instead of
+    # rendering the empty-string fallback. Re-registering the engine's own
+    # block on top of itself adds that check while every other call keeps the
+    # builtin's undefined/falsy semantics (issue #2487).
+    private def self.override_default_filter(name : String) : Nil
+      builtin = KrikriJinja.default_engine.filters[name]?
+      return unless builtin
+      KrikriJinja.register_default_filter(name) do |value, args, kwargs, ctx|
+        boolean = kwargs["boolean"]? || args[1]? || KrikriJinja::AnyValue.new(false)
+        unless boolean.raw.is_a?(Bool)
+          raise KrikriJinja::TemplateError.new(
+            "The filter plugin '#{default_plugin_name(name)}' failed: " \
+            "#{default_boolean_failure(boolean.raw)}", 0)
+        end
+        builtin.call(value, args, kwargs, ctx)
+      end
+    end
+
+    # ansible names the plugin by the spelling the caller wrote, an alias
+    # included (`| d('', 'x')` reports 'ansible.builtin.d', live-verified vs
+    # 2.21.6).
+    private def self.default_plugin_name(name : String) : String
+      name.includes?('.') ? name : "ansible.builtin.#{name}"
+    end
+
+    # validate_arg_type's two spellings: an Undefined Marker trips before the
+    # type name is ever appended, so that branch has no "not ..." suffix.
+    private def self.default_boolean_failure(raw) : String
+      return "The 'boolean' argument must be of type 'bool'." if raw.is_a?(KrikriJinja::Undefined)
+      "The 'boolean' argument must be of type 'bool', not '#{py_raw_type_name(raw)}'."
+    end
+
+    # Python's `str()` of a JSON value, for tests that read their operand as
+    # text (path and pattern tests).
+    def self.py_str(value : JSON::Any) : String
+      case raw = value.raw
+      when String         then raw
+      when Nil            then "None"
+      when Bool           then raw ? "True" : "False"
+      when Int64, Float64 then raw.to_s
+      else                     value.to_json
+      end
+    end
+
+    # ansible-core's mandatory() uses its msg argument verbatim when it is
+    # truthy, and otherwise quotes the UNDEFINED variable's name - for a
+    # missing attribute that is the attribute, not the root object
+    # (`d.nope` reports "'nope'", live-verified vs 2.21.6).
+    private def self.mandatory_message(undefined : KrikriJinja::Undefined,
+                                       msg : KrikriJinja::AnyValue?) : String
+      if (given = msg.try(&.raw)) &&
+         !(given.nil? || given == false || (given.is_a?(String) && given.empty?))
+        return given.to_s
+      end
+      "Mandatory variable '#{mandatory_undefined_name(undefined)}' not defined."
+    end
+
+    # The name to quote: the undefined's own, or - for a deferred leaf the
+    # template scope loaded with a full message as its hint - the name that
+    # hint names.
+    private def self.mandatory_undefined_name(undefined : KrikriJinja::Undefined) : String
+      if (name = undefined.name)
+        return name
+      end
+      if (hint = undefined.hint) && (match = hint.match(/\A'([^']*)' is undefined\z/))
+        return match[1]
+      end
+      "value"
+    end
+
+    # LooseVersion component parse for the `version` test -
+    # ansible-core's version comparison walks distutils LooseVersion's
+    # component list: digit runs become ints, [a-z]+ runs stay strings,
+    # literal dots are kept as components, and EVERYTHING else is
+    # dropped. List comparison: prefix-exhaustion is less, and the first
+    # int-vs-str mismatch is a TypeError ("'<' not supported between
+    # instances of 'str' and 'int'" - always '<', Python list ordering
+    # bottoms out in __lt__ no matter which operator was asked for).
+    def self.loose_version_components(s : String) : Array(Int64 | String)
+      parts = [] of Int64 | String
+      s.scan(/\d+|[a-z]+|\./).each do |match|
+        text = match[0]
+        parts << (text.matches?(/\d+/) ? text.to_i64 : text)
+      end
+      parts
+    end
+
+    def self.compare_versions(a : String, b : String) : Int32
+      a_parts = loose_version_components(a)
+      b_parts = loose_version_components(b)
+      Math.max(a_parts.size, b_parts.size).times do |i|
+        x = a_parts[i]?
+        y = b_parts[i]?
+        return -1 if x.nil?
+        return 1 if y.nil?
+        x_int = x.is_a?(Int64)
+        y_int = y.is_a?(Int64)
+        cmp = if x_int == y_int
+                x_int ? (x.as(Int64) <=> y.as(Int64)) : (x.as(String) <=> y.as(String))
+              else
+                raise KrikriJinja::TemplateError.new(
+                  "Version comparison failed: '<' not supported between instances of '#{x_int ? "int" : "str"}' and '#{y_int ? "int" : "str"}'", 0
+                )
+              end
+        return cmp unless cmp == 0
+      end
+      0
+    end
+
+    def self.version_test(target : String, compare_to : String, operator : String) : Bool
+      cmp = compare_versions(target, compare_to)
+      case operator
+      when "==", "=", "eq"  then cmp == 0
+      when "!=", "<>", "ne" then cmp != 0
+      when "<", "lt"        then cmp < 0
+      when "<=", "le"       then cmp <= 0
+      when ">", "gt"        then cmp > 0
+      when ">=", "ge"       then cmp >= 0
+      else                       false
+      end
+    end
+
+    # A registered async/connection result's integer-or-bool flag.
+    def self.async_field_truthy?(value : JSON::Any, field : String) : Bool
+      case raw = value.as_h?.try(&.[field]?).try(&.raw)
+      when Bool         then raw
+      when Int64, Int32 then raw != 0
+      else                   false
+      end
+    end
+
+    def self.mountpoint?(path : String) : Bool
+      Process.run("mountpoint", ["-q", path]).success?
+    rescue
+      false
+    end
+
+    URN_PATTERN = /^urn:[a-zA-Z0-9][a-zA-Z0-9-]{0,31}:[a-zA-Z0-9()+,\-.:=@;$_!*'%\/?#]+$/i
+    URL_PATTERN = /\A[a-zA-Z][a-zA-Z0-9+.\-]*:\/\/\S+\z/
+
+    # Ansible's own tests (ansible.builtin), which Jinja2 does not ship.
+    def self.register_tests : Nil
+      {"version", "version_compare"}.each do |test_name|
+        # Raw-value registration instead of register_default_json_test: the
+        # JSON wrapper coerces a lenient Undefined operand to null, so the test
+        # could only report it as "Input version value cannot be empty". Real
+        # ansible-playbook 2.19 names the missing variable instead: for
+        # "{{ dirsrv_package_version is version('1.4.0', '<') }}" with the
+        # variable never set it fails with "'dirsrv_package_version' is
+        # undefined". Returning false here lets the lenient evaluation finish so
+        # the strict-undefined probe raises that named message; a variable
+        # deliberately defined as null still gets "Input version value cannot be
+        # empty", as in Ansible.
+        KrikriJinja.register_default_test(test_name) do |raw_value, raw_args, raw_kwargs, _ctx|
+          next false if raw_value.raw.is_a?(KrikriJinja::Undefined)
+          value = KrikriJinja.to_json_any(raw_value)
+          args = raw_args.map { |arg| KrikriJinja.to_json_any(arg) }
+          kwargs = raw_kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
+          begin
+            # The same kwargs semantics as the `when:`-side evaluator
+            # (conditional_evaluator.cr's evaluate_version_test, which owns
+            # the full validation-order pinning against 2.19.11): trailing
+            # strict=/version_type= kwargs select the comparison scheme,
+            # positionals past the operator bind to strict/version_type in
+            # signature order, and the same error wordings apply - kept in
+            # sync here because a version test inside a template FILE takes
+            # this path, not the conditional one.
+            fail_test = ->(inner : String) {
+              raise KrikriJinja::TemplateError.new(
+                PluginFailure.message("test", "ansible.builtin.#{test_name}", inner), 0
+              )
+            }
+            unknown = kwargs.keys.find { |k| !{"operator", "version", "strict", "version_type"}.includes?(k) }
+            fail_test.call("version_compare() got an unexpected keyword argument '#{unknown}'") if unknown
+            compare_to = args[0]? || kwargs["version"]?
+            fail_test.call("version_compare() got multiple values for argument 'version'") if args[0]? && kwargs.has_key?("version")
+            if compare_to.nil?
+              fail_test.call("version_compare() missing 1 required positional argument: 'version'")
+            end
+            operator = args[1]? || kwargs["operator"]?
+            fail_test.call("version_compare() got multiple values for argument 'operator'") if args[1]? && kwargs.has_key?("operator")
+            strict = args[2]? || kwargs["strict"]?
+            version_type = args[3]? || kwargs["version_type"]?
+            if args.size > 4
+              fail_test.call("version_compare() takes from 2 to 5 positional arguments but #{args.size + 1} were given")
+            end
+            strict_given = !strict.nil? && !strict.raw.nil?
+            version_type_given = !version_type.nil? && !version_type.raw.nil?
+            fail_test.call("Cannot specify both 'strict' and 'version_type'") if strict_given && version_type_given
+            # ansible's version test hands the operand to `to_text()`, so a
+            # container arrives as Python's `str()` (the value's own repr)
+            # and the comparator raises on its mixed components - a bare
+            # `ansible_version` dict fails the task (timorunge.sssd,
+            # live-verified vs 2.21.6).
+            left = value.raw.is_a?(Hash) || value.raw.is_a?(Array) ? ResultDisplay.python_repr(value) : py_str(value)
+            fail_test.call("Input version value cannot be empty") if left.empty?
+            compare_text = py_str(compare_to)
+            fail_test.call("Version parameter to compare against cannot be empty") if compare_text.empty?
+            mode = "loose"
+            if strict_given && (strict_val = strict) && py_truthy(strict_val)
+              mode = "strict"
+            elsif version_type_given && (version_type_val = version_type)
+              case py_str(version_type_val)
+              when "loose"
+                mode = "loose"
+              when "strict"
+                mode = "strict"
+              when "semver", "semantic"
+                mode = "semver"
+              when "pep440"
+                mode = "pep440"
+              else
+                fail_test.call("Invalid version type (#{py_str(version_type_val)}). Must be one of 'loose', 'strict', 'semver', 'semantic', 'pep440'")
+              end
+            end
+            op_map = {
+              "==" => "eq", "=" => "eq", "eq" => "eq",
+              "<" => "lt", "lt" => "lt",
+              "<=" => "le", "le" => "le",
+              ">" => "gt", "gt" => "gt",
+              ">=" => "ge", "ge" => "ge",
+              "!=" => "ne", "<>" => "ne", "ne" => "ne",
+            }
+            op_text = py_str(operator || JSON::Any.new("eq"))
+            op = op_map[op_text]?
+            unless op
+              fail_test.call("Invalid operator type (#{op_text}). Must be one of '==', '=', 'eq', '<', 'lt', '<=', 'le', '>', 'gt', '>=', 'ge', '!=', '<>', 'ne'")
+            end
+            cmp = case mode
+                  when "strict" then VariableSubstitutor::FilterCore.strict_version_cmp(left, compare_text)
+                  when "semver" then VariableSubstitutor::FilterCore.semver_cmp(left, compare_text)
+                  when "pep440" then VariableSubstitutor::FilterCore.pep440_cmp(left, compare_text)
+                  else               VariableSubstitutor::FilterCore.loose_version_cmp(left, compare_text)
+                  end
+            case op
+            when "eq" then cmp == 0
+            when "ne" then cmp != 0
+            when "lt" then cmp < 0
+            when "le" then cmp <= 0
+            when "gt" then cmp > 0
+            else           cmp >= 0
+            end
+          rescue ex : VariableSubstitutor::FilterCore::VersionCompareError
+            raise KrikriJinja::TemplateError.new(
+              PluginFailure.message("test", "ansible.builtin.#{test_name}",
+                "Version comparison failed: #{ex.message}"), 0
+            )
+          end
+        end
+      end
+
+      # `regex`/`search` match anywhere, `match` anchors at the start
+      # (Python's re.search / re.match).
+      {"regex", "search", "match"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) do |value, args, kwargs|
+          pattern = py_str(args[0]? || kwargs["pattern"]? || JSON::Any.new(""))
+          options = Regex::Options::None
+          options |= Regex::Options::IGNORE_CASE if (args[1]? || kwargs["ignorecase"]?).try { |flag| py_truthy(flag) }
+          # Python's re.M (what Ansible's test kwargs build) only moves
+          # ^/$ to line boundaries; `.` must NOT cross newlines. Crystal's
+          # Regex::Options::MULTILINE maps to PCRE MULTILINE|DOTALL (Ruby
+          # semantics), so MULTILINE_ONLY is the Python-equivalent here.
+          options |= Regex::Options::MULTILINE_ONLY if (args[2]? || kwargs["multiline"]?).try { |flag| py_truthy(flag) }
+          # re.match only ever anchors the START of the subject, even under
+          # re.M - an outer `^` would become "any line start" once the
+          # multiline flag is set, so this wrap has to be `\A`.
+          pattern = "\\A(?:#{pattern})" if test_name == "match"
+          !!(py_str(value) =~ VariableSubstitutor::FilterEngine.cached_regex(pattern, options))
+        end
+      end
+
+      KrikriJinja.register_default_json_test("any") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).any? { |item| py_truthy(item) } }
+      KrikriJinja.register_default_json_test("all") { |value, _args, _kwargs| (value.as_a? || [] of JSON::Any).all? { |item| py_truthy(item) } }
+      KrikriJinja.register_default_json_test("truthy") { |value, _args, _kwargs| py_truthy(value) }
+      KrikriJinja.register_default_json_test("falsy") { |value, _args, _kwargs| !py_truthy(value) }
+
+      {"subset", "issubset"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) do |value, args, _kwargs|
+          other = args[0]?.try(&.as_a?) || [] of JSON::Any
+          (value.as_a? || [] of JSON::Any).all? { |item| other.includes?(item) }
+        end
+      end
+      {"superset", "issuperset"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) do |value, args, _kwargs|
+          target = value.as_a? || [] of JSON::Any
+          (args[0]?.try(&.as_a?) || [] of JSON::Any).all? { |item| target.includes?(item) }
+        end
+      end
+
+      # `contains(item)`: Python's `item in value` for the value's shape.
+      KrikriJinja.register_default_json_test("contains") do |value, args, _kwargs|
+        other = args[0]? || JSON::Any.new(nil)
+        case raw = value.raw
+        when Array  then raw.includes?(other)
+        when Hash   then raw.has_key?(py_str(other))
+        when String then raw.includes?(py_str(other))
+        else             false
+        end
+      end
+
+      # Path tests run against the controller's filesystem, like Ansible's
+      # own os.path wrappers.
+      KrikriJinja.register_default_json_test("exists") { |value, _args, _kwargs| File.exists?(py_str(value)) }
+      {"file", "is_file"}.each { |name| KrikriJinja.register_default_json_test(name) { |value, _args, _kwargs| File.file?(py_str(value)) } }
+      {"directory", "is_dir"}.each { |name| KrikriJinja.register_default_json_test(name) { |value, _args, _kwargs| Dir.exists?(py_str(value)) } }
+      KrikriJinja.register_default_json_test("is_abs") { |value, _args, _kwargs| py_str(value).starts_with?("/") }
+      {"link", "is_link"}.each { |name| KrikriJinja.register_default_json_test(name) { |value, _args, _kwargs| File.symlink?(py_str(value)) } }
+      {"mount", "is_mount"}.each { |name| KrikriJinja.register_default_json_test(name) { |value, _args, _kwargs| mountpoint?(py_str(value)) } }
+      KrikriJinja.register_default_json_test("link_exists") { |value, _args, _kwargs| !!File.info?(py_str(value), follow_symlinks: false) }
+      {"same_file", "is_same_file"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) do |value, args, _kwargs|
+          path1 = py_str(value)
+          path2 = py_str(args[0]? || JSON::Any.new(""))
+          File.exists?(path1) && File.exists?(path2) && File.same?(path1, path2)
+        end
+      end
+
+      KrikriJinja.register_default_json_test("vault_encrypted") { |value, _args, _kwargs| Krikri::Vault.encrypted?(py_str(value)) }
+      KrikriJinja.register_default_json_test("vaulted_file") do |value, _args, _kwargs|
+        content = File.read(py_str(value)) rescue nil
+        content ? Krikri::Vault.encrypted?(content) : false
+      end
+
+      KrikriJinja.register_default_json_test("urn") { |value, _args, _kwargs| !!(py_str(value) =~ URN_PATTERN) }
+      {"uri", "url"}.each { |name| KrikriJinja.register_default_json_test(name) { |value, _args, _kwargs| !!(py_str(value) =~ URL_PATTERN) } }
+
+      {"started", "timedout", "unreachable"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) { |value, _args, _kwargs| async_field_truthy?(value, test_name) }
+      end
+      KrikriJinja.register_default_json_test("reachable") { |value, _args, _kwargs| !async_field_truthy?(value, "unreachable") }
+
+      # `abs` is Ansible's path test (os.path.isabs), not a number check:
+      # live-verified, `'/etc/x' is abs` is True and `5 is abs` fails the
+      # task ("expected str, bytes or os.PathLike object, not int").
+      KrikriJinja.register_default_json_test("abs") do |value, _args, _kwargs|
+        unless path = value.as_s?
+          raise KrikriJinja::TemplateError.new(
+            "expected str, bytes or os.PathLike object, not #{value.raw.is_a?(Int64) ? "int" : value.raw.class.name.downcase}", 0
+          )
+        end
+        path.starts_with?("/")
+      end
+      {"isnan", "nan"}.each do |test_name|
+        KrikriJinja.register_default_json_test(test_name) do |value, _args, _kwargs|
+          raw = value.raw
+          raw.is_a?(Float64) && raw.nan?
+        end
+      end
+    end
+
+    # Ansible's finalize for rendered output: None renders as an empty
+    # string and tuples as lists (live-verified: `a{{ none }}b` is "ab",
+    # `{{ d | dictsort }}` inside text is "[['a', 1]]").
+    def self.ansible_finalize(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+      case raw = value.raw
+      when Nil                     then KrikriJinja::AnyValue.new("")
+      when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
+      when Array, Hash             then tuples_to_lists(value)
+      else                              value
+      end
+    end
+
+    private def self.tuples_to_lists(value : KrikriJinja::AnyValue) : KrikriJinja::AnyValue
+      case raw = value.raw
+      when KrikriJinja::TupleValue then KrikriJinja::AnyValue.new(raw.items.map { |item| tuples_to_lists(item) })
+      when Array                   then KrikriJinja::AnyValue.new(raw.map { |item| tuples_to_lists(item) })
+      when Hash                    then KrikriJinja::AnyValue.new(raw.transform_values { |item| tuples_to_lists(item) })
+      else                              value
+      end
+    end
+
+    # jinja2's wordwrap is `"\n".join(textwrap.wrap(...))`. The vendored
+    # shard splits words on its own, which packs lines differently from
+    # textwrap: a space before a split long word stays on its line, and
+    # whitespace at a line end is dropped. So the port below mirrors
+    # textwrap's chunking (wordsep_re) and line-filling rules directly.
+    TEXTWRAP_WS      = "[ \\t\\n\\x0b\\x0c\\r]"
+    TEXTWRAP_WORDSEP = Regex.new(
+      "(" + TEXTWRAP_WS + "+" \
+                          "|(?<=[\\w!\"'&.,?])-{2,}(?=\\w)" \
+                          "|[^ \\t\\n\\x0b\\x0c\\r]+?(?:" \
+                          "-(?:(?<=[^\\d\\W]{2}-)|(?<=[^\\d\\W]-[^\\d\\W]-))(?=[^\\d\\W]-?[^\\d\\W])" \
+                          "|(?=" + TEXTWRAP_WS + "|\\z)" \
+                                                 "|(?<=[\\w!\"'&.,?])(?=-{2,}\\w)" \
+                                                 "))"
+    )
+    TEXTWRAP_WHITESPACE = Regex.new(TEXTWRAP_WS + "+")
+
+    # textwrap's _split: every match is a chunk, and any text between matches
+    # is kept too (re.split does the same), so no input is silently dropped.
+    private def self.textwrap_chunks(text : String, pattern : Regex) : Array(String)
+      chunks = [] of String
+      pos = 0
+      while match = pattern.match(text, pos)
+        start = match.begin(0)
+        chunks << text[pos...start] if start > pos
+        chunks << match[0]
+        pos = match.end(0)
+      end
+      chunks << text[pos..] if pos < text.size
+      chunks
+    end
+
+    # textwrap's _handle_long_word: a chunk wider than the remaining space is
+    # split, filling the current line first. With break_on_hyphens the cut
+    # moves to just after the last hyphen that fits, when a non-hyphen comes
+    # before it.
+    private def self.textwrap_handle_long_word(chunks : Array(String), cur_line : Array(String), cur_len : Int32, width : Int32, break_long_words : Bool, break_on_hyphens : Bool) : Nil
+      space_left = width < 1 ? 1 : width - cur_len
+      if break_long_words
+        chunk = chunks.last
+        cut = space_left
+        if break_on_hyphens && chunk.size > space_left
+          limit = Math.min(space_left, chunk.size) - 1
+          hyphen = limit >= 0 ? (chunk.rindex('-', limit) || -1) : -1
+          cut = hyphen + 1 if hyphen > 0 && chunk[0, hyphen].each_char.any? { |char| char != '-' }
+        end
+        cur_line << chunk[0, cut]
+        chunks[-1] = chunk[cut..]
+      elsif cur_line.empty?
+        cur_line << chunks.pop
+      end
+    end
+
+    # textwrap's _wrap_chunks. Leading whitespace is dropped from every line
+    # after the first, and trailing whitespace from every line.
+    private def self.textwrap_wrap(text : String, width : Int32, break_long_words : Bool, break_on_hyphens : Bool) : Array(String)
+      pattern = break_on_hyphens ? TEXTWRAP_WORDSEP : TEXTWRAP_WHITESPACE
+      chunks = textwrap_chunks(text, pattern).reject(&.empty?).reverse!
+      lines = [] of String
+      until chunks.empty?
+        cur_line = [] of String
+        cur_len = 0
+        chunks.pop if !lines.empty? && chunks.last.strip.empty?
+        while !chunks.empty? && cur_len + chunks.last.size <= width
+          chunk = chunks.pop
+          cur_line << chunk
+          cur_len += chunk.size
+        end
+        if !chunks.empty? && chunks.last.size > width
+          textwrap_handle_long_word(chunks, cur_line, cur_len, width, break_long_words, break_on_hyphens)
+        end
+        cur_line.pop if !cur_line.empty? && cur_line.last.strip.empty?
+        lines << cur_line.join unless cur_line.empty?
+      end
+      lines
+    end
+
+    # The ipaddr family's query/count argument in the core's text form:
+    # real netaddr accepts an int query (`| ansible.utils.ipaddr(1)` =
+    # "the first usable address of the network", live-verified), so the
+    # integer must reach IpAddrCore as "1" text - `&.as_s` on it was the
+    # "Cast from Int64 to String failed" crash of the bersace.dockerdns
+    # round (issue #335).
+    private def self.ipaddr_query_text(arg : JSON::Any?) : String
+      case raw = arg.try(&.raw)
+      when String  then raw
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      else              ""
+      end
+    end
+
+    private def self.ipaddr_query_text?(arg : JSON::Any?) : String?
+      case raw = arg.try(&.raw)
+      when String  then raw
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      end
+    end
+
+    # The community.crypto info filters take PEM TEXT; the collection's own
+    # Python refuses anything else up front with "The <fqcn> input must be a
+    # text type, not <python type>" before it ever looks at the PEM.
+    private def self.crypto_filter_text(value : JSON::Any, name : String) : String
+      value.as_s? || raise KrikriJinja::TemplateError.new(
+        PluginFailure.message("filter", name, "The #{name} input must be a text type"), 0
+      )
+    end
+
+    # ansible-core 2.21's Jinja2Loader re-runs PluginLoader#__init__ with the
+    # loader's own (empty) alias mapping whenever the templating engine is
+    # deep-copied, so Display deprecates the instantiation of BOTH the filter
+    # and test loaders. The ansible.utils filters reach that copy by handing
+    # their parameters to AnsibleArgSpecValidator, whose ValidationResult
+    # deep-copies them: a list/dict argument is ansible's lazy container
+    # wrapper, and its __deepcopy__ copies the templar it carries - with both
+    # Jinja2Loaders hanging off it. Live-verified against ansible-core 2.21.6
+    # with the pinned ansible.utils 6.0.0: a list argument (from a variable or
+    # a template literal) warns, a str/int one never does, and repeated calls
+    # still print the pair once per run because Display dedupes identical
+    # deprecation text.
+    LOADER_ALIASES_HELP_TEXT = "Aliases should be defined in the collection's meta/runtime.yml file, " \
+                               "by using symlinks, or the caller should query the plugin loader for " \
+                               "each identifier. Set the DISPLAY_TRACEBACK configuration to 'deprecated' " \
+                               "to see details."
+    LOADER_ALIAS_DEPRECATION_TYPES = {"filter", "test"}
+
+    # See LOADER_ALIASES_HELP_TEXT. A mapping value never reaches the
+    # validator inside the plugins whose own type gate raises for it first
+    # (ipaddr/ipv4/ipv6/ipwrap), while the ungated plugins hand it - and any
+    # container in a later argument - straight to the deepcopy.
+    private def self.emit_loader_alias_deprecations(value : JSON::Any, args : Array(JSON::Any),
+                                                    kwargs : Hash(String, JSON::Any),
+                                                    mapping_value_rejected : Bool) : Nil
+      copied = value.raw.is_a?(Array) ||
+               (!mapping_value_rejected && value.raw.is_a?(Hash)) ||
+               args.any? { |arg| container_argument?(arg) } ||
+               kwargs.any? { |_, arg| container_argument?(arg) }
+      return unless copied
+      LOADER_ALIAS_DEPRECATION_TYPES.each do |plugin_type|
+        ResultDisplay.emit_core_deprecation(
+          "Instantiating #{plugin_type} PluginLoader with aliases is deprecated. " \
+          "#{LOADER_ALIASES_HELP_TEXT} This feature will be removed from ansible-core version 2.25."
+        )
+      end
+    end
+
+    private def self.container_argument?(value : JSON::Any) : Bool
+      raw = value.raw
+      raw.is_a?(Array) || raw.is_a?(Hash)
+    end
+
+    def self.register : Nil
+      KrikriJinja.default_engine.finalize = ->(value : KrikriJinja::AnyValue) { ansible_finalize(value) }
+      # ansible-core exposes `omit` as a Jinja GLOBAL in every templating
+      # context (_jinja_bits.py passes `omit=Omit` into the Jinja globals),
+      # so a `.j2` template file's `val != omit` / `x | default(omit)`
+      # resolves - live-verified against 2.19.11. The expression and
+      # task-param paths already resolve the name themselves
+      # (JinjaVarResolver, ExpressionEvaluator, JinjaHostContext), but the
+      # template ACTION plugin renders through `Engine#render_string` with
+      # no resolver, so the name was simply undefined there:
+      # "Failed to render template: line 0: 'omit' is undefined"
+      # (Turgon37.sudoers' templates/_macros.j2, galaxyproject.slurm's
+      # slurm.conf.j2/generic.conf.j2). Registered as the same sentinel
+      # every other path compares against, so `val != omit` behaves the
+      # same everywhere; derive_engine copies it into the template
+      # plugin's own derived engine.
+      KrikriJinja.default_engine.register_global("omit", Krikri::OMIT_SENTINEL)
+      # `undef(hint=...)` is a Jinja GLOBAL in every templating context
+      # (ansible/template/__init__.py passes it into the globals), NOT a
+      # variable: roles use it as a deliberately-failing default
+      # (`cert_checker_email: "{{ undef(hint='You must specify an email
+      # to receive reports.') }}"`, deekayen.cert_checker, round 5460361).
+      # It RETURNS a strict undefined carrying the hint as its failure
+      # message - `| default('x')` still catches it ("x" renders) and
+      # `is defined` is false (live-verified against 2.19.11); only a
+      # bare use fails, with the hint verbatim ("Error while resolving
+      # value for 'msg': You must specify an email..."), and the no-hint
+      # form fails with "Mandatory variable has not been overridden".
+      # Without this registration the name fell through to a missing
+      # VARIABLE ("'undef' is undefined") and the role's real hint text
+      # never surfaced anywhere.
+      KrikriJinja.default_engine.register_function("undef") do |_args, kwargs, _ctx|
+        hint = kwargs["hint"]?.try { |kwarg| KrikriJinja.to_json_any(kwarg).as_s? }
+        undefined = KrikriJinja::StrictUndefined.new
+        undefined.hint = hint || "Mandatory variable has not been overridden"
+        KrikriJinja::AnyValue.new(undefined)
+      end
+      # ansible-core fails `{% for k, v in some_dict %}`, but roles that
+      # pass on it in practice (jtyr.motd, jtyr.nsswitch) reach this form
+      # with values Ansible keeps as pairs; keep it working.
+      KrikriJinja.default_engine.dict_pair_unpacking = true
+      KrikriJinja.register_default_json_filter("pytruthy") do |value, _args, _kwargs|
+        JSON::Any.new(py_truthy(value))
+      end
+
+      # Jinja2's make_attrgetter feeds every attribute segment through
+      # Environment.getitem, which retries an all-digit segment as an
+      # INTEGER INDEX after the string lookup fails. krikri-jinja's
+      # engine-side get_attr only knows dict keys and method names, so
+      # map(attribute='1') over groupby's [grouper, list] pairs yielded
+      # undefined for every item - and Xenion1987.user_management's
+      # vars/main.yml merges its layered user lists through exactly that
+      # chain, so its strict loop-source templating failed with
+      # "'missing' is undefined" while ansible ran the USER task ok
+      # (issue #389). Resolve segments here: engine get_attr first (dict
+      # key "1", method names), then int indexing on lists and strings.
+      map_attr_segment = ->(current : KrikriJinja::AnyValue, part : String) : KrikriJinja::AnyValue? do
+        found = KrikriJinja.get_attr(current, part)
+        if found.nil? || found.raw.is_a?(KrikriJinja::Undefined)
+          if idx = part.to_i64?
+            case raw = current.raw
+            when Array
+              idx += raw.size if idx < 0
+              found = raw[idx]?
+            when String
+              idx += raw.size if idx < 0
+              found = KrikriJinja::AnyValue.new(raw[idx]?.to_s) if (0...raw.size).covers?(idx)
+            end
+          end
+        end
+        found
+      end
+
+      # A missing path segment is Jinja2's undefined MARKER, and
+      # ansible-core 2.19+ makes that marker STRICT: any consumer needing
+      # the value (a test such as eq, bare truthiness, `| list`) fails the
+      # task with the marker's own hint, "object of type '<type>' has no
+      # attribute '<part>'", while `defined`/`undefined` and map's
+      # `default=` still answer without touching it (live-verified vs
+      # 2.21.6 for selectattr with and without a test, rejectattr,
+      # map(attribute=), and dotted paths). Handing krikri-jinja's bare
+      # context.undefined here instead loses both the hint and the
+      # strictness, so a `selectattr('status', 'eq', 200)` over a
+      # check-mode loop result - whose entries have no `status` at all,
+      # uri being a module that does not support check mode - silently
+      # matched nothing and the following `first` failed with "No first
+      # item, sequence was empty." where real names the missing attribute
+      # (issue #2380, sig-ansible.tomcat).
+      attr_path_lookup = ->(item : KrikriJinja::AnyValue, attr : String, context : KrikriJinja::Context) do
+        current = item
+        missing_on : KrikriJinja::AnyValue? = nil
+        missing_part = ""
+        attr.split('.').each do |part|
+          break if current.raw.is_a?(KrikriJinja::Undefined)
+          found = map_attr_segment.call(current, part)
+          if found.nil?
+            missing_on = current
+            missing_part = part
+            break
+          end
+          current = found
+        end
+        if owner = missing_on
+          context.missing_attribute(owner, missing_part)
+        else
+          current
+        end
+      end
+
+      # map(attribute='a.b') resolves the dotted path through nested dicts:
+      # Ansible gives the nested value, where krikri-jinja's map looked up
+      # the literal key "a.b" and yielded undefined for every item
+      # (ansible_facts.q through a registered result list, triplepoint's
+      # secure_device ufw policies). The attribute forms are intercepted
+      # (see attr_path_lookup for why the miss carries the marker); a
+      # filter/test/none form keeps krikri-jinja's own implementation.
+      original_map = KrikriJinja::BUILTIN_FILTERS["map"]
+      KrikriJinja.default_engine.register_filter("map") do |value, args, kwargs, context|
+        attr = kwargs["attribute"]?
+        if attr
+          attr_s = attr.raw.is_a?(String) ? attr.raw.as(String) : KrikriJinja.stringify(attr)
+          default = kwargs["default"]? || KrikriJinja::AnyValue.new(nil)
+          has_default = !default.raw.nil? && !default.raw.is_a?(KrikriJinja::Undefined)
+          items = KrikriJinja.to_iterable(value).map do |item|
+            found = attr_path_lookup.call(item, attr_s, context)
+            if found.raw.is_a?(KrikriJinja::Undefined)
+              has_default ? default : found
+            else
+              found
+            end
+          end
+          KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(items))
+        else
+          original_map.call(value, args, kwargs, context)
+        end
+      end
+
+      # selectattr/rejectattr resolve a dotted attribute path through
+      # nested dicts and list indices, exactly like map's attribute form:
+      # krikri-jinja's builtins looked up the literal key "a.b" and never
+      # matched, so a following `first` failed with "No first item,
+      # sequence was empty." (issue #127, zabbix-agent2's
+      # zip-then-selectattr shape). Jinja2's make_attrgetter turns an
+      # all-digit segment into an integer list index, so '1.rc' reads the
+      # second list element's "rc" rather than a dict key "1". An
+      # all-digit attribute on its own is just as much an index, and
+      # krikri-jinja's engine-side get_attr only knows dict keys and
+      # method names: `zip | selectattr('0', 'match', '^pub:')` never
+      # matched, leaving buluma.zabbix_repository's verified key list
+      # empty and its assertion failing (issue #2087).
+      attr_path_select = ->(value : KrikriJinja::AnyValue, args : Array(KrikriJinja::AnyValue), kwargs : Hash(String, KrikriJinja::AnyValue), context : KrikriJinja::Context, keep : Bool) do
+        attr = args[0]?.try(&.raw.as?(String)) ||
+               raise KrikriJinja::TemplateError.new("selectattr/rejectattr requires an attribute", 0)
+        items = KrikriJinja.to_iterable(value)
+        fname = args[1]?.try(&.raw.as?(String)) || kwargs["test"]?.try(&.raw.as?(String))
+        if fname
+          test = context.test(fname)
+          raise KrikriJinja::TemplateError.new("unknown test #{fname.inspect}", 0) unless test
+          rest = args.size > 2 ? args[2..] : [] of KrikriJinja::AnyValue
+          items.select do |item|
+            val = attr_path_lookup.call(item, attr, context)
+            result = test.call(val, rest, kwargs, context)
+            keep ? result : !result
+          end
+        else
+          # No test name is Jinja2's bare truthiness check, and truthiness
+          # CONSUMES the value: a strict marker trips there (real fails
+          # `selectattr('status')` over entries without one) while a
+          # lenient undefined simply answers false.
+          items.select do |item|
+            val = attr_path_lookup.call(item, attr, context)
+            result = KrikriJinja.truthy?(val)
+            keep ? result : !result
+          end
+        end
+      end
+      KrikriJinja.default_engine.register_filter("selectattr") do |value, args, kwargs, context|
+        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, true)))
+      end
+      KrikriJinja.default_engine.register_filter("rejectattr") do |value, args, kwargs, context|
+        KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(attr_path_select.call(value, args, kwargs, context, false)))
+      end
+
+      KrikriJinja.register_default_json_filter("bool") do |value, _args, _kwargs|
+        JSON::Any.new(ansible_bool(value))
+      end
+
+      # ansible validates default()'s `boolean` flag (jinja2's third parameter)
+      # as a real bool before it does anything else
+      # (`validate_arg_type('boolean', boolean, bool)` in ansible_default), so
+      # a role that puts its intended fallback in that slot -
+      # michaelsjp.ansible_role_bootstrap's
+      # `bootstrap_hc_utils_version|default('', '0.0.3-1_all')` in its
+      # hc-utils URL - fails the task with the argument's own type name
+      # instead of quietly rendering the empty-string fallback (issue #2487).
+      # The engine's builtin still answers every other call, so the
+      # undefined/falsy rules stay the engine's own.
+      override_default_filter("default")
+      override_default_filter("d")
+
+      # ternary is a PASS-THROUGH filter in real Jinja2/Ansible: the filter
+      # receives its arguments as Python objects and returns one of them
+      # verbatim, so an argument that is a strict Undefined (a registered
+      # skipped task's missing `.stdout`, say) flows through UNCONSUMED and
+      # only raises if the selection actually lands on it - verified against
+      # ansible-core 2.19.11: `{{ false | ternary(skipped.stdout, 'hello') }}`
+      # renders "hello", `{{ true | ternary(skipped.stdout, 'hi') }}` fails
+      # with "object of type 'dict' has no attribute 'stdout'" (the same
+      # laziness the `X if COND else Y` expression already has). The JSON
+      # wrapper raised the moment the undefined argument crossed into the
+      # filter, failing the taken-branch case (adfinis-sygroup.motd's own
+      # `{{ motd_cowsay | ternary(motd_cowsay_message.stdout, motd_message) }}`
+      # with motd_cowsay false). Registered as a NATIVE filter so the
+      # AnyValue arguments (undefined ones included) pass through untouched;
+      # only the CONDITION is consumed, exactly like real's bool(value).
+      KrikriJinja.register_default_filter("ternary") do |value, args, _kwargs, _ctx|
+        if args.size < 2
+          raise KrikriJinja::TemplateError.new(
+            "ternary() missing #{2 - args.size} required positional " \
+            "#{(2 - args.size) == 1 ? "argument" : "arguments"}", 0
+          )
+        end
+        # A LENIENT undefined condition keeps the old JSON-wrapper behavior
+        # (it crossed into the filter as JSON null: the none_val branch won
+        # when one was given); a STRICT one raises right here, matching
+        # real's bool(undefined) inside the filter.
+        lenient_undefined = value.raw.is_a?(KrikriJinja::Undefined) &&
+                            !value.raw.as(KrikriJinja::Undefined).strict?
+        none_arg = args[2]?
+        next none_arg if (value.raw.nil? || lenient_undefined) && none_arg
+        KrikriJinja.truthy?(value) ? args[0] : args[1]
+      end
+
+      # Ansible's own `comment` filter: renders a shell/config comment block
+      # into the rendered output, per the chosen style (os_hardening's
+      # `{{ ansible_managed | comment }}` headers are the common case).
+      KrikriJinja.register_default_json_filter("comment") do |value, args, kwargs|
+        style = (args[0]? || kwargs["style"]? || JSON::Any.new("plain")).as_s
+        beginning, decoration, ending = case style
+                                        when "erlang" then {"", "% ", ""}
+                                        when "c"      then {"", "// ", ""}
+                                        when "cblock" then {"/*", " * ", " */"}
+                                        when "xml"    then {"<!--", " - ", "-->"}
+                                        else               {"", "# ", ""}
+                                        end
+        decoration = (kwargs["decoration"]? || JSON::Any.new(decoration)).as_s
+        beginning = (kwargs["beginning"]? || JSON::Any.new(beginning)).as_s
+        ending = (kwargs["end"]? || JSON::Any.new(ending)).as_s
+        prefix = (kwargs["prefix"]? || JSON::Any.new(decoration.rstrip)).as_s
+        postfix = (kwargs["postfix"]? || JSON::Any.new(decoration.rstrip)).as_s
+        prefix_count = (kwargs["prefix_count"]? || JSON::Any.new(1)).as_i
+        postfix_count = (kwargs["postfix_count"]? || JSON::Any.new(1)).as_i
+
+        str_beginning = beginning.empty? ? "" : "#{beginning}\n"
+        str_prefix = prefix.empty? ? "" : (["#{prefix}"] * prefix_count).join('\n') + "\n"
+        lines = value.to_s.split('\n')
+        str_text = lines.map { |line| line.empty? ? decoration.rstrip : "#{decoration}#{line}" }.join('\n')
+        str_postfix = postfix_count > 0 ? ("\n" + (["#{postfix}"] * postfix_count).join('\n')) : ""
+        str_end = ending.empty? ? "" : "\n#{ending}"
+        JSON::Any.new("#{str_beginning}#{str_prefix}#{str_text}#{str_postfix}#{str_end}")
+      end
+
+      KrikriJinja.register_default_json_filter("to_nice_json") do |value, _args, kwargs|
+        sort_keys = kwargs["sort_keys"]? ? py_truthy(kwargs["sort_keys"]) : true
+        indent = kwargs["indent"]?.try(&.as_i?) || 4
+        JSON::Any.new(Krikri::PyDump.json(value, indent, sort_keys))
+      end
+
+      # lower/upper/trim/replace are krikri-jinja builtins; re-register them
+      # with a strict-undefined pass-through (same interception shape as
+      # selectattr/rejectattr above): Ansible passes an undefined value
+      # through string filters unconsumed (verified live against 2.19 - a
+      # discarded ternary branch never fails, the error only surfaces if the
+      # value is actually rendered), while register_default_json_filter's
+      # own to_json_any conversion would raise on the spot. A `default`
+      # further down the same chain still consumes the passing undefined.
+      {
+        "lower"   => KrikriJinja::BUILTIN_FILTERS["lower"],
+        "upper"   => KrikriJinja::BUILTIN_FILTERS["upper"],
+        "trim"    => KrikriJinja::BUILTIN_FILTERS["trim"],
+        "replace" => KrikriJinja::BUILTIN_FILTERS["replace"],
+      }.each do |name, original|
+        KrikriJinja.default_engine.register_filter(name) do |value, args, kwargs, context|
+          raw = value.raw
+          next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+          original.call(value, args, kwargs, context)
+        end
+      end
+
+      # Second batch: pure string/collection shaping filters whose JSON-level
+      # implementations already live in FilterCore.
+      #
+      # Ansible passes an undefined value through these string filters
+      # unconsumed (verified live against 2.19 with an undefined input
+      # inside an unselected ternary branch), so the strict-undefined error
+      # only surfaces if the value is actually rendered or consumed by a
+      # later `default`. register_default_json_filter's own to_json_any
+      # conversion raises for a strict Undefined before the filter body
+      # runs, so the guard has to sit at the AnyValue level.
+      undefined_passthrough_string_filters = Set{
+        "b64encode", "basename", "dirname", "md5", "normpath", "quote",
+      }
+      {
+        "b64encode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
+        "b64decode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64decode(s) },
+        "urldecode"       => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
+        "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
+        "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
+        "dirname"         => ->(s : String) { VariableSubstitutor::FilterCore.dirname(s) },
+        "to_uuid"         => ->(s : String) { VariableSubstitutor::FilterCore.to_uuid(s) },
+        "checksum"        => ->(s : String) { VariableSubstitutor::FilterCore.checksum(s) },
+        "md5"             => ->(s : String) { VariableSubstitutor::FilterCore.md5(s) },
+        "sha1"            => ->(s : String) { VariableSubstitutor::FilterCore.sha1(s) },
+        "netmask_to_cidr" => ->(s : String) { VariableSubstitutor::FilterCore.netmask_to_cidr(s).to_s },
+        "human_to_bytes"  => ->(s : String) { VariableSubstitutor::FilterCore.parse_human_to_bytes(s).to_s },
+        "quote"           => ->(s : String) { Process.quote(s) },
+      }.each do |name, handler|
+        if undefined_passthrough_string_filters.includes?(name)
+          KrikriJinja.default_engine.register_filter(name) do |value, _args, _kwargs, _ctx|
+            raw = value.raw
+            next value if raw.is_a?(KrikriJinja::Undefined) && raw.strict?
+            KrikriJinja.from_json_any(
+              JSON::Any.new(handler.call(KrikriJinja.to_json_any(value).to_s))
+            )
+          end
+        else
+          KrikriJinja.register_default_json_filter(name) do |value, _args, _kwargs|
+            JSON::Any.new(handler.call(value.to_s))
+          end
+        end
+      end
+
+      KrikriJinja.register_default_json_filter("expanduser") do |value, _args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.expanduser(value.to_s))
+      end
+
+      # to_uuid's namespace: positional or keyword (`to_uuid(x, ns)` /
+      # `to_uuid(x, namespace=ns)` - real filter_plugin's plain second
+      # parameter). Registered AFTER the batch above so this kwargs-aware
+      # handler is the one the engine sees.
+      KrikriJinja.register_default_json_filter("to_uuid") do |value, args, kwargs|
+        namespace = kwargs["namespace"]? || args[0]? || JSON::Any.new("361E6D51-FAEC-444A-9079-341386DA8E2E")
+        JSON::Any.new(VariableSubstitutor::FilterCore.to_uuid(value.to_s, namespace.to_s))
+      end
+
+      KrikriJinja.register_default_json_filter("human_readable") do |value, _args, kwargs|
+        isbits = kwargs["isbits"]? ? py_truthy(kwargs["isbits"]) : false
+        JSON::Any.new(VariableSubstitutor::FilterCore.format_human_readable(value.to_s.to_i64? || 0_i64, isbits))
+      end
+
+      KrikriJinja.register_default_json_filter("commonpath") do |value, _args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.commonpath(value.as_a.map(&.to_s)))
+      end
+
+      KrikriJinja.register_default_json_filter("splitext") do |value, _args, _kwargs|
+        root, ext = VariableSubstitutor::FilterCore.splitext(value.to_s)
+        JSON::Any.new([JSON::Any.new(root), JSON::Any.new(ext)])
+      end
+
+      # Third batch: collection filters plus Ansible's omit/mandatory/type_debug.
+      KrikriJinja.register_default_json_filter("omit") do |value, args, _kwargs|
+        drop = args.map(&.to_s)
+        case raw = value.raw
+        when Hash
+          JSON::Any.new(raw.reject { |key, _| drop.includes?(key) })
+        else
+          value
+        end
+      end
+
+      # A pass-through that only ever fails on a genuinely UNDEFINED value,
+      # and native rather than JSON-level because a JSON filter can never see
+      # that value: the conversion finalizes the undefined ("'x' is
+      # undefined") before the body runs. Real hands the AnsibleUndefined to
+      # the filter, whose AnsibleFilterError gets the engine's plugin wrapper
+      # - a .j2 `{{ x | mandatory }}` (clutterbox.dehydrated's config.j2,
+      # issue #2226) fails with "The filter plugin
+      # 'ansible.builtin.mandatory' failed: Mandatory variable 'x' not
+      # defined." as both the task error and its cause, never the bare
+      # undefined.
+      #
+      # A DEFINED null still passes through and renders as an empty string
+      # (issue #132): only an undefined value fails. Acceptance is limited to
+      # a STRICT undefined - the lenient engine renders (variable
+      # re-templating) rely on an unresolvable value staying unresolvable,
+      # and their callers word the failure themselves.
+      KrikriJinja.register_default_filter("mandatory") do |value, args, kwargs, _ctx|
+        if (undefined = value.raw.as?(KrikriJinja::Undefined)) && undefined.strict?
+          detail = mandatory_message(undefined, args[0]? || kwargs["msg"]?)
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.mandatory", detail),
+            0, kind: KrikriJinja::ErrorKind::Undefined
+          )
+        end
+        value
+      end
+
+      KrikriJinja.register_default_json_filter("type_debug") do |value, _args, _kwargs|
+        raw = value.raw
+        JSON::Any.new(case raw
+        when Nil     then "NoneType"
+        when Bool    then "bool"
+        when Int64   then "int"
+        when Float64 then "float"
+          # A BIGINT_SENTINEL_PREFIX-marked string arrives when the engine's
+          # BigIntValue round-tripped through to_json_any (see
+          # KrikriJinja::BIGINT_SENTINEL_PREFIX) - it IS an int.
+        when String then Krikri.bigint_digits(raw) ? "int" : "str"
+        when Array  then "list"
+        when Hash   then "dict"
+        else             value.raw.class.name
+        end)
+      end
+
+      # Set filters keep element types and first-seen order (Ansible's own
+      # unique-preserving implementations), shared with FilterEngine.
+      # Operands go through FilterCore.to_set_items: Python's set() over a
+      # dict iterates its keys, so Ansible treats a dict operand as its
+      # key list rather than an empty list.
+      KrikriJinja.register_default_json_filter("union") do |value, args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.union(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
+      end
+
+      KrikriJinja.register_default_json_filter("intersect") do |value, args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.intersect(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
+      end
+
+      KrikriJinja.register_default_json_filter("difference") do |value, args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.difference(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
+      end
+
+      KrikriJinja.register_default_json_filter("symmetric_difference") do |value, args, _kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.symmetric_difference(VariableSubstitutor::FilterCore.to_set_items(value), args[0]?.try { |arg| VariableSubstitutor::FilterCore.to_set_items(arg) } || [] of JSON::Any))
+      end
+
+      # path_join takes a list of components; an absolute one resets. Native
+      # (not JSON-wrapped) because ansible's own path_join hands a TUPLE
+      # operand straight to os.path.join: a strict undefined inside one
+      # crosses the filter unconsumed and fails THERE, TypeError included in
+      # the plugin wrapper ("The filter plugin 'ansible.builtin.path_join'
+      # failed: expected str, bytes or os.PathLike object, not
+      # UndefinedMarker", live-verified vs 2.21.6, issue #1853). The JSON
+      # wrapper finalized the undefined on the way in, so the task reported
+      # the attribute miss instead. A LIST literal keeps the old behavior on
+      # purpose: real consumes a list literal's elements before the filter
+      # runs, so there the attribute miss IS the message (also live-verified).
+      KrikriJinja.register_default_filter("path_join") do |value, _args, _kwargs, _ctx|
+        if (tuple = value.raw.as?(KrikriJinja::TupleValue)) &&
+           tuple.items.any? { |part| part.raw.as?(KrikriJinja::Undefined).try(&.strict?) }
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.path_join",
+              "expected str, bytes or os.PathLike object, not UndefinedMarker"),
+            0, kind: KrikriJinja::ErrorKind::Undefined
+          )
+        end
+        json = KrikriJinja.to_json_any(value)
+        parts = json.as_a?.try(&.map { |part| py_str(part) }) || [py_str(json)]
+        KrikriJinja.from_json_any(JSON::Any.new(VariableSubstitutor::FilterCore.path_join(parts)))
+      end
+
+      KrikriJinja.register_default_json_filter("split") do |value, args, _kwargs|
+        text = value.to_s
+        separator = args[0]?.try(&.as_s) || " "
+        parts = if separator == " "
+                  text.split(/[ \t\r\n]+/).reject(&.empty?)
+                else
+                  text.split(separator, remove_empty: false)
+                end
+        JSON::Any.new(any_list(parts))
+      end
+
+      # Fourth batch: the ansible.utils ipaddr family, jmespath, and the
+      # YAML/JSON conversion filters, all of which already have JSON-level
+      # implementations shared with the hand-rolled FilterEngine.
+
+      # The remaining Ansible filters keep Krikri's own JSON-level
+      # implementations (FilterEngine) as the single source of truth, reached
+      # through the host context's variable scope so a registered filter and
+      # a hand-rolled one can never drift apart.
+      %w(
+        fileglob flatten
+        regex_replace regex_search regex_findall regex_escape
+        vault unvault splitlines
+        expandvars hash
+        map_format password_hash realpath strftime to_json
+        urlsplit
+      ).each do |filter_name|
+        KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
+          host = ctx.host_context
+          vars = host.is_a?(Krikri::JinjaHostContext) ? host.vars : {} of String => JSON::Any
+          json_value = KrikriJinja.to_json_any(value)
+          json_args = args.map { |arg| KrikriJinja.to_json_any(arg) }
+          json_kwargs = kwargs.transform_values { |arg| KrikriJinja.to_json_any(arg) }
+          parts = json_args.map(&.to_json)
+          json_kwargs.each { |key, arg| parts << "#{key}=#{arg.to_json}" }
+          result = VariableSubstitutor::FilterEngine.new(vars)
+            .apply(json_value, "#{filter_name}(#{parts.join(", ")})")
+          KrikriJinja.from_json_any(result)
+        end
+      end
+
+      # Jinja2's `first`/`last`/`min`/`max` on an empty sequence produce a
+      # STRICT undefined that fails only when it is USED, not when it is
+      # produced - so `([] | first).name | default('NONE')` yields the
+      # default instead of failing (philnewm.blender, issue #726). A
+      # chainable strict undefined keeps both halves of that: `{{ [] |
+      # first }}` still raises at render time, while a `.name` chain and a
+      # consuming `default(...)` stay lazy. min/max carry Jinja's own
+      # aggregated-item wording (krikri#2697); the engine returns the same
+      # hint, but krikri's task-arg render is lenient, so only a strict
+      # undefined here surfaces as the `Task failed: ...` real reports.
+      {"first" => "No first item, sequence was empty.",
+       "last"  => "No last item, sequence was empty.",
+       "min"   => "No aggregated item, sequence was empty.",
+       "max"   => "No aggregated item, sequence was empty."}.each do |filter_name, empty_hint|
+        builtin = KrikriJinja.default_engine.filters[filter_name]
+        KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
+          empty = case raw = value.raw
+                  when Array  then raw.empty?
+                  when String then raw.empty?
+                  when Hash   then raw.empty?
+                  else             false
+                  end
+          if empty
+            undefined = KrikriJinja::StrictUndefined.new(nil, chainable: true)
+            undefined.hint = empty_hint
+            KrikriJinja::AnyValue.new(undefined)
+          else
+            builtin.call(value, args, kwargs, ctx)
+          end
+        end
+      end
+
+      # `subelements(obj, 'key', skip_missing=false)`: [element, subelement]
+      # pairs, the filter form of `with_subelements`. A list of field names
+      # descends through nested elements; a missing key raises unless
+      # skip_missing is set.
+      KrikriJinja.register_default_json_filter("subelements") do |value, args, kwargs|
+        field_spec = args[0]? || kwargs["subfields"]? || JSON::Any.new(nil)
+        fields = if text = field_spec.as_s?
+                   [text]
+                 else
+                   (field_spec.as_a? || [] of JSON::Any).map { |field| field.raw.as?(String) || field.to_s }
+                 end
+        skip_missing = py_truthy(args[1]? || kwargs["skip_missing"]? || JSON::Any.new(false))
+        results = [] of JSON::Any
+        subelements_walk(value.as_a? || [] of JSON::Any, fields, skip_missing, results)
+        JSON::Any.new(results)
+      end
+
+      # `shuffle(seed=None)`: Python's `Random(seed).shuffle`, bit for bit, so
+      # a seeded shuffle (os_hardening's per-host password alphabet) gives
+      # the permutation Ansible does.
+      KrikriJinja.register_default_json_filter("shuffle") do |value, args, kwargs|
+        items = (value.as_a? || (value.as_s? || "").chars.map { |char| JSON::Any.new(char.to_s) }).dup
+        seed = args[0]? || kwargs["seed"]?
+        if seed && !seed.raw.nil?
+          rng = (int_seed = seed.raw.as?(Int64)) ? PyRandom.new(int_seed) : PyRandom.new(py_str(seed))
+          (items.size - 1).downto(1) do |i|
+            j = rng.randbelow(i + 1)
+            items[i], items[j] = items[j], items[i]
+          end
+          JSON::Any.new(items)
+        else
+          JSON::Any.new(items.shuffle)
+        end
+      end
+
+      # Collection and dict filters with a single JSON-level implementation
+      # in FilterCore, shared with the hand-rolled FilterEngine.
+      KrikriJinja.register_default_json_filter("combine") do |value, args, kwargs|
+        VariableSubstitutor::FilterCore.combine(
+          [value] + args, py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+          py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
+        )
+      end
+
+      {"lists_mergeby", "list_mergeby"}.each do |filter_name|
+        KrikriJinja.register_default_json_filter(filter_name) do |value, args, kwargs|
+          raise KrikriJinja::TemplateError.new("lists_mergeby: missing merge key argument", 0) if args.empty?
+          VariableSubstitutor::FilterCore.lists_mergeby(
+            [value] + args[0..-2], py_str(args[-1]),
+            py_truthy(kwargs["recursive"]? || JSON::Any.new(false)),
+            py_str(kwargs["list_merge"]? || JSON::Any.new("replace"))
+          )
+        end
+      end
+
+      {"zip" => false, "zip_longest" => true}.each do |filter_name, longest|
+        KrikriJinja.register_default_json_filter(filter_name) do |value, args, kwargs|
+          VariableSubstitutor::FilterCore.zip([value] + args, longest, kwargs["fillvalue"]? || JSON::Any.new(nil))
+        end
+      end
+
+      KrikriJinja.register_default_json_filter("product") do |value, args, _kwargs|
+        VariableSubstitutor::FilterCore.product([value] + args)
+      end
+
+      KrikriJinja.register_default_json_filter("to_nice_yaml") do |value, _args, kwargs|
+        sort_keys = kwargs["sort_keys"]?.try { |flag| py_truthy(flag) }
+        indent = kwargs["indent"]?.try(&.as_i?) || 4
+        JSON::Any.new(Krikri::PyDump.yaml(value, indent, false, sort_keys.nil? ? true : sort_keys))
+      end
+
+      KrikriJinja.register_default_json_filter("relpath") do |value, args, kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.relpath(py_str(value), py_str(args[0]? || kwargs["start"]? || JSON::Any.new("."))))
+      end
+
+      KrikriJinja.register_default_json_filter("log") do |value, args, kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.log(value, args[0]? || kwargs["base"]?))
+      end
+
+      KrikriJinja.register_default_json_filter("pow") do |value, args, kwargs|
+        JSON::Any.new(VariableSubstitutor::FilterCore.pow(value, args[0]? || kwargs["x"]? || JSON::Any.new(0_i64)))
+      end
+
+      KrikriJinja.register_default_json_filter("combinations") do |value, args, kwargs|
+        n = (args[0]? || kwargs["n"]?).try(&.as_i64?) || 2_i64
+        JSON::Any.new(VariableSubstitutor::FilterCore.combinations(value.as_a? || [] of JSON::Any, n.to_i32)
+          .map { |combo| JSON::Any.new(combo) })
+      end
+
+      KrikriJinja.register_default_json_filter("permutations") do |value, args, kwargs|
+        items = value.as_a? || [] of JSON::Any
+        n = (args[0]? || kwargs["n"]?).try(&.as_i64?) || items.size.to_i64
+        JSON::Any.new(VariableSubstitutor::FilterCore.permutations(items, n.to_i32).map { |perm| JSON::Any.new(perm) })
+      end
+
+      KrikriJinja.register_default_json_filter("rekey_on_member") do |value, args, kwargs|
+        VariableSubstitutor::FilterCore.rekey_on_member(
+          value, py_str(args[0]? || kwargs["member"]? || JSON::Any.new("")),
+          py_str(args[1]? || kwargs["duplicates"]? || JSON::Any.new("error"))
+        )
+      end
+
+      KrikriJinja.register_default_json_filter("from_yaml_all") do |value, _args, _kwargs|
+        # An already-structured value passes through unchanged (real
+        # returns `data` itself) and deprecates the input, exactly like
+        # from_yaml; a None input is an empty document list instead.
+        if text = value.as_s?
+          VariableSubstitutor::FilterCore.from_yaml_all(text)
+        elsif value.raw.nil?
+          JSON::Any.new([] of JSON::Any)
+        else
+          VarSubstitutor.emit_non_string_filter_deprecation("from_yaml_all", value)
+          value
+        end
+      end
+
+      # `extract(container, morekeys=None)`. A miss inside `hostvars` reports
+      # Ansible's own HostVarsVars wrapper type rather than a plain dict.
+      KrikriJinja.register_default_filter("extract") do |value, args, kwargs, ctx|
+        container = args[0]? || kwargs["container"]?
+        raise KrikriJinja::TemplateError.new("extract() missing required argument 'container'", 0) unless container
+        hostvars = ctx["hostvars"].raw
+        label = (hostvars.is_a?(Hash) && container.raw.as?(Hash).try(&.same?(hostvars))) ? "HostVarsVars" : nil
+        keys = [KrikriJinja.to_json_any(value)]
+        if morekeys = (args[1]? || kwargs["morekeys"]?)
+          json_morekeys = KrikriJinja.to_json_any(morekeys)
+          unless json_morekeys.raw.nil?
+            json_morekeys.as_a? ? keys.concat(json_morekeys.as_a) : keys << json_morekeys
+          end
+        end
+        begin
+          KrikriJinja.from_json_any(VariableSubstitutor::FilterCore.extract(KrikriJinja.to_json_any(container), keys, label))
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          # Ansible's extract is a bare `container[item]`: Jinja's own
+          # Environment.getitem swallows the LookupError and answers the
+          # undefined MARKER, so a miss only fails the task where the value
+          # is CONSUMED (`| join(',')` reports the getitem wording, issue
+          # #1966) while a consumer that tolerates undefined drops it -
+          # `map('extract', hostvars, 'expiring_certs') | select('defined')
+          # | flatten | list` is `[]` and `ok` in ansible-core 2.21.6
+          # (chrisvanmeer.certmonitor, issue #2340). The miss therefore
+          # becomes a strict undefined carrying that wording as its hint,
+          # the same shape the `undef()` global returns.
+          undefined = KrikriJinja::StrictUndefined.new
+          undefined.hint = ex.message.to_s
+          KrikriJinja::AnyValue.new(undefined)
+        end
+      end
+
+      # ansible's `root` is the math nth-root filter (mathstuff.inversepower:
+      # math.sqrt when base==2, else x ** (1.0/base)), not a path helper;
+      # its ValueError/TypeError wrapper reports "root() can only be used
+      # on numbers".
+      KrikriJinja.register_default_json_filter("root") do |value, args, kwargs|
+        num = case raw = value.raw
+              when Int64, Float64 then raw.to_f
+              else
+                # ansible rejects even numeric strings: math.sqrt("4") is a TypeError there.
+                raise KrikriJinja::TemplateError.new("root() can only be used on numbers", 0)
+              end
+        base = (args[0]? || kwargs["base"]?).try do |arg|
+          case arg_raw = arg.raw
+          when Int64, Float64 then arg_raw.to_f
+          when String         then arg_raw.to_f?
+          end
+        end || 2.0
+        # Crystal's sqrt/pow return NaN instead of raising on a negative
+        # base with no real root - that's the ValueError ansible wraps.
+        result = if base == 2.0
+                   Math.sqrt(num)
+                 else
+                   num ** (1.0 / base)
+                 end
+        raise KrikriJinja::TemplateError.new("root() can only be used on numbers", 0) if result.nan?
+        JSON::Any.new(result)
+      end
+
+      # Ansible's wordwrap is jinja2's: textwrap.wrap joined by the newline
+      # sequence, with break_on_hyphens on by default. The shard's splitter
+      # differs (see textwrap_wrap), so this registration replaces it.
+      KrikriJinja.register_default_json_filter("wordwrap") do |value, args, kwargs|
+        width = (args[0]? || kwargs["width"]?).try(&.raw.as?(Int64)) || 79_i64
+        raise KrikriJinja::TemplateError.new("invalid width #{width} (must be > 0)", 0) unless width > 0
+        break_long_words = (arg = args[1]? || kwargs["break_long_words"]?) ? py_truthy(arg) : true
+        wrapstring = (arg = args[2]? || kwargs["wrapstring"]?) ? py_str(arg) : ""
+        wrapstring = "\n" if wrapstring.empty?
+        break_on_hyphens = (arg = args[3]? || kwargs["break_on_hyphens"]?) ? py_truthy(arg) : true
+        lines = textwrap_wrap(py_str(value), width.clamp(1_i64, Int32::MAX.to_i64).to_i32, break_long_words, break_on_hyphens)
+        JSON::Any.new(lines.join(wrapstring))
+      end
+
+      # dict2items/items2dict are implemented here rather than delegated, so
+      # they do not route back through the engine that called them.
+      KrikriJinja.register_default_json_filter("dict2items") do |value, args, kwargs|
+        hash = value.as_h?
+        unless hash
+          raise KrikriJinja::TemplateError.new("dict2items requires a dictionary, got <class '#{py_type_name(value)}'> instead.", 0)
+        end
+        key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
+        value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
+        # YAML loading stringifies bare integer keys (`{300: [x]}`) and the
+        # JSON model cannot record that; ansible keeps them as ints here, so a
+        # dict whose keys are all canonical integers is taken to have had int keys.
+        # Dict literals built inside the engine carry int keys as a marker prefix.
+        marker = "#{KrikriJinja::KEY_MARKER}i:"
+        int_keys = !hash.empty? && hash.keys.all? { |k| k.matches?(/\A(0|-?[1-9][0-9]{0,17})\z/) }
+        items = hash.map do |key, item|
+          key_any = if key.starts_with?(marker) && (n = key[marker.size..].to_i64?)
+                      JSON::Any.new(n)
+                    elsif int_keys
+                      JSON::Any.new(key.to_i64)
+                    else
+                      JSON::Any.new(key)
+                    end
+          JSON::Any.new({key_name => key_any, value_name => item})
+        end
+        JSON::Any.new(items)
+      end
+
+      # items2dict: each entry's `key_name` field becomes the key and its
+      # `value_name` field the value (live-verified against ansible-core:
+      # `[{'k': 1, 'v': 'x'}] | items2dict(key_name='k', value_name='v')`
+      # is `{1: 'x'}`).
+      KrikriJinja.register_default_json_filter("items2dict") do |value, args, kwargs|
+        key_name = (args[0]? || kwargs["key_name"]?).try(&.as_s?) || "key"
+        value_name = (args[1]? || kwargs["value_name"]?).try(&.as_s?) || "value"
+        unless items = value.as_a?
+          raise KrikriJinja::TemplateError.new("items2dict requires a list, got <class '#{py_type_name(value)}'> instead.", 0)
+        end
+        result = {} of String => JSON::Any
+        items.each do |entry|
+          pair = entry.as_h?
+          unless pair && (entry_key = pair[key_name]?) && (entry_value = pair[value_name]?)
+            raise KrikriJinja::TemplateError.new(
+              "items2dict requires each dictionary in the list to contain the keys '#{key_name}' and " \
+              "'#{value_name}', got #{ResultDisplay.python_repr(value)} instead.", 0
+            )
+          end
+          result[py_str(entry_key)] = entry_value
+        end
+        JSON::Any.new(result)
+      end
+
+      # Ansible's register-result tests (`{{ result_var is failed }}`): the
+      # registered value lives in Krikri's variable scope, which reaches the
+      # engine through the host context.
+      {"failed" => "failed", "failure" => "failed", "succeeded" => "succeeded", "success" => "succeeded",
+       "successful" => "succeeded", "changed" => "changed", "change" => "changed", "skipped" => "skipped",
+       "skip" => "skipped", "omitted" => "omitted", "finished" => "finished"}.each do |registered_name, test_name|
+        KrikriJinja.register_default_test(registered_name) do |value, args, _kwargs, ctx|
+          host = ctx.host_context
+          # Ansible's own signature is `failed(result)`, so the bare
+          # `registered_var is failed` form passes the registered RESULT
+          # itself; `is failed('name')` instead names the variable, which
+          # resolves against Krikri's scope through the host context.
+          result = if name = args[0]?.try(&.raw.as?(String))
+                     host.is_a?(Krikri::JinjaHostContext) ? host.registered(name) : nil
+                   else
+                     value.raw.is_a?(KrikriJinja::Undefined) ? nil : KrikriJinja.to_json_any(value)
+                   end
+          next false unless result
+          hash = result.as_h?
+          next false unless hash
+          case test_name
+          when "succeeded"
+            # Ansible's success tests are `not failed(result)`; a result has
+            # no "succeeded" field of its own.
+            !py_truthy(hash["failed"]? || JSON::Any.new(false))
+          when "finished"
+            async_field_truthy?(result, "finished")
+          when "changed"
+            # A looped result is changed when any of its items is.
+            py_truthy(hash["changed"]? || JSON::Any.new(false)) ||
+              (hash["results"]?.try(&.as_a?) || [] of JSON::Any).any? { |item| py_truthy(item.as_h?.try(&.["changed"]?) || JSON::Any.new(false)) }
+          else
+            py_truthy(hash[test_name]? || JSON::Any.new(false))
+          end
+        end
+      end
+
+      # The ansible.utils ipaddr family is registered under its FQCN
+      # spelling only. The engine resolves a dotted filter name both by
+      # exact key and (2+ dots) by its trailing segment, but the BARE
+      # spelling must NOT resolve: bare `ipaddr` is not a core filter, and
+      # real ansible-core fails it ("Syntax error in template: No filter
+      # named 'ipaddr'.") even with ansible.utils installed - bersace.dockerdns
+      # round, issue #335. Same treatment ipwrap's bare spelling gets
+      # (issue #134). The engine's own unknown-filter error flows into
+      # JinjaRenderer/template_action_plugin's "No filter named" wording,
+      # so no krikri-side gate is needed here.
+      KrikriJinja.register_default_json_filter("ansible.utils.ipaddr") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?))
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.ipv4") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 4, "ipv4")
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.ipv6") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        IpAddrCore.ipaddr(value, ipaddr_query_text(args[0]?), 6, "ipv6")
+      end
+
+      # The ansible.netcommon spellings of this family are deliberately NOT
+      # registered: the release krikri pins (8.1.0) ships no ipaddr plugin
+      # and no onward redirect to ansible.utils, so real ansible-core fails
+      # every one of them - including a name its compiler resolves inside a
+      # never-executed for loop, which is how udienz.bind's
+      # etc_named.conf.j2 failed where krikri rendered (issues #2064 and
+      # #2499). A controller carrying a newer netcommon resolves the FQCN
+      # through that release's own redirect; that is a controller-version
+      # difference krikri's baked tables cannot follow either way.
+      KrikriJinja.register_default_json_filter("ansible.utils.ipsubnet") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        IpAddrCore.ipsubnet(value, ipaddr_query_text(args[0]?), ipaddr_query_text?(args[1]?))
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.ipmath") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        amount = args[0]?.try(&.as_i?)
+        raise KrikriJinja::TemplateError.new("You must pass an integer for arithmetic", 0) unless amount
+        IpAddrCore.ipmath(value, amount)
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.next_nth_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        offset = args[0]?.try(&.as_i?)
+        raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
+        IpAddrCore.next_nth_usable(value, offset)
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.previous_nth_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        offset = args[0]?.try(&.as_i?)
+        raise KrikriJinja::TemplateError.new("Must pass in an integer", 0) unless offset
+        IpAddrCore.previous_nth_usable(value, offset)
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.network_in_network") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        IpAddrCore.network_in_network(value, args[0]? || JSON::Any.new(nil))
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.network_in_usable") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        IpAddrCore.network_in_usable(value, args[0]? || JSON::Any.new(nil))
+      end
+
+      KrikriJinja.register_default_json_filter("ansible.utils.ip4_hex") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        IpAddrCore.ip4_hex(value, ipaddr_query_text(args[0]?))
+      end
+
+      # nthhost's query is a string in the plugin's argspec but real
+      # ansible accepts an int too; ipaddr_query_text turns both into
+      # the text the core parses (same treatment ip4_hex gets).
+      KrikriJinja.register_default_json_filter("ansible.utils.nthhost") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: false)
+        IpAddrCore.nthhost(value, ipaddr_query_text(args[0]?))
+      end
+
+      # Real resolves the FQCN against the installed ansible.utils
+      # collection (Anthony25.postfix's postfix_mynetworks maps its
+      # addresses through it, issue #1591); the bare `ipwrap` spelling
+      # stays unknown, exactly like ipaddr (#134).
+      KrikriJinja.register_default_json_filter("ansible.utils.ipwrap") do |value, args, kwargs|
+        emit_loader_alias_deprecations(value, args, kwargs, mapping_value_rejected: true)
+        IpAddrCore.ipwrap(value, ipaddr_query_text(args[0]?))
+      end
+
+      # community.crypto's content-only filters (issue #2240). They run on
+      # the CONTROLLER over PEM text, so unlike the collection's modules
+      # there is nothing to upload - the values come from the same
+      # X509CertInfo helper the info modules use (see crypto_filter_core).
+      # Only the FQCN spellings resolve, exactly like the ansible.utils
+      # family above: real 2.21.6 with community.crypto 3.1.1 installed
+      # refuses a bare `split_pem` with "No filter named 'split_pem'.".
+      KrikriJinja.register_default_json_filter("community.crypto.split_pem") do |value, _args, _kwargs|
+        unless text = value.as_s?
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.crypto.split_pem",
+              "The community.crypto.split_pem input must be a text type"), 0
+          )
+        end
+        JSON::Any.new(Krikri::CryptoFilterCore.split_pem(text).map { |item| JSON::Any.new(item) })
+      end
+
+      KrikriJinja.register_default_json_filter("community.crypto.x509_certificate_info") do |value, _args, _kwargs|
+        text = crypto_filter_text(value, "community.crypto.x509_certificate_info")
+        info = Krikri::CryptoFilterCore.x509_certificate_info(text)
+        unless info
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "community.crypto.x509_certificate_info",
+              Krikri::CryptoFilterCore::PEM_LOAD_ERROR), 0
+          )
+        end
+        JSON::Any.new(info)
+      end
+
+      KrikriJinja.register_default_json_filter("community.crypto.openssl_privatekey_info") do |value, _args, kwargs|
+        name = "community.crypto.openssl_privatekey_info"
+        text = crypto_filter_text(value, name)
+        info = Krikri::CryptoFilterCore.openssl_privatekey_info(
+          text,
+          kwargs["passphrase"]?.try(&.as_s?),
+          kwargs["return_private_key_data"]?.try(&.raw) == true
+        )
+        unless info
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", name, Krikri::CryptoFilterCore::PEM_LOAD_ERROR), 0
+          )
+        end
+        JSON::Any.new(info)
+      end
+
+      KrikriJinja.register_default_json_filter("json_query") do |value, args, _kwargs|
+        expression = args[0]?.try(&.as_s) || ""
+        Krikri::JMESPath.evaluate_json_query(expression, value)
+      end
+
+      KrikriJinja.register_default_json_filter("to_yaml") do |value, _args, _kwargs|
+        JSON::Any.new(Krikri::PyDump.yaml(value, 2, nil))
+      end
+
+      KrikriJinja.register_default_json_filter("from_json") do |value, _args, _kwargs|
+        text = value.to_s
+        begin
+          JSON.parse(text)
+        rescue JSON::ParseException
+          # json.loads' own wording, so the failure reads the same as
+          # ansible's from_json filter (see Krikri::PyJson).
+          raise KrikriJinja::TemplateError.new(Krikri::PyJson.error_message(text), 0)
+        end
+      end
+
+      KrikriJinja.register_default_json_filter("from_yaml") do |value, _args, _kwargs|
+        # An already-structured value passes through unchanged, and
+        # ansible-core 2.21 deprecates being handed one at all (see
+        # VarSubstitutor#emit_non_string_filter_deprecation). A None input
+        # returns before the warning in real.
+        unless text = value.as_s?
+          VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value) unless value.raw.nil?
+          next value
+        end
+        yaml_to_json(YAML.parse(text))
+      end
+
+      # Re-registering over the engine's own `indent` (whose non-string guard
+      # hardcodes 'int' as the failing operand type) because real ansible-core
+      # 2.19 names the INPUT's actual Python type in the failure: `{{ none |
+      # indent(2) }}` fails "unsupported operand type(s) for +=: 'NoneType'
+      # and 'str'", a number fails 'int'/'float', a container 'list'/'dict'
+      # (live-verified against 2.19.11). The success path below stays
+      # identical to the engine's own filter; only the failure's type name
+      # changes (issue #115).
+      KrikriJinja.register_default_filter("indent") do |v, args, kwargs, _c|
+        # Jinja 3 (the release ansible-core 2.21 ships) renamed do_indent's
+        # `indentfirst` keyword to `first` without keeping the old name, so
+        # `indent(width=2, indentfirst=False)` never reaches do_indent's
+        # body: CPython rejects the call itself and real fails the task
+        # with that TypeError (round 29936591,
+        # Rheinwerk.update_consul_config's services.json.j2). The keyword
+        # check has to come before the operand check for the same reason -
+        # the call is refused before any of its body runs.
+        if unknown = kwargs.keys.find { |key| !{"width", "first", "blank"}.includes?(key) }
+          raise KrikriJinja::TemplateError.new("do_indent() got an unexpected keyword argument '#{unknown}'", 0)
+        end
+        unless v.raw.is_a?(String) || v.raw.is_a?(KrikriJinja::Markup)
+          raise KrikriJinja::TemplateError.new(
+            "unsupported operand type(s) for +=: '#{py_raw_type_name(v.raw)}' and 'str'", 0)
+        end
+        amount = (args[0]?.try(&.raw.as?(Int64)) || kwargs["width"]?.try(&.raw.as?(Int64)))
+        if args[0]? && amount.nil?
+          raise KrikriJinja::TemplateError.new("can't multiply sequence by non-int of type '#{args[0].raw.class}'", 0) unless args[0].raw.is_a?(String)
+          next v if v.raw.is_a?(KrikriJinja::Markup)
+          next KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))
+        end
+        amount ||= 4i64
+        first = (kwargs["first"]? || KrikriJinja::AnyValue.new(false)).raw == true || args[1]?.try(&.raw) == true
+        blank = (kwargs["blank"]? || args[2]? || KrikriJinja::AnyValue.new(false)).raw == true
+        if amount <= 0
+          KrikriJinja::AnyValue.new(KrikriJinja.stringify(v))
+        else
+          prefix = first ? " " * amount : ""
+          lines = KrikriJinja.stringify(v).split('\n')
+          lines_out = [prefix + lines[0]]
+          lines_out.concat(lines[1..].map { |line| (!blank && line.empty?) ? line : (" " * amount) + line })
+          KrikriJinja::AnyValue.new(lines_out.join('\n'))
+        end
+      end
+    end
+  end
+end
+
+Krikri::KrikriJinjaFilters.register
+Krikri::KrikriJinjaFilters.register_tests

@@ -1,0 +1,63 @@
+
+PLAY [2595: git slash-named default branch] ************************************
+
+TASK [build a repository whose default branch carries a slash] *****************
+changed: [localhost]
+
+TASK [clone the slash-named default branch] ************************************
+changed: [localhost]
+
+TASK [show the clone] **********************************************************
+ok: [localhost] => {
+    "r_clone": {
+        "after": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "before": null,
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [re-run over the slash-named branch (version HEAD)] ***********************
+ok: [localhost]
+
+TASK [show the re-run] *********************************************************
+ok: [localhost] => {
+    "r_update": {
+        "after": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "before": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "changed": false,
+        "failed": false,
+        "remote_url_changed": false
+    }
+}
+
+TASK [shallow clone of the slash-named branch] *********************************
+changed: [localhost]
+
+TASK [show the shallow clone] **************************************************
+ok: [localhost] => {
+    "r_shallow": {
+        "after": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "before": null,
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [re-run the shallow clone (depth refspec uses the head branch)] ***********
+ok: [localhost]
+
+TASK [show the shallow re-run] *************************************************
+ok: [localhost] => {
+    "r_shallow_again": {
+        "after": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "before": "a385747d0f7ad5fc8368b34e511706b1357e7c1a",
+        "changed": false,
+        "failed": false,
+        "remote_url_changed": false
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,99 @@
+---
+# Issue #2432: amtega.gitlab_mr_fact's "Load merge requests info"
+# (tasks/main.yml:23), the block task a --check run of the role failed on.
+# Its `loop:` source is `{{ range(gitlab_mr_fact_total_pages | int) | list }}`,
+# where total_pages is itself a `vars:` value
+# (`{{ gitlab_mr_fact_last_link | regex_replace(...) }}`) reading
+# gitlab_mr_fact_last_link, whose value reads `.link` off the result of the
+# `uri` task above it. Check mode SKIPS that uri task (uri has no check-mode
+# support), so the registered dict carries no `link` key.
+#
+# The role's tasks/main.yml copied verbatim; the role's defaults and
+# vars/main.yml entries are pinned inline as play vars. The uri task never
+# runs in check mode, so the case needs no network and no real host.
+- name: target
+  hosts: target
+  gather_facts: false
+  vars:
+    gitlab_mr_fact_server: https://gitlab.acme.com
+    gitlab_mr_fact_api_version: 4
+    gitlab_mr_fact_api_url: >-
+      {{ gitlab_mr_fact_server
+         + "/api/v"
+         + gitlab_mr_fact_api_version | string }}
+    gitlab_mr_fact_token: mytoken
+    gitlab_mr_fact_scope: created_by_me
+    gitlab_mr_fact_state: opened
+    gitlab_mr_fact_max_page_size: 100
+    gitlab_mr_fact_validate_certs: yes
+    gitlab_mr_fact_no_log: yes
+  tasks:
+    - name: Setup gitlab merge request
+      block:
+        - name: Get number of merge requests pages
+          ansible.builtin.uri:
+            url: >-
+              {{ gitlab_mr_fact_api_url
+                 + "/merge_requests?scope="
+                 + gitlab_mr_fact_scope
+                 + "&state="
+                 + gitlab_mr_fact_state
+                 + "&per_page="
+                 + gitlab_mr_fact_max_page_size | string }}
+            method: GET
+            headers:
+              "Private-Token": "{{ gitlab_mr_fact_token }}"
+            return_content: yes
+            validate_certs: "{{ gitlab_mr_fact_validate_certs }}"
+          register: gitlab_mr_fact_get_pages_result
+          no_log: "{{ gitlab_mr_fact_no_log | bool }}"
+
+        - name: Load merge requests info
+          ansible.builtin.uri:
+            url: >-
+              {{ gitlab_mr_fact_api_url
+                 + "/merge_requests?scope="
+                 + gitlab_mr_fact_scope
+                 + "&state="
+                 + gitlab_mr_fact_state
+                 + "&page=" + (gitlab_mr_fact_page_index + 1) | string
+                 + "&per_page=" + gitlab_mr_fact_per_page | string }}
+            method: GET
+            headers:
+              "Private-Token": "{{ gitlab_mr_fact_token }}"
+            return_content: yes
+            validate_certs: "{{ gitlab_mr_fact_validate_certs }}"
+          loop: "{{ range(gitlab_mr_fact_total_pages | int) | list }}"
+          loop_control:
+            index_var: gitlab_mr_fact_page_index
+            extended: yes
+            label: >-
+              page {{ gitlab_mr_fact_page_index + 1 }}
+              /
+              {{ ansible_loop.length }}
+          register: gitlab_mr_fact_get_info_result
+          no_log: "{{ gitlab_mr_fact_no_log | bool }}"
+
+        - name: Setup fact with merge requests info
+          ansible.builtin.set_fact:
+            gitlab_mr_fact: >-
+              {{ gitlab_mr_fact_get_info_result.results
+                 | sum(attribute="json", start=[]) }}
+      vars:
+        gitlab_mr_fact_last_link: >-
+          {{ gitlab_mr_fact_get_pages_result.link.split("<")
+             | list
+             | select("search", "rel=.last.")
+             | list
+             | last }}
+
+        gitlab_mr_fact_total_pages: >-
+          {{ gitlab_mr_fact_last_link
+             | regex_replace(".*&page=([0-9]+).*", "\1" ) }}
+
+        gitlab_mr_fact_per_page: >-
+          {{ gitlab_mr_fact_last_link
+             | regex_replace(".*&per_page=([0-9]+).*", "\1" ) }}
+
+      tags:
+        - role::gitlab_mr_fact

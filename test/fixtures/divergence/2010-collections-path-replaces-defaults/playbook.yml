@@ -1,0 +1,11 @@
+- name: playbook-adjacent collections shadow ANSIBLE_COLLECTIONS_PATH
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: include a role both trees ship
+      ansible.builtin.include_role:
+        name: ns.co.r
+
+    - name: include a role only the dropped ~/.ansible/collections default ships
+      ansible.builtin.include_role:
+        name: ns.only.r

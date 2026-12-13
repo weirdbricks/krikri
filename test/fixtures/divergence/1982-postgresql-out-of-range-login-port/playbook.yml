@@ -1,0 +1,30 @@
+- hosts: localhost
+  gather_facts: false
+  # Issue #1982: a login_port inside Int32's range but outside 1..65535
+  # passes libpq's option parse and is refused by PQconnectPoll's own
+  # range check - for every host type, the Unix-socket path included.
+  # Host independent: no socket is ever dialed.
+  tasks:
+    - name: postgresql_db with port zero
+      community.postgresql.postgresql_db:
+        name: testdb
+        state: present
+        login_host: 127.0.0.1
+        login_port: 0
+      ignore_errors: true
+
+    - name: postgresql_db with a negative login_port
+      community.postgresql.postgresql_db:
+        name: testdb
+        state: present
+        login_host: 127.0.0.1
+        login_port: -1
+      ignore_errors: true
+
+    - name: postgresql_db with port 65536 on a unix socket path
+      community.postgresql.postgresql_db:
+        name: testdb
+        state: present
+        login_unix_socket: /nonexistent/sockdir
+        login_port: 65536
+      ignore_errors: true

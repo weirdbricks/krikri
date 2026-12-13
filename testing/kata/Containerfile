@@ -1,0 +1,34 @@
+# Test host image for the Kata harness: real systemd, sshd, and the tools a
+# benchmark round needs. Debian trixie deliberately matches the machine that
+# builds krikri's plugin binaries - they are glibc-linked and dynamically
+# loaded, so a musl guest (Alpine) cannot run them at all.
+FROM docker.io/library/debian:trixie
+# Deliberately does NOT rm -rf /var/lib/apt/lists/* afterwards (the usual
+# Docker image-size best practice) - a role's very first plain package
+# install (no update_cache: true) needs a real, non-empty apt cache to find
+# anything at all, and an empty cache makes that install fail identically
+# for BOTH engines regardless of which one is actually being tested. Found
+# via a cluster of divergences in a 150-role round where the two per-role
+# VMs' install order made this a coin flip rather than a real engine
+# difference.
+#
+# Every library krikri's plugin binaries link is a hard requirement, not a
+# convenience: a guest without one kills every plugin at load time (exit
+# 127, "error while loading shared libraries"), which reads as "Plugin
+# execution failed on remote" on the very first Gathering Facts task of
+# every play, while ansible-playbook (python-only) runs fine - so it reads
+# as a krikri-only divergence. Found with libxml2 on the 2026-09-10 round;
+# krikri's plugins no longer link it (the STS/XML consumers use krikri-xml),
+# so if a future base refresh drops another library, compare
+# `ldd bin/plugins/facts` against what the guest actually ships.
+RUN apt-get update && apt-get install -y \
+        systemd systemd-sysv dbus \
+        openssh-server python3 \
+        iproute2 kmod procps \
+        curl gnupg2 unzip ca-certificates sudo \
+    && mkdir -p /root/.ssh && chmod 700 /root/.ssh \
+    && systemctl enable ssh
+COPY key.pub /root/.ssh/authorized_keys
+RUN chmod 600 /root/.ssh/authorized_keys && \
+    sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+CMD ["/sbin/init"]

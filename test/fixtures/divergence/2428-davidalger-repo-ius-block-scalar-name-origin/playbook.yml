@@ -1,0 +1,17 @@
+---
+# davidalger.repo_ius' tasks/main.yml "Install IUS repo" task (lines 8-13 of
+# the role): the `yum: name:` argument is a `|` block scalar holding the IUS
+# release RPM URL that reads ansible_distribution_major_version. yum cannot run
+# on a non-RHEL capture host, so the module is set_fact (it takes arbitrary
+# argument keys, so the `name:` argument - the block scalar that reads the
+# fact, indicator included - stays verbatim) and the task's register/when
+# machinery is dropped.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Install IUS repo
+      ansible.builtin.set_fact:
+        name: |
+          https://repo.ius.io/ius-release-el{{ ansible_distribution_major_version }}.rpm
+        state: present

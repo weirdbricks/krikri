@@ -1,0 +1,23 @@
+---
+- name: 'Repro issue 2077: deb822_repository needs python3-debian'
+  hosts: local
+  gather_facts: false
+  vars:
+    erlang_apt_repository: "https://deb1.rabbitmq.com/rabbitmq-erlang/ubuntu/noble"
+    erlang_apt_gpg_url: "https://keys.openpgp.org/vks/v1/by-fingerprint/0A9AF2115F4687BD29803A206B73A36E6026DFCA"
+  # The round's Ubuntu 24.04 host has no python3-debian for /usr/bin/python3.12,
+  # and neither does the /usr/bin/python3 real's respawn probe falls back to.
+  # PYTHONPATH puts a stub `debian` package ahead of the real bindings for the
+  # MODULE process and that probe; env.txt pins the same stub on the running
+  # engine, because krikri walks the gate in its own plugin process.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/poison"
+  tasks:
+    - name: Add Erlang repository
+      ansible.builtin.deb822_repository:
+        components: main
+        name: erlang
+        signed_by: "{{ erlang_apt_gpg_url }}"
+        suites: noble
+        uris: ["{{ erlang_apt_repository }}"]
+        types: deb

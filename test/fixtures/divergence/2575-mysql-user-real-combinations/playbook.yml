@@ -1,0 +1,51 @@
+# Issue #2575 (mysql_user review): shapes ansible.mysql 5.2.0 accepts and
+# krikri used to reject with invented "mutually exclusive"/"plugin is
+# required" messages before even trying to connect. Every task dials a port
+# with nothing listening (127.0.0.1:33399), so the transcript is real's own
+# connection-failure wrapper - proving the validation did not fire.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: update_password on_new_username is a valid choice
+      mysql_user:
+        name: bob
+        password: pw
+        update_password: on_new_username
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true
+
+    - name: password and plugin together (password wins on create)
+      mysql_user:
+        name: bob
+        password: pw
+        plugin: mysql_native_password
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true
+
+    - name: plugin_hash_string and plugin_auth_string together
+      mysql_user:
+        name: bob
+        plugin: mysql_native_password
+        plugin_hash_string: "*94BDCEBE19083CE2A1F959FD02F964C7AF4CFC29"
+        plugin_auth_string: other
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true
+
+    - name: plugin_hash_string without a plugin
+      mysql_user:
+        name: bob
+        plugin_hash_string: "*94BDCEBE19083CE2A1F959FD02F964C7AF4CFC29"
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true

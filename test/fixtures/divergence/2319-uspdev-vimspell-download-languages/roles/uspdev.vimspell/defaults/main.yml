@@ -1,0 +1,12 @@
+---
+# defaults file for ansible-role-vim-spell
+vimspell_home: "/root"
+vimspell_user: root
+vimspell_languages:
+  - pt
+  - en
+  - es
+vimspell_key: F7
+
+# temporary, until discovery how to build this from vimspell_languages
+vimspell_list: "[ 'pt', 'en', 'es' ]"

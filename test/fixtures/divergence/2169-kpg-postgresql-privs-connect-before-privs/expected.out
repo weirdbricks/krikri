@@ -1,0 +1,20 @@
+
+PLAY [postgresql_privs bogus privs, check mode] ********************************
+
+TASK [Postgresql_privs #20.0] **************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database: connection to server on socket "/nonexistent-krikri/socket/.s.PGSQL.5432" failed: No such file or directory
+	Is the server running locally and accepting connections on that socket?
+
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: 'Postgresql_privs #20.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database: connection to server on socket \"/nonexistent-krikri/socket/.s.PGSQL.5432\" failed: No such file or directory\n\tIs the server running locally and accepting connections on that socket?\n"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

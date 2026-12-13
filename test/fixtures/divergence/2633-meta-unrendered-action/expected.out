@@ -1,0 +1,14 @@
+
+PLAY [unrendered meta action] **************************************************
+
+TASK [Clear facts before the abort] ********************************************
+
+TASK [Templated meta action] ***************************************************
+[ERROR]: invalid meta action requested: {{ kpg_meta_action }}
+Origin: <WORK>/playbook.yml:13:7
+
+11     - name: Clear facts before the abort
+12       ansible.builtin.meta: clear_facts
+13     - name: Templated meta action
+         ^ column 7
+

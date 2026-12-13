@@ -1,0 +1,33 @@
+---
+# ecgalaxy.php's own "Install APT requirements (rescue)" task
+# (roles/ecgalaxy.php/tasks/setup-Debian.yml:20), copied verbatim with
+# `become: true` dropped (the scratch host is not root, and apt.Cache()'s
+# construction parses the source list before either engine needs a lock) and
+# run against localhost.
+#
+# The round's warm run found the host's apt source list left with one repo's
+# Signed-By as an INLINE armored key and another entry for it carrying a
+# different value, which apt refuses to read at all - and quotes the whole key
+# block in the diagnostic it refuses with. Both entries are this case's own
+# sources.list.d, handed to python-apt through APT_CONFIG so the machine's
+# /etc/apt is never touched. The config cannot be committed as-is because its
+# `Dir::Etc::sourcelist` needs this scratch copy's absolute path, so the first
+# task writes it (issue #1725's scratch-directory pattern).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Point apt at this case's unreadable source list
+      ansible.builtin.copy:
+        content: |
+          Dir::Etc::sourcelist "{{ playbook_dir }}/sources.list";
+          Dir::Etc::sourceparts "{{ playbook_dir }}/sources.list.d";
+        dest: "{{ playbook_dir }}/apt.conf"
+        mode: "0644"
+
+    - name: Install APT requirements (rescue)
+      ansible.builtin.package:
+        name:
+          - software-properties-common
+        state: present
+      environment:
+        APT_CONFIG: "{{ playbook_dir }}/apt.conf"

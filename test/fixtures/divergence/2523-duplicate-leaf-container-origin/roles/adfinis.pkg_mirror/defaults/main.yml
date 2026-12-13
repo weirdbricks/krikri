@@ -1,0 +1,11 @@
+---
+# package mirror url list
+# default is defined in vars
+pkg_mirror_url_list: "{{ pkg_mirror_url_list_default }}"
+
+# package mirror url list (debian specific)
+# overwrites 'pkg_mirror_url_list'
+pkg_mirror_url_list_debian: []
+# package mirror url list (redhat specific)
+# overwrites 'pkg_mirror_url_list'
+pkg_mirror_url_list_redhat: []

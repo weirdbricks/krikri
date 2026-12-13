@@ -1,0 +1,107 @@
+
+PLAY [local] *******************************************************************
+
+TASK [present with neither id nor material] ************************************
+[ERROR]: Task failed: Module failed: Invalid key_id
+Origin: <WORK>/playbook.yml:14:7
+
+12     # {"changed": false, "id": null, "msg": "Invalid key_id"} - krikri
+13     # used to invent "Missing required parameter: url or data".
+14     - name: present with neither id nor material
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "id": null, "msg": "Invalid key_id"}
+...ignoring
+
+TASK [show the no-material result] *********************************************
+ok: [localhost] => {
+    "r_no_material.msg": "Invalid key_id"
+}
+
+TASK [bogus state] *************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: bogus
+Origin: <WORK>/playbook.yml:26:7
+
+24     # A state: outside the choices fails argument-spec validation -
+25     # before find_needed_binaries, before everything.
+26     - name: bogus state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: bogus"}
+...ignoring
+
+TASK [show the bad-state result] ***********************************************
+ok: [localhost] => {
+    "r_bad_state.msg": "value of state must be one of: absent, present, got: bogus"
+}
+
+TASK [credentialed url refused] ************************************************
+[ERROR]: Task failed: Module failed: Failed to download key at http://****:****@127.0.0.1:1/key.asc: Request failed: <urlopen error [Errno 111] Connection refused>
+Origin: <WORK>/playbook.yml:40:7
+
+38     # krikri used to print the secret raw. Port 1 refuses instantly on
+39     # both engines so no network is needed.
+40     - name: credentialed url refused
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to download key at http://****:****@127.0.0.1:1/key.asc: Request failed: <urlopen error [Errno 111] Connection refused>"}
+...ignoring
+
+TASK [show the credentialed-url result] ****************************************
+ok: [localhost] => {
+    "r_credentialed.msg": "Failed to download key at http://****:****@127.0.0.1:1/key.asc: Request failed: <urlopen error [Errno 111] Connection refused>"
+}
+
+TASK [schemeless url] **********************************************************
+[ERROR]: Task failed: Module failed: unknown url type: 'not a url'
+Origin: <WORK>/playbook.yml:54:7
+
+52     # type: '<url>'", status: -1, url: <masked>) with no
+53     # "Failed to download key at" prefix.
+54     - name: schemeless url
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unknown url type: 'not a url'", "status": -1, "url": "not a url"}
+...ignoring
+
+TASK [show the schemeless result] **********************************************
+ok: [localhost] => {
+    "r_schemeless.msg": "unknown url type: 'not a url'"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:15:7
+
+13     # used to invent "Missing required parameter: url or data".
+14     - name: present with neither id nor material
+15       ansible.builtin.apt_key:
+         ^ column 7
+
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:27:7
+
+25     # before find_needed_binaries, before everything.
+26     - name: bogus state
+27       ansible.builtin.apt_key:
+         ^ column 7
+
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:41:7
+
+39     # both engines so no network is needed.
+40     - name: credentialed url refused
+41       ansible.builtin.apt_key:
+         ^ column 7
+
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:55:7
+
+53     # "Failed to download key at" prefix.
+54     - name: schemeless url
+55       ansible.builtin.apt_key:
+         ^ column 7
+

@@ -1,0 +1,25 @@
+---
+# issue #2645: ansible.posix.mount escapes backslash, space and ampersand in
+# every fstab field before writing (mount.py's _escape_fstab), so a mount
+# point whose name contains a space lands in the fstab as `/mnt/a\040b`.
+# krikri wrote the raw name. `fstab: ./fstab` writes inside the case's own
+# scratch directory - the real /etc/fstab is not writable here.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Mount a path whose name needs fstab escaping
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt space"
+        src: tmpfs
+        fstype: tmpfs
+        fstab: ./fstab
+        state: present
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat ./fstab
+      register: fstab
+      changed_when: false
+    - name: Show the fstab
+      ansible.builtin.debug:
+        var: fstab.stdout_lines

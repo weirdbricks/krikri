@@ -1,0 +1,4 @@
+---
+- name: Run installer script
+  ansible.builtin.command: "{{ nix_script_dir }}/install_nix.sh"
+  changed_when: true

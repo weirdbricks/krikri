@@ -1,0 +1,52 @@
+# Two virt_net tasks from the kpg-playbook generator's round 1795419334
+# (seed 1795419334), from the playbooks issues #1711 and #1720 quote. The
+# round's own task (`command: define` with a typo'd `naem:` and no `name:`)
+# fails on required_if before the argument-spec walk reaches the typo, and
+# both engines already agreed on that wording - so the case also carries the
+# same chaos mutation (Typo on t0:name) on a task whose required_if does not
+# pre-empt it, which is where the missing argspec entry showed. The
+# generator's `delegate_to`/`delegate_facts`/`when`/handler scaffolding is
+# dropped (it names hosts and vars only that round's fixtures had, and the
+# case runs on localhost); module arguments and task names are verbatim.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # 000009-multi-virt_net-chaos.yml's "Virt_net #9.0", verbatim: Typo on
+    # t0:name (`naem`) beside an invalid uri. required_if answers first -
+    # `command is define but all of the following are missing: name` - on
+    # both engines, which is the shape the round's row actually printed.
+    - name: 'Virt_net #9.0'
+      community.libvirt.virt_net:
+        command: define
+        uri: kahere
+        xml: <network><name>kpgnet</name><bridge name='kpgbr0'/><forward mode='nat'/><ip address='192.168.123.1'
+            netmask='255.255.255.0'></ip></network>
+        naem: kpgnet
+      register: kpg_task_0
+      ignore_errors: true
+
+    # The same Typo mutation with the required argument present, so the
+    # argument-spec walk reaches the unknown parameter. Real fails with
+    # parameters.py's unsupported-parameters wording BEFORE the libvirt
+    # import probe, so no libvirt is needed.
+    - name: 'Virt_net #9.0 typo'
+      community.libvirt.virt_net:
+        command: list_nets
+        naem: kpgnet
+      register: kpg_task_1
+      ignore_errors: true
+
+    # WrongType on autostart, the round's other virt_net chaos class: the
+    # option is typed bool in the module's argument_spec, so real rejects
+    # the value at AnsibleModule construction.
+    - name: 'Virt_net #9.0 wrong type'
+      community.libvirt.virt_net:
+        name: kpgnet
+        autostart: fdjidy
+      register: kpg_task_2
+      ignore_errors: true
+
+    - name: Show
+      ansible.builtin.debug:
+        msg: "{{ [kpg_task_0, kpg_task_1, kpg_task_2] }}"

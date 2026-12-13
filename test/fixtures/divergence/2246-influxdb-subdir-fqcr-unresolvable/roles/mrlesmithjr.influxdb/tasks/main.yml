@@ -1,0 +1,5 @@
+---
+# tasks file for ansible-influxdb
+- name: Configure InfluxDB database(s)
+  ansible.builtin.include_tasks: config_db.yml
+  when: influxdb_config_databases|bool

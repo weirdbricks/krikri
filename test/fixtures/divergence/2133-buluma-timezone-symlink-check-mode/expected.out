@@ -1,0 +1,12 @@
+
+PLAY [Replay buluma.timezone's zoneinfo symlink under --check] *****************
+
+TASK [Seed the zone file's correct symlink from an earlier non-check run] ******
+changed: [localhost]
+
+TASK [Symlink files] ***********************************************************
+changed: [localhost] => (item={'src': '<WORK>/zone', 'dest': '<WORK>/localtime'})
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,14 @@
+
+PLAY [Repro 2345] **************************************************************
+
+TASK [Configure git] ***********************************************************
+[ERROR]: The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '[]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)
+Origin: <unknown>
+
+invoke_lookup()
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '[]' of type <class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Assert | Network facts] **************************************************
+ok: [localhost]
+
+TASK [Assert | debug network facts] ********************************************
+ok: [localhost] => {
+    "msg": {
+        "ansible_systemd": false,
+        "ssh_host_keys": []
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

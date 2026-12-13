@@ -1,0 +1,38 @@
+---
+# darkwizard242.keybase's own "Debian/Ubuntu Family | Installing
+# {{ keybase_debian_pre_reqs }}" task (roles/darkwizard242.keybase/tasks/
+# install_debian.yml:4), copied verbatim with the role's defaults supplied
+# inline, and run against localhost.
+#
+# The round's check phase re-ran the role on a host whose apt source list its
+# own warm run had already broken: keybase's `signed-by=` line and a plain
+# line for the same repo, which apt refuses to read at all. Here that list is
+# this case's own sources.list, handed to python-apt through APT_CONFIG - the
+# machine's /etc/apt is never touched. The config cannot be committed as-is
+# because its `Dir::Etc::sourcelist` needs this scratch copy's absolute path,
+# so the first task writes it; `check_mode: false` because the run is --check
+# and the apt task below has to find it (issue #1725's scratch-directory
+# pattern).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    keybase_debian_pre_reqs: gnupg
+    keybase_debian_pre_reqs_desired_state: present
+  tasks:
+    - name: Point apt at this case's unreadable source list
+      ansible.builtin.copy:
+        content: |
+          Dir::Etc::sourcelist "{{ playbook_dir }}/sources.list";
+          Dir::Etc::sourceparts "/dev/null";
+        dest: "{{ playbook_dir }}/apt.conf"
+        mode: "0644"
+      check_mode: false
+
+    - name: Debian/Ubuntu Family | Installing {{ keybase_debian_pre_reqs }}
+      ansible.builtin.apt:
+        name: "{{ keybase_debian_pre_reqs }}"
+        state: "{{ keybase_debian_pre_reqs_desired_state }}"
+        force_apt_get: yes
+        update_cache: yes
+      environment:
+        APT_CONFIG: "{{ playbook_dir }}/apt.conf"

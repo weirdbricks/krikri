@@ -1,0 +1,10 @@
+---
+# amtega.python's own first task in the round was "Gather system info"
+# (include_tasks: gather.yml). Only this entry point is trimmed: gather.yml's
+# later `version("7", "<")` on an empty distribution version is a separate
+# divergence (its own case), and the task at issue here - whether the whole
+# amtega.proxy_client / amtega.check_platform dependency subtree runs at all -
+# is decided before any of these tasks execute. See NOTES.md.
+- name: Python role entry point
+  ansible.builtin.debug:
+    msg: "AMTEGA_PYTHON_MAIN"

@@ -1,0 +1,40 @@
+---
+# Issue #2440: marverix.chromium's "Download the file"
+# (tasks/download.yml:3), the get_url task a WARM rerun of the role failed
+# on once the archive was already on disk with a matching checksum.
+#
+# The role's download.yml copied verbatim; its vars/main.yml values are
+# pinned inline as play vars, except chromium_archive_tmp, which points into
+# this case's scratch directory instead of the role's /tmp/chromium.tar.xz so
+# the case writes nothing outside it.
+#
+# The first task stages what the warm rerun already had: a file whose sha1
+# matches chromium_archive_sha1 (a tiny stand-in for the 108MB archive, so
+# the role's real default hash would always mismatch). get_url short-circuits
+# on it before any request, so the case needs no network.
+#
+# Its register:ed result carries the module's whole initial result dict -
+# including elapsed and the masked url - and the changed_when: reading
+# .status_code off it fails the task, printing that dict.
+- name: target
+  hosts: target
+  gather_facts: false
+  vars:
+    chromium_archive_url: https://github.com/macchrome/linchrome/releases/download/v89.0.4389.114-r843830-portable-ungoogled-Lin64/ungoogled-chromium_89.0.4389.114_1.vaapi_linux.tar.xz
+    chromium_archive_sha1: 57a05f1b2a0b3883e04fbb9ca47051a3b0c6cd70
+    chromium_archive_tmp: "{{ playbook_dir }}/chromium.tar.xz"
+  tasks:
+    - name: Stage the archive the warm rerun already downloaded
+      ansible.builtin.copy:
+        content: "chromium-archive-payload\n"
+        dest: "{{ chromium_archive_tmp }}"
+        mode: "0644"
+      changed_when: false
+
+    - name: Download the file
+      get_url:
+        url: "{{ chromium_archive_url }}"
+        dest: "{{ chromium_archive_tmp }}"
+        checksum: "sha1:{{ chromium_archive_sha1 }}"
+      register: response
+      changed_when: "response.status_code != 200"

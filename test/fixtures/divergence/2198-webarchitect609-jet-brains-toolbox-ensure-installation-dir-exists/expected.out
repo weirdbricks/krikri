@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [webarchitect609.jet_brains_toolbox : Ensure installation dir exists] *****
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '<WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:6:9'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:9:7
+
+7   block:
+8
+9     - name: "Ensure installation dir exists"
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:6:9
+
+4   become: true
+5   become_user: "{{ toolbox_install_for_user }}"
+6   when: toolbox_install_for_user | length
+          ^ column 9
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'int' at '<WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:6:9'. Conditionals must have a boolean result.
+Origin: <WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:6:9
+
+4   become: true
+5   become_user: "{{ toolbox_install_for_user }}"
+6   when: toolbox_install_for_user | length
+          ^ column 9
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'int' at '<WORK>/roles/webarchitect609.jet_brains_toolbox/tasks/main.yml:6:9'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

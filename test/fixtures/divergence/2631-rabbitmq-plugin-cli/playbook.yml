@@ -1,0 +1,248 @@
+---
+# Task arguments are the kpg-playbook-generator's rabbitmq_plugin shapes plus
+# the branches the module has beyond them; the generator's
+# delegate_to/delegate_facts/when/handler scaffolding is dropped. The binary
+# the module drives is the case's own fakebin/rabbitmq-plugins (see that
+# script), put on the task PATH the way a role would, so every argv/result
+# shape is pinned without a RabbitMQ install or a live broker.
+- hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+    KRIKRI_RMQ_LOG: '{{ playbook_dir }}/argv.log'
+  tasks:
+    # main() with the default state: every enabled plugin the names list does
+    # not mention is disabled first, then every name that is not enabled yet
+    # is enabled - and each one lands in `disabled`/`enabled` (and the argv).
+    - name: default state enabled disables what the names list leaves out
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_management,rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: t1}
+      register: r_default
+
+    - name: dump default
+      ansible.builtin.debug: {msg: '{{ r_default | to_json }}'}
+
+    # new_only skips the disable pass entirely.
+    - name: new only only enables the missing names
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws,rabbitmq_shovel
+        new_only: true
+      environment: {KRIKRI_RMQ_TASK: t2}
+      register: r_new_only
+
+    - name: dump new only
+      ansible.builtin.debug: {msg: '{{ r_new_only | to_json }}'}
+
+    - name: state disabled disables only the names it lists
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_shovel
+        state: disabled
+      environment: {KRIKRI_RMQ_TASK: t3}
+      register: r_disabled
+
+    - name: dump disabled
+      ansible.builtin.debug: {msg: '{{ r_disabled | to_json }}'}
+
+    - name: nothing to disable is unchanged
+      community.rabbitmq.rabbitmq_plugin:
+        names: not_enabled
+        state: disabled
+      environment: {KRIKRI_RMQ_TASK: t4}
+      register: r_unchanged
+
+    - name: dump unchanged
+      ansible.builtin.debug: {msg: '{{ r_unchanged | to_json }}'}
+
+    # get_all keeps the version/detail lines a `list -E -m` may print, but
+    # main() never disables one (the " " in plugin guard) - and a name the
+    # list only carries in that detailed form still counts as missing.
+    - name: a spaced list line is never disabled
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_management
+      environment: {KRIKRI_RMQ_TASK: t5, KRIKRI_RMQ_LIST: spaced}
+      register: r_spaced
+
+    - name: dump spaced
+      ansible.builtin.debug: {msg: '{{ r_spaced | to_json }}'}
+
+    # get_all stops at the first blank line, so everything after it is
+    # invisible to the module.
+    - name: a blank list line ends the listing
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_shovel
+        state: disabled
+      environment: {KRIKRI_RMQ_TASK: t6, KRIKRI_RMQ_LIST: blank}
+      register: r_blank
+
+    - name: dump blank
+      ansible.builtin.debug: {msg: '{{ r_blank | to_json }}'}
+
+    # A listing without a trailing newline (str.splitlines drops nothing).
+    - name: a listing without a trailing newline
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_shovel
+      environment: {KRIKRI_RMQ_TASK: t7, KRIKRI_RMQ_LIST: notrail}
+      register: r_notrail
+
+    - name: dump notrail
+      ansible.builtin.debug: {msg: '{{ r_notrail | to_json }}'}
+
+    # broker_state reaches the argv verbatim as --<state>.
+    - name: broker state offline reaches enable and disable
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+        broker_state: offline
+      environment: {KRIKRI_RMQ_TASK: t8, KRIKRI_RMQ_LIST: basic}
+      register: r_offline
+
+    - name: dump offline
+      ansible.builtin.debug: {msg: '{{ r_offline | to_json }}'}
+
+    # names.split(',') keeps the spaces and the trailing empty member, so the
+    # empty string is enabled as its own (empty) plugin name.
+    - name: names keep spaces and a trailing empty member
+      community.rabbitmq.rabbitmq_plugin:
+        names: 'rabbitmq_one, rabbitmq_two,'
+      environment: {KRIKRI_RMQ_TASK: t9, KRIKRI_RMQ_LIST: none}
+      register: r_names
+
+    - name: dump names
+      ansible.builtin.debug: {msg: '{{ r_names | to_json }}'}
+
+    # The `name` alias is the same option.
+    - name: the name alias
+      community.rabbitmq.rabbitmq_plugin:
+        name: rabbitmq_alias
+      environment: {KRIKRI_RMQ_TASK: t10, KRIKRI_RMQ_LIST: none}
+      register: r_alias
+
+    - name: dump alias
+      ansible.builtin.debug: {msg: '{{ r_alias | to_json }}'}
+
+    # An explicitly null `state:` is not the spec default: AnsibleModule keeps
+    # the None, check_type_str turns it into "", and the choices check reports
+    # that empty string (a defaultless choices option reports `got: None`
+    # instead - see test/fixtures/divergence/2538-*).
+    - name: a null state fails the choices check with the defaulted wording
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_management
+        state:
+      environment: {KRIKRI_RMQ_TASK: t11}
+      register: r_null_state
+      ignore_errors: true
+
+    - name: dump null state
+      ansible.builtin.debug: {msg: '{{ r_null_state | to_json }}'}
+
+    - name: a missing names fails the required check
+      community.rabbitmq.rabbitmq_plugin:
+        state: enabled
+      environment: {KRIKRI_RMQ_TASK: t12}
+      register: r_no_names
+      ignore_errors: true
+
+    - name: dump no names
+      ansible.builtin.debug: {msg: '{{ r_no_names | to_json }}'}
+
+    # run_command(check_rc=True) on a non-zero enable: the stub's stderr
+    # becomes the msg and the argv/rc/stdout/stderr all reach the result.
+    - name: a failing enable reports run_command's failure shape
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: t13, KRIKRI_RMQ_LIST: none, KRIKRI_RMQ_ENABLE_RC: '3'}
+      register: r_enable_fail
+      ignore_errors: true
+
+    - name: dump enable failure
+      ansible.builtin.debug: {msg: '{{ r_enable_fail | to_json }}'}
+
+    - name: a failing disable reports it the same way
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_management
+      environment: {KRIKRI_RMQ_TASK: t14, KRIKRI_RMQ_LIST: basic, KRIKRI_RMQ_DISABLE_RC: '4'}
+      register: r_disable_fail
+      ignore_errors: true
+
+    - name: dump disable failure
+      ansible.builtin.debug: {msg: '{{ r_disable_fail | to_json }}'}
+
+    # The listing itself failing is the FIRST call main() makes, so nothing is
+    # enabled or disabled at all.
+    - name: a failing listing fails before any plugin is touched
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: t15, KRIKRI_RMQ_LIST: fail}
+      register: r_list_fail
+      ignore_errors: true
+
+    - name: dump listing failure
+      ansible.builtin.debug: {msg: '{{ r_list_fail | to_json }}'}
+
+    # prefix:/bin wins over PATH and is run verbatim.
+    - name: a prefix with a bin directory runs that binary
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+        prefix: '{{ playbook_dir }}/prefix-tree'
+      environment: {KRIKRI_RMQ_TASK: t16, KRIKRI_RMQ_LIST: basic}
+      register: r_prefix_bin
+
+    - name: dump prefix bin
+      ansible.builtin.debug: {msg: '{{ r_prefix_bin | to_json }}'}
+
+    # ... and sbin is the fallback when there is no bin.
+    - name: a prefix with only an sbin directory uses sbin
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+        prefix: '{{ playbook_dir }}/sbin-tree'
+      environment: {KRIKRI_RMQ_TASK: t17, KRIKRI_RMQ_LIST: none}
+      register: r_prefix_sbin
+
+    - name: dump prefix sbin
+      ansible.builtin.debug: {msg: '{{ r_prefix_sbin | to_json }}'}
+
+    # A prefix tree with a bin/ but no rabbitmq-plugins inside it is
+    # run_command's OSError branch, not a shell's "not found".
+    - name: a prefix bin without the binary fails like run_command's OSError
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+        prefix: '{{ playbook_dir }}/empty-bin-tree'
+      environment: {KRIKRI_RMQ_TASK: t18}
+      register: r_prefix_empty_bin
+      ignore_errors: true
+
+    - name: dump prefix empty bin
+      ansible.builtin.debug: {msg: '{{ r_prefix_empty_bin | to_json }}'}
+
+    # Neither bin/ nor sbin/: the module's own message, before any command.
+    - name: a prefix without bin or sbin fails with the module's message
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+        prefix: '{{ playbook_dir }}/no-such-tree'
+      environment: {KRIKRI_RMQ_TASK: t19}
+      register: r_prefix_missing
+      ignore_errors: true
+
+    - name: dump prefix missing
+      ansible.builtin.debug: {msg: '{{ r_prefix_missing | to_json }}'}
+
+    # No prefix and no rabbitmq-plugins on PATH: get_bin_path(required=True).
+    - name: a missing rabbitmq-plugins fails the probe
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+      environment:
+        PATH: /usr/bin:/bin
+      register: r_probe_fail
+      ignore_errors: true
+
+    - name: dump probe failure
+      ansible.builtin.debug: {msg: '{{ r_probe_fail | to_json }}'}
+
+    - name: every invocation this case made
+      ansible.builtin.command:
+        cmd: 'cat {{ playbook_dir }}/argv.log'
+      changed_when: false
+      register: r_argv
+
+    - name: dump argv
+      ansible.builtin.debug: {msg: '{{ r_argv.stdout_lines }}'}

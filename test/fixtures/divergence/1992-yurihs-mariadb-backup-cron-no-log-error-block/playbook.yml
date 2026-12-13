@@ -1,0 +1,42 @@
+---
+# The failing task from yurihs.mariadb_backup's tasks/main.yml (issue #1992),
+# copied verbatim apart from what localhost needs: the role's defaults are
+# inlined (its apt/copy/template tasks never reach the cron task and are left
+# out, and gathering is off), and the task carries an `environment:` PATH that
+# points at a directory holding no `crontab` binary, so the trigger does not
+# depend on how the replay host is provisioned. cron.py's CronTab resolves
+# `crontab` with get_bin_path(required=True) before any read or write, which
+# is the failure the round's host reported; the divergence is that real prints
+# the [ERROR] block naming it above the censored item line.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  vars:
+    mariadb_backup_config_dir: /etc/mariadb_backup
+    mariadb_backup_list:
+      - name: default
+        db_username: root
+        db_hostname: localhost
+        db_port: 5432
+        cron:
+          minute: "0"
+          hour: "*"
+          day: "*"
+          month: "*"
+          weekday: "*"
+  tasks:
+    - name: Add cron entries
+      ansible.builtin.cron:
+        name: "mariadb_backup - {{ item.name }}"
+        minute: "{{ item.cron.minute }}"
+        hour: "{{ item.cron.hour }}"
+        day: "{{ item.cron.day }}"
+        month: "{{ item.cron.month }}"
+        weekday: "{{ item.cron.weekday }}"
+        job: "/usr/local/bin/mariadb_backup {{ mariadb_backup_config_dir }}/{{ item.name }}.conf"
+      no_log: true
+      when: item.state|default('present') != 'absent' and item.cron is defined
+      with_items:
+        - "{{ mariadb_backup_list }}"
+      environment:
+        PATH: "{{ playbook_dir }}/emptybin"

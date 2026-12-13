@@ -1,0 +1,56 @@
+# #2615: the shapes command reports for an exec that can never start, the
+# register:/to_json order of the chdir-failure result, an empty argv:, and
+# the refusal real's module serializer raises for undecodable output.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Relative argv pointing at a binary the kernel cannot run
+      command: ./sub/empty.sh
+      register: r_relative_enoexec
+      ignore_errors: true
+
+    - name: Relative argv under chdir pointing at the same kind of file
+      command: ./empty.sh
+      args:
+        chdir: sub
+      register: r_chdir_enoexec
+      ignore_errors: true
+
+    - name: Missing binary with a password argument
+      command: /bin/does-not-exist-2615 --password=sekrit --user bob
+      register: r_password
+      ignore_errors: true
+
+    - name: Missing binary with a tilde and a variable
+      command: "~/nonexistent-2615 $HOME/y"
+      register: r_expanded
+      ignore_errors: true
+
+    - name: Chdir that does not exist
+      command: pwd
+      args:
+        chdir: /nonexistent-2615-dir
+      register: r_bad_chdir
+      ignore_errors: true
+
+    - name: Empty argv
+      command:
+        argv: []
+      register: r_empty_argv
+      ignore_errors: true
+
+    - name: Output that is not UTF-8
+      command: cat bad.bin
+      register: r_binary
+      ignore_errors: true
+
+    - name: Report what each failure registered
+      debug:
+        msg:
+          - "relative_enoexec={{ r_relative_enoexec | to_json }}"
+          - "chdir_enoexec={{ r_chdir_enoexec | to_json }}"
+          - "password={{ r_password | to_json }}"
+          - "expanded={{ r_expanded | to_json }}"
+          - "bad_chdir={{ r_bad_chdir | to_json }}"
+          - "empty_argv={{ r_empty_argv | to_json }}"
+          - "binary={{ r_binary | to_json }}"

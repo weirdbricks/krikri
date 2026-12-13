@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [zip_install_fetch_hash_items > Fetch zip hashes] *************************
+skipping: [localhost] => (item=md5) 
+skipping: [localhost] => (item=sha512) 
+skipping: [localhost]
+
+TASK [zip_install_fetch_hash_items > Extract fetched hash] *********************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'tomcat__hash_fetch_res': object of type 'dict' has no attribute 'status'
+
+Task failed.
+Origin: <WORK>/tasks/zip_install_fetch_hash_items.yml:10:3
+
+ 8   register: tomcat__hash_fetch_res
+ 9
+10 - name: zip_install_fetch_hash_items > Extract fetched hash
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/tasks/zip_install_fetch_hash_items.yml:11:3
+
+ 9
+10 - name: zip_install_fetch_hash_items > Extract fetched hash
+11   set_fact:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'tomcat__hash_fetch_res': object of type 'dict' has no attribute 'status'
+Origin: <WORK>/tasks/zip_install_fetch_hash_items.yml:12:29
+
+10 - name: zip_install_fetch_hash_items > Extract fetched hash
+11   set_fact:
+12     tomcat__hash_fetch_res: "{{ tomcat__hash_fetch_res.results | selectattr('status', 'eq', 200) | first }}"
+                               ^ column 29
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'tomcat__hash_fetch_res': object of type 'dict' has no attribute 'status'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

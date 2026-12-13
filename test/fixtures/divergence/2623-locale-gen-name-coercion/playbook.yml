@@ -1,0 +1,87 @@
+# kpg-playbook generator round 1796145656's 000000-multi-locale_gen-happy.yml
+# "Locale_gen #0.0" (the task that filed issue #2623's stats row) with its
+# module arguments verbatim, followed by the string spellings ansible's own
+# list coercion treats differently from krikri's. Every name here is
+# unavailable on any host, so the module fails the availability check before
+# anything is written and nothing is generated - the case reads /etc/locale.gen
+# and `locale -a`, it never changes them.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Locale_gen #0.0'
+      community.general.locale_gen:
+        name:
+          - oumeix
+          - gbiuzp
+          - evxyoo
+        state: present
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: Dump the generated task's result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"
+
+    # check_type_list splits a string on "," verbatim: the space stays part of
+    # the second name, so the failure names " gbiuzp".
+    - name: 'Locale_gen #0.1 comma separated string'
+      community.general.locale_gen:
+        name: "oumeix, gbiuzp"
+        state: present
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: Dump the comma separated result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_1 | to_json }}"
+
+    # ... and an empty member is kept, so the message lists a trailing "".
+    - name: 'Locale_gen #0.2 trailing comma'
+      community.general.locale_gen:
+        name: "oumeix,"
+        state: present
+      register: kpg_task_2
+      ignore_errors: true
+
+    - name: Dump the trailing comma result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_2 | to_json }}"
+
+    # An empty string is ONE empty name, which is not in locale -a either.
+    - name: 'Locale_gen #0.3 empty string'
+      community.general.locale_gen:
+        name: ""
+        state: present
+      register: kpg_task_3
+      ignore_errors: true
+
+    - name: Dump the empty string result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_3 | to_json }}"
+
+    - name: 'Locale_gen #0.4 lone comma'
+      community.general.locale_gen:
+        name: ","
+        state: present
+      register: kpg_task_4
+      ignore_errors: true
+
+    - name: Dump the lone comma result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_4 | to_json }}"
+
+    # A list member keeps its own text, spaces included; only a scalars list's
+    # comma-joined wire can lose that, which is why this one is a list.
+    - name: 'Locale_gen #0.5 list with a spaced member'
+      community.general.locale_gen:
+        name:
+          - oumeix
+          - " gbiuzp"
+        state: present
+      register: kpg_task_5
+      ignore_errors: true
+
+    - name: Dump the spaced member result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_5 | to_json }}"

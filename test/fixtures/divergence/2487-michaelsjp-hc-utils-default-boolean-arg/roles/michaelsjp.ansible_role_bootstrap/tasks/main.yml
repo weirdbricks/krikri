@@ -1,0 +1,9 @@
+---
+# tasks file for bootstrap, trimmed to the failing Hetzner-utils include: the
+# assert/base/ipv6/pip/hcloud steps the real file runs ahead of it only set up
+# a real host (apt repositories, sysctl) and never reach this issue. See
+# NOTES.md; `become: yes` is dropped so the case can replay locally.
+- name: Bootstrap Hetzner utils
+  import_tasks: bootstrap_hc_utils.yml
+  tags:
+    - bootstrap_hetzner_utils

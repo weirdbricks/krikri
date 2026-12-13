@@ -1,0 +1,13 @@
+#!/bin/sh
+name="$1"
+if [ "$name" = "fail_enable" ]; then
+  printf 'ERROR: Module %s does not exist!\n' "$name" >&2
+  exit 1
+fi
+if grep -q " ${name}_module " "$MODS_FILE"; then
+  echo "Module ${name} already enabled"
+  exit 0
+fi
+printf ' %s_module (shared)\n' "$name" >> "$MODS_FILE"
+echo "Enabling module ${name}."
+exit 0

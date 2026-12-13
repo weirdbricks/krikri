@@ -1,0 +1,31 @@
+---
+# issue #2645: mount.py pre-seeds an fstab line's dump/passno fields with the
+# int 0 and only overwrites them from the line's own columns, so a matching
+# 4- or 5-column line always compares unequal and is rewritten with all six
+# columns (changed: true). krikri padded the missing columns with "0" and
+# reported no change.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed a four-column fstab line for the mount point
+      ansible.builtin.copy:
+        content: "tmpfs {{ playbook_dir }}/mnt-short tmpfs defaults\n"
+        dest: ./fstab
+        mode: '0644'
+    - name: Mount present against the short line
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt-short"
+        src: tmpfs
+        fstype: tmpfs
+        fstab: ./fstab
+        state: present
+      register: mounted
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat ./fstab
+      register: fstab
+      changed_when: false
+    - name: Show the result and the fstab
+      ansible.builtin.debug:
+        msg: "changed={{ mounted.changed }} line={{ fstab.stdout_lines | last }}"

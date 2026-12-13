@@ -1,0 +1,92 @@
+
+PLAY [community.general.ufw branch-level direction guards] *********************
+
+TASK [Deny routed traffic from one subnet to another] **************************
+[ERROR]: Task failed: Module failed: For rules, direction must be one of "in" and "out", or direction must not be specified.
+Origin: <WORK>/playbook.yml:34:7
+
+32     ufw_path: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+33   tasks:
+34     - name: Deny routed traffic from one subnet to another
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "For rules, direction must be one of \"in\" and \"out\", or direction must not be specified."}
+...ignoring
+
+TASK [Dump the routed rule result] *********************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "For rules, direction must be one of \"in\" and \"out\", or direction must not be specified."
+    }
+}
+
+TASK [Allow traffic between two interfaces] ************************************
+[ERROR]: Task failed: Module failed: Only route rules can combine interface_in and interface_out
+Origin: <WORK>/playbook.yml:49:7
+
+47         msg: '{{ routed_rule }}'
+48
+49     - name: Allow traffic between two interfaces
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Only route rules can combine interface_in and interface_out"}
+...ignoring
+
+TASK [Dump the interface-pair result] ******************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Only route rules can combine interface_in and interface_out"
+    }
+}
+
+TASK [Allow everything by default] *********************************************
+[ERROR]: Task failed: Module failed: For default, direction must be one of "outgoing", "incoming" and "routed", or direction must not be specified.
+Origin: <WORK>/playbook.yml:65:7
+
+63         msg: '{{ interface_pair }}'
+64
+65     - name: Allow everything by default
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "For default, direction must be one of \"outgoing\", \"incoming\" and \"routed\", or direction must not be specified."}
+...ignoring
+
+TASK [Dump the default-policy result] ******************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "For default, direction must be one of \"outgoing\", \"incoming\" and \"routed\", or direction must not be specified."
+    }
+}
+
+TASK [A routed rule that does name both interfaces] ****************************
+ok: [localhost]
+
+TASK [Dump the routed interface-pair result] ***********************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "commands": [
+            "<WORK>/fakebin/ufw status verbose",
+            "/usr/bin/grep -h '^### tuple' /lib/ufw/user.rules /lib/ufw/user6.rules /etc/ufw/user.rules /etc/ufw/user6.rules /var/lib/ufw/user.rules /var/lib/ufw/user6.rules",
+            "<WORK>/fakebin/ufw --version",
+            "<WORK>/fakebin/ufw route allow in on eth0 out on eth1 from 10.0.0.0/8 to 10.1.0.0/16",
+            "<WORK>/fakebin/ufw status verbose",
+            "/usr/bin/grep -h '^### tuple' /lib/ufw/user.rules /lib/ufw/user6.rules /etc/ufw/user.rules /etc/ufw/user6.rules /var/lib/ufw/user.rules /var/lib/ufw/user6.rules"
+        ],
+        "failed": false,
+        "msg": "Status: inactive"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

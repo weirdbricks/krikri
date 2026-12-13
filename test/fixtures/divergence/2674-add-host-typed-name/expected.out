@@ -1,0 +1,56 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [A templated int name is not a str] ***************************************
+[ERROR]: Task failed: AddHost.host_name must be <class 'str'> instead of <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: A templated int name is not a str
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: AddHost.host_name must be <class 'str'> instead of <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>"}
+...ignoring
+
+TASK [A templated int group source is not a list] ******************************
+[ERROR]: Task failed: Groups must be specified as a list.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13       register: typed_name
+14
+15     - name: A templated int group source is not a list
+         ^ column 7
+
+<<< caused by >>>
+
+Groups must be specified as a list.
+Origin: <WORK>/playbook.yml:18:17
+
+16       add_host:
+17         name: h2
+18         groups: "{{ 5 }}"
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Groups must be specified as a list."}
+...ignoring
+
+TASK [A templated int host var keeps its int-ness] *****************************
+changed: [localhost]
+
+TASK [Report what each add_host produced] **************************************
+ok: [localhost] => (item=name) => {
+    "msg": "name => \"{\\\"changed\\\": false, \\\"failed\\\": true, \\\"exception\\\": \\\"(traceback unavailable)\\\", \\\"msg\\\": \\\"Task failed: AddHost.host_name must be <class 'str'> instead of <class 'ansible.module_utils._internal._datatag._AnsibleTaggedInt'>\\\"}\""
+}
+ok: [localhost] => (item=groups) => {
+    "msg": "groups => \"{\\\"changed\\\": false, \\\"failed\\\": true, \\\"exception\\\": \\\"(traceback unavailable)\\\", \\\"msg\\\": \\\"Groups must be specified as a list.\\\"}\""
+}
+ok: [localhost] => (item=ansible_port) => {
+    "msg": "ansible_port => \"{\\\"changed\\\": true, \\\"failed\\\": false, \\\"add_host\\\": {\\\"host_name\\\": \\\"h3\\\", \\\"groups\\\": [], \\\"host_vars\\\": {\\\"ansible_port\\\": 2200}}}\""
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

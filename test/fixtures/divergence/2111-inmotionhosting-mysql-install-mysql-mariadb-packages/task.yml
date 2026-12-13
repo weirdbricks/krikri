@@ -1,0 +1,5 @@
+- name: Install MySQL/MariaDB packages.
+  ansible.builtin.package:
+    name: "{{ mysql_packages }}"
+    state: present
+  register: mysql_install_packages

@@ -1,0 +1,11 @@
+---
+# The role runs in-process: its packages.yml is trimmed to the checksum
+# guard the round tripped on. The leading apt/get_url tasks need a real
+# host and the network, so they are staged by local copies instead; the
+# guard task itself is verbatim.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    riemann_download_directory: "{{ playbook_dir }}/scratch"
+  roles:
+    - freedomofpress.riemann

@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [an unmapped dm name makes the reduce fail] *******************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

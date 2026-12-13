@@ -1,0 +1,22 @@
+---
+# githubixx.harden_linux's "Restart ssh" handler (handlers/main.yml), whose
+# loop is what diverged: `stopped` then `started` over the same unit. Only the
+# handler's notify/listen plumbing is left out, and the loop runs as a task so
+# the second item actually runs.
+- hosts: local
+  gather_facts: true
+  environment:
+    # The case-relative systemctl double (see bin/systemctl): on Ubuntu 24.04
+    # ssh.socket answers active even when ssh.service is stopped, which is
+    # exactly the state the module's own ActiveState read has to decide on.
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: Restart ssh
+      ansible.builtin.service:
+        name: ssh
+        state: "{{ item }}"
+      loop:
+        - stopped
+        - started
+      when:
+        - not ansible_facts['distribution']|lower == 'archlinux'

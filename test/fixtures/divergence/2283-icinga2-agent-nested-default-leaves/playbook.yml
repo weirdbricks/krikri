@@ -1,0 +1,8 @@
+# adfinis-sygroup.icinga2_agent as it ran on the round's ubuntu host: the
+# role's defaults keep one dict whose leaves read ansible_distribution and
+# ansible_distribution_release, and its Debian >= 13 task templates two of
+# those leaves into one deb822_repository call.
+- hosts: localhost
+  gather_facts: true
+  roles:
+    - adfinis-sygroup.icinga2_agent

@@ -1,0 +1,4 @@
+#!/bin/sh
+# ssh(1) printed nothing at all: the silent exit-255 transport death whose
+# msg tail issue #2106 pins. No real host or port is involved.
+exit 255

@@ -1,0 +1,15 @@
+# Runs aalaesar.manage-bind's "Generate Bind options" task (the one that
+# diverged) through the role's own configure_options.yml, so role_path and the
+# role-root template search path resolve `./templates/clauses.j2` the way they
+# did in the round. bind_configs_dir points into the case's own directory so a
+# non-root localhost can render it; the play is otherwise left alone.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: configure named.conf.options
+      include_role:
+        name: aalaesar.manage-bind
+        tasks_from: configure_options.yml
+      vars:
+        bind_configs_dir: "{{ playbook_dir }}/out"

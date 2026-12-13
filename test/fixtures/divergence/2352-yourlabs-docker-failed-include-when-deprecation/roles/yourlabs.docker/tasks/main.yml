@@ -1,0 +1,13 @@
+---
+# yourlabs.docker's own tasks/main.yml, trimmed to the statement whose `when:`
+# clause reads an injected fact (its leading file:/shell: tasks would mutate
+# /etc on the box the corpus replays on). The role it names is deliberately
+# not installed, exactly the round's own situation.
+- name: add docker repository (apt)
+  when: ansible_distribution != 'CentOS'
+  include_role:
+    name: yourlabs.aptrepo
+  vars:
+    key_id: '9DC858229FC7DD38854AE2D88D81803C0EBFCD88'
+    key_url: https://download.docker.com/linux/ubuntu/gpg
+    repo: deb [arch=amd64] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release|lower }} stable

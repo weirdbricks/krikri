@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed an ad-hoc config file holding a multi-line value] *******************
+changed: [localhost]
+
+TASK [git_config #1 new file-scope value, --check] *****************************
+changed: [localhost]
+
+TASK [Dump fresh] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"setting changed\", \"diff\": {\"before_header\": \"/usr/bin/git config --includes -f <WORK>/new.conf --replace-all user.name abc\", \"before\": \"\\n\", \"after_header\": \"/usr/bin/git config --includes -f <WORK>/new.conf --replace-all user.name abc\", \"after\": \"abc\\n\"}}"
+}
+
+TASK [git_config #2 multi-line value already stored, --check] ******************
+changed: [localhost]
+
+TASK [Dump multiline] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"setting changed\", \"diff\": {\"before_header\": \"/usr/bin/git config --includes -f <WORK>/multi.conf --replace-all core.multi a\\n\\nb\", \"before\": [\"a\", \"\", \"b\"], \"after_header\": \"/usr/bin/git config --includes -f <WORK>/multi.conf --replace-all core.multi a\\n\\nb\", \"after\": \"a\\n\\nb\\n\"}}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [bodsch.snapd : find nap mountpoints] *************************************
+ok: [localhost]
+
+TASK [bodsch.snapd : unmount snap] *********************************************
+skipping: [localhost] => (item=[]) 
+skipping: [localhost]
+
+TASK [bodsch.snapd : remove snap mountpoint^] **********************************
+skipping: [localhost] => (item=[]) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/bodsch.snapd/tasks/main.yml:3:18
+
+1 - name: find nap mountpoints
+2   ansible.builtin.set_fact:
+3     snap_mounts: "{{ ansible_mounts | snap_mounts }}"
+                   ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

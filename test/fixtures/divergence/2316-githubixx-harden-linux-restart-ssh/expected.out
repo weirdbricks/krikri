@@ -1,0 +1,13 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Restart ssh] *************************************************************
+changed: [localhost] => (item=stopped)
+changed: [localhost] => (item=started)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

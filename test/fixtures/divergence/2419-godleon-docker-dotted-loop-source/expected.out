@@ -1,0 +1,42 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [godleon.docker : Add specific users into Docker group] *******************
+ok: [localhost] => (item=labros) => {
+    "msg": "labros"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/godleon.docker/defaults/main.yml:7:7
+
+5   version: "latest"
+6   users:
+7     - "{{ ansible_user_id }}"
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/godleon.docker/tasks/main.yml:5:10
+
+3 - name: "Add specific users into Docker group"
+4   ansible.builtin.debug:
+5     msg: '{{ item }}'
+           ^ column 10
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+item
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

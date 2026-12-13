@@ -1,0 +1,29 @@
+---
+- name: Create the download directory.
+  file:
+    path: "{{ riemann_download_directory }}"
+    state: directory
+
+- name: Stage the Riemann deb package.
+  copy:
+    content: "riemann deb payload\n"
+    dest: "{{ riemann_deb_file_fullpath }}"
+    mode: "0644"
+
+- name: Stage the Riemann checksum file.
+  copy:
+    content: "f4de4bbe70b8ce4c9ec3a6174cda1f2b  riemann_0.3.0_all.deb\n"
+    dest: "{{ riemann_checksum_fullpath }}"
+    mode: "0644"
+
+- name: Read checksum for Riemann deb package.
+  stat:
+    path: "{{ riemann_deb_file_fullpath }}"
+  register: riemann_download_checksum_result
+
+- name: Validate checksum for deb package.
+  command: cat {{ riemann_checksum_fullpath }}
+  register: riemann_checksum_result
+  changed_when: false
+  failed_when: riemann_checksum_result.stdout !=
+               "{{ riemann_download_checksum_result.stat.md5 }}  {{ riemann_deb_file_fullpath|basename }}"

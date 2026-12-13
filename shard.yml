@@ -1,0 +1,55 @@
+name: krikri
+version: 0.9.3761
+
+description: |
+  Fast, Ansible-compatible automation tool written in Crystal
+
+authors:
+  - Krikri Contributors
+
+dependencies:
+  krikri-jinja:
+    github: weirdbricks/krikri-jinja
+    tag: v1.2.3
+  krikri-docker:
+    github: weirdbricks/krikri-docker
+    tag: v1.0.0
+  mysql:
+    github: weirdbricks/crystal-mysql
+    tag: crystal-ansible-0.9.343
+  pg:
+    github: will/crystal-pg
+    version: 0.31.0
+  crystar:
+    github: naqvis/crystar
+    version: 0.4.0
+  xz:
+    github: naqvis/xz.cr
+    version: 0.1.6
+  bz2:
+    github: weirdbricks/bz2.cr
+    version: 0.1.0
+  krikri-aws-signer:
+    github: weirdbricks/krikri-aws-signer
+    tag: v1.0.0
+  krikri-xml:
+    github: weirdbricks/krikri-xml
+    tag: v1.0.0
+  krikri-aws-ssm:
+    github: weirdbricks/krikri-aws-ssm
+    tag: v1.1.0
+  ssm-pipe-bridge:
+    github: weirdbricks/ssm-pipe-bridge
+    tag: v0.1.2
+
+development_dependencies:
+  ameba:
+    github: crystal-ameba/ameba
+    version: 1.7.0
+  minitest:
+    github: weirdbricks/minitest.cr
+    tag: v1.8.2-weirdbricks.1
+
+crystal: ">= 1.0.0"
+
+license: GPL-3.0-or-later

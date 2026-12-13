@@ -1,0 +1,8 @@
+#!/bin/sh
+# The interpreter both engines are pinned to: it puts the case's stub python
+# packages (dbus + firewall.client, a firewalld daemon's stand-in) on the
+# module's PYTHONPATH and then runs the system python unmodified, so the module
+# and krikri's probe see the same client. `$0` is the absolute path the engine
+# invoked, which is the case's own scratch copy under the corpus harness.
+here=$(cd "$(dirname "$0")" && pwd)
+PYTHONPATH="$here/stub" exec /usr/bin/python3 "$@"

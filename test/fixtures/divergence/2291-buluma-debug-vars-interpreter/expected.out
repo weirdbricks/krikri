@@ -1,0 +1,48 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Show the facts dict's interpreter entry] *********************************
+ok: [localhost] => {
+    "vars.ansible_facts.python_interpreter": "<< error 1 - object of type 'dict' has no attribute 'python_interpreter' >>"
+}
+
+TASK [Show the flat facts key] *************************************************
+ok: [localhost] => {
+    "ansible_facts.python_interpreter": "<< error 1 - object of type 'dict' has no attribute 'python_interpreter' >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'python_interpreter'
+Origin: <WORK>/playbook.yml:22:14
+
+20     - name: Show the facts dict's interpreter entry
+21       ansible.builtin.debug:
+22         var: vars.ansible_facts.python_interpreter
+                ^ column 14
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:22:14
+
+20     - name: Show the facts dict's interpreter entry
+21       ansible.builtin.debug:
+22         var: vars.ansible_facts.python_interpreter
+                ^ column 14
+
+Use the `vars` and `varnames` lookups instead.
+
+[WARNING]: Encountered 1 template error.
+error 1 - object of type 'dict' has no attribute 'python_interpreter'
+Origin: <WORK>/playbook.yml:26:14
+
+24     - name: Show the flat facts key
+25       ansible.builtin.debug:
+26         var: ansible_facts.python_interpreter
+                ^ column 14
+

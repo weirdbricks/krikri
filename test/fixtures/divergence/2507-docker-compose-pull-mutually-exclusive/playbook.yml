@@ -1,0 +1,20 @@
+# Issue #2507 - the failing task of kpg's 000000-multi-docker_compose_v2_pull-chaos
+# playbook, verbatim except for running against localhost (no delegate_to:).
+---
+- name: 'Krikri-playbook-generator: multi-task #0.0'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: 'Docker_compose_v2_pull #0.0'
+      community.docker.docker_compose_v2_pull:
+        ca_path: /tmp/kpg-work/out2.txt
+        cli_context: fsahnk
+        client_key: /tmp/kpg-work/out3.cfg
+        docker_cli: /tmp/kpg-work/dest-0440.txt
+        docker_host: hjxyri
+        ignore_buildable: false
+        policy: always
+        project_name: uoinoh
+        tls_hsotname: plvbhe
+      register: kpg_task_0
+      ignore_errors: true

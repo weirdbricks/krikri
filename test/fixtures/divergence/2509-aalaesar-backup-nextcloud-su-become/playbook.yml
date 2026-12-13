@@ -1,0 +1,20 @@
+# aalaesar.backup_nextcloud's tasks/nc_facts.yml:1-8, verbatim except for
+# the two role defaults it reads (they are the role's own defaults/main.yml
+# values). The role escalates with `become_method: su` and su's own
+# `-s /bin/sh` flag; krikri used to hand both to sudo, so the task died in
+# the transport ("/bin/sh: 0: cannot open www-data") instead of running as
+# www-data and reporting the module's own `php` lookup failure (issue #2509).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    nextcloud_webroot: "/opt/nextcloud"
+    nextcloud_websrv_user: www-data
+  tasks:
+    - name: get nextcloud status
+      ansible.builtin.command: "php {{ nextcloud_webroot }}/occ status --output=json"
+      become_user: "{{ nextcloud_websrv_user }}"
+      become: true
+      become_method: su
+      become_flags: -s /bin/sh
+      register: _nc_status
+      changed_when: false

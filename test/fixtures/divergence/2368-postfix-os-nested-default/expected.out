@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [galaxyproject.postfix : Include preinstallation tasks] *******************
+included: <WORK>/roles/galaxyproject.postfix/tasks/preinstall_debian.yml for localhost => (item=<WORK>/roles/galaxyproject.postfix/tasks/preinstall_debian.yml)
+
+TASK [galaxyproject.postfix : Preinstallation tasks on Debian] *****************
+ok: [localhost] => {
+    "msg": "preinstall"
+}
+
+TASK [galaxyproject.postfix : Install/update Postfix config files] *************
+changed: [localhost] => (item=main.cf)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/galaxyproject.postfix/defaults/main.yml:14:20
+
+12 __postfix_debian: "{{ ansible_os_family == 'Debian' }}"
+13 __postfix_redhat: "{{ ansible_os_family == 'RedHat' }}"
+14 __postfix_smartos: "{{ ansible_os_family == 'Solaris' and ansible_distribution == 'SmartOS' }}"
+                      ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

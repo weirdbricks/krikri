@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create Consul Services Configuration] ************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.indent' failed: do_indent() got an unexpected keyword argument 'indentfirst'
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45           port: 3306
+46   tasks:
+47     - name: Create Consul Services Configuration
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.indent' failed: do_indent() got an unexpected keyword argument 'indentfirst'
+Origin: <WORK>/templates/etc/consul.d/services.json.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.indent' failed: do_indent() got an unexpected keyword argument 'indentfirst'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

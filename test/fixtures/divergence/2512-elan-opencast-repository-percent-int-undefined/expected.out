@@ -1,0 +1,61 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [elan.opencast_repository : Check that the architecture is supported] *****
+ok: [localhost] => {
+    "changed": false,
+    "msg": "All assertions passed"
+}
+
+TASK [elan.opencast_repository : Install on debian/ubuntu] *********************
+skipping: [localhost]
+
+TASK [elan.opencast_repository : Install on centos] ****************************
+included: <WORK>/roles/elan.opencast_repository/tasks/rhel.yml for localhost
+
+TASK [elan.opencast_repository : Install opencast repository] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.yum_repository' failed: Error while resolving value for 'baseurl': 'opencast_version_major' is undefined
+
+Task failed.
+Origin: <WORK>/roles/elan.opencast_repository/tasks/rhel.yml:2:3
+
+1 ---
+2 - name: Install opencast repository
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.yum_repository' failed.
+Origin: <WORK>/roles/elan.opencast_repository/tasks/rhel.yml:3:3
+
+1 ---
+2 - name: Install opencast repository
+3   ansible.builtin.yum_repository:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'baseurl'.
+Origin: <WORK>/roles/elan.opencast_repository/tasks/rhel.yml:7:14
+
+5     name: "opencast-{{ item }}"
+6     description: "Opencast RHEL $releasever Repository - {{ item }}"
+7     baseurl: "https://pkg.opencast.org/rpms/release/el/$releasever/oc-{{ repository_version }}/{{ item }}"
+               ^ column 14
+
+<<< caused by >>>
+
+'opencast_version_major' is undefined
+Origin: <WORK>/roles/elan.opencast_repository/tasks/rhel.yml:12:25
+
+10     gpgkey: "https://pkg.opencast.org/gpgkeys/opencast-{{ repository_version }}-rpm.key"
+11   vars:
+12     repository_version: '{{ "%02d" % (opencast_version_major | int) }}'
+                           ^ column 25
+
+failed: [localhost] (item=x86_64) => {"ansible_loop_var": "item", "changed": false, "item": "x86_64", "msg": "Task failed: Finalization of task args for 'ansible.builtin.yum_repository' failed: Error while resolving value for 'baseurl': 'opencast_version_major' is undefined"}
+failed: [localhost] (item=noarch) => {"ansible_loop_var": "item", "changed": false, "item": "noarch", "msg": "Task failed: Finalization of task args for 'ansible.builtin.yum_repository' failed: Error while resolving value for 'baseurl': 'opencast_version_major' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

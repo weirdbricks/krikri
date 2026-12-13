@@ -1,0 +1,23 @@
+---
+# Issue #2322: gwerlas.system's "Networks - IPv6 support"
+# (tasks/networks.yml:41) - the first task of the role's networks block, and
+# the one the round's divergence was reported at.
+#
+# The task is the role's, with three adaptations: `become` and the role's
+# `notify:` handler are dropped (a corpus case runs unprivileged and has no
+# handlers), and `sysctl_file:` points at a scratch path so no engine reads
+# or writes the machine's own /etc/sysctl.conf. `system_networks_disable_ipv6`
+# is the role's default (defaults/main/networks.yml:6), so the task renders
+# exactly as it did in the round: state absent, value omitted.
+- name: Networks - IPv6 support
+  hosts: localhost
+  gather_facts: false
+  vars:
+    system_networks_disable_ipv6: false
+  tasks:
+    - name: Networks - IPv6 support
+      ansible.posix.sysctl:
+        key: net.ipv6.conf.all.disable_ipv6
+        value: "{{ system_networks_disable_ipv6 | ternary('1', omit) }}"
+        state: "{{ system_networks_disable_ipv6 | ternary('present', 'absent') }}"
+        sysctl_file: ./sysctl.conf

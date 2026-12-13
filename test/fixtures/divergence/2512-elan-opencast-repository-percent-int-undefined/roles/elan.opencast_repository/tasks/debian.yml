@@ -1,0 +1,64 @@
+---
+- name: Install dependencies
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - gnupg2
+    cache_valid_time: 3600
+
+- name: Create directory for keyrings used by apt
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the opencast package repository key
+  ansible.builtin.get_url:
+    url: https://pkg.opencast.org/gpgkeys/opencast-deb.key
+    dest: /etc/apt/keyrings/opencast.asc
+    force: false
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Remove orphan opencast package repository definition
+  register: rm_orphan_repo
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb https://pkg.opencast.org/debian
+      {{ opencast_version_major }}.x
+      stable testing
+    filename: opencast
+    state: absent
+
+- name: Install the opencast package repository
+  register: add_oc_repo
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/opencast.asc] https://pkg.opencast.org/debian
+      {{ opencast_version_major }}.x
+      stable
+    filename: opencast
+    # yamllint disable-line rule:line-length
+    state: "{{ 'present' if opencast_repository_enabled_release | bool else 'absent' }}"
+
+- name: Install the opencast testing package repository
+  register: add_oc_testing_repo
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [signed-by=/etc/apt/keyrings/opencast.asc] https://pkg.opencast.org/debian
+      {{ opencast_version_major }}.x
+      testing
+    filename: opencast
+    # yamllint disable-line rule:line-length
+    state: "{{ 'present' if opencast_repository_enabled_testing | bool else 'absent' }}"
+
+- name: Update apt cache
+  ansible.builtin.apt:
+    update_cache: true
+  when: >
+    rm_orphan_repo is changed or
+    add_oc_repo is changed or
+    add_oc_testing_repo is changed

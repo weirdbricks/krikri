@@ -1,0 +1,282 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [default state enabled disables what the names list leaves out] ***********
+changed: [localhost]
+
+TASK [dump default] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": [\"rabbitmq_shovel\"]}"
+}
+
+TASK [new only only enables the missing names] *********************************
+changed: [localhost]
+
+TASK [dump new only] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": []}"
+}
+
+TASK [state disabled disables only the names it lists] *************************
+changed: [localhost]
+
+TASK [dump disabled] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [], \"disabled\": [\"rabbitmq_shovel\"]}"
+}
+
+TASK [nothing to disable is unchanged] *****************************************
+ok: [localhost]
+
+TASK [dump unchanged] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"enabled\": [], \"disabled\": []}"
+}
+
+TASK [a spaced list line is never disabled] ************************************
+changed: [localhost]
+
+TASK [dump spaced] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [], \"disabled\": [\"rabbitmq_web_dispatch\"]}"
+}
+
+TASK [a blank list line ends the listing] **************************************
+ok: [localhost]
+
+TASK [dump blank] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"enabled\": [], \"disabled\": []}"
+}
+
+TASK [a listing without a trailing newline] ************************************
+changed: [localhost]
+
+TASK [dump notrail] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_shovel\"], \"disabled\": [\"rabbitmq_management\"]}"
+}
+
+TASK [broker state offline reaches enable and disable] *************************
+changed: [localhost]
+
+TASK [dump offline] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": [\"rabbitmq_management\", \"rabbitmq_shovel\"]}"
+}
+
+TASK [names keep spaces and a trailing empty member] ***************************
+changed: [localhost]
+
+TASK [dump names] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_one\", \" rabbitmq_two\", \"\"], \"disabled\": []}"
+}
+
+TASK [the name alias] **********************************************************
+changed: [localhost]
+
+TASK [dump alias] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_alias\"], \"disabled\": []}"
+}
+
+TASK [a null state fails the choices check with the defaulted wording] *********
+[ERROR]: Task failed: Module failed: value of state must be one of: enabled, disabled, got: 
+Origin: <WORK>/playbook.yml:127:7
+
+125     # that empty string (a defaultless choices option reports `got: None`
+126     # instead - see test/fixtures/divergence/2538-*).
+127     - name: a null state fails the choices check with the defaulted wording
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: enabled, disabled, got: "}
+...ignoring
+
+TASK [dump null state] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: enabled, disabled, got: \"}"
+}
+
+TASK [a missing names fails the required check] ********************************
+[ERROR]: Task failed: Module failed: missing required arguments: names
+Origin: <WORK>/playbook.yml:138:7
+
+136       ansible.builtin.debug: {msg: '{{ r_null_state | to_json }}'}
+137
+138     - name: a missing names fails the required check
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: names"}
+...ignoring
+
+TASK [dump no names] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: names\"}"
+}
+
+TASK [a failing enable reports run_command's failure shape] ********************
+[ERROR]: Task failed: Module failed: enable refused by the fake
+Origin: <WORK>/playbook.yml:150:7
+
+148     # run_command(check_rc=True) on a non-zero enable: the stub's stderr
+149     # becomes the msg and the argv/rc/stdout/stderr all reach the result.
+150     - name: a failing enable reports run_command's failure shape
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/rabbitmq-plugins enable --online rabbitmq_peer_discovery_aws", "msg": "enable refused by the fake", "rc": 3, "stderr": "enable refused by the fake\n", "stderr_lines": ["enable refused by the fake"], "stdout": "partial enable output\n", "stdout_lines": ["partial enable output"]}
+...ignoring
+
+TASK [dump enable failure] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"enable refused by the fake\", \"rc\": 3, \"cmd\": \"<WORK>/fakebin/rabbitmq-plugins enable --online rabbitmq_peer_discovery_aws\", \"stdout\": \"partial enable output\\n\", \"stderr\": \"enable refused by the fake\\n\", \"stdout_lines\": [\"partial enable output\"], \"stderr_lines\": [\"enable refused by the fake\"]}"
+}
+
+TASK [a failing disable reports it the same way] *******************************
+[ERROR]: Task failed: Module failed: disable refused by the fake
+Origin: <WORK>/playbook.yml:160:7
+
+158       ansible.builtin.debug: {msg: '{{ r_enable_fail | to_json }}'}
+159
+160     - name: a failing disable reports it the same way
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/rabbitmq-plugins disable --online rabbitmq_shovel", "msg": "disable refused by the fake", "rc": 4, "stderr": "disable refused by the fake\n", "stderr_lines": ["disable refused by the fake"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump disable failure] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"disable refused by the fake\", \"rc\": 4, \"cmd\": \"<WORK>/fakebin/rabbitmq-plugins disable --online rabbitmq_shovel\", \"stdout\": \"\", \"stderr\": \"disable refused by the fake\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"disable refused by the fake\"]}"
+}
+
+TASK [a failing listing fails before any plugin is touched] ********************
+[ERROR]: Task failed: Module failed: the listing failed
+Origin: <WORK>/playbook.yml:172:7
+
+170     # The listing itself failing is the FIRST call main() makes, so nothing is
+171     # enabled or disabled at all.
+172     - name: a failing listing fails before any plugin is touched
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/rabbitmq-plugins list -E -m", "msg": "the listing failed", "rc": 7, "stderr": "the listing failed\n", "stderr_lines": ["the listing failed"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump listing failure] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"the listing failed\", \"rc\": 7, \"cmd\": \"<WORK>/fakebin/rabbitmq-plugins list -E -m\", \"stdout\": \"\", \"stderr\": \"the listing failed\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"the listing failed\"]}"
+}
+
+TASK [a prefix with a bin directory runs that binary] **************************
+changed: [localhost]
+
+TASK [dump prefix bin] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": [\"rabbitmq_management\", \"rabbitmq_shovel\"]}"
+}
+
+TASK [a prefix with only an sbin directory uses sbin] **************************
+changed: [localhost]
+
+TASK [dump prefix sbin] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": []}"
+}
+
+TASK [a prefix bin without the binary fails like run_command's OSError] ********
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'<WORK>/empty-bin-tree/bin/rabbitmq-plugins'
+Origin: <WORK>/playbook.yml:206:7
+
+204     # A prefix tree with a bin/ but no rabbitmq-plugins inside it is
+205     # run_command's OSError branch, not a shell's "not found".
+206     - name: a prefix bin without the binary fails like run_command's OSError
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/empty-bin-tree/bin/rabbitmq-plugins list -E -m", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump prefix empty bin] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error executing command.\", \"rc\": 2, \"stdout\": \"\", \"stderr\": \"\", \"cmd\": \"<WORK>/empty-bin-tree/bin/rabbitmq-plugins list -E -m\", \"stdout_lines\": [], \"stderr_lines\": []}"
+}
+
+TASK [a prefix without bin or sbin fails with the module's message] ************
+[ERROR]: Task failed: Module failed: No binary folder in prefix <WORK>/no-such-tree
+Origin: <WORK>/playbook.yml:218:7
+
+216
+217     # Neither bin/ nor sbin/: the module's own message, before any command.
+218     - name: a prefix without bin or sbin fails with the module's message
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No binary folder in prefix <WORK>/no-such-tree"}
+...ignoring
+
+TASK [dump prefix missing] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"No binary folder in prefix <WORK>/no-such-tree\"}"
+}
+
+TASK [a missing rabbitmq-plugins fails the probe] ******************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "rabbitmq-plugins" in paths: /usr/bin:/bin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:230:7
+
+228
+229     # No prefix and no rabbitmq-plugins on PATH: get_bin_path(required=True).
+230     - name: a missing rabbitmq-plugins fails the probe
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"rabbitmq-plugins\" in paths: /usr/bin:/bin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [dump probe failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"rabbitmq-plugins\\\" in paths: /usr/bin:/bin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+TASK [every invocation this case made] *****************************************
+ok: [localhost]
+
+TASK [dump argv] ***************************************************************
+ok: [localhost] => {
+    "msg": [
+        "t1 [list] [-E] [-m]",
+        "t1 [disable] [--online] [rabbitmq_shovel]",
+        "t1 [enable] [--online] [rabbitmq_peer_discovery_aws]",
+        "t2 [list] [-E] [-m]",
+        "t2 [enable] [--online] [rabbitmq_peer_discovery_aws]",
+        "t3 [list] [-E] [-m]",
+        "t3 [disable] [--online] [rabbitmq_shovel]",
+        "t4 [list] [-E] [-m]",
+        "t5 [list] [-E] [-m]",
+        "t5 [disable] [--online] [rabbitmq_web_dispatch]",
+        "t6 [list] [-E] [-m]",
+        "t7 [list] [-E] [-m]",
+        "t7 [disable] [--online] [rabbitmq_management]",
+        "t7 [enable] [--online] [rabbitmq_shovel]",
+        "t8 [list] [-E] [-m]",
+        "t8 [disable] [--offline] [rabbitmq_management]",
+        "t8 [disable] [--offline] [rabbitmq_shovel]",
+        "t8 [enable] [--offline] [rabbitmq_peer_discovery_aws]",
+        "t9 [list] [-E] [-m]",
+        "t9 [enable] [--online] [rabbitmq_one]",
+        "t9 [enable] [--online] [ rabbitmq_two]",
+        "t9 [enable] [--online] []",
+        "t10 [list] [-E] [-m]",
+        "t10 [enable] [--online] [rabbitmq_alias]",
+        "t13 [list] [-E] [-m]",
+        "t13 [enable] [--online] [rabbitmq_peer_discovery_aws]",
+        "t14 [list] [-E] [-m]",
+        "t14 [disable] [--online] [rabbitmq_shovel]",
+        "t15 [list] [-E] [-m]",
+        "t16 [list] [-E] [-m]",
+        "t16 [disable] [--online] [rabbitmq_management]",
+        "t16 [disable] [--online] [rabbitmq_shovel]",
+        "t16 [enable] [--online] [rabbitmq_peer_discovery_aws]",
+        "t17 [list] [-E] [-m]",
+        "t17 [enable] [--online] [rabbitmq_peer_discovery_aws]"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=42   changed=10   unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

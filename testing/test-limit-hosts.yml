@@ -1,0 +1,11 @@
+---
+# Used only by the --limit regression spec (test/integration/cli_test.cr)
+# against test/fixtures/inventory-two-local-hosts.ini.
+- name: Limit test
+  hosts: all
+  gather_facts: false
+
+  tasks:
+    - name: Announce which host ran
+      ansible.builtin.debug:
+        msg: "ran on {{ inventory_hostname }}"

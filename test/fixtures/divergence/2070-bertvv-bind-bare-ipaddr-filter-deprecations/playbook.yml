@@ -1,0 +1,27 @@
+---
+# The task bertvv.bind v5.1.0 (rocky, round `logs___1796015619/bertvv_bind`)
+# failed on: `roles/bertvv.bind/tasks/main.yml:99` "Main BIND config file".
+# Trimmed to the template whose line 183 names the BARE `ipaddr` filter, kept
+# verbatim; the role's become/owner/group/validate arguments are not part of
+# the divergence (real fails while COMPILING the template, before any of them
+# run). issue #2070 is the deprecation trailer: ansible-core's builtin filter
+# redirect resolves the bare name to ansible.netcommon, so real imports that
+# collection's whole plugins/filter package and prints its
+# `ansible.module_utils` deprecations even though the pinned 8.1.0 release
+# ships no `ipaddr` plugin and the compile fails.
+#
+# `collections/` pins the ansible.netcommon 8.1.0 / ansible.utils 6.0.0 plugin
+# files real's loader imports; the playbook-adjacent tree is play INPUT (see
+# the case's NOTES.md).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    bind_zone:
+      ipv6_networks:
+        - 2001:db8::/64
+  tasks:
+    - name: Main BIND config file
+      ansible.builtin.template:
+        src: etc_named.conf.j2
+        dest: named.conf.out

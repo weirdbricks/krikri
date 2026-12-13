@@ -1,0 +1,2 @@
+# The real role's defaults, trimmed to the one line this chain reads.
+omero_common_basedir: /opt/omero

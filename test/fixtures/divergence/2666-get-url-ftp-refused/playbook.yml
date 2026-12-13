@@ -1,0 +1,15 @@
+---
+# Issue #2666 shape C: an ftp:// connect to a closed port is a plain
+# URLError in urllib ("<urlopen error [Errno 111] Connection refused>"),
+# not an ftplib wrapping - FTPHandler wraps the exception as
+# URLError(exp) and urllib prints str(exp). Port 18473 is left closed,
+# so the case is offline and deterministic.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Fetch from a closed ftp port
+      ansible.builtin.get_url:
+        url: "ftp://127.0.0.1:18473/x.txt"
+        dest: "{{ playbook_dir }}/out.txt"
+      ignore_errors: true

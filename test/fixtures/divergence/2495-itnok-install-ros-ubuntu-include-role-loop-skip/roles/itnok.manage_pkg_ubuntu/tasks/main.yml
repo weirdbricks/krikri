@@ -1,0 +1,11 @@
+---
+# tasks file for ansible-role-install-pkg-ubuntu
+# The divergence is the SKIPPED include_role: loop above, so nothing in this
+# role ever runs in the case: every package/service/key task the real role
+# carries (include_vars, setup, include_role itnok.is_ubuntu, stat, raw
+# systemd-run, apt, apt_key, apt_repository) is replaced by one debug task so
+# the case can never touch a host's packages if it is replayed somewhere
+# ansible_distribution_release happens to be bionic or focal.
+- name: "Install the ROS packages"
+  debug:
+    msg: "role body reached"

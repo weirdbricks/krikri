@@ -1,0 +1,44 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [(Unix) Register GitLab Runner] *******************************************
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:15:15
+
+13     gitlab_runner_runners:
+14       # The identifier of the runner.
+15       - name: "{{ ansible_hostname }}"
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[WARNING]: Callback dispatch 'v2_runner_item_on_skipped' failed for plugin 'default': Type 'type' is unsupported for variable storage.
+
+Callback dispatch 'v2_runner_item_on_skipped' failed for plugin 'default'.
+
+<<< caused by >>>
+
+Type 'type' is unsupported for variable storage.
+Origin: <unknown>
+
+<class 'ansible.module_utils.common.sentinel.Sentinel'>
+
+[WARNING]: Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default': Type 'type' is unsupported for variable storage.
+
+Callback dispatch 'v2_runner_on_skipped' failed for plugin 'default'.
+
+<<< caused by >>>
+
+Type 'type' is unsupported for variable storage.
+Origin: <unknown>
+
+<class 'ansible.module_utils.common.sentinel.Sentinel'>
+

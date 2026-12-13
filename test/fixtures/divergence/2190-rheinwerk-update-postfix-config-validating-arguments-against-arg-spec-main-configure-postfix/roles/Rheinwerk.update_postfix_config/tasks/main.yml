@@ -1,0 +1,99 @@
+# vim:ft=ansible:ts=2:et:
+---
+- name: Assert
+  ansible.builtin.import_tasks: assert.yml
+  tags:
+    - always
+
+- name: Create postfix configuration file
+  ansible.builtin.template:
+    src: etc/postfix/main.cf.j2
+    dest: /etc/postfix/main.cf
+    mode: "0644"
+    owner: root
+    group: root
+
+- name: Set /etc/mailname
+  ansible.builtin.copy:
+    content: "{{ ansible_facts['hostname'] }}.{{ _postfix_domain }}"
+    dest: /etc/mailname
+    owner: root
+    group: root
+    mode: "0644"
+
+# The conditions use _update_postfix_config_sasl_enabled, so only the sasl_passwd template runs the KMS
+# decrypt. The cleanup sits on the outer block, so it runs when the decrypt fails (CDINFRA-1262)
+- name: Configure Postfix _sasl
+  when: _postfix_relay | length > 0
+  tags:
+    - molecule-idempotence-notest
+  block:
+    - name: Create Postfix SASL map
+      when: _update_postfix_config_sasl_enabled | bool
+      block:
+        - name: Create Source File for SASL Password Map
+          ansible.builtin.template:
+            src: "{{ item }}.j2"
+            dest: "/{{ item }}"
+            owner: root
+            group: root
+            mode: "0600"
+          # diff: false, because a diff would put the SES credentials into the task result
+          diff: false
+          loop:
+            - "etc/postfix/sasl_passwd"
+
+        - name: Create Postfix SASL Map
+          ansible.builtin.command: postmap hash:/etc/postfix/sasl_passwd
+          changed_when: false
+
+        - name: Restrict permissions on Postfix SASL Map
+          ansible.builtin.file:
+            name: "/etc/postfix/sasl_passwd.db"
+            mode: "0640"
+            owner: root
+            group: postfix
+
+  always:
+    - name: Delete Temp File for SASL Passwords
+      ansible.builtin.file:
+        name: "/etc/postfix/sasl_passwd"
+        state: absent
+
+- name: Create aliases
+  ansible.builtin.template:
+    src: etc/aliases.j2
+    dest: /etc/aliases
+    mode: "0644"
+    owner: root
+    group: root
+  notify: Convert aliases
+
+- name: Configure Postfix tagging transport
+  when: _postfix_tagging_transport | length > 0
+  block:
+    - name: Create header_checks file
+      ansible.builtin.template:
+        src: etc/postfix/header_checks.j2
+        dest: /etc/postfix/header_checks
+        mode: "0644"
+        owner: root
+        group: root
+
+    - name: Add taggingsmtp transport to master.cf
+      ansible.builtin.lineinfile:
+        path: /etc/postfix/master.cf
+        regexp: '^taggingsmtp'
+        insertafter: '^smtp.*unix.*smtp$'
+        line: 'taggingsmtp      unix  -       -       -       -       -       smtp -o smtp_header_checks=regexp:/etc/postfix/header_checks'
+
+- name: Create transport_maps file
+  when:
+    - _postfix_tagging_transport | length > 0
+    - _postfix_relay | length > 0
+  ansible.builtin.template:
+    src: etc/postfix/transport_maps.j2
+    dest: /etc/postfix/transport_maps
+    mode: "0644"
+    owner: root
+    group: root

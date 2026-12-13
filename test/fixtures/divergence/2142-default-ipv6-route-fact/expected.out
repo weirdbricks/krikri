@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Add entry to /etc/hosts (ipv6)] ******************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:22:13
+
+20         state: present
+21         backup: yes
+22       when: ansible_default_ipv6.address is defined
+               ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:18:15
+
+16       ansible.builtin.lineinfile:
+17         dest: "{{ playbook_dir }}/hosts"
+18         line: "{{ ansible_default_ipv6.address }} {{ fqdn_full }} {{ fqdn_short }}"
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:19:17
+
+17         dest: "{{ playbook_dir }}/hosts"
+18         line: "{{ ansible_default_ipv6.address }} {{ fqdn_full }} {{ fqdn_short }}"
+19         regexp: "^{{ ansible_default_ipv6.address }}"
+                   ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

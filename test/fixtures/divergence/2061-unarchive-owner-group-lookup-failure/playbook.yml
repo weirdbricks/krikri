@@ -1,0 +1,36 @@
+---
+# The failing task from kpg 000015-multi-sysvinit-chaos (issue #2061), copied
+# apart from what a localhost replay needs: the round's own failing task
+# (`ansible.builtin.unarchive` with `group: '{{ ''{{ kpg_group }}'' }}'`,
+# `keep_newer: "true"`, `unsafe_writes: true`, register/ignore_errors) runs
+# alone here, since the sysvinit typo task before it is not what diverged.
+# `delegate_to:` and the bogus connection the generator uses are dropped (the
+# replay is already local), `src:`/`dest:` point into the case's own scratch
+# directory with the archive checked in beside this playbook, and `owner:` is
+# dropped: the round's `kpg_owner` play var only resolved to a name on the
+# reference hosts, while the trigger is the group: value, which renders once
+# to the literal `{{ kpg_group }}` and so is no group name on any host.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Ensure the destination directory exists
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/tree"
+        state: directory
+        mode: '0755'
+
+    - name: Seed the fixture archive
+      ansible.builtin.shell:
+        cmd: base64 -d {{ playbook_dir }}/archive.b64 > {{ playbook_dir }}/archive.tar.gz
+      changed_when: false
+
+    - name: 'Unarchive #15.1'
+      ansible.builtin.unarchive:
+        dest: "{{ playbook_dir }}/tree"
+        group: '{{ ''{{ kpg_group }}'' }}'
+        keep_newer: "true"
+        src: "{{ playbook_dir }}/archive.tar.gz"
+        unsafe_writes: true
+      register: kpg_task_1
+      ignore_errors: true

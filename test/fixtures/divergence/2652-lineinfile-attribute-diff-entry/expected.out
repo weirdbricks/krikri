@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed a target with a known mode] *****************************************
+changed: [localhost]
+
+TASK [lineinfile #1 mode drift, no --diff] *************************************
+changed: [localhost]
+
+TASK [Dump mode drift] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"ownership, perms or SE linux context changed\", \"diff\": [{\"before\": \"\", \"after\": \"\", \"before_header\": \"<WORK>/mode.txt (content)\", \"after_header\": \"<WORK>/mode.txt (content)\"}, {\"before\": {\"mode\": \"0640\"}, \"after\": {\"mode\": \"0600\"}, \"before_header\": \"<WORK>/mode.txt (file attributes)\", \"after_header\": \"<WORK>/mode.txt (file attributes)\"}], \"backup\": \"\"}"
+}
+
+TASK [seed an absent-state target with a known mode] ***************************
+changed: [localhost]
+
+TASK [lineinfile #2 no line removed, mode drift, no --diff] ********************
+changed: [localhost]
+
+TASK [Dump absent mode drift] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"ownership, perms or SE linux context changed\", \"diff\": [{\"before\": \"\", \"after\": \"\", \"before_header\": \"<WORK>/absent.txt (content)\", \"after_header\": \"<WORK>/absent.txt (content)\"}, {\"before\": {\"mode\": \"0644\"}, \"after\": {\"mode\": \"0640\"}, \"before_header\": \"<WORK>/absent.txt (file attributes)\", \"after_header\": \"<WORK>/absent.txt (file attributes)\"}], \"found\": 0, \"backup\": \"\"}"
+}
+
+TASK [lineinfile #3 untouched, no --diff] **************************************
+ok: [localhost]
+
+TASK [Dump untouched] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"\", \"diff\": [{\"before\": \"\", \"after\": \"\", \"before_header\": \"<WORK>/absent.txt (content)\", \"after_header\": \"<WORK>/absent.txt (content)\"}, {\"before_header\": \"<WORK>/absent.txt (file attributes)\", \"after_header\": \"<WORK>/absent.txt (file attributes)\"}], \"backup\": \"\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,20 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Create this case's scratch directory] ************************************
+changed: [testhost]
+
+TASK [Setup default zones] *****************************************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'/usr/sbin/named-checkzone'
+Origin: <WORK>/playbook.yml:19:7
+
+17         mode: "0755"
+18
+19     - name: Setup default zones
+         ^ column 7
+
+failed: [testhost] (item=db.root) => {"ansible_loop_var": "item", "changed": false, "checksum": "029f89c49550c40ec7a95116b6a33f0e5a041094", "cmd": "/usr/sbin/named-checkzone db.root <VALIDATE_TMP>", "item": "db.root", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

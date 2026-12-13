@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [command] *****************************************************************
+FAILED - RETRYING: [localhost]: command (1 retries left).
+FAILED - RETRYING: [localhost]: command (0 retries left).
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - command: /bin/false
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"attempts": 2, "changed": true, "cmd": ["/bin/false"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'warnings', 'exception', 'msg', 'rc', 'attempts', 'stdout', 'stderr', 'cmd', 'start', 'end', 'delta', 'stdout_lines', 'stderr_lines']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

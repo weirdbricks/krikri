@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [lean_delivery.java : Load Linux system tasks] ****************************
+included: <WORK>/roles/lean_delivery.java/tasks/Linux/system.yml for localhost
+
+TASK [lean_delivery.java : Perform tarball install] ****************************
+included: <WORK>/roles/lean_delivery.java/tasks/Linux/install/tarball.yml for localhost => (item=<WORK>/roles/lean_delivery.java/tasks/Linux/install/tarball.yml)
+
+TASK [lean_delivery.java : Report the matched install task file] ***************
+ok: [localhost] => {
+    "msg": "tarball install tasks loaded"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/lean_delivery.java/tasks/Linux/system.yml:11:13
+
+ 9           - '{{ java_distribution }}_{{ java_binary_type }}.yml'
+10           - '{{ java_binary_type }}.yml'
+11           - '{{ ansible_os_family }}.yml'
+               ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

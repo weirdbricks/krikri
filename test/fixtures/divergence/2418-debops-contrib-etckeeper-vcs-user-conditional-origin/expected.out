@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debops-contrib.etckeeper : Set user, email for the git repository] *******
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<WORK>/roles/debops-contrib.etckeeper/defaults/main.yml:98:22'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/roles/debops-contrib.etckeeper/tasks/main.yml:3:3
+
+1 ## Set VCS user, email used for auto committing changes [[[
+2
+3 - name: Set user, email for the git repository
+    ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/roles/debops-contrib.etckeeper/tasks/main.yml:12:9
+
+10     name: '{{ etckeeper__vcs_user }}'
+11     email: '{{ etckeeper__vcs_email }}'
+12   when: (etckeeper__vcs == 'git' and etckeeper__vcs_user|d() and etckeeper__vcs_email|d())
+           ^ column 9
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'str' at '<WORK>/roles/debops-contrib.etckeeper/defaults/main.yml:98:22'. Conditionals must have a boolean result.
+Origin: <WORK>/roles/debops-contrib.etckeeper/tasks/main.yml:12:9
+
+10     name: '{{ etckeeper__vcs_user }}'
+11     email: '{{ etckeeper__vcs_email }}'
+12   when: (etckeeper__vcs == 'git' and etckeeper__vcs_user|d() and etckeeper__vcs_email|d())
+           ^ column 9
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+failed: [localhost] (item={'key': 'name', 'value': ''}) => {"ansible_loop_var": "item", "changed": false, "item": {"key": "name", "value": ""}, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<WORK>/roles/debops-contrib.etckeeper/defaults/main.yml:98:22'. Conditionals must have a boolean result."}
+failed: [localhost] (item={'key': 'email', 'value': ''}) => {"ansible_loop_var": "item", "changed": false, "item": {"key": "email", "value": ""}, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<WORK>/roles/debops-contrib.etckeeper/defaults/main.yml:98:22'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

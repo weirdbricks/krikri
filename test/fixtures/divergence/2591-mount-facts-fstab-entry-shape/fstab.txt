@@ -1,0 +1,9 @@
+# Pinned /etc/fstab-format source for issue #2591. None of these mount
+# points exists on a test host, so every entry's size/inode stats are
+# omitted and the recorded transcript stays host-neutral.
+UUID=2591-fixture-uuid /nonexistent/2591-alpha ext4 defaults 0 0
+/dev/krikri-fixture0 /nonexistent/2591-beta xfs rw,noatime,nofail 0 0
+fuse.example:/export /nonexistent/2591-gamma fuse.sshfs ro,nosuid,nodev,user=alice,gid=100
+tmpfs /nonexistent/2591-delta tmpfs size=1m,mode=0755
+/dev/krikri-fixture1 /nonexistent/2591-eps vfat 0
+/dev/krikri-fixture2 /nonexistent/2591-zeta ext4 rw

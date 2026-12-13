@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [A nameless present request is apt's install([]) exit] ********************
+ok: [localhost]
+
+TASK [A nameless absent request is apt's remove([]) exit] **********************
+ok: [localhost]
+
+TASK [An empty name list is the same nameless request] *************************
+ok: [localhost]
+
+TASK [Report the registered result shapes] *************************************
+ok: [localhost] => (item={"changed": false, "failed": false, "cache_updated": false, "cache_update_time": <APT_CACHE_TIME>}) => {
+    "item": {
+        "cache_update_time": <APT_CACHE_TIME>,
+        "cache_updated": false,
+        "changed": false,
+        "failed": false
+    }
+}
+ok: [localhost] => (item={"changed": false, "failed": false}) => {
+    "item": {
+        "changed": false,
+        "failed": false
+    }
+}
+ok: [localhost] => (item={"changed": false, "failed": false, "cache_updated": false, "cache_update_time": <APT_CACHE_TIME>}) => {
+    "item": {
+        "cache_update_time": <APT_CACHE_TIME>,
+        "cache_updated": false,
+        "changed": false,
+        "failed": false
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

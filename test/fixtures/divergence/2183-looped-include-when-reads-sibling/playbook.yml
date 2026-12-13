@@ -1,0 +1,13 @@
+---
+# riemers.ansible-gitlab-runner's tasks/main-unix.yml "Register GitLab
+# Runner" looped include, verbatim: its `when:` reads only a SIBLING of the
+# item's `name` leaf (the deprecated top-level fact's own value) and its
+# `vars:` value reads that leaf. Real prints no block at the when: token
+# because the conditional never renders the tagged member, and the include
+# is skipped so nothing consumes the `vars:` value either - krikri printed
+# one at the when: token (issue #2183).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - gitlab_like2

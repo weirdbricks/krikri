@@ -1,0 +1,17 @@
+---
+# The two defaults files the storages block reads, reduced to the entries it
+# actually touches: tasks/storages.yml's `when: system_manage_storages`,
+# defaults/main/feature-flipping.yml:8 (the block scalar) and
+# defaults/main/storages.yml's three empty storage lists.
+system_storages_partitions: []
+system_storages_vg: []
+system_storages_lvol: []
+
+system_manage_storages: |
+  {{
+    (
+      system_storages_partitions +
+      system_storages_vg +
+      system_storages_lvol
+    ) | length > 0
+  }}

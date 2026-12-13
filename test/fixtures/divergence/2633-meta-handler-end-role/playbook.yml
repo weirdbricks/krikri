@@ -1,0 +1,19 @@
+---
+# Issue #2633: `meta: end_role` in a HANDLER is refused while the handler
+# list loads (helpers.py's load_list_of_tasks): no play output at all, the
+# [ERROR] line plus `Origin: <unknown>` and the handler's own repr on
+# STDERR, parser-error rc 4.
+- name: end_role inside a handler
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Notify the meta handler
+      ansible.builtin.command: /bin/true
+      changed_when: true
+      notify: Ending handler
+    - name: After the handler
+      ansible.builtin.debug:
+        msg: after-the-handler
+  handlers:
+    - name: Ending handler
+      ansible.builtin.meta: end_role

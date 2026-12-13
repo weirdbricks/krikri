@@ -1,0 +1,29 @@
+---
+# Issue #2519: kpg 000034-multi-composer-chaos #34.0, the Composer task
+# verbatim; the generator's /tmp/kpg-work fixture paths move under
+# playbook_dir (the corpus may only read inside its own scratch tree) and the
+# task drops its `delegate_to: target2` so it runs on the local host.
+- name: 'Krikri-playbook-generator: multi-task #34.0'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Composer #34.0'
+      community.general.composer:
+        apcu_autoloader: '{{ false }}'
+        classmap_authoritative: true
+        command: lnofpj
+        composer_executable: '{{ playbook_dir }}/missing/out1.txt'
+        executable: '{{ playbook_dir }}/missing/out2.txt'
+        global_command: true
+        no_dev: xfudnw
+        prefer_dist: true
+        prefer_source: false
+        working_dir: '{{ playbook_dir }}/missing/dest-0444.txt'
+        executable_bogus: '{{ playbook_dir }}/missing/out2.txt'
+      register: kpg_task_0
+      ignore_errors: true
+    - name: Kpg notifier
+      ansible.builtin.command:
+        cmd: /bin/true
+      changed_when: true
+      ignore_errors: true

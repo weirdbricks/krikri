@@ -1,0 +1,10 @@
+# ansibleguy.sw_nextcloud, round29942802 (issue #2417): the round ran
+# `roles: [ansibleguy.sw_nextcloud]` and the role's first task, an
+# `assert:` whose that: item reads the role default NC_CONFIG, failed -
+# NC_CONFIG's own value combines an undefined `nextcloud`. Nothing runs on
+# the host: the assert's conditional fails before any module.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - ansibleguy.sw_nextcloud

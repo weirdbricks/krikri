@@ -1,0 +1,14 @@
+
+PLAY [gwerlas.system storages block] *******************************************
+
+TASK [gwerlas.system : Storages - Forbid the root filesystem as a mount point] ***
+skipping: [localhost]
+
+TASK [Show the flag the storages block reads] **********************************
+ok: [localhost] => {
+    "system_manage_storages": false
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

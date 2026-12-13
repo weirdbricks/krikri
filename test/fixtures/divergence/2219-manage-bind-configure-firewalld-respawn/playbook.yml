@@ -1,0 +1,21 @@
+---
+# Issue #2219: tenhishadow.manage_bind's "configure firewalld" task,
+# copied verbatim from the role's tasks/firewalld.yml. On a Rocky 9 target
+# ansible's interpreter discovery picks /usr/bin/python3.12 while
+# firewalld's RPM installs its python bindings into python3.9's
+# site-packages, so the module's own import fails - but its sanity_check
+# respawns itself under /usr/bin/python3, which has them, and the task
+# succeeds. Here (a host where NO system interpreter carries the bindings)
+# both engines stop at the import gate, which is the branch this case pins;
+# the respawn branch is pinned by
+# test/integration/firewalld_respawn_gate_test.cr.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: configure firewalld
+      firewalld:
+        service: dns
+        state: enabled
+        permanent: yes
+        immediate: yes

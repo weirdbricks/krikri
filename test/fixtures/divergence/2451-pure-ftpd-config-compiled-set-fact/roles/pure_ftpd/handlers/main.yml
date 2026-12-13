@@ -1,0 +1,7 @@
+---
+# The role's own handler restarts the service (and would need root); the case
+# only needs the notification to resolve, and the handler's output is part of
+# the transcript both engines print.
+- name: restart Pure-FTPd
+  debug:
+    msg: restarting Pure-FTPd

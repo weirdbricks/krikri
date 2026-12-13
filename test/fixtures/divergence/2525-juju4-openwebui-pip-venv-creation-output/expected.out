@@ -1,0 +1,21 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Install openwebui pip] ***************************************************
+[ERROR]: Task failed: Module failed: stdout: created virtual environment CPython3.12.3.final.0-64 in 268ms
+
+:stderr: ERROR: Could not find a version that satisfies the requirement open-webui==0.6.5 (from versions: none)
+ERROR: No matching distribution found for open-webui==0.6.5
+
+Origin: <WORK>/playbook.yml:19:7
+
+17     openwebui_user: root
+18   tasks:
+19     - name: Install openwebui pip
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["<WORK>/env-openwebui/bin/pip3", "install", "--no-index", "open-webui==0.6.5"], "msg": "stdout: created virtual environment CPython3.12.3.final.0-64 in 268ms\n\n:stderr: ERROR: Could not find a version that satisfies the requirement open-webui==0.6.5 (from versions: none)\nERROR: No matching distribution found for open-webui==0.6.5\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,19 @@
+---
+# dockpack.base_conda's tasks/install.yml:150-154 (issue #2524), verbatim:
+# the role's "Windows" block's `win_shell:` task. The role's block-level
+# `when: ansible_os_family == 'Windows'` is carried by the task itself (it is
+# what made the task a skip on the round's rocky host), and the role's
+# Windows-only vars are left undefined exactly as they were there - a skipped
+# task never templates them.
+- name: Windows
+  hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_os_family: Debian
+  tasks:
+    - name: Install miniconda on windows
+      win_shell: '{{ win_download_dir }}\{{ win_installer }} /InstallationType=AllUsers /RegisterPython=1 /AddToPath=1 /S /D={{ miniconda_dir }}'
+      args:
+        chdir: "{{ win_download_dir }}"
+        creates: "{{ miniconda_bindir }}"
+      when: ansible_os_family == 'Windows'

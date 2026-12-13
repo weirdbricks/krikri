@@ -1,0 +1,29 @@
+
+PLAY [Reproduce pacifica's empty service list facts chain] *********************
+
+TASK [pacifica.ansible_pacifica : include_tasks] *******************************
+included: <WORK>/roles/pacifica.ansible_pacifica/tasks/vars.yml for localhost
+
+TASK [pacifica.ansible_pacifica : Include Pacifica Service Vars.] **************
+skipping: [localhost]
+
+TASK [pacifica.ansible_pacifica : include_tasks] *******************************
+included: <WORK>/roles/pacifica.ansible_pacifica/tasks/facts.yml for localhost
+
+TASK [pacifica.ansible_pacifica : Set Pacifica Service Facts.] *****************
+ok: [localhost]
+
+TASK [pacifica.ansible_pacifica : Set Merge User Pacifica Service Facts.] ******
+skipping: [localhost]
+
+TASK [pacifica.ansible_pacifica : Set Final Pacifica Service Facts.] ***********
+ok: [localhost]
+
+TASK [Show the merged facts] ***************************************************
+ok: [localhost] => {
+    "msg": "default_vars={} services={}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

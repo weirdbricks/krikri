@@ -1,0 +1,202 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [naftulikay.base : establish alias facts] *********************************
+ok: [localhost]
+
+TASK [naftulikay.base : establish facts] ***************************************
+ok: [localhost]
+
+TASK [naftulikay.base : establish alias facts] *********************************
+ok: [localhost]
+
+TASK [naftulikay.base : establish facts] ***************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:4:27
+
+2 - name: establish alias facts
+3   set_fact:
+4     ansible_lsb_codename: "{{ ansible_lsb.get('codename', 'unknown') }}"
+                            ^ column 27
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:38:16
+
+36     is_redhat: "{{ ansible_distribution == 'RedHat' }}"
+37     is_redhat_derivative: "{{ ansible_os_family == 'RedHat' }}"
+38     is_centos: "{{ ansible_distribution == 'CentOS' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:15:16
+
+13     is_osx:    "{{ ansible_system == 'Darwin' }}"
+14     is_macos:  "{{ ansible_system == 'Darwin' }}"
+15     is_darwin: "{{ ansible_system == 'Darwin' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:29:28
+
+27     is_ubuntu_xenial_derivative: "{{ naftulikay.base.ubuntu.releases.get(ansible_lsb_codename, 'unknown') == 'xeni...
+28
+29     is_elementary_os:      "{{ ansible_distribution == 'elementary OS' }}"
+                              ^ column 28
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:32:28
+
+30     is_elementary_os_loki: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'loki') }}"
+31     is_elementary_os_juno: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'juno') }}"
+32     is_elementary_os_hera: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'hera') }}"
+                              ^ column 28
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:31:28
+
+29     is_elementary_os:      "{{ ansible_distribution == 'elementary OS' }}"
+30     is_elementary_os_loki: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'loki') }}"
+31     is_elementary_os_juno: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'juno') }}"
+                              ^ column 28
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:30:28
+
+28
+29     is_elementary_os:      "{{ ansible_distribution == 'elementary OS' }}"
+30     is_elementary_os_loki: "{{ (ansible_distribution == 'elementary OS') and (ansible_lsb_codename == 'loki') }}"
+                              ^ column 28
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:9:16
+
+7   set_fact:
+8     # boolean tests
+9     is_linux:  "{{ ansible_system == 'Linux' }}"
+                 ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:11:16
+
+ 9     is_linux:  "{{ ansible_system == 'Linux' }}"
+10
+11     is_mac:    "{{ ansible_system == 'Darwin' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:14:16
+
+12     # a bunch of aliases for alias sake
+13     is_osx:    "{{ ansible_system == 'Darwin' }}"
+14     is_macos:  "{{ ansible_system == 'Darwin' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:13:16
+
+11     is_mac:    "{{ ansible_system == 'Darwin' }}"
+12     # a bunch of aliases for alias sake
+13     is_osx:    "{{ ansible_system == 'Darwin' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:36:16
+
+34     elementary_os_release: "{{ naftulikay.base.elementary_os.releases.get(ansible_lsb_codename, 'unknown') }}"
+35
+36     is_redhat: "{{ ansible_distribution == 'RedHat' }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:37:27
+
+35
+36     is_redhat: "{{ ansible_distribution == 'RedHat' }}"
+37     is_redhat_derivative: "{{ ansible_os_family == 'RedHat' }}"
+                             ^ column 27
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:17:27
+
+15     is_darwin: "{{ ansible_system == 'Darwin' }}"
+16
+17     is_ubuntu:            "{{ ansible_distribution == 'Ubuntu' }}"
+                             ^ column 27
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:20:34
+
+18     is_ubuntu_derivative: "{{ ansible_distribution in naftulikay.base.ubuntu.children }}"
+19
+20     is_ubuntu_bionic:            "{{ ansible_distribution_release == 'bionic' }}"
+                                    ^ column 34
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:18:27
+
+16
+17     is_ubuntu:            "{{ ansible_distribution == 'Ubuntu' }}"
+18     is_ubuntu_derivative: "{{ ansible_distribution in naftulikay.base.ubuntu.children }}"
+                             ^ column 27
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:23:34
+
+21     is_ubuntu_bionic_derivative: "{{ naftulikay.base.ubuntu.releases.get(ansible_lsb_codename, 'unknown') == 'bion...
+22
+23     is_ubuntu_trusty:            "{{ ansible_distribution_release == 'trusty' }}"
+                                    ^ column 34
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/naftulikay.base/tasks/main.yml:26:34
+
+24     is_ubuntu_trusty_derivative: "{{ naftulikay.base.ubuntu.releases.get(ansible_lsb_codename, 'unknown') == 'trus...
+25
+26     is_ubuntu_xenial:            "{{ ansible_distribution_release == 'xenial' }}"
+                                    ^ column 34
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

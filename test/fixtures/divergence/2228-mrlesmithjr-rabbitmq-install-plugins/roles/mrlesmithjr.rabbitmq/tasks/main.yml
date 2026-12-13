@@ -1,0 +1,7 @@
+---
+# mrlesmithjr.rabbitmq's tasks/main.yml, trimmed to the one include the
+# failing task comes through (the role's own Debian/RedHat/Fedora includes
+# install rabbitmq-server, which a corpus case may not do).
+- name: Manage RabbitMQ plugins
+  ansible.builtin.include_tasks: rabbitmq_plugins.yml
+  when: rabbitmq_plugins is defined

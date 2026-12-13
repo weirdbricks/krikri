@@ -1,0 +1,101 @@
+
+PLAY [all] *********************************************************************
+
+TASK [plain include] ***********************************************************
+included: <WORK>/one.yml for localhost
+
+TASK [in one] ******************************************************************
+ok: [localhost] => {
+    "msg": "one"
+}
+
+TASK [show plain] **************************************************************
+ok: [localhost] => {
+    "plain_reg": {
+        "changed": false,
+        "failed": false
+    }
+}
+
+TASK [looped include] **********************************************************
+included: <WORK>/one.yml for localhost => (item=one.yml)
+included: <WORK>/two.yml for localhost => (item=two.yml)
+
+TASK [in one] ******************************************************************
+ok: [localhost] => {
+    "msg": "one"
+}
+
+TASK [in two] ******************************************************************
+ok: [localhost] => {
+    "msg": "two"
+}
+
+TASK [show loop] ***************************************************************
+ok: [localhost] => {
+    "loop_reg": {
+        "changed": false,
+        "failed": false,
+        "msg": "All items completed",
+        "results": [
+            {
+                "ansible_loop_var": "item",
+                "changed": false,
+                "failed": false,
+                "item": "one.yml"
+            },
+            {
+                "ansible_loop_var": "item",
+                "changed": false,
+                "failed": false,
+                "item": "two.yml"
+            }
+        ]
+    }
+}
+
+TASK [empty loop include] ******************************************************
+skipping: [localhost]
+
+TASK [show empty] **************************************************************
+ok: [localhost] => {
+    "empty_reg": {
+        "changed": false,
+        "failed": false,
+        "results": [],
+        "skip_reason": "No items in the list",
+        "skipped": true,
+        "skipped_reason": "No items in the list"
+    }
+}
+
+TASK [role include] ************************************************************
+included: myrole for localhost
+
+TASK [myrole : in role] ********************************************************
+ok: [localhost] => {
+    "msg": "role"
+}
+
+TASK [show role] ***************************************************************
+ok: [localhost] => {
+    "role_reg": {
+        "changed": false,
+        "failed": false
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The 'skipped_reason' value is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:25:14
+
+23     - name: show empty
+24       debug:
+25         var: empty_reg
+                ^ column 14
+
+Use 'skip_reason' instead.
+

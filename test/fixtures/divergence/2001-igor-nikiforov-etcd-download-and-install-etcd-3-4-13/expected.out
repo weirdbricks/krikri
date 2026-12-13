@@ -1,0 +1,51 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Download and install etcd << error 1 - 'etcd_version' is undefined >>] ***
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.unarchive' failed: Error while resolving value for 'group': 'etcd_group' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Download and install etcd {{ etcd_version }}
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.unarchive' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: Download and install etcd {{ etcd_version }}
+9       unarchive:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'group': 'etcd_group' is undefined
+Origin: <WORK>/playbook.yml:19:16
+
+17           - "*/etcdctl"
+18         owner: "{{ etcd_user }}"
+19         group: "{{ etcd_group }}"
+                  ^ column 16
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.unarchive' failed: Error while resolving value for 'group': 'etcd_group' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'etcd_version' is undefined
+Origin: <WORK>/playbook.yml:8:13
+
+6   gather_facts: true
+7   tasks:
+8     - name: Download and install etcd {{ etcd_version }}
+              ^ column 13
+

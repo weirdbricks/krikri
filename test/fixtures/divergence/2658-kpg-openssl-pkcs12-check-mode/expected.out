@@ -1,0 +1,72 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Openssl_pkcs12 #1] *******************************************************
+changed: [localhost]
+
+TASK [Dump export] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"filename\": \"<WORK>/one.p12\", \"privatekey_path\": \"<WORK>/key.pem\"}"
+}
+
+TASK [Openssl_pkcs12 #2] *******************************************************
+changed: [localhost]
+
+TASK [Dump content] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"filename\": \"<WORK>/two.p12\"}"
+}
+
+TASK [Openssl_pkcs12 #3] *******************************************************
+changed: [localhost]
+
+TASK [Dump return content] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"filename\": \"<WORK>/three.p12\", \"privatekey_path\": \"<WORK>/key.pem\", \"pkcs12\": null}"
+}
+
+TASK [Openssl_pkcs12 #4] *******************************************************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sub'
+Origin: <WORK>/playbook.yml:60:7
+
+58         msg: "{{ kpg_pkcs12_return_content | to_json }}"
+59
+60     - name: 'Openssl_pkcs12 #4'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sub'"}
+...ignoring
+
+TASK [Dump other dir] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/sub'\"}"
+}
+
+TASK [Openssl_pkcs12 #5] *******************************************************
+[ERROR]: Task failed: Module failed: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming
+Origin: <WORK>/playbook.yml:76:7
+
+74         msg: "{{ kpg_pkcs12_other_dir | to_json }}"
+75
+76     - name: 'Openssl_pkcs12 #5'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming"}
+...ignoring
+
+TASK [Dump other text] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: Unable to load PEM file. See https://cryptography.io/en/latest/faq/#why-can-t-i-import-my-pem-file for more details. MalformedFraming\"}"
+}
+
+TASK [Openssl_pkcs12 #6] *******************************************************
+changed: [localhost]
+
+TASK [Dump parse] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"filename\": \"<WORK>/bundle.pem\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

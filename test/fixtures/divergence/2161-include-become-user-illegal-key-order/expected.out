@@ -1,0 +1,8 @@
+[ERROR]: 'become_user' is not a valid attribute for a TaskInclude
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: fix alpine
+         ^ column 7
+

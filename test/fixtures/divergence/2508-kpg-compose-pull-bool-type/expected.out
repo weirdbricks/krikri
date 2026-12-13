@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Docker_compose_v2_pull #29.0] ********************************************
+[ERROR]: Task failed: Module failed: argument 'check_files_existing' is of type str and we were unable to convert to bool: The value 'ubwley' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: 'Docker_compose_v2_pull #29.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'check_files_existing' is of type str and we were unable to convert to bool: The value 'ubwley' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

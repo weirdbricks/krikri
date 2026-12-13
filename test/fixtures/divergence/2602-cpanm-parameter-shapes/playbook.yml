@@ -1,0 +1,66 @@
+---
+# cpanm.py's parameter plumbing, in the shapes krikri got wrong:
+# - `pkg` is a documented ALIAS of `name`, resolved by AnsibleModule before
+#   the module body, so the alias spelling drives both the command and the
+#   registered `name` (krikri ignored it and failed required_one_of);
+# - required_one_of counts a PRESENT key, so `name: ''` / `from_path: ''`
+#   are values the module runs on, not missing params;
+# - the module's own sanitize_pkg_spec_version indexes version[0] and calls
+#   .endswith on the spec, so an empty version and a spec that is None
+#   surface as uncaught exceptions instead of validated messages.
+- name: cpanm parameter shapes
+  hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+  tasks:
+    - name: alias pkg
+      community.general.cpanm:
+        pkg: Alias::Module
+      register: alias_ok
+    - name: show alias_ok
+      ansible.builtin.debug:
+        var: alias_ok
+    - name: alias pkg with from_path
+      community.general.cpanm:
+        pkg: Alias::Module
+        from_path: '{{ playbook_dir }}/some-dist'
+      register: alias_conflict
+      ignore_errors: true
+    - name: show alias_conflict
+      ansible.builtin.debug:
+        var: alias_conflict
+    - name: empty name
+      community.general.cpanm:
+        name: ''
+      register: empty_name
+      ignore_errors: true
+    - name: show empty_name
+      ansible.builtin.debug:
+        var: empty_name
+    - name: empty from_path with version
+      community.general.cpanm:
+        from_path: ''
+        version: '1.0'
+      register: none_spec
+      ignore_errors: true
+    - name: show none_spec
+      ansible.builtin.debug:
+        var: none_spec
+    - name: empty version
+      community.general.cpanm:
+        name: Alias::Module
+        version: ''
+      register: empty_version
+      ignore_errors: true
+    - name: show empty_version
+      ansible.builtin.debug:
+        var: empty_version
+    - name: empty from_path alone
+      community.general.cpanm:
+        from_path: ''
+      register: no_spec
+      ignore_errors: true
+    - name: show no_spec
+      ansible.builtin.debug:
+        var: no_spec

@@ -1,0 +1,17 @@
+---
+# ngine_io.vernemq's "Check config VerneMQ" task (roles/ngine_io.vernemq/
+# tasks/main.yml:52), the one that diverged in the real-host round. The
+# role's host-state steps (rpm install, /etc/vernemq/vernemq.conf, the
+# service) are not reproduced: the divergence is VerneMQ's own EULA gate,
+# which every `vernemq <command>` sources before doing anything else, so the
+# case ships that gate as `vernemq` beside this playbook and puts it on PATH
+# the way the role's task finds the real binary. See NOTES.md.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+  tasks:
+    - name: Check config VerneMQ
+      ansible.builtin.command: vernemq chkconfig
+      changed_when: false

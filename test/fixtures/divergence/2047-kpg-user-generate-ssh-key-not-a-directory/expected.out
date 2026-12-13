@@ -1,0 +1,30 @@
+
+PLAY [kpg user] ****************************************************************
+
+TASK [User #25.1] **************************************************************
+[ERROR]: Task failed: Module failed: Failed to create <WORK>/home.txt/.ssh: [Errno 20] Not a directory: '<WORK>/home.txt/.ssh'
+Origin: <WORK>/playbook.yml:14:7
+
+12   gather_facts: false
+13   tasks:
+14     - name: 'User #25.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to create <WORK>/home.txt/.ssh: [Errno 20] Not a directory: '<WORK>/home.txt/.ssh'", "name": "root", "rc": 1}
+...ignoring
+
+TASK [Kpg result] **************************************************************
+ok: [localhost] => {
+    "kpg_task_1": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to create <WORK>/home.txt/.ssh: [Errno 20] Not a directory: '<WORK>/home.txt/.ssh'",
+        "name": "root",
+        "rc": 1
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

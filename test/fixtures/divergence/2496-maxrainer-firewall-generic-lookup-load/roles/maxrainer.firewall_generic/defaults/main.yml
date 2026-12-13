@@ -1,0 +1,61 @@
+---
+
+panos_provider: 
+  ip_address: "{{ ansible_host }}"
+  username: "{{ ansible_user }}"
+  password: "{{ ansible_ssh_pass }}"
+
+fw_survey: false
+# Jinja template methode
+fw_methode_template: false
+
+# object group module state 
+fw_og_state: replaced
+
+fw_backup_config: false
+fw_backup_dir: /tmp
+
+fw_conf_lines: []
+
+fw_rules:
+  - name: rule_C
+    src:
+      zone: "port2"
+      addresses:
+        - name: "inside_host_D"
+          ipv4: "10.10.2.3"
+    dest:
+      zone: "port3"
+      addresses:
+        - name: "pub_host_A"
+          type: host
+          ipv4: "7.7.7.1"
+        - name: "pub_host_B"
+          type: host
+          ipv4: "7.7.7.2"
+    services:
+      - http
+      - https
+    rule:
+      action: "permit"
+      logging_init: false
+      logging_close: true
+      ips_sensor: "default"
+
+# if fw_survey: true
+# this variables are valid for survey
+fw_rule_name: rule_survey
+fw_rule_src_zone: internal
+fw_rule_src_host_ipv4: '10.10.7.7'
+fw_rule_src_host_name: 'host_seven_seven'
+fw_rule_dest_zone: 'public'
+fw_rule_dest_host_ipv4: '3.3.3.3'
+fw_rule_dest_host_name: 'dest_host'
+fw_rule_services: ['junos-dns-tcp', 'junos-dns-udp']
+fw_rule_action: permit
+fw_rule_logging_init: true
+fw_rule_logging_close: false
+fw_rule_ips_sensor: 'default'
+
+# fortigate
+fw_fg_vdom: "root"

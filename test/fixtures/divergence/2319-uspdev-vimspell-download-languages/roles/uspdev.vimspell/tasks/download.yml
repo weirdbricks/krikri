@@ -1,0 +1,16 @@
+- name: Create spell directory
+  ansible.builtin.file:
+    path: "{{ vimspell_home }}/.vim/spell"
+    state: directory
+    recurse: true
+    owner: "{{ vimspell_user }}"
+    group: "{{ vimspell_user }}"
+
+- name: Download languages
+  ansible.builtin.get_url:
+    url: "https://ftp.pl.vim.org/pub/vim/runtime/spell/{{ item }}.utf-8.spl"
+    dest: "{{ vimspell_home }}/.vim/spell/{{ item }}.utf-8.spl"
+    owner: "{{ vimspell_user }}"
+    group: "{{ vimspell_user }}"
+    mode: '0644'
+  loop: "{{ vimspell_languages }}"

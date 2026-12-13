@@ -1,0 +1,53 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: neither name nor state
+      community.general.zfs:
+      register: w1
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W1 failed={{ w1.failed | default('none') }} changed={{ w1.changed | default('none') }} msg={{ w1.msg | default('none') }}"
+    - name: invalid state choice
+      community.general.zfs:
+        name: rpool/krikri
+        state: krikri_bogus
+      register: w2
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W2 failed={{ w2.failed | default('none') }} changed={{ w2.changed | default('none') }} msg={{ w2.msg | default('none') }}"
+    - name: origin on a snapshot name
+      community.general.zfs:
+        name: rpool/krikri@snap
+        state: present
+        origin: rpool/other@snap
+      register: w3
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W3 failed={{ w3.failed | default('none') }} changed={{ w3.changed | default('none') }} msg={{ w3.msg | default('none') }}"
+    - name: valid present falls through to the binary lookup
+      community.general.zfs:
+        name: rpool/krikri
+        state: present
+      register: w4
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W4 failed={{ w4.failed | default('none') }} changed={{ w4.changed | default('none') }} msg={{ w4.msg | default('none') }}"
+    - name: properties must be a dict
+      community.general.zfs:
+        name: rpool/krikri
+        state: present
+        extra_zfs_properties: bogus
+      register: w5
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W5 failed={{ w5.failed | default('none') }} changed={{ w5.changed | default('none') }} msg={{ w5.msg | default('none') }}"
+    - name: unknown parameter
+      community.general.zfs:
+        name: rpool/krikri
+        state: present
+        bogus_param: x
+      register: w6
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "W6 failed={{ w6.failed | default('none') }} changed={{ w6.changed | default('none') }} msg={{ w6.msg | default('none') }}"

@@ -1,0 +1,61 @@
+---
+- name: Run tasks on primary
+  when: inventory_hostname == pacemaker_primary_server
+  block:
+    - name: Manage cluster properties
+      loop: "{{ pacemaker_static_cluster_properties + pacemaker_cluster_properties | default([]) }}"
+      loop_control:
+        loop_var: cluster_property
+        label: "{{ cluster_property.name }}"
+      ansible.builtin.include_tasks: manage/cluster_property.yml
+
+    - name: Manage cluster resource
+      when: pacemaker_cluster_resources is defined
+      loop: "{{ pacemaker_cluster_resources }}"
+      loop_control:
+        loop_var: cluster_resource
+        label: "{{ cluster_resource.resource_id }}"
+      ansible.builtin.include_tasks: manage/cluster_resource.yml
+
+    - name: Manage cluster constraints
+      when: pacemaker_cluster_constraints is defined
+      loop: "{{ pacemaker_cluster_constraints }}"
+      loop_control:
+        loop_var: cluster_constraint
+      ansible.builtin.include_tasks: manage/cluster_{{ cluster_constraint.type | lower }}_constraint.yml
+
+    - name: Finish cluster resources
+      when: pacemaker_cluster_resources is defined
+      block:
+        - name: Determine primary node
+          ansible.builtin.import_tasks: cluster/determine_primary_node.yml
+
+        - name: Run test command
+          loop: "{{ pacemaker_cluster_resources }}"
+          loop_control:
+            loop_var: cluster_resource
+            label: "{{ cluster_resource.resource_id }}"
+          when: cluster_resource.test_command is defined
+          ansible.builtin.command: "{{ cluster_resource.test_command }}"
+          changed_when: false
+          failed_when: command_result.rc != 0
+          register: command_result
+
+        - name: Restarting cluster service resources
+          register: command_result
+          loop: "{{ pacemaker_cluster_resources }}"
+          loop_control:
+            loop_var: cluster_resource
+            label: "{{ cluster_resource.resource_id }}"
+          when:
+            - cluster_resource.resource_id is defined
+            - cluster_resource.resource_id is match("^service.*")
+          failed_when: false
+          ansible.builtin.command: pcs resource restart {{ cluster_resource.resource_id }}
+          changed_when: "command_result.rc == 0"
+
+        - name: Cleaning cluster resource status
+          register: _pcs_resource_cleanup
+          changed_when: _pcs_resource_cleanup.rc == 0
+          failed_when: _pcs_resource_cleanup.rc != 0
+          ansible.builtin.command: pcs resource cleanup

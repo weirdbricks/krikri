@@ -1,0 +1,9 @@
+---
+# The play krikri-role-tester ran for ajsalminen.hosts (round 1795906053);
+# only the inventory/connection are adapted to localhost, and --check
+# (flags.txt) keeps the role's /etc/hosts and /etc/hostname templates from
+# touching the machine.
+- hosts: localhost
+  gather_facts: true
+  roles:
+    - ajsalminen.hosts

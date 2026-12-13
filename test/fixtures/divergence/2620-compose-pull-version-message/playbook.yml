@@ -1,0 +1,12 @@
+# Issue #2620: the minimum-Compose-version gate names the CLI real resolved
+# (community.docker's get_cli() - the docker_cli: param when the task set
+# one), not a bare "docker".
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: compose plugin below the module's minimum
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub-old'
+        project_src: project
+      ignore_errors: true

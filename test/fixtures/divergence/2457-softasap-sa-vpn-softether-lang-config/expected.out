@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [SoftEther | Ensure target directory exists] ******************************
+changed: [localhost]
+
+TASK [SoftEther | make (writes vpnserver's own BOM+CRLF lang.config)] **********
+changed: [localhost]
+
+TASK [SoftEther | configure lang.config] ***************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

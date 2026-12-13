@@ -1,0 +1,15 @@
+---
+# verdaccio.ansible_verdaccio's defaults/main.yml verbatim: its
+# auth.htpasswd.max_users default is the bare `+inf` scalar, which ansible
+# resolves as the plain string "+inf" (PyYAML's float resolver spells
+# infinity only in dotted form). Loading those role defaults is all the
+# round's failing task - the implicit Gathering Facts - had to do, so the
+# play keeps the role and only adds a debug of the dict the scalar lives in.
+- hosts: local
+  gather_facts: true
+  roles:
+    - verdaccio.ansible_verdaccio
+  tasks:
+    - name: Show the role's auth defaults
+      ansible.builtin.debug:
+        var: verdaccio_auth

@@ -1,0 +1,32 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Get number of merge requests pages] **************************************
+skipping: [testhost]
+
+TASK [Load merge requests info] ************************************************
+[ERROR]: Task failed: object of type 'dict' has no attribute 'link'
+
+Task failed.
+Origin: <WORK>/playbook.yml:51:11
+
+49           no_log: "{{ gitlab_mr_fact_no_log | bool }}"
+50
+51         - name: Load merge requests info
+             ^ column 11
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'link'
+Origin: <WORK>/playbook.yml:83:35
+
+81                  | sum(attribute="json", start=[]) }}
+82       vars:
+83         gitlab_mr_fact_last_link: >-
+                                     ^ column 35
+
+fatal: [testhost]: FAILED! => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

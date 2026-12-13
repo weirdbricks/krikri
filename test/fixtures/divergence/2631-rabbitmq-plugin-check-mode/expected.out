@@ -1,0 +1,71 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [check mode still reports the plugins it would disable and enable] ********
+changed: [localhost]
+
+TASK [dump check default] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": [\"rabbitmq_shovel\"]}"
+}
+
+TASK [check mode honours new only] *********************************************
+changed: [localhost]
+
+TASK [dump check new only] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_web_dispatch\"], \"disabled\": []}"
+}
+
+TASK [check mode honours state disabled] ***************************************
+changed: [localhost]
+
+TASK [dump check disabled] *****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [], \"disabled\": [\"rabbitmq_shovel\"]}"
+}
+
+TASK [check mode reports an unchanged host as unchanged] ***********************
+ok: [localhost]
+
+TASK [dump check unchanged] ****************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"enabled\": [], \"disabled\": []}"
+}
+
+TASK [check mode never runs enable, so a failing enable cannot fail it] ********
+changed: [localhost]
+
+TASK [dump check enable failure] ***********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"enabled\": [\"rabbitmq_peer_discovery_aws\"], \"disabled\": []}"
+}
+
+TASK [check mode still fails a broken listing] *********************************
+[ERROR]: Task failed: Module failed: the listing failed
+Origin: <WORK>/playbook.yml:64:7
+
+62
+63     # ... but the listing itself is NOT skipped, so its failure still counts.
+64     - name: check mode still fails a broken listing
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/rabbitmq-plugins list -E -m", "msg": "the listing failed", "rc": 7, "stderr": "the listing failed\n", "stderr_lines": ["the listing failed"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump check listing failure] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"the listing failed\", \"rc\": 7, \"cmd\": \"<WORK>/fakebin/rabbitmq-plugins list -E -m\", \"stdout\": \"\", \"stderr\": \"the listing failed\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"the listing failed\"]}"
+}
+
+TASK [every invocation this case made] *****************************************
+ok: [localhost]
+
+TASK [dump check argv] *********************************************************
+ok: [localhost] => {
+    "msg": "c1 [list] [-E] [-m]\nc2 [list] [-E] [-m]\nc3 [list] [-E] [-m]\nc4 [list] [-E] [-m]\nc5 [list] [-E] [-m]\nc6 [list] [-E] [-m]\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

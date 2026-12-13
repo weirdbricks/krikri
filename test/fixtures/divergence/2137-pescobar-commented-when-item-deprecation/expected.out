@@ -1,0 +1,38 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Debian/Ubuntu | Check if file /var/run/reboot-required exists] ***********
+ok: [localhost]
+
+TASK [Debian/Ubuntu | Reboot the machine if needed] ****************************
+ok: [localhost] => {
+    "msg": "reboot"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:28:11
+
+26         - reboot_required_file.stat.exists
+27         - upgrade_all_packages_reboot | bool
+28         - not ansible_virtualization_type == "docker"       # skip reboot if this is a CI test in a container
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:29:11
+
+27         - upgrade_all_packages_reboot | bool
+28         - not ansible_virtualization_type == "docker"       # skip reboot if this is a CI test in a container
+29         - not ansible_virtualization_type == "containerd"   # skip reboot if this is a CI test in a container
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

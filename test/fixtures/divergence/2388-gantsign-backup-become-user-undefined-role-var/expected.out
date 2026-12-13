@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [gantsign.backup : create backup script directory] ************************
+[ERROR]: Task failed: Error processing keyword 'become_user': 'backup_user' is undefined
+
+Task failed.
+Origin: <WORK>/roles/gantsign.backup/tasks/main.yml:2:3
+
+1 ---
+2 - name: create backup script directory
+    ^ column 3
+
+<<< caused by >>>
+
+Error processing keyword 'become_user': 'backup_user' is undefined
+Origin: <WORK>/roles/gantsign.backup/tasks/main.yml:4:16
+
+2 - name: create backup script directory
+3   become: yes
+4   become_user: '{{ backup_user }}'
+                 ^ column 16
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'become_user': 'backup_user' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

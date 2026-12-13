@@ -1,0 +1,8 @@
+---
+# krikri-role-tester ran the whole role; only this pre-installation task
+# diverged, so the firewalld import above it and the tasks after it are
+# dropped. The task and the role defaults it reads are the role's own.
+- hosts: testhost
+  gather_facts: false
+  roles:
+    - miteshget.satellite_installation

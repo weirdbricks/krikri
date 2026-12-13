@@ -1,0 +1,82 @@
+---
+# The same module under --check, where RabbitMqPlugins._exec's
+# force_exec_in_check_mode keeps ONLY get_all's `list -E -m` real: the
+# enabled/disabled lists (and `changed`) still report what would change, no
+# enable/disable ever runs, and a listing failure still fails the task.
+- hosts: localhost
+  gather_facts: false
+  environment:
+    PATH: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+    KRIKRI_RMQ_LOG: '{{ playbook_dir }}/argv.log'
+  tasks:
+    - name: check mode still reports the plugins it would disable and enable
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_management,rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: c1}
+      register: c_default
+
+    - name: dump check default
+      ansible.builtin.debug: {msg: '{{ c_default | to_json }}'}
+
+    - name: check mode honours new only
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_shovel,rabbitmq_web_dispatch
+        new_only: true
+      environment: {KRIKRI_RMQ_TASK: c2}
+      register: c_new_only
+
+    - name: dump check new only
+      ansible.builtin.debug: {msg: '{{ c_new_only | to_json }}'}
+
+    - name: check mode honours state disabled
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_shovel
+        state: disabled
+      environment: {KRIKRI_RMQ_TASK: c3}
+      register: c_disabled
+
+    - name: dump check disabled
+      ansible.builtin.debug: {msg: '{{ c_disabled | to_json }}'}
+
+    # Nothing to do is still `ok` under check mode.
+    - name: check mode reports an unchanged host as unchanged
+      community.rabbitmq.rabbitmq_plugin:
+        names: not_enabled
+        state: disabled
+      environment: {KRIKRI_RMQ_TASK: c4}
+      register: c_unchanged
+
+    - name: dump check unchanged
+      ansible.builtin.debug: {msg: '{{ c_unchanged | to_json }}'}
+
+    # enable is configured to fail, but check mode never runs it - so this
+    # task SUCCEEDS (its real-mode twin is 2631-rabbitmq-plugin-cli's t13).
+    - name: check mode never runs enable, so a failing enable cannot fail it
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: c5, KRIKRI_RMQ_LIST: none, KRIKRI_RMQ_ENABLE_RC: '3'}
+      register: c_enable_fail
+
+    - name: dump check enable failure
+      ansible.builtin.debug: {msg: '{{ c_enable_fail | to_json }}'}
+
+    # ... but the listing itself is NOT skipped, so its failure still counts.
+    - name: check mode still fails a broken listing
+      community.rabbitmq.rabbitmq_plugin:
+        names: rabbitmq_peer_discovery_aws
+      environment: {KRIKRI_RMQ_TASK: c6, KRIKRI_RMQ_LIST: fail}
+      register: c_list_fail
+      ignore_errors: true
+
+    - name: dump check listing failure
+      ansible.builtin.debug: {msg: '{{ c_list_fail | to_json }}'}
+
+    # `command` skips itself under --check, so the invocation log is read
+    # with slurp (read-only, check-mode safe).
+    - name: every invocation this case made
+      ansible.builtin.slurp:
+        src: '{{ playbook_dir }}/argv.log'
+      register: c_argv
+
+    - name: dump check argv
+      ansible.builtin.debug: {msg: '{{ c_argv.content | b64decode }}'}

@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [apt_sources : Run task sequence] *****************************************
+included: <WORK>/roles/apt_sources/tasks/configure.yml for localhost => (item=configure)
+
+TASK [apt_sources : APT - Configure - Sources list] ****************************
+skipping: [localhost]
+
+TASK [apt_sources : APT - Unattended upgrades - Configuration] *****************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

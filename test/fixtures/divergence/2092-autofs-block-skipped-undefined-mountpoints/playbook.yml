@@ -1,0 +1,27 @@
+---
+# robertdebock.autofs's tasks/main.yml, "Configure autofs_maps" block and
+# its "Create mountpoints" member, copied verbatim (issue #2092). The role
+# leaves autofs_maps at its commented-out default, so the block's
+# `when: autofs_maps is defined` clause is False and the child's own when:
+# clauses are never evaluated.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Configure autofs_maps
+      when:
+        - autofs_maps is defined
+      block:
+        - name: Create mountpoints
+          ansible.builtin.file:
+            path: "{{ item.mountpoint }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+          loop: "{{ autofs_maps }}"
+          loop_control:
+            label: "{{ item.mountpoint }}"
+          when:
+            - item.state is not defined or (item.state is defined and item.state == "present")
+            - item.mountpoint != "/-"

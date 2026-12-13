@@ -1,0 +1,58 @@
+# replace reads the file through the codec's STRICT decoder and crashes the
+# module when the bytes do not decode (issue #2647).
+#
+# replace.py's only read is `open(path, 'r', encoding=encoding)`, whose
+# UnicodeDecodeError is a ValueError: the `except OSError` around it cannot
+# catch it, so it reaches AnsibleModule's top-level handler and the task
+# ends as "Task failed: Module failed: 'utf-8' codec can't decode byte 0xe9
+# in position 3: invalid start byte". The `errors='surrogate_or_strict'`
+# spellings in main() apply to the PARAMETERS, not to the file.
+#
+# The fixture's byte 0xe9 is a valid latin-1 character, so the second task
+# (encoding: latin-1) decodes it, substitutes and writes the byte back
+# unchanged - both halves of the codec contract in one case.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the undecodable file with a known mode
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/undecodable.bin'
+        dest: '{{ playbook_dir }}/bin.txt'
+        mode: '0644'
+      check_mode: false
+
+    - name: 'replace #1 the default utf-8 codec cannot decode the file'
+      ansible.builtin.replace:
+        path: '{{ playbook_dir }}/bin.txt'
+        regexp: 'done'
+        replace: 'DONE'
+      register: utf8
+      ignore_errors: true
+
+    - name: Dump utf8
+      ansible.builtin.debug:
+        msg: "{{ utf8 | to_json }}"
+
+    - name: 'replace #2 latin-1 decodes it, and its byte round-trips'
+      ansible.builtin.replace:
+        path: '{{ playbook_dir }}/bin.txt'
+        regexp: 'done'
+        replace: 'DONE'
+        encoding: latin-1
+      register: latin1
+
+    - name: Dump latin1
+      ansible.builtin.debug:
+        msg: "{{ latin1 | to_json }}"
+
+    - name: Show the bytes
+      ansible.builtin.command:
+        cmd: 'od -An -tx1 {{ playbook_dir }}/bin.txt'
+      register: bytes
+      changed_when: false
+
+    - name: Dump bytes
+      ansible.builtin.debug:
+        msg: "{{ bytes.stdout_lines }}"

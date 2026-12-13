@@ -1,0 +1,38 @@
+
+PLAY [Krikri-playbook-generator: multi-task #25] *******************************
+
+TASK [Kpg seed stat fixture directory] *****************************************
+changed: [localhost]
+
+TASK [Kpg seed stat fixture file] **********************************************
+changed: [localhost]
+
+TASK [Kpg seed stat fixture symlink] *******************************************
+changed: [localhost]
+
+TASK [Stat #25.0] **************************************************************
+ok: [localhost]
+
+TASK [Kpg stat keys] ***********************************************************
+ok: [localhost] => {
+    "msg": "[\"exists\", \"path\", \"mode\", \"isdir\", \"ischr\", \"isblk\", \"isreg\", \"isfifo\", \"islnk\", \"issock\", \"uid\", \"gid\", \"size\", \"inode\", \"dev\", \"nlink\", \"atime\", \"mtime\", \"ctime\", \"wusr\", \"rusr\", \"xusr\", \"wgrp\", \"rgrp\", \"xgrp\", \"woth\", \"roth\", \"xoth\", \"isuid\", \"isgid\", \"blocks\", \"disk_usage_bytes\", \"block_size\", \"device_type\", \"readable\", \"writeable\", \"executable\", \"pw_name\", \"gr_name\", \"checksum\", \"mimetype\", \"charset\", \"version\", \"attributes\", \"attr_flags\"]"
+}
+
+PLAY [Krikri-playbook-generator: stat result shapes #2644] *********************
+
+TASK [Stat #2644.0 symlink keys and selinux context] ***************************
+ok: [localhost]
+
+TASK [Dump symlink keys] *******************************************************
+ok: [localhost] => {
+    "msg": "[\"exists\", \"path\", \"mode\", \"isdir\", \"ischr\", \"isblk\", \"isreg\", \"isfifo\", \"islnk\", \"issock\", \"uid\", \"gid\", \"size\", \"inode\", \"dev\", \"nlink\", \"atime\", \"mtime\", \"ctime\", \"wusr\", \"rusr\", \"xusr\", \"wgrp\", \"rgrp\", \"xgrp\", \"woth\", \"roth\", \"xoth\", \"isuid\", \"isgid\", \"blocks\", \"disk_usage_bytes\", \"block_size\", \"device_type\", \"readable\", \"writeable\", \"executable\", \"lnk_source\", \"lnk_target\", \"pw_name\", \"gr_name\", \"mimetype\", \"charset\", \"version\", \"attributes\", \"attr_flags\", \"selinux_context\"]"
+}
+
+TASK [Dump selinux context] ****************************************************
+ok: [localhost] => {
+    "msg": "[null, null, null]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

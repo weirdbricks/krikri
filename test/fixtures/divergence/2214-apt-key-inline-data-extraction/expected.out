@@ -1,0 +1,26 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Debian/Ubuntu Family | Add gpg signing key for adoptopenjdk-11-hotspot] ***
+[ERROR]: Task failed: Module failed: Unable to extract key from 'inline data'
+Origin: <WORK>/playbook.yml:22:7
+
+20     PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+21   tasks:
+22     - name: Debian/Ubuntu Family | Add gpg signing key for adoptopenjdk-11-hotspot
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to extract key from 'inline data'", "stderr": "gpg: directory '<WORK>/home/.gnupg' created\ngpg: keybox '<WORK>/home/.gnupg/pubring.kbx' created\ngpg: WARNING: no command supplied.  Trying to guess what you mean ...\ngpg: no valid OpenPGP data found.\ngpg: processing message failed: Unknown system error\n", "stderr_lines": ["gpg: directory '<WORK>/home/.gnupg' created", "gpg: keybox '<WORK>/home/.gnupg/pubring.kbx' created", "gpg: WARNING: no command supplied.  Trying to guess what you mean ...", "gpg: no valid OpenPGP data found.", "gpg: processing message failed: Unknown system error"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: ansible.builtin.apt_key has been deprecated. Use deb822_repository instead. This feature will be removed from ansible-core version 2.25.
+Origin: <WORK>/playbook.yml:23:7
+
+21   tasks:
+22     - name: Debian/Ubuntu Family | Add gpg signing key for adoptopenjdk-11-hotspot
+23       ansible.builtin.apt_key:
+         ^ column 7
+

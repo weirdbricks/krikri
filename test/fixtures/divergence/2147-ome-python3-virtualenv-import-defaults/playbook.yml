@@ -1,0 +1,10 @@
+---
+# ome.omero_server's own pre-tasks chain, trimmed to the one task that
+# diverged: everything else in these roles installs packages / pips into
+# a venv, which the corpus may not do. The play itself is the round's
+# (`roles:` with ome.omero_server), minus facts the trimmed tasks no
+# longer need.
+- hosts: local
+  gather_facts: false
+  roles:
+    - ome.omero_server

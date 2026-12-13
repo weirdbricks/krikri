@@ -1,0 +1,57 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Build Dispatcher filename tokens from environment.] **********************
+ok: [localhost]
+
+TASK [Create SSL token name from used libssl version.] *************************
+ok: [localhost]
+
+TASK [Add SSL token to filename tokens.] ***************************************
+ok: [localhost]
+
+TASK [Build dispatcher tarball name.] ******************************************
+ok: [localhost]
+
+TASK [Use the dispatcher tarball name.] ****************************************
+ok: [localhost] => {
+    "msg": "the dispatcher tarball name was built"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:27:13
+
+25           - "{{ aem_dispatcher_version }}"
+26           - "apache{{ apache_version | regex_replace('(\\d+\\.\\d+).*', '\\1') }}"
+27           - "{{ ansible_system | lower }}"
+               ^ column 13
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:40:40
+
+38     - name: Add SSL token to filename tokens.
+39       set_fact:
+40         aem_dispatcher_tarball_tokens: "{{ aem_dispatcher_tarball_tokens + [aem_dispatcher_ssl_token] }}"
+                                          ^ column 40
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:45:38
+
+43     - name: Build dispatcher tarball name.
+44       set_fact:
+45         aem_dispatcher_tarball_name: "{{ aem_dispatcher_tarball_tokens | join('-') }}.tar.gz"
+                                        ^ column 38
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

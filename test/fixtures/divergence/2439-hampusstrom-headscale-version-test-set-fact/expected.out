@@ -1,0 +1,43 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Set headscale_upgrade_required=true (headscale installed).] **************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'headscale_upgrade_required': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27     headscale_version: "0.26.0"
+28   tasks:
+29     - name: Set headscale_upgrade_required=true (headscale installed).
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28   tasks:
+29     - name: Set headscale_upgrade_required=true (headscale installed).
+30       ansible.builtin.set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'headscale_upgrade_required': The test plugin 'ansible.builtin.version' failed.
+Origin: <WORK>/playbook.yml:31:37
+
+29     - name: Set headscale_upgrade_required=true (headscale installed).
+30       ansible.builtin.set_fact:
+31         headscale_upgrade_required: "{% if headscale_installed_version is version(headscale_version, 'lt') %}true{...
+                                       ^ column 37
+
+<<< caused by >>>
+
+Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'headscale_upgrade_required': The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

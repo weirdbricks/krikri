@@ -1,0 +1,49 @@
+---
+# lifeofguenter.nullmailer's `Configure nullmailer` template task, taken from
+# the role the round ran. It diverged on the round's WARM phase: the role's
+# adminaddr.j2 (`{{ nullmailer_adminaddr }}`, default '') and defaultdomain.j2
+# render to nothing, and real ansible still writes the template source's
+# trailing newline into those files - so the empty files the nullmailer
+# package install leaves behind between cold and warm read as a change on real
+# and as a no-op on krikri.
+#
+# The first task prepares the directory and the empty files that install
+# leaves; `become`, `owner` and `group` are dropped from the role's task so it
+# runs against localhost as the invoking user, and `with_items` keeps only the
+# items whose content matters here (the role also writes helohost, idhost,
+# pausetime and sendtimeout, which never diverged).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    nullmailer_adminaddr: ''
+    nullmailer_defaultdomain: ''
+    nullmailer_defaulthost: 'testhost.example.com'
+    nullmailer_remotes: []
+  tasks:
+    - name: Prepare config dir
+      ansible.builtin.file:
+        path: etc/nullmailer
+        state: directory
+        mode: '0755'
+
+    - name: Empty mailname files, as the nullmailer package install leaves them
+      ansible.builtin.file:
+        path: 'etc/nullmailer/{{ item }}'
+        state: touch
+        mode: '644'
+      with_items:
+        - adminaddr
+        - defaultdomain
+
+    - name: Configure nullmailer
+      ansible.builtin.template:
+        src: 'templates/{{ item.name }}.j2'
+        dest: 'etc/nullmailer/{{ item.name }}'
+        mode: '{{ item.mode | default("644") }}'
+      with_items:
+        - name: adminaddr
+        - name: defaultdomain
+        - name: defaulthost
+        - name: remotes
+          mode: '640'

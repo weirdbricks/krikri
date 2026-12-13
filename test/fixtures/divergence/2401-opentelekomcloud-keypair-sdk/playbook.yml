@@ -1,0 +1,11 @@
+---
+# opentelekomcloud.keypair's roles/opentelekomcloud.keypair/tasks/main.yml
+# run against localhost: the round reached its testhost over ssh and ran the
+# role as root, which neither task in the failure path needs. The role ships
+# verbatim under roles/ so the Origin block real prints for the failing task
+# is the role's own file, as in the round (issue #2401).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - opentelekomcloud.keypair

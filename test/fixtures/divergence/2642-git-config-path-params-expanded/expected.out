@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed a git repository under the scratch home] ****************************
+ok: [localhost]
+
+TASK [git_config #1 file scope with ~] *****************************************
+changed: [localhost]
+
+TASK [Dump tilde file] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"setting changed\", \"diff\": {\"before_header\": \"/usr/bin/git config --includes -f <WORK>/home/tilde.conf --replace-all user.tilde t1\", \"before\": \"\\n\", \"after_header\": \"/usr/bin/git config --includes -f <WORK>/home/tilde.conf --replace-all user.tilde t1\", \"after\": \"t1\\n\"}}"
+}
+
+TASK [git_config #2 file scope with $HOME] *************************************
+changed: [localhost]
+
+TASK [Dump dollar file] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"setting changed\", \"diff\": {\"before_header\": \"/usr/bin/git config --includes -f <WORK>/home/dollar.conf --replace-all user.dollar t2\", \"before\": \"\\n\", \"after_header\": \"/usr/bin/git config --includes -f <WORK>/home/dollar.conf --replace-all user.dollar t2\", \"after\": \"t2\\n\"}}"
+}
+
+TASK [git_config #3 local scope with ~] ****************************************
+changed: [localhost]
+
+TASK [Dump tilde repo] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"setting changed\", \"diff\": {\"before_header\": \"/usr/bin/git config --includes --local --replace-all user.tilde t3\", \"before\": \"\\n\", \"after_header\": \"/usr/bin/git config --includes --local --replace-all user.tilde t3\", \"after\": \"t3\\n\"}}"
+}
+
+TASK [Read back the expanded targets] ******************************************
+ok: [localhost]
+
+TASK [Dump readback] ***********************************************************
+ok: [localhost] => {
+    "msg": "[user]\n\ttilde = t1\n[user]\n\tdollar = t2\n[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\tlogallrefupdates = true\n[user]\n\ttilde = t3"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,19 @@
+#!/bin/sh
+# The stand-in cpanm this case puts first on the MODULE process's PATH.
+# `--version` answers in the shape the module's regex expects; an install of
+# the one module under test succeeds, everything else prints the argv it was
+# handed (so an empty or dropped spec is visible) and fails.
+if [ "$1" = "--version" ]; then
+  echo "cpanm version 1.7047 (krikri-2602 case shim)"
+  exit 0
+fi
+for arg in "$@"; do
+  case "$arg" in
+    Alias::Module)
+      echo "Successfully installed Alias::Module"
+      exit 0
+      ;;
+  esac
+done
+echo "argv: $*" >&2
+exit 1

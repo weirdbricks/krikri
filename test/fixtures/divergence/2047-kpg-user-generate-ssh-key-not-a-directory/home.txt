@@ -1,0 +1,4 @@
+The round's account home, /tmp/kpg-work/dest-0444.txt, was this: a regular
+file, not a directory. os.path.exists() passes for it, so user.py's
+get_ssh_key_path returns <home>/.ssh/id_ed25519 and the os.mkdir of that
+.ssh directory raises NotADirectoryError.

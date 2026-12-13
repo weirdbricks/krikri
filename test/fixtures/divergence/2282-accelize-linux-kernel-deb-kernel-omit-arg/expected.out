@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Set target kernel version] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_kernel': The filter plugin 'deb_kernel' failed: '_OmitType' object has no attribute 'startswith'
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16         Package: linux-headers-6.8.0-147-generic
+17   tasks:
+18     - name: Set target kernel version
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17   tasks:
+18     - name: Set target kernel version
+19       set_fact: _kernel="{{ apt_kernel_list |
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '_kernel': The filter plugin 'deb_kernel' failed: '_OmitType' object has no attribute 'startswith'
+Origin: <WORK>/playbook.yml:19:17
+
+17   tasks:
+18     - name: Set target kernel version
+19       set_fact: _kernel="{{ apt_kernel_list |
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for '_kernel': The filter plugin 'deb_kernel' failed: '_OmitType' object has no attribute 'startswith'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

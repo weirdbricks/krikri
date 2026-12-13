@@ -1,0 +1,28 @@
+---
+# darkwizard242.adoptopenjdk's "Debian/Ubuntu Family | Add gpg signing key
+# for adoptopenjdk-11-hotspot" task (tasks/install_debian.yml), copied
+# verbatim except for the key material's source: the role fetches it from
+# https://adoptopenjdk.jfrog.io/adoptopenjdk/api/gpg/key/public, which now
+# 302-redirects to HTML rather than serving a PGP key. The corpus has no
+# network, so the same non-key bytes are handed to the module as data: -
+# ansible's main() runs url: and data: material through the identical
+# get_key_id_from_data path (download_key turns a fetched url into the very
+# byte string data: already is), and that parse is what failed on the round
+# host.
+- hosts: local
+  gather_facts: false
+  environment:
+    # The case-relative apt-key double below: the module's
+    # find_needed_binaries() needs one on PATH and this box has no real
+    # apt-key (apt-key was dropped in Debian 12 / Ubuntu 22.04+). It is
+    # never executed - the key-material parse fails before any apt-key
+    # subcommand runs.
+    PATH: "{{ playbook_dir }}/bin:/usr/local/bin:/usr/bin:/bin"
+  tasks:
+    - name: Debian/Ubuntu Family | Add gpg signing key for adoptopenjdk-11-hotspot
+      ansible.builtin.apt_key:
+        data: |
+          <!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+          <title>JFrog</title></head><body></body></html>
+        state: present
+        keyring: "/etc/apt/trusted.gpg"

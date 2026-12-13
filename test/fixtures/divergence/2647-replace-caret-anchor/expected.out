@@ -1,0 +1,45 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the target with a known mode] ***************************************
+--- before
++++ after: <WORK>/lines.txt
+@@ -0,0 +1,2 @@
++alpha
++beta
+
+changed: [localhost]
+
+TASK [replace #1 caret at every line start] ************************************
+--- before: <WORK>/lines.txt
++++ after: <WORK>/lines.txt
+@@ -1,2 +1,3 @@
+-alpha
+-beta
++> alpha
++> beta
++> 
+\ No newline at end of file
+
+changed: [localhost]
+
+TASK [Dump caret] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"3 replacements made\", \"rc\": 0, \"diff\": {\"before_header\": \"<WORK>/lines.txt\", \"before\": \"alpha\\nbeta\\n\", \"after_header\": \"<WORK>/lines.txt\", \"after\": \"> alpha\\n> beta\\n> \"}}"
+}
+
+TASK [Show the resulting lines] ************************************************
+ok: [localhost]
+
+TASK [Dump content] ************************************************************
+ok: [localhost] => {
+    "msg": [
+        "> alpha",
+        "> beta",
+        "> "
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

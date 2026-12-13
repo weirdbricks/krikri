@@ -1,0 +1,4 @@
+---
+- name: show the files that were loaded
+  ansible.builtin.debug:
+    msg: "default={{ fromrole_default }} main_only={{ fromrole_main_only | default('absent') }} alt_only={{ fromrole_alt_only | default('absent') }} var={{ fromrole_var }}"

@@ -1,0 +1,50 @@
+#!/bin/sh
+# A stand-in for the podman CLI. podman_image reports every command line it
+# runs in the registered result's podman_actions and the JSON its probes
+# return in `image`, so a stub pins both without a container daemon or a
+# registry - which is all this case needs to hold the module's call sequence
+# in place (issue #2634).
+case "$1" in
+image)
+  case "$2" in
+  exists)
+    case "$3" in
+    *-missing* | *-nopull* | *-built*) exit 1 ;;
+    *) exit 0 ;;
+    esac
+    ;;
+  ls)
+    case "$*" in
+    *--quiet*) echo "sha256:1111222233334444" ;;
+    *) echo "[{\"Digest\": \"sha256:aaaa\", \"Id\": \"1111222233334444\", \"Names\": [\"stub:1\"]}]" ;;
+    esac
+    ;;
+  inspect) echo "\"1111222233334444\"" ;;
+  esac
+  ;;
+pull)
+  case "$*" in
+  *-nopull*)
+    echo "Error: no such image" >&2
+    exit 125
+    ;;
+  *) echo "1111222233334444" ;;
+  esac
+  ;;
+inspect) echo "[{\"Architecture\": \"amd64\", \"Digest\": \"sha256:bbbb\", \"Id\": \"1111222233334444\"}]" ;;
+rmi)
+  case "$2" in
+  *-inuse*)
+    echo "Error: image used by 1111222233334444: image is in use by a container" >&2
+    exit 2
+    ;;
+  *) echo "1111222233334444" ;;
+  esac
+  ;;
+build)
+  echo "STEP 1/1: FROM alpine:3.20"
+  echo "--> 1111222233334444"
+  ;;
+push) echo "Getting image source signatures" ;;
+esac
+exit 0

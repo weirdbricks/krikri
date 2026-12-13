@@ -1,0 +1,39 @@
+---
+# issue #2645: every swap entry shares the `none` destination, so mount.py
+# matches a `name: none` line on its src as well (both when rewriting it and
+# when removing it). krikri matched on the destination alone, so a task for
+# the second swap file rewrote the first one's line, and absent_from_fstab
+# removed every swap line instead of just the one named.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed two swap entries
+      ansible.builtin.copy:
+        content: "/swapfile1 none swap sw 0 0\n/swapfile2 none swap sw 0 0\n"
+        dest: ./fstab
+        mode: '0644'
+    - name: Present for the second swap file
+      ansible.posix.mount:
+        name: none
+        src: /swapfile2
+        fstype: swap
+        opts: sw
+        fstab: ./fstab
+        state: present
+      register: present
+    - name: Absent from fstab for the first swap file
+      ansible.posix.mount:
+        name: none
+        src: /swapfile1
+        fstab: ./fstab
+        state: absent_from_fstab
+      register: absent
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat ./fstab
+      register: fstab
+      changed_when: false
+    - name: Show the results and the fstab
+      ansible.builtin.debug:
+        msg: "present_changed={{ present.changed }} absent_changed={{ absent.changed }} lines={{ fstab.stdout_lines }}"

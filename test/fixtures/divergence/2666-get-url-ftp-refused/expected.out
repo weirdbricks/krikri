@@ -1,0 +1,18 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Fetch from a closed ftp port] ********************************************
+[ERROR]: Task failed: Module failed: Request failed: <urlopen error [Errno 111] Connection refused>
+Origin: <WORK>/playbook.yml:11:7
+
+ 9   gather_facts: false
+10   tasks:
+11     - name: Fetch from a closed ftp port
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "dest": "<WORK>/out.txt", "elapsed": 0, "msg": "Request failed: <urlopen error [Errno 111] Connection refused>", "url": "ftp://127.0.0.1:18473/x.txt"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

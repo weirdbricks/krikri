@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Enable IAM roles for tasks (1)] ******************************************
+[ERROR]: Task failed: Module failed: iptables: krikri-2261 case shim cannot reach this host's netfilter tables
+Origin: <WORK>/playbook.yml:14:7
+
+12     PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+13   tasks:
+14     - name: Enable IAM roles for tasks (1)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/pathbin/iptables -t nat -A PREROUTING -p tcp -d 169.254.170.2 -j DNAT --to-destination 127.0.0.1:51679 --destination-port 80", "msg": "iptables: krikri-2261 case shim cannot reach this host's netfilter tables", "rc": 4, "stderr": "iptables: krikri-2261 case shim cannot reach this host's netfilter tables\n", "stderr_lines": ["iptables: krikri-2261 case shim cannot reach this host's netfilter tables"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

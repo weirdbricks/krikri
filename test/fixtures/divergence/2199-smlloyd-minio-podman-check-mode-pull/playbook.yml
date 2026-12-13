@@ -1,0 +1,18 @@
+# smlloyd.minio_podman tasks/main.yml's "Pull minio image" (issue #2199),
+# verbatim: only the reference's tag differs (a tag that cannot exist, so a
+# krikri that still runs the pull in --check fails where real reports the
+# would-be change) and the play points at localhost. The role's own defaults
+# supply the three vars; flags.txt runs both engines with --check.
+- name: minio podman image
+  hosts: localhost
+  gather_facts: false
+  vars:
+    minio_podman_image_name: 'docker.io/minio/minio'
+    minio_podman_image_tag: 'krikri-2199-no-such-tag'
+    minio_podman_force_pull: false
+  tasks:
+    - name: Pull minio image
+      podman_image:
+        name: '{{ minio_podman_image_name }}'
+        tag: '{{ minio_podman_image_tag }}'
+        force: '{{ minio_podman_force_pull }}'

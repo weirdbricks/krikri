@@ -1,0 +1,12 @@
+---
+# The task block krikri-role-tester extracted from
+# webarchitect609.jet_brains_toolbox; only the play is adapted to run the
+# role against localhost (the round ran it against its testhost inventory).
+# The role's own default `toolbox_install_for_user: ""` is what makes the
+# block's `when: toolbox_install_for_user | length` a non-boolean int, so the
+# role ships with the case and the playbook needs no override.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - webarchitect609.jet_brains_toolbox

@@ -1,0 +1,186 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [session_vars dict] *******************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:25:7
+
+23     # `session_vars: {...}` task failed validation here instead of reaching
+24     # the server the way real does.
+25     - name: session_vars dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [session_vars through the ansible.mysql spelling] *************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: session_vars through the ansible.mysql spelling
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [session_vars bare string] ************************************************
+[ERROR]: Task failed: Module failed: argument 'session_vars' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:42:7
+
+40
+41     # check_type_dict's bare "could not parse JSON or key=value" rejection.
+42     - name: session_vars bare string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'session_vars' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [positional_args scalar] **************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:51:7
+
+49     # check_type_list: an int becomes its one-element str list, a comma
+50     # string splits - both reach the connection. A dict can never convert.
+51     - name: positional_args scalar
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [positional_args comma string] ********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:58:7
+
+56       ignore_errors: true
+57
+58     - name: positional_args comma string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [positional_args dict] ****************************************************
+[ERROR]: Task failed: Module failed: argument 'positional_args' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:65:7
+
+63       ignore_errors: true
+64
+65     - name: positional_args dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'positional_args' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [named_args key=value] ****************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:74:7
+
+72
+73     # check_type_dict's k=v form, and its rejection of a bare word.
+74     - name: named_args key=value
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [named_args bare string] **************************************************
+[ERROR]: Task failed: Module failed: argument 'named_args' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:81:7
+
+79       ignore_errors: true
+80
+81     - name: named_args bare string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'named_args' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [named_args empty dict] ***************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:91:7
+
+89     # placeholders reach the server untouched; krikri used to interpolate
+90     # and fail with the KeyError text before even connecting.
+91     - name: named_args empty dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [positional_args empty list] **********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:98:7
+
+96       ignore_errors: true
+97
+98     - name: positional_args empty list
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [named args missing key] **************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:107:7
+
+105     # pymysql interpolates inside cursor.execute, i.e. after the connect,
+106     # so an argument mismatch is a connection failure here.
+107     - name: named args missing key
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [positional too few] ******************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:115:7
+
+113       ignore_errors: true
+114
+115     - name: positional too few
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [ca_cert absent] **********************************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: [Errno 2] No such file or directory
+Origin: <WORK>/playbook.yml:125:7
+
+123     # so absent material reports the bare OSError text, not a refusal; a
+124     # lone client_key is never opened.
+125     - name: ca_cert absent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: [Errno 2] No such file or directory"}
+...ignoring
+
+TASK [client_cert and key absent] **********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: [Errno 2] No such file or directory
+Origin: <WORK>/playbook.yml:132:7
+
+130       ignore_errors: true
+131
+132     - name: client_cert and key absent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: [Errno 2] No such file or directory"}
+...ignoring
+
+TASK [lone client_key still dials] *********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:140:7
+
+138       ignore_errors: true
+139
+140     - name: lone client_key still dials
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=15  
+

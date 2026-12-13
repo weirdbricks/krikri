@@ -1,0 +1,40 @@
+---
+# Issue #2220: RedHatOfficial.rhel7_cis's "Limit Password Reuse" tasks,
+# copied verbatim from the role's tasks/main.yml (round round29936792)
+# except the conditions, which pin `when: false` so nothing runs on any
+# host - the role skipped these itself, the failing `pam_file_path` local
+# fact its earlier set_fact never set. What diverged is the task NAME's
+# template-error warning: a name folded over two physical lines printed
+# without its Origin section.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Limit Password Reuse: password-auth - Check if expected PAM module line is present in {{ pam_file_path }}'
+      ansible.builtin.lineinfile:
+        path: '{{ pam_file_path }}'
+        regexp: ^\s*password\s+requisite\s+pam_pwhistory.so\s*.*
+        state: absent
+      check_mode: true
+      changed_when: false
+      register: result_pam_line_present
+      when: false
+    - name: 'Limit Password Reuse: password-auth - Include or update the PAM module line in {{ pam_file_path }}'
+      block:
+      - name: 'Limit Password Reuse: password-auth - Check if required PAM module line is present in {{ pam_file_path }} with
+          different control'
+        ansible.builtin.lineinfile:
+          path: '{{ pam_file_path }}'
+          regexp: ^\s*password\s+.*\s+pam_pwhistory.so\s*
+          state: absent
+        check_mode: true
+        changed_when: false
+        register: result_pam_line_other_control_present
+      - name: 'Limit Password Reuse: password-auth - Ensure the correct control for the required PAM module line in {{ pam_file_path
+          }}'
+        ansible.builtin.replace:
+          dest: '{{ pam_file_path }}'
+          regexp: ^(\s*password\s+).*(\bpam_pwhistory.so.*)
+          replace: \1requisite \2
+        register: result_pam_module_edit
+      when: false

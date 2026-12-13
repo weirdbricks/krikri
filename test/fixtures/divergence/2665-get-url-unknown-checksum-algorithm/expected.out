@@ -1,0 +1,50 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Seed the destination] ****************************************************
+changed: [localhost]
+
+TASK [Unknown algorithm sha257 with a SHA1-shaped value] ***********************
+[ERROR]: Task failed: Module failed: Could not hash file '<WORK>/dest.txt' with algorithm 'sha257'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256
+Origin: <WORK>/playbook.yml:19:7
+
+17         mode: "0644"
+18
+19     - name: Unknown algorithm sha257 with a SHA1-shaped value
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not hash file '<WORK>/dest.txt' with algorithm 'sha257'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256"}
+...ignoring
+
+TASK [Uppercase algorithm SHA1 with the correct SHA1 value] ********************
+[ERROR]: Task failed: Module failed: Could not hash file '<WORK>/dest.txt' with algorithm 'SHA1'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: Uppercase algorithm SHA1 with the correct SHA1 value
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not hash file '<WORK>/dest.txt' with algorithm 'SHA1'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256"}
+...ignoring
+
+TASK [shake_128, which real accepts by name then crashes on] *******************
+[ERROR]: Task failed: Module failed: hexdigest() missing required argument 'length' (pos 1)
+Origin: <WORK>/playbook.yml:35:7
+
+33       ignore_errors: true
+34
+35     - name: shake_128, which real accepts by name then crashes on
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: hexdigest() missing required argument 'length' (pos 1)"}
+...ignoring
+
+TASK [Report all three failures] ***********************************************
+ok: [localhost] => {
+    "msg": "unknown={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': \"Could not hash file '<WORK>/dest.txt' with algorithm 'sha257'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256\"} uppercase={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': \"Could not hash file '<WORK>/dest.txt' with algorithm 'SHA1'. Available algorithms: blake2b, blake2s, md5, sha1, sha224, sha256, sha384, sha3_224, sha3_256, sha3_384, sha3_512, sha512, shake_128, shake_256\"} shake={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': \"Task failed: Module failed: hexdigest() missing required argument 'length' (pos 1)\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

@@ -1,0 +1,21 @@
+---
+- name: Time
+  when: system_manage_time
+  tags:
+    - time
+  block:
+    - name: Time - Configuration file
+      when: system_time_servers | length > 0
+      become: true
+      ansible.builtin.template:
+        src: "{{ template.src }}.j2"
+        dest: "/etc/{{ template.dest }}"
+        mode: "0644"
+        # A distribution may ship its configuration path as a compat symlink
+        # to where the daemon really reads (Gentoo does, for chrony). Write
+        # through it instead of replacing it with a regular file.
+        follow: true
+      loop: "{{ time_backend.templates }}"
+      loop_control:
+        loop_var: template
+      notify: restart time service

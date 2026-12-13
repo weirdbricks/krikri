@@ -1,0 +1,37 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Kafka | Include tasks for services] **************************************
+included: <WORK>/services/systemd.yml for localhost => (item=<WORK>/services/systemd.yml)
+
+TASK [System Users | Render environment file from template] ********************
+skipping: [localhost]
+
+TASK [Kafka | Wait until ZooKeeper ports are open] *****************************
+[ERROR]: Task failed: Module failed: Timeout when waiting for 192.168.1.23:2199
+Origin: <WORK>/playbook.yml:33:7
+
+31         services: "{{ {'zookeeper': {'file_name': 'zookeeper'}} }}"
+32
+33     - name: Kafka | Wait until ZooKeeper ports are open
+         ^ column 7
+
+failed: [localhost] (item=localhost) => {"ansible_loop_var": "zookeeper_host", "changed": false, "elapsed": 1, "msg": "Timeout when waiting for 192.168.1.23:2199", "zookeeper_host": "localhost"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:35:15
+
+33     - name: Kafka | Wait until ZooKeeper ports are open
+34       ansible.builtin.wait_for:
+35         host: >-
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

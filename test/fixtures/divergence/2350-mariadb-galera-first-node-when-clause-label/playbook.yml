@@ -1,0 +1,24 @@
+---
+# mrlesmithjr.mariadb_galera_cluster's tasks/main.yml "ensure ... is
+# started on first node" task (issue #2350), with the role's defaults for
+# the group name and the first-node var. The `when:` reads
+# galera_mysql_first_node, whose own default does a non-empty dict-subscript
+# miss (`groups[<no such group>]`), so the conditional fails before the
+# service module is ever reached - real never runs it on this inventory.
+#
+# The chain is the point: real ansible-core 2.21.6 labels EVERY stanza of
+# the [ERROR] block, the SHORTENED middle link included.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mariadb_systemd_service_name: mariadb
+    galera_cluster_nodes_group: "galera-cluster-nodes"
+    galera_mysql_first_node: "{{ groups[galera_cluster_nodes_group][0] }}"
+  tasks:
+    - name: "ensure {{ mariadb_systemd_service_name }} is started on first node"
+      ansible.builtin.service:
+        name: "{{ mariadb_systemd_service_name }}"
+        state: "started"
+      become: true
+      when: inventory_hostname == galera_mysql_first_node

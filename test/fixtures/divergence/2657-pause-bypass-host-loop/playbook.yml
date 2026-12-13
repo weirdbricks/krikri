@@ -1,0 +1,32 @@
+---
+# A BYPASS_HOST_LOOP action under the linear strategy runs for the FIRST
+# host of the play only: real's strategy breaks its host loop after queueing
+# that one host, so the rest get no output, no stats and - unlike an
+# explicit `run_once: true` - no copy of what it registered.
+- name: 'Pause bypasses the host loop'
+  hosts: kpg
+  gather_facts: false
+  tasks:
+  - name: 'Pause on the first host only'
+    ansible.builtin.pause:
+      prompt: kpg pause
+      seconds: "0"
+    register: kpg_playbook_generator_result
+    ignore_errors: true
+  - name: 'Show the register visibility'
+    ansible.builtin.debug:
+      msg: "defined={{ kpg_playbook_generator_result is defined }}"
+# A failed bypass task fails the play for EVERY host (real's linear strategy
+# treats the implied run_once like an explicit one there), while only the
+# host that actually ran it carries a result - so the recap lists just that
+# host and the task after it never runs anywhere.
+- name: 'A failing pause fails every host'
+  hosts: kpg
+  gather_facts: false
+  tasks:
+  - name: 'Pause whose arguments do not convert'
+    ansible.builtin.pause:
+      seconds: bogus
+  - name: 'Never reached'
+    ansible.builtin.debug:
+      msg: after

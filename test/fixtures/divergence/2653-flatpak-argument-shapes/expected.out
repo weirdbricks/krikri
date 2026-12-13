@@ -1,0 +1,149 @@
+
+PLAY [Krikri-playbook-generator: flatpak #9] ***********************************
+
+TASK [Flatpak #9] **************************************************************
+changed: [localhost]
+
+TASK [Kpg flatpak installed result] ********************************************
+ok: [localhost] => {
+    "kpg_task_0": {
+        "changed": true,
+        "command": "<WORK>/fake-flatpak install --system --noninteractive diwxkb pvleeq wnrisj",
+        "failed": false,
+        "rc": 0,
+        "stderr": "",
+        "stderr_lines": [],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [Flatpak #11] *************************************************************
+[ERROR]: Task failed: Module failed: value of method must be one of: user, system, got: 66
+Origin: <WORK>/playbook.yml:30:7
+
+28       ansible.builtin.debug:
+29         var: kpg_task_0
+30     - name: 'Flatpak #11'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of method must be one of: user, system, got: 66"}
+...ignoring
+
+TASK [Kpg flatpak name is null] ************************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:41:7
+
+39       register: kpg_task_1
+40       ignore_errors: true
+41     - name: Kpg flatpak name is null
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [Kpg flatpak name is a list of dicts] *************************************
+changed: [localhost]
+
+TASK [Kpg flatpak name is a dict] **********************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:54:7
+
+52       register: kpg_task_3
+53       ignore_errors: true
+54     - name: Kpg flatpak name is a dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [Kpg flatpak method is a dict] ********************************************
+[ERROR]: Task failed: Module failed: value of method must be one of: user, system, got: {'a': 'b'}
+Origin: <WORK>/playbook.yml:60:7
+
+58       register: kpg_task_4
+59       ignore_errors: true
+60     - name: Kpg flatpak method is a dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of method must be one of: user, system, got: {'a': 'b'}"}
+...ignoring
+
+TASK [Kpg flatpak absent without a matching installed name] ********************
+[ERROR]: Task failed: Module failed: Flatpak removal failed: Could not match any installed flatpaks to the name `gedit`. If you used a URL, try using the reverse DNS name of the flatpak
+Origin: <WORK>/playbook.yml:67:7
+
+65       register: kpg_task_5
+66       ignore_errors: true
+67     - name: Kpg flatpak absent without a matching installed name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "command": "<WORK>/fake-flatpak list --system --app --columns=application", "msg": "Flatpak removal failed: Could not match any installed flatpaks to the name `gedit`. If you used a URL, try using the reverse DNS name of the flatpak", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "org.gnome.gedit\ncom.github.PintaProject.Pinta\n", "stdout_lines": ["org.gnome.gedit", "com.github.PintaProject.Pinta"]}
+...ignoring
+
+TASK [Kpg flatpak dump] ********************************************************
+ok: [localhost] => (item={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'value of method must be one of: user, system, got: 66'}) => {
+    "item": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "value of method must be one of: user, system, got: 66"
+    }
+}
+ok: [localhost] => (item={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}) => {
+    "item": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"
+    }
+}
+ok: [localhost] => (item={'changed': True, 'failed': False, 'rc': 0, 'command': "<WORK>/fake-flatpak install --system --noninteractive flathub {'a': 'b'}", 'stdout': '', 'stderr': '', 'stdout_lines': [], 'stderr_lines': []}) => {
+    "item": {
+        "changed": true,
+        "command": "<WORK>/fake-flatpak install --system --noninteractive flathub {'a': 'b'}",
+        "failed": false,
+        "rc": 0,
+        "stderr": "",
+        "stderr_lines": [],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+ok: [localhost] => (item={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}) => {
+    "item": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"
+    }
+}
+ok: [localhost] => (item={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': "value of method must be one of: user, system, got: {'a': 'b'}"}) => {
+    "item": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "value of method must be one of: user, system, got: {'a': 'b'}"
+    }
+}
+ok: [localhost] => (item={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'Flatpak removal failed: Could not match any installed flatpaks to the name `gedit`. If you used a URL, try using the reverse DNS name of the flatpak', 'rc': 0, 'command': '<WORK>/fake-flatpak list --system --app --columns=application', 'stdout': 'org.gnome.gedit\ncom.github.PintaProject.Pinta\n', 'stderr': '', 'stdout_lines': ['org.gnome.gedit', 'com.github.PintaProject.Pinta'], 'stderr_lines': []}) => {
+    "item": {
+        "changed": false,
+        "command": "<WORK>/fake-flatpak list --system --app --columns=application",
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Flatpak removal failed: Could not match any installed flatpaks to the name `gedit`. If you used a URL, try using the reverse DNS name of the flatpak",
+        "rc": 0,
+        "stderr": "",
+        "stderr_lines": [],
+        "stdout": "org.gnome.gedit\ncom.github.PintaProject.Pinta\n",
+        "stdout_lines": [
+            "org.gnome.gedit",
+            "com.github.PintaProject.Pinta"
+        ]
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

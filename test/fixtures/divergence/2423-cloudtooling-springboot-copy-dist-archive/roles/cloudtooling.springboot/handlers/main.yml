@@ -1,0 +1,7 @@
+---
+- name: Restart application
+  systemd:
+    name: "{{ springboot_application_name }}"
+    enabled: true
+    daemon-reload: true
+    state: restarted

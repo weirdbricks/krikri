@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [CoffeeITWorks.ansible_role_nagios : include_vars] ************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/roles/CoffeeITWorks.ansible_role_nagios/tasks/main.yml:4:3
+
+2 # tasks file for nagios
+3
+4 - include_vars: load-variables.yml
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "'<WORK>/roles/CoffeeITWorks.ansible_role_nagios/tasks/load-variables.yml' must be stored as a dictionary/hash", "msg": "Task failed: Action failed: Unknown error."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

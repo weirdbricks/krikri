@@ -1,0 +1,7 @@
+[ERROR]: The role 'missing_dep' was not found in: verify.testcol:ansible.legacy:<WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>/collections/ansible_collections/verify/testcol/roles:<WORK>
+Origin: <WORK>/collections/ansible_collections/verify/testcol/roles/declarer/meta/main.yml:2:5
+
+1 dependencies:
+2   - missing_dep
+      ^ column 5
+

@@ -1,0 +1,115 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [explicit null name sets the empty hostname (check mode)] *****************
+ok: [localhost]
+
+TASK [dump null name] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"ansible_facts\": {\"ansible_hostname\": \"\", \"ansible_nodename\": \"\", \"ansible_fqdn\": \"floridian-goat\", \"ansible_domain\": \"\"}, \"name\": \"\"}"
+}
+
+TASK [dict name reprs like python str (check mode)] ****************************
+changed: [localhost]
+
+TASK [dump dict name] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"ansible_hostname\": \"{'a': 'b'}\", \"ansible_nodename\": \"{'a': 'b'}\", \"ansible_fqdn\": \"floridian-goat\", \"ansible_domain\": \"\"}, \"diff\": {\"after\": \"hostname = {'a': 'b'}\\n\", \"before\": \"hostname = \\n\"}, \"name\": \"{'a': 'b'}\"}"
+}
+
+TASK [marked list name reprs like python str (check mode)] *********************
+changed: [localhost]
+
+TASK [dump marked list name] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"ansible_hostname\": \"['a', 1]\", \"ansible_nodename\": \"['a', 1]\", \"ansible_fqdn\": \"floridian-goat\", \"ansible_domain\": \"\"}, \"diff\": {\"after\": \"hostname = ['a', 1]\\n\", \"before\": \"hostname = \\n\"}, \"name\": \"['a', 1]\"}"
+}
+
+TASK [dict use fails choices with the repr] ************************************
+[ERROR]: Task failed: Module failed: value of use must be one of: alpine, debian, freebsd, generic, macos, macosx, darwin, openbsd, openrc, redhat, sles, solaris, systemd, got: {'a': 'b'}
+Origin: <WORK>/playbook.yml:32:7
+
+30       debug: msg="{{ r_list | to_json }}"
+31
+32     - name: dict use fails choices with the repr
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of use must be one of: alpine, debian, freebsd, generic, macos, macosx, darwin, openbsd, openrc, redhat, sles, solaris, systemd, got: {'a': 'b'}"}
+...ignoring
+
+TASK [dump dict use] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of use must be one of: alpine, debian, freebsd, generic, macos, macosx, darwin, openbsd, openrc, redhat, sles, solaris, systemd, got: {'a': 'b'}\"}"
+}
+
+TASK [generic strategy crashes bare (check mode)] ******************************
+[ERROR]: Task failed: Module failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39       debug: msg="{{ r_dict_use | to_json }}"
+40
+41     - name: generic strategy crashes bare (check mode)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed."}
+...ignoring
+
+TASK [dump generic] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed.\"}"
+}
+
+TASK [redhat without HOSTNAME entry fails (check mode)] ************************
+[ERROR]: Task failed: Module failed: Unable to locate HOSTNAME entry in /etc/sysconfig/network
+Origin: <WORK>/playbook.yml:50:7
+
+48       debug: msg="{{ r_generic | to_json }}"
+49
+50     - name: redhat without HOSTNAME entry fails (check mode)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to locate HOSTNAME entry in /etc/sysconfig/network"}
+...ignoring
+
+TASK [dump redhat] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Unable to locate HOSTNAME entry in /etc/sysconfig/network\"}"
+}
+
+TASK [solaris permanent read fails on the missing svccfg (check mode)] *********
+[ERROR]: Task failed: Module failed: Command failed rc=127, out=, err=/bin/sh: 1: /usr/sbin/svccfg: not found
+
+Origin: <WORK>/playbook.yml:59:7
+
+57       debug: msg="{{ r_redhat | to_json }}"
+58
+59     - name: solaris permanent read fails on the missing svccfg (check mode)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Command failed rc=127, out=, err=/bin/sh: 1: /usr/sbin/svccfg: not found\n"}
+...ignoring
+
+TASK [dump solaris] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Command failed rc=127, out=, err=/bin/sh: 1: /usr/sbin/svccfg: not found\\n\"}"
+}
+
+TASK [freebsd check mode reads the hostname command] ***************************
+changed: [localhost]
+
+TASK [dump freebsd] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"ansible_hostname\": \"somename\", \"ansible_nodename\": \"somename\", \"ansible_fqdn\": \"floridian-goat\", \"ansible_domain\": \"\"}, \"diff\": {\"after\": \"hostname = somename\\n\", \"before\": \"hostname = floridian-goat\\n\"}, \"name\": \"somename\"}"
+}
+
+TASK [openbsd check mode reads the hostname command] ***************************
+changed: [localhost]
+
+TASK [dump openbsd] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"ansible_facts\": {\"ansible_hostname\": \"somename\", \"ansible_nodename\": \"somename\", \"ansible_fqdn\": \"floridian-goat\", \"ansible_domain\": \"\"}, \"diff\": {\"after\": \"hostname = somename\\n\", \"before\": \"hostname = floridian-goat\\n\"}, \"name\": \"somename\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=18   changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [git_config with no git on PATH] ******************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "git" in paths: /nonexistent/2642-no-git-bin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: 'git_config with no git on PATH'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"git\" in paths: /nonexistent/2642-no-git-bin:/sbin:/usr/sbin:/usr/local/sbin"}
+...ignoring
+
+TASK [Dump no git] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find required executable \\\"git\\\" in paths: /nonexistent/2642-no-git-bin:/sbin:/usr/sbin:/usr/local/sbin\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

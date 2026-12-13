@@ -1,0 +1,64 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Seed the destination with content the fetch will replace] ****************
+changed: [localhost]
+
+TASK [Fetch over it with backup] ***********************************************
+changed: [localhost]
+
+TASK [Report the keys the registered result carries] ***************************
+ok: [localhost] => {
+    "msg": [
+        "backup_file",
+        "changed",
+        "checksum_dest",
+        "checksum_src",
+        "dest",
+        "elapsed",
+        "failed",
+        "gid",
+        "group",
+        "md5sum",
+        "mode",
+        "msg",
+        "owner",
+        "size",
+        "src",
+        "state",
+        "status_code",
+        "uid",
+        "url"
+    ]
+}
+
+TASK [Fetch again without backup, so the key must be absent] *******************
+ok: [localhost]
+
+TASK [Report the keys a backup-less result carries] ****************************
+ok: [localhost] => {
+    "msg": [
+        "changed",
+        "checksum_dest",
+        "checksum_src",
+        "dest",
+        "elapsed",
+        "failed",
+        "gid",
+        "group",
+        "md5sum",
+        "mode",
+        "msg",
+        "owner",
+        "size",
+        "src",
+        "state",
+        "status_code",
+        "uid",
+        "url"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

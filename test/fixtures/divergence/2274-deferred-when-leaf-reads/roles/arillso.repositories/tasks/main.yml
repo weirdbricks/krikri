@@ -1,0 +1,9 @@
+---
+# arillso.repositories' tasks/distribution/Ubuntu.yml, copied verbatim - the
+# failing task the divergence showed.
+- name: include subtasks repository
+  include_tasks: 'subtasks/apt.yml'
+  loop_control:
+    loop_var: loop_repository
+  loop: "{{ repositories['ubuntu'] }}"
+  when: repositories['ubuntu'] | default(false)

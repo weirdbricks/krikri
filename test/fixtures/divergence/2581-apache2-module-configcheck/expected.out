@@ -1,0 +1,111 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed the loaded-module list] *********************************************
+changed: [localhost]
+
+TASK [enable headers] **********************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "enabled={'changed': True, 'failed': False, 'result': 'Module headers enabled'}"
+}
+
+TASK [enabling headers again is a no-op] ***************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "noop={'changed': False, 'failed': False, 'result': 'Module headers enabled'}"
+}
+
+TASK [a whitespace-only identifier is kept verbatim, not guessed over] *********
+[ERROR]: Task failed: Module failed: Failed to set module headers to enabled:
+Module headers already enabled
+
+Maybe the module identifier (   ) was guessed incorrectly.Consider setting the "identifier" option.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "noop={{ noop }}"
+38
+39     - name: a whitespace-only identifier is kept verbatim, not guessed over
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to set module headers to enabled:\nModule headers already enabled\n\nMaybe the module identifier (   ) was guessed incorrectly.Consider setting the \"identifier\" option.", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "Module headers already enabled\n", "stdout_lines": ["Module headers already enabled"]}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "ws_identifier={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'Failed to set module headers to enabled:\\nModule headers already enabled\\n\\nMaybe the module identifier (   ) was guessed incorrectly.Consider setting the \"identifier\" option.', 'rc': 0, 'stdout': 'Module headers already enabled\\n', 'stderr': '', 'stdout_lines': ['Module headers already enabled'], 'stderr_lines': []}"
+}
+
+TASK [broken config with ignore_configcheck still fails when the second -M cannot confirm] ***
+[ERROR]: Task failed: Module failed: Failed to set module mpm_worker to enabled:
+Enabling module mpm_worker.
+
+Maybe the module identifier (mpm_worker_module) was guessed incorrectly.Consider setting the "identifier" option.
+Origin: <WORK>/playbook.yml:51:7
+
+49         msg: "ws_identifier={{ ws_identifier }}"
+50
+51     - name: broken config with ignore_configcheck still fails when the second -M cannot confirm
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to set module mpm_worker to enabled:\nEnabling module mpm_worker.\n\nMaybe the module identifier (mpm_worker_module) was guessed incorrectly.Consider setting the \"identifier\" option.", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "Enabling module mpm_worker.\n", "stdout_lines": ["Enabling module mpm_worker."]}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "still_broken={'changed': False, 'failed': True, 'warnings': ['No MPM module loaded! apache2 reload AND other module actions will fail if no MPM module is loaded immediately.'], 'exception': '(traceback unavailable)', 'msg': 'Failed to set module mpm_worker to enabled:\\nEnabling module mpm_worker.\\n\\nMaybe the module identifier (mpm_worker_module) was guessed incorrectly.Consider setting the \"identifier\" option.', 'rc': 0, 'stdout': 'Enabling module mpm_worker.\\n', 'stderr': '', 'stdout_lines': ['Enabling module mpm_worker.'], 'stderr_lines': []}"
+}
+
+TASK [warn_mpm_absent false silences the AH00534 warning on a failing second -M] ***
+[ERROR]: Task failed: Module failed: Failed to set module mpm_event to enabled:
+Enabling module mpm_event.
+
+Maybe the module identifier (mpm_event_module) was guessed incorrectly.Consider setting the "identifier" option.
+Origin: <WORK>/playbook.yml:64:7
+
+62         msg: "still_broken={{ still_broken }}"
+63
+64     - name: warn_mpm_absent false silences the AH00534 warning on a failing second -M
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to set module mpm_event to enabled:\nEnabling module mpm_event.\n\nMaybe the module identifier (mpm_event_module) was guessed incorrectly.Consider setting the \"identifier\" option.", "rc": 0, "stderr": "", "stderr_lines": [], "stdout": "Enabling module mpm_event.\n", "stdout_lines": ["Enabling module mpm_event."]}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "warn_off={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'Failed to set module mpm_event to enabled:\\nEnabling module mpm_event.\\n\\nMaybe the module identifier (mpm_event_module) was guessed incorrectly.Consider setting the \"identifier\" option.', 'rc': 0, 'stdout': 'Enabling module mpm_event.\\n', 'stderr': '', 'stdout_lines': ['Enabling module mpm_event.'], 'stderr_lines': []}"
+}
+
+TASK [no-op absent on a broken config warns nothing with warn_mpm_absent false] ***
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "absent_noop={'changed': False, 'failed': False, 'result': 'Module mpm_prefork disabled'}"
+}
+
+TASK [empty PATH field is not the cwd for an a2mod lookup] *********************
+[ERROR]: Task failed: Module failed: a2enmod not found. Perhaps this system does not use a2enmod to manage apache
+Origin: <WORK>/playbook.yml:93:7
+
+91         msg: "absent_noop={{ absent_noop }}"
+92
+93     - name: empty PATH field is not the cwd for an a2mod lookup
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "a2enmod not found. Perhaps this system does not use a2enmod to manage apache"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "empty_field={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'a2enmod not found. Perhaps this system does not use a2enmod to manage apache'}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
+[WARNING]: No MPM module loaded! apache2 reload AND other module actions will fail if no MPM module is loaded immediately.

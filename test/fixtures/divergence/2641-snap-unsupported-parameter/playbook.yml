@@ -1,0 +1,37 @@
+# Two snap tasks from the kpg-playbook generator's round 1795385757
+# (seed 1795385757), copied from the playbooks issues #1699 and #1701 quote.
+# The chaos engine typo'd an option name in each, which real ansible rejects
+# at argument-spec validation before it ever looks for a snap binary - the
+# only `snap` this case needs. The generator's `delegate_to`/`delegate_facts`/
+# `when`/handler scaffolding is dropped (it names hosts and vars only that
+# round's fixtures had, and the case runs on localhost); the module arguments
+# and the task names are verbatim.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # 000023-multi-snap-chaos.yml's "Snap #23.0": Typo on t0:classic. The
+    # round's task also carried `dangerous: zovlmt` (WrongType on
+    # t0:dangerous); that half is left out because its message is
+    # unpinnable - see NOTES.md.
+    - name: 'Snap #23.0'
+      community.general.snap:
+        channel: pbnnaf
+        name: core20
+        clasisc: "false"
+      register: kpg_task_0
+      ignore_errors: true
+
+    # 000033-multi-snap-chaos.yml's "Snap #33.1": Typo on t1:name, with the
+    # valid channel/options list beside it (so the unsupported-parameter
+    # path is not the first error - `name` being missing is).
+    - name: 'Snap #33.1'
+      community.general.snap:
+        channel: vmidxo
+        options:
+          - rcqeyg
+          - muztah
+          - mjheok
+        anme: core20
+      register: kpg_task_1
+      ignore_errors: true

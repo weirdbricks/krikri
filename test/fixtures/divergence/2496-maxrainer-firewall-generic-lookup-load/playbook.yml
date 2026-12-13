@@ -1,0 +1,11 @@
+---
+# #2496 - maxrainer.firewall_generic: the role's failing task verbatim.
+# The role's host-state steps never run (this task fails first); the case
+# ships only tasks/main.yml, defaults/main.yml and lookup_plugins/rules.py -
+# the `rules` lookup imports pandas, which the controller lacks, and
+# ansible-core reports that instead of the undefined `fw_rules_file` term.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - maxrainer.firewall_generic

@@ -1,0 +1,32 @@
+---
+# ryandaniels.connectivity_test's "Install dependent packages in Debian
+# based machines" task from roles/ryandaniels.connectivity_test/tasks/main.yml
+# (line 19), verbatim apart from two local-run adaptations: the role's own
+# `proxy_env: []` default (roles/ryandaniels.connectivity_test/defaults/main.yml)
+# is inlined so the case needs no role checkout, and the play is a localhost
+# one. `when: ansible_os_family == "Debian"` stays as the role writes it, so
+# the case gathers facts and reaches the task only on a Debian-family host.
+#
+# The netcat item is the one that diverged: apt only knows the name as
+# virtual, provided by netcat-openbsd/netcat-traditional, so apt.py resolves
+# it through its providers and hands it to `apt-get --simulate install`,
+# which never auto-selects a provider and fails the task. iproute is the
+# name apt cannot resolve at all (both engines fail it with apt.py's "No
+# package matching"), and gawk is the item apt can still install.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    proxy_env: []
+  tasks:
+    - name: Install dependent packages in Debian based machines
+      ansible.builtin.package:
+        name: "{{ item }}"
+        state: present
+      environment: "{{ proxy_env }}"
+      with_items:
+        - netcat
+        - iproute
+        - gawk
+      when: ansible_os_family == "Debian"
+      tags: connectivity_install_pkg

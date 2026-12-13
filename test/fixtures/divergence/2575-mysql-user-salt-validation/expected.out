@@ -1,0 +1,66 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [salt shorter than 20 characters] *****************************************
+[ERROR]: Task failed: Module failed: salt must be 20 characters long
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: salt shorter than 20 characters
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "salt must be 20 characters long"}
+...ignoring
+
+TASK [salt without plugin_auth_string] *****************************************
+[ERROR]: Task failed: Module failed: salt requires plugin_auth_string
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20
+21     - name: salt without plugin_auth_string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "salt requires plugin_auth_string"}
+...ignoring
+
+TASK [salt with an unsupported plugin] *****************************************
+[ERROR]: Task failed: Module failed: salt requires caching_sha2_password or sha256_password plugin
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: salt with an unsupported plugin
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "salt requires caching_sha2_password or sha256_password plugin"}
+...ignoring
+
+TASK [an empty salt is not a salt] *********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43
+44     - name: an empty salt is not a salt
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [a valid salt still connects] *********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:55:7
+
+53       ignore_errors: true
+54
+55     - name: a valid salt still connects
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

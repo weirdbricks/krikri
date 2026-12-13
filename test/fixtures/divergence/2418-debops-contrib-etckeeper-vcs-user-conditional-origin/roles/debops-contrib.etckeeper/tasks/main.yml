@@ -1,0 +1,13 @@
+## Set VCS user, email used for auto committing changes [[[
+
+- name: Set user, email for the git repository
+  ini_file:
+    dest: '/etc/.git/config'
+    section: 'user'
+    option: '{{ item.key }}'
+    value: '{{ item.value }}'
+  with_dict:
+    name: '{{ etckeeper__vcs_user }}'
+    email: '{{ etckeeper__vcs_email }}'
+  when: (etckeeper__vcs == 'git' and etckeeper__vcs_user|d() and etckeeper__vcs_email|d())
+  tags: [ 'role::etckeeper:vcs_config' ]

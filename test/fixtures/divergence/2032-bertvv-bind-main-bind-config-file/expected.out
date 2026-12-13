@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Main BIND config file] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.template' failed: Error while resolving value for 'dest': 'bind_config' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: Main BIND config file
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.template' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   tasks:
+8     - name: Main BIND config file
+9       template:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'dest': 'bind_config' is undefined
+Origin: <WORK>/playbook.yml:11:15
+
+ 9       template:
+10         src: etc_named.conf.j2
+11         dest: "{{ bind_config }}"
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.template' failed: Error while resolving value for 'dest': 'bind_config' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

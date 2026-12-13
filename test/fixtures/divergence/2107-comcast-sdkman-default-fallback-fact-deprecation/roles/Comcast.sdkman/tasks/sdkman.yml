@@ -1,0 +1,12 @@
+---
+# The role's sdkman.yml "Configure SDKMAN" task, trimmed to the keyword reads
+# that diverged: the template's owner:/group: render the set_fact copies.
+# dest stays inside the scratch sdkman_dir the install tasks created (the
+# real /etc subdirectory is created by the SDKMAN installer, which needs the
+# network), so the case runs as the invoking user.
+- name: Configure SDKMAN
+  template:
+    src: sdkman_config.j2
+    dest: '{{ sdkman_dir }}/config'
+    owner: '{{ sdkman_user }}'
+    group: '{{ sdkman_group }}'

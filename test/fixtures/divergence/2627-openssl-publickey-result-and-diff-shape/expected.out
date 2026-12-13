@@ -1,0 +1,372 @@
+
+PLAY [Krikri-playbook-generator: openssl_publickey #2627] **********************
+
+TASK [Create the work directory] ***********************************************
+changed: [localhost]
+
+TASK [Openssl_publickey #26.0] *************************************************
+changed: [localhost]
+
+TASK [Kpg result] **************************************************************
+ok: [localhost] => {
+    "kpg_task_0": {
+        "changed": true,
+        "diff": {
+            "after": {
+                "can_parse_key": true,
+                "fingerprints": {
+                    "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa"
+                },
+                "public_data": {
+                    "exponent": 65537,
+                    "modulus": 126132740095333349458612593533489345608392657724245814365600063256741384431830316460080113349933518343156369811843759432105550600889145337948189952599911409572621308389016459380000898329671598209973529069889089912965923381975050187737064873512154570437210618444575906192218314322060835469404344062496144358351,
+                    "size": 1024
+                },
+                "type": "RSA"
+            },
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/rsa.pub",
+        "fingerprint": {
+            "blake2b": "d5:e2:ba:a7:7f:4f:38:b2:46:90:7d:4c:81:00:aa:89:58:23:38:11:9f:fc:fb:27:1e:75:ab:de:17:43:6c:9a:96:56:0d:36:50:7a:70:f8:6a:5b:ca:73:70:43:14:45:99:1c:9d:57:57:d4:98:5a:74:31:01:6f:28:f6:ac:43",
+            "blake2s": "89:c1:82:a2:05:3b:2d:85:93:46:f6:d5:f5:af:38:35:1a:8a:7b:be:f1:90:6b:80:b0:6e:e0:be:42:87:7c:6b",
+            "md5": "71:b3:64:90:6f:ae:1c:2a:8f:96:c8:8b:ef:ff:95:41",
+            "sha1": "0b:3b:59:77:7a:40:ef:19:12:27:da:f0:c5:84:eb:a1:1a:6d:fa:6e",
+            "sha224": "4b:75:e0:8b:00:9c:06:5a:e3:97:ed:14:a2:54:89:4b:65:97:cc:33:d2:99:cc:7e:87:c5:52:21",
+            "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa",
+            "sha384": "63:bc:f3:c1:9c:a4:72:28:2c:0d:c9:d2:12:e0:0a:43:91:47:f9:9c:93:6d:9f:59:cc:16:48:41:0f:ad:6a:a9:fd:aa:51:e8:4c:4a:be:2f:82:eb:a0:e1:51:02:5b:b6",
+            "sha3_224": "05:a5:b9:07:bb:9b:84:67:c1:4e:96:d6:6e:8b:87:13:ae:a5:7a:63:bd:55:10:ac:2a:a5:3f:2a",
+            "sha3_256": "fd:f0:d6:1c:15:09:85:aa:a7:6d:97:f6:28:58:fb:fd:ba:17:f8:95:42:6a:b6:f0:7d:2b:1f:28:8f:a2:67:e1",
+            "sha3_384": "7f:ce:91:55:ea:c3:95:c9:0b:09:3e:3c:29:69:81:26:38:a4:f6:30:f7:f3:6b:a3:59:65:7a:8c:b6:b5:d0:0a:d7:d2:bc:03:e0:42:2c:90:19:e8:a6:9c:0f:ec:b5:55",
+            "sha3_512": "21:0f:5f:53:87:a1:3b:ab:a4:71:2e:76:d1:7a:91:b0:d1:88:76:5e:1c:08:c8:09:c6:2b:66:e7:67:90:98:6e:fb:ca:12:e5:9e:ec:09:14:5b:6f:99:b2:32:bc:66:4b:4b:97:da:10:2e:98:dc:df:ab:73:70:00:c6:97:fa:d7",
+            "sha512": "3b:67:84:18:51:e6:22:e1:d3:4b:f8:a6:6c:1b:69:a4:da:45:fa:e8:d5:72:12:8b:18:e4:3f:e8:17:1c:65:7a:20:6c:ff:e9:65:06:79:ee:80:90:78:3b:58:65:62:4b:7e:9f:b2:ce:06:ae:86:4f:04:de:53:13:20:9a:f5:44",
+            "shake_128": "90:22:02:48:a6:2a:0e:4b:8e:44:be:30:4d:41:15:be:63:7c:3d:dc:16:a6:30:cb:53:27:8b:47:c3:ea:5c:8b",
+            "shake_256": "6b:19:23:4c:21:39:c4:05:3e:e2:09:bf:d3:1f:b4:75:02:52:f3:cc:16:04:da:ce:f2:6f:b9:3a:f7:73:b1:6e"
+        },
+        "format": "PEM",
+        "privatekey": "<WORK>/rsakey.pem",
+        "publickey": "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCznnW+SYsgvhb6zePhYnHx7617\nLGXqQcywYAUXihD2kiBY9YzOE91nUNilmvugD98vw9N0TZcnAnhnHtOA8P9xEbfh\n4sVFAH356RPRJ/I+io6GZ3RyM9lZx7xDRPUie6cTcJgZbRPH+giPgDf0Z4iopF1j\nwWoFX2V6HAnsdyf7zwIDAQAB\n-----END PUBLIC KEY-----\n"
+    }
+}
+
+TASK [Openssl_publickey idempotent run #2627] **********************************
+ok: [localhost]
+
+TASK [Kpg idempotent result] ***************************************************
+ok: [localhost] => {
+    "kpg_again": {
+        "changed": false,
+        "diff": {
+            "after": {
+                "can_parse_key": true,
+                "fingerprints": {
+                    "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa"
+                },
+                "public_data": {
+                    "exponent": 65537,
+                    "modulus": 126132740095333349458612593533489345608392657724245814365600063256741384431830316460080113349933518343156369811843759432105550600889145337948189952599911409572621308389016459380000898329671598209973529069889089912965923381975050187737064873512154570437210618444575906192218314322060835469404344062496144358351,
+                    "size": 1024
+                },
+                "type": "RSA"
+            },
+            "before": {
+                "can_parse_key": true,
+                "fingerprints": {
+                    "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa"
+                },
+                "public_data": {
+                    "exponent": 65537,
+                    "modulus": 126132740095333349458612593533489345608392657724245814365600063256741384431830316460080113349933518343156369811843759432105550600889145337948189952599911409572621308389016459380000898329671598209973529069889089912965923381975050187737064873512154570437210618444575906192218314322060835469404344062496144358351,
+                    "size": 1024
+                },
+                "type": "RSA"
+            }
+        },
+        "failed": false,
+        "filename": "<WORK>/work/rsa.pub",
+        "fingerprint": {
+            "blake2b": "d5:e2:ba:a7:7f:4f:38:b2:46:90:7d:4c:81:00:aa:89:58:23:38:11:9f:fc:fb:27:1e:75:ab:de:17:43:6c:9a:96:56:0d:36:50:7a:70:f8:6a:5b:ca:73:70:43:14:45:99:1c:9d:57:57:d4:98:5a:74:31:01:6f:28:f6:ac:43",
+            "blake2s": "89:c1:82:a2:05:3b:2d:85:93:46:f6:d5:f5:af:38:35:1a:8a:7b:be:f1:90:6b:80:b0:6e:e0:be:42:87:7c:6b",
+            "md5": "71:b3:64:90:6f:ae:1c:2a:8f:96:c8:8b:ef:ff:95:41",
+            "sha1": "0b:3b:59:77:7a:40:ef:19:12:27:da:f0:c5:84:eb:a1:1a:6d:fa:6e",
+            "sha224": "4b:75:e0:8b:00:9c:06:5a:e3:97:ed:14:a2:54:89:4b:65:97:cc:33:d2:99:cc:7e:87:c5:52:21",
+            "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa",
+            "sha384": "63:bc:f3:c1:9c:a4:72:28:2c:0d:c9:d2:12:e0:0a:43:91:47:f9:9c:93:6d:9f:59:cc:16:48:41:0f:ad:6a:a9:fd:aa:51:e8:4c:4a:be:2f:82:eb:a0:e1:51:02:5b:b6",
+            "sha3_224": "05:a5:b9:07:bb:9b:84:67:c1:4e:96:d6:6e:8b:87:13:ae:a5:7a:63:bd:55:10:ac:2a:a5:3f:2a",
+            "sha3_256": "fd:f0:d6:1c:15:09:85:aa:a7:6d:97:f6:28:58:fb:fd:ba:17:f8:95:42:6a:b6:f0:7d:2b:1f:28:8f:a2:67:e1",
+            "sha3_384": "7f:ce:91:55:ea:c3:95:c9:0b:09:3e:3c:29:69:81:26:38:a4:f6:30:f7:f3:6b:a3:59:65:7a:8c:b6:b5:d0:0a:d7:d2:bc:03:e0:42:2c:90:19:e8:a6:9c:0f:ec:b5:55",
+            "sha3_512": "21:0f:5f:53:87:a1:3b:ab:a4:71:2e:76:d1:7a:91:b0:d1:88:76:5e:1c:08:c8:09:c6:2b:66:e7:67:90:98:6e:fb:ca:12:e5:9e:ec:09:14:5b:6f:99:b2:32:bc:66:4b:4b:97:da:10:2e:98:dc:df:ab:73:70:00:c6:97:fa:d7",
+            "sha512": "3b:67:84:18:51:e6:22:e1:d3:4b:f8:a6:6c:1b:69:a4:da:45:fa:e8:d5:72:12:8b:18:e4:3f:e8:17:1c:65:7a:20:6c:ff:e9:65:06:79:ee:80:90:78:3b:58:65:62:4b:7e:9f:b2:ce:06:ae:86:4f:04:de:53:13:20:9a:f5:44",
+            "shake_128": "90:22:02:48:a6:2a:0e:4b:8e:44:be:30:4d:41:15:be:63:7c:3d:dc:16:a6:30:cb:53:27:8b:47:c3:ea:5c:8b",
+            "shake_256": "6b:19:23:4c:21:39:c4:05:3e:e2:09:bf:d3:1f:b4:75:02:52:f3:cc:16:04:da:ce:f2:6f:b9:3a:f7:73:b1:6e"
+        },
+        "format": "PEM",
+        "privatekey": "<WORK>/rsakey.pem",
+        "publickey": "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCznnW+SYsgvhb6zePhYnHx7617\nLGXqQcywYAUXihD2kiBY9YzOE91nUNilmvugD98vw9N0TZcnAnhnHtOA8P9xEbfh\n4sVFAH356RPRJ/I+io6GZ3RyM9lZx7xDRPUie6cTcJgZbRPH+giPgDf0Z4iopF1j\nwWoFX2V6HAnsdyf7zwIDAQAB\n-----END PUBLIC KEY-----\n"
+    }
+}
+
+TASK [Openssl_publickey ECC PEM #2627] *****************************************
+changed: [localhost]
+
+TASK [Kpg ecc result] **********************************************************
+ok: [localhost] => {
+    "kpg_ecc": {
+        "changed": true,
+        "diff": {
+            "after": {
+                "can_parse_key": true,
+                "fingerprints": {
+                    "sha256": "e5:dc:54:94:17:b2:bc:d0:57:ac:c2:a9:99:57:30:20:00:b1:c9:93:d1:26:91:34:1a:3e:d4:73:dc:e4:8f:65"
+                },
+                "public_data": {
+                    "curve": "secp256r1",
+                    "exponent_size": 256,
+                    "x": 73013968233053317837466994767811727975369649257329942920001513521742351738925,
+                    "y": 25422270484416403656589964743579696143877495573493474402328936122143014206848
+                },
+                "type": "ECC"
+            },
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/ec.pub",
+        "fingerprint": {
+            "blake2b": "37:fe:b7:91:b5:f4:54:c9:44:d5:f3:87:10:7f:14:65:59:6e:8e:bc:33:65:82:18:77:b0:f4:d6:3e:10:97:bf:b0:91:02:97:fa:a2:13:57:ec:c7:cc:46:8a:67:f9:b7:aa:fc:b6:62:cd:7e:c1:89:6c:3c:38:e7:64:f5:9f:53",
+            "blake2s": "99:a9:23:87:30:6b:4b:5b:1a:09:f1:93:7a:cc:64:34:eb:2b:fc:05:eb:b0:d7:f6:65:25:ee:38:58:da:83:00",
+            "md5": "5d:45:12:27:89:e9:c8:3d:0e:ea:17:0f:87:84:53:62",
+            "sha1": "19:e1:4a:b1:6b:b0:d5:7d:44:37:9e:cd:4f:89:42:25:d4:a7:47:97",
+            "sha224": "fb:96:58:70:38:f7:57:ac:26:ff:cd:0f:5f:48:36:76:19:2c:b5:cf:a1:69:22:7b:90:3f:b0:79",
+            "sha256": "e5:dc:54:94:17:b2:bc:d0:57:ac:c2:a9:99:57:30:20:00:b1:c9:93:d1:26:91:34:1a:3e:d4:73:dc:e4:8f:65",
+            "sha384": "04:c6:e7:7a:a0:41:42:30:4e:2d:c0:3c:74:6a:9a:4a:39:38:55:40:ee:60:d6:7a:a6:ca:a8:70:03:68:93:ec:bc:61:7c:28:15:f6:7e:a4:fe:27:ac:c4:7b:57:2d:e3",
+            "sha3_224": "dc:d1:9d:84:5a:78:ef:4b:a0:14:1f:cf:79:9d:18:30:4a:95:ab:fe:36:b6:47:84:4a:60:bb:3b",
+            "sha3_256": "14:b1:bf:d3:dc:66:0f:35:55:76:b6:1a:95:98:15:16:41:29:7a:df:97:b5:2e:bf:fd:8b:81:63:a2:27:d3:87",
+            "sha3_384": "52:e7:e5:cb:ed:e6:c9:94:a3:d6:6a:cb:50:13:4c:34:fe:e8:22:aa:ce:73:3b:ba:60:9a:95:43:92:f8:64:52:78:93:31:a6:ad:2c:66:22:6f:bb:5a:ac:e0:3a:8b:55",
+            "sha3_512": "24:f0:52:9d:8c:8a:5b:69:0a:15:51:46:f1:4b:27:b5:ca:1b:04:00:ed:8d:24:74:ad:06:23:d6:1e:38:6e:67:79:01:60:e0:81:a6:c3:19:d0:90:93:d9:11:da:d1:f9:7a:f0:59:17:cc:c6:dc:db:34:32:ef:4f:45:74:06:8c",
+            "sha512": "d6:8f:35:c0:e9:03:49:94:90:e9:d6:8b:b7:c1:81:0c:54:d6:e7:7a:7c:43:98:6c:19:7c:23:04:64:4f:32:2d:98:ee:e0:c8:58:45:53:aa:e2:c5:58:06:40:f1:f2:40:7b:23:37:84:5d:c3:7f:a3:b8:ce:3a:5e:84:54:12:cd",
+            "shake_128": "d8:35:d8:0a:9d:d6:3e:c9:d6:f4:c1:7b:98:53:07:2e:39:11:44:1a:5a:d6:8d:3e:4b:a0:e5:82:d3:6d:74:54",
+            "shake_256": "5f:4d:12:82:8e:52:41:21:79:42:9b:ed:3c:43:80:10:db:c0:85:52:69:e9:9e:09:02:fd:36:97:85:19:8d:dc"
+        },
+        "format": "PEM",
+        "privatekey": "<WORK>/eckey.pem"
+    }
+}
+
+TASK [Openssl_publickey OpenSSH #2627] *****************************************
+changed: [localhost]
+
+TASK [Kpg openssh result] ******************************************************
+ok: [localhost] => {
+    "kpg_openssh": {
+        "changed": true,
+        "diff": {
+            "after": {
+                "can_parse_key": false
+            },
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/ed25519.ssh",
+        "fingerprint": {
+            "blake2b": "62:31:6a:cf:e3:6b:2e:c0:86:1f:9c:81:86:f6:49:c4:62:56:44:c7:f9:cc:41:f2:de:24:3c:6c:1b:f4:5b:91:11:3b:ab:3c:e8:66:d0:46:0f:92:b0:ff:33:4d:15:a4:1a:56:22:fc:65:92:01:c5:5e:cf:dc:05:1b:9a:b2:e5",
+            "blake2s": "b2:97:e5:f4:59:15:8a:9d:bb:e2:e0:43:62:17:a9:a7:76:c3:f5:54:8c:3a:97:da:82:90:7f:19:78:7d:f0:92",
+            "md5": "f9:60:ff:ab:1d:6d:55:30:38:73:de:50:dd:69:08:f6",
+            "sha1": "c1:fb:06:f2:ba:97:d7:7b:39:3a:de:62:f9:c5:f9:1b:cf:f1:58:0c",
+            "sha224": "0a:73:23:02:bc:8e:9c:0b:4d:75:52:6d:ac:35:25:28:28:6c:07:31:7a:1d:00:08:02:62:e8:3b",
+            "sha256": "2b:1b:78:8d:c9:fb:05:c9:e8:01:20:de:2d:4c:01:82:4e:49:51:50:4c:e5:28:14:bc:4a:9a:cb:c8:f9:9b:b3",
+            "sha384": "d9:40:4e:38:bc:a4:17:30:7a:b3:3b:84:e2:60:6a:6f:5f:59:13:f2:68:e3:30:ec:28:e6:36:cb:6a:1e:c6:dd:f8:40:69:1a:13:27:a9:8e:c9:69:90:2d:da:c6:e3:0c",
+            "sha3_224": "1c:ec:71:21:00:bd:aa:cd:3c:7d:0c:1d:63:b8:ce:06:19:47:65:88:f0:54:1b:0a:9d:5e:66:42",
+            "sha3_256": "46:ef:6e:b6:fe:31:e3:45:33:a7:77:9d:25:bf:ff:c7:ea:76:d6:33:00:4c:f9:45:19:73:cb:45:ab:af:98:40",
+            "sha3_384": "9c:0b:ab:d2:3c:5b:e3:90:e6:41:a4:76:9e:37:cb:ec:6a:50:a1:aa:0d:5a:86:63:91:10:a3:f9:b1:bc:e3:67:90:7c:d8:58:68:7a:cf:a6:e6:9b:1f:96:68:7e:76:0d",
+            "sha3_512": "48:19:5e:b0:19:84:fd:7e:ed:eb:04:80:5a:be:48:14:09:5c:9f:fd:12:7c:7b:19:b2:30:1d:f8:92:33:ae:e0:4d:bb:9a:a5:0f:3f:32:b5:89:62:1c:f5:73:29:77:50:f0:3a:5a:d3:46:71:9d:03:81:b4:c3:75:21:05:b0:a5",
+            "sha512": "5e:70:25:bd:d1:8c:29:4b:66:78:db:b6:13:d3:ad:55:82:3b:85:cf:ca:b1:5e:f8:ac:3f:13:8b:6f:b4:f8:15:57:43:cd:4f:76:16:1a:38:f0:b0:fd:f6:3a:6b:db:41:39:98:41:2c:82:10:1c:a3:1a:80:b7:75:8d:5c:88:cd",
+            "shake_128": "99:9d:e2:5b:5f:aa:4e:50:a3:fe:03:fc:16:36:ff:09:47:dd:a1:04:47:d0:66:57:9d:ad:92:4c:59:54:02:95",
+            "shake_256": "82:d1:21:44:df:f3:b7:1a:10:33:19:6f:94:4f:41:38:ce:9b:9e:d2:b4:c0:b1:de:9f:cf:59:d3:42:54:ba:f0"
+        },
+        "format": "OpenSSH",
+        "privatekey": "<WORK>/ed25519key.pem",
+        "publickey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDinOMZLIKLRqCeLl82XTCV6gh+4/2xnvIbAip9PfL+b"
+    }
+}
+
+TASK [Kpg openssh file size] ***************************************************
+ok: [localhost]
+
+TASK [Kpg openssh size result] *************************************************
+ok: [localhost] => {
+    "msg": "80 83e960c031f528c9cb9b98c19cfaa2d12380d60c"
+}
+
+TASK [Seed an OpenSSH line with a comment] *************************************
+changed: [localhost]
+
+TASK [Openssl_publickey OpenSSH with a comment #2627] **************************
+ok: [localhost]
+
+TASK [Kpg commented result] ****************************************************
+ok: [localhost] => {
+    "kpg_commented": {
+        "changed": false,
+        "diff": {
+            "after": {
+                "can_parse_key": false
+            },
+            "before": {
+                "can_parse_key": false
+            }
+        },
+        "failed": false,
+        "filename": "<WORK>/work/commented.ssh",
+        "fingerprint": {
+            "blake2b": "62:31:6a:cf:e3:6b:2e:c0:86:1f:9c:81:86:f6:49:c4:62:56:44:c7:f9:cc:41:f2:de:24:3c:6c:1b:f4:5b:91:11:3b:ab:3c:e8:66:d0:46:0f:92:b0:ff:33:4d:15:a4:1a:56:22:fc:65:92:01:c5:5e:cf:dc:05:1b:9a:b2:e5",
+            "blake2s": "b2:97:e5:f4:59:15:8a:9d:bb:e2:e0:43:62:17:a9:a7:76:c3:f5:54:8c:3a:97:da:82:90:7f:19:78:7d:f0:92",
+            "md5": "f9:60:ff:ab:1d:6d:55:30:38:73:de:50:dd:69:08:f6",
+            "sha1": "c1:fb:06:f2:ba:97:d7:7b:39:3a:de:62:f9:c5:f9:1b:cf:f1:58:0c",
+            "sha224": "0a:73:23:02:bc:8e:9c:0b:4d:75:52:6d:ac:35:25:28:28:6c:07:31:7a:1d:00:08:02:62:e8:3b",
+            "sha256": "2b:1b:78:8d:c9:fb:05:c9:e8:01:20:de:2d:4c:01:82:4e:49:51:50:4c:e5:28:14:bc:4a:9a:cb:c8:f9:9b:b3",
+            "sha384": "d9:40:4e:38:bc:a4:17:30:7a:b3:3b:84:e2:60:6a:6f:5f:59:13:f2:68:e3:30:ec:28:e6:36:cb:6a:1e:c6:dd:f8:40:69:1a:13:27:a9:8e:c9:69:90:2d:da:c6:e3:0c",
+            "sha3_224": "1c:ec:71:21:00:bd:aa:cd:3c:7d:0c:1d:63:b8:ce:06:19:47:65:88:f0:54:1b:0a:9d:5e:66:42",
+            "sha3_256": "46:ef:6e:b6:fe:31:e3:45:33:a7:77:9d:25:bf:ff:c7:ea:76:d6:33:00:4c:f9:45:19:73:cb:45:ab:af:98:40",
+            "sha3_384": "9c:0b:ab:d2:3c:5b:e3:90:e6:41:a4:76:9e:37:cb:ec:6a:50:a1:aa:0d:5a:86:63:91:10:a3:f9:b1:bc:e3:67:90:7c:d8:58:68:7a:cf:a6:e6:9b:1f:96:68:7e:76:0d",
+            "sha3_512": "48:19:5e:b0:19:84:fd:7e:ed:eb:04:80:5a:be:48:14:09:5c:9f:fd:12:7c:7b:19:b2:30:1d:f8:92:33:ae:e0:4d:bb:9a:a5:0f:3f:32:b5:89:62:1c:f5:73:29:77:50:f0:3a:5a:d3:46:71:9d:03:81:b4:c3:75:21:05:b0:a5",
+            "sha512": "5e:70:25:bd:d1:8c:29:4b:66:78:db:b6:13:d3:ad:55:82:3b:85:cf:ca:b1:5e:f8:ac:3f:13:8b:6f:b4:f8:15:57:43:cd:4f:76:16:1a:38:f0:b0:fd:f6:3a:6b:db:41:39:98:41:2c:82:10:1c:a3:1a:80:b7:75:8d:5c:88:cd",
+            "shake_128": "99:9d:e2:5b:5f:aa:4e:50:a3:fe:03:fc:16:36:ff:09:47:dd:a1:04:47:d0:66:57:9d:ad:92:4c:59:54:02:95",
+            "shake_256": "82:d1:21:44:df:f3:b7:1a:10:33:19:6f:94:4f:41:38:ce:9b:9e:d2:b4:c0:b1:de:9f:cf:59:d3:42:54:ba:f0"
+        },
+        "format": "OpenSSH",
+        "privatekey": "<WORK>/ed25519key.pem"
+    }
+}
+
+TASK [Openssl_publickey privatekey_content #2627] ******************************
+changed: [localhost]
+
+TASK [Kpg content result] ******************************************************
+ok: [localhost] => {
+    "kpg_content": {
+        "changed": true,
+        "diff": {
+            "after": {
+                "can_parse_key": true,
+                "fingerprints": {
+                    "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa"
+                },
+                "public_data": {
+                    "exponent": 65537,
+                    "modulus": 126132740095333349458612593533489345608392657724245814365600063256741384431830316460080113349933518343156369811843759432105550600889145337948189952599911409572621308389016459380000898329671598209973529069889089912965923381975050187737064873512154570437210618444575906192218314322060835469404344062496144358351,
+                    "size": 1024
+                },
+                "type": "RSA"
+            },
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/content.pub",
+        "fingerprint": {
+            "blake2b": "d5:e2:ba:a7:7f:4f:38:b2:46:90:7d:4c:81:00:aa:89:58:23:38:11:9f:fc:fb:27:1e:75:ab:de:17:43:6c:9a:96:56:0d:36:50:7a:70:f8:6a:5b:ca:73:70:43:14:45:99:1c:9d:57:57:d4:98:5a:74:31:01:6f:28:f6:ac:43",
+            "blake2s": "89:c1:82:a2:05:3b:2d:85:93:46:f6:d5:f5:af:38:35:1a:8a:7b:be:f1:90:6b:80:b0:6e:e0:be:42:87:7c:6b",
+            "md5": "71:b3:64:90:6f:ae:1c:2a:8f:96:c8:8b:ef:ff:95:41",
+            "sha1": "0b:3b:59:77:7a:40:ef:19:12:27:da:f0:c5:84:eb:a1:1a:6d:fa:6e",
+            "sha224": "4b:75:e0:8b:00:9c:06:5a:e3:97:ed:14:a2:54:89:4b:65:97:cc:33:d2:99:cc:7e:87:c5:52:21",
+            "sha256": "e0:b1:6c:92:75:ad:a7:0b:e7:3a:21:3c:f0:f7:4f:ac:d1:86:b1:7b:af:ae:9b:f3:62:e8:33:23:06:de:eb:fa",
+            "sha384": "63:bc:f3:c1:9c:a4:72:28:2c:0d:c9:d2:12:e0:0a:43:91:47:f9:9c:93:6d:9f:59:cc:16:48:41:0f:ad:6a:a9:fd:aa:51:e8:4c:4a:be:2f:82:eb:a0:e1:51:02:5b:b6",
+            "sha3_224": "05:a5:b9:07:bb:9b:84:67:c1:4e:96:d6:6e:8b:87:13:ae:a5:7a:63:bd:55:10:ac:2a:a5:3f:2a",
+            "sha3_256": "fd:f0:d6:1c:15:09:85:aa:a7:6d:97:f6:28:58:fb:fd:ba:17:f8:95:42:6a:b6:f0:7d:2b:1f:28:8f:a2:67:e1",
+            "sha3_384": "7f:ce:91:55:ea:c3:95:c9:0b:09:3e:3c:29:69:81:26:38:a4:f6:30:f7:f3:6b:a3:59:65:7a:8c:b6:b5:d0:0a:d7:d2:bc:03:e0:42:2c:90:19:e8:a6:9c:0f:ec:b5:55",
+            "sha3_512": "21:0f:5f:53:87:a1:3b:ab:a4:71:2e:76:d1:7a:91:b0:d1:88:76:5e:1c:08:c8:09:c6:2b:66:e7:67:90:98:6e:fb:ca:12:e5:9e:ec:09:14:5b:6f:99:b2:32:bc:66:4b:4b:97:da:10:2e:98:dc:df:ab:73:70:00:c6:97:fa:d7",
+            "sha512": "3b:67:84:18:51:e6:22:e1:d3:4b:f8:a6:6c:1b:69:a4:da:45:fa:e8:d5:72:12:8b:18:e4:3f:e8:17:1c:65:7a:20:6c:ff:e9:65:06:79:ee:80:90:78:3b:58:65:62:4b:7e:9f:b2:ce:06:ae:86:4f:04:de:53:13:20:9a:f5:44",
+            "shake_128": "90:22:02:48:a6:2a:0e:4b:8e:44:be:30:4d:41:15:be:63:7c:3d:dc:16:a6:30:cb:53:27:8b:47:c3:ea:5c:8b",
+            "shake_256": "6b:19:23:4c:21:39:c4:05:3e:e2:09:bf:d3:1f:b4:75:02:52:f3:cc:16:04:da:ce:f2:6f:b9:3a:f7:73:b1:6e"
+        },
+        "format": "PEM",
+        "privatekey": null,
+        "publickey": "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCznnW+SYsgvhb6zePhYnHx7617\nLGXqQcywYAUXihD2kiBY9YzOE91nUNilmvugD98vw9N0TZcnAnhnHtOA8P9xEbfh\n4sVFAH356RPRJ/I+io6GZ3RyM9lZx7xDRPUie6cTcJgZbRPH+giPgDf0Z4iopF1j\nwWoFX2V6HAnsdyf7zwIDAQAB\n-----END PUBLIC KEY-----\n"
+    }
+}
+
+TASK [Openssl_publickey absent #2627] ******************************************
+changed: [localhost]
+
+TASK [Kpg absent result] *******************************************************
+ok: [localhost] => {
+    "kpg_absent": {
+        "changed": true,
+        "diff": {
+            "after": {},
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/rsa.pub",
+        "fingerprint": {},
+        "format": "PEM",
+        "privatekey": null,
+        "publickey": null
+    }
+}
+
+TASK [Openssl_publickey absent again #2627] ************************************
+ok: [localhost]
+
+TASK [Kpg absent again result] *************************************************
+ok: [localhost] => {
+    "kpg_absent_again": {
+        "changed": false,
+        "diff": {
+            "after": {},
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/rsa.pub",
+        "fingerprint": {},
+        "format": "PEM",
+        "privatekey": null
+    }
+}
+
+TASK [Openssl_publickey check mode #2627] **************************************
+changed: [localhost]
+
+TASK [Kpg check mode result] ***************************************************
+ok: [localhost] => {
+    "kpg_check": {
+        "changed": true,
+        "diff": {
+            "after": {},
+            "before": {}
+        },
+        "failed": false,
+        "filename": "<WORK>/work/checked.pub",
+        "fingerprint": {},
+        "format": "PEM",
+        "privatekey": "<WORK>/rsakey.pem",
+        "publickey": null
+    }
+}
+
+TASK [Openssl_publickey missing base directory #2627] **************************
+[ERROR]: Task failed: Module failed: The directory '<WORK>/missing-dir' does not exist or the file is not a directory
+Origin: <WORK>/playbook.yml:135:7
+
+133         var: kpg_check
+134
+135     - name: 'Openssl_publickey missing base directory #2627'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The directory '<WORK>/missing-dir' does not exist or the file is not a directory", "name": "<WORK>/missing-dir"}
+...ignoring
+
+TASK [Kpg missing dir result] **************************************************
+ok: [localhost] => {
+    "kpg_missing_dir": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "The directory '<WORK>/missing-dir' does not exist or the file is not a directory",
+        "name": "<WORK>/missing-dir"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=24   changed=8    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

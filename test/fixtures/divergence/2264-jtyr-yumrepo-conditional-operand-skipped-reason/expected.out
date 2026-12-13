@@ -1,0 +1,12 @@
+
+PLAY [jtyr.yumrepo conditional repro] ******************************************
+
+TASK [Configure additional repos in /etc/yum.repos.d/] *************************
+skipping: [localhost]
+
+TASK [Clean yum cache] *********************************************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

@@ -1,0 +1,32 @@
+---
+
+role_action: register
+
+rhn_force_register: true
+rhn_auto_attach: false
+
+rhn_offline: false
+
+rhn_token_api_url: https://sso.redhat.com/auth/realms/redhat-external/protocol/openid-connect/token
+rhn_sub_list_url: https://api.access.redhat.com/management/v1/subscriptions
+
+rhel_7_repo_channels:
+  - rhel-7-server-rpms
+  - rhel-7-server-rh-common-rpms
+  - rhel-7-server-extras-rpms
+  - rhel-7-server-aus-optional-rpms
+
+rhel_8_repo_channels:
+  - rhel-8-for-{{ ansible_architecture | default('x86_64') }}-baseos-rpms
+  - rhel-8-for-{{ ansible_architecture | default('x86_64') }}-supplementary-rpms
+  - rhel-8-for-{{ ansible_architecture | default('x86_64') }}-appstream-rpms
+
+rhel_9_repo_channels:
+  - rhel-9-for-{{ ansible_architecture | default('x86_64') }}-baseos-rpms
+  - rhel-9-for-{{ ansible_architecture | default('x86_64') }}-supplementary-rpms
+  - rhel-9-for-{{ ansible_architecture | default('x86_64') }}-appstream-rpms
+
+rhel_10_repo_channels:
+  - rhel-10-for-{{ ansible_architecture | default('x86_64') }}-baseos-rpms
+  - rhel-10-for-{{ ansible_architecture | default('x86_64') }}-supplementary-rpms
+  - rhel-10-for-{{ ansible_architecture | default('x86_64') }}-appstream-rpms

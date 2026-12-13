@@ -1,0 +1,9 @@
+---
+# Issue #2351: tinyblargon.docker_deploy's "Copy the deployment" (its
+# up.ansible.yml), run as the role itself so the synchronize task is a ROLE
+# task - the role ships no files/ dir, which is the trigger.
+- name: krikri divergence 2351
+  hosts: local
+  gather_facts: false
+  roles:
+    - docker_deploy

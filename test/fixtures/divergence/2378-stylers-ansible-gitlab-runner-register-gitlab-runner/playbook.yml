@@ -1,0 +1,28 @@
+---
+# The role's own "(Unix) Register GitLab Runner" task, verbatim from
+# roles/stylers.ansible-gitlab-runner/tasks/main-unix.yml:27 and adapted only
+# to run against localhost. Its loop iterates the role's default runner, and
+# the when: is false because the registration token is empty, so the include
+# never runs and register-runner.yml is a stub.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    gitlab_runner_runners:
+      - name: "testhost"
+        state: present
+        executor: shell
+        output_limit: 4096
+        concurrent_specific: "0"
+    gitlab_runner_registration_token: ""
+  tasks:
+    - name: (Unix) Register GitLab Runner
+      include_tasks: register-runner.yml
+      vars:
+        actual_gitlab_runner_name: "{{ gitlab_runner.name | default(ansible_hostname + '-' + gitlab_runner_index | string) }}"
+      when: gitlab_runner.token is defined or gitlab_runner_registration_token | string | length > 0
+      loop: "{{ gitlab_runner_runners }}"
+      loop_control:
+        index_var: gitlab_runner_index
+        loop_var: gitlab_runner
+      no_log: "{{ gitlab_runner_no_log_secrets | default(omit) }}"

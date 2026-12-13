@@ -1,0 +1,441 @@
+name: Release
+
+# Triggered by pushing a tag like v0.9.646, or dispatched by auto-tag.yml
+# (which cannot trigger this by pushing the tag itself - a push made with
+# the workflow's own GITHUB_TOKEN never starts another workflow, GitHub's
+# anti-recursion rule - so auto-tag dispatches this explicitly instead).
+# Builds a release (optimized +
+# stripped, fully static via Alpine/musl) binary set per architecture
+# and attaches them to the matching GitHub Release.
+#
+# The SAME anti-recursion rule bites this workflow's own "Commit and
+# push" step below (Formula/krikri.rb + README bump): that push also
+# rides the default GITHUB_TOKEN, so brew-test.yml's `push: paths:
+# Formula/krikri.rb` trigger silently never fires after a real release -
+# found live confirming the v0.9.738 release (0.9.738), the same class
+# of gap auto-tag.yml's own comment already documents for this
+# workflow. Worked around the same way: dispatch brew-test.yml
+# explicitly right after the formula push succeeds.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Alpine (musl) rather than the glibc image: --static below
+      # produces a binary with NO runtime libc dependency at all, so it
+      # runs on any Linux host regardless of glibc version - the usual
+      # reason to ship musl-static release binaries for a CLI tool.
+      # Invoked via plain `docker run` (not a job-level `container:`)
+      # because GitHub's JS-based actions (checkout/upload-artifact)
+      # can't run inside an Alpine container on an arm64 runner ("only
+      # supported on x64 Linux runners") - found live on the first
+      # arm64 attempt. Running checkout/upload on the bare (glibc)
+      # runner and only the actual build inside Alpine sidesteps that
+      # for both architectures uniformly. The image is multi-arch, so
+      # the same tag pulls the right variant on both runners unchanged.
+      # Packaging (cp -al + tar) happens INSIDE this same container, as
+      # the same (root) user that built bin/ - not as a separate
+      # host-side step. GitHub Actions' Docker runs the container as
+      # real root (unlike a rootless-podman dev box, where the
+      # container's root maps back to the host user), so bin/* comes
+      # out root-owned; a later host-side step running as the
+      # unprivileged `runner` user then can't hardlink to those files
+      # at all (Linux's fs.protected_hardlinks blocks a non-owner from
+      # hardlinking someone else's file: "Operation not permitted",
+      # found live on the first attempt). Doing cp -al/tar here, still
+      # as root, sidesteps the ownership boundary entirely. Reading the
+      # finished .tar.gz back out as the host `runner` user afterward
+      # is fine - no hardlink involved, just a normal file read.
+      - name: Build release binaries (Alpine/musl, static)
+        run: |
+          PKG="krikri-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          docker run --rm -v "$PWD:/repo" -w /repo crystallang/crystal:1.22.3-alpine sh -c "
+            set -e
+            apk add --no-cache \
+              bash git grep file binutils \
+              pcre2-dev pcre2-static \
+              openssl-dev openssl-libs-static \
+              bzip2-dev bzip2-static \
+              xz-dev xz-libs xz-static \
+              zlib-dev zlib-static \
+              gc-dev gc-static \
+              libunwind-dev libunwind-static \
+              gmp-dev gmp-static
+            # --without-development: skips ameba (a dev-only lint
+            # dependency, unused by the release binaries themselves) -
+            # without this its own `shards build` postinstall hook drops
+            # bin/ameba and bin/ameba.cr into bin/, which the cp -al step
+            # below then sweeps into the shipped tarball (found in a real
+            # v0.9.977 release). Matches the macOS job's own
+            # --without-development below (added there for a different
+            # reason - a Crystal-version incompatibility - but the same
+            # flag fixes this too).
+            shards install --without-development
+            # --differential-fuzz: opt-in in build.sh (dev-only sweep tool, no
+            # shipped binary links it), but the release tarball has always
+            # carried it and the static-link assertion below checks it too.
+            ./build.sh --release --static --differential-fuzz
+            # The build must be fully static: these binaries are shipped to
+            # targets that only guarantee libc, and a dependency that quietly
+            # fell back to a shared object would break them at exec time.
+            # Alpine ships liblzma.a in its own xz-static package (xz-dev has
+            # only the .so), so assert the result rather than trusting the
+            # package list.
+            for f in bin/krikri-playbook bin/krikri bin/krikri-lint bin/differential_fuzz bin/plugins/*; do
+              file \"\$f\" | grep -Eq 'statically linked|static-pie linked' || {
+                echo \"release binary is not static: \$f\"
+                file \"\$f\"
+                exit 1
+              }
+            done
+            # -al (hardlink, not copy): bin/plugins/.fat-plugin is
+            # hardlinked under 96 plugin names sharing one inode - a
+            # plain 'cp -r' doesn't preserve that and turns each name
+            # into its own full ~10M copy, bloating the tarball to
+            # ~400M instead of the real ~50-70M.
+            mkdir -p 'dist/${PKG}'
+            cp -al bin/* 'dist/${PKG}/'
+            # krikri-capture-case is the maintainer-only divergence-corpus
+            # capture tool: it needs a pinned real ansible-core and nothing
+            # shipped (nor any Homebrew formula) runs it, so it must not ride
+            # along just because bin/ is staged wholesale (issue #1698). Drop
+            # it after the copy rather than narrowing the copy, so nothing
+            # else silently falls out of the tarball. krikri-ssm-pipe stays:
+            # SsmRsyncRsh uploads it to targets, so it is a runtime artifact.
+            rm -f 'dist/${PKG}/krikri-capture-case'
+            tar -C dist -czf 'dist/${PKG}.tar.gz' '${PKG}'
+            ls -lh 'dist/${PKG}.tar.gz'
+          "
+
+      - name: Smoke-test plugin load on a bare target
+        # The release build is fully static, so a bare Ubuntu 24.04 image -
+        # no packages at all - is the strictest target a shipped plugin can
+        # meet. Running each distinct binary proves it loads there and would
+        # catch a shared-library dependency that slipped past the static
+        # assertion above (the class that broke dynamic builds in #1726 and
+        # GLIBC_2.38 in #164). Plugin protocol errors are expected and
+        # ignored; only the loader's own error fails the step.
+        run: |
+          PKG="krikri-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
+          # A tar stream, not a bind mount, for the same reason as CI: the
+          # workspace path is not guaranteed to be a host path Docker can mount.
+          tar -C "dist/$PKG" -cf - plugins | docker run --rm -i docker.io/library/ubuntu:24.04 sh -c '
+            set -e
+            mkdir -p /plugins
+            tar -C /plugins -xf -
+            log=/tmp/load.log
+            : > "$log"
+            seen=""
+            for f in /plugins/* /plugins/.fat-plugin; do
+              [ -f "$f" ] || continue
+              ino=$(stat -c %i "$f")
+              case "$seen" in *" $ino "*) continue ;; esac
+              seen="$seen $ino "
+              timeout 10 "$f" </dev/null >/dev/null 2>>"$log" || true
+            done
+            if grep -q "error while loading shared libraries" "$log"; then
+              echo "a shipped plugin cannot load on a bare target:"
+              grep "error while loading shared libraries" "$log" | head -5
+              exit 1
+            fi
+          '
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: krikri-linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  build-macos:
+    name: Build (macOS ${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macos-14 is being retired (GitHub scheduled brownouts through
+          # Nov 2, 2026 - its runner image rejects jobs outright, which
+          # cancelled the whole release run before Publish could run);
+          # macos-15 is the same arm64 hardware.
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Broken for two releases in a row before this: the Homebrew bottle
+      # these runners are served is Crystal 1.21.0, which has no
+      # OpenSSL::Cipher#gcm_tag (crystal-lang/crystal added it in 1.22),
+      # so the macOS jobs died building krikri-aws-ssm's encryption.cr
+      # while the Linux job kept building against the 1.22.3 pinned in
+      # its own image. The brew install stays for the shared libraries;
+      # the tarball pins the compiler both macOS runners build with.
+      - name: Install Crystal
+        run: |
+          # `brew install crystal` first, for the shared libraries every
+          # Crystal build links on macOS (libevent, OpenSSL, ...); the
+          # official tarball below then puts the pinned compiler ahead of
+          # the Homebrew bottle (1.21.0, too old for the aws-ssm shard).
+          # The .pkg installer of the same release refuses these runners
+          # ("Crystal can't be installed on this computer"), the tarball
+          # has no such gate.
+          brew install crystal
+          curl -fsSL -o "$RUNNER_TEMP/crystal.tar.gz" \
+            "https://github.com/crystal-lang/crystal/releases/download/1.22.3/crystal-1.22.3-1-darwin-universal.tar.gz"
+          tar -xzf "$RUNNER_TEMP/crystal.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/crystal-1.22.3-1/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/crystal-1.22.3-1/bin/crystal" --version
+
+      # --without-development: ameba (a dev-only lint dependency, unused
+      # by the release binaries themselves) has its own `shards build`
+      # postinstall hook that broke against a newer Crystal it doesn't
+      # yet support (confirmed live: v0.9.687's macOS x86_64 job pulled
+      # Crystal 1.21.0 via Homebrew - a different bottle than arm64's
+      # 1.20.2 - and ameba 1.6.4's postinstall failed with "undefined
+      # method 'next_string_array_token' for Crystal::Lexer"). Skipping it
+      # entirely for release builds keeps that fragility off the release
+      # jobs whatever compiler the pin above lands on.
+      - name: Install deps
+        run: shards install --without-development
+
+      # Not statically linked - unlike the Linux musl build above,
+      # macOS has no equivalent fully-static toolchain, so this links
+      # against the Homebrew-installed libs (pcre2, openssl, gc, ...)
+      # on the build runner. Fine for a Homebrew-distributed binary,
+      # since Homebrew guarantees those same libs on the install
+      # machine too.
+      - name: Build release binaries
+        run: |
+          PKG="krikri-${GITHUB_REF_NAME}-darwin-${{ matrix.arch }}"
+          ./build.sh --release --differential-fuzz
+          mkdir -p "dist/${PKG}"
+          # -l (hardlink, not copy): see the Linux job's own comment above -
+          # bin/plugins/.fat-plugin is hardlinked under 96 plugin names
+          # sharing one inode. BSD cp (macOS) supports -l the same as GNU.
+          cp -al bin/* "dist/${PKG}/"
+          # Maintainer-only tool, not a shipped artifact - see the Linux
+          # job's own comment above (issue #1698).
+          rm -f "dist/${PKG}/krikri-capture-case"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          ls -lh "dist/${PKG}.tar.gz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: krikri-darwin-${{ matrix.arch }}
+          path: dist/*.tar.gz
+
+  release:
+    name: Publish release
+    needs: [build, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # dispatching brew-test.yml below
+      id-token: write # build provenance attestation
+      attestations: write # build provenance attestation
+    steps:
+      # Checked out first, before "Download artifacts" populates dist/ -
+      # actions/checkout runs `git clean -ffdx` on the workspace by
+      # default, which would delete those untracked tarballs if it ran
+      # afterward instead.
+      - name: Checkout (for later pushing the formula update)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Download artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Attest build provenance
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      # Also ship the signed in-toto provenance bundle as a release asset,
+      # so it can be verified offline (and OpenSSF Scorecard's
+      # Signed-Releases check, which only sees release assets, finds it).
+      # Kept out of dist/ so the later dist/*.tar.gz loops don't see it.
+      - name: Stage provenance bundle
+        run: |
+          mkdir -p provenance
+          cp "${{ steps.attest.outputs.bundle-path }}" provenance/krikri.intoto.jsonl
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          files: |
+            dist/*.tar.gz
+            provenance/krikri.intoto.jsonl
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Formula/krikri.rb hardcodes this tag's version/url/sha256 for all
+      # 4 assets - without this, every release leaves it silently
+      # pointing at the previous release until someone remembers to bump
+      # it by hand. Regenerated from a template rather than sed-patched
+      # in place, so a change to the formula's structure (a new
+      # depends_on, say) doesn't get clobbered by a future auto-bump -
+      # only the version/url/sha256 lines are templated.
+      - name: Update Formula/krikri.rb
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          declare -A SHA
+          for f in dist/*.tar.gz; do
+            SHA[$(basename "$f")]=$(sha256sum "$f" | cut -d' ' -f1)
+          done
+          asset() { echo "krikri-${GITHUB_REF_NAME}-$1.tar.gz"; }
+          sha() { echo "${SHA[$(asset "$1")]}"; }
+
+          cat > Formula/krikri.rb <<EOF
+          class Krikri < Formula
+            desc "Ansible-compatible automation tool, written in Crystal"
+            homepage "https://github.com/weirdbricks/krikri"
+            version "${VERSION}"
+            license "GPL-3.0-or-later"
+
+            on_macos do
+              if Hardware::CPU.arm?
+                url "https://github.com/weirdbricks/krikri/releases/download/${GITHUB_REF_NAME}/$(asset darwin-arm64)"
+                sha256 "$(sha darwin-arm64)"
+              else
+                url "https://github.com/weirdbricks/krikri/releases/download/${GITHUB_REF_NAME}/$(asset darwin-x86_64)"
+                sha256 "$(sha darwin-x86_64)"
+              end
+
+              # Unlike the Linux binaries (fully static musl builds, zero runtime
+              # deps), the macOS binaries are dynamically linked against these at
+              # their Homebrew-installed paths (confirmed via the release build's
+              # own link command: -lgc/-lpcre2-8 resolve to
+              # /opt/homebrew/opt/{bdw-gc,pcre2}, -lssl/-lcrypto to openssl@3) -
+              # without them declared here, a fresh \`brew install\` never pulls
+              # them in and krikri-playbook fails at dyld load time (confirmed
+              # live: "Library not loaded: .../bdw-gc/lib/libgc.1.dylib").
+              # gmp/libyaml are linked by the main binaries and xz's liblzma by
+              # the plugin binaries; libz/libbz2/liblzma-the-lib/libiconv/
+              # libutil are all system-provided on macOS, no formula needed
+              # for those.
+              depends_on "openssl@3"
+              depends_on "pcre2"
+              depends_on "bdw-gc"
+              depends_on "gmp"
+              depends_on "libyaml"
+              depends_on "xz"
+            end
+
+            on_linux do
+              if Hardware::CPU.arm?
+                url "https://github.com/weirdbricks/krikri/releases/download/${GITHUB_REF_NAME}/$(asset linux-arm64)"
+                sha256 "$(sha linux-arm64)"
+              else
+                url "https://github.com/weirdbricks/krikri/releases/download/${GITHUB_REF_NAME}/$(asset linux-x86_64)"
+                sha256 "$(sha linux-x86_64)"
+              end
+            end
+
+            # Each Ansible module is its own small binary, dispatched from
+            # src/krikri/plugin_manager.cr#get_local_plugin_path by resolving a
+            # "plugins" directory next to krikri-playbook's own (symlink-resolved)
+            # executable path - so plugins/ must land in the same Cellar bin/ dir
+            # as the three top-level binaries, not the usual libexec/share split.
+            def install
+              bin.install "krikri-playbook"
+              bin.install "krikri"
+              bin.install "krikri-lint"
+              bin.install "plugins"
+            end
+
+            test do
+              assert_match "krikri #{version}", shell_output("#{bin}/krikri-playbook --version")
+            end
+          end
+          EOF
+
+      # README's Version badge (found stale at 0.9.646 while several
+      # releases had already shipped past it - it used to only get
+      # bumped by hand as part of a benchmark round's docs commit) is
+      # now kept current the same way the formula is: regenerated every
+      # release rather than relying on someone to remember.
+      - name: Update README version badge
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sed -i -E "s#(badge/version-)[^-]+(-blue)#\1${VERSION}\2#" README.md
+
+      # Formula/krikri-multiarch.rb pins the same version/url/sha256 the
+      # default formula gets - but only krikri.rb is templated above, so
+      # without this the multiarch bundle silently keeps pointing at the
+      # previous release (found live: after v0.9.2254 shipped it still
+      # installed 0.9.2089). That formula is hand-maintained (its install
+      # block differs), so only its three version-bearing lines are
+      # patched in place - each appears exactly once.
+      # The multiarch bundle is NOT built here: release-bundle.yml builds
+      # it from the just-published Linux/Darwin tarballs and dispatches
+      # AFTER this job (see below), so dist/ never contains it. Computing
+      # its sha256 here therefore yields "" (sha256sum on a missing file)
+      # and writes an empty checksum into the formula, leaving Homebrew
+      # unable to verify the download (issue #841). Leave this formula's
+      # version/url alone here and let release-bundle.yml patch all three
+      # lines once the bundle actually exists.
+      - name: Update Formula/krikri-multiarch.rb
+        run: |
+          echo "krikri-multiarch bundle is built by release-bundle.yml after this job; skipping formula update here (issue #841)."
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/krikri.rb Formula/krikri-multiarch.rb README.md
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+          else
+            git commit -m "Update formulas and README version badge for ${GITHUB_REF_NAME}"
+            git push origin HEAD:main
+          fi
+
+      # This push rides the default GITHUB_TOKEN, so it does NOT trigger
+      # brew-test.yml's own `push: paths: Formula/krikri.rb` filter -
+      # same GitHub anti-recursion rule this file's own top comment
+      # documents for auto-tag.yml's tag push. Dispatch it explicitly so
+      # every real release still gets the formula verified on all 4
+      # platforms, not just on a manual run someone remembers to kick off.
+      - name: Dispatch brew-test.yml (push-triggered dispatch doesn't fire for a GITHUB_TOKEN push)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run brew-test.yml --ref main
+
+      # Same GITHUB_TOKEN anti-recursion rule: a workflow_run trigger on
+      # this workflow never fires (confirmed live on v0.9.1638), so the
+      # multi-arch bundle (built from this release's two Linux tarballs)
+      # is dispatched explicitly.
+      - name: Dispatch release-bundle.yml
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run release-bundle.yml --ref main -f tag="${GITHUB_REF_NAME}"

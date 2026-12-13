@@ -1,0 +1,81 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [runtime policy differs, state disabled] **********************************
+changed: [localhost]
+
+TASK [dump a1] *****************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"Running SELinux policy changed from 'default' to 'targeted'\", \"cfg/disabled.cfg\", \"targeted\", \"disabled\", false]"
+}
+
+TASK [runtime policy differs in check mode] ************************************
+changed: [localhost]
+
+TASK [dump a2] *****************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"undef\"]"
+}
+
+TASK [default policy does not exist] *******************************************
+[ERROR]: Task failed: Module failed: Policy default does not exist in /etc/selinux/
+Origin: <WORK>/playbook.yml:26:7
+
+24     - name: dump a2
+25       debug: {msg: "{{ [a2.changed, a2.configfile|default('undef', true)] | to_json }}"}
+26     - name: default policy does not exist
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Policy default does not exist in /etc/selinux/"}
+...ignoring
+
+TASK [dump a3] *****************************************************************
+ok: [localhost] => {
+    "msg": "[false, true, \"Policy default does not exist in /etc/selinux/\"]"
+}
+
+TASK [missing SELINUX line appends] ********************************************
+changed: [localhost]
+
+TASK [dump a4] *****************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"Running SELinux policy changed from 'default' to 'targeted', Config SELinux state changed from 'None' to 'enforcing'\", true, [\"Reboot is required to set SELinux state to 'enforcing'\"]]"
+}
+
+TASK [empty policy string requires policy] *************************************
+[ERROR]: Task failed: Module failed: Policy is required if state is not 'disabled'
+Origin: <WORK>/playbook.yml:38:7
+
+36     - name: dump a4
+37       debug: {msg: "{{ [a4.changed, a4.msg, a4.reboot_required, a4.warnings] | to_json }}"}
+38     - name: empty policy string requires policy
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Policy is required if state is not 'disabled'"}
+...ignoring
+
+TASK [dump a5] *****************************************************************
+ok: [localhost] => {
+    "msg": "[false, true, \"Policy is required if state is not 'disabled'\"]"
+}
+
+TASK [kernel param with fake grubby] *******************************************
+changed: [localhost]
+
+TASK [dump a6] *****************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"Running SELinux policy changed from 'default' to 'targeted', Config SELinux state changed from 'disabled' to 'enforcing', Kernel SELinux state changed from '<inconsistent>' to 'enabled'\", true]"
+}
+
+TASK [kernel param in check mode (grubby probed, not run)] *********************
+changed: [localhost]
+
+TASK [dump a7] *****************************************************************
+ok: [localhost] => {
+    "msg": "[true, \"undef\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
+[WARNING]: Reboot is required to set SELinux state to 'enforcing'

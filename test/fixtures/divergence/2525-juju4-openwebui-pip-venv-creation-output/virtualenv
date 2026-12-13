@@ -1,0 +1,19 @@
+#!/bin/sh
+# Stand-in for the virtualenv tool the role's real host had. It prints the
+# banner that tool prints (the first line of ansible's failed-install msg in
+# the round) and then builds the venv with the stdlib module, which prints
+# nothing. The banner is a fixed string so the recording does not depend on
+# the controller's Python version, and every argument but --help (the
+# --help probe Ansible's _get_cmd_options runs) is ignored except the target
+# directory, so an appended -p<interpreter> is harmless.
+case "$1" in
+--help) exec python3 -m venv --help ;;
+esac
+for arg in "$@"; do
+  case "$arg" in
+  -p*) ;;
+  *) target="$arg" ;;
+  esac
+done
+echo "created virtual environment CPython3.12.3.final.0-64 in 268ms"
+exec python3 -m venv "$target"

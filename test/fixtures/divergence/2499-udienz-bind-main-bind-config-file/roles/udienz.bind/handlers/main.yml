@@ -1,0 +1,6 @@
+---
+- name: Reload bind
+  ansible.builtin.service:
+    name: "{{ bind_service }}"
+    state: reloaded
+  become: true

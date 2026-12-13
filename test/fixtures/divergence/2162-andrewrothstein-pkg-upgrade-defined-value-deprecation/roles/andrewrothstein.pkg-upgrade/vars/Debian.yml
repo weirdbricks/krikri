@@ -1,0 +1,16 @@
+---
+# The role's own Debian.yml carries two plain package-manager commands; this
+# copy keeps vars/RedHat.yml's two fact-subscripting values instead, with
+# keys no distribution's major version matches, so the gated tasks skip
+# rather than mutate the case's host (the read, and its deprecation, is
+# identical either way).
+pkg_upgrade_update_cmds:
+  '1':
+    update: yum update -q -y
+    upgrade: yum upgrade -q -y
+  '2':
+    update: dnf update -q -y
+    upgrade: dnf upgrade -q -y
+
+pkg_upgrade_update_cmd: '{{ pkg_upgrade_update_cmds[ansible_distribution_major_version]["update"] }}'
+pkg_upgrade_upgrade_cmd: '{{ pkg_upgrade_update_cmds[ansible_distribution_major_version]["upgrade"] }}'

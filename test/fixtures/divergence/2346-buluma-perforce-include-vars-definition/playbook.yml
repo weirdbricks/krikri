@@ -1,0 +1,22 @@
+# buluma.perforce tasks/redhat.yml's "Verify and import rpm keys" statement
+# verbatim (its `_rpm_key` entry copied from the role's vars/redhat-9.yml),
+# with rpm-key.yml and export-key.yml beside it instead of under
+# roles/buluma.perforce/tasks/ - their byte content, and therefore the
+# Origins the chain reports, are the role's own. The round ran it in check
+# mode, where "Create temporary directory" skips and its registered result
+# is the skip dict, so `_perforce_rpm_key_dir.path` misses.
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    _rpm_key:
+      - key: "https://package.perforce.com/perforce.pubkey"
+        fingerprint: "E58131C0AEA7B082C6DC4C937123CB760FF18869"
+        state: "present"
+  tasks:
+    - name: redhat | Verify and import rpm keys
+      ansible.builtin.include_tasks: rpm-key.yml
+      loop: "{{ _rpm_key | selectattr('state', 'equalto', 'present') | list }}"
+      loop_control:
+        loop_var: _perforce_rpm_key
+        label: "{{ _perforce_rpm_key.key }}"

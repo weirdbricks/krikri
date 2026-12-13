@@ -1,0 +1,23 @@
+# ChristopherDavenport.openssl's own `Check OpenSSL Install State` +
+# `Set Installed` tasks as they ran on the round's rocky host: the check
+# registers a FAILED result, then this set_fact renders a `{% if %}` whose
+# condition pipes that result through the `failed` FILTER - a name
+# ansible-core registers only as a TEST - so real fails the task while
+# resolving the value.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    # The role's defaults/main.yml values the two tasks read.
+    openssl_install_location: /opt/openssl
+    openssl_version: "1.1.0f"
+  tasks:
+    - name: Check OpenSSL Install State
+      register: __openssl_version
+      ignore_errors: true
+      changed_when: false
+      shell: >
+        {{ openssl_install_location }}/bin/openssl version
+
+    - name: Set Installed
+      set_fact:
+        __openssl_installed: "{% if __openssl_version|failed%}false{% elif __openssl_version.stdout.find(openssl_version) == -1 %}false{% else %}true{% endif %}"

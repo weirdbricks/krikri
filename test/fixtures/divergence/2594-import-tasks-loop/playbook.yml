@@ -1,0 +1,5 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - import_tasks: common.yml
+      loop: [1, 2]

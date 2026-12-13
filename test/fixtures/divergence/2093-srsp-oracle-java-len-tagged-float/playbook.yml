@@ -1,0 +1,34 @@
+---
+# The YAML from srsp.oracle-java's tasks/set-jdk-vars.yml, verbatim except
+# for the play header (the round ran it through the role against its
+# testhost inventory) and the subversion lookup the role's `Log latest
+# subversion` task reads from defaults/main.yml.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The values the round's picked java_version produced: the role's
+    # defaults/main.yml maps 13 to the native yaml float 0.1, which
+    # `Set java subversion` then copies through set_fact.
+    java_version: 13
+    java_latest_subversion:
+      8: 231
+      9: 0.4
+      10: 0.2
+      11: 0.5
+      12: 0.2
+      13: 0.1
+  tasks:
+    - name: Set java subversion
+      set_fact:
+        java_subversion: "{{ java_latest_subversion[java_version] }}"
+      when: java_subversion is not defined
+
+    - name: "Log subversion"
+      debug:
+        msg: "Subversion {{ java_subversion }}"
+
+    - name: Set general internal variables for java > 8
+      set_fact:
+        jdk_version: "{{ java_version }}"
+      when: java_version > 8 and java_subversion | length == 0

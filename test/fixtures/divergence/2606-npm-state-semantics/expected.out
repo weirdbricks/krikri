@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [latest updates a package the outdated probe reports behind] **************
+changed: [localhost]
+
+TASK [a version without a name installs None@version] **************************
+changed: [localhost]
+
+TASK [absent ignores the version when uninstalling] ****************************
+changed: [localhost]
+
+TASK [malformed list output fails the task] ************************************
+[ERROR]: Task failed: Module failed: Failed to parse NPM output with error Expecting value: line 1 column 1 (char 0)
+Origin: <WORK>/playbook.yml:28:7
+
+26       register: absent_with_version
+27
+28     - name: malformed list output fails the task
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to parse NPM output with error Expecting value: line 1 column 1 (char 0)"}
+...ignoring
+
+TASK [latest result] ***********************************************************
+ok: [localhost] => {
+    "latest": {
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [version without name result] *********************************************
+ok: [localhost] => {
+    "version_without_name": {
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [absent with version result] **********************************************
+ok: [localhost] => {
+    "absent_with_version": {
+        "changed": true,
+        "failed": false
+    }
+}
+
+TASK [malformed list result] ***************************************************
+ok: [localhost] => {
+    "malformed": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Failed to parse NPM output with error Expecting value: line 1 column 1 (char 0)"
+    }
+}
+
+TASK [collect the npm commands the tasks ran] **********************************
+ok: [localhost]
+
+TASK [npm commands] ************************************************************
+ok: [localhost] => {
+    "commands.stdout_lines": [
+        "list --json --long --global",
+        "outdated --global foo",
+        "update --global foo",
+        "list --json --long",
+        "install None@1.2.3",
+        "list --json --long --global",
+        "uninstall --global foo",
+        "list --json --long --global"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

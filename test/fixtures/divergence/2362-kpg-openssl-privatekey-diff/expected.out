@@ -1,0 +1,35 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed the destination the kpg host starts with] ***************************
+--- before
++++ after: <WORK>/dest.txt
+@@ -0,0 +1,3 @@
++-----BEGIN PRIVATE KEY-----
++MC4CAQAwBQYDK2VwBCIEINLxrRIFNYUyh3I84ZKOkDm+1kFo9RF7R09MKzhCnMhY
++-----END PRIVATE KEY-----
+
+changed: [localhost]
+
+TASK [Openssl_privatekey #35.1] ************************************************
+--- before
++++ after
+@@ -1,10 +1,4 @@
+ {
+-    "can_parse_key": true,
+-    "key_is_consistent": null,
+-    "public_data": {},
+-    "public_key": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA42bBNZHMlnEvG5KgJGtimNgFShdmmMfr3cyU8Hp3neQ=\n-----END PUBLIC KEY-----\n",
+-    "public_key_fingerprints": {
+-        "sha256": "01:0b:a0:e1:55:23:ae:28:b7:68:d9:ae:4d:1e:3d:a2:9c:ba:20:95:f6:3d:ef:aa:cb:a0:79:2b:8a:34:f4:07"
+-    },
+-    "type": "Ed25519"
++    "can_parse_key": false,
++    "key_is_consistent": null
+ }
+
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

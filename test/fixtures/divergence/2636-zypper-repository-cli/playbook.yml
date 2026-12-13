@@ -1,0 +1,282 @@
+# community.general.zypper_repository on a host that HAS zypper (issue #2636):
+# a fake `zypper` on the task's PATH answers every subcommand the module drives,
+# so the case pins the module's argv sequence (fakebin/zypper-argv.log, dumped
+# by the last task), the `.repo` file parsing and the exact result/failure
+# shapes - without a SUSE host or a real repository.
+#
+# The task arguments are the kpg-playbook generator's zypper_repository shapes
+# (`--modules zypper_repository --chaos-percentage 40`); the generator's
+# delegate_to/delegate_facts/when/handler scaffolding is dropped.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+  tasks:
+    # A repository that does not exist yet: addrepo with every option that
+    # has its own flag (--name/--priority/--disable/--no-gpgcheck; no --refresh
+    # because autorefresh is false).
+    - name: 'Zypper_repository #0'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        description: python devel
+        priority: 20
+        enabled: false
+        autorefresh: false
+        disable_gpg_check: true
+      register: kpg_task_0
+
+    - name: 'dump #0'
+      ansible.builtin.debug:
+        var: kpg_task_0
+
+    # The same repository, already present with identical settings: no
+    # addrepo, changed=false.
+    - name: 'Zypper_repository #2'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        description: python devel
+        priority: 20
+        enabled: false
+        autorefresh: false
+        disable_gpg_check: true
+      environment:
+        KRIKRI_ZIPPER_REPOS: match
+      register: kpg_task_2
+
+    - name: 'dump #2'
+      ansible.builtin.debug:
+        var: kpg_task_2
+
+    # A .repo file path: the alias comes from the section name, the URL from
+    # baseurl, and the gpgkey key implies auto_import_keys - so addrepo is
+    # followed by a --gpg-auto-import-keys refresh.
+    - name: 'Zypper_repository #4'
+      community.general.zypper_repository:
+        repo: '{{ playbook_dir }}/python.repo'
+      register: kpg_task_4
+
+    - name: 'dump #4'
+      ansible.builtin.debug:
+        var: kpg_task_4
+
+    # state=absent against an existing repository: removerepo by alias.
+    - name: 'Zypper_repository #6'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        state: absent
+      environment:
+        KRIKRI_ZIPPER_REPOS: match
+      register: kpg_task_6
+
+    - name: 'dump #6'
+      ansible.builtin.debug:
+        var: kpg_task_6
+
+    # repo=* refreshes every repository instead of touching one.
+    - name: 'Zypper_repository #8'
+      community.general.zypper_repository:
+        repo: '*'
+        runrefresh: true
+      register: kpg_task_8
+
+    - name: 'dump #8'
+      ansible.builtin.debug:
+        var: kpg_task_8
+
+    # The module's own guards, now that the binary probe has passed.
+    - name: 'Zypper_repository #10'
+      community.general.zypper_repository:
+        name: yewxfu
+      register: kpg_task_10
+      ignore_errors: true
+
+    - name: 'dump #10'
+      ansible.builtin.debug:
+        var: kpg_task_10
+
+    - name: 'Zypper_repository #11'
+      community.general.zypper_repository:
+        state: absent
+      register: kpg_task_11
+      ignore_errors: true
+
+    - name: 'dump #11'
+      ansible.builtin.debug:
+        var: kpg_task_11
+
+    - name: 'Zypper_repository #12'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: '{{ playbook_dir }}/python.repo'
+      register: kpg_task_12
+      ignore_errors: true
+
+    - name: 'dump #12'
+      ansible.builtin.debug:
+        var: kpg_task_12
+
+    # A non-.repo URL with no name: the module refuses before any zypper run
+    # beyond the version probe.
+    - name: 'Zypper_repository #13'
+      community.general.zypper_repository:
+        repo: http://download.opensuse.org/distribution/leap/15.6/repo/oss/
+      register: kpg_task_13
+      ignore_errors: true
+
+    - name: 'dump #13'
+      ansible.builtin.debug:
+        var: kpg_task_13
+
+    # An unparseable .repo file, a .repo file with no baseurl, and a missing
+    # one: the module's own three .repo failures.
+    - name: 'Zypper_repository #14'
+      community.general.zypper_repository:
+        repo: '{{ playbook_dir }}/broken.repo'
+      register: kpg_task_14
+      ignore_errors: true
+
+    - name: 'dump #14'
+      ansible.builtin.debug:
+        var: kpg_task_14
+
+    - name: 'Zypper_repository #15'
+      community.general.zypper_repository:
+        repo: '{{ playbook_dir }}/nobaseurl.repo'
+      register: kpg_task_15
+      ignore_errors: true
+
+    - name: 'dump #15'
+      ansible.builtin.debug:
+        var: kpg_task_15
+
+    - name: 'Zypper_repository #16'
+      community.general.zypper_repository:
+        repo: '{{ playbook_dir }}/missing.repo'
+      register: kpg_task_16
+      ignore_errors: true
+
+    - name: 'dump #16'
+      ansible.builtin.debug:
+        var: kpg_task_16
+
+    # Two repositories match both the alias and the URL: without
+    # overwrite_multiple the module refuses with its own message.
+    - name: 'Zypper_repository #17'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        description: python devel
+        priority: 20
+        enabled: false
+        autorefresh: false
+        disable_gpg_check: true
+      environment:
+        KRIKRI_ZIPPER_REPOS: two
+      register: kpg_task_17
+      ignore_errors: true
+
+    - name: 'dump #17'
+      ansible.builtin.debug:
+        var: kpg_task_17
+
+    # The same two matches with overwrite_multiple: allowed, so both old
+    # repositories are removed by URL before the new one is added.
+    - name: 'Zypper_repository #21'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        description: python devel
+        priority: 20
+        enabled: false
+        autorefresh: false
+        disable_gpg_check: true
+        overwrite_multiple: true
+      environment:
+        KRIKRI_ZIPPER_REPOS: two
+      register: kpg_task_21
+      ignore_errors: true
+
+    - name: 'dump #21'
+      ansible.builtin.debug:
+        var: kpg_task_21
+
+    # addrepo and refresh exiting non-zero: the check_rc=False and
+    # check_rc=True failure shapes.
+    - name: 'Zypper_repository #18'
+      community.general.zypper_repository:
+        name: oss
+        repo: http://download.opensuse.org/distribution/leap/15.6/repo/oss/
+      environment:
+        KRIKRI_ZIPPER_REPOS: none
+        KRIKRI_ZIPPER_ADDREPO_RC: '3'
+      register: kpg_task_18
+      ignore_errors: true
+
+    - name: 'dump #18'
+      ansible.builtin.debug:
+        var: kpg_task_18
+
+    - name: 'Zypper_repository #19'
+      community.general.zypper_repository:
+        name: python-devel
+        repo: http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+        description: python devel
+        priority: 20
+        enabled: false
+        autorefresh: false
+        disable_gpg_check: true
+        runrefresh: true
+      environment:
+        KRIKRI_ZIPPER_REPOS: match
+        KRIKRI_ZIPPER_REFRESH_RC: '4'
+      register: kpg_task_19
+      ignore_errors: true
+
+    - name: 'dump #19'
+      ansible.builtin.debug:
+        var: kpg_task_19
+
+    # A zypper too old for --priority/--gpgcheck: the module warns and leaves
+    # both flags off the addrepo command line.
+    - name: 'Zypper_repository #20'
+      community.general.zypper_repository:
+        name: oss
+        repo: http://download.opensuse.org/distribution/leap/15.6/repo/oss/
+        priority: 30
+        disable_gpg_check: true
+      environment:
+        KRIKRI_ZIPPER_REPOS: other
+        KRIKRI_ZIPPER_VERSION: zypper 1.4.0
+      register: kpg_task_20
+
+    - name: 'dump #20'
+      ansible.builtin.debug:
+        var: kpg_task_20
+
+    # priority: 0 - real stores it as an int and tests it with `if
+    # repodata["priority"]`, so 0 is falsy: no --priority flag, no warning.
+    - name: 'Zypper_repository #22'
+      community.general.zypper_repository:
+        name: zero-prio
+        repo: http://download.opensuse.org/distribution/leap/15.6/repo/oss/
+        priority: 0
+      register: kpg_task_22
+
+    - name: 'dump #22'
+      ansible.builtin.debug:
+        var: kpg_task_22
+
+    # Every argv the module built, in order.
+    - name: 'recorded zypper argv'
+      ansible.builtin.command:
+        cmd: 'cat {{ playbook_dir }}/fakebin/zypper-argv.log'
+      register: zypper_argv
+      changed_when: false
+
+    - name: 'dump argv'
+      ansible.builtin.debug:
+        var: zypper_argv.stdout_lines

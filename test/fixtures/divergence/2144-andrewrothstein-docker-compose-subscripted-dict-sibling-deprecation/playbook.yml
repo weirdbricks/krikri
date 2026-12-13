@@ -1,0 +1,9 @@
+---
+# andrewrothstein.docker-compose (round 29935287): the role's own defaults and
+# vars, with the install root redirected into the case's scratch tree so the
+# failing task runs unprivileged. The subscripted read of
+# `docker_compose_parent_install_dir` is the role's own expression.
+- hosts: local
+  gather_facts: true
+  roles:
+    - andrewrothstein.docker-compose

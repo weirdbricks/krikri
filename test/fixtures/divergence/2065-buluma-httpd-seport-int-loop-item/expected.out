@@ -1,0 +1,18 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Allow connections to custom port] ****************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (policycoreutils-python) on <HOST>'s Python /usr/bin/python3.13. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter
+Origin: <WORK>/playbook.yml:13:7
+
+11     httpd_ssl_port: 443
+12   tasks:
+13     - name: Allow connections to custom port
+         ^ column 7
+
+failed: [localhost] (item=80) => {"ansible_loop_var": "item", "changed": false, "item": 80, "msg": "Failed to import the required Python library (policycoreutils-python) on <HOST>'s Python /usr/bin/python3.13. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+failed: [localhost] (item=443) => {"ansible_loop_var": "item", "changed": false, "item": 443, "msg": "Failed to import the required Python library (policycoreutils-python) on <HOST>'s Python /usr/bin/python3.13. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

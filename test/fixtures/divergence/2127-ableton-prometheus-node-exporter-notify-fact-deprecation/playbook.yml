@@ -1,0 +1,22 @@
+---
+# ableton.prometheus_node_exporter's tasks/debian/install-package-apt.yml
+# notifying task: its `notify:` is a template reading the top-level
+# ansible_service_mgr fact. Real post-validates a task's notify list with the
+# task, before the module runs, so the read prints the INJECT_FACTS_AS_VARS
+# block Origin'd at the notify value token - even when the copy ends up
+# unchanged and nothing is notified. The apt install in the role's file is a
+# real-host step the in-process corpus cannot run and is left out; the copy
+# task, its notify and the file it lives in are the role's own.
+- hosts: local
+  gather_facts: true
+  # pre_tasks run before roles:, so the role's copy finds its destination
+  # already correct and reports ok - the shape the round's warm phase had.
+  pre_tasks:
+    - name: seed the destination the role's task leaves behind
+      ansible.builtin.copy:
+        dest: "{{ playbook_dir }}/prometheus-node-exporter.default"
+        content: "ARGS=' --web.listen-address=:9100'"
+        mode: "0644"
+      check_mode: false
+  roles:
+    - ableton.prometheus_node_exporter

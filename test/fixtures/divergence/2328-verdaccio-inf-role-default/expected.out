@@ -1,0 +1,19 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Show the role's auth defaults] *******************************************
+ok: [localhost] => {
+    "verdaccio_auth": {
+        "htpasswd": {
+            "file": "/home/verdaccio/verdaccio/htpasswd",
+            "max_users": "+inf"
+        }
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

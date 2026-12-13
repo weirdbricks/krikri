@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create the source tree] **************************************************
+changed: [localhost] => (item=src_tree)
+changed: [localhost] => (item=src_tree/sub)
+
+TASK [Seed the source files] ***************************************************
+changed: [localhost] => (item={'content': 'a\n', 'dest': 'src_tree/a.txt'})
+changed: [localhost] => (item={'content': 'b\n', 'dest': 'src_tree/sub/b.txt'})
+
+TASK [copy #1 check-mode tree copy] ********************************************
+changed: [localhost]
+
+TASK [Stat the dest after the check-mode run] **********************************
+ok: [localhost]
+
+TASK [Report what check mode left behind] **************************************
+ok: [localhost] => {
+    "msg": "dest_tree exists after --check: False"
+}
+
+TASK [copy #2 real tree copy] **************************************************
+changed: [localhost]
+
+TASK [Stat every directory the copy created] ***********************************
+ok: [localhost] => (item=dest_tree)
+ok: [localhost] => (item=dest_tree/src_tree)
+ok: [localhost] => (item=dest_tree/src_tree/sub)
+
+TASK [Report the created directory modes] **************************************
+ok: [localhost] => {
+    "msg": [
+        "0700",
+        "0700",
+        "0700"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

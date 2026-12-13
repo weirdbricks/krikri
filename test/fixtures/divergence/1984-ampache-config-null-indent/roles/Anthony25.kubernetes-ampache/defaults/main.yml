@@ -1,0 +1,47 @@
+---
+
+kubernetes_ampache_image: "anthony25/ampache-fpm:4.1.1"
+kubernetes_ampache_nginx_image: "nginx:1.18.0-alpine"
+
+kubernetes_ampache_namespace: "default"
+kubernetes_ampache_deployment: "ampache-deployment"
+kubernetes_ampache_app: "ampache"
+kubernetes_ampache_configmap: "ampache"
+kubernetes_ampache_service: "ampache"
+
+kubernetes_ampache_node_selector: {}
+kubernetes_ampache_replicas: 1
+kubernetes_ampache_revision_history: 1
+
+kubernetes_ampache_deployment_labels: {}
+kubernetes_ampache_deployment_annotations: {}
+
+kubernetes_ampache_resources:
+  limits:
+    memory: "1Gi"
+  requests:
+    memory: "256Mi"
+
+kubernetes_ampache_nginx_resources:
+  limits:
+    memory: "256Mi"
+  requests:
+    memory: "128Mi"
+
+kubernetes_ampache_quick_cron_period: "0 */6 * * *"
+kubernetes_ampache_complete_cron_period: "0 5 */7 * *"
+
+kubernetes_ampache_music_volumes:
+  data-volume:
+    definition:
+
+kubernetes_ampache_setup_ingress: false
+kubernetes_ampache_ingress:
+  name: "ampache-ingress"
+  host: "ampache.example.com"
+  annotations:
+  tls:
+
+kubernetes_ampache_config:
+
+# vim: set ts=2 sw=2:

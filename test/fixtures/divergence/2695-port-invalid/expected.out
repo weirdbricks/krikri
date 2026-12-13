@@ -1,0 +1,84 @@
+
+PLAY [local] *******************************************************************
+
+TASK [play port invalid] *******************************************************
+[ERROR]: Task failed: Error processing keyword 'port': The value 'abc' could not be converted to 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   port: abc
+8   tasks:
+9     - name: play port invalid
+        ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'port'.
+Origin: <WORK>/playbook.yml:7:9
+
+5 - hosts: local
+6   gather_facts: false
+7   port: abc
+          ^ column 9
+
+<<< caused by >>>
+
+The value 'abc' could not be converted to 'int'.
+Origin: <WORK>/playbook.yml:7:9
+
+5 - hosts: local
+6   gather_facts: false
+7   port: abc
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error processing keyword 'port': The value 'abc' could not be converted to 'int'."}
+...ignoring
+
+PLAY [local] *******************************************************************
+
+TASK [skipped invalid] *********************************************************
+skipping: [localhost]
+
+TASK [inside invalid block] ****************************************************
+[ERROR]: Task failed: Error processing keyword 'port': The value '22.5' could not be converted to 'int'.
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:11
+
+25       ignore_errors: true
+26       block:
+27         - name: inside invalid block
+             ^ column 11
+
+<<< caused by >>>
+
+Error processing keyword 'port'.
+Origin: <WORK>/playbook.yml:24:13
+
+22
+23     - name: block port invalid
+24       port: "22.5"
+               ^ column 13
+
+<<< caused by >>>
+
+The value '22.5' could not be converted to 'int'.
+Origin: <WORK>/playbook.yml:24:13
+
+22
+23     - name: block port invalid
+24       port: "22.5"
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Error processing keyword 'port': The value '22.5' could not be converted to 'int'."}
+...ignoring
+
+TASK [after block] *************************************************************
+ok: [localhost] => {
+    "msg": "AFTER"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=2   
+

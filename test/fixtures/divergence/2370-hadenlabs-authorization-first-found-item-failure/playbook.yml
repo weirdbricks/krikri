@@ -1,0 +1,12 @@
+# hadenlabs.authorization on Ubuntu: the role ships vars/Debian.yml (capital
+# D) and vars/main.yml but no lowercase vars/debian.yml, so with_first_found
+# falls through to main.yml and the include_vars: statement then misses. The
+# fact the statement templates is supplied as a play var so the case needs no
+# fact gathering.
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    ansible_os_family: Debian
+  roles:
+    - hadenlabs.authorization

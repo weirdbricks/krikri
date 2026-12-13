@@ -1,0 +1,30 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Fetch over http with timeout 0] ******************************************
+[ERROR]: Task failed: Module failed: Request failed: <urlopen error [Errno 115] Operation now in progress>
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: Fetch over http with timeout 0
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "dest": "<WORK>/out.txt", "elapsed": 0, "msg": "Request failed: <urlopen error [Errno 115] Operation now in progress>", "url": "http://127.0.0.1:18474/src.txt"}
+...ignoring
+
+TASK [Fetch over ftp with timeout 0] *******************************************
+[ERROR]: Task failed: Module failed: Non-blocking socket (timeout=0) is not supported
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: Fetch over ftp with timeout 0
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Non-blocking socket (timeout=0) is not supported", "status": -1, "url": "ftp://127.0.0.1:18473/x.txt"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

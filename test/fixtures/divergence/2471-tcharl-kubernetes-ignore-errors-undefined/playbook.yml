@@ -1,0 +1,19 @@
+---
+# tcharl.kubernetes' roles/tcharl.kubernetes/tasks/setup-Debian.yml task,
+# verbatim: its ignore_errors: names an undefined
+# `kubernetes_apt_ignore_key_error`, which ansible post-validates BEFORE
+# the apt module runs.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Ensure dependencies are installed.
+      apt:
+        name:
+          - apt-transport-https
+          - ca-certificates
+          - python3-debian
+          - cri-tools
+        state: present
+      register: add_repository_key
+      ignore_errors: "{{ kubernetes_apt_ignore_key_error }}"

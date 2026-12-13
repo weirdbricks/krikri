@@ -1,0 +1,14 @@
+---
+# tasks/setup_env.yml:3-6 verbatim, from the role's "Load os specific
+# variables" include.
+- name: "[ENV] controls nextcloud_trusted_domain type"
+  ansible.builtin.fail:
+    msg: "New versions require nextcloud_trusted_domain to be declared as a list."
+  when: nextcloud_trusted_domain is string
+
+# Stands in for the role's db-password tasks, which consume the same value
+# through `nextcloud_instance_name` in a lookup path. The loop that follows
+# in the role installs packages, so it cannot run in-process.
+- name: "[ENV] - Read the trusted domain"
+  ansible.builtin.debug:
+    msg: "{{ nextcloud_instance_name }}"

@@ -1,0 +1,616 @@
+
+PLAY [Krikri-playbook-generator: openssl_csr #2654] ****************************
+
+TASK [Openssl_csr check mode #2654] ********************************************
+changed: [localhost]
+
+TASK [Dump check mode] *********************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": true,
+        "diff": {
+            "after": {},
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/check-mode.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/absent.key",
+        "subject": [
+            [
+                "CN",
+                "check.example.com"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:check.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr #2654] *******************************************************
+changed: [localhost]
+
+TASK [Dump first run] **********************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": true,
+        "diff": {
+            "after": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBGCD29uZS5leGFtcGxlLmNvbQ=="
+                    }
+                },
+                "key_usage": null,
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": null,
+                "name_constraints_permitted": null,
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "one.example.com"
+                },
+                "subject_alt_name": [
+                    "DNS:one.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": null,
+                "subject_ordered": [
+                    [
+                        "commonName",
+                        "one.example.com"
+                    ]
+                ]
+            },
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/one.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/privatekey.pem",
+        "subject": [
+            [
+                "CN",
+                "one.example.com"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:one.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr #2654 again] *************************************************
+ok: [localhost]
+
+TASK [Dump second run] *********************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": false,
+        "diff": {
+            "after": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBGCD29uZS5leGFtcGxlLmNvbQ=="
+                    }
+                },
+                "key_usage": null,
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": null,
+                "name_constraints_permitted": null,
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "one.example.com"
+                },
+                "subject_alt_name": [
+                    "DNS:one.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": null,
+                "subject_ordered": [
+                    [
+                        "commonName",
+                        "one.example.com"
+                    ]
+                ]
+            },
+            "before": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBGCD29uZS5leGFtcGxlLmNvbQ=="
+                    }
+                },
+                "key_usage": null,
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": null,
+                "name_constraints_permitted": null,
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "one.example.com"
+                },
+                "subject_alt_name": [
+                    "DNS:one.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": null,
+                "subject_ordered": [
+                    [
+                        "commonName",
+                        "one.example.com"
+                    ]
+                ]
+            }
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/one.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/privatekey.pem",
+        "subject": [
+            [
+                "CN",
+                "one.example.com"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:one.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr extensions #2654] ********************************************
+changed: [localhost]
+
+TASK [Dump extensions] *********************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": true,
+        "diff": {
+            "after": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.14": {
+                        "critical": false,
+                        "value": "BBQKaQovRxlyn+aHAh7w/Yk5IiDJPQ=="
+                    },
+                    "2.5.29.15": {
+                        "critical": false,
+                        "value": "AwIDiA=="
+                    },
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBGCD2V4dC5leGFtcGxlLmNvbQ=="
+                    },
+                    "2.5.29.30": {
+                        "critical": false,
+                        "value": "MCSgEDAOggwuZXhhbXBsZS5jb22hEDAOgQwuZXhhbXBsZS5vcmc="
+                    }
+                },
+                "key_usage": [
+                    "Digital Signature",
+                    "Key Agreement"
+                ],
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": [
+                    "email:.example.org"
+                ],
+                "name_constraints_permitted": [
+                    "DNS:.example.com"
+                ],
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "ext.example.com"
+                },
+                "subject_alt_name": [
+                    "DNS:ext.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": "0a:69:0a:2f:47:19:72:9f:e6:87:02:1e:f0:fd:89:39:22:20:c9:3d",
+                "subject_ordered": [
+                    [
+                        "commonName",
+                        "ext.example.com"
+                    ]
+                ]
+            },
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/extensions.csr",
+        "keyUsage": [
+            "Digital Signature",
+            "Key Agreement"
+        ],
+        "name_constraints_excluded": [
+            "email:.example.org"
+        ],
+        "name_constraints_permitted": [
+            "DNS:.example.com"
+        ],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/privatekey.pem",
+        "subject": [
+            [
+                "CN",
+                "ext.example.com"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:ext.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr subject string #2654] ****************************************
+changed: [localhost]
+
+TASK [Dump subject string] *****************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": true,
+        "diff": {
+            "after": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBCCDmt2LmV4YW1wbGUuY29t"
+                    }
+                },
+                "key_usage": null,
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": null,
+                "name_constraints_permitted": null,
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "kv.example.com",
+                    "organizationName": "example.org"
+                },
+                "subject_alt_name": [
+                    "DNS:kv.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": null,
+                "subject_ordered": [
+                    [
+                        "commonName",
+                        "kv.example.com"
+                    ],
+                    [
+                        "organizationName",
+                        "example.org"
+                    ]
+                ]
+            },
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/subject.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/privatekey.pem",
+        "subject": [
+            [
+                "CN",
+                "kv.example.com"
+            ],
+            [
+                "O",
+                "example.org"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:kv.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr absent #2654] ************************************************
+ok: [localhost]
+
+TASK [Dump absent] *************************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": false,
+        "csr": null,
+        "diff": {
+            "after": {},
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/none.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": null,
+        "subject": [],
+        "subjectAltName": null
+    }
+}
+
+TASK [Openssl_csr unknown key usage #2654] *************************************
+[ERROR]: Task failed: Module failed: Unknown key usage "krikri-bogus-usage"
+Origin: <WORK>/playbook.yml:87:7
+
+85         msg: "{{ kpg_absent }}"
+86
+87     - name: 'Openssl_csr unknown key usage #2654'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unknown key usage \"krikri-bogus-usage\""}
+...ignoring
+
+TASK [Dump unknown key usage] **************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Unknown key usage \"krikri-bogus-usage\""
+    }
+}
+
+TASK [Openssl_csr spaced SAN entry #2654] **************************************
+[ERROR]: Task failed: Module failed: Cannot parse Subject Alternative Name " DNS:b.example.com" (potentially unsupported by cryptography backend)
+Origin: <WORK>/playbook.yml:101:7
+
+ 99         msg: "{{ kpg_bad_usage }}"
+100
+101     - name: 'Openssl_csr spaced SAN entry #2654'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Cannot parse Subject Alternative Name \" DNS:b.example.com\" (potentially unsupported by cryptography backend)"}
+...ignoring
+
+TASK [Dump spaced SAN entry] ***************************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Cannot parse Subject Alternative Name \" DNS:b.example.com\" (potentially unsupported by cryptography backend)"
+    }
+}
+
+TASK [Openssl_csr subject_ordered #2654] ***************************************
+changed: [localhost]
+
+TASK [Dump subject_ordered] ****************************************************
+ok: [localhost] => {
+    "msg": {
+        "basicConstraints": null,
+        "changed": true,
+        "diff": {
+            "after": {
+                "authority_cert_issuer": null,
+                "authority_cert_serial_number": null,
+                "authority_key_identifier": null,
+                "basic_constraints": null,
+                "basic_constraints_critical": false,
+                "can_parse_csr": true,
+                "extended_key_usage": null,
+                "extended_key_usage_critical": false,
+                "extensions_by_oid": {
+                    "2.5.29.17": {
+                        "critical": false,
+                        "value": "MBWCE29yZGVyZWQuZXhhbXBsZS5jb20="
+                    }
+                },
+                "key_usage": null,
+                "key_usage_critical": false,
+                "name_constraints_critical": false,
+                "name_constraints_excluded": null,
+                "name_constraints_permitted": null,
+                "ocsp_must_staple": null,
+                "ocsp_must_staple_critical": false,
+                "public_key": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmhO0wX4RWR8E83jpw1QO\n6DFbveRR1ue0ktcyKy8kn8FQy67QLAKw7Y+OEgZTwEP2rorpXnfDD8Wp42HxBI5J\nUr/yh+gJ/IO55+QXS0k1VC/Ln6RPPUei2G2aZ2Mq6Rv6eo9cGbnLEaOpyKYqJIbW\nRWRfSim6VHc8iU/K2DSwGvQsQ1eGlLS5wjMzvWalhbo6riOD36Rmd8x30B2iwr9g\n/S3/HRvPxympIGDQu/wF0gbmNmYXYY/s/yzanIDUAIo1O1hN8yWhJaG9Rq2ypIOh\nYG8B2R2VAt5gu6dH7eOvQtgUTSDBLSjufpW6HOgvoVYHa8uwz8ugPlwFGqIMbzQ3\nAwIDAQAB\n-----END PUBLIC KEY-----\n",
+                "public_key_data": {
+                    "exponent": 65537,
+                    "modulus": 19450416393742344527669089824155408835201475397359205652344689945812292228352502627621281735087214315793850358682942126089449720832669739790722257062436735058199596271691336965976023687787416833467602526597553987835974695855910403003915860290099586369596342335305159393333910504381910343346674194939865125714758181958397898777116218121945250877536369981893484616259397130968783450804016023747143964884391208519738768847390185305918119116880877792695703697256888075746930547526737339082364654119339418705511912554889196981777539940554059503086643252401746489517173755655551608454312141292191038738131425995644055336707,
+                    "size": 2048
+                },
+                "public_key_fingerprints": {
+                    "sha256": "0e:18:48:0b:6d:0c:00:fc:3b:96:ac:33:1f:35:8c:6b:33:a9:2f:88:43:2c:03:c9:43:4e:bb:81:a1:f0:09:f3"
+                },
+                "public_key_type": "RSA",
+                "signature_valid": true,
+                "subject": {
+                    "commonName": "ordered.example.com",
+                    "organizationName": "Example"
+                },
+                "subject_alt_name": [
+                    "DNS:ordered.example.com"
+                ],
+                "subject_alt_name_critical": false,
+                "subject_key_identifier": null,
+                "subject_ordered": [
+                    [
+                        "organizationName",
+                        "Example"
+                    ],
+                    [
+                        "commonName",
+                        "ordered.example.com"
+                    ]
+                ]
+            },
+            "before": {}
+        },
+        "extendedKeyUsage": null,
+        "failed": false,
+        "filename": "<WORK>/ordered.csr",
+        "keyUsage": null,
+        "name_constraints_excluded": [],
+        "name_constraints_permitted": [],
+        "ocspMustStaple": false,
+        "privatekey": "<WORK>/privatekey.pem",
+        "subject": [
+            [
+                "O",
+                "Example"
+            ],
+            [
+                "CN",
+                "ordered.example.com"
+            ]
+        ],
+        "subjectAltName": [
+            "DNS:ordered.example.com"
+        ]
+    }
+}
+
+TASK [Openssl_csr subject_ordered with a named subject field #2654] ************
+[ERROR]: Task failed: Module failed: subject_ordered cannot be combined with any other subject field
+Origin: <WORK>/playbook.yml:126:7
+
+124         msg: "{{ kpg_ordered }}"
+125
+126     - name: 'Openssl_csr subject_ordered with a named subject field #2654'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "subject_ordered cannot be combined with any other subject field"}
+...ignoring
+
+TASK [Dump subject_ordered conflict] *******************************************
+ok: [localhost] => {
+    "msg": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "subject_ordered cannot be combined with any other subject field"
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

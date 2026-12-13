@@ -1,0 +1,64 @@
+# lineinfile under --check: its diff payload's SHAPE and its content text
+# (issue #2652).
+#
+# Two distinct shapes real lineinfile produces here, both lost by krikri:
+#
+# 1. present()'s check-mode early exit. When --check and the destination still
+#    does not exist (`create: true`, nothing written), real returns BEFORE
+#    check_file_attrs and hands back `diff` as that SINGLE content dict -
+#    not the usual [content, file-attributes] list.
+# 2. An UNCHANGED task still carries the whole file text in the content
+#    entry's before/after under --diff: only the attributes entry is gated on
+#    an actual attribute change, the content text is gated on module._diff
+#    alone. krikri gated the whole payload on `changed`, so an already-correct
+#    run reported "" / "" where real reports the file twice.
+#
+# The mode-drift task pins the attributes entry under --check too (real
+# records the pending change without applying it).
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # The case runs under --check and <WORK> is a fresh copy of this case
+    # directory, so seed the target for real with an explicit mode: the
+    # transcript must not encode the recording host's umask (the sibling
+    # attribute-diff-entry case uses the same seed pattern).
+    - name: Seed the target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\nbeta\n"
+        dest: '{{ playbook_dir }}/existing.txt'
+        mode: '0644'
+      check_mode: false
+
+    - name: 'lineinfile #1 already correct, --diff'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/existing.txt'
+        line: alpha
+      register: unchanged
+
+    - name: Dump unchanged
+      ansible.builtin.debug:
+        msg: "{{ unchanged | to_json }}"
+
+    - name: 'lineinfile #2 create: true on a missing file, --check'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/created.txt'
+        line: alpha
+        create: true
+      register: created
+
+    - name: Dump created
+      ansible.builtin.debug:
+        msg: "{{ created | to_json }}"
+
+    - name: 'lineinfile #3 pending mode drift, --check'
+      ansible.builtin.lineinfile:
+        path: '{{ playbook_dir }}/existing.txt'
+        line: alpha
+        mode: '0600'
+      register: mode_drift
+
+    - name: Dump mode drift
+      ansible.builtin.debug:
+        msg: "{{ mode_drift | to_json }}"

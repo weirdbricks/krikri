@@ -1,0 +1,43 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [ansibleguy.linux_users : Group | Update groups to include nested members] ***
+skipping: [localhost]
+
+TASK [ansibleguy.linux_users : Group | Adding groups] **************************
+skipping: [localhost]
+
+TASK [ansibleguy.linux_users : Group | Removing groups] ************************
+skipping: [localhost]
+
+TASK [ansibleguy.linux_users : User | Setting distro-vars] *********************
+skipping: [localhost]
+
+TASK [ansibleguy.linux_users : User | Adding users] ****************************
+skipping: [localhost]
+
+TASK [ansibleguy.linux_users : User | Removing users] **************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=6    rescued=0    ignored=0   
+
+[WARNING]: Found variable using reserved name 'name'.
+Origin: <WORK>/roles/ansibleguy.linux_users/tasks/debian/user.yml:11:5
+
+ 9   vars:
+10     user: "{{ defaults_user | combine(user_item.value, recursive=true) }}"
+11     name: "{{ user_item.key }}"
+       ^ column 5
+
+[WARNING]: Found variable using reserved name 'name'.
+Origin: <WORK>/roles/ansibleguy.linux_users/tasks/debian/user.yml:28:5
+
+26   vars:
+27     user: "{{ defaults_user | combine(user_item.value, recursive=true) }}"
+28     name: "{{ user_item.key }}"
+       ^ column 5
+

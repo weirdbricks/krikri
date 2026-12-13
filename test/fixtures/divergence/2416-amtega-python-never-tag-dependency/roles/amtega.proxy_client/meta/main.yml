@@ -1,0 +1,34 @@
+---
+# Role dependencies
+
+galaxy_info:
+  role_name: proxy_client
+  namespace: amtega
+  author: Juan Antonio Valiño García
+  description: Setup proxy client environment variables
+  company: AMTEGA - Xunta de Galicia
+  license: GPLv3 or EUPL
+  min_ansible_version: "2.10"
+  platforms:
+    - name: EL
+      versions:
+        - "6"
+        - "7"
+        - "8"
+    - name: Fedora
+      versions:
+        - "34"
+        - "35"
+  galaxy_tags:
+    - system
+    - http
+    - proxy
+    - client
+
+dependencies:
+  - role: amtega.check_platform
+    vars:
+      check_platform_distributions:
+        centos: 6
+        fedora: 34
+        redhat: 6

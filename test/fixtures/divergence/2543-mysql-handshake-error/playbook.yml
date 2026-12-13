@@ -1,0 +1,73 @@
+---
+# A login the server refuses during the handshake (issue #2543's cluster:
+# mysql_db/#2543, mysql_query/#2573, mysql_info/#2564, mysql_user/#2575,
+# mysql_variables/#2578). Real's mysql_connect() is one call, so the
+# driver's OperationalError lands in the module's OWN connection-failure
+# fail_json with pymysql's `(errno, "message")` exception form as its tail;
+# krikri used to report the same server error through its generic
+# "MySQL error: ..." statement shape because its driver raises the same
+# PacketError for a rejected handshake and for a failing statement.
+#
+# Why a fake session: the divergence is entirely about how a rejected
+# login is worded, so the case only needs a server that answers the
+# handshake response with ERR 1045. The corpus has no MySQL, and a fixed
+# TCP port would collide across parallel shards; the helper writes its
+# socket path into the scratch tree, which also keeps the path out of the
+# transcript.
+#
+# mysql_info is deliberately NOT in this case: its wrapper names the
+# connector version the TARGET's Python has installed ("using pymysql
+# 1.2.3"), so a recording would pin this box's PyMySQL build and fail on
+# any host with a different one (same reasoning as 1961). Its wording -
+# and the login_db it now hands the handshake - is pinned by
+# test/unit/mysql_handshake_failure_test.cr.
+#
+# No config_file is passed, so mysql_db/mysql_variables take their
+# os.path.exists(config_file) branch and name the missing option file,
+# while mysql_query/mysql_user blame the credentials: both shapes of the
+# wrapper ride in one transcript.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: serve sessions that reject the login on a UNIX socket
+      ansible.builtin.shell: |
+        setsid python3 {{ playbook_dir }}/serve_reject.py {{ playbook_dir }}/serve.path >/dev/null 2>&1 </dev/null &
+        for i in $(seq 1 200); do [ -s {{ playbook_dir }}/serve.path ] && break; sleep 0.05; done
+        cat {{ playbook_dir }}/serve.path
+      changed_when: false
+      register: served
+
+    - name: mysql_db with a rejected login
+      ansible.mysql.mysql_db:
+        login_unix_socket: "{{ served.stdout | trim }}"
+        login_user: kpguser
+        login_password: kpgpass
+        name: krikridb
+      ignore_errors: true
+
+    - name: mysql_query with a rejected login
+      ansible.mysql.mysql_query:
+        login_unix_socket: "{{ served.stdout | trim }}"
+        login_user: kpguser
+        login_password: kpgpass
+        query: SELECT 1 AS kpg_q
+      ignore_errors: true
+
+    - name: mysql_user with a rejected login
+      ansible.mysql.mysql_user:
+        login_unix_socket: "{{ served.stdout | trim }}"
+        login_user: kpguser
+        login_password: kpgpass
+        name: kpguser
+        host: localhost
+        password: kpg-pass-1
+      ignore_errors: true
+
+    - name: mysql_variables with a rejected login
+      ansible.mysql.mysql_variables:
+        login_unix_socket: "{{ served.stdout | trim }}"
+        login_user: kpguser
+        login_password: kpgpass
+        variable: max_connections
+      ignore_errors: true

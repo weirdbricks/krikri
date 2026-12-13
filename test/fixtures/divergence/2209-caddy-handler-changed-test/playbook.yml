@@ -1,0 +1,28 @@
+---
+# samdoran.caddy (rocky, round29936662), the failing handler verbatim: the
+# role registers "Start and enable Caddy" as `service_start` and gates
+# "reload caddy" on `service_start | default({}) is not changed`. Under
+# --check the service task reports changed, so real ansible SKIPS the
+# handler; krikri's registered-result test read the filter CHAIN as a
+# variable name, found nothing, and ran it.
+#
+# The registering task is a `file:` on a throwaway directory rather than
+# the role's `service:` (a case may not touch host state), and the handler
+# body is a `debug:` so the only observable difference is whether the
+# handler runs at all. Both keep the role's own naming, notification and
+# `when:` expression.
+- name: 'samdoran.caddy (trimmed to the handler gate)'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Start and enable Caddy
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/repro_service_state'
+        state: directory
+      register: service_start
+      notify: reload caddy
+  handlers:
+    - name: reload caddy
+      ansible.builtin.debug:
+        msg: handler ran
+      when: service_start | default({}) is not changed

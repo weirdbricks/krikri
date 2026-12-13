@@ -1,0 +1,55 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | get existing config] ***
+ok: [localhost]
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | add nics] ******
+changed: [localhost] => (item=wlo1)
+changed: [localhost] => (item=lo)
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | disable default routes] ***
+changed: [localhost]
+
+TASK [openmicroscopy.network-cloud-interfaces : network cloud | start new nics] ***
+[ERROR]: Task failed: A 'when' expression failed: Syntax error in template: No filter named 'changed'.
+
+Task failed.
+Origin: <WORK>/roles/openmicroscopy.network-cloud-interfaces/tasks/main.yml:32:3
+
+30     mode: 0755
+31
+32 - name: network cloud | start new nics
+     ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed: Syntax error in template: No filter named 'changed'.
+Origin: <WORK>/roles/openmicroscopy.network-cloud-interfaces/tasks/main.yml:34:9
+
+32 - name: network cloud | start new nics
+33   command: /usr/sbin/ifup {{ item.item }}
+34   when: "{{ item | changed }}"
+           ^ column 9
+
+failed: [localhost] (item={'changed': True, 'failed': False, 'diff': [], 'ansible_loop_var': 'item', 'item': 'wlo1'}) => {"ansible_loop_var": "item", "changed": false, "item": {"ansible_loop_var": "item", "changed": true, "diff": [], "failed": false, "item": "wlo1"}, "msg": "Task failed: A 'when' expression failed: Syntax error in template: No filter named 'changed'."}
+failed: [localhost] (item={'changed': True, 'failed': False, 'diff': [], 'ansible_loop_var': 'item', 'item': 'lo'}) => {"ansible_loop_var": "item", "changed": false, "item": {"ansible_loop_var": "item", "changed": true, "diff": [], "failed": false, "item": "lo"}, "msg": "Task failed: A 'when' expression failed: Syntax error in template: No filter named 'changed'."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Skipped '<WORK>/absent' path due to this access issue: '<WORK>/absent' is not a directory
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/openmicroscopy.network-cloud-interfaces/tasks/main.yml:19:15
+
+17        "/etc/sysconfig/network-scripts/ifcfg-" + item)
+18        | list | length) == 0
+19   with_items: >
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

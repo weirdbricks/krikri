@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ensure the crb repository is enabled on rockylinux & alma] ***************
+[ERROR]: Task failed: Module failed: /usr/bin/dnf was not found
+Origin: <WORK>/playbook.yml:20:7
+
+18     ansible_distribution_major_version: "9"
+19   tasks:
+20     - name: Ensure the crb repository is enabled on rockylinux & alma
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "/usr/bin/dnf was not found"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

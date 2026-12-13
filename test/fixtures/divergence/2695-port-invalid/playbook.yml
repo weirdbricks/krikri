@@ -1,0 +1,33 @@
+# Issue #2695: `port:` is an int FieldAttribute, so a value ansible's
+# int conversion refuses fails the task it reaches (the play's value is
+# inherited into the task, which is where post-validation runs) - and a
+# task skipped by when: never validates it.
+- hosts: local
+  gather_facts: false
+  port: abc
+  tasks:
+    - name: play port invalid
+      ignore_errors: true
+      debug:
+        msg: PLAY
+
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: skipped invalid
+      port: 22.5
+      when: false
+      debug:
+        msg: SKIPPED
+
+    - name: block port invalid
+      port: "22.5"
+      ignore_errors: true
+      block:
+        - name: inside invalid block
+          debug:
+            msg: BLOCK
+
+    - name: after block
+      debug:
+        msg: AFTER

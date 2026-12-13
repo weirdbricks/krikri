@@ -1,0 +1,12 @@
+
+PLAY [APT - Install] ***********************************************************
+
+TASK [Set the package list the way gwerlas.system's facts.yml does] ************
+ok: [localhost]
+
+TASK [APT - Install] ***********************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

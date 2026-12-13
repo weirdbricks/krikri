@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # The issue's failing task: on a macOS controller real ansible-core
+    # execs /bin/echo (a Mach-O image) and reports rc 0, while krikri's
+    # ENOEXEC pre-check answered the Linux ELF shapes and failed it with
+    # "[Errno 8] Exec format error: b'/bin/echo'".
+    - name: Run a program through the command module
+      ansible.builtin.command: echo hi

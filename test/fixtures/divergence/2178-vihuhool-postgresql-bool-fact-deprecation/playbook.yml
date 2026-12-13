@@ -1,0 +1,8 @@
+---
+# vihuhool.postgresql (round 29936025): the role's own defaults, hba template
+# and the task whose render read them. The role's setup tasks install and
+# configure PostgreSQL, so this case keeps only the hba render.
+- hosts: local
+  gather_facts: true
+  roles:
+    - vihuhool.postgresql

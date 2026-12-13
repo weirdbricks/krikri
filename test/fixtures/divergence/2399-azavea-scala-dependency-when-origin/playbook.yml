@@ -1,0 +1,10 @@
+---
+# Issue #2399's play, adapted only to run against localhost: the round ran
+# `roles: [azavea.scala]` with become. azavea.scala's meta/main.yml dependency
+# entry is what diverged, and its `when:` fails before any module of either
+# role runs, so nothing on the host is touched.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - azavea.scala

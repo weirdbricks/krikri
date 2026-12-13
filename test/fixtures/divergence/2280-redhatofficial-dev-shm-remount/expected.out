@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Add noexec Option to /dev/shm: Ensure /dev/shm is mounted with noexec option] ***
+[ERROR]: Task failed: Module failed: Error mounting /: umount: /: must be superuser to unmount.
+
+Origin: <WORK>/playbook.yml:5:7
+
+3   tasks:
+4     # The role's failing task, with `path:` moved to / (see NOTES.md).
+5     - name: 'Add noexec Option to /dev/shm: Ensure /dev/shm is mounted with noexec option'
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error mounting /: umount: /: must be superuser to unmount.\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

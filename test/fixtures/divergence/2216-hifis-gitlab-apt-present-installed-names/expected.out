@@ -1,0 +1,14 @@
+
+PLAY [hifis.gitlab] ************************************************************
+
+TASK [Install GitLab Dependencies] *********************************************
+changed: [localhost]
+
+TASK [Show what apt-get was asked to install] **********************************
+ok: [localhost] => {
+    "gitlab_dependencies_result.stdout": "hello\n"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

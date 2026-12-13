@@ -1,0 +1,13 @@
+---
+# Runs buluma.debug's `debug: var=vars` task against one variable at a
+# time: the whole dict cannot be pinned in a transcript, but these are the
+# keys real printed and krikri omitted (#2284).
+- name: ansible_collection_name
+  ansible.builtin.debug:
+    var: ansible_collection_name
+- name: ansible_config_file
+  ansible.builtin.debug:
+    var: ansible_config_file
+- name: ansible_dependent_role_names
+  ansible.builtin.debug:
+    var: ansible_dependent_role_names

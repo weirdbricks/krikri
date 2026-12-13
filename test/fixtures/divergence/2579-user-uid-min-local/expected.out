@@ -1,0 +1,38 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [uid_min with local] ******************************************************
+[ERROR]: Task failed: Module failed: 'uid_min' can not be used with 'local'
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - name: uid_min with local
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "'uid_min' can not be used with 'local'"}
+...ignoring
+
+TASK [uid_max with local] ******************************************************
+[ERROR]: Task failed: Module failed: 'uid_max' can not be used with 'local'
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: uid_max with local
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "'uid_max' can not be used with 'local'"}
+...ignoring
+
+TASK [dump] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"'uid_min' can not be used with 'local'\"}",
+        "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"'uid_max' can not be used with 'local'\"}"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

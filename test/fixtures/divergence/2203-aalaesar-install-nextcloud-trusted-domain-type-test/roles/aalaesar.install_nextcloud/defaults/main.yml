@@ -1,0 +1,10 @@
+---
+# aalaesar.install_nextcloud's defaults/main.yml:39-41 verbatim: a list whose
+# members are still-templated fact reads.
+nextcloud_trusted_domain:
+  - "{{ ansible_fqdn }}"
+  - "{{ ansible_default_ipv4.address }}"
+
+# defaults/main.yml:47 verbatim - the value the role's db-password task
+# consumes.
+nextcloud_instance_name: "{{ nextcloud_trusted_domain | first }}"

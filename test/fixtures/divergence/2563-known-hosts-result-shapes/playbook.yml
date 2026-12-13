@@ -1,0 +1,89 @@
+---
+# known_hosts result-surface audit (issue #2563). Each task pins one shape
+# the module's own result/computation had wrong: the defaulted state's
+# position in the params echo, the alias spelling in it, an absent-without-
+# key host that is NOT in the file (real returns unchanged), an explicit
+# null key echo, text-mode newline normalization, `type: path`'s $VAR
+# expansion, and the bare check-mode result.
+- name: known_hosts result and computation shapes
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Add an entry with the default state
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/default-state"
+      register: default_state
+
+    - name: Default-state result
+      ansible.builtin.debug:
+        msg: "{{ default_state | to_json }}"
+
+    - name: Add an entry spelled through the host alias
+      ansible.builtin.known_hosts:
+        host: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/alias"
+      register: alias_only
+
+    - name: Alias result
+      ansible.builtin.debug:
+        msg: "{{ alias_only | to_json }}"
+
+    - name: Remove a host that is not in the file
+      ansible.builtin.known_hosts:
+        name: example.com
+        state: absent
+        path: "{{ playbook_dir }}/other-host"
+      register: absent_missing
+
+    - name: Absent-without-key result
+      ansible.builtin.debug:
+        msg: "{{ absent_missing | to_json }}"
+
+    - name: Remove with an explicit null key
+      ansible.builtin.known_hosts:
+        name: example.com
+        state: absent
+        key: null
+        path: "{{ playbook_dir }}/null-key"
+      register: null_key
+
+    - name: Null-key result
+      ansible.builtin.debug:
+        msg: "{{ null_key | to_json }}"
+
+    - name: Add an entry to a CRLF file
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/crlf"
+      register: crlf_file
+
+    - name: CRLF result
+      ansible.builtin.debug:
+        msg: "{{ crlf_file | to_json }}"
+
+    - name: Add an entry under an environment-variable path
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "$HOME/env-path"
+      register: env_path
+
+    - name: Environment-variable path result
+      ansible.builtin.debug:
+        msg: "{{ env_path | to_json }}"
+
+    - name: Check a new entry
+      ansible.builtin.known_hosts:
+        name: example.com
+        key: example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+        path: "{{ playbook_dir }}/check"
+      check_mode: true
+      register: checked
+
+    - name: Check-mode result
+      ansible.builtin.debug:
+        msg: "{{ checked | to_json }}"

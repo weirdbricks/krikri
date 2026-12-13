@@ -1,0 +1,212 @@
+# Issue #2578's live half: run this task file through real ansible-playbook
+# 2.21.6 and bin/krikri-playbook against a throwaway MySQL 8.4 (port 33306)
+# and MariaDB 11 (port 33307), as scripts/db_tests.sh's containers provide
+# them (root/krikri). Every task registers and dumps the full result, so
+# stdout must match byte for byte; reset the servers first
+# (`RESET PERSIST; SET GLOBAL max_connections=151; SET GLOBAL
+# long_query_time=10; SET GLOBAL sql_mode=DEFAULT;
+# SET GLOBAL innodb_file_per_table=ON; SET GLOBAL init_connect='';`).
+#
+# The in-process half of the case is 2578-mysql-variables-connection-args;
+# see its NOTES.md for what each probe pins.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    my: &my
+      login_host: 127.0.0.1
+      login_port: 33306
+      login_user: root
+      login_password: krikri
+    maria: &maria
+      login_host: 127.0.0.1
+      login_port: 33307
+      login_user: root
+      login_password: krikri
+  tasks:
+    - name: write the option file the empty-credentials probe reads
+      ansible.builtin.copy:
+        content: |
+          [client]
+          user=root
+          password=krikri
+        dest: /tmp/krikri-mysql-2578.cnf
+
+    - name: read a variable
+      community.mysql.mysql_variables:
+        variable: max_connections
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "read {{ r | to_json }}"}
+
+    - name: set an int (queries echo, prev_value)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 555
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "set_int {{ r | to_json }}"}
+
+    - name: set the same int again (no-op)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 555
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "noop_int {{ r | to_json }}"}
+
+    - name: set a string value (queries echo is unquoted)
+      community.mysql.mysql_variables:
+        variable: sql_mode
+        value: ANSI_QUOTES
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "set_string {{ r | to_json }}"}
+
+    - name: set a string with backslashes (driver escaping)
+      community.mysql.mysql_variables:
+        variable: init_connect
+        value: 'SET @x = "a\\b"'
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "set_backslash {{ r | to_json }}"}
+
+    - name: value with a Python-int underscore spelling
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: "1_000"
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "pus_underscore {{ r | to_json }}"}
+
+    - name: value 1.0 on an ON/OFF variable (numeric membership)
+      community.mysql.mysql_variables:
+        variable: innodb_file_per_table
+        value: "1.0"
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "bool_float {{ r | to_json }}"}
+
+    - name: value "oN" on an ON/OFF variable (case-sensitive membership)
+      community.mysql.mysql_variables:
+        variable: innodb_file_per_table
+        value: "oN"
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "bool_case {{ r | to_json }}"}
+
+    - name: non-finite value (PyMySQL escape_float rejection)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: "1e400"
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "nonfinite {{ r | to_json }}"}
+
+    - name: failed SET on an int variable (errno tuple)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: abc
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "set_fail_type {{ r | to_json }}"}
+
+    - name: failed SET on a read-only variable (errno tuple)
+      community.mysql.mysql_variables:
+        variable: version
+        value: "5.7"
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "set_fail_readonly {{ r | to_json }}"}
+
+    - name: persist a fresh value (always writes mysqld-auto.cnf)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 600
+        mode: persist
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "persist_new {{ r | to_json }}"}
+
+    - name: persist the same value (globallyand message)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 600
+        mode: persist
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "persist_same {{ r | to_json }}"}
+
+    - name: persist_only a fresh variable (prev_value=0)
+      community.mysql.mysql_variables:
+        variable: long_query_time
+        value: 3
+        mode: persist_only
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "persist_only_new {{ r | to_json }}"}
+
+    - name: persist_only the same value (already stored message)
+      community.mysql.mysql_variables:
+        variable: long_query_time
+        value: 3
+        mode: persist_only
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "persist_only_same {{ r | to_json }}"}
+
+    - name: persist_only a different value (prev_value is the persisted one)
+      community.mysql.mysql_variables:
+        variable: long_query_time
+        value: 4
+        mode: persist_only
+        <<: *my
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "persist_only_diff {{ r | to_json }}"}
+
+    - name: empty login_user with an option file (PyMySQL falls back to it)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        config_file: /tmp/krikri-mysql-2578.cnf
+        login_host: 127.0.0.1
+        login_port: 33306
+        login_user: ""
+        login_password: ""
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "empty_credentials {{ r | to_json }}"}
+
+    - name: persist on MariaDB (no performance_schema.persisted_variables)
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 600
+        mode: persist
+        <<: *maria
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "maria_persist {{ r | to_json }}"}
+
+    - name: persist_only on MariaDB
+      community.mysql.mysql_variables:
+        variable: max_connections
+        value: 600
+        mode: persist_only
+        <<: *maria
+      register: r
+      ignore_errors: true
+    - ansible.builtin.debug: {msg: "maria_persist_only {{ r | to_json }}"}

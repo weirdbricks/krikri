@@ -1,0 +1,33 @@
+---
+# Primexz.sp_utm_node_exporter's tasks/main.yml "Set permissions on node
+# exporter binary" (line 80) and "Create node exporter directories" (line
+# 50), both verbatim, with only the role's variables adapted: the round's
+# own `tar --strip-components=1` had left the binary sitting at
+# {{ node_exporter_home_dir }} instead of inside it, which is the shape
+# both tasks fail on. `copy:` stages the same file the extract task did.
+# ignore_errors on the first task only so one play reaches both.
+- name: Primexz.sp_utm_node_exporter
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    node_exporter_home_dir: "{{ playbook_dir }}/node_exporter"
+  tasks:
+    - name: Stage the binary where the role's extract task left it
+      ansible.builtin.copy:
+        content: "node exporter binary\n"
+        dest: "{{ node_exporter_home_dir }}"
+        mode: '0644'
+
+    - name: Set permissions on node exporter binary
+      ansible.builtin.file:
+        path: "{{ node_exporter_home_dir }}/node_exporter"
+        mode: '0755'
+      ignore_errors: true
+
+    - name: Create node exporter directories
+      ansible.builtin.file:
+        path: "{{ node_exporter_home_dir }}"
+        state: directory
+        mode: '0755'
+        force: true

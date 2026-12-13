@@ -1,0 +1,36 @@
+---
+# juju4.ipsumdump's "Focal | patch SIOCGSTAMP for latest kernel headers"
+# task (issue #2484), with the role's own patch file and the one source
+# file it edits. `src:` is a bare name resolved from the case's files/
+# directory, exactly like the role's, and basedir is the extracted
+# source tree the task patched on the host.
+- hosts: testhost
+  gather_facts: false
+  vars:
+    work: "{{ playbook_dir }}/work"
+  tasks:
+    - name: Ensure the extracted source tree exists
+      ansible.builtin.file:
+        path: "{{ work }}/src"
+        state: directory
+        mode: "0755"
+
+    - name: Lay down the kernel-header source the patch targets
+      ansible.builtin.copy:
+        src: fromdevice.cc
+        dest: "{{ work }}/src/fromdevice.cc"
+        mode: "0644"
+
+    - name: Focal | patch SIOCGSTAMP for latest kernel headers
+      ansible.posix.patch:
+        src: patch-src-fromdevice.cc
+        basedir: "{{ work }}"
+
+    - name: Show the patched call
+      ansible.builtin.command: grep -n SIOCGSTAMP "{{ work }}/src/fromdevice.cc"
+      changed_when: false
+
+    - name: Focal | patch SIOCGSTAMP for latest kernel headers
+      ansible.posix.patch:
+        src: patch-src-fromdevice.cc
+        basedir: "{{ work }}"

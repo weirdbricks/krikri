@@ -1,0 +1,19 @@
+# hspaans.fd's "Setting up directories" task (roles/hspaans.fd/tasks/main.yml:2),
+# the one that diverged in the real-host round. The role default `fd_directories`
+# is its own empty list; the task YAML is copied verbatim, only pinned to
+# localhost. See NOTES.md.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    fd_directories: []
+  tasks:
+    - name: Setting up directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner | default('root') }}"
+        group: "{{ item.group | default('root') }}"
+        mode: "{{ item.mode | default('0755') }}"
+      with_items:
+        - "{{ fd_directories }} "

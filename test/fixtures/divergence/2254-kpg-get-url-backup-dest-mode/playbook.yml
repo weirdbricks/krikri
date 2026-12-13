@@ -1,0 +1,26 @@
+---
+# krikri-playbook-generator seed=1796255565, multi-task #3's get_url task
+# (issue #2254), run against a file:// source so the case needs no fixture
+# HTTP server. See NOTES.md for the adaptations.
+- name: 'Krikri-playbook-generator: multi-task #3'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed dest-0400.txt with a non-default mode, as the kpg fixture set does
+      ansible.builtin.copy:
+        content: 'stale kpg fixture content'
+        dest: "{{ playbook_dir }}/dest-0400.txt"
+        mode: '0640'
+    - name: 'Get_url #3.1'
+      ansible.builtin.get_url:
+        backup: true
+        dest: "{{ playbook_dir }}/dest-0400.txt"
+        force: true
+        timeout: 51
+        tmp_dest: "{{ playbook_dir }}"
+        unsafe_writes: false
+        url: "file://{{ playbook_dir }}/src2.txt"
+      register: kpg_task_1
+    - name: Report the mode the fetch left on the destination
+      ansible.builtin.debug:
+        msg: "dest mode={{ kpg_task_1.mode }}"

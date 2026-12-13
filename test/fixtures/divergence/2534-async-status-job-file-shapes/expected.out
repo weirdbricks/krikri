@@ -1,0 +1,60 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed an unparsable job file] *********************************************
+ok: [localhost]
+
+TASK [Poll the unparsable job] *************************************************
+ok: [localhost]
+
+TASK [Show the unparsable poll] ************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"finished\": false, \"ansible_job_id\": \"jseed.1\", \"started\": true, \"stdout\": \"\", \"stderr\": \"\", \"stdout_lines\": [], \"stderr_lines\": [], \"results_file\": \"/tmp/krikri-divergence-2534-async/jseed.1\"}"
+}
+
+TASK [Seed an int-finished job file] *******************************************
+ok: [localhost]
+
+TASK [Poll the finished job] ***************************************************
+changed: [localhost]
+
+TASK [Show the finished poll] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Value for result key 'finished' of type int was converted to bool.\"], \"finished\": true, \"msg\": \"\", \"rc\": 0, \"ansible_job_id\": \"jseed.1\", \"started\": true, \"stdout\": \"hi\\n\", \"stderr\": \"\", \"stdout_lines\": [\"hi\"], \"stderr_lines\": [], \"results_file\": \"/tmp/krikri-divergence-2534-async/jseed.1\", \"cmd\": \"echo hi\"}"
+}
+
+TASK [Poll an unknown job] *****************************************************
+[ERROR]: Task failed: Module failed: could not find job
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ r2 | to_json }}"
+38
+39     - name: Poll an unknown job
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_job_id": "jnever.9", "changed": false, "finished": true, "msg": "could not find job", "results_file": "/tmp/krikri-divergence-2534-async/jnever.9", "started": true, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [Show the unknown poll] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"finished\": true, \"msg\": \"could not find job\", \"ansible_job_id\": \"jnever.9\", \"started\": true, \"stdout\": \"\", \"stderr\": \"\", \"stdout_lines\": [], \"stderr_lines\": [], \"results_file\": \"/tmp/krikri-divergence-2534-async/jnever.9\"}"
+}
+
+TASK [Clean up the finished job] ***********************************************
+ok: [localhost]
+
+TASK [Show the cleanup] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"finished\": false, \"ansible_job_id\": \"jseed.1\", \"started\": false, \"stdout\": \"\", \"stderr\": \"\", \"stdout_lines\": [], \"stderr_lines\": [], \"erased\": \"/tmp/krikri-divergence-2534-async/jseed.1\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Value for result key 'finished' of type int was converted to bool.
+Origin: <unknown>
+
+1
+
+Values for result key 'finished' must be of type bool.
+

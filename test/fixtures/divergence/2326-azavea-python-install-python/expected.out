@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Install Python] **********************************************************
+[ERROR]: Task failed: Module failed: No package matching 'python' is available
+Origin: <WORK>/playbook.yml:13:7
+
+11     python_version: "2.7.5-5ubuntu3"
+12   tasks:
+13     - name: Install Python
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'python' is available"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

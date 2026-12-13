@@ -1,0 +1,3 @@
+---
+# The group of the backup user
+backup_group: '{{ backup_user }}'

@@ -1,0 +1,31 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [lineinfile] **************************************************************
+[ERROR]: Task failed: Module failed: Destination <WORK>/absent-hosts does not exist !
+Origin: <WORK>/playbook.yml:19:7
+
+17     dirsrv_hostname: testhost
+18   tasks:
+19     - lineinfile: dest={{ playbook_dir }}/absent-hosts regexp="^{{ ansible_default_ipv4.address }}" line="{{ ansib...
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Destination <WORK>/absent-hosts does not exist !", "rc": 257}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:19:19
+
+17     dirsrv_hostname: testhost
+18   tasks:
+19     - lineinfile: dest={{ playbook_dir }}/absent-hosts regexp="^{{ ansible_default_ipv4.address }}" line="{{ ansib...
+                     ^ column 19
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

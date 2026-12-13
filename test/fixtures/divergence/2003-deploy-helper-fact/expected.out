@@ -1,0 +1,36 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [initialize the deploy root and gather facts] *****************************
+changed: [localhost]
+
+TASK [create release directory] ************************************************
+changed: [localhost]
+
+TASK [finalize the deploy, removing the unfinished file and switching the symlink] ***
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:22:15
+
+20     - name: create release directory
+21       file:
+22         dest: "{{ deploy_helper.new_release_path }}"
+                 ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:28:18
+
+26       deploy_helper:
+27         path: "{{ nginxlog_exporter_root_dir }}"
+28         release: "{{ deploy_helper.new_release }}"
+                    ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

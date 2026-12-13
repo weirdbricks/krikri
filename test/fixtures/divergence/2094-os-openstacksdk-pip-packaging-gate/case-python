@@ -1,0 +1,9 @@
+#!/bin/sh
+# The target's Python for this case: pin the case directory ahead of every
+# other sys.path entry so the `packaging` and `pkg_resources` packages here
+# (stubs that raise the same ImportError a missing library does) are what the
+# module imports, whatever the machine actually has installed. pip.py fails
+# the task only when BOTH are unimportable, which is the state the round's
+# target reached after the role's own `setuptools: latest` step.
+here=$(dirname "$0")
+PYTHONPATH="$(cd "$here" && pwd)${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 "$@"

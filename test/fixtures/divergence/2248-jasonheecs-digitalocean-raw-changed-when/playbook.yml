@@ -1,0 +1,16 @@
+---
+# jasonheecs.digitalocean's tasks/debian.yml:7-10 verbatim (round
+# logs___1796247513, cold and warm alike). The role's own command is
+# `which python || sudo apt-get update && sudo apt-get install -qq -y
+# python-simplejson`; it is reduced here to a command that fails the same way
+# on the capture machine, because the divergence is the [ERROR] chain's
+# Action/Module segment - which only shows once the raw task has FAILED - and
+# the role's version installs packages (see NOTES.md).
+- name: Install Python 2.x
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Install Python 2.x
+      raw: bash -c 'echo E-no-such-package-python-simplejson 1>&2; exit 100'
+      register: python_check
+      changed_when: not python_check.stdout | search('/usr/bin/python')

@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [PRELIM | Split passwd entries] *******************************************
+ok: [localhost] => (item=gssproxy:x:997:994:gssproxy user:/:/sbin/nologin)
+ok: [localhost] => (item=root:x:0:0:root:/root:/bin/bash)
+
+TASK [MEDIUM | RHEL-09-411035 | PATCH | RHEL 9 system accounts must not have an interactive login shell.] ***
+ok: [localhost] => (item=gssproxy) => {
+    "msg": "shell: /usr/sbin/nologin"
+}
+skipping: [localhost] => (item=root) 
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

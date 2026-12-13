@@ -1,0 +1,8 @@
+#!/bin/sh
+# The target's Python for this case: pin the case directory ahead of every
+# other sys.path entry so its `cryptography` package (a stub reporting 3.2)
+# is what the module imports, no matter what the machine actually has
+# installed. The directory is made absolute so cryptography.__file__ is the
+# scratch path the transcript normalizes to <WORK>.
+here=$(dirname "$0")
+PYTHONPATH="$(cd "$here" && pwd)${PYTHONPATH:+:$PYTHONPATH}" exec /usr/bin/python3 "$@"

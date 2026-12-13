@@ -1,0 +1,15 @@
+# mdsketch.teleport v2.0.0's `tasks/auth_conf.yml`, entered the way the role
+# enters it (its `main.yml` includes the file once a teleport configuration
+# already exists), with the two `become: yes` keywords dropped so the copy
+# can read the case's own config file without root. The failing task is the
+# role's own YAML, verbatim (issue #2195).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    teleport_auth_token: ""
+    teleport_ca_pin: ""
+    teleport_config_path: "{{ playbook_dir }}/teleport.yaml"
+  tasks:
+    - name: "Save the precedent configuration"
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/mdsketch.teleport/tasks/auth_conf.yml"

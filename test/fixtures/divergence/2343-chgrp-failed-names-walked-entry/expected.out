@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [scaffold the tree to recurse into] ***************************************
+changed: [localhost]
+
+TASK [give it one entry whose target cannot be chgrp'd] ************************
+changed: [localhost]
+
+TASK [make adm group own /var/log on RedHat] ***********************************
+[ERROR]: Task failed: Module failed: chgrp failed
+Origin: <WORK>/playbook.yml:25:7
+
+23         state: link
+24
+25     - name: make adm group own /var/log on RedHat
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 0, "group": "root", "mode": "0444", "msg": "chgrp failed", "owner": "root", "path": "/proc/version", "size": 0, "state": "file", "uid": 0}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=2    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

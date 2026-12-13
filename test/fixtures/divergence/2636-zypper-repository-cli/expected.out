@@ -1,0 +1,466 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Zypper_repository #0] ****************************************************
+changed: [localhost]
+
+TASK [dump #0] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_0": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "python-devel",
+            "autorefresh": "0",
+            "enabled": "0",
+            "gpgcheck": "0",
+            "name": "python devel",
+            "priority": 20,
+            "url": "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/"
+        },
+        "state": "present"
+    }
+}
+
+TASK [Zypper_repository #2] ****************************************************
+ok: [localhost]
+
+TASK [dump #2] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_2": {
+        "changed": false,
+        "failed": false,
+        "repodata": {
+            "alias": "python-devel",
+            "autorefresh": "0",
+            "enabled": "0",
+            "gpgcheck": "0",
+            "name": "python devel",
+            "priority": 20,
+            "url": "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/"
+        },
+        "state": "present"
+    }
+}
+
+TASK [Zypper_repository #4] ****************************************************
+changed: [localhost]
+
+TASK [dump #4] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_4": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "python-devel",
+            "autorefresh": "0",
+            "enabled": "0",
+            "gpgcheck": "0",
+            "name": "python devel",
+            "priority": null,
+            "url": "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/"
+        },
+        "state": "present"
+    }
+}
+
+TASK [Zypper_repository #6] ****************************************************
+changed: [localhost]
+
+TASK [dump #6] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_6": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "python-devel",
+            "autorefresh": "1",
+            "enabled": "1",
+            "gpgcheck": "1",
+            "name": null,
+            "priority": null,
+            "url": "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/"
+        },
+        "state": "absent"
+    }
+}
+
+TASK [Zypper_repository #8] ****************************************************
+ok: [localhost]
+
+TASK [dump #8] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_8": {
+        "changed": false,
+        "failed": false,
+        "runrefresh": true
+    }
+}
+
+TASK [Zypper_repository #10] ***************************************************
+[ERROR]: Task failed: Module failed: Module option state=present requires repo
+Origin: <WORK>/playbook.yml:91:7
+
+89
+90     # The module's own guards, now that the binary probe has passed.
+91     - name: 'Zypper_repository #10'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Module option state=present requires repo"}
+...ignoring
+
+TASK [dump #10] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_10": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Module option state=present requires repo"
+    }
+}
+
+TASK [Zypper_repository #11] ***************************************************
+[ERROR]: Task failed: Module failed: Alias or repo parameter required when state=absent
+Origin: <WORK>/playbook.yml:101:7
+
+ 99         var: kpg_task_10
+100
+101     - name: 'Zypper_repository #11'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Alias or repo parameter required when state=absent"}
+...ignoring
+
+TASK [dump #11] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_11": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Alias or repo parameter required when state=absent"
+    }
+}
+
+TASK [Zypper_repository #12] ***************************************************
+[ERROR]: Task failed: Module failed: Incompatible option: 'name'. Do not use name when adding .repo files
+Origin: <WORK>/playbook.yml:111:7
+
+109         var: kpg_task_11
+110
+111     - name: 'Zypper_repository #12'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Incompatible option: 'name'. Do not use name when adding .repo files"}
+...ignoring
+
+TASK [dump #12] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_12": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Incompatible option: 'name'. Do not use name when adding .repo files"
+    }
+}
+
+TASK [Zypper_repository #13] ***************************************************
+[ERROR]: Task failed: Module failed: Name required when adding non-repo files.
+Origin: <WORK>/playbook.yml:124:7
+
+122     # A non-.repo URL with no name: the module refuses before any zypper run
+123     # beyond the version probe.
+124     - name: 'Zypper_repository #13'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Name required when adding non-repo files."}
+...ignoring
+
+TASK [dump #13] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_13": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Name required when adding non-repo files."
+    }
+}
+
+TASK [Zypper_repository #14] ***************************************************
+[ERROR]: Task failed: Module failed: Invalid format, .repo file could not be parsed
+Origin: <WORK>/playbook.yml:136:7
+
+134     # An unparseable .repo file, a .repo file with no baseurl, and a missing
+135     # one: the module's own three .repo failures.
+136     - name: 'Zypper_repository #14'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid format, .repo file could not be parsed"}
+...ignoring
+
+TASK [dump #14] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_14": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Invalid format, .repo file could not be parsed"
+    }
+}
+
+TASK [Zypper_repository #15] ***************************************************
+[ERROR]: Task failed: Module failed: No baseurl found in .repo file
+Origin: <WORK>/playbook.yml:146:7
+
+144         var: kpg_task_14
+145
+146     - name: 'Zypper_repository #15'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No baseurl found in .repo file"}
+...ignoring
+
+TASK [dump #15] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_15": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "No baseurl found in .repo file"
+    }
+}
+
+TASK [Zypper_repository #16] ***************************************************
+[ERROR]: Task failed: Module failed: Error opening .repo file from provided path
+Origin: <WORK>/playbook.yml:156:7
+
+154         var: kpg_task_15
+155
+156     - name: 'Zypper_repository #16'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Error opening .repo file from provided path"}
+...ignoring
+
+TASK [dump #16] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_16": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Error opening .repo file from provided path"
+    }
+}
+
+TASK [Zypper_repository #17] ***************************************************
+[ERROR]: Task failed: Module failed: More than one repo matched "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/": "[{'alias': 'python-devel', 'name': 'python devel', 'priority': '20', 'enabled': '0', 'autorefresh': '0', 'gpgcheck': '0', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}, {'alias': 'python-devel', 'name': 'python devel', 'priority': '50', 'enabled': '1', 'autorefresh': '1', 'gpgcheck': '1', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}]". Use overwrite_multiple to allow more than one repo to be overwritten
+Origin: <WORK>/playbook.yml:168:7
+
+166     # Two repositories match both the alias and the URL: without
+167     # overwrite_multiple the module refuses with its own message.
+168     - name: 'Zypper_repository #17'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "More than one repo matched \"http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/\": \"[{'alias': 'python-devel', 'name': 'python devel', 'priority': '20', 'enabled': '0', 'autorefresh': '0', 'gpgcheck': '0', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}, {'alias': 'python-devel', 'name': 'python devel', 'priority': '50', 'enabled': '1', 'autorefresh': '1', 'gpgcheck': '1', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}]\". Use overwrite_multiple to allow more than one repo to be overwritten"}
+...ignoring
+
+TASK [dump #17] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_17": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "More than one repo matched \"http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/\": \"[{'alias': 'python-devel', 'name': 'python devel', 'priority': '20', 'enabled': '0', 'autorefresh': '0', 'gpgcheck': '0', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}, {'alias': 'python-devel', 'name': 'python devel', 'priority': '50', 'enabled': '1', 'autorefresh': '1', 'gpgcheck': '1', 'url': 'http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/'}]\". Use overwrite_multiple to allow more than one repo to be overwritten"
+    }
+}
+
+TASK [Zypper_repository #21] ***************************************************
+changed: [localhost]
+
+TASK [dump #21] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_21": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "python-devel",
+            "autorefresh": "0",
+            "enabled": "0",
+            "gpgcheck": "0",
+            "name": "python devel",
+            "priority": 20,
+            "url": "http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/"
+        },
+        "state": "present"
+    }
+}
+
+TASK [Zypper_repository #18] ***************************************************
+[ERROR]: Task failed: Module failed: Zypper failed with rc 3
+Origin: <WORK>/playbook.yml:209:7
+
+207     # addrepo and refresh exiting non-zero: the check_rc=False and
+208     # check_rc=True failure shapes.
+209     - name: 'Zypper_repository #18'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Zypper failed with rc 3", "rc": 3, "repodata": {"alias": "oss", "autorefresh": "1", "enabled": "1", "gpgcheck": "1", "name": null, "priority": null, "url": "http://download.opensuse.org/distribution/leap/15.6/repo/oss/"}, "state": "present", "stderr": "", "stderr_lines": [], "stdout": "Specified repositories have been added:\n", "stdout_lines": ["Specified repositories have been added:"]}
+...ignoring
+
+TASK [dump #18] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_18": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Zypper failed with rc 3",
+        "rc": 3,
+        "repodata": {
+            "alias": "oss",
+            "autorefresh": "1",
+            "enabled": "1",
+            "gpgcheck": "1",
+            "name": null,
+            "priority": null,
+            "url": "http://download.opensuse.org/distribution/leap/15.6/repo/oss/"
+        },
+        "state": "present",
+        "stderr": "",
+        "stderr_lines": [],
+        "stdout": "Specified repositories have been added:\n",
+        "stdout_lines": [
+            "Specified repositories have been added:"
+        ]
+    }
+}
+
+TASK [Zypper_repository #19] ***************************************************
+[ERROR]: Task failed: Module failed: Repository 'python-devel' not found by its alias, number, or URI.
+Origin: <WORK>/playbook.yml:223:7
+
+221         var: kpg_task_18
+222
+223     - name: 'Zypper_repository #19'
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/fakebin/zypper --quiet --non-interactive refresh --force -r python-devel", "msg": "Repository 'python-devel' not found by its alias, number, or URI.", "rc": 4, "stderr": "Repository 'python-devel' not found by its alias, number, or URI.\n", "stderr_lines": ["Repository 'python-devel' not found by its alias, number, or URI."], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump #19] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_19": {
+        "changed": false,
+        "cmd": "<WORK>/fakebin/zypper --quiet --non-interactive refresh --force -r python-devel",
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Repository 'python-devel' not found by its alias, number, or URI.",
+        "rc": 4,
+        "stderr": "Repository 'python-devel' not found by its alias, number, or URI.\n",
+        "stderr_lines": [
+            "Repository 'python-devel' not found by its alias, number, or URI."
+        ],
+        "stdout": "",
+        "stdout_lines": []
+    }
+}
+
+TASK [Zypper_repository #20] ***************************************************
+changed: [localhost]
+
+TASK [dump #20] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_20": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "oss",
+            "autorefresh": "1",
+            "enabled": "1",
+            "gpgcheck": "0",
+            "name": null,
+            "priority": 30,
+            "url": "http://download.opensuse.org/distribution/leap/15.6/repo/oss/"
+        },
+        "state": "present",
+        "warnings": [
+            "Setting priority only available for zypper >= 1.12.25. Ignoring priority argument.",
+            "Enabling/disabling gpgcheck only available for zypper >= 1.6.2. Using zypper default value."
+        ]
+    }
+}
+
+TASK [Zypper_repository #22] ***************************************************
+changed: [localhost]
+
+TASK [dump #22] ****************************************************************
+ok: [localhost] => {
+    "kpg_task_22": {
+        "changed": true,
+        "failed": false,
+        "repodata": {
+            "alias": "zero-prio",
+            "autorefresh": "1",
+            "enabled": "1",
+            "gpgcheck": "1",
+            "name": null,
+            "priority": 0,
+            "url": "http://download.opensuse.org/distribution/leap/15.6/repo/oss/"
+        },
+        "state": "present"
+    }
+}
+
+TASK [recorded zypper argv] ****************************************************
+ok: [localhost]
+
+TASK [dump argv] ***************************************************************
+ok: [localhost] => {
+    "zypper_argv.stdout_lines": [
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--name] [python devel] [--priority] [20] [--disable] [--no-gpgcheck] [http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/] [python-devel]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--name] [python devel] [--disable] [--no-gpgcheck] [http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/] [python-devel]",
+        "[--quiet] [--non-interactive] [--gpg-auto-import-keys] [refresh] [--force] [-r] [python-devel]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [removerepo] [python-devel]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [refresh] [--force]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [removerepo] [http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/]",
+        "[--quiet] [--non-interactive] [removerepo] [http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--name] [python devel] [--priority] [20] [--disable] [--no-gpgcheck] [http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/] [python-devel]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--gpgcheck] [--refresh] [http://download.opensuse.org/distribution/leap/15.6/repo/oss/] [oss]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [refresh] [--force] [-r] [python-devel]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [removerepo] [http://download.opensuse.org/distribution/leap/15.6/repo/oss/]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--refresh] [http://download.opensuse.org/distribution/leap/15.6/repo/oss/] [oss]",
+        "[--version]",
+        "[--quiet] [--non-interactive] [--xmlout] [repos]",
+        "[--quiet] [--non-interactive] [addrepo] [--check] [--gpgcheck] [--refresh] [http://download.opensuse.org/distribution/leap/15.6/repo/oss/] [zero-prio]"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=38   changed=6    unreachable=0    failed=0    skipped=0    rescued=0    ignored=10  
+
+[WARNING]: Setting priority only available for zypper >= 1.12.25. Ignoring priority argument.
+[WARNING]: Enabling/disabling gpgcheck only available for zypper >= 1.6.2. Using zypper default value.

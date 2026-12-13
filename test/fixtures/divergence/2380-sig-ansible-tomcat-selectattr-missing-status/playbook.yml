@@ -1,0 +1,12 @@
+# sig-ansible.tomcat's own tasks/zip_install_fetch_hash_items.yml, reached on
+# a host with no Tomcat deployment yet (check mode: uri does not support it, so
+# the fetch loop registers skipped results that have no `status` at all).
+# tomcat_zip_url is the only variable those statements need from the role's
+# defaults.
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    tomcat_zip_url: "http://127.0.0.1:9/tomcat"
+  tasks:
+    - import_tasks: tasks/zip_install_fetch_hash_items.yml

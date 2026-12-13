@@ -1,0 +1,165 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [falsy msg is refilled with Ansible's Unknown-error brief] ****************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: falsy msg is refilled with Ansible's Unknown-error brief
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [dump the registered result] **********************************************
+ok: [localhost] => {
+    "r_empty": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Task failed: Action failed: Unknown error."
+    }
+}
+
+TASK [explicit null msg] *******************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:15:7
+
+13         var: r_empty
+14
+15     - name: explicit null msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [bool msg] ****************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19
+20     - name: bool msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [zero msg] ****************************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: zero msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [empty list msg] **********************************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29
+30     - name: empty list msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [failed_when false keeps the falsy msg] ***********************************
+ok: [localhost]
+
+TASK [dump the suppressed result] **********************************************
+ok: [localhost] => {
+    "r_fw": {
+        "changed": false,
+        "failed": false,
+        "failed_when_result": false,
+        "failed_when_suppressed_exception": "(traceback unavailable)",
+        "msg": ""
+    }
+}
+
+TASK [container leaves template natively] **************************************
+[ERROR]: Task failed: Action failed: ['x', 2, False, 'pre v post']
+Origin: <WORK>/playbook.yml:45:7
+
+43         var: r_fw
+44
+45     - name: container leaves template natively
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": ["x", 2, false, "pre v post"]}
+...ignoring
+
+TASK [block-tag-only leaf is None] *********************************************
+[ERROR]: Task failed: Action failed: [None]
+Origin: <WORK>/playbook.yml:50:7
+
+48       ignore_errors: true
+49
+50     - name: block-tag-only leaf is None
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": [null]}
+...ignoring
+
+TASK [mapping leaves template natively] ****************************************
+[ERROR]: Task failed: Action failed: {'a': 2, 'b': 'plain'}
+Origin: <WORK>/playbook.yml:55:7
+
+53       ignore_errors: true
+54
+55     - name: mapping leaves template natively
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": {"a": 2, "b": "plain"}}
+...ignoring
+
+TASK [multiline msg] ***********************************************************
+[ERROR]: Task failed: Action failed: line one
+line two
+
+Origin: <WORK>/playbook.yml:60:7
+
+58       ignore_errors: true
+59
+60     - name: multiline msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "line one\nline two\n"}
+...ignoring
+
+TASK [msg with control characters] *********************************************
+[ERROR]: Task failed: Action failed: tab	here
+newline "quoted" é
+Origin: <WORK>/playbook.yml:67:7
+
+65       ignore_errors: true
+66
+67     - name: msg with control characters
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "tab\there\nnewline \"quoted\" é"}
+...ignoring
+
+TASK [default msg] *************************************************************
+[ERROR]: Task failed: Action failed: Failed as requested from task
+Origin: <WORK>/playbook.yml:72:7
+
+70       ignore_errors: true
+71
+72     - name: default msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed as requested from task"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=11  
+

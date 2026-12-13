@@ -1,0 +1,21 @@
+#!/bin/sh
+# Stand-in for ufw, community.general.ufw's only external dependency. The case
+# pins the module's own command construction, result keys and wording; it must
+# not touch a real firewall, so every probe is answered from here (and the
+# `### tuple` grep in the module finds no rule files, which is the same
+# "no rules installed yet" state both engines then compare).
+case "$1" in
+  --version)
+    echo 'ufw 0.36.2'
+    ;;
+  status)
+    if [ "$2" = "numbered" ]; then
+      printf 'Status: inactive\n\n'
+    else
+      printf 'Status: inactive\n'
+    fi
+    ;;
+  *)
+    echo 'Rules updated'
+    ;;
+esac

@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [veselahouba.docker : Determine package name] *****************************
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/veselahouba.docker/tasks/main.yml:6:5
+
+4     _gpg_package: gpg
+5   when:
+6     (ansible_distribution == 'Debian' and ansible_distribution_major_version is version('9','>') or
+      ^ column 5
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

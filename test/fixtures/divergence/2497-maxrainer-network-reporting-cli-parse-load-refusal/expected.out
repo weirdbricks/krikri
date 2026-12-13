@@ -1,0 +1,21 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [maxrainer.network_reporting : include_tasks] *****************************
+skipping: [localhost]
+
+TASK [maxrainer.network_reporting : include_tasks] *****************************
+skipping: [localhost]
+
+TASK [maxrainer.network_reporting : include_tasks] *****************************
+[ERROR]: couldn't resolve module/action 'ansible.netcommon.cli_parse'. This often indicates a misspelling, missing collection, or incorrect module path.
+Origin: <WORK>/roles/maxrainer.network_reporting/tasks/inventories.yml:5:5
+
+3 - name: pyats parser
+4   block:
+5   - name: parse inventory  
+      ^ column 5
+

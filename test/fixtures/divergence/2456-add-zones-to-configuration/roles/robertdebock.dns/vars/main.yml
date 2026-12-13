@@ -1,0 +1,45 @@
+---
+# The primary/secondary/primaries indicator maps from robertdebock.dns 4.2.0's
+# vars/main.yml, verbatim (lines 65-91 of the role's file); the rest of that
+# file only derives host paths and service/owner names this case does not
+# reach (`dns_datadir`/`dns_confdir` come from the play's own vars instead).
+#
+# `dns_primary_indicator` is the value that leaked: it is itself an
+# unrendered template, read inside the template's `{% for zone in dns_zones %}`
+# body, so the renderer has to template this variable's own value at its use.
+
+# Some older distributions use "master" instead of "primary". This map sets the correct name used in named.conf
+_dns_primary_indicator:
+  default: primary
+  RedHat:
+    "8": master
+  Rocky:
+    "8": master
+  Ubuntu:
+    "18": master
+    "20": master
+dns_primary_indicator: "{{ _dns_primary_indicator[ansible_facts['distribution']][ansible_facts['distribution_major_version']] | default(_dns_primary_indicator['default']) }}"
+
+# Some older distributions use "slave" instead of "secondary". This map sets the correct name used in named.conf
+_dns_secondary_indicator:
+  default: secondary
+  RedHat:
+    "8": slave
+  Rocky:
+    "8": slave
+  Ubuntu:
+    "18": slave
+    "20": slave
+dns_secondary_indicator: "{{ _dns_secondary_indicator[ansible_facts['distribution']][ansible_facts['distribution_major_version']] | default(_dns_secondary_indicator['default']) }}"
+
+# Some older distributions use "masters" instead of "primaries". This map sets the correct name used in named.conf
+_dns_primaries_indicator:
+  default: primaries
+  RedHat:
+    "8": masters
+  Rocky:
+    "8": masters
+  Ubuntu:
+    "18": masters
+    "20": masters
+dns_primaries_indicator: "{{ _dns_primaries_indicator[ansible_facts['distribution']][ansible_facts['distribution_major_version']] | default(_dns_primaries_indicator['default']) }}"

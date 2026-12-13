@@ -1,0 +1,67 @@
+# include_vars: coverage (issue #2571). One play pins what real does for the
+# dir: form's own failures - unknown extension, a file that is not a dict, a
+# missing directory, a file given as the directory - each of which is the
+# ACTION's result (message + the files the walk had already loaded), not an
+# args-templating failure - and for `hash_behaviour: merge`, which keeps what
+# the named variable already held.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    named:
+      kept: from_play_vars
+      iv_dict:
+        play_only: yes
+  tasks:
+    - name: an unknown extension in the middle of the walk
+      include_vars:
+        dir: varfiles/ext_mixed
+      register: ext
+      ignore_errors: true
+
+    - name: a vars file whose top level is not a dictionary
+      include_vars:
+        dir: varfiles/non_dict
+      register: nondict
+      ignore_errors: true
+
+    - name: a directory that does not exist
+      include_vars:
+        dir: varfiles/nope
+      register: nodir
+      ignore_errors: true
+
+    - name: a directory argument that names a file
+      include_vars:
+        dir: varfiles/non_dict/plain.yml
+      register: notdir
+      ignore_errors: true
+
+    - name: load a directory of plain vars files
+      include_vars:
+        dir: varfiles/plain
+        ignore_unknown_extensions: true
+
+    - name: what the directory load left behind, types included
+      ansible.builtin.debug:
+        msg: "{{ {'native_int': native_int, 'native_list': native_list, 'native_dict': native_dict, 'native_bool': native_bool} | to_json }}"
+
+    - name: merge the file under what the named variable already held
+      include_vars:
+        file: varfiles/overlay.yml
+        name: named
+        hash_behaviour: merge
+
+    - name: what the merge left behind
+      ansible.builtin.debug:
+        var: named
+
+    - name: what each failure registered
+      ansible.builtin.debug:
+        msg: "{{ item.0 }} => {{ item.1 | to_json }}"
+      loop:
+        - [ext, "{{ ext }}"]
+        - [nondict, "{{ nondict }}"]
+        - [nodir, "{{ nodir }}"]
+        - [notdir, "{{ notdir }}"]
+      loop_control:
+        label: "{{ item.0 }}"

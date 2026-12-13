@@ -1,0 +1,178 @@
+# ansible.builtin.file's state=hard / follow: branches (issue #2554).
+#
+# state=hard is NOT state=link: an existing regular file or a different hard
+# link at the destination is refused (each refusal carries the dest's stat
+# block), while a symlink is repointed without force:. state=directory
+# through a followed symlink reports the TARGET's path and stat block, an
+# already-correct link still returns its diff, and a dangling link's result
+# has no "state" key at all (add_path_info cannot stat it).
+#
+# Every path is seeded under {{ playbook_dir }} so the transcript normalizes
+# to <WORK>; modes are pinned on the seeding tasks so they do not move with
+# the runner's umask.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the two regular files
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "{{ playbook_dir }}/{{ item.name }}"
+        mode: '0644'
+      loop:
+        - {name: target.txt, content: "target"}
+        - {name: plain.txt, content: "plain"}
+        - {name: other.txt, content: "other"}
+
+    - name: Seed a directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/adir"
+        state: directory
+        mode: '0755'
+
+    - name: Seed a symlink to the directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dlink"
+        src: adir
+        state: link
+
+    - name: Seed a symlink to the target file
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/diff.link"
+        src: target.txt
+        state: link
+
+    - name: Seed a dangling symlink
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dead"
+        src: missing.txt
+        state: link
+        force: true
+
+    - name: Seed a hard link to other.txt
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/hl"
+        src: "{{ playbook_dir }}/other.txt"
+        state: hard
+
+    - name: Hard link onto an existing regular file is refused
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/plain.txt"
+        src: "{{ playbook_dir }}/target.txt"
+        state: hard
+      register: onto_file
+      ignore_errors: true
+
+    - name: Dump the regular-file refusal
+      ansible.builtin.debug:
+        msg: "{{ onto_file | to_json }}"
+
+    - name: Hard link onto a regular file with force converts it
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/plain.txt"
+        src: "{{ playbook_dir }}/target.txt"
+        state: hard
+        force: true
+      register: forced_file
+      ignore_errors: true
+
+    - name: Dump the forced conversion
+      ansible.builtin.debug:
+        msg: "{{ forced_file | to_json }}"
+
+    - name: Hard link repoints a symlink without force
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/diff.link"
+        src: "{{ playbook_dir }}/target.txt"
+        state: hard
+      register: repointed
+      ignore_errors: true
+
+    - name: Dump the repointed symlink
+      ansible.builtin.debug:
+        msg: "{{ repointed | to_json }}"
+
+    - name: Hard link onto an already-linked dest is unchanged
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/diff.link"
+        src: "{{ playbook_dir }}/target.txt"
+        state: hard
+      register: settled
+      ignore_errors: true
+
+    - name: Dump the settled hard link
+      ansible.builtin.debug:
+        msg: "{{ settled | to_json }}"
+
+    - name: Hard link onto a different hard link is refused
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/hl"
+        src: "{{ playbook_dir }}/target.txt"
+        state: hard
+      register: onto_hard
+      ignore_errors: true
+
+    - name: Dump the hard-link refusal
+      ansible.builtin.debug:
+        msg: "{{ onto_hard | to_json }}"
+
+    - name: src with a state other than link/hard is refused with a stat block
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/target.txt"
+        src: "{{ playbook_dir }}/plain.txt"
+        state: file
+      register: src_gate
+      ignore_errors: true
+
+    - name: Dump the src gate refusal
+      ansible.builtin.debug:
+        msg: "{{ src_gate | to_json }}"
+
+    - name: Directory through a followed symlink reports its target
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dlink"
+        state: directory
+        mode: '0700'
+      register: followed_dir
+      ignore_errors: true
+
+    # The stat block's directory `size` is a filesystem fact (40 on tmpfs,
+    # 4096 on ext4), so the dump pins only the fields this case is about.
+    - name: Dump the followed directory
+      ansible.builtin.debug:
+        msg: "{{ {'path': followed_dir.path, 'mode': followed_dir.mode, 'state': followed_dir.state, 'changed': followed_dir.changed} | to_json }}"
+
+    - name: An already-correct dangling link has no state key
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dead"
+        mode: '0600'
+      register: dangling_link
+      ignore_errors: true
+
+    - name: Dump the dangling link
+      ansible.builtin.debug:
+        msg: "{{ dangling_link | to_json }}"
+
+    - name: Touching a dangling link fails on the missing target
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/dead"
+        state: touch
+      register: dangling_touch
+      ignore_errors: true
+
+    - name: Dump the dangling touch
+      ansible.builtin.debug:
+        msg: "{{ dangling_touch | to_json }}"
+
+    - name: A directory hard-linked to itself is a no-op
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/adir"
+        src: "{{ playbook_dir }}/adir/"
+        state: hard
+      register: dir_inode
+      ignore_errors: true
+
+    - name: Dump the directory no-op
+      ansible.builtin.debug:
+        msg: "{{ {'path': dir_inode.path, 'changed': dir_inode.changed, 'failed': dir_inode.failed | default(false)} | to_json }}"

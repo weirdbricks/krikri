@@ -1,0 +1,123 @@
+---
+
+# Dependencies
+
+python_build_os_dependencies:
+  - bzip2-devel
+  - curl
+  - libffi-devel
+  - make
+  - findutils
+  - gcc
+  - openssl-devel
+  - tcl-devel
+  - yum-utils
+  - perl
+
+# Download info
+
+python_download_site: https://www.python.org/ftp/python
+
+python_download_base_url: >-
+  {{ python_download_site
+     + "/"
+     + python_effective_version
+     + "/" }}
+
+python_download_file: "Python-{{ python_effective_version }}.tgz"
+
+python_download_site_content: >-
+  {{ lookup("url", python_download_site, wantlist=True) }}
+
+python_download_site_versions: >-
+  {{ python_download_site_content
+     | select("search", ">[0-9]+\.[0-9]\.?[0-9]*")
+     | map("regex_replace", ".*>([0-9]+\.[0-9]\.?[0-9]*).*", "\1")
+     | list }}
+
+python_download_site_last_version: "{{ python_download_site_versions | last }}"
+
+python_openssl_download_site: https://www.openssl.org/source
+
+python_openssl_download_site_content: >-
+  {{ lookup("url", python_openssl_download_site, wantlist=True) }}
+
+python_openssl_download_file: >-
+  {{ python_openssl_download_site_content
+     | select("search", ".*openssl-1.*tar.gz.*")
+     | map("regex_replace", ".*href=.(openssl-1.*.tar.gz).*", "\1")
+     | list
+     | first }}
+
+python_openssl_download_file_without_ext: >-
+  {{ python_openssl_download_file | regex_replace("\.tar\.gz", "") }}
+
+python_openssl_download_url: >-
+  {{ python_openssl_download_site }}/{{ python_openssl_download_file }}
+
+# Version variables
+
+python_minimum_version: 3.5.0
+
+python_effective_version: >-
+  {{ (python_version == "latest")
+     | ternary(python_download_site_last_version, python_version) }}
+
+python_openssl_effective_version: >-
+  {{ (python_openssl_version == "latest")
+     | ternary(python_openssl_download_file_without_ext
+               | regex_replace(".*-(.*)", "\1"), python_openssl_version) }}
+
+python_max_version_found: >-
+  {{ python_search_max_version_result.stdout.split(",").1 | default("0") }}
+
+# Directories
+
+python_source_build_dir: >-
+  {{ python_tmp_dir }}/Python-{{ python_effective_version }}
+
+python_default_install_dir: >-
+  {{ (_python_distribution_version is version("7", "<")
+      or not python_use_os_packages | bool)
+     | ternary("/opt/python-" + python_effective_version, "/usr") }}
+
+python_openssl_source_build_dir: >-
+  {{ python_tmp_dir
+     + "/"
+     + python_openssl_download_file_without_ext }}
+
+python_openssl_default_install_dir: >-
+  /opt/openssl-{{ python_openssl_effective_version }}
+
+# Proxy vars
+
+python_proxy_env: >-
+  export http_proxy="{{ python_http_proxy | default('') }}" ;
+  export https_proxy="{{ python_https_proxy | default('') }}" ;
+  export HTTP_PROXY="{{ python_http_proxy | default('') }}" ;
+  export HTTPS_PROXY="{{ python_https_proxy | default('') }}"
+
+# Build vars
+
+python_openssl_build_env: >-
+  export PATH={{ python_openssl_default_install_dir }}/bin:$PATH ;
+  export LD_LIBRARY_PATH={{ python_openssl_default_install_dir }}/lib ;
+  export LD_FLAGS='-L{{ python_openssl_default_install_dir }}/lib
+  -Wl,-rpath,{{ python_openssl_default_install_dir }}/lib' ;
+  export LANGUAGE=en_US
+
+python_build_env: >-
+  {{ (_python_distribution_version is version("7", "<"))
+     | ternary(python_openssl_build_env, "/bin/true") }}
+
+python_python_openssl_build_options: >-
+  {{ ["--with-openssl="
+      + python_openssl_build_install_dir
+        | default(python_openssl_default_install_dir)] }}
+
+python_extra_build_options: >-
+  {{ (_python_distribution_version is version("7", "<"))
+     | ternary(python_python_openssl_build_options, []) }}
+
+python_openssl_ld_conf_path: >-
+  /etc/ld.so.conf.d/{{ python_openssl_ld_conf_file_name }}

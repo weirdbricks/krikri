@@ -1,0 +1,6 @@
+---
+- name: veselahouba.docker_container check mode
+  hosts: local
+  gather_facts: false
+  roles:
+    - veselahouba.docker_container

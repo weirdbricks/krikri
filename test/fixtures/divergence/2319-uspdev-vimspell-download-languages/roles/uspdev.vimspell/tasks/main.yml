@@ -1,0 +1,4 @@
+---
+# tasks file for ansible-role-vim-spell
+- ansible.builtin.import_tasks: download.yml
+- ansible.builtin.import_tasks: vimrc.yml

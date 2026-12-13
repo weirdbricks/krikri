@@ -1,0 +1,4 @@
+# A single section with no baseurl key.
+[oss]
+name=openSUSE-oss
+enabled=1

@@ -1,0 +1,53 @@
+---
+# PeterMosmans.apache2's roles/PeterMosmans.apache2/tasks/main.yml (issue
+# #2451), copied verbatim together with the role defaults it reads (inlined,
+# so the case needs no role checkout). The play is adapted to run against
+# localhost, the way every corpus case does.
+#
+# What the case pins: the `Harden Apache security configuration` loop sits in
+# a block whose `when:` is false (the role's own default leaves
+# `apache2_security` undefined, so the whole block - `stat` included - skips),
+# yet real still prints two INJECT_FACTS_AS_VARS blocks. The first comes from
+# resolving the `with_items:` source, whose `value: "{{ ansible_fqdn }}"` member
+# reads a top-level fact. The second comes from LABELING the skipped items:
+# ansible resolves the loop variable's NAME as a bare, untagged template
+# (`resolve_variable_expression`), that render re-templates the tagged member,
+# and the untagged template gives the block its `While processing 'item':`
+# headline over `Origin: <unknown>`. It lands between the first (untagged) and
+# second (tagged) item's `skipping:` lines.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    apache2_sec_conf: /etc/apache2/conf-available/security.conf
+    apache2_security_conf:
+      - name: "Header set X-Content-Type-Options:"
+        value: "\"nosniff\""
+      - name: "Header set X-Frame-Options:"
+        value: "\"sameorigin\""
+      - name: "ServerName"
+        value: "{{ ansible_fqdn }}"
+      - name: "ServerTokens"
+        value: "Prod"
+      - name: "ServerSignature"
+        value: "Off"
+      - name: "TraceEnable"
+        value: "Off"
+  tasks:
+    - block:
+        - stat: path="{{ apache2_sec_conf }}"
+          register: sec_conf
+
+        - name: Harden Apache security configuration
+          lineinfile:
+            dest="{{ apache2_sec_conf }}"
+            regexp="^{{ item.name }}"
+            line="{{ item.name }} {{ item.value }}"
+            state=present
+          with_items: "{{ apache2_security_conf }}"
+          when: sec_conf.stat.exists == True
+          notify:
+            - restart apache2
+
+      when: apache2_security is defined or (apache2_security is defined and apache2_security)

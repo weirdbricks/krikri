@@ -1,0 +1,31 @@
+---
+# diodonfrost.p10k's "Extract only 'name', 'home' and 'group' fields from
+# users information" task (roles/diodonfrost.p10k/tasks/p10k-install.yml:32)
+# verbatim, together with the "Get users information" task (line 21) that
+# registers the result it loops over. Two local-run adaptations: the role's
+# own `p10k_users` default (roles/diodonfrost.p10k/defaults/main.yml:18) is
+# inlined so the case needs no role checkout, and the play targets localhost.
+#
+# The `user:` task only states the current user as present, so it changes
+# nothing; what the case pins is that its loop item IS a deprecated fact's
+# value (`ansible_user_id`), which ansible echoes back into the per-item
+# result as `item`.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    p10k_users:
+      - "{{ ansible_user_id }}"
+  tasks:
+    - name: Get users information
+      ansible.builtin.user:
+        name: "{{ item }}"
+        state: present
+      register: p10k_users_register
+      loop: "{{ p10k_users }}"
+
+    - name: Extract only 'name', 'home' and 'group' fields from users information
+      ansible.builtin.set_fact:
+        p10k_users_information: "{{ p10k_users_information | default([]) + [{'name': item['name'], 'home': item['home'], 'group': item['group']}] }}"
+      no_log: true
+      loop: "{{ p10k_users_register.results }}"

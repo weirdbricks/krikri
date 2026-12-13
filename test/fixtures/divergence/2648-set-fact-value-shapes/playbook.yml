@@ -1,0 +1,73 @@
+# krikri-playbook-generator seed=1794623582 - the round's own playbook
+# 000014-multi-set_fact-chaos.yml (issue #2648), then the set_fact shapes
+# the review found still divergent on current main. See NOTES.md.
+---
+- name: 'Krikri-playbook-generator: multi-task #14'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Set_fact #14.0'
+      ansible.builtin.set_fact:
+        key_value: 58
+      register: kpg_task_0
+      ignore_errors: true
+      notify: Kpg handler
+    - name: 'Set_stats #14.1'
+      ansible.builtin.set_stats:
+        aggregate: true
+        data: lfsusj
+        per_host: false
+      register: kpg_task_1
+      ignore_errors: true
+      when: kpg_task_0 is not skipped
+  handlers:
+    - name: Kpg handler
+      ansible.builtin.debug:
+        msg: kpg multi-task handler ran
+- name: 'Krikri-playbook-generator: set_fact value shapes #2648'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Set_fact multi-span values #2648'
+      ansible.builtin.set_fact:
+        m_int: "{{ 1 }}{{ 2 }}"
+        m_float: "{{ 1.5 }}{{ 2 }}"
+        m_dict: "{{ '{' }}{{ '}' }}"
+        m_list: "{{ '[' }}{{ ']' }}"
+        m_text: "pre {{ 1 }}"
+        m_spaced: " {{ 12 }} "
+        m_single: "{{ 12 }}"
+      register: kpg_spans
+    - name: Dump multi-span types
+      ansible.builtin.debug:
+        msg: "{{ item }}={{ lookup('vars', item) | to_json }} type={{ lookup('vars', item) | type_debug }}"
+      loop:
+        - m_int
+        - m_float
+        - m_dict
+        - m_list
+        - m_text
+        - m_spaced
+        - m_single
+    - name: Dump multi-span result
+      ansible.builtin.debug:
+        msg: "{{ kpg_spans | to_json }}"
+    - name: 'Set_fact key order #2648'
+      ansible.builtin.set_fact:
+        zeta_2648: 1
+        Alpha_2648: 2
+        beta_2648: 3
+      register: kpg_order
+    - name: Dump key order
+      ansible.builtin.debug:
+        msg: "keys={{ kpg_order.ansible_facts.keys() | list | to_json }} result={{ kpg_order | to_json }}"
+    - name: 'Set_fact two invalid names #2648'
+      ansible.builtin.set_fact:
+        'zz z': 1
+        'aa a': 2
+      ignore_errors: true
+      register: kpg_invalid
+    - name: 'Set_fact cacheable without facts #2648'
+      ansible.builtin.set_fact:
+        cacheable: yes
+      ignore_errors: true

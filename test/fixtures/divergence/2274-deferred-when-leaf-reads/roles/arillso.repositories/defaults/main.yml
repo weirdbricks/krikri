@@ -1,0 +1,19 @@
+---
+# defaults file for arillso.repositories
+repositories:
+  ubuntu:
+    - name: 'ubuntu universe'
+      repo: 'deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release | lower }} universe'
+      state: present
+    - name: 'ubuntu universe'
+      repo: 'deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release | lower }}-security universe'
+      state: present
+    - name: 'ubuntu universe'
+      repo: 'deb http://archive.ubuntu.com/ubuntu {{ ansible_distribution_release | lower }}-updates universe'
+      state: present
+  centos:
+    - name: 'epel'
+      state: present
+      description: 'EPEL YUM repo'
+      baseurl: https://download.fedoraproject.org/pub/epel/$releasever/$basearch/
+      key: https://download.fedoraproject.org/pub/epel/RPM-GPG-KEY-EPEL-7

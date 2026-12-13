@@ -1,0 +1,16 @@
+---
+- name: "Validate GitLab Runner configurations"
+  ansible.builtin.include_tasks: validate-runner-config.yml
+  vars:
+    actual_gitlab_runner_name: "{{ gitlab_runner.name | default(ansible_facts['hostname'] + '-' + gitlab_runner_index | string) }}"
+  loop: "{{ gitlab_runner_runners }}"
+  loop_control:
+    index_var: gitlab_runner_index
+    loop_var: gitlab_runner
+
+- name: "Write config section for each runner"
+  ansible.builtin.include_tasks: config-runner.yml
+  loop: "{{ runner_configs }}"
+  loop_control:
+    index_var: runner_config_index
+    loop_var: runner_config

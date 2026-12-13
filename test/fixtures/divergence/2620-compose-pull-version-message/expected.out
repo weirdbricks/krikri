@@ -1,0 +1,18 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [compose plugin below the module's minimum] *******************************
+[ERROR]: Task failed: Module failed: Docker CLI <WORK>/docker-stub-old has the compose plugin with version 2.17.0; need version 2.18.0 or later
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: compose plugin below the module's minimum
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Docker CLI <WORK>/docker-stub-old has the compose plugin with version 2.17.0; need version 2.18.0 or later"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

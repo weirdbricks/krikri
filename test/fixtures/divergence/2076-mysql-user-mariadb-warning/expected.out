@@ -1,0 +1,13 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [serve one MariaDB-shaped session on a UNIX socket] ***********************
+ok: [localhost]
+
+TASK [Set root password] *******************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: MariaDB has been detected: its support will be dropped in 6.0.0. For MariaDB automation, please use the ansible.mariadb collection instead.

@@ -1,0 +1,12 @@
+
+PLAY [h1,target2] **************************************************************
+
+TASK [First guarded task] ******************************************************
+[ERROR]: Failed to convert the throttle value to an integer: invalid literal for int() with base 10: 'kpg-many'
+Origin: <WORK>/playbook.yml:9:13
+
+7 - hosts: h1,target2
+8   gather_facts: false
+9   throttle: kpg-many
+              ^ column 13
+

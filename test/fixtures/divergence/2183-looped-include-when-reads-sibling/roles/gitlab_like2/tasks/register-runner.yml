@@ -1,0 +1,7 @@
+---
+# The role's register-runner.yml, reduced to a task that reads nothing: the
+# include is skipped, so this never runs - what the case pins is that no
+# block appears at the include's `when:` token.
+- name: "Register runner to GitLab"
+  ansible.builtin.debug:
+    msg: "registering runner"

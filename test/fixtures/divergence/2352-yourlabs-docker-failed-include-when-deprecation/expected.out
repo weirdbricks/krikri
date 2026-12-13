@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [add docker repository (apt)] *********************************************
+[ERROR]: The role 'yourlabs.aptrepo' was not found in: <WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>
+Origin: <WORK>/roles/yourlabs.docker/tasks/main.yml:9:11
+
+7   when: ansible_distribution != 'CentOS'
+8   include_role:
+9     name: yourlabs.aptrepo
+            ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The role 'yourlabs.aptrepo' was not found in: <WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/yourlabs.docker/tasks/main.yml:7:9
+
+5 # not installed, exactly the round's own situation.
+6 - name: add docker repository (apt)
+7   when: ansible_distribution != 'CentOS'
+          ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

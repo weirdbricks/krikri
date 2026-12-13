@@ -1,0 +1,20 @@
+
+PLAY [claranet.apt package unattended-upgrades] ********************************
+
+TASK [Copy the malformed apt configuration] ************************************
+changed: [localhost]
+
+TASK [Package unattended-upgrades] *********************************************
+[ERROR]: Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value
+Origin: <WORK>/playbook.yml:33:7
+
+31         mode: "0644"
+32
+33     - name: "Package unattended-upgrades"
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: E:Syntax error <WORK>/99ansible:5: Extra junk after value"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

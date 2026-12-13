@@ -1,0 +1,14 @@
+---
+# adfinis-sygroup.icinga2_agent's tasks/installation.yml, trimmed to the
+# failing task. `state: absent` instead of `present` so the case leaves the
+# host alone: the task's args - and the two defaults leaves they template -
+# are the ones the round templated.
+- name: Configure icinga apt repository for Debian >=13
+  ansible.builtin.deb822_repository:
+    name: "{{ icinga2_agent_apt_deb822.name }}"
+    types: "deb"
+    uris: "{{ icinga2_agent_apt_deb822.uris }}"
+    suites: "{{ icinga2_agent_apt_deb822.suites }}"
+    components: "{{ icinga2_agent_apt_deb822.components }}"
+    signed_by: "{{ icinga2_agent_apt_deb822.signed_by }}"
+    state: absent

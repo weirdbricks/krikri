@@ -1,0 +1,6 @@
+---
+- name: Install slurm.conf
+  ansible.builtin.template:
+    src: slurm.conf.j2
+    dest: slurm.conf
+    mode: "0644"

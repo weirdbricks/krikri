@@ -1,0 +1,320 @@
+
+PLAY [validate_argument_spec inline finalization] ******************************
+
+TASK [templated default is undefined] ******************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_default' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:16:7
+
+14     my_choice: present
+15   tasks:
+16     - name: templated default is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15   tasks:
+16     - name: templated default is undefined
+17       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec'.
+Origin: <WORK>/playbook.yml:19:11
+
+17       ansible.builtin.validate_argument_spec:
+18         argument_spec:
+19           a:
+             ^ column 11
+
+<<< caused by >>>
+
+'no_such_default' is undefined
+Origin: <WORK>/playbook.yml:21:22
+
+19           a:
+20             type: str
+21             default: "{{ no_such_default }}"
+                        ^ column 22
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_default' is undefined"}
+...ignoring
+
+TASK [templated type is undefined] *********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_type' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:24:7
+
+22       ignore_errors: true
+23
+24     - name: templated type is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     - name: templated type is undefined
+25       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec'.
+Origin: <WORK>/playbook.yml:27:11
+
+25       ansible.builtin.validate_argument_spec:
+26         argument_spec:
+27           a:
+             ^ column 11
+
+<<< caused by >>>
+
+'no_such_type' is undefined
+Origin: <WORK>/playbook.yml:28:19
+
+26         argument_spec:
+27           a:
+28             type: "{{ no_such_type }}"
+                     ^ column 19
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_type' is undefined"}
+...ignoring
+
+TASK [templated choices entry is undefined] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_choice' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: templated choices entry is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32
+33     - name: templated choices entry is undefined
+34       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec'.
+Origin: <WORK>/playbook.yml:36:11
+
+34       ansible.builtin.validate_argument_spec:
+35         argument_spec:
+36           a:
+             ^ column 11
+
+<<< caused by >>>
+
+'no_such_choice' is undefined
+Origin: <WORK>/playbook.yml:39:17
+
+37             type: str
+38             choices:
+39               - "{{ no_such_choice }}"
+                   ^ column 17
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_choice' is undefined"}
+...ignoring
+
+TASK [nested templated default is undefined] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_inner' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42       ignore_errors: true
+43
+44     - name: nested templated default is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43
+44     - name: nested templated default is undefined
+45       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec'.
+Origin: <WORK>/playbook.yml:47:11
+
+45       ansible.builtin.validate_argument_spec:
+46         argument_spec:
+47           d:
+             ^ column 11
+
+<<< caused by >>>
+
+'no_such_inner' is undefined
+Origin: <WORK>/playbook.yml:52:26
+
+50               inner:
+51                 type: str
+52                 default: "{{ no_such_inner }}"
+                            ^ column 26
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_inner' is undefined"}
+...ignoring
+
+TASK [templated provided value is undefined] ***********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'provided_arguments': 'no_such_provided' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:57:7
+
+55       ignore_errors: true
+56
+57     - name: templated provided value is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:58:7
+
+56
+57     - name: templated provided value is undefined
+58       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'provided_arguments'.
+Origin: <WORK>/playbook.yml:63:11
+
+61             type: str
+62         provided_arguments:
+63           a: "{{ no_such_provided }}"
+             ^ column 11
+
+<<< caused by >>>
+
+'no_such_provided' is undefined
+Origin: <WORK>/playbook.yml:63:14
+
+61             type: str
+62         provided_arguments:
+63           a: "{{ no_such_provided }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'provided_arguments': 'no_such_provided' is undefined"}
+...ignoring
+
+TASK [templated provided_arguments string is undefined] ************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'provided_arguments': 'no_such_provided_dict' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64       ignore_errors: true
+65
+66     - name: templated provided_arguments string is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:67:7
+
+65
+66     - name: templated provided_arguments string is undefined
+67       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'provided_arguments': 'no_such_provided_dict' is undefined
+Origin: <WORK>/playbook.yml:69:29
+
+67       ansible.builtin.validate_argument_spec:
+68         argument_spec: {}
+69         provided_arguments: "{{ no_such_provided_dict }}"
+                               ^ column 29
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'provided_arguments': 'no_such_provided_dict' is undefined"}
+...ignoring
+
+TASK [templated argument_spec string is undefined] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_spec' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70       ignore_errors: true
+71
+72     - name: templated argument_spec string is undefined
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.validate_argument_spec' failed.
+Origin: <WORK>/playbook.yml:73:7
+
+71
+72     - name: templated argument_spec string is undefined
+73       ansible.builtin.validate_argument_spec:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'argument_spec': 'no_such_spec' is undefined
+Origin: <WORK>/playbook.yml:74:24
+
+72     - name: templated argument_spec string is undefined
+73       ansible.builtin.validate_argument_spec:
+74         argument_spec: "{{ no_such_spec }}"
+                          ^ column 24
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.validate_argument_spec' failed: Error while resolving value for 'argument_spec': 'no_such_spec' is undefined"}
+...ignoring
+
+TASK [rendered spec leaves are what the validator sees] ************************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+value of a must be one of: present, absent, got: nope
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76
+77     - name: rendered spec leaves are what the validator sees
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["value of a must be one of: present, absent, got: nope"], "argument_spec_data": {"a": {"choices": ["present", "absent"], "default": "hello", "type": "str"}}, "changed": false, "msg": "Validation of arguments failed:\nvalue of a must be one of: present, absent, got: nope", "validate_args_context": {}}
+...ignoring
+
+TASK [rendered nested default shows in argument_spec_data] *********************
+[ERROR]: Task failed: Action failed: Validation of arguments failed:
+bogus. Supported parameters include: d.
+Origin: <WORK>/playbook.yml:90:7
+
+88       ignore_errors: true
+89
+90     - name: rendered nested default shows in argument_spec_data
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"argument_errors": ["bogus. Supported parameters include: d."], "argument_spec_data": {"d": {"options": {"inner": {"default": "hello", "type": "str"}}, "type": "dict"}}, "changed": false, "msg": "Validation of arguments failed:\nbogus. Supported parameters include: d.", "validate_args_context": {}}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=9   
+

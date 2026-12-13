@@ -1,0 +1,102 @@
+---
+# kpg openssl_pkcs12 shapes, run in check mode against localhost. The kpg
+# round's own playbook (000001-multi-openssl_pkcs12-chaos.yml) is
+# deterministically regenerated from a random seed and its round directory
+# was pruned, so the argument shapes below are the generator's own: the
+# recorded mutation set for the divergent row (stats db
+# kpg___1794788058-check) was `Jinja` on the private key path plus a
+# wrong-typed certificate_path/iter_size, and a chaos slot that injects a
+# non-key `privatekey_content` or an `other_certificates` entry pointing at
+# the work tree's directory/plain-text fixtures is the same family. Every
+# task registers and dumps its result so the transcript pins the whole
+# registered shape, not just the task status line.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Openssl_pkcs12 #1'
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: '{{ playbook_dir }}/one.p12'
+        friendly_name: nqmsid
+        privatekey_path: '{{ playbook_dir }}/key.pem'
+        certificate_path: '{{ playbook_dir }}/cert.pem'
+      register: kpg_pkcs12_export
+      ignore_errors: true
+
+    - name: Dump export
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_export | to_json }}"
+
+    - name: 'Openssl_pkcs12 #2'
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: '{{ playbook_dir }}/two.p12'
+        friendly_name: nqmsid
+        privatekey_content: jxwome
+        certificate_path: '{{ playbook_dir }}/cert.pem'
+      register: kpg_pkcs12_content
+      ignore_errors: true
+
+    - name: Dump content
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_content | to_json }}"
+
+    - name: 'Openssl_pkcs12 #3'
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: '{{ playbook_dir }}/three.p12'
+        friendly_name: nqmsid
+        privatekey_path: '{{ playbook_dir }}/key.pem'
+        certificate_path: '{{ playbook_dir }}/cert.pem'
+        return_content: true
+      register: kpg_pkcs12_return_content
+      ignore_errors: true
+
+    - name: Dump return content
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_return_content | to_json }}"
+
+    - name: 'Openssl_pkcs12 #4'
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: '{{ playbook_dir }}/four.p12'
+        friendly_name: nqmsid
+        privatekey_path: '{{ playbook_dir }}/key.pem'
+        certificate_path: '{{ playbook_dir }}/cert.pem'
+        other_certificates:
+          - '{{ playbook_dir }}/sub'
+      register: kpg_pkcs12_other_dir
+      ignore_errors: true
+
+    - name: Dump other dir
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_other_dir | to_json }}"
+
+    - name: 'Openssl_pkcs12 #5'
+      community.crypto.openssl_pkcs12:
+        action: export
+        path: '{{ playbook_dir }}/five.p12'
+        friendly_name: nqmsid
+        privatekey_path: '{{ playbook_dir }}/key.pem'
+        certificate_path: '{{ playbook_dir }}/cert.pem'
+        other_certificates:
+          - '{{ playbook_dir }}/plain.txt'
+      register: kpg_pkcs12_other_text
+      ignore_errors: true
+
+    - name: Dump other text
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_other_text | to_json }}"
+
+    - name: 'Openssl_pkcs12 #6'
+      community.crypto.openssl_pkcs12:
+        action: parse
+        src: '{{ playbook_dir }}/missing.p12'
+        path: '{{ playbook_dir }}/bundle.pem'
+      register: kpg_pkcs12_parse
+      ignore_errors: true
+
+    - name: Dump parse
+      ansible.builtin.debug:
+        msg: "{{ kpg_pkcs12_parse | to_json }}"

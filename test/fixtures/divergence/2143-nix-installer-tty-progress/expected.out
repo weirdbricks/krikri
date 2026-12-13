@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ableton.nix : Run installer script] **************************************
+[ERROR]: Task failed: Module failed: The command exited with a non-zero return code.
+Origin: <WORK>/roles/ableton.nix/tasks/main.yml:2:3
+
+1 ---
+2 - name: Run installer script
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": true, "changed_when_result": true, "cmd": ["<WORK>/install_nix.sh"], "delta": "<TIME>", "end": "<TIME>", "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "performing a single-user installation of Nix...\ncopying Nix to /nix/store...\nwarning: the group 'nixbld' specified in 'build-users-group' does not exist\ninstalling 'nix-2.36.0'\nerror: the group 'nixbld' specified in 'build-users-group' does not exist\n<WORK>/install_nix.sh: unable to install Nix into your default profile", "stderr_lines": ["performing a single-user installation of Nix...", "copying Nix to /nix/store...", "warning: the group 'nixbld' specified in 'build-users-group' does not exist", "installing 'nix-2.36.0'", "error: the group 'nixbld' specified in 'build-users-group' does not exist", "<WORK>/install_nix.sh: unable to install Nix into your default profile"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

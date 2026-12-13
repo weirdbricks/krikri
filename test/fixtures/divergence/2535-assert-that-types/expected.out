@@ -1,0 +1,197 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [missing that] ************************************************************
+[ERROR]: Task failed: missing required arguments: that
+Origin: <WORK>/playbook.yml:9:7
+
+7     badlist: ["x == 6"]
+8   tasks:
+9     - name: missing that
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: that"}
+...ignoring
+
+TASK [dump missing] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: that\"}"
+}
+
+TASK [non-string int item] *****************************************************
+[ERROR]: Task failed: Conditional expressions must be strings.
+
+Task failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13     - name: dump missing
+14       debug: msg="{{ r_missing | to_json }}"
+15     - name: non-string int item
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional expressions must be strings.
+Origin: <WORK>/playbook.yml:18:13
+
+16       ansible.builtin.assert:
+17         that:
+18           - 123
+               ^ column 13
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Conditional expressions must be strings."}
+...ignoring
+
+TASK [dump int] ****************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Conditional expressions must be strings.\"}"
+}
+
+TASK [empty string item] *******************************************************
+[ERROR]: Task failed: Empty conditional expressions are not allowed.
+
+Task failed.
+Origin: <WORK>/playbook.yml:23:7
+
+21     - name: dump int
+22       debug: msg="{{ r_int | to_json }}"
+23     - name: empty string item
+         ^ column 7
+
+<<< caused by >>>
+
+Empty conditional expressions are not allowed.
+Origin: <WORK>/playbook.yml:25:15
+
+23     - name: empty string item
+24       ansible.builtin.assert:
+25         that: ""
+                 ^ column 15
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Empty conditional expressions are not allowed."}
+...ignoring
+
+TASK [dump empty] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Empty conditional expressions are not allowed.\"}"
+}
+
+TASK [bare false bool item] ****************************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:30:7
+
+28     - name: dump empty
+29       debug: msg="{{ r_empty | to_json }}"
+30     - name: bare false bool item
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": false,
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+...ignoring
+
+TASK [dump bool] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Assertion failed\", \"evaluated_to\": false, \"assertion\": false}"
+}
+
+TASK [msg alias beats fail_msg] ************************************************
+[ERROR]: Task failed: Action failed: aliasmsg
+Origin: <WORK>/playbook.yml:37:7
+
+35     - name: dump bool
+36       debug: msg="{{ r_bool | to_json }}"
+37     - name: msg alias beats fail_msg
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": "x == 6",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "aliasmsg"
+}
+...ignoring
+
+TASK [dump alias] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"aliasmsg\", \"evaluated_to\": false, \"assertion\": \"x == 6\"}"
+}
+
+TASK [dict fail_msg type error] ************************************************
+[ERROR]: Task failed: argument 'fail_msg' is of type dict and we were unable to convert to str_or_list_of_str: a string or list of strings is required
+Origin: <WORK>/playbook.yml:46:7
+
+44     - name: dump alias
+45       debug: msg="{{ r_alias | to_json }}"
+46     - name: dict fail_msg type error
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'fail_msg' is of type dict and we were unable to convert to str_or_list_of_str: a string or list of strings is required"}
+...ignoring
+
+TASK [dump dict] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'fail_msg' is of type dict and we were unable to convert to str_or_list_of_str: a string or list of strings is required\"}"
+}
+
+TASK [syntax error item] *******************************************************
+[ERROR]: Task failed: Syntax error in expression: unexpected 'end of template'
+
+Task failed.
+Origin: <WORK>/playbook.yml:54:7
+
+52     - name: dump dict
+53       debug: msg="{{ r_dict | to_json }}"
+54     - name: syntax error item
+         ^ column 7
+
+<<< caused by >>>
+
+Syntax error in expression: unexpected 'end of template'
+Origin: <WORK>/playbook.yml:57:13
+
+55       ansible.builtin.assert:
+56         that:
+57           - "x =="
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Syntax error in expression: unexpected 'end of template'"}
+...ignoring
+
+TASK [dump syntax] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Syntax error in expression: unexpected 'end of template'\"}"
+}
+
+TASK [quoted false stays a string] *********************************************
+[ERROR]: Task failed: Action failed: Assertion failed
+Origin: <WORK>/playbook.yml:62:7
+
+60     - name: dump syntax
+61       debug: msg="{{ r_syntax | to_json }}"
+62     - name: quoted false stays a string
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {
+    "assertion": "False",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "Assertion failed"
+}
+...ignoring
+
+TASK [dump quoted false] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Assertion failed\", \"evaluated_to\": false, \"assertion\": \"False\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=16   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=8   
+

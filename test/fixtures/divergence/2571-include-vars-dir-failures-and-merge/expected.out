@@ -1,0 +1,91 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [an unknown extension in the middle of the walk] **************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:15:7
+
+13         play_only: yes
+14   tasks:
+15     - name: an unknown extension in the middle of the walk
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": ["<WORK>/varfiles/ext_mixed/a_first.yml"], "changed": false, "message": "'<WORK>/varfiles/ext_mixed/notes.txt' does not have a valid extension: yaml, yml, json", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [a vars file whose top level is not a dictionary] *************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20
+21     - name: a vars file whose top level is not a dictionary
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "'<WORK>/varfiles/non_dict/plain.yml' must be stored as a dictionary/hash", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [a directory that does not exist] *****************************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:27:7
+
+25       ignore_errors: true
+26
+27     - name: a directory that does not exist
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "<WORK>/varfiles/nope directory does not exist", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [a directory argument that names a file] **********************************
+[ERROR]: Task failed: Action failed: Unknown error.
+Origin: <WORK>/playbook.yml:33:7
+
+31       ignore_errors: true
+32
+33     - name: a directory argument that names a file
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {}, "ansible_included_var_files": [], "changed": false, "message": "<WORK>/varfiles/non_dict/plain.yml is not a directory", "msg": "Task failed: Action failed: Unknown error."}
+...ignoring
+
+TASK [load a directory of plain vars files] ************************************
+ok: [localhost]
+
+TASK [what the directory load left behind, types included] *********************
+ok: [localhost] => {
+    "msg": "{\"native_int\": 42, \"native_list\": [1, \"two\", true], \"native_dict\": {\"nested\": {\"deep\": [\"x\", \"y\"]}}, \"native_bool\": false}"
+}
+
+TASK [merge the file under what the named variable already held] ***************
+ok: [localhost]
+
+TASK [what the merge left behind] **********************************************
+ok: [localhost] => {
+    "named": {
+        "from_file": 1,
+        "iv_dict": {
+            "file_only": true,
+            "play_only": true
+        },
+        "kept": "from_play_vars"
+    }
+}
+
+TASK [what each failure registered] ********************************************
+ok: [localhost] => (item=ext) => {
+    "msg": "ext => {\"changed\": false, \"failed\": true, \"ansible_facts\": {}, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Action failed: Unknown error.\", \"message\": \"'<WORK>/varfiles/ext_mixed/notes.txt' does not have a valid extension: yaml, yml, json\", \"ansible_included_var_files\": [\"<WORK>/varfiles/ext_mixed/a_first.yml\"]}"
+}
+ok: [localhost] => (item=nondict) => {
+    "msg": "nondict => {\"changed\": false, \"failed\": true, \"ansible_facts\": {}, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Action failed: Unknown error.\", \"message\": \"'<WORK>/varfiles/non_dict/plain.yml' must be stored as a dictionary/hash\", \"ansible_included_var_files\": []}"
+}
+ok: [localhost] => (item=nodir) => {
+    "msg": "nodir => {\"changed\": false, \"failed\": true, \"ansible_facts\": {}, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Action failed: Unknown error.\", \"message\": \"<WORK>/varfiles/nope directory does not exist\", \"ansible_included_var_files\": []}"
+}
+ok: [localhost] => (item=notdir) => {
+    "msg": "notdir => {\"changed\": false, \"failed\": true, \"ansible_facts\": {}, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Action failed: Unknown error.\", \"message\": \"<WORK>/varfiles/non_dict/plain.yml is not a directory\", \"ansible_included_var_files\": []}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

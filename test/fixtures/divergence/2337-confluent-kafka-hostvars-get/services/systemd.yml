@@ -1,0 +1,26 @@
+---
+# The role's tasks/services/systemd.yaml task verbatim (macunha1.confluent_kafka,
+# round round29940347). Its loop item list cannot template here - groups['kafka']
+# and groups['zookeeper'] are undefined in the case inventory, exactly as they
+# are on a host outside those groups - and its `when:` reads `item`, which the
+# including loop threads in as the file path, so the whole task is a skip in
+# real.
+- name: System Users | Render environment file from template
+  ansible.builtin.template:
+    src: "{{ item.template }}"
+    dest: "{{ item.path }}"
+    mode: 0755
+    force: true
+
+  loop:
+    - template: "kafka-env.sh.j2"
+      path: "{{ kafka_envfile_path }}"
+      group: "{{ groups['kafka'] }}"
+
+    - template: "zookeeper-env.sh.j2"
+      path: "{{ zookeeper_envfile_path }}"
+      group: "{{ groups['zookeeper'] }}"
+
+  when:
+    - item.group is defined
+    - inventory_hostname in item.group

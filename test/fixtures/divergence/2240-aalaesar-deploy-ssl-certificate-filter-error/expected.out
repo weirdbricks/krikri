@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [aalaesar.deploy_ssl_certificate : The certificat and the pkey must be related] ***
+[ERROR]: Task failed: The lookup plugin 'file' failed: Unable to access the file '/tmp/krikri-divergence-2240-missing/cert.pem': File not found. Use -vvvvv to see paths searched.
+
+Task failed.
+Origin: <WORK>/roles/aalaesar.deploy_ssl_certificate/tasks/main.yml:3:3
+
+1 ---
+2 # tasks file for deploy-ssl-certificate
+3 - name: The certificat and the pkey must be related
+    ^ column 3
+
+<<< caused by >>>
+
+The lookup plugin 'file' failed: Unable to access the file '/tmp/krikri-divergence-2240-missing/cert.pem': File not found. Use -vvvvv to see paths searched.
+Origin: <WORK>/roles/aalaesar.deploy_ssl_certificate/tasks/main.yml:6:9
+
+4   ansible.builtin.assert:
+5     that:
+6       - cert_pubkey_fingerprint == pkey_pubkey_fingerprint
+          ^ column 9
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The lookup plugin 'file' failed: Unable to access the file '/tmp/krikri-divergence-2240-missing/cert.pem': File not found. Use -vvvvv to see paths searched."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

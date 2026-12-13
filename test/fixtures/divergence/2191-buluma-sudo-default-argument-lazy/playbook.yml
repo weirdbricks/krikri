@@ -1,0 +1,16 @@
+# buluma.sudo v26.11.0's own tasks, run through the role unchanged: the
+# "Install sudo packages (package)" task's `loop: "{{
+# sudo_facts_packages.split() }}"` reads a role var whose `{% set %}` block
+# defaults `ansible_facts['distribution']` to the bare name
+# `sudo_distribution` - which only exists once the role's raw-facts fallback
+# ran, and never on a host whose connection test succeeds (issue #2191).
+# Real ansible renders it; krikri failed the whole task with
+# "'sudo_distribution' is undefined".
+#
+# --check (flags.txt) keeps the package task from touching the host, so the
+# case reproduces the role's own check-phase divergence and needs no root.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - buluma.sudo

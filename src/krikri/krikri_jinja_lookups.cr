@@ -1,0 +1,927 @@
+require "json"
+require "krikri-jinja/krikri_jinja"
+require "./collection_index"
+require "./lookups/lookup_terms"
+require "./lookup_plugins"
+require "./aws_secret_lookup"
+require "./onepassword_lookup"
+require "./python_lookup_runner"
+require "./jinja_host_context"
+require "./vault"
+require "./unsafe_values"
+require "./variable_substitutor/filter_engine"
+require "./lookups/inventory_pattern"
+
+module Krikri
+  # Ansible's `lookup()` / `query()` / `q()` on the krikri-jinja engine.
+  # The built-in lookup types run on the controller here; any other name
+  # dispatches to a role-local (or playbook-adjacent) `lookup_plugins/*.py`
+  # through the controller's python3. wantlist/errors are Templar's generic
+  # options, never passed to a plugin.
+  module KrikriJinjaLookups
+    alias AnyValue = KrikriJinja::AnyValue
+
+    def self.register : Nil
+      {"lookup" => false, "query" => true, "q" => true}.each do |function_name, query_mode|
+        KrikriJinja.register_default_function(function_name) do |args, kwargs, ctx|
+          raise KrikriJinja::TemplateError.new("#{function_name}() requires a lookup name", 0) if args.empty?
+          name = text(args[0]).sub(/^ansible\.(builtin|legacy)\./, "")
+          # ansible-core resolves (finds and IMPORTS) the lookup plugin
+          # before it templates the lookup terms, so a plugin that cannot
+          # load is reported ahead of an undefined term beside it
+          # (maxrainer.firewall_generic: `lookup('rules', fw_rules_file)`
+          # with fw_rules_file undefined still fails with the `rules`
+          # plugin's "failed to load" error - issue #2496).
+          if args.any? { |arg| arg.raw.is_a?(KrikriJinja::Undefined) }
+            if error = lookup_plugin_load_failure(name, ctx)
+              raise error
+            end
+            # ansible-core fails the lookup argument's undefined name before the
+            # plugin runs; the lenient Undefined would otherwise stringify to ""
+            # and the plugin would run on an empty (then literal "undefined") term.
+            args.each do |arg|
+              next unless (undefined = arg.raw.as?(KrikriJinja::Undefined))
+              raise KrikriJinja::TemplateError.new(KrikriJinja.undefined_message(undefined), 0, kind: KrikriJinja::ErrorKind::Undefined)
+            end
+          end
+          # ansible-core 2.19 poisons the whole lookup when an Undefined
+          # marker reaches it as a kwarg (guidugli.postfix's
+          # `lookup('ansible.builtin.vars', item, default=undef()) is
+          # defined` probe): the call returns that marker without running
+          # the plugin, so the is-defined guard answers False even for a
+          # variable that exists. A literal default='x' still finds the var.
+          if (poisoned = kwargs.values.find { |kwarg| kwarg.raw.is_a?(KrikriJinja::Undefined) })
+            result = poisoned
+          else
+            result = lookup(name, prepare_lookup_terms(args[1..], ctx), kwargs, ctx, query_mode,
+              spelled_name: text(args[0]))
+            # ansible-core's _invoke_lookup does ",".join(result) and, on
+            # the TypeError that a non-string element raises, returns the
+            # result's single element when it holds exactly one - so a
+            # plain lookup() (not query(), no wantlist=True) whose list
+            # result carries exactly ONE non-string element yields the
+            # element itself, not a one-element list (issue #698). A
+            # BIGINT_SENTINEL_PREFIX-marked string IS that element's
+            # integer too. All-string results still comma-join in the
+            # plugin branches above; query()/wantlist keep the list.
+            # vars/config/template hand back the VALUE itself (ansible wraps
+            # it in a list first), so a one-element list value there must
+            # not be unwrapped a second time.
+            if !query_mode && !truthy?(kwargs["wantlist"]?) && !name.in?("vars", "config", "template") &&
+               (raw = result.raw).is_a?(Array(AnyValue)) && raw.size == 1 &&
+               (!(element = raw[0].raw).is_a?(String) || !Krikri.bigint_digits(element).nil?)
+              result = raw[0]
+            end
+            if query_mode && !result.raw.is_a?(KrikriJinja::Undefined) && !result.raw.nil? && !result.raw.is_a?(Array)
+              result = AnyValue.new([result])
+            end
+          end
+          result
+        end
+      end
+    end
+
+    private def self.text(value : AnyValue) : String
+      case raw = value.raw
+      when String                      then raw
+      when Nil, KrikriJinja::Undefined then ""
+      else                                  KrikriJinja.to_json_any(value).to_s
+      end
+    end
+
+    private def self.json(value : AnyValue) : JSON::Any
+      KrikriJinja.to_json_any(value)
+    end
+
+    private def self.list(value : AnyValue) : Array(AnyValue)
+      case raw = value.raw
+      when Array then raw
+      else            [] of AnyValue
+      end
+    end
+
+    private def self.truthy?(value : AnyValue?) : Bool
+      return false unless value
+      case raw = value.raw
+      when Nil, KrikriJinja::Undefined then false
+      when Bool                        then raw
+      when String                      then !raw.empty?
+      when Int64                       then raw != 0
+      when Float64                     then raw != 0.0
+      when Array                       then !raw.empty?
+      when Hash                        then !raw.empty?
+      else                                  true
+      end
+    end
+
+    private def self.scope_string(ctx : KrikriJinja::Context, name : String) : String?
+      value = ctx[name]
+      value.raw.as?(String)
+    end
+
+    # Every name visible to the rendering template: its local scopes plus
+    # the host's whole variable scope.
+    private def self.visible_names(ctx : KrikriJinja::Context) : Array(String)
+      names = [] of String
+      if host = ctx.host_context.as?(JinjaHostContext)
+        names.concat(host.vars.keys)
+      end
+      ctx.scopes.each { |scope| names.concat(scope.keys) }
+      names.uniq
+    end
+
+    # Renders a nested template string against the calling template's own
+    # variables (its local scopes, then the lazy scope), plus *extra*.
+    private def self.render_nested(ctx : KrikriJinja::Context, source : String,
+                                   extra : Hash(String, AnyValue) = {} of String => AnyValue) : String
+      variables = {} of String => AnyValue
+      ctx.scopes.each { |scope| scope.each { |key, value| variables[key] = value } }
+      extra.each { |key, value| variables[key] = value }
+      parsed = KrikriJinja::Parser.parse(source, KrikriJinja::LexerOptions.new(trim_blocks: true))
+      # A hostvars entry hands back the tagged fact value, so a nested
+      # template reading one (`lookup('template', ...)`) warns with the
+      # FILE as Origin (live-verified vs 2.21.6); emitted before the
+      # render so a later failure still prints it first.
+      if source.includes?("hostvars")
+        VarSubstitutor.emit_template_hostvars_fact_deprecations(parsed, term_probe_vars(ctx))
+      end
+      KrikriJinja.default_engine.render_parsed(
+        parsed, variables, resolver: ctx.resolver, undefined: ctx.undefined, host_context: ctx.host_context
+      )
+    end
+
+    # Ansible's listify_lookup_plugin_terms: every lookup TERM that is a
+    # string carrying Jinja markers (`'{{ var }}'` - the "double-templated"
+    # idiom rhaamo.snmpd's own `query('flattened',
+    # '{{ snmpd_debian_packages }}')` uses, round 5460199) is itself
+    # templated before the plugin ever sees it (ansible-core emits a
+    # deprecation warning steering authors to inline expressions, but
+    # still resolves it). The engine previously handed the plugin the
+    # LITERAL unrendered text, so flattened saw one string item
+    # `{{ snmpd_debian_packages }}` instead of the three packages. The
+    # rendered value recovers its native type (a list variable flattens
+    # as a real list, not one repr string).
+    private def self.prepare_lookup_terms(terms : Array(AnyValue), ctx : KrikriJinja::Context) : Array(AnyValue)
+      terms.map { |term| prepare_lookup_term(term, ctx) }
+    end
+
+    # One lookup TERM: a string carrying markers is the double-templated
+    # constant above, and a container of them is the same rule applied to
+    # every leaf (LookupTerms#deep_render - ansible's templating of a term
+    # recurses into containers, see that module for the live divergence).
+    private def self.prepare_lookup_term(term : AnyValue, ctx : KrikriJinja::Context) : AnyValue
+      raw = term.raw
+      if raw.is_a?(String)
+        return term unless LookupTerms.templated_leaf?(raw)
+        prepare_lookup_term_string(raw, ctx)
+      elsif LookupTerms.templated_leaves?(term)
+        LookupTerms.deep_render(term) { |leaf| prepare_lookup_term_string(leaf, ctx) }
+      else
+        term
+      end
+    end
+
+    private def self.prepare_lookup_term_string(raw : String, ctx : KrikriJinja::Context) : AnyValue
+      # Host-derived text (register results, !unsafe scalars, anything
+      # the taint registry tracks) is verbatim DATA, never template
+      # source - the same gate every other re-render path consults. A
+      # hostile target's `{{ lookup('pipe', ...) }}`-shaped stdout
+      # flowing into a lookup term must print verbatim, not execute.
+      return AnyValue.new(raw) if UnsafeValues.unsafe_text?(raw)
+      # Same ansible-core 2.19 "Jinja constant strings should not contain
+      # embedded templates" warning the hand-rolled lookup dispatch emits
+      # for its own re-render of such a term: this is the native-typed
+      # whole-span route (set_fact values, debug msg containers), where
+      # the same double-templated lookup constant renders HERE instead -
+      # leaving that route silent would warn for one idiom shape and not
+      # another. Only with a task param registered on the current fiber
+      # (no task context, no warning), and before the render, matching
+      # where _trust_jinja_constants warns.
+      VariableSubstitutor::ExpressionEvaluator.emit_jinja_const_template_warning if raw.includes?("{{")
+      # Ansible re-renders the constant under its strict-undefined
+      # environment, so an undefined variable inside the term fails the
+      # templating ("'ssh_key' is undefined" -> wrapped by the task-arg
+      # finalization with the param it failed on) instead of the term
+      # degrading to ""/the raw literal and the lookup plugin receiving
+      # an empty argument. The lenient render_nested below cannot detect
+      # this, so the same strict-undefined probe the hand-rolled lookup
+      # dispatch runs for its own re-render answers it - nil when the
+      # constant consumes no undefined value (a defined variable, a
+      # `| default(...)` guard). Skipped when the constant itself carries
+      # a lookup/query call: the probe's strict render would EXECUTE it
+      # and the real render below would execute it again.
+      if !raw.includes?("lookup(") && !raw.includes?("query(") &&
+         (message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(raw, term_probe_vars(ctx)))
+        raise KrikriJinja::TemplateError.new(message, 0, kind: KrikriJinja::ErrorKind::Undefined)
+      end
+      rendered = begin
+        render_nested(ctx, raw)
+      rescue
+        raw
+      end
+      KrikriJinja.from_json_any(Krikri.parse_json_or_python_literal(rendered))
+    end
+
+    # The strict-undefined probe's variable scope for a lookup-term
+    # constant: the calling template's own local scopes layered over the
+    # host's whole variable scope - the same order render_nested resolves
+    # names in, so a local scope shadowing a host variable is not
+    # misreported as undefined.
+    private def self.term_probe_vars(ctx : KrikriJinja::Context) : Hash(String, JSON::Any)
+      vars = {} of String => JSON::Any
+      if host = ctx.host_context.as?(JinjaHostContext)
+        vars.merge!(host.vars)
+      end
+      ctx.scopes.each do |scope|
+        scope.each { |key, value| vars[key] = KrikriJinja.to_json_any(value) }
+      end
+      vars
+    end
+
+    private def self.lookup(name : String, terms : Array(AnyValue), kwargs : Hash(String, AnyValue),
+                            ctx : KrikriJinja::Context, query_mode : Bool = false,
+                            spelled_name : String? = nil) : AnyValue
+      first = terms[0]? || AnyValue.new(nil)
+      role_path = scope_string(ctx, "role_path")
+      case name
+      when "env"
+        var_name = text(first)
+        if var_name.empty?
+          AnyValue.new("")
+        elsif (value = ENV[var_name]?)
+          AnyValue.new(value)
+        else
+          # ansible's env lookup falls back to its `default=` option for a
+          # missing variable (`lookup('env', 'X', default='fallback')`
+          # renders "fallback", live-verified vs 2.19.11); the
+          # `default=undef()` shape never reaches here - the poisoned-kwarg
+          # check above already turned the whole lookup undefined.
+          default = kwargs["default"]?
+          default && !default.raw.nil? ? default : AnyValue.new("")
+        end
+      when "config"
+        names = terms.map { |term| text(term) }.reject { |term| term.empty? || term.downcase.starts_with?("wantlist=") }
+        # The `key=value` kwargs (plugin_type/plugin_name for the config
+        # lookup's plugin-scoped options) ride along so pathspec options and
+        # plugin options resolve with ansible's own TYPE casting (a real
+        # JSON list for DEFAULT_ROLES_PATH, not the colon-joined string).
+        plugin_kwargs = {} of String => String
+        kwargs.each { |kw_name, kw_value| plugin_kwargs[kw_name] = text(kw_value) }
+        values = names.map { |config_name| KrikriJinja.from_json_any(LookupPlugins.ansible_config_typed_value(config_name, plugin_kwargs)) }
+        if names.size > 1 || truthy?(kwargs["wantlist"]?) || terms.any? { |term| text(term).downcase.starts_with?("wantlist=true") }
+          AnyValue.new(values)
+        else
+          values[0]? || AnyValue.new("")
+        end
+      when "vars"
+        var_name = text(first)
+        var_name.empty? ? AnyValue.new(nil) : ctx[var_name]
+      when "file"
+        # Ansible's file lookup RAISES when the file cannot be found or
+        # read ("Unable to access the file '<path>': File not found. Use
+        # -vvvvv to see paths searched."), failing the task's arg
+        # finalization - the hand-rolled evaluator's own lookup_file
+        # (lookups/lookup_file.cr) has raised that way since its
+        # "undefined"-sentinel regression (issue #294), but this
+        # engine-side copy silently returned None, and a var whose value
+        # is itself a template reaches ONLY this copy (recursive
+        # re-templating), so russia9.initial_server_setup's
+        # `key: "{{ ssh_key }}"` with ssh_key holding
+        # `lookup('file', ...id_ecdsa.pub)` of a file the controller
+        # lacks rendered null and the task SUCCEEDED where real ansible
+        # fails the play (issue #829). Under the generic errors= option,
+        # warn warns and carries on and ignore just carries on, both
+        # returning None (live-verified 2.19.11); only strict, the
+        # default, fails - the same split the template lookup below
+        # makes. The message keeps the term AS GIVEN (ansible prints the
+        # un-expanded '~/.ssh/id_ecdsa.pub' shape), like the template
+        # raise below.
+        if first.raw.nil?
+          ResultDisplay.emit_display_warning(
+            "Invalid request to find a file that matches a \"null\" value"
+          )
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'file' failed: Unable to access the file None: File not found. Use -vvvvv to see paths searched."
+          )
+        end
+        path = text(first)
+        resolved = LookupPlugins.resolve_lookup_path(path, role_path)
+        content = (File.read(resolved).chomp rescue nil)
+        return AnyValue.new(content) if content
+        errors_option = kwargs["errors"]?.try { |value| text(value).strip.downcase }
+        if errors_option == "warn"
+          ResultDisplay.emit_display_warning(
+            "An error occurred while running the lookup plugin 'file': Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
+          )
+          return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
+        end
+        return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil) if errors_option == "ignore"
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'file' failed: Unable to access the file '#{path}': File not found. Use -vvvvv to see paths searched."
+        )
+      when "pipe", "lines"
+        output = IO::Memory.new
+        status = Process.run("/bin/sh", ["-c", text(first)], output: output, error: Process::Redirect::Close) rescue nil
+        unless status.try(&.success?)
+          # Ansible's own pipe.py and lines.py both RAISE on a non-zero
+          # exit code ("lookup_plugin.<name>(<cmd>) returned <rc>"),
+          # failing the task - the engine copy used to return None here,
+          # so a with_lines: source whose command failed (tksarah.
+          # fetch-files's `cat sample_filelist.txt` of a missing file)
+          # degraded to the executor's generic "failed or is not
+          # available for this loop source" instead of ansible's own
+          # message. The generic errors= option goes on with a None
+          # result (warn warns first) - the same split the file case
+          # above makes.
+          command = text(first)
+          rc = status.try(&.exit_code) || 1
+          errors_option = kwargs["errors"]?.try { |value| text(value).strip.downcase }
+          if errors_option == "warn"
+            ResultDisplay.emit_display_warning(
+              "An error occurred while running the lookup plugin '#{name}': lookup_plugin.#{name}(#{command}) returned #{rc}"
+            )
+            return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
+          end
+          return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil) if errors_option == "ignore"
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin '#{name}' failed: lookup_plugin.#{name}(#{command}) returned #{rc}"
+          )
+        end
+        if name == "pipe"
+          # ansible's pipe.py appends `to_text(stdout).rstrip()`, so ALL
+          # trailing whitespace goes, not just one newline (`chomp` left
+          # "x\n" for printf "x\n\n", where ansible yields "x").
+          AnyValue.new(output.to_s.rstrip)
+        else
+          AnyValue.new(output.to_s.split('\n').reject(&.empty?).map { |line| AnyValue.new(line) })
+        end
+      when "template"
+        lookup_template(ctx, text(first), kwargs, role_path)
+      when "password"
+        AnyValue.new(LookupPlugins.password_lookup(text(first), role_path))
+      when "unvault"
+        path = text(first)
+        password = Krikri::Vault.password
+        begin
+          (password && File.exists?(path)) ? AnyValue.new(Krikri::Vault.decrypt(File.read(path), password).chomp) : AnyValue.new(nil)
+        rescue
+          AnyValue.new(nil)
+        end
+      when "dict"
+        hash = first.raw.as?(Hash(String, AnyValue)) || {} of String => AnyValue
+        AnyValue.new(hash.map { |key, value| AnyValue.new({"key" => AnyValue.new(key), "value" => value}) })
+      when "list"
+        AnyValue.new(terms)
+      when "items"
+        AnyValue.new(terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] })
+      when "flattened"
+        items = flatten(terms)
+        # query() is Ansible's list-forcing sibling: the plugin's own
+        # scalar comma-join is lookup()-only, so a `query('flattened', ...)`
+        # result must stay the real flattened list (previously the
+        # comma-joined STRING came back and the register wrapper wrapped
+        # it into a one-element list - `query('flattened', pkg_list)`
+        # yielded `["a,b"]`). ansible-core's _invoke_lookup joins with
+        # ",".join and returns the sequence AS-IS when that raises
+        # TypeError - only an all-string result comma-joins; one
+        # non-string element (an Int64, or a BIGINT_SENTINEL_PREFIX-marked
+        # string, which IS an integer too wide for Int64 - issue #695)
+        # keeps the real list. Joining a marked string used to leak the
+        # marker into the rendered text.
+        list_form = query_mode || truthy?(kwargs["wantlist"]?) ||
+                    items.any? do |item|
+                      (raw = item.raw).is_a?(String) ? !Krikri.bigint_digits(raw).nil? : true
+                    end
+        list_form ? AnyValue.new(items) : AnyValue.new(items.map { |item| item.raw.as(String) }.join(","))
+      when "together"
+        arrays = terms.map { |term| list(term) }
+        size = arrays.max_of?(&.size) || 0
+        AnyValue.new((0...size).map { |i| AnyValue.new(arrays.map { |array| array[i]? || AnyValue.new(nil) }) })
+      when "nested"
+        rows = terms.map { |term| list(term) }.reduce([[] of AnyValue]) do |acc, array|
+          acc.flat_map { |row| array.map { |item| row + [item] } }
+        end
+        AnyValue.new(rows.map { |row| AnyValue.new(row) })
+      when "cartesian"
+        lookup_cartesian(terms)
+      when "varnames"
+        patterns = terms.compact_map { |term| VariableSubstitutor::FilterEngine.cached_regex(text(term)) rescue nil }
+        AnyValue.new(visible_names(ctx).select { |var_name| patterns.any?(&.matches?(var_name)) }.map { |var_name| AnyValue.new(var_name) })
+      when "indexed_items"
+        AnyValue.new(list(first).map_with_index { |item, i| AnyValue.new([AnyValue.new(i.to_i64), item]) })
+      when "random_choice"
+        items = terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] }
+        items.empty? ? AnyValue.new(nil) : items.sample
+      when "subelements"
+        subkey = text(terms[1]? || AnyValue.new(""))
+        options = terms[2]?.try(&.raw.as?(Hash(String, AnyValue)))
+        skip_missing = truthy?(options.try(&.["skip_missing"]?))
+        pairs = [] of AnyValue
+        list(first).each do |parent|
+          # ansible's subelements lookup POPS the subkey out of every parent
+          # dict it walks (lookup/subelements.py: `sublist =
+          # subvalue.pop(subkey, [])`), so the parent each yielded row
+          # carries arrives WITHOUT that key - RedHatOfficial.rhel9_cis_server_l1's
+          # `q('ansible.builtin.subelements', found_init_files.results,
+          # 'files', {'skip_missing': True})` loop printed each [parent, file]
+          # item with the find result's `files` list still in it here and
+          # without it under ansible-playbook (issue #2280). The pop hits a
+          # per-row copy, because ansible's own registered variable keeps the
+          # key afterwards.
+          row_parent = parent
+          children = nil
+          if hash = parent.raw.as?(Hash(String, AnyValue))
+            if hash.has_key?(subkey)
+              copy = hash.dup
+              children = copy.delete(subkey)
+              row_parent = AnyValue.new(copy)
+            end
+          end
+          next if children.nil? && skip_missing
+          (children ? list(children) : [] of AnyValue).each { |child| pairs << AnyValue.new([row_parent, child]) }
+        end
+        AnyValue.new(pairs)
+      when "url"
+        # split_lines=False (Ansible's own url lookup option) returns the
+        # WHOLE response body as one untouched string - diodonfrost.
+        # puppet_agent feeds a PGP key through it into apt_key, and the
+        # default stripped/comma-joined line handling breaks the armor.
+        # Ansible's url lookup declares split_lines as type: bool, whose
+        # conversion also maps the string forms ('false'/'no'/'0') to
+        # false - the same table the hand-rolled path matches below.
+        split_lines = case raw = kwargs["split_lines"]?.try(&.raw)
+                      when String then !raw.downcase.in?("false", "no", "0", "off", "")
+                      when Nil    then true
+                      else             truthy?(kwargs["split_lines"]?)
+                      end
+        lines = LookupPlugins.fetch_url_lines(text(first), split_lines: split_lines)
+        if lines.nil?
+          AnyValue.new(nil)
+        elsif truthy?(kwargs["wantlist"]?)
+          AnyValue.new(lines.map { |line| AnyValue.new(line) })
+        else
+          AnyValue.new(lines.join(","))
+        end
+      when "first_found"
+        lookup_first_found(ctx, first, kwargs, role_path, spelled_name)
+      when "sequence"
+        AnyValue.new(LookupPlugins.sequence_lookup(text(first)).map { |value| AnyValue.new(value) })
+      when "csvfile"
+        AnyValue.new(LookupPlugins.csvfile_lookup(text(first)))
+      when "ini"
+        AnyValue.new(LookupPlugins.ini_lookup(text(first), role_path))
+      when "inventory_hostnames"
+        # inventory_hostnames over the `groups` magic var - the same
+        # throwaway-InventoryManager plugin the hand-rolled evaluator
+        # implements for direct `{{ lookup('inventory_hostnames', ...) }}`
+        # text, on shared InventoryPatterns machinery. This arm is what
+        # every legacy `with_inventory_hostnames:` loop source actually
+        # rides: TaskExecutor#resolve_loop_lookup evaluates the source as
+        # `query('inventory_hostnames', term, wantlist=True)` HERE, so
+        # without the arm such loops fell through to python_lookup and
+        # failed with "lookup plugin (inventory_hostnames) not found"
+        # (and the false-block skip path degraded them to one bare
+        # skipping line instead of per-item lines).
+        # variables['groups'] is in every real task's context; absent
+        # here, the real plugin's throwaway manager is empty, so matching
+        # means an empty result (+ its own unmatched-pattern warning),
+        # never a failure.
+        groups = ctx.host_context.as?(JinjaHostContext)
+          .try(&.vars["groups"]?.try(&.as_h?)) || {} of String => JSON::Any
+        hosts = InventoryPatterns.pattern_hosts(
+          flatten(terms).map { |term| text(term) },
+          InventoryPatterns.groups_from_vars(groups)
+        )
+        # query() is Ansible's list-forcing sibling, and a SCALAR lookup()
+        # of an EMPTY match renders [] (a real empty list), not "" - the
+        # exact convention the hand-rolled lookup_inventory_hostnames
+        # already pins (verified vs ansible-core 2.19.4).
+        list_form = query_mode || truthy?(kwargs["wantlist"]?) || hosts.empty?
+        list_form ? AnyValue.new(hosts.map { |host| AnyValue.new(host) }) : AnyValue.new(hosts.join(","))
+      when "aws_secret", "amazon.aws.aws_secret"
+        lookup_aws_secret(name, terms, kwargs, query_mode)
+      when "onepassword", "community.general.onepassword"
+        lookup_onepassword(spelled_name || name, terms, kwargs, query_mode)
+      else
+        python_lookup(name, terms, kwargs, ctx, query_mode)
+      end
+    end
+
+    # amazon.aws.aws_secret - natively implemented (see AwsSecretLookup for
+    # why: the collection is deliberately supported and the lookup runs on
+    # the controller, where the PythonLookupRunner cannot reach installed
+    # collections' plugins). The helper raises the plugin's own message;
+    # the generic wrapper prefix and hard-failure here match real
+    # ("The lookup plugin '<name as spelled>' failed: Failed to find secret
+    # x (ResourceNotFound)", live-verified vs amazon.aws 10.1.1) - the same
+    # convention lookup_template's not-found raise rides.
+    private def self.lookup_aws_secret(name : String, terms : Array(AnyValue),
+                                       kwargs : Hash(String, AnyValue), query_mode : Bool) : AnyValue
+      options = {} of String => String
+      kwargs.each do |key, value|
+        next if key.downcase.in?("wantlist", "errors")
+        options[key] = aws_secret_text(value)
+      end
+      term_values = flatten(terms).map { |term| aws_secret_text(term) }
+      begin
+        result = Krikri::AwsSecretLookup.run(term_values, options,
+          warning_sink: ->(warning : String) { ResultDisplay.emit_display_warning(warning) })
+      rescue ex : Krikri::AwsSecretLookup::Error
+        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{ex.message}")
+      end
+      converted = KrikriJinja.from_json_any(JSON::Any.new(result))
+      # Same list-form convention as python_lookup's own dispatch: a
+      # list-shaped result is comma-joined into a scalar only for a plain
+      # lookup() that got something - query()/wantlist=True/an empty result
+      # stay a real list.
+      items = converted.raw.as?(Array)
+      if items.nil? || items.empty? || query_mode || truthy?(kwargs["wantlist"]?)
+        return converted
+      end
+      AnyValue.new(items.map { |item| text(item) }.join(","))
+    end
+
+    private def self.aws_secret_text(value : AnyValue) : String
+      case raw = value.raw
+      when Nil       then ""
+      when String    then raw
+      when Bool      then raw ? "true" : "false"
+      when Int64     then raw.to_s
+      when Float64   then raw.to_s
+      when JSON::Any then aws_secret_json_text(raw)
+      else                KrikriJinja.to_json_any(value).to_s
+      end
+    end
+
+    private def self.aws_secret_json_text(raw : JSON::Any) : String
+      case raw.raw
+      when Nil     then ""
+      when String  then raw.as_s
+      when Bool    then raw.as_bool ? "true" : "false"
+      when Int64   then raw.to_s
+      when Float64 then raw.to_s
+      else              raw.to_json
+      end
+    end
+
+    # community.general.onepassword - natively implemented (same reason
+    # as aws_secret above: the collection is deliberately supported and
+    # the lookup wraps the `op` CLI on the controller, where
+    # PythonLookupRunner cannot reach installed collections' plugins), so
+    # the old dispatch fell through to python_lookup and its "was not
+    # found" failure - or, through the hand-rolled evaluator's "undefined"
+    # sentinel, to a silent success with the literal text (issue #1059).
+    # The wrapper prefix carries the name AS SPELLED and the text below it
+    # is the plugin's own - including its Python bytes-repr wart on a
+    # failed `op` run (live-verified vs ansible-core 2.21 +
+    # community.general).
+    private def self.lookup_onepassword(name : String, terms : Array(AnyValue),
+                                        kwargs : Hash(String, AnyValue), query_mode : Bool) : AnyValue
+      options = {} of String => String
+      kwargs.each do |key, value|
+        next if key.downcase.in?("wantlist", "errors")
+        options[key] = aws_secret_text(value)
+      end
+      term_values = flatten(terms).map { |term| aws_secret_text(term) }
+      begin
+        result = Krikri::OnePasswordLookup.run(term_values, options)
+      rescue ex : Krikri::OnePasswordLookup::Error
+        # The generic lookup errors= option swallows a dispatched plugin
+        # failure (the same split the file/template arms make): warn warns
+        # and carries on, ignore just carries on, both with an empty
+        # result - [] under wantlist=True/query(), None otherwise.
+        errors_option = kwargs["errors"]?.try { |value| text(value).strip.downcase }
+        if errors_option.in?("warn", "ignore")
+          if errors_option == "warn"
+            ResultDisplay.emit_display_warning(
+              "An error occurred while running the lookup plugin '#{name}': #{ex.message}")
+          end
+          return (query_mode || truthy?(kwargs["wantlist"]?)) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
+        end
+        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{ex.message}")
+      end
+      converted = KrikriJinja.from_json_any(JSON::Any.new(result))
+      # Same list-form convention as python_lookup's own dispatch: a
+      # list-shaped result comma-joins for a plain lookup() of strings
+      # only - query()/wantlist=True/empty/non-string results stay a real
+      # list (issue #695's rule).
+      items = converted.raw.as?(Array(AnyValue))
+      return converted unless items && !items.empty? && !(query_mode || truthy?(kwargs["wantlist"]?))
+      return converted unless items.all? do |item|
+                                (raw = item.raw).is_a?(String) && Krikri.bigint_digits(raw).nil?
+                              end
+      AnyValue.new(items.map { |item| item.raw.as(String) }.join(","))
+    end
+
+    private def self.flatten(terms : Array(AnyValue)) : Array(AnyValue)
+      terms.flat_map { |term| term.raw.is_a?(Array) ? flatten(list(term)) : [term] }
+    end
+
+    private def self.lookup_template(ctx : KrikriJinja::Context, path : String,
+                                     kwargs : Hash(String, AnyValue), role_path : String?) : AnyValue
+      # Ansible names the template lookup's deprecated options before it
+      # even searches for the file (its set_options runs first) - see
+      # emit_template_lookup_option_deprecations' own comment.
+      ResultDisplay.emit_template_lookup_option_deprecations(kwargs.keys)
+      resolved = LookupPlugins.resolve_template_lookup_path(path, role_path)
+      unless File.exists?(resolved)
+        # find_file_in_search_path prints this warning for a lookup file
+        # the search paths cannot find, for every errors mode
+        # (live-verified vs 2.19.11: warn and ignore carry the task
+        # past the missing file, strict still fails after the warning).
+        ResultDisplay.emit_display_warning(
+          "Unable to find '#{path}' in expected paths (use -vvvvv to see paths)"
+        )
+        # The generic lookup errors= option decides what the missing
+        # file does (live-verified 2.19.11 against every mode): only
+        # strict, the default, fails the task; warn warns and carries
+        # on, ignore just carries on, and both
+        # return None ([ ] under wantlist=True), never the raise. The
+        # old silent nil matched the lenient modes but masked strict's
+        # failure, which is what issue #248's role rode through.
+        errors_option = kwargs["errors"]?.try { |value| text(value).strip.downcase }
+        if errors_option == "warn"
+          ResultDisplay.emit_display_warning(
+            "An error occurred while running the lookup plugin 'template': the template file #{path} could not be found for the lookup"
+          )
+          return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
+        end
+        return truthy?(kwargs["wantlist"]?) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil) if errors_option == "ignore"
+        # template.py raises with the term AS GIVEN ("the template file
+        # %s could not be found for the lookup" % term, never the
+        # search-path-joined candidate: live-verified 2.19.11 for an
+        # absolute term outside any role AND a relative one inside one)
+        # and the generic wrapper prefixes the message as "The lookup
+        # plugin 'template' failed: ..." - the same typed LookupError
+        # routing the 'cartesian' raise travels.
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'template' failed: the template file #{path} could not be found for the lookup"
+        )
+      end
+      content = File.read(resolved)
+      first_line_end = content.index('\n')
+      first_line = first_line_end ? content[0...first_line_end] : content
+      if first_line.strip.starts_with?("#jinja2:")
+        content = first_line_end ? content[(first_line_end + 1)..] : ""
+      end
+      extra = kwargs["template_vars"]?.try(&.raw.as?(Hash(String, AnyValue))) || {} of String => AnyValue
+      # Ansible's template lookup keeps the template's trailing newlines
+      # (live-verified vs ansible-core 2.19.11), so restore whatever the
+      # source had beyond the rendered result's own, as lookup_file.cr does.
+      # ansible-core 2.19.11 attributes a play_hosts read deprecation
+      # raised inside a lookup('template') render to the LOOKUP's template
+      # file as Origin (path alone, no line/column), not to the calling
+      # task param - registered on the fiber for the render's variable
+      # reads to pick up (play_hosts_read_origin).
+      # The template lookup's engine is STRICT-undefined (ansible-core
+      # 2.21's template.py templates through `_engine.template` with no
+      # lenient override), so a file reading a variable nothing defines
+      # fails the calling task there - Anthony25.kubernetes-netbox's
+      # configmap.yml.j2 reads an undefined
+      # `kubernetes_netbox_cors_origin_whitelist` and real ansible stops
+      # with "'kubernetes_netbox_cors_origin_whitelist' is undefined"
+      # pointing at the template file, while the lenient render below
+      # wrote an empty value into the rendered text instead. Same
+      # strict-undefined probe the double-templated lookup TERM path
+      # (#prepare_lookup_terms) uses; skipped when the template itself
+      # carries a lookup/query call, whose strict re-render would
+      # execute it twice.
+      VarSubstitutor.push_current_template_file(resolved)
+      begin
+        # Before the strict probe below: real printed the hostvars-mediated
+        # fact deprecation even when the render then failed, and the probe
+        # raises without rendering.
+        VarSubstitutor.emit_template_source_hostvars_fact_deprecations(content, term_probe_vars(ctx))
+        if !content.includes?("lookup(") && !content.includes?("query(")
+          probe_vars = term_probe_vars(ctx)
+          extra.each { |key, value| probe_vars[key] = KrikriJinja.to_json_any(value) }
+          if message = VariableSubstitutor::JinjaRenderer.strict_render_undefined_message(content, probe_vars)
+            raise TemplateRenderUndefinedError.new(message, resolved)
+          end
+        end
+        rendered = render_nested(ctx, content, extra)
+      ensure
+        VarSubstitutor.pop_current_template_file
+      end
+      missing = (content.size - content.rstrip('\n').size) - (rendered.size - rendered.rstrip('\n').size)
+      rendered += "\n" * missing if !rendered.empty? && missing > 0
+      # Ansible's template lookup yields None, not "", when the render
+      # produces no output at all (only block tags / comments, or a loop
+      # body that never runs - live-verified vs 2.19.x), so a var holding
+      # the lookup becomes None where we used to give "" (2 bytes apart in
+      # the rendered config: linux-system-roles.logging's rsyslog subrole
+      # renders its empty custom_templates list as "None" vs our ""). A
+      # source with no block/comment markup, an empty file, or an
+      # expression yielding "" still renders "" exactly as Ansible does.
+      return AnyValue.new(nil) if rendered.empty? && (content.includes?("{%") || content.includes?("{#"))
+      AnyValue.new(rendered)
+    rescue ex : KrikriJinja::TemplateError
+      # A render failure inside the looked-up file that real words itself -
+      # a filter plugin's OWN runtime TypeError, or Python's iteration
+      # TypeError from `{% for %}`/`{% if ... in %}` over a scalar - is
+      # never an AnsibleError real can attach a source position to, so it
+      # escapes the template lookup as a bare failure instead of the
+      # lenient nil the other render failures degrade to. Anthony25.
+      # kubernetes-ampache's configmap.yml.j2 indents a null role default
+      # (`kubernetes_ampache_config:` with no value): real stops on the
+      # FIRST with_items entry with the filter-plugin wording and no "Task
+      # failed:" prefix, while swallowing it here let krikri render the
+      # entry as empty text and fail later on an unrelated entry.
+      # andrewrothstein.sshd's sshd_config.j2 tests `'Port' in sshd_config`
+      # over a null default: real fails the task with "Error rendering
+      # template: argument of type 'NoneType' is not iterable"
+      # (live-verified vs 2.21.6, issue #2427) where this arm returned nil
+      # and the task silently succeeded. The shared wording decides which
+      # shapes those are - see Krikri.template_type_error_wording.
+      if msg = Krikri.template_type_error_wording(ex.raw_message)
+        raise Krikri::PythonLookupRunner::LookupError.new(msg)
+      end
+      AnyValue.new(nil)
+    end
+
+    # `first_found` with a `{files:, paths:, skip:}` term: the first
+    # existing file under the (rendered) search paths; no match raises
+    # unless skip is set OR the caller passed `errors='ignore'` - the
+    # generic lookup errors option (first_found's own `errors:` sub-key
+    # aside), which makes Ansible's plugin return None instead of
+    # raising. That None matters: `params: "{{ lookup('first_found',
+    # params_, errors='ignore') }}"` + `when: params | length > 0`
+    # (lotusnoir.apps_consul_exporter, round 5210000) fails on real
+    # ansible with "object of type 'NoneType' has no len()", while the
+    # old raise here degraded downstream to an empty STRING whose
+    # length is 0 - the task silently skipped. An errors= kwarg value
+    # other than 'ignore' keeps the raise (Ansible re-raises there).
+    private def self.lookup_first_found(ctx : KrikriJinja::Context, term : AnyValue, kwargs : Hash(String, AnyValue), role_path : String?, spelled_name : String? = nil) : AnyValue
+      hash = term.raw.as?(Hash(String, AnyValue))
+      files = first_found_param(ctx, hash.try(&.["files"]?)) || [] of String
+      paths = first_found_param(ctx, hash.try(&.["paths"]?)) || ["files", "templates", "vars", "."]
+      roots = paths.flat_map { |path| LookupPlugins.resolve_first_found_roots(render_nested(ctx, path), role_path) }
+      files.each do |file|
+        rendered = render_nested(ctx, file)
+        # An absolute candidate is its own path - ansible's
+        # path_dwim_relative_stack tests it directly instead of joining it
+        # under a search root (see ExpressionEvaluator#first_found_candidates,
+        # issue #1847).
+        candidates = rendered.starts_with?("/") ? [rendered] : roots.map { |root| File.join(root, rendered) }
+        candidates.each do |candidate|
+          return AnyValue.new(candidate) if File.exists?(candidate)
+        end
+      end
+      return AnyValue.new([] of AnyValue) if truthy?(hash.try(&.["skip"]?))
+      if (errors_val = kwargs["errors"]?) && text(errors_val).strip.downcase == "ignore"
+        return AnyValue.new(nil)
+      end
+      raise Krikri::FirstFoundLookupError.new(
+        "The lookup plugin '#{spelled_name || "first_found"}' failed: No file was found when using first_found."
+      )
+    end
+
+    private def self.first_found_param(ctx : KrikriJinja::Context, value : AnyValue?) : Array(String)?
+      return nil unless value
+      case raw = value.raw
+      when Array
+        raw.map { |item| text(item) }
+      when String
+        rendered = Krikri.parse_json_or_python_literal(render_nested(ctx, raw))
+        (rendered.as_a? || [rendered]).map { |item| item.as_s? || item.to_s }
+      end
+    end
+
+    # The community.general cartesian lookup (see the hand-rolled
+    # evaluator's evaluate_lookup_list "cartesian" case for the full
+    # semantics): an itertools.product over every argument, a string or
+    # other non-iterable argument wrapping as a single-element list, a
+    # dict iterating its keys, an empty argument making the whole
+    # product empty and zero arguments the plugin's own hard error -
+    # live-verified against ansible-core 2.19.11 + community.general
+    # 12.5.0 (znerol.ssh_kba, round 5410000).
+    private def self.lookup_cartesian(terms : Array(AnyValue)) : AnyValue
+      if terms.empty?
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'cartesian' failed: with_cartesian requires at least one element in each list"
+        )
+      end
+      cartesian_lists = terms.map { |term| lookup_cartesian_term(term) }
+      cartesian_rows = cartesian_lists.reduce([[] of AnyValue]) do |acc, cartesian_list|
+        acc.flat_map do |cartesian_row|
+          cartesian_list.flat_map do |item|
+            spread = item.raw.as?(Array) || [item]
+            [cartesian_row + spread]
+          end
+        end
+      end
+      AnyValue.new(cartesian_rows.map { |row| AnyValue.new(row) })
+    end
+
+    # One cartesian lookup argument through
+    # listify_lookup_plugin_terms: a list iterates as-is, a dict
+    # iterates its keys, a string is ITS OWN element (stripped) rather
+    # than iterating its characters, and every other scalar wraps as a
+    # single-element list.
+    private def self.lookup_cartesian_term(term : AnyValue) : Array(AnyValue)
+      case raw = term.raw
+      when Array
+        raw
+      when Hash
+        raw.keys.map { |key| AnyValue.new(key) }
+      when String
+        [AnyValue.new(raw.strip)]
+      else
+        [term]
+      end
+    end
+
+    # The load failure of the role-local / playbook-adjacent
+    # `lookup_plugins/<name>.py` *name* resolves to, for a caller to raise -
+    # nil when it resolves to nothing (every name implemented natively
+    # above, and every builtin ansible-core itself provides) or imports
+    # cleanly, since ansible's loader imports those fine and it is their
+    # terms that fail.
+    private def self.lookup_plugin_load_failure(name : String, ctx : KrikriJinja::Context) : PythonLookupRunner::LookupUnavailableError?
+      return nil if name.empty?
+      source = PythonLookupRunner.find_source(name, scope_string(ctx, "role_path"),
+        scope_string(ctx, "playbook_dir"))
+      return nil unless source
+      PythonLookupRunner.load_error(name, source)
+    end
+
+    private def self.python_lookup(name : String, terms : Array(AnyValue), kwargs : Hash(String, AnyValue),
+                                   ctx : KrikriJinja::Context, query_mode : Bool = false) : AnyValue
+      host = ctx.host_context.as?(JinjaHostContext)
+      role_path = scope_string(ctx, "role_path")
+      playbook_dir = scope_string(ctx, "playbook_dir")
+      source = PythonLookupRunner.find_source(name, role_path, playbook_dir)
+      # Ansible fails the task the moment a lookup plugin cannot be found
+      # ("The lookup plugin 'nope.nope.php_version' was not found." -
+      # the plugin loader's own error, before any plugin run or
+      # errors= option handling); the old "lookup plugin (name) not
+      # found" TemplateError got swallowed by the renderer's
+      # give-back-the-text fallback instead of failing. The typed
+      # LookupError is what JinjaRenderer#render! re-raises as a hard
+      # task failure - same message shape the hand-rolled dispatch
+      # raises for the same condition.
+      unless source
+        if message = PythonLookupRunner.hashi_vault_load_failure(name)
+          raise PythonLookupRunner::LookupError.new(message)
+        end
+      end
+      raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' was not found.") unless source
+
+      options = {} of String => JSON::Any
+      kwargs.each do |key, value|
+        next if key.downcase.in?("wantlist", "errors")
+        options[key] = json(value)
+      end
+      variables = host ? host.lookup_variables : {"omit" => JSON::Any.new(Krikri::OMIT_SENTINEL)}
+      outcome = begin
+        PythonLookupRunner.call_lookup_result(name, source, terms.map { |term| json(term) }, variables, options)
+      rescue ex : PythonLookupRunner::LookupUnavailableError
+        return AnyValue.new(nil) if ex.unavailable?
+        return AnyValue.new(nil) if kwargs["errors"]?.try { |value| text(value).downcase } == "ignore"
+        raise ex
+      end
+      # ansible's lookup()/query() accept only a Sequence from the plugin
+      # (is_sequence excludes str/bytes): anything else raises
+      # "returned <class 'X'> instead of <class 'list'>" inside the same
+      # try the generic errors= option guards, so warn/ignore carry on
+      # with None ([] under wantlist/query) instead of failing the task.
+      unless outcome.sequence
+        detail = "returned #{outcome.type_repr} instead of <class 'list'>"
+        errors_option = kwargs["errors"]?.try { |value| text(value).strip.downcase }
+        if errors_option.in?("warn", "ignore")
+          if errors_option == "warn"
+            ResultDisplay.emit_display_warning(
+              "An error occurred while running the lookup plugin '#{name}': #{detail}")
+          end
+          return (query_mode || truthy?(kwargs["wantlist"]?)) ? AnyValue.new([] of AnyValue) : AnyValue.new(nil)
+        end
+        raise PythonLookupRunner::LookupError.new("The lookup plugin '#{name}' failed: #{detail}")
+      end
+      result = KrikriJinja.from_json_any(outcome.value)
+      # Same list-form convention as the hand-rolled evaluator's
+      # evaluate_custom_python_lookup: a list-shaped result is
+      # comma-joined into a scalar for a plain lookup() - ansible's
+      # lookup()/query() distinction (live-verified vs ansible-playbook:
+      # lookup() of a plugin returning ['bob','alice'] renders
+      # "bob,alice"), while query()/wantlist=True/an empty result stay a
+      # real list. Without this a resolved lookup fed the WHOLE list to
+      # its consumer (issue #519: ansible_become_user became
+      # "['bob']" instead of "bob" and the owning task still failed).
+      items = result.raw.as?(Array(AnyValue))
+      return result unless items && !items.empty? &&
+                           !(query_mode || truthy?(kwargs["wantlist"]?))
+      # ansible-core's _invoke_lookup joins with ",".join and returns the
+      # sequence AS-IS when that raises TypeError - only an all-string
+      # result comma-joins; one non-string element (an Int64, or a
+      # BIGINT_SENTINEL_PREFIX-marked string, which IS an integer too
+      # wide for Int64 - issue #695) keeps the real list. Joining a
+      # marked string used to leak the marker into the rendered text.
+      return result unless items.all? do |item|
+                             (raw = item.raw).is_a?(String) && Krikri.bigint_digits(raw).nil?
+                           end
+      AnyValue.new(items.map { |item| item.raw.as(String) }.join(","))
+    end
+  end
+end
+
+Krikri::KrikriJinjaLookups.register

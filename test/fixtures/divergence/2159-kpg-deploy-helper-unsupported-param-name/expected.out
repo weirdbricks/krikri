@@ -1,0 +1,18 @@
+
+PLAY [deploy_helper unsupported param] *****************************************
+
+TASK [Deploy_helper #1.1] ******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.deploy_helper) module: shraed_path. Supported parameters include: attributes, clean, current_path, group, keep_releases, mode, owner, path, release, releases_path, selevel, serole, setype, seuser, shared_path, state, unfinished_filename, unsafe_writes (attr, dest).
+Origin: <WORK>/playbook.yml:17:7
+
+15     kpg_task_0: {}
+16   tasks:
+17     - name: 'Deploy_helper #1.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.deploy_helper) module: shraed_path. Supported parameters include: attributes, clean, current_path, group, keep_releases, mode, owner, path, release, releases_path, selevel, serole, setype, seuser, shared_path, state, unfinished_filename, unsafe_writes (attr, dest)."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

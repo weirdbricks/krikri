@@ -1,0 +1,6 @@
+---
+# Trimmed to the venv installation file's own include: the redhat/debian
+# branches only install packages, and every task after the stat below
+# pips into the venv.
+- ansible.builtin.include_tasks: python-venv_installation.yml
+  when: python_version in supported_versions

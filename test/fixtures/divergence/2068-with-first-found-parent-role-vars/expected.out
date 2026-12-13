@@ -1,0 +1,9 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [arillso.repositories : add OS specific variables] ************************
+ok: [localhost] => (item=<WORK>/roles/sbaerlocher.qemu-guest-agent/vars/RedHat.yml)
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

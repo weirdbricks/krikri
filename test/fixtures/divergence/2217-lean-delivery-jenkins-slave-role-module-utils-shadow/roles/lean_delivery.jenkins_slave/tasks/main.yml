@@ -1,0 +1,17 @@
+---
+- name: Install requirements
+  package:
+    name:
+      - openssh-server
+      - git
+      - net-tools
+      - wget
+      - lsof
+      - unzip
+    state: bogus
+  register: status
+  ignore_errors: true
+
+- name: Dump
+  debug:
+    var: status

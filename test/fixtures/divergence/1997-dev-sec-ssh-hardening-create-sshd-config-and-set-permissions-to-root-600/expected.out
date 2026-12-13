@@ -1,0 +1,32 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [create sshd_config and set permissions to root/600] **********************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: 'ssh_server_hardening' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: true
+7   tasks:
+8     - name: create sshd_config and set permissions to root/600
+        ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional: 'ssh_server_hardening' is undefined
+Origin: <WORK>/playbook.yml:17:13
+
+15         validate: '{{ sshd_path }} -T -C user=root -C host=localhost -C addr=localhost -C lport=22 -f %s'
+16       notify: restart sshd
+17       when: ssh_server_hardening | bool
+               ^ column 13
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: 'ssh_server_hardening' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

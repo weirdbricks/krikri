@@ -1,0 +1,29 @@
+# mbaran0v.ansible_role_prometheus_nginxlog_exporter's tasks/install.yml
+# deploy_helper tasks, verbatim (names, module params), with `owner`/
+# `group`/`mode` dropped from the file: task so the case runs as the local
+# user, and the deploy root pointed at the case's own scratch tree.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    nginxlog_exporter_root_dir: "{{ playbook_dir }}/root"
+    nginxlog_exporter_version: "1.9.2"
+    nginxlog_exporter_shared_dir: "{{ nginxlog_exporter_root_dir }}/shared"
+  tasks:
+    - name: initialize the deploy root and gather facts
+      deploy_helper:
+        path: "{{ nginxlog_exporter_root_dir }}"
+        release: "{{ nginxlog_exporter_version }}"
+        shared_path: "{{ nginxlog_exporter_shared_dir }}"
+        state: present
+
+    - name: create release directory
+      file:
+        dest: "{{ deploy_helper.new_release_path }}"
+        state: directory
+
+    - name: finalize the deploy, removing the unfinished file and switching the symlink
+      deploy_helper:
+        path: "{{ nginxlog_exporter_root_dir }}"
+        release: "{{ deploy_helper.new_release }}"
+        state: finalize

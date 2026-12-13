@@ -1,0 +1,12 @@
+
+PLAY [local] *******************************************************************
+
+TASK [ome.python3_virtualenv : ansible.builtin.include_tasks] ******************
+included: <WORK>/roles/ome.python3_virtualenv/tasks/python-venv_installation.yml for localhost
+
+TASK [ome.python3_virtualenv : python venv | check if the venv3 dir exists] ****
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,18 @@
+
+PLAY [Krikri-playbook-generator: multi-task #25] *******************************
+
+TASK [Deploy_helper #25.1] *****************************************************
+[ERROR]: Task failed: Module failed: argument 'unsafe_writes' is of type str and we were unable to convert to bool: The value 'tfgboe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:19:7
+
+17     kpg_task_0: {}
+18   tasks:
+19     - name: 'Deploy_helper #25.1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'unsafe_writes' is of type str and we were unable to convert to bool: The value 'tfgboe' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

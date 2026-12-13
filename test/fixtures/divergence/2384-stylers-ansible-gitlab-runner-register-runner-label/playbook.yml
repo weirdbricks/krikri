@@ -1,0 +1,61 @@
+---
+# The role's own "(Unix) Register GitLab Runner" task, verbatim from
+# roles/stylers.ansible-gitlab-runner/tasks/main-unix.yml:27, together with
+# the role's own default runner list (defaults/main.yml:100-132) - the item's
+# `name:` is the role's fact-bearing template, which is what makes the item
+# carry a deprecated-fact value. The `when:` is false because the
+# registration token is empty, so the include never runs and
+# register-runner.yml is a stub.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    gitlab_runner_runners:
+      # The identifier of the runner.
+      - name: "{{ ansible_hostname }}"
+        # set to 'absent' if you want to delete the runner. Defaults to 'present'.
+        state: present
+        # The executor used by the runner.
+        executor: shell
+        # Set maximum build log size in kilobytes.
+        output_limit: 4096
+        # Maximum number of jobs to run concurrently on this specific runner.
+        # Defaults to 0, simply means don't limit.
+        concurrent_specific: "0"
+        # The default Docker image to use. Required when executor is `docker`.
+        docker_image: ""
+        # Set to override the default helper image that is used.
+        # docker_helper_image: 'gitlab/gitlab-runner-helper-linux:latest'
+        #
+        # The tags assigned to the runner.
+        tags: []
+        # Indicates whether this runner can pick jobs without tags.
+        run_untagged: true
+        # Indicates whether this runner should only pick jobs from protected branches.
+        protected: false
+        # Docker privileged mode
+        docker_privileged: false
+        # Runner Locked. When a runner is locked, it cannot be assigned to other projects
+        locked: "false"
+        # Add container to a custom network
+        docker_network_mode: bridge
+        # Change the services startup timeout
+        # docker_wait_for_services_timeout: 30
+        # Custom CA certificate file
+        # tls_ca_file: "/etc/ssl/private/Custom_Bundle-CA.pem"
+        # Client certificate file to (mTLS) authenticate with the peer
+        # tls_cert_file: "/etc/gitlab-runner/ssl/gitlab-runner.cert.pem"
+        # Client certificate's key file to (mTLS) authenticate with the peer
+        # tls_key_file: "/etc/gitlab-runner/ssl/gitlab-runner.key.pem"
+    gitlab_runner_registration_token: ""
+  tasks:
+    - name: (Unix) Register GitLab Runner
+      include_tasks: register-runner.yml
+      vars:
+        actual_gitlab_runner_name: "{{ gitlab_runner.name | default(ansible_hostname + '-' + gitlab_runner_index | string) }}"
+      when: gitlab_runner.token is defined or gitlab_runner_registration_token | string | length > 0
+      loop: "{{ gitlab_runner_runners }}"
+      loop_control:
+        index_var: gitlab_runner_index
+        loop_var: gitlab_runner
+      no_log: "{{ gitlab_runner_no_log_secrets | default(omit) }}"

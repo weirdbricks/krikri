@@ -1,0 +1,5 @@
+---
+# Only first found file will be used not all of them #
+satellite_pre_installation_task_files:
+  - ../../satellite_pre_installation.yml
+  - ../configs/{{ env_type }}/satellite_pre_installation.yml

@@ -1,0 +1,8 @@
+---
+# The role's tasks/mysql_user.yml, trimmed to the failing task.
+- name: Create a MySQL backup user
+  mysql_user:
+    name: "{{ xtrabackup_mysql_user_name }}"
+    host: localhost
+    password: "{{ xtrabackup_mysql_user_password }}"
+    state: present

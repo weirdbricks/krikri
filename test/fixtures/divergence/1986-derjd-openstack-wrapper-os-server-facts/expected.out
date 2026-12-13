@@ -1,0 +1,8 @@
+[ERROR]: couldn't resolve module/action 'os_server_facts'. This often indicates a misspelling, missing collection, or incorrect module path.
+Origin: <WORK>/roles/derjd.openstack_wrapper/tasks/inventories.yaml:3:3
+
+1 ---
+2
+3 - name: gathering openstack server facts
+    ^ column 3
+

@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ensure dependencies are installed.] **************************************
+[ERROR]: Task failed: Error processing keyword 'ignore_errors': 'kubernetes_apt_ignore_key_error' is undefined
+
+Task failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: Ensure dependencies are installed.
+         ^ column 7
+
+<<< caused by >>>
+
+Error processing keyword 'ignore_errors': 'kubernetes_apt_ignore_key_error' is undefined
+Origin: <WORK>/playbook.yml:19:22
+
+17         state: present
+18       register: add_repository_key
+19       ignore_errors: "{{ kubernetes_apt_ignore_key_error }}"
+                        ^ column 22
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error processing keyword 'ignore_errors': 'kubernetes_apt_ignore_key_error' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

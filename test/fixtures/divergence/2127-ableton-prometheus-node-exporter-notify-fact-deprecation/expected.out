@@ -1,0 +1,29 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [seed the destination the role's task leaves behind] **********************
+changed: [localhost]
+
+TASK [ableton.prometheus_node_exporter : Include OS-specific tasks to install via package manager] ***
+included: <WORK>/roles/ableton.prometheus_node_exporter/tasks/debian/install-package-apt.yml for localhost
+
+TASK [ableton.prometheus_node_exporter : Set node_exporter args for apt package installation] ***
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/ableton.prometheus_node_exporter/tasks/debian/install-package-apt.yml:9:11
+
+7       --web.listen-address=:{{ node_exporter_port }}'"
+8     mode: "0644"
+9   notify: "Restart node_exporter for {{ ansible_service_mgr }}"
+            ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

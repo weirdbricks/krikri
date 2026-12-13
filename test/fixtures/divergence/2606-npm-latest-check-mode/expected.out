@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [latest check mode queries outdated and predicts changed] *****************
+changed: [localhost]
+
+TASK [latest result] ***********************************************************
+ok: [localhost] => {
+    "latest": {
+        "changed": true,
+        "failed": false
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

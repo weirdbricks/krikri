@@ -1,0 +1,32 @@
+---
+# The role's own "Register SSH key" task (tasks/main.yml:27), verbatim, with
+# the role's defaults as play vars - the task whose load-time deprecation
+# krikri dropped (issue #2253). In the round the play never reached it: the
+# role's "Install pip" task failed first (no python-pip package on the host),
+# so real still printed the warning at task-load time while krikri did not.
+# The explicit fail stands in for that apt/pip failure, which cannot run
+# in-process, and keeps the play from reaching a module krikri does not
+# implement.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    do_ssh_key_name: Ansible SSH Key
+    do_ssh_pub_key: "ssh-rsa AAAAB3Nza test"
+    do_api_token: fake-token
+  tasks:
+    - name: Install pip
+      ansible.builtin.fail:
+        msg: No package matching 'python-pip' is available
+
+    - name: Register SSH key
+      digital_ocean:
+        state: present
+        command: ssh
+        name: "{{ do_ssh_key_name }}"
+        ssh_pub_key: "{{ do_ssh_pub_key }}"
+        api_token: "{{ do_api_token }}"
+      register: droplet
+      ignore_errors: yes
+      environment:
+        PATH: /usr/local/bin:{{ ansible_env.PATH }}

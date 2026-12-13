@@ -1,0 +1,83 @@
+---
+# kpg-playbook-generator flatpak tasks, from `000009-multi-flatpak-happy`
+# (task `Flatpak #9`) and `000011-multi-flatpak-chaos` (task `Flatpak #11`,
+# whose chaos mutation is `method: WrongType`). Two adaptations the corpus
+# requires: the generated `/tmp/kpg-work` fixture paths become
+# `{{ playbook_dir }}`-relative (a case may only read inside its own scratch
+# tree), and the tasks drop their `delegate_to: target2` so they run on the
+# local host. `executable:` points at the case's fake flatpak - the module's
+# own command line and result keys are what is pinned, and a case may not
+# install anything.
+- name: 'Krikri-playbook-generator: flatpak #9'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Flatpak #9'
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        method: system
+        name:
+          - pvleeq
+          - wnrisj
+        no_dependencies: false
+        remote: diwxkb
+        state: present
+      register: kpg_task_0
+      ignore_errors: true
+    - name: Kpg flatpak installed result
+      ansible.builtin.debug:
+        var: kpg_task_0
+    - name: 'Flatpak #11'
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        method: 66
+        name:
+          - pkqurh
+          - ujfhvd
+          - joktvu
+        no_dependencies: true
+      register: kpg_task_1
+      ignore_errors: true
+    - name: Kpg flatpak name is null
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        name:
+      register: kpg_task_2
+      ignore_errors: true
+    - name: Kpg flatpak name is a list of dicts
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        name:
+          - {a: b}
+      register: kpg_task_3
+      ignore_errors: true
+    - name: Kpg flatpak name is a dict
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        name: {a: b}
+      register: kpg_task_4
+      ignore_errors: true
+    - name: Kpg flatpak method is a dict
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        method: {a: b}
+        name: org.gnome.gedit
+      register: kpg_task_5
+      ignore_errors: true
+    - name: Kpg flatpak absent without a matching installed name
+      community.general.flatpak:
+        executable: '{{ playbook_dir }}/fake-flatpak'
+        name: gedit
+        state: absent
+      register: kpg_task_6
+      ignore_errors: true
+    - name: Kpg flatpak dump
+      ansible.builtin.debug:
+        var: item
+      loop:
+        - "{{ kpg_task_1 }}"
+        - "{{ kpg_task_2 }}"
+        - "{{ kpg_task_3 }}"
+        - "{{ kpg_task_4 }}"
+        - "{{ kpg_task_5 }}"
+        - "{{ kpg_task_6 }}"

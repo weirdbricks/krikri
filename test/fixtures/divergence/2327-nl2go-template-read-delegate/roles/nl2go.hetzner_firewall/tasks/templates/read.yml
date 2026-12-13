@@ -1,0 +1,12 @@
+---
+- name: Get list of origin firewall templates
+  uri:
+    url: "http://127.0.0.1:1/firewall/template"
+    method: GET
+    user: "{{ hetzner_firewall_webservice_username }}"
+    password: "{{ hetzner_firewall_webservice_password }}"
+    status_code:
+      - 200
+      - 404
+    force_basic_auth: yes
+  register: get_templates_response

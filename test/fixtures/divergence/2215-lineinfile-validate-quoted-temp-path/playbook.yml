@@ -1,0 +1,18 @@
+---
+# Issue #2215: devoinc.sudo's "Ensure that '/etc/sudoers' includes
+# '/etc/sudoers.d'" task, copied verbatim from the role's tasks/main.yml
+# except the destination, which points at the case's own sudoers copy so
+# nothing here needs root or touches the real /etc/sudoers. The task's
+# `validate:` is the role's own, quotes included.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Ensure that '/etc/sudoers' includes '/etc/sudoers.d'
+      lineinfile:
+        dest: "{{ playbook_dir }}/sudoers"
+        regexp: '^#includedir\s+/etc/sudoers.d$'
+        line: '#includedir /etc/sudoers.d'
+        insertafter: 'EOF'
+        state: 'present'
+        validate: 'visudo -cf "%s"'

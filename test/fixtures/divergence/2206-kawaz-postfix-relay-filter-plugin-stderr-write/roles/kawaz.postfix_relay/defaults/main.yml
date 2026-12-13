@@ -1,0 +1,3 @@
+---
+# Extra configs of main.cf
+postfix_relay_configs: {}

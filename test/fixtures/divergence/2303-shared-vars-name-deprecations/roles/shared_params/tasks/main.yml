@@ -1,0 +1,44 @@
+---
+- name: include default variables
+  ansible.builtin.include_vars: ../vars/main.yml
+
+- name: include release specific variables
+  ansible.builtin.include_vars: "{{ loop_var }}"
+  loop: "{{ query('first_found', params) }}"
+  loop_control:
+    loop_var: loop_var
+  vars:
+    params:
+      files:
+        - "{{ ansible_distribution | lower }}-{{ ansible_distribution_version | lower }}.yml"
+        - "{{ ansible_distribution | lower }}-{{ ansible_distribution_major_version | lower }}.yml"
+        - "{{ ansible_distribution | lower }}.yml"
+        - "{{ ansible_os_family | lower }}-{{ ansible_distribution_version | lower }}.yml"
+        - "{{ ansible_os_family | lower }}-{{ ansible_distribution_major_version | lower }}.yml"
+        - "{{ ansible_os_family | lower }}.yml"
+      paths:
+        - ../vars
+      skip: true
+
+- name: include release specific tasks
+  ansible.builtin.include_tasks: "{{ loop_var }}"
+  loop: "{{ query('first_found', params) }}"
+  loop_control:
+    loop_var: loop_var
+  vars:
+    params:
+      files:
+        - "{{ ansible_distribution | lower }}-{{ ansible_distribution_version | lower }}.yml"
+        - "{{ ansible_distribution | lower }}-{{ ansible_distribution_major_version | lower }}.yml"
+        - "{{ ansible_distribution | lower }}.yml"
+        - "{{ ansible_os_family | lower }}-{{ ansible_distribution_version | lower }}.yml"
+        - "{{ ansible_os_family | lower }}-{{ ansible_distribution_major_version | lower }}.yml"
+        - "{{ ansible_os_family | lower }}.yml"
+      paths:
+        - .
+      skip: true
+
+- name: done
+  ansible.builtin.debug:
+    msg: done
+

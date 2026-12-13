@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [opentelekomcloud.keypair : Create KeyPair] *******************************
+[ERROR]: Task failed: Module failed: openstacksdk is required for this module
+Origin: <WORK>/roles/opentelekomcloud.keypair/tasks/main.yml:4:5
+
+2 # tasks file for ansible-role-otc-keypair
+3 - block:
+4   - name: Create KeyPair
+      ^ column 5
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "openstacksdk is required for this module"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

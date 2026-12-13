@@ -1,0 +1,63 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed a config with a comment and a key] **********************************
+changed: [localhost]
+
+TASK [lock the config read-only] ***********************************************
+changed: [localhost]
+
+TASK [Sysctl #1 write into a read-only config] *********************************
+changed: [localhost]
+
+TASK [Dump readonly] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}]}"
+}
+
+TASK [Sysctl #2 whitespace-only value] *****************************************
+changed: [localhost]
+
+TASK [Dump blank value] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}]}"
+}
+
+TASK [Sysctl #3 whitespace-only name] ******************************************
+changed: [localhost]
+
+TASK [Dump blank name] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}]}"
+}
+
+TASK [Sysctl #4 null value with state: present] ********************************
+[ERROR]: Task failed: Module failed: value cannot be None
+Origin: <WORK>/playbook.yml:84:7
+
+82         msg: '{{ kpg_sysctl_blank_name | to_json }}'
+83
+84     - name: 'Sysctl #4 null value with state: present'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value cannot be None"}
+...ignoring
+
+TASK [Dump null value] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"exception\": \"(traceback unavailable)\", \"msg\": \"value cannot be None\"}"
+}
+
+TASK [show the final config] ***************************************************
+ok: [localhost]
+
+TASK [Dump final config] *******************************************************
+ok: [localhost] => {
+    "msg": "[\"# keep me\", \"vm.other=1\", \"vm.readonly=3\", \"vm.blank=\", \"=1\"]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=5    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

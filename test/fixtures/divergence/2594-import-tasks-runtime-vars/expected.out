@@ -1,0 +1,14 @@
+
+PLAY [local] *******************************************************************
+
+TASK [include_tasks] ***********************************************************
+included: <WORK>/dyn.yml for localhost
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "two"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

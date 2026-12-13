@@ -1,0 +1,27 @@
+---
+pip_packages_default:
+  default:
+    - python-pip
+  debian:
+    - python3-apt
+    - python3-pip
+    - python3-setuptools
+  ubuntu-bionic:
+    - python3-apt
+    - python3-pip
+    - python3-setuptools
+    - python-setuptools
+    - python-apt
+  ubuntu-focal:
+    - python3-apt
+    - python3-pip
+    - python3-setuptools
+    - python-setuptools
+    - python-apt
+  ubuntu:
+    - python3-apt
+    - python3-pip
+    - python3-setuptools
+  centos:
+    - python3-pip
+pip_packages_state: present

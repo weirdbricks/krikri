@@ -1,0 +1,14 @@
+---
+# The failing task from anarcher.docker's tasks/main.yml (issue #1993),
+# copied verbatim except that the module is `debug` instead of
+# `ansible.builtin.apt` (which needs a root Debian host): the free-form
+# `name=` param and the task's own `name:` above it are what the
+# divergence is about, and real still templates the param and Origin's
+# the read. Its remaining tasks mutate the machine and are left out.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Add linux-image-extra package (for AUFS)
+      debug: name="linux-image-extra-{{ ansible_kernel }}"

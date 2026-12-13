@@ -1,0 +1,4 @@
+---
+hetzner_firewall_webservice_base_url: http://127.0.0.1:1
+hetzner_firewall_webservice_username: robot
+hetzner_firewall_webservice_password: secret

@@ -1,0 +1,31 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed when debconf-show fails] ********************************************
+[ERROR]: Task failed: Module failed: debconf: DbDriver "config": /var/cache/debconf/config.dat is locked by another process: Resource temporarily unavailable
+
+Origin: <WORK>/playbook.yml:14:7
+
+12     KRIKRI_DEBCONF_CALLS: "{{ playbook_dir }}/calls.txt"
+13   tasks:
+14     - name: seed when debconf-show fails
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "debconf: DbDriver \"config\": /var/cache/debconf/config.dat is locked by another process: Resource temporarily unavailable\n"}
+...ignoring
+
+TASK [query when debconf-show prints a line without a separator] ***************
+[ERROR]: Task failed: Module failed: not enough values to unpack (expected 2, got 1)
+Origin: <WORK>/playbook.yml:21:7
+
+19         value: setting
+20       ignore_errors: true
+21     - name: query when debconf-show prints a line without a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: not enough values to unpack (expected 2, got 1)"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

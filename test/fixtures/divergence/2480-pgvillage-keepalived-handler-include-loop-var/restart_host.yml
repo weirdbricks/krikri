@@ -1,0 +1,23 @@
+---
+# pgvillage.keepalived's tasks/restart_host.yml, with the service calls
+# replaced by ansible.builtin.debug so the case runs in-process: what
+# diverged is the loop binding every task here names, not what the module
+# does. The "Wait until keepalived is active" task is left out - its
+# until:/retries: poll cannot be built on a module that reports no
+# ActiveState.
+
+- name: "Restart keepalived on {{ keepalived_restart_host }}"
+  ansible.builtin.debug:
+    msg: "systemctl restart keepalived"
+  delegate_to: "{{ keepalived_restart_host }}"
+
+- name: "Wait for VRRP to settle on {{ keepalived_restart_host }}"
+  ansible.builtin.pause:
+    seconds: "{{ hostvars[keepalived_restart_host]._keepalived_restart_delay }}"
+  when: hostvars[keepalived_restart_host]._keepalived_restart_delay | int > 0
+
+- name: "Mark keepalived as restarted on {{ keepalived_restart_host }}"
+  ansible.builtin.set_fact:
+    _keepalived_restart_needed: false
+  delegate_to: "{{ keepalived_restart_host }}"
+  delegate_facts: true

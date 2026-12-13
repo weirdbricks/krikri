@@ -1,0 +1,11 @@
+# bodsch.snapd's purge block, `tasks/main.yml:56-93` of the round's role tree:
+# the set_fact builds snap_mounts from a gathered fact through the role's own
+# filter, and the two mount tasks below read it in their loop source and their
+# when: clause. Real tags the injected fact's own VALUE, which the filter
+# rebuilds into a fresh list of paths, so those later reads are silent
+# (issue #2117).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - bodsch.snapd

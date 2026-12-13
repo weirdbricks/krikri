@@ -1,0 +1,28 @@
+---
+# uchida.nvidia-container-runtime's own `tasks/debian.yml` loop pair, run
+# against localhost. The role imports that file only `when: ansible_os_family
+# == "Debian"`, so on the Rocky host the round used both tasks skipped per
+# item; here the controller is Debian-family, so the same clause is spelled
+# with the family it is not. The `apt_repository:` loop above the diverging
+# task rewrites /etc/apt/sources.list.d, so the case carries its skip shape
+# with a debug: payload instead - the two loops produce identical per-item
+# skip dicts, which is what the divergence was about. The task that diverged
+# ("set fact for apt repository already exists or not") is the role's
+# verbatim, looping over the first loop's registered results.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: nvidia-container-runtime apt repositories are registered
+      debug:
+        msg: "{{ item }}"
+      with_items:
+        - 'deb https://nvidia.github.io/libnvidia-container/rocky9.6/amd64 /'
+        - 'deb https://nvidia.github.io/nvidia-container-runtime/rocky9.6/amd64 /'
+      register: nvidia_container_runtime_apt_repo
+      when: ansible_os_family == "RedHat"
+
+    - name: set fact for apt repository already exists or not
+      set_fact:
+        nvidia_container_runtime_apt_repo_exists: "{{ nvidia_container_runtime_apt_repo_exists|default(true) and not item.changed|default(true) }}"
+      with_items: "{{ nvidia_container_runtime_apt_repo.results }}"

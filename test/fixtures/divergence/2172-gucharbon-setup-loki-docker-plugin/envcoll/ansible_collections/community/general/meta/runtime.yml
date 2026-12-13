@@ -1,0 +1,8 @@
+# The one entry the case depends on, verbatim from community.general's own
+# meta/runtime.yml (the controller this divergence came from carries it):
+# community.general no longer ships docker module_utils, it redirects to
+# community.docker.
+plugin_routing:
+  module_utils:
+    docker.common:
+      redirect: community.docker.common

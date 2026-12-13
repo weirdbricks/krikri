@@ -1,0 +1,18 @@
+
+PLAY [zypper unsupported param] ************************************************
+
+TASK [Zypper #28.0] ************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.zypper) module: oldpackaeg, skip_post_errors_bogus. Supported parameters include: allow_vendor_change, auto_import_keys, clean_deps, disable_gpg_check, disable_recommends, extra_args, extra_args_precommand, force, force_resolution, name, oldpackage, quiet, replacefiles, simple_errors, skip_post_errors, state, type, update_cache (pkg, refresh).
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: 'Zypper #28.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.zypper) module: oldpackaeg, skip_post_errors_bogus. Supported parameters include: allow_vendor_change, auto_import_keys, clean_deps, disable_gpg_check, disable_recommends, extra_args, extra_args_precommand, force, force_resolution, name, oldpackage, quiet, replacefiles, simple_errors, skip_post_errors, state, type, update_cache (pkg, refresh)."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

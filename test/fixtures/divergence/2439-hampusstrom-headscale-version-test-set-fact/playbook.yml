@@ -1,0 +1,32 @@
+---
+# Issue #2439: hampusstrom.headscale's "Set headscale_upgrade_required=true
+# (headscale installed)." task (tasks/version-check.yml:59-61), verbatim.
+#
+# The role reads the installed version from `headscale version`'s raw stdout,
+# which starts with "headscale version <tag>" (upstream's VersionInfo.String),
+# and the latest version from a GitHub release tag with its leading "v"
+# stripped - so LooseVersion compares "headscale" (a str) against "0" (an
+# int) and the version test raises. Both engines fail the task; only the
+# error text differed (krikri printed the engine's "line 0: ..." wrapper
+# instead of ansible's task-arg finalization chain).
+#
+# The values below are the two inputs that task received. The stat/command/
+# uri tasks that produced them need a real host and the GitHub API and never
+# get this far, so the case ships only this task.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    headscale_installed: true
+    headscale_allow_downgrade: false
+    headscale_installed_version: |-
+      headscale version v0.25.0
+      commit: 8f2a1c4
+      build time: 2025-11-02T10:12:44Z
+      built with: go1.23.0 linux/amd64
+    headscale_version: "0.26.0"
+  tasks:
+    - name: Set headscale_upgrade_required=true (headscale installed).
+      ansible.builtin.set_fact:
+        headscale_upgrade_required: "{% if headscale_installed_version is version(headscale_version, 'lt') %}true{% elif headscale_installed_version is version(headscale_version, 'gt') and headscale_allow_downgrade %}true{% else %}false{% endif %}"
+      when: headscale_installed

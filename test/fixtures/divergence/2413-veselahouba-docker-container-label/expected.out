@@ -1,0 +1,46 @@
+
+PLAY [veselahouba.docker_container check mode] *********************************
+
+TASK [veselahouba.docker_container : Deploy container] *************************
+[ERROR]: Task failed: Finalization of task args for 'community.docker.docker_container' failed: Error while resolving value for 'image': object of type 'dict' has no attribute 'image'
+
+Task failed.
+Origin: <WORK>/roles/veselahouba.docker_container/tasks/main.yml:2:3
+
+1 ---
+2 - name: Deploy container
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'community.docker.docker_container' failed.
+Origin: <WORK>/roles/veselahouba.docker_container/tasks/main.yml:3:3
+
+1 ---
+2 - name: Deploy container
+3   community.docker.docker_container:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'image': object of type 'dict' has no attribute 'image'
+Origin: <WORK>/roles/veselahouba.docker_container/tasks/main.yml:6:12
+
+4     name: "{{ instance.name }}"
+5     state: "{{ instance.state | default('started') }}"
+6     image: "{{ instance.image }}"
+             ^ column 12
+
+failed: [localhost] (item={}) => {"ansible_loop_var": "instance", "changed": false, "instance": {}, "msg": "Task failed: Finalization of task args for 'community.docker.docker_container' failed: Error while resolving value for 'image': object of type 'dict' has no attribute 'image'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Failed to template loop_control label: object of type 'dict' has no attribute 'name'
+Origin: <WORK>/roles/veselahouba.docker_container/tasks/main.yml:24:12
+
+22   loop_control:
+23     loop_var: instance
+24     label: "{{ instance.name }}"
+              ^ column 12
+

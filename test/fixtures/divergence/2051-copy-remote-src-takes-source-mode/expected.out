@@ -1,0 +1,20 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the locked destination and the source] ******************************
+ok: [localhost]
+
+TASK [Copy #1.1] ***************************************************************
+changed: [localhost]
+
+TASK [Observe the destination mode] ********************************************
+ok: [localhost]
+
+TASK [Report the destination mode] *********************************************
+ok: [localhost] => {
+    "msg": "dest.txt mode 644"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

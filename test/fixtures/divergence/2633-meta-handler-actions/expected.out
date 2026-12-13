@@ -1,0 +1,18 @@
+
+PLAY [meta action as a handler] ************************************************
+
+TASK [Notify the meta handler] *************************************************
+changed: [localhost]
+
+TASK [Flush the handler] *******************************************************
+
+RUNNING HANDLER [Meta handler] *************************************************
+
+TASK [After the handler] *******************************************************
+ok: [localhost] => {
+    "msg": "after-the-meta-handler"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

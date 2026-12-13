@@ -1,0 +1,30 @@
+---
+# issue #2645: mount.py terminates every line it writes, so an fstab whose
+# last line had no trailing newline gains one when a new entry is appended
+# below it. krikri appended the new line straight after the unterminated one,
+# gluing the two into a single bogus line.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed an fstab whose last line has no trailing newline
+      ansible.builtin.copy:
+        content: "tmpfs {{ playbook_dir }}/mnt-first tmpfs defaults 0 0"
+        dest: ./fstab
+        mode: '0644'
+    - name: Mount present for a second mount point
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mnt-second"
+        src: tmpfs
+        fstype: tmpfs
+        fstab: ./fstab
+        state: present
+      register: mounted
+    - name: Read the fstab back
+      ansible.builtin.command:
+        cmd: cat ./fstab
+      register: fstab
+      changed_when: false
+    - name: Show the result and the fstab
+      ansible.builtin.debug:
+        msg: "changed={{ mounted.changed }} lines={{ fstab.stdout_lines }}"

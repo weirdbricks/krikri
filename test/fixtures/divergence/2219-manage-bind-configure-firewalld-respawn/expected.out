@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [configure firewalld] *****************************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (firewall) on <HOST>'s Python /usr/bin/python3.13. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter. Version 0.2.11 or newer required (0.3.9 or newer for offline operations)
+Origin: <WORK>/playbook.yml:16:7
+
+14   gather_facts: false
+15   tasks:
+16     - name: configure firewalld
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (firewall) on <HOST>'s Python /usr/bin/python3.13. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter. Version 0.2.11 or newer required (0.3.9 or newer for offline operations)"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [force overwrite in check mode] *******************************************
+changed: [localhost]
+
+TASK [public key was removed] **************************************************
+ok: [localhost]
+
+TASK [dump] ********************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"warnings\": [\"Overwriting existing ssh key private file \\\"<WORK>/id_key\\\"\", \"Overwriting existing ssh key public file \\\"<WORK>/id_key.pub\\\"\"], \"name\": \"root\", \"state\": \"present\", \"append\": false, \"move_home\": false, \"uid\": 0, \"group\": 0, \"comment\": \"root\", \"home\": \"/root\", \"shell\": \"/bin/bash\", \"groups\": \"\", \"ssh_fingerprint\": \"2048 SHA256:krikri2579key krikri-test (RSA)\", \"ssh_key_file\": \"<WORK>/id_key\", \"ssh_public_key\": null} @@ False"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Overwriting existing ssh key private file "<WORK>/id_key"
+[WARNING]: Overwriting existing ssh key public file "<WORK>/id_key.pub"

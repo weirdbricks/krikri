@@ -1,0 +1,44 @@
+---
+# krikri-playbook-generator appends this `ansible_delegated_vars` probe to
+# every generated playbook, and it reported issue #2660: real builds a
+# delegate's set with VariableManager.get_vars(play, host=delegate, task,
+# include_hostvars=True), so it carries the play-level magic vars, the play's
+# own vars, the task's role params/defaults and a `hostvars` key - not just
+# the delegate's inventory vars.
+#
+# The readings below name the keys and the values through `msg:` rather than
+# dumping the whole dict with `var: ansible_delegated_vars`: a whole-dict dump
+# also prints real's two READ-deprecation blocks for the tagged `vars` and
+# `play_hosts` values inside it (a warning-tier gap krikri does not model),
+# which would drown out the set this case is about.
+- name: 'Read the delegate variable set at play scope'
+  hosts: kpgdv1
+  gather_facts: false
+  vars:
+    kpg_play_var: from_play_vars
+  tasks:
+  - name: 'Show the delegate variable names'
+    ansible.builtin.debug:
+      msg: "{{ ansible_delegated_vars.kpgdv2.keys() | sort | join(' ') }}"
+    delegate_to: kpgdv2
+    delegate_facts: true
+  - name: 'Show the play-level magic the set carries'
+    ansible.builtin.debug:
+      msg:
+        - "play_name={{ ansible_delegated_vars.kpgdv2.ansible_play_name }}"
+        - "play_hosts_all={{ ansible_delegated_vars.kpgdv2.ansible_play_hosts_all }}"
+        - "play_batch={{ ansible_delegated_vars.kpgdv2.ansible_play_batch }}"
+        - "check_mode={{ ansible_delegated_vars.kpgdv2.ansible_check_mode }} diff_mode={{ ansible_delegated_vars.kpgdv2.ansible_diff_mode }}"
+        - "verbosity={{ ansible_delegated_vars.kpgdv2.ansible_verbosity }} forks={{ ansible_delegated_vars.kpgdv2.ansible_forks }}"
+        - "run_tags={{ ansible_delegated_vars.kpgdv2.ansible_run_tags }} skip_tags={{ ansible_delegated_vars.kpgdv2.ansible_skip_tags }}"
+        - "inventory_sources={{ ansible_delegated_vars.kpgdv2.ansible_inventory_sources }}"
+        - "version={{ ansible_delegated_vars.kpgdv2.ansible_version.string }} environment={{ ansible_delegated_vars.kpgdv2.environment }}"
+        - "play_var={{ ansible_delegated_vars.kpgdv2.kpg_play_var }} role_names={{ ansible_delegated_vars.kpgdv2.ansible_play_role_names }}"
+        - "dependent_role_names={{ ansible_delegated_vars.kpgdv2.ansible_dependent_role_names }}"
+        - "hostvars={{ ansible_delegated_vars.kpgdv2.hostvars.keys() | sort }}"
+        - "inventory_hostname={{ ansible_delegated_vars.kpgdv2.inventory_hostname }} short={{ ansible_delegated_vars.kpgdv2.inventory_hostname_short }}"
+        - "ansible_host={{ ansible_delegated_vars.kpgdv2.ansible_host }} ansible_connection={{ ansible_delegated_vars.kpgdv2.ansible_connection }}"
+    delegate_to: kpgdv2
+  roles:
+  - role: delegated_vars_probe
+    probe_param: from_role_param

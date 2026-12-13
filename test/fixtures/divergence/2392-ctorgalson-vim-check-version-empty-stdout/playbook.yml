@@ -1,0 +1,11 @@
+---
+# The role's own tasks/main.yml "Perform setup tasks for Vim and Vim plugin
+# install." include (roles/ctorgalson.vim/tasks/main.yml:7), unchanged: the
+# include is what turned the task failure into a bogus "Failed to load
+# included tasks" line.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Perform setup tasks for Vim and Vim plugin install.
+      ansible.builtin.include_tasks: "setup.yml"

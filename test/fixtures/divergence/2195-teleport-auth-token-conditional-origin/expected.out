@@ -1,0 +1,50 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Save the precedent configuration] ****************************************
+included: <WORK>/roles/mdsketch.teleport/tasks/auth_conf.yml for localhost
+
+TASK [Slurp the precedent configuration.] **************************************
+ok: [localhost]
+
+TASK [Set the precedent configuration as a fact.] ******************************
+ok: [localhost]
+
+TASK [Set fact teleport_auth_token from precedent configuration] ***************
+[ERROR]: Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<unknown>:4:15'. Conditionals must have a boolean result.
+
+Task failed.
+Origin: <WORK>/roles/mdsketch.teleport/tasks/auth_conf.yml:11:3
+
+ 9     old_conf: "{{ old_conf_raw['content'] | b64decode | from_yaml }}"
+10
+11 - name: "Set fact teleport_auth_token from precedent configuration" # noqa no-handler
+     ^ column 3
+
+<<< caused by >>>
+
+A 'when' expression failed.
+Origin: <WORK>/roles/mdsketch.teleport/tasks/auth_conf.yml:16:7
+
+14   when:
+15     - old_conf.teleport.auth_token is defined
+16     - old_conf.teleport.auth_token | string
+         ^ column 7
+
+<<< caused by >>>
+
+Conditional result (False) was derived from value of type 'str' at '<unknown>:4:15'. Conditionals must have a boolean result.
+Origin: <WORK>/roles/mdsketch.teleport/tasks/auth_conf.yml:16:7
+
+14   when:
+15     - old_conf.teleport.auth_token is defined
+16     - old_conf.teleport.auth_token | string
+         ^ column 7
+
+Broken conditionals can be temporarily allowed with the `ALLOW_BROKEN_CONDITIONALS` configuration option.
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Conditional result (False) was derived from value of type 'str' at '<unknown>:4:15'. Conditionals must have a boolean result."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

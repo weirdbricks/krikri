@@ -1,0 +1,79 @@
+# Issue #2597 - krikri's docker_image_build dropped the build features
+# community.docker's ImageBuilder.add_args renders (etc_hosts, shm_size,
+# secrets, outputs) and always passed --tag: the recorded `command` diverged
+# on every task that used one. The stub docker CLI below answers the module's
+# version probe, its buildx plugin scan and its image lookup, and echoes the
+# build so the module records the argv it built - no docker daemon needed.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'build with every argv-bearing option'
+      community.docker.docker_image_build:
+        name: example/image:fromname
+        tag: ignored-when-name-has-a-tag
+        path: "{{ playbook_dir }}/context"
+        dockerfile: Dockerfile
+        cache_from:
+          - cache/one:v1
+        pull: true
+        network: host
+        nocache: true
+        etc_hosts:
+          host-b: 10.0.0.2
+          host-a: 10.0.0.1
+        args:
+          WITH_NULL:
+          FLAG: true
+          COUNT: 5
+        target: builder
+        platform:
+          - linux/amd64
+          - linux/arm64
+        shm_size: 128M
+        labels:
+          b: two
+          a: one
+        secrets:
+          - id: file-one
+            type: file
+            src: "{{ playbook_dir }}/secret.txt"
+          - id: env-one
+            type: env
+            env: MY_SECRET
+        outputs:
+          - type: local
+            dest: "{{ playbook_dir }}/out"
+          - type: image
+            name: "other/image:v1,second/image:v2"
+            push: true
+        docker_cli: "{{ playbook_dir }}/fakebin/docker"
+      register: build
+
+    - debug:
+        msg: "{{ build.command | to_json }}"
+
+    # ImageBuilder.__init__ converts shm_size BEFORE its buildx gate, so a
+    # bad value masks both a missing buildx plugin and a nonexistent path.
+    - name: 'a bad shm_size fails before the buildx plugin gate'
+      community.docker.docker_image_build:
+        name: example/image
+        path: "{{ playbook_dir }}/no-such-context"
+        shm_size: 12X
+        docker_cli: "{{ playbook_dir }}/fakebin/docker"
+      environment:
+        FAKE_BUILDX_MISSING: '1'
+      ignore_errors: true
+
+    # The buildx-version gates run right after the plugin scan.
+    - name: 'env secrets need buildx 0.6.0'
+      community.docker.docker_image_build:
+        name: example/image
+        path: "{{ playbook_dir }}/context"
+        secrets:
+          - id: env-one
+            type: env
+            env: MY_SECRET
+        docker_cli: "{{ playbook_dir }}/fakebin/docker"
+      environment:
+        FAKE_BUILDX_VERSION: '0.5.0'
+      ignore_errors: true

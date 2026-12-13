@@ -1,0 +1,16 @@
+
+PLAY [target] ******************************************************************
+
+TASK [podman_handler : install packages] ***************************************
+changed: [testhost -> localhost]
+
+TASK [podman_handler : flush handlers] *****************************************
+
+RUNNING HANDLER [podman_handler : podman | systemctl restart podman.service] ***
+ok: [testhost] => (item=testhost) => {
+    "msg": "delegate ssh host=unreachable.example.invalid"
+}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

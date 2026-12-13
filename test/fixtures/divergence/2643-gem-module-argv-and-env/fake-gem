@@ -1,0 +1,29 @@
+#!/bin/sh
+# A stand-in for the `gem` CLI, modelling only the three behaviours this
+# case pins (real gem 3.6.7 on debian trixie, see NOTES.md): `list`
+# reports bundler as an OS-provided default gem and reports a gem that
+# lives in a private install_dir ONLY when GEM_HOME points at one,
+# `install` fails the way a native-extension build does (so the argv
+# krikri built shows up in the task's `cmd`), and `uninstall` refuses a
+# default gem with rubygems' own line plus exit status 0 while exiting
+# non-zero for the private-dir gem (again to expose the argv).
+case "$1" in
+  --version) echo "3.6.7"; exit 0 ;;
+  list)
+    case "$*" in
+      *'^bundler$'*) echo "bundler (default: 2.5.22)" ;;
+      *'^krikriprobe$'*) [ -n "$GEM_HOME" ] && echo "krikriprobe (0.1.0)" ;;
+    esac
+    exit 0 ;;
+  install)
+    echo "ERROR:  Failed to build gem native extension." >&2
+    exit 1 ;;
+  uninstall)
+    case "$*" in
+      *bundler*) echo "Gem bundler-2.5.22 cannot be uninstalled because it is a default gem"; exit 0 ;;
+    esac
+    echo "ERROR:  While executing gem ... (Gem::InstallError)" >&2
+    echo "    krikriprobe is not installed in GEM_HOME" >&2
+    exit 1 ;;
+esac
+exit 0

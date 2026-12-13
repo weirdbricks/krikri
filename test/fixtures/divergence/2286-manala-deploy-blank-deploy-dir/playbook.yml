@@ -1,0 +1,12 @@
+---
+# manala.deploy, as the round ran it: the play handed the whole role over, and
+# roles/ carries that role's own tasks/ and defaults/ verbatim. Its defaults
+# leave `manala_deploy_dir: ~`, so the setup task's `path:` renders to null -
+# which is the whole trigger. The round's play also gathered facts and
+# escalated; the corpus never does either (the divergent value is resolved and
+# the module fails before both matter). See NOTES.md.
+- name: manala.deploy
+  hosts: localhost
+  gather_facts: false
+  roles:
+    - manala.deploy

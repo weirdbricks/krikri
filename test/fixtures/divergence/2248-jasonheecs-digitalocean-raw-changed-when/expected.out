@@ -1,0 +1,29 @@
+
+PLAY [Install Python 2.x] ******************************************************
+
+TASK [Install Python 2.x] ******************************************************
+[ERROR]: Task failed: Action failed: A 'changed_when' expression failed: Syntax error in expression: No filter named 'search'.
+
+Task failed: Action failed.
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: Install Python 2.x
+         ^ column 7
+
+<<< caused by >>>
+
+A 'changed_when' expression failed: Syntax error in expression: No filter named 'search'.
+Origin: <WORK>/playbook.yml:16:21
+
+14       raw: bash -c 'echo E-no-such-package-python-simplejson 1>&2; exit 100'
+15       register: python_check
+16       changed_when: not python_check.stdout | search('/usr/bin/python')
+                       ^ column 21
+
+fatal: [localhost]: FAILED! => {"changed": true, "changed_when_result": "Syntax error in expression: No filter named 'search'.", "changed_when_suppressed_exception": "(traceback unavailable)", "msg": "non-zero return code", "rc": 100, "stderr": "E-no-such-package-python-simplejson\n", "stderr_lines": ["E-no-such-package-python-simplejson"], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

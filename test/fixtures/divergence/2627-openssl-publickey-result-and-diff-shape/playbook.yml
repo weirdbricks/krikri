@@ -1,0 +1,144 @@
+# kpg openssl_publickey review (issue #2627): the shapes the generator and
+# real roles read back from the module. The first task is the round's
+# `Openssl_publickey #26.0` argument set (000026-multi-openssl_publickey-happy,
+# kpg___1795148473) re-pointed at committed key material; the rest are the
+# result/diff/absent/check-mode shapes a review of the module's dump() found
+# missing. Key material is committed so every fingerprint, modulus and diff
+# payload in the transcript is deterministic.
+- name: 'Krikri-playbook-generator: openssl_publickey #2627'
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: Create the work directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/work'
+        state: directory
+        mode: '0755'
+
+    - name: 'Openssl_publickey #26.0'
+      community.crypto.openssl_publickey:
+        backup: false
+        path: '{{ playbook_dir }}/work/rsa.pub'
+        return_content: true
+        select_crypto_backend: auto
+        unsafe_writes: false
+        privatekey_path: '{{ playbook_dir }}/rsakey.pem'
+      register: kpg_task_0
+      ignore_errors: true
+    - name: Kpg result
+      ansible.builtin.debug:
+        var: kpg_task_0
+
+    - name: 'Openssl_publickey idempotent run #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/rsa.pub'
+        return_content: true
+        privatekey_path: '{{ playbook_dir }}/rsakey.pem'
+      register: kpg_again
+
+    - name: Kpg idempotent result
+      ansible.builtin.debug:
+        var: kpg_again
+
+    - name: 'Openssl_publickey ECC PEM #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/ec.pub'
+        privatekey_path: '{{ playbook_dir }}/eckey.pem'
+      register: kpg_ecc
+
+    - name: Kpg ecc result
+      ansible.builtin.debug:
+        var: kpg_ecc
+
+    - name: 'Openssl_publickey OpenSSH #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/ed25519.ssh'
+        privatekey_path: '{{ playbook_dir }}/ed25519key.pem'
+        format: OpenSSH
+        return_content: true
+      register: kpg_openssh
+
+    - name: Kpg openssh result
+      ansible.builtin.debug:
+        var: kpg_openssh
+
+    - name: Kpg openssh file size
+      ansible.builtin.stat:
+        path: '{{ playbook_dir }}/work/ed25519.ssh'
+      register: kpg_openssh_stat
+
+    - name: Kpg openssh size result
+      ansible.builtin.debug:
+        msg: '{{ kpg_openssh_stat.stat.size }} {{ kpg_openssh_stat.stat.checksum }}'
+
+    - name: Seed an OpenSSH line with a comment
+      ansible.builtin.copy:
+        content: "{{ lookup('file', playbook_dir + '/ed25519key.ssh') }} kpg-comment\n"
+        dest: '{{ playbook_dir }}/work/commented.ssh'
+        mode: '0644'
+
+    - name: 'Openssl_publickey OpenSSH with a comment #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/commented.ssh'
+        privatekey_path: '{{ playbook_dir }}/ed25519key.pem'
+        format: OpenSSH
+      register: kpg_commented
+
+    - name: Kpg commented result
+      ansible.builtin.debug:
+        var: kpg_commented
+
+    - name: 'Openssl_publickey privatekey_content #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/content.pub'
+        privatekey_content: "{{ lookup('file', playbook_dir + '/rsakey.pem') }}"
+        return_content: true
+      register: kpg_content
+
+    - name: Kpg content result
+      ansible.builtin.debug:
+        var: kpg_content
+
+    - name: 'Openssl_publickey absent #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/rsa.pub'
+        state: absent
+        return_content: true
+      register: kpg_absent
+
+    - name: Kpg absent result
+      ansible.builtin.debug:
+        var: kpg_absent
+
+    - name: 'Openssl_publickey absent again #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/rsa.pub'
+        state: absent
+      register: kpg_absent_again
+
+    - name: Kpg absent again result
+      ansible.builtin.debug:
+        var: kpg_absent_again
+
+    - name: 'Openssl_publickey check mode #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/work/checked.pub'
+        privatekey_path: '{{ playbook_dir }}/rsakey.pem'
+        return_content: true
+      check_mode: true
+      register: kpg_check
+
+    - name: Kpg check mode result
+      ansible.builtin.debug:
+        var: kpg_check
+
+    - name: 'Openssl_publickey missing base directory #2627'
+      community.crypto.openssl_publickey:
+        path: '{{ playbook_dir }}/missing-dir/key.pub'
+        privatekey_path: '{{ playbook_dir }}/rsakey.pem'
+      register: kpg_missing_dir
+      ignore_errors: true
+
+    - name: Kpg missing dir result
+      ansible.builtin.debug:
+        var: kpg_missing_dir

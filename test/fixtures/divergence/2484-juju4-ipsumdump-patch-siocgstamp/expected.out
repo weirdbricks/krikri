@@ -1,0 +1,21 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [Ensure the extracted source tree exists] *********************************
+changed: [testhost]
+
+TASK [Lay down the kernel-header source the patch targets] *********************
+changed: [testhost]
+
+TASK [Focal | patch SIOCGSTAMP for latest kernel headers] **********************
+changed: [testhost]
+
+TASK [Show the patched call] ***************************************************
+ok: [testhost]
+
+TASK [Focal | patch SIOCGSTAMP for latest kernel headers] **********************
+ok: [testhost]
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=5    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

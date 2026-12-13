@@ -1,0 +1,10 @@
+---
+- name: Replay nvidia.enroot's bash-completion link into a missing directory
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: install bash completions
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/missing-dir/enroot.bash_completion"
+        state: link
+        src: "{{ playbook_dir }}/playbook.yml"

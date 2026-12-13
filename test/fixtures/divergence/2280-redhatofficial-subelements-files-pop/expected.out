@@ -1,0 +1,9 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Ensure All User Initialization Files Have Mode 0740 Or Less Permissive - Fix Init Files Permissions] ***
+changed: [localhost] => (item=[{'changed': False, 'failed': False, 'msg': 'All paths examined', 'ansible_loop_var': 'item', 'item': {'key': 'rocky', 'value': ['x', '1000', '1000', 'rocky Cloud User', '/home/rocky', '/bin/bash']}, 'matched': 1, 'examined': 1, 'skipped_paths': {}}, {'path': '<WORK>/files/.bash_logout', 'mode': '0644', 'isdir': False, 'isreg': True, 'islnk': False, 'uid': 1000, 'gid': 1000, 'size': 18, 'nlink': 1, 'gr_name': 'rocky', 'pw_name': 'rocky', 'wusr': True, 'rusr': True, 'xusr': False, 'wgrp': False, 'rgrp': True, 'xgrp': False, 'woth': False, 'roth': True, 'xoth': False}])
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

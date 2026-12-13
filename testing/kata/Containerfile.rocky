@@ -1,0 +1,49 @@
+# RHEL-family test host image for the Kata harness, alongside the Debian
+# one (Containerfile) - same real systemd/sshd/kernel deal, different
+# package family (dnf/rpm, SELinux enabled) so roles that branch on
+# ansible_os_family get real RHEL-family coverage instead of only Debian's.
+FROM docker.io/library/rockylinux:9
+# Deliberately does NOT clean the dnf cache afterwards, same reasoning as
+# the Debian image: a role's very first plain package install (no
+# update_cache: true) needs a real, non-empty cache to find anything at
+# all, and an empty one fails identically on both engines regardless of
+# which is actually being tested.
+# Same shared-library reasoning as Containerfile (Debian): a library a
+# plugin binary links must be present or every plugin dies at load time
+# with exit 127. libxml2 is no longer one of them (krikri-xml is pure
+# Crystal), so it is not installed here.
+RUN dnf makecache -y && dnf install -y --allowerasing \
+        systemd \
+        openssh-server python3 python3-libselinux \
+        iproute kmod procps-ng \
+        curl gnupg2 unzip ca-certificates sudo \
+    && mkdir -p /root/.ssh && chmod 700 /root/.ssh \
+    && systemctl enable sshd
+COPY key.pub /root/.ssh/authorized_keys
+RUN chmod 600 /root/.ssh/authorized_keys && \
+    sed -i 's/^#*PermitRootLogin.*/PermitRootLogin yes/' /etc/ssh/sshd_config
+# `dnf install` above ran under podman's own build-time network (a
+# libvirt-style 192.168.122.0/24 bridge), and NetworkManager baked that
+# network's resolver into the image layer. That address is meaningless
+# inside the kata guest's actual runtime network (the static 10.99.x.x
+# veth/netns kata-host.sh sets up, no DHCP) - ansible-playbook and
+# krikri-playbook then differ only in how they FAIL a DNS lookup (one
+# gives up in ~15s via `until:`'s default retry count, the other can
+# retry far longer), which reads exactly like a real engine divergence
+# until traced back to this.
+#
+# A plain `RUN printf ... > /etc/resolv.conf` does NOT fix this: podman
+# (like Docker/buildah) bind-mounts its own resolv.conf over that exact
+# path for the duration of every RUN step so builds have network access,
+# and excludes it from the committed layer diff - confirmed by
+# extracting the built image's own tar, which still carried the
+# original NetworkManager content, not this file's write. So the fix
+# has to land at guest BOOT instead, once real disk content is all
+# that's left: a tmpfiles.d rule forces /etc/resolv.conf to be a symlink
+# to a path that actually stays on disk. Masking NetworkManager (rather
+# than just leaving it enabled) keeps it from re-winning the symlink at
+# boot - it isn't needed here, the network is fully static already.
+RUN systemctl mask NetworkManager && \
+    printf 'nameserver 1.1.1.1\nnameserver 1.0.0.1\n' > /etc/resolv.conf.kata && \
+    printf 'L+ /etc/resolv.conf - - - - /etc/resolv.conf.kata\n' > /etc/tmpfiles.d/resolv-kata.conf
+CMD ["/sbin/init"]

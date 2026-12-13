@@ -1,0 +1,65 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: an int response is str()'d and echo accepts the y spelling
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py"
+        echo: y
+        responses:
+          Password: 1234
+      register: r_echo_int
+    - name: dump int response and echo y
+      debug: msg="{{ r_echo_int | to_json }}"
+
+    - name: two prompts that arrived in one write are both answered
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py two"
+        timeout: 2
+        responses:
+          "Q\\d: ": ok
+      register: r_two
+    - name: dump two prompts
+      debug: msg="{{ r_two | to_json }}"
+
+    - name: an exhausted list response names the buffered bytes
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py two"
+        timeout: 2
+        responses:
+          "Q\\d: ":
+            - first
+      register: r_exhausted
+      ignore_errors: true
+    - name: dump exhausted
+      debug: msg="{{ r_exhausted | to_json }}"
+
+    - name: a timeout result carries the timing fields but no rc
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py never"
+        timeout: 1
+        responses:
+          Never: x
+      register: r_timeout
+      ignore_errors: true
+    - name: dump timeout
+      debug: msg="{{ r_timeout | to_json }}"
+
+    - name: a non-zero exit carries the same timing fields
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py fail"
+        responses:
+          Password: hunter2
+      register: r_nonzero
+      ignore_errors: true
+    - name: dump nonzero
+      debug: msg="{{ r_nonzero | to_json }}"
+
+    - name: a null timeout disables the deadline
+      ansible.builtin.expect:
+        command: "{{ playbook_dir }}/ask.py"
+        timeout: null
+        responses:
+          Password: hunter2
+      register: r_null_timeout
+    - name: dump null timeout
+      debug: msg="{{ r_null_timeout | to_json }}"

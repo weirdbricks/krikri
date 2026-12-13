@@ -1,0 +1,103 @@
+# containers.podman.podman_image, every state the module body implements
+# (issue #2634). The tasks are the module's own shapes, not a role's: this
+# case exists because the discovery round only ever hit the argument spec,
+# while the module's podman call sequence - which it REPORTS in the
+# registered result's podman_actions and image - had drifted on every path.
+#
+# `executable:` points at the case's own podman stub, so no daemon or
+# registry is involved: the stub returns the rc/JSON each probe needs and
+# the registered results show the exact argv and result keys real produces.
+- name: podman_image call sequence
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: image already present
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-present:1
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: present
+    - name: force a re-pull of the present image
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-present:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        force: true
+      register: forced
+    - name: image missing, so pull it
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-missing:1
+        executable: "{{ playbook_dir }}/fake-podman"
+      register: pulled
+    - name: remove a present image
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-absent:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        state: absent
+      register: removed
+    - name: remove an image a container still uses
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-inuse:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        state: absent
+      register: inuse
+      ignore_errors: true
+    - name: pull false and the image is not here
+      containers.podman.podman_image:
+        name: docker.io/library/krikri-2634-nopull:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        pull: false
+      register: nopull
+      ignore_errors: true
+    - name: build from a Containerfile context
+      containers.podman.podman_image:
+        name: localhost/krikri-2634-built:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        state: build
+        path: "{{ playbook_dir }}/ctx"
+      register: built
+    - name: push it to a directory
+      containers.podman.podman_image:
+        name: localhost/krikri-2634-built:1
+        executable: "{{ playbook_dir }}/fake-podman"
+        push: true
+        push_args:
+          dest: "{{ playbook_dir }}/pushed"
+          transport: dir
+      register: pushed
+    - name: write a quadlet file
+      containers.podman.podman_image:
+        name: quay.io/org/team/img:2.1
+        executable: "{{ playbook_dir }}/fake-podman"
+        state: quadlet
+        quadlet_dir: "{{ playbook_dir }}/quadlet"
+        quadlet_options:
+          - Variant=arm/v7
+        arch: arm64
+        validate_certs: false
+      register: quadlet
+    - name: show the present result
+      ansible.builtin.debug:
+        var: present
+    - name: show the forced result
+      ansible.builtin.debug:
+        var: forced
+    - name: show the pulled result
+      ansible.builtin.debug:
+        var: pulled
+    - name: show the removed result
+      ansible.builtin.debug:
+        var: removed
+    - name: show the inuse result
+      ansible.builtin.debug:
+        var: inuse
+    - name: show the nopull result
+      ansible.builtin.debug:
+        var: nopull
+    - name: show the built result
+      ansible.builtin.debug:
+        var: built
+    - name: show the pushed result
+      ansible.builtin.debug:
+        var: pushed
+    - name: show the quadlet result
+      ansible.builtin.debug:
+        var: quadlet

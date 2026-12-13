@@ -1,0 +1,62 @@
+---
+# arouteserver_local_package_file:
+
+# arouteserver_general_cfg_file:
+
+# arouteserver_clients_cfg_file:
+
+# arouteserver_clients_from_euroix_file:
+# arouteserver_clients_from_euroix_url:
+# arouteserver_clients_from_euroix_ixp_id:
+# arouteserver_clients_from_euroix_extra_args
+
+# arouteserver_notify_on_rs_change:
+
+arouteserver_venv_dir: "{{ lookup('env', 'HOME') }}/.virtualenvs/arouteserver"
+# Don't upgrade the `arouteserver` python package on each run unless explicitly requested
+arouteserver_upgrade: false
+arouteserver_bin: "{{ arouteserver_venv_dir }}/bin/arouteserver"
+arouteserver_dir: "{{ lookup('env', 'HOME') }}/arouteserver"
+arouteserver_templates_dir: "{{ arouteserver_dir }}/templates"
+arouteserver_var: "{{ lookup('env', 'HOME') }}/arouteserver_var"
+bgpq4_dir: "{{ lookup('env', 'HOME') }}/bgpq4" # noqa: var-naming[no-role-prefix]
+
+arouteserver_varname_rs_asn: "rs_asn"
+arouteserver_varname_daemon: "daemon"
+arouteserver_varname_daemon_version: "daemon_version"
+arouteserver_varname_router_id: "router_id"
+arouteserver_varname_local_networks: "local_networks"
+
+arouteserver_irr_as_set_generate: false
+arouteserver_irr_as_set_template: plain_rpsl.j2
+
+arouteserver_generate_html: false
+
+arouteserver_local_files_dir: "/opt/arouteserver/local_files"
+arouteserver_use_local_files: []
+arouteserver_valid_local_files_openbgpd:
+  - client
+  - footer
+  - header
+  - logging
+  - pre-clients
+  - post-clients
+  - pre-filters
+  - post-filters
+  - pre-irrdb
+  - post-irrdb
+arouteserver_valid_local_files_bird:
+  - logging
+  - header
+  - header4
+  - header6
+  - footer
+  - footer4
+  - footer6
+  - client
+  - client4
+  - client6
+
+# Sets --perform-graceful-shutdown, which can be used temporarily to drain
+# traffic for maintenance
+arouteserver_perform_graceful_shutdown: false

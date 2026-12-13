@@ -1,0 +1,69 @@
+---
+# The failing task is krikri-playbook-generator's 000003-multi-hostname-happy
+# play #3.1 "Git #3.1", module params verbatim (bare + depth over a path
+# repo, a non-origin remote, and the generator's gpg_allowlist). It runs
+# twice: the first run clones, the second is the warm re-run real ansible
+# dies on. delegate_to/delegate_facts/when are dropped - the case runs on
+# localhost as an ordinary user and the failure precedes anything
+# host-specific. The generator's /opt/kpg-fixtures/repo.git is stood in by a
+# local repo so the case stays off the network.
+- name: "2084: warm re-run of the kpg git task"
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kpg_repo: "{{ playbook_dir }}/repo.git"
+    kpg_dest: "{{ playbook_dir }}/kpg-work/out1.txt"
+  tasks:
+    - name: create the repository the playbook clones
+      ansible.builtin.shell: |
+        set -e
+        export GIT_AUTHOR_DATE='2024-01-01T00:00:00 +0000'
+        export GIT_COMMITTER_DATE='2024-01-01T00:00:00 +0000'
+        git init -q "{{ kpg_repo }}"
+        cd "{{ kpg_repo }}"
+        git config user.email case@example.com
+        git config user.name case
+        echo one > file.txt
+        git add file.txt
+        git commit -qm one
+        echo two > file.txt
+        git commit -qam two
+
+    - name: "Git #3.1"
+      ansible.builtin.git:
+        accept_hostkey: true
+        bare: true
+        clone: true
+        depth: 28
+        dest: "{{ kpg_dest }}"
+        gpg_allowlist:
+          - xsaijf
+          - srolog
+        recursive: false
+        remote: wibhes
+        repo: "{{ kpg_repo }}"
+        single_branch: false
+        track_submodules: true
+        verify_commit: false
+      register: kpg_task_1
+      ignore_errors: true
+
+    - name: "Git #3.1"
+      ansible.builtin.git:
+        accept_hostkey: true
+        bare: true
+        clone: true
+        depth: 28
+        dest: "{{ kpg_dest }}"
+        gpg_allowlist:
+          - xsaijf
+          - srolog
+        recursive: false
+        remote: wibhes
+        repo: "{{ kpg_repo }}"
+        single_branch: false
+        track_submodules: true
+        verify_commit: false
+      register: kpg_task_1
+      ignore_errors: true

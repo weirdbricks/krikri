@@ -1,0 +1,8 @@
+---
+- hosts: localhost
+  gather_facts: false
+  vars:
+    deployssl_pem_cert_src: /tmp/krikri-divergence-2240-missing/cert.pem
+    deployssl_pem_pkey_src: /tmp/krikri-divergence-2240-missing/pkey.pem
+  roles:
+    - aalaesar.deploy_ssl_certificate

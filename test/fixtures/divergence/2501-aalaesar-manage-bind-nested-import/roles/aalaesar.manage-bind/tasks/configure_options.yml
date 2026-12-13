@@ -1,0 +1,26 @@
+---
+# aalaesar.manage-bind's own tasks/configure_options.yml, verbatim except for
+# the `notify: reload bind` this task carried: that handler restarts the bind9
+# service, which no corpus replay host has, so keeping it would make the case's
+# transcript depend on host state instead of on the render.
+- name: Load default options
+  include_vars:
+    file: "{{ role_path }}/defaults/default_options.yml"
+  tags:  configure_options
+
+- name: Load options file
+  include_vars:
+    file: "{{ options_file }}"
+  when: options_file is defined
+  tags:  configure_options
+
+
+- name: Generate Bind options
+  template:
+    src: "{{ role_path }}/templates/named.conf.options.j2"
+    dest: "{{ bind_configs_dir }}/named.conf.options"
+    owner: "{{ bind_user }}"
+    group: "{{ bind_group }}"
+    mode: 0644
+    validate: "/usr/sbin/named-checkconf %s"
+  tags:  configure_options

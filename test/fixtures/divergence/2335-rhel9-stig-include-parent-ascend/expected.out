@@ -1,0 +1,14 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible-lockdown.rhel9_stig : MEDIUM | RHEL-09-411095 | PATCH | RHEL 9 must not have unauthorized accounts. | Re-parse passwd file] ***
+included: <WORK>/roles/ansible-lockdown.rhel9_stig/tasks/parse_etc_passwd.yml for localhost
+
+TASK [ansible-lockdown.rhel9_stig : PRELIM | Parse /etc/passwd] ****************
+ok: [localhost] => {
+    "msg": "parsing passwd"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

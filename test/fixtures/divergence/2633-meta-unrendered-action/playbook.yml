@@ -1,0 +1,18 @@
+---
+# Issue #2633: a meta: action is NOT templated (task.py's _get_meta reads
+# _raw_params as written), so a `{{ var }}` value reaches the strategy
+# verbatim and is reported verbatim - no quoting, no rendering.
+- name: unrendered meta action
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_meta_action: noop
+  tasks:
+    - name: Clear facts before the abort
+      ansible.builtin.meta: clear_facts
+    - name: Templated meta action
+      ansible.builtin.meta: "{{ kpg_meta_action }}"
+      ignore_errors: true
+    - name: After the meta
+      ansible.builtin.debug:
+        msg: after-the-meta

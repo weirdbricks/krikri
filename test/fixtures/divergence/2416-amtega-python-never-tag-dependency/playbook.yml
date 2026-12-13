@@ -1,0 +1,13 @@
+---
+# Issue #2416's play, adapted only to run against localhost (the round ran
+# roles: [amtega.python] on an ubuntu host). amtega.python's meta/main.yml
+# declares its amtega.proxy_client dependency with `tags: [never]`, and
+# proxy_client's own dependency (amtega.check_platform) must be filtered out
+# with it - it is the task that diverged. Nothing on the host is touched:
+# the dependency subtree is tag-filtered before any of its tasks execute and
+# the role's own entry point is a debug task.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - amtega.python

@@ -1,0 +1,41 @@
+# Copyright (c) Ontic. (http://www.ontic.com.au). All rights reserved.
+# See the COPYING file bundled with this package for license details.
+
+---
+
+- hosts: 'localhost'
+  vars:
+    account_groups:
+      - name: 'jack'
+      - name: 'jill'
+    account_users:
+      - name: 'jack'
+        createhome: yes
+        group: 'jack'
+      - name: 'jill'
+        createhome: yes
+        group: 'jill'
+    awscli_version: 'latest'
+    awscli_users:
+      - username: 'jack'
+        no_log: yes
+        access_key_id: 'JSUEHCKFODNN1EXAMPLE'
+        secret_access_key: 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+        region: 'ap-southeast-2'
+        output: 'text'
+      - username: 'jill'
+        no_log: yes
+        profiles:
+          - name: 'default'
+            access_key_id: 'PSLCUIKFODNN2EXAMPLE'
+            secret_access_key: 'jDui8ChdkoPsw/N9LHQIE/bPxRfiCYEXAMPLEKEY'
+            region: 'ap-southeast-2'
+            output: 'text'
+          - name: 'other'
+            access_key_id: 'YVSJWPMFODNN3EXAMPLE'
+            secret_access_key: 'kMg8PqrstU9nb/N3XUBTF/bPxRfiCYEXAMPLEKEY'
+            region: 'us-east-1'
+            output: 'json'
+  roles:
+    - { role: 'ontic.account' }
+    - { role: 'role_under_test' }

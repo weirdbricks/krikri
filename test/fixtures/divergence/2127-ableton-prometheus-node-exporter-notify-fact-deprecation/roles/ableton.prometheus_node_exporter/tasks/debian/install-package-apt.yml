@@ -1,0 +1,10 @@
+---
+- name: Set node_exporter args for apt package installation
+  become: false
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/prometheus-node-exporter.default"
+    content: "ARGS='{{ node_exporter_args | join(' ') }} \
+      --web.listen-address=:{{ node_exporter_port }}'"
+    mode: "0644"
+  notify: "Restart node_exporter for {{ ansible_service_mgr }}"
+  when: not node_exporter_install_from_binary

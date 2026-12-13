@@ -1,0 +1,23 @@
+# Issue #2671 - stat.py's ENOTDIR branch: fail_json(msg=strerror, exception=ex).
+#
+# /proc/version is a regular file, so a path that uses it as a COMPONENT
+# cannot be resolved: stat(2) answers ENOTDIR and the module fails with
+# strerror's "Not a directory". The exception text the module caught is
+# display-only in ansible-core 2.21 - it rides the [ERROR] block's chain and
+# the registered result carries the "(traceback unavailable)" projection -
+# while krikri registered the OSError text itself. The fixture is stable
+# across hosts (no uid, mode or size is pinned: the failing path does not
+# exist) and nothing is written.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Stat #2671.0 a path whose component is a file'
+      ansible.builtin.stat:
+        path: /proc/version/x
+      register: kpg_task_0
+      ignore_errors: true
+
+    - name: Dump Stat #2671.0
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"

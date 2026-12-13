@@ -1,0 +1,56 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [absolute compose file outside the project directory] *********************
+ok: [localhost]
+
+TASK [absolute file pull argv] *************************************************
+ok: [localhost] => {
+    "absolute_file.stdout": "--host unix:///var/run/docker.sock compose --ansi never --progress plain --project-directory <WORK>/project --file <WORK>/outside/compose.yml pull --\n"
+}
+
+TASK [relative project_src] ****************************************************
+ok: [localhost]
+
+TASK [relative project_src pull argv] ******************************************
+ok: [localhost] => {
+    "relative_src.stdout": "--host unix:///var/run/docker.sock compose --ansi never --progress plain --project-directory <WORK>/project pull --\n"
+}
+
+TASK [empty project_src] *******************************************************
+[ERROR]: Task failed: Module failed: "<WORK>" does not contain compose.yaml, compose.yml, docker-compose.yaml, or docker-compose.yml
+Origin: <WORK>/playbook.yml:27:7
+
+25       ansible.builtin.debug:
+26         var: relative_src.stdout
+27     - name: empty project_src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "\"<WORK>\" does not contain compose.yaml, compose.yml, docker-compose.yaml, or docker-compose.yml"}
+...ignoring
+
+TASK [empty project_src message] ***********************************************
+ok: [localhost] => {
+    "empty_src.msg": "\"<WORK>\" does not contain compose.yaml, compose.yml, docker-compose.yaml, or docker-compose.yml"
+}
+
+TASK [null project_src] ********************************************************
+[ERROR]: Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType
+Origin: <WORK>/playbook.yml:36:7
+
+34       ansible.builtin.debug:
+35         var: empty_src.msg
+36     - name: null project_src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"}
+...ignoring
+
+TASK [null project_src message] ************************************************
+ok: [localhost] => {
+    "null_src.msg": "Task failed: Module failed: expected str, bytes or os.PathLike object, not NoneType"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

@@ -1,0 +1,31 @@
+---
+# The failing tasks of tecnativa.docker's tasks/swarm/present.yml, copied
+# verbatim; nothing executes (the second task's when: raises first).
+- hosts: localhost
+  connection: local
+  gather_facts: no
+  vars:
+    docker_swarm_clusters: []
+    docker_swarm_manager_hosts: []
+    docker_swarm_managers_pattern: all
+    docker_swarm_advertise_address: 1.2.3.4
+  tasks:
+    - name: ensure we are not working with several clusters
+      assert:
+        that: docker_swarm_clusters|length < 2
+        msg: >
+          Swarm managers belong to {{ docker_swarm_clusters|length }}
+          different clusters.
+          There should be only only zero or one swarm clusters involved
+          between all the hosts that match the specified pattern
+          ({{ docker_swarm_managers_pattern }}),
+          or otherwise I cannot know to which
+          cluster must I join the other nodes! Fix that and retry. Aborting.
+
+    - name: init a new docker swarm
+      command: >
+        docker swarm init --advertise-addr
+        {{ docker_swarm_advertise_address|quote }}
+      when:
+        - not docker_swarm_clusters
+        - &first inventory_hostname == docker_swarm_manager_hosts|first

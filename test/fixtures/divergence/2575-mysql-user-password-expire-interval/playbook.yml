@@ -1,0 +1,41 @@
+# Issue #2575 (mysql_user review): mysql_user.py rejects a parsed
+# password_expire_interval below 1 before connecting, and AnsibleModule's
+# fail_json then censors provided no_log values inside the message - so
+# `password_expire: interval` masks its own value in the option name. A
+# parsed 0 is falsy and skips the bound (it connects). Every task dials
+# 127.0.0.1:33399 with nothing listening.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: negative interval with password_expire interval (value censored)
+      mysql_user:
+        name: bob
+        password_expire: interval
+        password_expire_interval: -5
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true
+
+    - name: negative interval with an unrelated password_expire
+      mysql_user:
+        name: bob
+        password_expire: never
+        password_expire_interval: -5
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true
+
+    - name: a zero interval is falsy and connects
+      mysql_user:
+        name: bob
+        password_expire: interval
+        password_expire_interval: 0
+        login_host: 127.0.0.1
+        login_port: 33399
+        login_user: dbuser
+        login_password: secretpass
+      ignore_errors: true

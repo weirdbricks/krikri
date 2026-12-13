@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Synehan.os_update : include_tasks] ***************************************
+[ERROR]: conflicting action statements: command, warn
+Origin: <WORK>/roles/Synehan.os_update/tasks/update-redhat.yml:26:3
+
+24         restart_command: "needs-restarting -r"
+25
+26 - name: Check the need of Reboot
+     ^ column 3
+

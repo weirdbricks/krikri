@@ -1,0 +1,11 @@
+---
+# pierky.arouteserver's tasks/main.yml "Check variables: mandatory variables"
+# (issue #1989), copied verbatim; only the play wrapper is adapted to run on
+# localhost. The role deliberately leaves its managed-routeservers group
+# undefined, and this task's loop: source dies on it before any when: verdict
+# matters.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - pierky.arouteserver

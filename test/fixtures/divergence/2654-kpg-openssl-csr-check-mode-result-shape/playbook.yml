@@ -1,0 +1,138 @@
+---
+# kpg's openssl_csr divergence (issue #2654), re-established against
+# ansible-core 2.21.6 + community.crypto 3.1.1. The round directory that held
+# the generated playbook is pruned, so these are the task shapes the
+# generator builds for openssl_csr (a plain happy-path call with
+# register:+debug:, plus task-level check mode for the check pass), here with
+# the parameters that reached the divergences. See NOTES.md.
+- name: 'Krikri-playbook-generator: openssl_csr #2654'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Openssl_csr check mode #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/check-mode.csr'
+        privatekey_path: '{{ playbook_dir }}/absent.key'
+        common_name: check.example.com
+      check_mode: true
+      register: kpg_check
+
+    - name: Dump check mode
+      ansible.builtin.debug:
+        msg: "{{ kpg_check }}"
+
+    - name: 'Openssl_csr #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/one.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        common_name: one.example.com
+      register: kpg_one
+
+    - name: Dump first run
+      ansible.builtin.debug:
+        msg: "{{ kpg_one }}"
+
+    - name: 'Openssl_csr #2654 again'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/one.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        common_name: one.example.com
+      register: kpg_again
+
+    - name: Dump second run
+      ansible.builtin.debug:
+        msg: "{{ kpg_again }}"
+
+    - name: 'Openssl_csr extensions #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/extensions.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        common_name: ext.example.com
+        key_usage:
+          - Digital Signature
+          - Key Agreement
+        name_constraints_permitted:
+          - DNS:.example.com
+        name_constraints_excluded:
+          - 'email:.example.org'
+        create_subject_key_identifier: true
+      register: kpg_extensions
+
+    - name: Dump extensions
+      ansible.builtin.debug:
+        msg: "{{ kpg_extensions }}"
+
+    - name: 'Openssl_csr subject string #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/subject.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        subject: 'CN=kv.example.com,O=example.org'
+      register: kpg_subject
+
+    - name: Dump subject string
+      ansible.builtin.debug:
+        msg: "{{ kpg_subject }}"
+
+    - name: 'Openssl_csr absent #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/none.csr'
+        state: absent
+        return_content: true
+      register: kpg_absent
+
+    - name: Dump absent
+      ansible.builtin.debug:
+        msg: "{{ kpg_absent }}"
+
+    - name: 'Openssl_csr unknown key usage #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/bad-usage.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        common_name: bad.example.com
+        key_usage:
+          - krikri-bogus-usage
+      register: kpg_bad_usage
+      ignore_errors: true
+
+    - name: Dump unknown key usage
+      ansible.builtin.debug:
+        msg: "{{ kpg_bad_usage }}"
+
+    - name: 'Openssl_csr spaced SAN entry #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/spaced-san.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        subject_alt_name: 'DNS:a.example.com, DNS:b.example.com'
+      register: kpg_spaced_san
+      ignore_errors: true
+
+    - name: Dump spaced SAN entry
+      ansible.builtin.debug:
+        msg: "{{ kpg_spaced_san }}"
+
+    - name: 'Openssl_csr subject_ordered #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/ordered.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        subject_ordered:
+          - O: Example
+          - CN: ordered.example.com
+      register: kpg_ordered
+
+    - name: Dump subject_ordered
+      ansible.builtin.debug:
+        msg: "{{ kpg_ordered }}"
+
+    - name: 'Openssl_csr subject_ordered with a named subject field #2654'
+      community.crypto.openssl_csr:
+        path: '{{ playbook_dir }}/ordered-conflict.csr'
+        privatekey_path: '{{ playbook_dir }}/privatekey.pem'
+        common_name: conflict.example.com
+        subject_ordered:
+          - CN: ordered.example.com
+      register: kpg_ordered_conflict
+      ignore_errors: true
+
+    - name: Dump subject_ordered conflict
+      ansible.builtin.debug:
+        msg: "{{ kpg_ordered_conflict }}"

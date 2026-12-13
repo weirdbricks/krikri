@@ -1,0 +1,24 @@
+---
+galaxy_info:
+  author: Orcun Atakan
+  description: Ansible galaxy role for registering with Red Hat Network.
+  role_name: rhn
+  namespace: oatakan
+  company: Red Hat
+
+  license: MIT
+
+  min_ansible_version: '2.9'
+
+  platforms:
+    - name: EL
+      versions:
+        - all
+
+  galaxy_tags:
+    - rhel
+    - vmware
+    - cloud
+    - multicloud
+    - template
+    - rhn

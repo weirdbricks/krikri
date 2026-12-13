@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansibleguy.sw_nextcloud : NextCloud | Checking for needed config] ********
+[ERROR]: Task failed: Error while evaluating conditional: 'nextcloud' is undefined
+
+Task failed.
+Origin: <WORK>/roles/ansibleguy.sw_nextcloud/tasks/main.yml:3:3
+
+1 ---
+2
+3 - name: NextCloud | Checking for needed config
+    ^ column 3
+
+<<< caused by >>>
+
+Error while evaluating conditional.
+Origin: <WORK>/roles/ansibleguy.sw_nextcloud/tasks/main.yml:6:9
+
+4   ansible.builtin.assert:
+5     that:
+6       - NC_CONFIG.hostnames | length > 0
+          ^ column 9
+
+<<< caused by >>>
+
+'nextcloud' is undefined
+Origin: <WORK>/roles/ansibleguy.sw_nextcloud/defaults/main/2_merge.yml:3:12
+
+1 ---
+2
+3 NC_CONFIG: "{{ defaults_nc | combine(nextcloud, recursive=true) }}"
+             ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while evaluating conditional: 'nextcloud' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

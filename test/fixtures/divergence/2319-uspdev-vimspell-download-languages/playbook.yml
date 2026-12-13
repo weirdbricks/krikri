@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from uspdev.vimspell; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Download languages
+      ansible.builtin.get_url:
+        url: "https://ftp.pl.vim.org/pub/vim/runtime/spell/{{ item }}.utf-8.spl"
+        dest: "{{ vimspell_home }}/.vim/spell/{{ item }}.utf-8.spl"
+        owner: "{{ vimspell_user }}"
+        group: "{{ vimspell_user }}"
+        mode: '0644'
+      loop: "{{ vimspell_languages }}"

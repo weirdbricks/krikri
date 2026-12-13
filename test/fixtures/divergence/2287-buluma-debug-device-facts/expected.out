@@ -1,0 +1,25 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [Show vars] ***************************************************************
+ok: [localhost] => {
+    "msg": "links=['ids', 'labels', 'masters', 'uuids'] device_links=['ids', 'labels', 'masters', 'uuids'] partition_keys=['holders', 'links', 'sectors', 'sectorsize', 'size', 'start', 'uuid']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:23:14
+
+21     - name: Show vars
+22       ansible.builtin.debug:
+23         msg: >-
+                ^ column 14
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

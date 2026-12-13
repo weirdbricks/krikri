@@ -1,0 +1,45 @@
+---
+# Issue #2516: philnewm.gnome's "Combine gnome extension dconf settings" +
+# "Install system-wide gnome-extension dconf defaults"
+# (roles/philnewm.gnome/tasks/gnome_extensions.yml:75 and :86, copied verbatim
+# below) rendering the role's own templates/gnome-extensions.j2 (byte for
+# byte) over the role's own defaults/main/extensions.yml.
+#
+# `[per-extension dconf dicts] | combine` leaves Ansible a single mapping -
+# `flatten(terms, levels=1)` runs before the merge - which is what the
+# template's `| dictsort` needs. Krikri returned the list itself, so dictsort
+# failed the task.
+#
+# Adaptations for localhost/scratch paths only: the template writes beside the
+# playbook instead of the role default's /etc/dconf/db/local.d path (the case
+# may not mutate the machine, and flags.txt's extra var outranks the defaults
+# file), and become/owner/group/notify are dropped with the handler they would
+# have called.
+- hosts: localhost
+  gather_facts: false
+  vars_files:
+    - roles/philnewm.gnome/defaults/main/extensions.yml
+  tasks:
+    - name: Combine gnome extension dconf settings
+      ansible.builtin.set_fact:
+        gnome_extension_dconf_settings: >-
+          {{
+            gnome_extensions
+            | selectattr('dconf_settings', 'defined')
+            | map(attribute='dconf_settings')
+            | list
+            | ansible.builtin.combine
+          }}
+
+    - name: Install system-wide gnome-extension dconf defaults
+      ansible.builtin.template:
+        src: gnome-extensions.j2
+        dest: "{{ gnome_systemwide_extensions_default_dconf }}"
+        mode: "0644"
+
+    # Not a role task: pins the file the task above renders, because the
+    # divergence is the CONTENT the dconf defaults come out as, which the
+    # template task's own `changed` line cannot show.
+    - name: Show the rendered dconf defaults
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', gnome_systemwide_extensions_default_dconf) }}"

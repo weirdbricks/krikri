@@ -1,0 +1,12 @@
+---
+# omero_common must be imported to prevent
+# undeclared variable failure
+- name: omero server | Import ome.omero_common role
+  ansible.builtin.import_role:
+    name: ome.omero_common
+
+- name: omero server | Include python3_virtualenv
+  ansible.builtin.import_role:
+    name: ome.python3_virtualenv
+  vars:
+    virtualenv_basedir: "{{ omero_server_basedir }}"

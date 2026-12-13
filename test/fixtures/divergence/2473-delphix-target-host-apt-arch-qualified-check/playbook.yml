@@ -1,0 +1,34 @@
+---
+# delphix.target-host's own "Install required packages" task (issue #2473),
+# copied from tasks/setup-Debian.yml:15 with the role's `__packages` list
+# narrowed to the entry that diverged: the arch-qualified `libc6:i386`. The
+# list's other three names (libstdc++6:i386, nfs-common, sudo) are
+# plain-named and were already idempotent there.
+#
+# The qualifier is spelled from the host's own architecture rather than the
+# role's literal `i386`: a corpus case runs against whatever dpkg the gate host
+# carries, and the issue is about the arch-qualified SPELLING of an installed
+# multi-arch package, not about i386 in particular. `libc6` is the one package
+# every Debian host has installed under its own arch, and it is Multi-Arch:
+# same, so dpkg reports it as `libc6:<arch>` - the spelling that real apt.py's
+# python-apt lookup resolves and reports ok for, while krikri's bare-name-only
+# dpkg pre-check missed it, handed it to apt-get and reported changed, since
+# apt.py calls every install that reaches the command line changed.
+- name: delphix.target-host install required packages (check mode)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    dpkg_architecture: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    packages:
+      - "libc6:{{ dpkg_architecture }}"
+  tasks:
+    - name: Install required packages
+      ansible.builtin.apt:
+        name: "{{ packages }}"
+        state: present
+        update_cache: true
+      register: task_result
+      until: task_result is success
+      retries: 3
+      delay: 2

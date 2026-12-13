@@ -1,0 +1,39 @@
+---
+# Issue #2625: get_url's registered result has to carry `backup_file` when
+# backup: true actually took a backup - real get_url sets it in the same
+# exit_json that reports the download, so a playbook reading or dumping the
+# result sees the key. The backup's own name embeds the module process's pid
+# and the wall clock, so this case reports only the result's KEY LIST (which
+# is what makes the key's presence observable without pinning either).
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Seed the destination with content the fetch will replace
+      ansible.builtin.copy:
+        content: "stale kpg fixture content\n"
+        dest: "{{ playbook_dir }}/dest.txt"
+        mode: "0644"
+
+    - name: Fetch over it with backup
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        force: true
+        backup: true
+      register: backed_up
+
+    - name: Report the keys the registered result carries
+      ansible.builtin.debug:
+        msg: "{{ backed_up.keys() | sort }}"
+
+    - name: Fetch again without backup, so the key must be absent
+      ansible.builtin.get_url:
+        url: "file://{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/dest.txt"
+        force: true
+      register: plain
+
+    - name: Report the keys a backup-less result carries
+      ansible.builtin.debug:
+        msg: "{{ plain.keys() | sort }}"

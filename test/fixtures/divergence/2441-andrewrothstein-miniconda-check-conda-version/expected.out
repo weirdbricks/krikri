@@ -1,0 +1,45 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Check for installation of Miniconda] *************************************
+ok: [testhost]
+
+TASK [Installed conda version output] ******************************************
+skipping: [testhost]
+
+TASK [Installed conda version] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'installed_conda_version': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37       when: miniconda_conda_binary.stat.exists
+38
+39     - name: Installed conda version
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     - name: Installed conda version
+40       ansible.builtin.set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'installed_conda_version': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable
+Origin: <WORK>/playbook.yml:41:34
+
+39     - name: Installed conda version
+40       ansible.builtin.set_fact:
+41         installed_conda_version: "{{ installed_conda_version.stdout | regex_search(version_output, '\\1') | first }}"
+                                    ^ column 34
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'installed_conda_version': The filter plugin 'ansible.builtin.first' failed: 'NoneType' object is not iterable"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

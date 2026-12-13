@@ -1,0 +1,10 @@
+
+PLAY [all] *********************************************************************
+
+TASK [Gathering Facts] *********************************************************
+[ERROR]: Task failed: Data could not be sent to remote host "192.0.2.1". Make sure this host can be reached over ssh:
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Data could not be sent to remote host \"192.0.2.1\". Make sure this host can be reached over ssh:", "unreachable": true}
+
+PLAY RECAP *********************************************************************
+target                     : ok=0    changed=0    unreachable=1    failed=0    skipped=0    rescued=0    ignored=0   
+

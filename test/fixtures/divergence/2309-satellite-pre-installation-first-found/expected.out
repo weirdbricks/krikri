@@ -1,0 +1,29 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [miteshget.satellite_installation : Satellite Pre-installation tasks file only first match] ***
+[ERROR]: Task failed: 'env_type' is undefined
+
+Task failed.
+Origin: <WORK>/roles/miteshget.satellite_installation/tasks/main.yml:3:3
+
+1 ---
+2 ##### Pre satellite installation tasks #########
+3 - name: Satellite Pre-installation tasks file only first match
+    ^ column 3
+
+<<< caused by >>>
+
+'env_type' is undefined
+Origin: <WORK>/roles/miteshget.satellite_installation/defaults/main.yml:5:5
+
+3 satellite_pre_installation_task_files:
+4   - ../../satellite_pre_installation.yml
+5   - ../configs/{{ env_type }}/satellite_pre_installation.yml
+      ^ column 5
+
+fatal: [testhost]: FAILED! => {"changed": false, "msg": "Task failed: 'env_type' is undefined"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

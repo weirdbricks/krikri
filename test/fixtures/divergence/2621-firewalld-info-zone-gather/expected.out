@@ -1,0 +1,61 @@
+
+PLAY [Krikri-playbook-generator: multi-task #11] *******************************
+
+TASK [Firewalld_info #11.0] ****************************************************
+ok: [target]
+
+TASK [Dump] ********************************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Please note: zone:(gwzylc,kotoaj,mvlofi) have been ignored in the gathering process.\"], \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": false, \"collected_zones\": [], \"undefined_zones\": [\"gwzylc\", \"kotoaj\", \"mvlofi\"], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {}}}"
+}
+
+PLAY [Krikri-playbook-generator: multi-task #19] *******************************
+
+TASK [Firewalld_info #19.0] ****************************************************
+ok: [target]
+
+TASK [Dump] ********************************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"warnings\": [\"Please note: zone:(sujcww,lnzequ) have been ignored in the gathering process.\"], \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": false, \"collected_zones\": [], \"undefined_zones\": [\"sujcww\", \"lnzequ\"], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {}}}"
+}
+
+TASK [Duplicate declared zones] ************************************************
+ok: [target]
+
+TASK [Dump duplicate] **********************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": false, \"collected_zones\": [\"public\", \"internal\"], \"undefined_zones\": [], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {\"public\": {\"target\": \"default\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth0\"], \"sources\": [\"172.16.30.0/24\"], \"services\": [\"ssh\", \"dhcpv6-client\"], \"ports\": [[\"22\", \"tcp\"], [\"80\", \"tcp\"]], \"protocols\": [\"icmp\"], \"masquerade\": false, \"forward_ports\": [], \"source_ports\": [], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" source address=\\\"203.0.113.0/24\\\" reject\"], \"forward\": false}, \"internal\": {\"target\": \"%%REJECT%%\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth1\", \"eth2\"], \"sources\": [\"192.0.2.0/24\", \"2001:db8::/32\"], \"services\": [\"dns\"], \"ports\": [[\"514\", \"udp\"]], \"protocols\": [\"ipv6-icmp\", \"gre\"], \"masquerade\": true, \"forward_ports\": [[\"80\", \"tcp\", \"8080\", \"\"], [\"53\", \"udp\", \"5353\", \"192.0.2.1\"]], \"source_ports\": [[\"30000\", \"tcp\"]], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" forward-port port=\\\"443\\\" protocol=\\\"tcp\\\" to-port=\\\"8443\\\"\", \"rule family=\\\"ipv6\\\" source address=\\\"2001:db8::/32\\\" accept\"], \"forward\": true}}}}"
+}
+
+TASK [Declared zones, all defined] *********************************************
+ok: [target]
+
+TASK [Dump defined] ************************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": false, \"collected_zones\": [\"trusted\", \"internal\"], \"undefined_zones\": [], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {\"trusted\": {\"target\": \"ACCEPT\", \"icmp_block_inversion\": true, \"interfaces\": [], \"sources\": [], \"services\": [], \"ports\": [], \"protocols\": [], \"masquerade\": false, \"forward_ports\": [], \"source_ports\": [], \"icmp_blocks\": [\"echo-request\"], \"rich_rules\": [], \"forward\": false}, \"internal\": {\"target\": \"%%REJECT%%\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth1\", \"eth2\"], \"sources\": [\"192.0.2.0/24\", \"2001:db8::/32\"], \"services\": [\"dns\"], \"ports\": [[\"514\", \"udp\"]], \"protocols\": [\"ipv6-icmp\", \"gre\"], \"masquerade\": true, \"forward_ports\": [[\"80\", \"tcp\", \"8080\", \"\"], [\"53\", \"udp\", \"5353\", \"192.0.2.1\"]], \"source_ports\": [[\"30000\", \"tcp\"]], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" forward-port port=\\\"443\\\" protocol=\\\"tcp\\\" to-port=\\\"8443\\\"\", \"rule family=\\\"ipv6\\\" source address=\\\"2001:db8::/32\\\" accept\"], \"forward\": true}}}}"
+}
+
+TASK [Every zone] **************************************************************
+ok: [target]
+
+TASK [Dump all] ****************************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": false, \"collected_zones\": [\"public\", \"trusted\", \"internal\"], \"undefined_zones\": [], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {\"public\": {\"target\": \"default\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth0\"], \"sources\": [\"172.16.30.0/24\"], \"services\": [\"ssh\", \"dhcpv6-client\"], \"ports\": [[\"22\", \"tcp\"], [\"80\", \"tcp\"]], \"protocols\": [\"icmp\"], \"masquerade\": false, \"forward_ports\": [], \"source_ports\": [], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" source address=\\\"203.0.113.0/24\\\" reject\"], \"forward\": false}, \"trusted\": {\"target\": \"ACCEPT\", \"icmp_block_inversion\": true, \"interfaces\": [], \"sources\": [], \"services\": [], \"ports\": [], \"protocols\": [], \"masquerade\": false, \"forward_ports\": [], \"source_ports\": [], \"icmp_blocks\": [\"echo-request\"], \"rich_rules\": [], \"forward\": false}, \"internal\": {\"target\": \"%%REJECT%%\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth1\", \"eth2\"], \"sources\": [\"192.0.2.0/24\", \"2001:db8::/32\"], \"services\": [\"dns\"], \"ports\": [[\"514\", \"udp\"]], \"protocols\": [\"ipv6-icmp\", \"gre\"], \"masquerade\": true, \"forward_ports\": [[\"80\", \"tcp\", \"8080\", \"\"], [\"53\", \"udp\", \"5353\", \"192.0.2.1\"]], \"source_ports\": [[\"30000\", \"tcp\"]], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" forward-port port=\\\"443\\\" protocol=\\\"tcp\\\" to-port=\\\"8443\\\"\", \"rule family=\\\"ipv6\\\" source address=\\\"2001:db8::/32\\\" accept\"], \"forward\": true}}}}"
+}
+
+TASK [Active zones] ************************************************************
+ok: [target]
+
+TASK [Dump active] *************************************************************
+ok: [target] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"deprecations\": [{\"msg\": \"Importing 'to_native' from 'ansible.module_utils._text' is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.24\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}, {\"msg\": \"Passing `warnings` to `exit_json` or `fail_json` is deprecated.\", \"collection_name\": \"ansible.builtin\", \"version\": \"2.23\", \"deprecator\": {\"resolved_name\": \"ansible.builtin\", \"type\": null}}], \"active_zones\": true, \"collected_zones\": [\"public\", \"internal\"], \"undefined_zones\": [], \"firewalld_info\": {\"version\": \"2.4.4\", \"default_zone\": \"public\", \"zones\": {\"public\": {\"target\": \"default\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth0\"], \"sources\": [\"172.16.30.0/24\"], \"services\": [\"ssh\", \"dhcpv6-client\"], \"ports\": [[\"22\", \"tcp\"], [\"80\", \"tcp\"]], \"protocols\": [\"icmp\"], \"masquerade\": false, \"forward_ports\": [], \"source_ports\": [], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" source address=\\\"203.0.113.0/24\\\" reject\"], \"forward\": false}, \"internal\": {\"target\": \"%%REJECT%%\", \"icmp_block_inversion\": false, \"interfaces\": [\"eth1\", \"eth2\"], \"sources\": [\"192.0.2.0/24\", \"2001:db8::/32\"], \"services\": [\"dns\"], \"ports\": [[\"514\", \"udp\"]], \"protocols\": [\"ipv6-icmp\", \"gre\"], \"masquerade\": true, \"forward_ports\": [[\"80\", \"tcp\", \"8080\", \"\"], [\"53\", \"udp\", \"5353\", \"192.0.2.1\"]], \"source_ports\": [[\"30000\", \"tcp\"]], \"icmp_blocks\": [], \"rich_rules\": [\"rule family=\\\"ipv4\\\" forward-port port=\\\"443\\\" protocol=\\\"tcp\\\" to-port=\\\"8443\\\"\", \"rule family=\\\"ipv6\\\" source address=\\\"2001:db8::/32\\\" accept\"], \"forward\": true}}}}"
+}
+
+PLAY RECAP *********************************************************************
+target                     : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Please note: zone:(gwzylc,kotoaj,mvlofi) have been ignored in the gathering process.
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.
+[DEPRECATION WARNING]: Passing `warnings` to `exit_json` or `fail_json` is deprecated. This feature will be removed from ansible-core version 2.23. Use `AnsibleModule.warn` instead.
+[WARNING]: Please note: zone:(sujcww,lnzequ) have been ignored in the gathering process.

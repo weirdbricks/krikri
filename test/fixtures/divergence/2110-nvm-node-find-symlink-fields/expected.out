@@ -1,0 +1,20 @@
+
+PLAY [Seed the nvm-style bin tree and inspect find's per-file dict] ************
+
+TASK [Create the version's bin directory] **************************************
+changed: [localhost]
+
+TASK [Seed a binary and the global-package symlink nvm installs beside it] *****
+changed: [localhost]
+
+TASK [Find all the binaries] ***************************************************
+ok: [localhost]
+
+TASK [Report the symlink match's dict keys and its link fields] ****************
+ok: [localhost] => {
+    "msg": "keys=path,mode,isdir,ischr,isblk,isreg,isfifo,islnk,issock,uid,gid,size,inode,dev,nlink,atime,mtime,ctime,gr_name,pw_name,wusr,rusr,xusr,wgrp,rgrp,xgrp,woth,roth,xoth,isuid,isgid,blocks,disk_usage_bytes lnk_source=ABSENT lnk_target=ABSENT"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

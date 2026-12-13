@@ -1,0 +1,21 @@
+---
+# The failing task from buluma.httpd's tasks/main.yml (issue #2065), with the
+# role's selinux block wrapper dropped (this box's /usr/bin/python3.13 has
+# selinux but not seobject, so the module's own library gate is what fails the
+# task either way) and the two loop vars the role defaults set to 80/443.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  vars:
+    httpd_port: 80
+    httpd_ssl_port: 443
+  tasks:
+    - name: Allow connections to custom port
+      community.general.seport:
+        ports: "{{ item }}"
+        proto: tcp
+        setype: http_port_t
+        state: present
+      loop:
+        - "{{ httpd_port }}"
+        - "{{ httpd_ssl_port | default(omit) }}"

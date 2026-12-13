@@ -1,0 +1,65 @@
+---
+# Issue #2625: get_url has to honour the proxy environment the task itself
+# carries (`environment: http_proxy/https_proxy/no_proxy`), the way fetch_url's
+# urllib ProxyHandler does - and to leave it alone under use_proxy: false.
+# krikri's download helper supports a proxy but get_url never passed the
+# values on, so a proxied download bypassed the proxy entirely.
+#
+# The URL names a `.invalid` origin (RFC 2606: never resolves), so the only
+# way this task can succeed at all is by going through the case's own forward
+# proxy (forward_proxy.py), which answers every proxied request with a fixed
+# body. Offline and deterministic; the proxy is stopped at the end of the play.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_proxy_port: 18453
+    kpg_proxy_url: "http://127.0.0.1:18453/"
+    kpg_origin: "http://kpg-proxy-origin.invalid/src.txt"
+  tasks:
+    - name: Serve a forward proxy
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/forward_proxy.py {{ kpg_proxy_port }} {{ playbook_dir }}/proxy.pid"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the proxy to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ kpg_proxy_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: Download through the task's own proxy environment
+      ansible.builtin.get_url:
+        url: "{{ kpg_origin }}"
+        dest: "{{ playbook_dir }}/proxied.txt"
+      environment:
+        http_proxy: "{{ kpg_proxy_url }}"
+        https_proxy: "{{ kpg_proxy_url }}"
+      register: proxied
+
+    - name: Report the proxied result
+      ansible.builtin.debug:
+        msg: "status_code={{ proxied.status_code }} changed={{ proxied.changed }} size={{ proxied.size }}"
+
+    - name: Download the same URL again through the proxy
+      ansible.builtin.get_url:
+        url: "{{ kpg_origin }}"
+        dest: "{{ playbook_dir }}/proxied.txt"
+        force: true
+      environment:
+        http_proxy: "{{ kpg_proxy_url }}"
+        https_proxy: "{{ kpg_proxy_url }}"
+      register: again
+
+    - name: Report the second proxied result
+      ansible.builtin.debug:
+        msg: "status_code={{ again.status_code }} changed={{ again.changed }}"
+
+    - name: Stop the proxy
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/proxy.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false

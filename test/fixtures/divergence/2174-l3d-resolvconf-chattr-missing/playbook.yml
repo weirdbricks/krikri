@@ -1,0 +1,30 @@
+# l3d.resolvconf's "Resolv.conf is ino longer immutable." task, lifted from
+# roles/l3d.resolvconf/tasks/main.yml in the round. Two adaptations keep it
+# runnable in-process:
+#
+# - `become: true` is dropped (a localhost capture cannot sudo, and nothing is
+#   written: the host has no chattr to run, which IS the divergence).
+# - `path` points at the copy of resolv.conf that ships with this case instead
+#   of /etc/resolv.conf, so the replay never touches the real resolver config.
+#   (The replay box's /etc/resolv.conf is usually a systemd-resolved symlink,
+#   and krikri infers state=link for a symlink dest - a different divergence.)
+#
+# `environment: PATH` reproduces the round's host: no chattr(1) anywhere on
+# the module's search path. Ansible's get_bin_path then finds nothing and the
+# attribute change is skipped, while krikri used to exec the bare name and
+# fail the task.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    resolveconf__immutable: false
+  tasks:
+    - name: Resolv.conf is ino longer immutable.
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/resolv.conf"
+        attr: '-i'
+      register: resolv_file
+      changed_when: "resolv_file.changed and not resolveconf__immutable"
+      ignore_errors: true
+      environment:
+        PATH: /nonexistent/2174-no-chattr-bin

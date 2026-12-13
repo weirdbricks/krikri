@@ -1,0 +1,130 @@
+require "../minitest_helper"
+require "../../src/krikri/loop_resolver"
+
+private def s(str : String) : JSON::Any
+  JSON::Any.new(str)
+end
+
+describe Krikri::LoopResolver do
+  describe ".with_dict" do
+    it "turns a hash into key/value item objects" do
+      hash = {"a" => s("1"), "b" => s("2")}
+      items = Krikri::LoopResolver.with_dict(hash)
+
+      items.size.must_equal(2)
+      items.map(&.["key"].as_s).must_equal(["a", "b"])
+      items.map(&.["value"].as_s).must_equal(["1", "2"])
+    end
+  end
+
+  describe ".with_nested" do
+    it "computes the cartesian product with the first list varying slowest" do
+      items = Krikri::LoopResolver.with_nested([[s("a"), s("b")], [s("x"), s("y")]])
+
+      items.map(&.as_a.map(&.as_s)).must_equal([
+        ["a", "x"], ["a", "y"], ["b", "x"], ["b", "y"],
+      ])
+    end
+
+    it "handles a single list (degenerate case)" do
+      items = Krikri::LoopResolver.with_nested([[s("a"), s("b")]])
+      items.map(&.as_a.map(&.as_s)).must_equal([["a"], ["b"]])
+    end
+  end
+
+  describe ".source_term_elements" do
+    it "splits a string term into one element per character" do
+      # Ansible's nested/together lookups iterate each term directly
+      # as a sequence, so a literal string term is itself a sequence
+      # (live-verified against ansible-core 2.19.11: `with_nested: [cd,
+      # [1]]` yields [c,1] then [d,1]).
+      terms = Krikri::LoopResolver.source_term_elements(s("cd"))
+      terms.map(&.as_s).must_equal(["c", "d"])
+    end
+
+    it "returns a list term's own elements unchanged" do
+      list = JSON::Any.new([s("a"), s("b")])
+      Krikri::LoopResolver.source_term_elements(list).must_equal([s("a"), s("b")])
+    end
+
+    it "wraps a non-string scalar term as a single element" do
+      terms = Krikri::LoopResolver.source_term_elements(JSON::Any.new(5_i64))
+      terms.size.must_equal(1)
+      terms.first.raw.must_equal(5_i64)
+    end
+  end
+
+  describe ".with_together" do
+    it "zips lists elementwise with the first list's elements first" do
+      items = Krikri::LoopResolver.with_together([[s("a"), s("b")], [s("x"), s("y")]])
+
+      items.map(&.as_a.map(&.as_s)).must_equal([
+        ["a", "x"], ["b", "y"],
+      ])
+    end
+
+    it "null-pads shorter lists (Ansible's zip_longest semantics)" do
+      # Ansible's with_together: runs itertools.zip_longest over the
+      # sources, padding every shorter list with None - a with_together:
+      # over a 3-element and a 2-element list must still iterate 3 times,
+      # with item.1 null (not the empty/undefined sentinel) on the third.
+      items = Krikri::LoopResolver.with_together([[s("a"), s("b"), s("c")], [s("x")]])
+
+      items.size.must_equal(3)
+      items[2].as_a.size.must_equal(2)
+      items[2].as_a[0].as_s.must_equal("c")
+      items[2].as_a[1].raw.nil?.must_equal(true)
+    end
+
+    it "yields zero items when all lists are empty" do
+      items = Krikri::LoopResolver.with_together([[] of JSON::Any, [] of JSON::Any])
+      items.size.must_equal(0)
+    end
+  end
+
+  describe ".with_indexed_items" do
+    # Ansible's with_indexed_items is Python's enumerate(): the
+    # index is an INT, not a string (live-verified vs ansible-core
+    # 2.19.11: debug shows `item=[0, 'x']` and `item[0] + 1` arithmetic
+    # works).
+    it "pairs each item with its integer index" do
+      items = Krikri::LoopResolver.with_indexed_items([s("x"), s("y"), s("z")])
+
+      items.map(&.as_a.map(&.raw)).must_equal([
+        [0, "x"], [1, "y"], [2, "z"],
+      ])
+    end
+  end
+
+  describe ".with_sequence" do
+    it "expands a bare count into 1..n" do
+      values = Krikri::LoopResolver.with_sequence("5").map(&.as_s)
+      values.must_equal(["1", "2", "3", "4", "5"])
+    end
+
+    it "honors start= and end=" do
+      values = Krikri::LoopResolver.with_sequence("start=2 end=6").map(&.as_s)
+      values.must_equal(["2", "3", "4", "5", "6"])
+    end
+
+    it "honors stride=" do
+      values = Krikri::LoopResolver.with_sequence("start=0 end=10 stride=5").map(&.as_s)
+      values.must_equal(["0", "5", "10"])
+    end
+
+    it "honors count= as an alternative to end=" do
+      values = Krikri::LoopResolver.with_sequence("start=1 count=3 stride=2").map(&.as_s)
+      values.must_equal(["1", "3", "5"])
+    end
+
+    it "counts down when end is before start" do
+      values = Krikri::LoopResolver.with_sequence("start=3 end=1").map(&.as_s)
+      values.must_equal(["3", "2", "1"])
+    end
+
+    it "applies a custom format string" do
+      values = Krikri::LoopResolver.with_sequence("start=1 end=3 format=host%02d").map(&.as_s)
+      values.must_equal(["host01", "host02", "host03"])
+    end
+  end
+end

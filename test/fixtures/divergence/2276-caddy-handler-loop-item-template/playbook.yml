@@ -1,0 +1,27 @@
+---
+# wittdennis.install_caddy's "Delete Caddy downloads" handler exactly as the
+# role writes it (handlers/main.yml): a static loop: list whose entries are
+# templates of the role's install_caddy_home. Only the notification source is
+# adapted - the round reached this handler through the role's "Copy Caddy
+# binary" task, and the corpus triggers it directly. See NOTES.md.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    # The round's play set this to the literal "~" (the role's default is
+    # /home/caddy), which is what made the divergence visible.
+    install_caddy_home: "~"
+  tasks:
+    - name: Notify the handler
+      ansible.builtin.debug:
+        msg: changed
+      changed_when: true
+      notify: Delete Caddy downloads
+
+  handlers:
+    - name: Delete Caddy downloads
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ install_caddy_home }}/caddy"
+        - "{{ install_caddy_home }}/caddy.tar.gz"

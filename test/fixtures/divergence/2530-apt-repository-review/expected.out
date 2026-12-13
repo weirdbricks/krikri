@@ -1,0 +1,64 @@
+
+PLAY [apt_repository review cases] *********************************************
+
+TASK [missing repo] ************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: repo
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: missing repo
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: repo"}
+...ignoring
+
+TASK [empty repo] **************************************************************
+[ERROR]: Task failed: Module failed: Please set argument 'repo' to a non-empty value
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14
+15     - name: empty repo
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Please set argument 'repo' to a non-empty value"}
+...ignoring
+
+TASK [invalid repo] ************************************************************
+[ERROR]: Task failed: Module failed: Invalid repository string: not a valid repo line
+Origin: <WORK>/playbook.yml:22:7
+
+20       ignore_errors: true
+21
+22     - name: invalid repo
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid repository string: not a valid repo line"}
+...ignoring
+
+TASK [disabled repo line] ******************************************************
+[ERROR]: Task failed: Module failed: Invalid repository string:  deb https://example.com/repo stable main
+Origin: <WORK>/playbook.yml:29:7
+
+27       ignore_errors: true
+28
+29     - name: disabled repo line
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid repository string:  deb https://example.com/repo stable main"}
+...ignoring
+
+TASK [show all four results] ***************************************************
+ok: [localhost] => {
+    "msg": [
+        "missing required arguments: repo",
+        "Please set argument 'repo' to a non-empty value",
+        "Invalid repository string: not a valid repo line",
+        "Invalid repository string:  deb https://example.com/repo stable main"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

@@ -1,0 +1,24 @@
+---
+- name: Deploy container
+  community.docker.docker_container:
+    name: "{{ instance.name }}"
+    state: "{{ instance.state | default('started') }}"
+    image: "{{ instance.image }}"
+    entrypoint: "{{ instance.entrypoint | default(omit) }}"
+    hostname: "{{ instance.hostname | default(omit) }}"
+    command: "{{ instance.command | default(omit) }}"
+    restart_policy: unless-stopped
+    etc_hosts: "{{ instance.etc_hosts | default(omit) }}"
+    log_options: "{{ _apps_docker_log_options | default(omit) }}"
+    env: "{{ instance.env | default(omit) }}"
+    volumes: "{{ instance.volumes | default(omit) }}"
+    user: "{{ instance.user | default(omit) }}"
+    memory: "{{ instance.memory | default(omit) }}"
+    domainname: "{{ instance.domainname | default(omit) }}"
+    published_ports: "{{ instance.published_ports | default(omit) }}"
+    network_mode: "{{ instance.network_mode | default(omit) }}"
+    container_default_behavior: "{{ instance.container_default_behavior | default('compatibility') }}"
+  with_items: "{{ docker_containers }}"
+  loop_control:
+    loop_var: instance
+    label: "{{ instance.name }}"

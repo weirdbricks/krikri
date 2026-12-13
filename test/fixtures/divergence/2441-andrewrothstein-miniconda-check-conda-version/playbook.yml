@@ -1,0 +1,44 @@
+# Issue #2441: andrewrothstein.miniconda's "Installed conda version"
+# (tasks/main.yml:42), the task a --check run of the role failed on.
+#
+# Check mode SKIPS the `command:` above it (command has no check-mode
+# support: "Command would have run if not in check mode"), but that skipped
+# result still carries `stdout: ""` - so the set_fact's
+# `when: installed_conda_version.stdout is defined` is TRUE and its args get
+# finalized. `"" | regex_search('conda (.+)', '\1')` matches nothing and
+# returns None (Python), and `| first` on None raises
+# "'NoneType' object is not iterable".
+#
+# The role's three tasks are copied verbatim; miniconda_conda_bin is pinned
+# to "/" so the stat above always reports exists (a host that already has
+# miniconda installed is the round's own scenario) and its single
+# miniconda_escalate-driven `become:` is pinned off, since the case must not
+# touch the real filesystem. The command never runs in check mode, so the
+# case needs no conda, no network and no root.
+- name: target
+  hosts: target
+  gather_facts: false
+  vars:
+    miniconda_escalate: false
+    miniconda_conda_bin: /
+  tasks:
+    - name: Check for installation of Miniconda
+      become: '{{ miniconda_escalate }}'
+      become_user: root
+      ansible.builtin.stat:
+        path: '{{  miniconda_conda_bin }}'
+      changed_when: false
+      register: miniconda_conda_binary
+
+    - name: Installed conda version output
+      ansible.builtin.command: "{{ miniconda_conda_binary.stat.path }} -V"
+      changed_when: false
+      register: installed_conda_version
+      when: miniconda_conda_binary.stat.exists
+
+    - name: Installed conda version
+      ansible.builtin.set_fact:
+        installed_conda_version: "{{ installed_conda_version.stdout | regex_search(version_output, '\\1') | first }}"
+      vars:
+        version_output: 'conda (.+)'
+      when: installed_conda_version.stdout is defined

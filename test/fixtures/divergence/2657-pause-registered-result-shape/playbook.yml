@@ -1,0 +1,49 @@
+---
+- name: 'krikri-playbook-generator: pause #127'
+  hosts: localhost
+  gather_facts: false
+  tasks:
+  # The round's own persisted playbook task, verbatim
+  # (krikri-playbook-generator's 000127-pause-happy.yml, seed 1794001604).
+  - name: 'pause #127'
+    ansible.builtin.pause:
+      prompt: kpg pause
+      seconds: "0"
+    register: kpg_playbook_generator_result
+    ignore_errors: true
+  # The registered shape is only visible when it is printed, which the
+  # generated playbook never did; these show the parts of it that are
+  # deterministic (key set, line lists, the echoed warning) and leave the
+  # per-run timestamps alone.
+  - name: 'Show the duration pause result shape'
+    ansible.builtin.debug:
+      msg:
+        - "keys={{ kpg_playbook_generator_result.keys() | sort | join(',') }}"
+        - "stdout_lines={{ kpg_playbook_generator_result.stdout_lines | length }}"
+        - "stderr_lines={{ kpg_playbook_generator_result.stderr_lines }}"
+        - "echo={{ kpg_playbook_generator_result.echo }} rc={{ kpg_playbook_generator_result.rc }}"
+  - name: 'Pause without a duration'
+    ansible.builtin.pause:
+      prompt: kpg pause
+    register: waiting_result
+    ignore_errors: true
+  - name: 'Show the prompt pause result shape'
+    ansible.builtin.debug:
+      msg:
+        - "keys={{ waiting_result.keys() | sort | join(',') }}"
+        - "warnings={{ waiting_result.warnings | default('MISSING') }}"
+        - "stdout_lines={{ waiting_result.stdout_lines }}"
+  - name: 'Pause in a loop'
+    ansible.builtin.pause:
+      seconds: "0"
+    loop:
+      - one
+      - two
+    register: looped_result
+    ignore_errors: true
+  - name: 'Show the looped pause result shape'
+    ansible.builtin.debug:
+      msg:
+        - "item_keys={{ looped_result.results[0].keys() | sort | join(',') }}"
+        - "item_stdout_lines={{ looped_result.results[0].stdout_lines | length }}"
+        - "item_stderr_lines={{ looped_result.results[0].stderr_lines }}"

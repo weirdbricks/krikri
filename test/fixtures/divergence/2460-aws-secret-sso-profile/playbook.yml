@@ -1,0 +1,5 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.debug:
+        msg: "{{ lookup('amazon.aws.aws_secret', 'does-not-exist', region='us-east-1', aws_profile='sso-fake', on_missing='skip') }}"

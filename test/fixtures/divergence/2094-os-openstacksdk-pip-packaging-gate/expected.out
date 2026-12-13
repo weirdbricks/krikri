@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 2094: pip packaging gate] ************************************
+
+TASK [Ensure required Python packages are installed] ***************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (packaging) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter: No module named 'packaging'
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     os_openstacksdk_upper_constraints_file:
+10   tasks:
+11     - name: Ensure required Python packages are installed
+         ^ column 7
+
+failed: [localhost] (item={'name': 'openstacksdk', 'version': None}) => {"ansible_loop_var": "item", "changed": false, "item": {"name": "openstacksdk", "version": null}, "msg": "Failed to import the required Python library (packaging) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,13 @@
+---
+# maxrainer.network_reporting's own site.yml, with the round's `target`
+# inventory host replaced by the corpus `[local]` one. The role's task files
+# are copied verbatim: the first two include_tasks are gated on
+# `rp_output != 'html'` (the role's own default is `html`, so both skip), and
+# real ansible-playbook refuses the whole load on the third, the ungated
+# include_tasks of `inventories.yml`, because the pinned ansible.netcommon
+# 8.1.0 ships no cli_parse module (issue #2497).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - maxrainer.network_reporting

@@ -1,0 +1,7 @@
+- name: 'Show the delegated set from inside a role'
+  ansible.builtin.debug:
+    msg:
+      - "keys={{ ansible_delegated_vars.kpgdv2.keys() | sort | join(' ') }}"
+      - "default={{ ansible_delegated_vars.kpgdv2.probe_default }} var={{ ansible_delegated_vars.kpgdv2.probe_var }} param={{ ansible_delegated_vars.kpgdv2.probe_param }}"
+      - "role_name={{ ansible_delegated_vars.kpgdv2.role_name }} role_path={{ ansible_delegated_vars.kpgdv2.role_path }}"
+  delegate_to: kpgdv2

@@ -1,0 +1,101 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Virt_net #9.0] ***********************************************************
+[ERROR]: Task failed: Module failed: command is define but all of the following are missing: name
+Origin: <WORK>/playbook.yml:19:7
+
+17     # `command is define but all of the following are missing: name` - on
+18     # both engines, which is the shape the round's row actually printed.
+19     - name: 'Virt_net #9.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "command is define but all of the following are missing: name"}
+...ignoring
+
+TASK [Virt_net #9.0 typo] ******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.libvirt.virt_net) module: naem. Supported parameters include: autostart, command, name, state, uri, xml (network).
+Origin: <WORK>/playbook.yml:33:7
+
+31     # parameters.py's unsupported-parameters wording BEFORE the libvirt
+32     # import probe, so no libvirt is needed.
+33     - name: 'Virt_net #9.0 typo'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.libvirt.virt_net) module: naem. Supported parameters include: autostart, command, name, state, uri, xml (network)."}
+...ignoring
+
+TASK [Virt_net #9.0 wrong type] ************************************************
+[ERROR]: Task failed: Module failed: argument 'autostart' is of type str and we were unable to convert to bool: The value 'fdjidy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:43:7
+
+41     # option is typed bool in the module's argument_spec, so real rejects
+42     # the value at AnsibleModule construction.
+43     - name: 'Virt_net #9.0 wrong type'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'autostart' is of type str and we were unable to convert to bool: The value 'fdjidy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [Show] ********************************************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "changed": false,
+            "deprecations": [
+                {
+                    "collection_name": "ansible.builtin",
+                    "deprecator": {
+                        "resolved_name": "ansible.builtin",
+                        "type": null
+                    },
+                    "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                    "version": "2.24"
+                }
+            ],
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "command is define but all of the following are missing: name"
+        },
+        {
+            "changed": false,
+            "deprecations": [
+                {
+                    "collection_name": "ansible.builtin",
+                    "deprecator": {
+                        "resolved_name": "ansible.builtin",
+                        "type": null
+                    },
+                    "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                    "version": "2.24"
+                }
+            ],
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "Unsupported parameters for (community.libvirt.virt_net) module: naem. Supported parameters include: autostart, command, name, state, uri, xml (network)."
+        },
+        {
+            "changed": false,
+            "deprecations": [
+                {
+                    "collection_name": "ansible.builtin",
+                    "deprecator": {
+                        "resolved_name": "ansible.builtin",
+                        "type": null
+                    },
+                    "msg": "Importing 'to_native' from 'ansible.module_utils._text' is deprecated.",
+                    "version": "2.24"
+                }
+            ],
+            "exception": "(traceback unavailable)",
+            "failed": true,
+            "msg": "argument 'autostart' is of type str and we were unable to convert to bool: The value 'fdjidy' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: Importing 'to_native' from 'ansible.module_utils._text' is deprecated. This feature will be removed from ansible-core version 2.24. Use ansible.module_utils.common.text.converters instead.

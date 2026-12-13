@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Locale_gen #0.0] *********************************************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: oumeix, gbiuzp, evxyoo
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: 'Locale_gen #0.0'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: oumeix, gbiuzp, evxyoo", "name": ["oumeix", "gbiuzp", "evxyoo"], "output": {"mechanism": "glibc", "name": ["oumeix", "gbiuzp", "evxyoo"], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": ["oumeix", "gbiuzp", "evxyoo"], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the generated task's result] ****************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: oumeix, gbiuzp, evxyoo\", \"output\": {\"name\": [\"oumeix\", \"gbiuzp\", \"evxyoo\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"oumeix\", \"gbiuzp\", \"evxyoo\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"oumeix\", \"gbiuzp\", \"evxyoo\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+TASK [Locale_gen #0.1 comma separated string] **********************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: oumeix,  gbiuzp
+Origin: <WORK>/playbook.yml:28:7
+
+26     # check_type_list splits a string on "," verbatim: the space stays part of
+27     # the second name, so the failure names " gbiuzp".
+28     - name: 'Locale_gen #0.1 comma separated string'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: oumeix,  gbiuzp", "name": ["oumeix", " gbiuzp"], "output": {"mechanism": "glibc", "name": ["oumeix", " gbiuzp"], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": ["oumeix", " gbiuzp"], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the comma separated result] *****************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: oumeix,  gbiuzp\", \"output\": {\"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+TASK [Locale_gen #0.2 trailing comma] ******************************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: oumeix, 
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     # ... and an empty member is kept, so the message lists a trailing "".
+40     - name: 'Locale_gen #0.2 trailing comma'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: oumeix, ", "name": ["oumeix", ""], "output": {"mechanism": "glibc", "name": ["oumeix", ""], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": ["oumeix", ""], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the trailing comma result] ******************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: oumeix, \", \"output\": {\"name\": [\"oumeix\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"oumeix\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"oumeix\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+TASK [Locale_gen #0.3 empty string] ********************************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: 
+Origin: <WORK>/playbook.yml:52:7
+
+50
+51     # An empty string is ONE empty name, which is not in locale -a either.
+52     - name: 'Locale_gen #0.3 empty string'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: ", "name": [""], "output": {"mechanism": "glibc", "name": [""], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": [""], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the empty string result] ********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: \", \"output\": {\"name\": [\"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+TASK [Locale_gen #0.4 lone comma] **********************************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: , 
+Origin: <WORK>/playbook.yml:63:7
+
+61         msg: "{{ kpg_task_3 | to_json }}"
+62
+63     - name: 'Locale_gen #0.4 lone comma'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: , ", "name": ["", ""], "output": {"mechanism": "glibc", "name": ["", ""], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": ["", ""], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the lone comma result] **********************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: , \", \"output\": {\"name\": [\"\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"\", \"\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+TASK [Locale_gen #0.5 list with a spaced member] *******************************
+[ERROR]: Task failed: Module failed: The following locales you have entered are not available on your system: oumeix,  gbiuzp
+Origin: <WORK>/playbook.yml:76:7
+
+74     # A list member keeps its own text, spaces included; only a scalars list's
+75     # comma-joined wire can lose that, which is why this one is a list.
+76     - name: 'Locale_gen #0.5 list with a spaced member'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "mechanism": "glibc", "msg": "The following locales you have entered are not available on your system: oumeix,  gbiuzp", "name": ["oumeix", " gbiuzp"], "output": {"mechanism": "glibc", "name": ["oumeix", " gbiuzp"], "ubuntu_mode": false}, "ubuntu_mode": false, "vars": {"mechanism": "glibc", "name": ["oumeix", " gbiuzp"], "ubuntu_mode": false}}
+...ignoring
+
+TASK [Dump the spaced member result] *******************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"The following locales you have entered are not available on your system: oumeix,  gbiuzp\", \"output\": {\"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"vars\": {\"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}, \"name\": [\"oumeix\", \" gbiuzp\"], \"ubuntu_mode\": false, \"mechanism\": \"glibc\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

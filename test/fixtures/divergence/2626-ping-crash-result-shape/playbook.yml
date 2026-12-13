@@ -1,0 +1,48 @@
+# ansible.builtin.ping's documented `data: crash` failure path and its
+# `data:` echo (issue #2626 - the ping parity review). Hand-written because
+# no role hit this: `data: crash` is upstream's own "Induce an exception to
+# see what happens" example, and krikri reported it as a bare fail_json
+# message where real ansible reports a module crash.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Ping a string
+      ansible.builtin.ping:
+        data: tkrtut
+      register: ping_string
+      ignore_errors: true
+
+    - name: Ping with the default data
+      ansible.builtin.ping:
+      register: ping_default
+      ignore_errors: true
+
+    - name: Ping with an integer data value
+      ansible.builtin.ping:
+        data: 81
+      register: ping_int
+      ignore_errors: true
+
+    - name: Ping with an explicit null data value
+      ansible.builtin.ping:
+        data:
+      register: ping_null
+      ignore_errors: true
+
+    - name: Ping crashes on data crash
+      ansible.builtin.ping:
+        data: crash
+      register: ping_crash
+      ignore_errors: true
+
+    - name: Echo the successful data values
+      ansible.builtin.debug:
+        msg: '{{ [ping_string, ping_default, ping_int, ping_null] | map(attribute="ping") | list | to_json }}'
+
+    - name: Echo the crash result
+      ansible.builtin.debug:
+        msg: '{{ ping_crash | to_json }}'
+
+    - name: Echo the crash result keys
+      ansible.builtin.debug:
+        msg: '{{ ping_crash.keys() | list | to_json }}'

@@ -1,0 +1,16 @@
+---
+# rolehippie.storage as the round ran it (issue #2504): a cifs share mounted
+# with the role's default `storage_options`, whose first entry is `noauto`.
+# The role's tasks are trimmed to that one mount task and the vars are its
+# own molecule converge's. Run with --check (flags.txt): the round that found
+# this was a check-mode run, where ansible's mount module warns that its
+# default boot=true is moot because `opts` already carries `noauto`.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    storage_path: /var/lib/foobar
+    storage_server: 192.168.1.1
+    storage_share: share
+  roles:
+    - role: rolehippie.storage

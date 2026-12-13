@@ -1,0 +1,4 @@
+---
+# naftulikay.time's meta/main.yml, verbatim.
+dependencies:
+ - role: naftulikay.base

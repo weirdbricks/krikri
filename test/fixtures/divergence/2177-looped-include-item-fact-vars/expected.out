@@ -1,0 +1,49 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [gitlab_like : Validate GitLab Runner configurations] *********************
+included: <WORK>/roles/gitlab_like/tasks/validate-runner-config.yml for localhost => (item={'name': 'floridian-goat', 'state': 'present'})
+
+TASK [gitlab_like : Check for deprecated settings: floridian-goat] *************
+ok: [localhost] => {
+    "msg": "checking floridian-goat"
+}
+
+TASK [gitlab_like : Write config section for each runner] **********************
+included: <WORK>/roles/gitlab_like/tasks/config-runner.yml for localhost => (item=name = "floridian-goat")
+
+TASK [gitlab_like : Update config] *********************************************
+included: <WORK>/roles/gitlab_like/tasks/update-config-runner.yml for localhost => (item={'name': 'floridian-goat', 'state': 'present'})
+
+TASK [gitlab_like : Update runner config] **************************************
+ok: [localhost] => {
+    "msg": "updating runner config"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/gitlab_like/defaults/main.yml:3:11
+
+1 ---
+2 gitlab_runner_runners:
+3   - name: "{{ ansible_hostname }}"
+            ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/gitlab_like/tasks/main.yml:5:32
+
+3   ansible.builtin.include_tasks: validate-runner-config.yml
+4   vars:
+5     actual_gitlab_runner_name: "{{ gitlab_runner.name | default(ansible_facts['hostname'] + '-' + gitlab_runner_ind...
+                                 ^ column 32
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

@@ -1,0 +1,22 @@
+---
+# The failing task pair from oatakan.rhel_template_build's
+# roles/oatakan.rhel_template_build/tasks/grow_part.yml (issue #2374),
+# copied verbatim except that the second task asks `ansible.builtin.debug`
+# with the same value in `msg:` instead of `ansible.builtin.package` with
+# it in `name:` (a package install needs a real host and its own outcome
+# text differs between the engines): the read of the set_fact name inside
+# that param is what the divergence is about, and real still templates it
+# and Origin's the fact read at the value's own line. The role's remaining
+# tasks mutate the machine and are left out.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: set package lists based on RHEL version
+      ansible.builtin.set_fact:
+        growpart_packages: "{{ ['cloud-utils-growpart'] + (['gdisk'] if ansible_distribution_major_version | int < 10 else []) }}"
+
+    - name: ensure growpart packages are installed
+      ansible.builtin.debug:
+        msg: "{{ growpart_packages }}"

@@ -1,0 +1,24 @@
+- hosts: localhost
+  gather_facts: false
+  vars:
+    # the role's own defaults/main/main.yml value for this control
+    rhel_09_232210: true
+  tasks:
+    - name: "MEDIUM | RHEL-09-232210 | PATCH | RHEL 9 library directories must be owned by root."
+      when: rhel_09_232210
+      tags:
+        - RHEL-09-232210
+        - CAT2
+        - CCI-001499
+        - SRG-OS-000259-GPOS-00100
+        - SV-257922r1044988_rule
+        - V-257922
+        - NIST800-53R4_CM-5
+      ansible.builtin.file:
+        path: "{{ item }}"
+        owner: root
+      loop:
+        - '/lib'
+        - '/lib64'
+        - '/usr/lib'
+        - '/usr/lib64'

@@ -1,0 +1,11 @@
+---
+# adfinis.bareos_repository's role, reduced to the vars/main.yml that carries
+# the deprecated fact reads and the one task that diverged (issue #2477). Only
+# the play and the role's own paths are adapted to run against localhost, the
+# way every corpus case does.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - bareos_repository

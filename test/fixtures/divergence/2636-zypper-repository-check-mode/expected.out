@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Zypper_repository #0] ****************************************************
+skipping: [localhost]
+
+TASK [dump #0] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_0": {
+        "changed": false,
+        "failed": false,
+        "msg": "remote module (community.general.zypper_repository) does not support check mode",
+        "skipped": true
+    }
+}
+
+TASK [Zypper_repository #1] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh).
+Origin: <WORK>/playbook.yml:22:7
+
+20         var: kpg_task_0
+21
+22     - name: 'Zypper_repository #1'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."}
+...ignoring
+
+TASK [dump #1] *****************************************************************
+ok: [localhost] => {
+    "kpg_task_1": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "Unsupported parameters for (community.general.zypper_repository) module: auto_ipmort_keys. Supported parameters include: auto_import_keys, autorefresh, description, disable_gpg_check, enabled, name, overwrite_multiple, priority, repo, runrefresh, state (refresh)."
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=1   
+

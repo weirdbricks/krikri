@@ -1,0 +1,104 @@
+    # The host's /etc/locale.gen decides both shapes: an entry for the exact
+    # name is what `set_locale_glibc` comments in/out. fr_FR.UTF-8 is in
+    # /usr/share/i18n/SUPPORTED but, here, only as `# fr_FR ISO-8859-1` - no
+    # line for the requested encoding, so the apply has nothing to enable.
+    - name: Curate /etc/locale.gen for the changed-verdict shapes
+      ansible.builtin.copy:
+        content: |
+          # curated by the issue #2623 replay
+          # en_US.UTF-8 UTF-8
+          nl_NL.UTF-8 UTF-8
+          # fr_FR ISO-8859-1
+        dest: /etc/locale.gen
+        mode: "0644"
+
+    - name: 'Locale_gen present - SUPPORTED locale with no locale.gen line'
+      community.general.locale_gen:
+        name: fr_FR.UTF-8
+        state: present
+      register: kpg_task_0
+
+    - name: Dump the present result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"
+
+    - name: 'Locale_gen absent - compiled locale with no locale.gen line'
+      community.general.locale_gen:
+        name: C.UTF-8
+        state: absent
+      register: kpg_task_1
+
+    - name: Dump the absent result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_1 | to_json }}"
+
+    # Controls: an apply that DOES reach the requested state still reports
+    # changed in both directions.
+    - name: 'Locale_gen present - an entry the apply can enable'
+      community.general.locale_gen:
+        name: en_US.UTF-8
+        state: present
+      register: kpg_task_2
+
+    - name: Dump the enabled result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_2 | to_json }}"
+
+    - name: 'Locale_gen absent - an entry the apply can comment out'
+      community.general.locale_gen:
+        name: en_US.UTF-8
+        state: absent
+      register: kpg_task_3
+
+    - name: Dump the commented-out result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_3 | to_json }}"
+
+    # ---- the deprecated ubuntu_legacy mechanism -------------------------
+    # Only reachable when /etc/locale.gen is gone and
+    # /var/lib/locales/supported.d exists: real's __init_module__ then calls
+    # module.deprecate(), so every result carries the structured
+    # `deprecations` entry and the callback prints its block once per run.
+    - name: Switch the host to the ubuntu_legacy mechanism
+      ansible.builtin.shell: |
+        if [ -f /etc/locale.gen ]; then mv /etc/locale.gen /etc/locale.gen.2623; fi
+        mkdir -p /var/lib/locales/supported.d
+        printf 'de_DE.UTF-8 UTF-8\nfr_FR.UTF-8 UTF-8\n' > /var/lib/locales/supported.d/local
+      changed_when: false
+
+    - name: 'Locale_gen present through ubuntu_legacy'
+      community.general.locale_gen:
+        name: de_DE.UTF-8
+        state: present
+      register: kpg_task_4
+
+    - name: Dump the ubuntu_legacy present result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_4 | to_json }}"
+
+    - name: 'Locale_gen absent through ubuntu_legacy'
+      community.general.locale_gen:
+        name: de_DE.UTF-8
+        state: absent
+      register: kpg_task_5
+
+    - name: Dump the ubuntu_legacy absent result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_5 | to_json }}"
+
+    - name: 'Locale_gen unavailable name through ubuntu_legacy'
+      community.general.locale_gen:
+        name: oumeix
+        state: present
+      register: kpg_task_6
+      ignore_errors: true
+
+    - name: Dump the ubuntu_legacy failure result
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_6 | to_json }}"
+
+    - name: Restore the glibc mechanism
+      ansible.builtin.shell: |
+        rm -rf /var/lib/locales
+        if [ -f /etc/locale.gen.2623 ]; then mv /etc/locale.gen.2623 /etc/locale.gen; fi
+      changed_when: false

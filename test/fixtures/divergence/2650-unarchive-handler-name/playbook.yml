@@ -1,0 +1,39 @@
+---
+# kpg's own 000003-multi-unarchive-chaos `Unarchive #3.0` task shape (a
+# plain, uncompressed archive) from the row that filed issue #2650, with
+# what a localhost replay needs: the archive checked in beside this
+# playbook instead of the podman image's /opt/kpg-fixtures one, and
+# `list_files: true` + `exclude:` added so both result keys the
+# divergence lives in (handler and the exclude-filtered files list) are
+# in the transcript. The registered result is printed by field rather
+# than whole so the recording does not pin the replay account's uid/gid
+# through add_path_info's stat block.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Create the unpack directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/unpacked"
+        state: directory
+
+    - name: Seed the fixture archive
+      ansible.builtin.shell:
+        cmd: base64 -d {{ playbook_dir }}/archive.b64 > {{ playbook_dir }}/archive.tar
+      changed_when: false
+
+    - name: Unarchive the plain tar
+      ansible.builtin.unarchive:
+        dest: "{{ playbook_dir }}/unpacked"
+        exclude:
+          - skip.txt
+        list_files: true
+        src: "{{ playbook_dir }}/archive.tar"
+      register: kpg_task_0
+
+    - name: Show the result keys
+      ansible.builtin.debug:
+        msg:
+          - "handler={{ kpg_task_0.handler }}"
+          - "files={{ kpg_task_0.files }}"
+          - "changed={{ kpg_task_0.changed }}"
+          - "cmd={{ kpg_task_0.extract_results.cmd }}"

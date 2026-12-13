@@ -1,0 +1,8 @@
+- name: handler reads who
+  debug:
+    var: who
+- name: handler task var overrides
+  debug:
+    var: who
+  vars:
+    who: handler-task

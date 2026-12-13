@@ -1,0 +1,8 @@
+#!/bin/sh
+case " $* " in
+  *" --help "*)
+    echo "  -a, --append          append the user to the supplemental GROUPS"
+    exit 0 ;;
+esac
+echo "usermod $*"
+exit 0

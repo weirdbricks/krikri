@@ -1,0 +1,9 @@
+---
+# oatakan.rhn (ubuntu, round round29937208): the role's tasks/main.yml gates
+# both import_tasks: on a when: list that reads gathered facts. Every imported
+# task inherits those clauses and, off a RedHat host, the whole role skips, so
+# the run is a pure output comparison.
+- hosts: local
+  gather_facts: true
+  roles:
+    - oatakan.rhn

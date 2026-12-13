@@ -1,0 +1,72 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: missing lib gate names the module interpreter
+      ansible.posix.seboolean:
+        name: httpd_can_network_connect
+        state: true
+      register: r_gate
+      ignore_errors: true
+    - name: dump gate
+      debug: msg="{{ r_gate | to_json }}"
+    - name: missing state
+      ansible.posix.seboolean:
+        name: httpd_can_network_connect
+      register: r_missing_state
+      ignore_errors: true
+    - name: dump missing state
+      debug: msg="{{ r_missing_state | to_json }}"
+    - name: missing both
+      ansible.posix.seboolean: {}
+      register: r_missing_both
+      ignore_errors: true
+    - name: dump missing both
+      debug: msg="{{ r_missing_both | to_json }}"
+    - name: bad state beats the library gate
+      ansible.posix.seboolean:
+        name: httpd_can_network_connect
+        state: krikri_maybe
+      register: r_bad_state
+      ignore_errors: true
+    - name: bad persistent
+      ansible.posix.seboolean:
+        name: x
+        state: true
+        persistent: krikri_maybe
+      register: r_bad_persistent
+      ignore_errors: true
+    - name: bad ignore beats bad persistent
+      ansible.posix.seboolean:
+        name: x
+        state: true
+        persistent: krikri_maybe
+        ignore_selinux_state: krikri_maybe2
+      register: r_bad_order
+      ignore_errors: true
+    - name: dict persistent
+      ansible.posix.seboolean:
+        name: x
+        state: true
+        persistent: {a: 1}
+      register: r_dict_persistent
+      ignore_errors: true
+    - name: dump dict persistent
+      debug: msg="{{ r_dict_persistent | to_json }}"
+    - name: null state
+      ansible.posix.seboolean:
+        name: x
+        state:
+      register: r_null_state
+      ignore_errors: true
+    - name: dump null state
+      debug: msg="{{ r_null_state | to_json }}"
+    - name: unsupported param
+      ansible.posix.seboolean:
+        name: x
+        state: true
+        bogus_param: 1
+      register: r_unsupported
+      ignore_errors: true
+    - name: dump unsupported
+      debug: msg="{{ r_unsupported | to_json }}"

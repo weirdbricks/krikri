@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Notify the php-fpm restart] **********************************************
+changed: [localhost]
+
+RUNNING HANDLER [marksabbath.trellis_redis : Restart php-fpm] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.service' failed: Error while resolving value for 'name': 'php_version' is undefined
+
+Task failed.
+Origin: <WORK>/roles/marksabbath.trellis_redis/handlers/main.yml:17:3
+
+15     state: reloaded
+16
+17 - name: Restart php-fpm
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.service' failed.
+Origin: <WORK>/roles/marksabbath.trellis_redis/handlers/main.yml:18:3
+
+16
+17 - name: Restart php-fpm
+18   service:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'name': 'php_version' is undefined
+Origin: <WORK>/roles/marksabbath.trellis_redis/handlers/main.yml:19:11
+
+17 - name: Restart php-fpm
+18   service:
+19     name: php{{ php_version }}-fpm
+             ^ column 11
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.service' failed: Error while resolving value for 'name': 'php_version' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=1    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

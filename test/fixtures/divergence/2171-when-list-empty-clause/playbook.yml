@@ -1,0 +1,36 @@
+---
+# RedHatOfficial.rhel7_stig's "Gather list of packages" task (tasks/main.yml,
+# copied verbatim apart from its tags list, which does not reach the
+# transcript). Its when: LIST ends with a bare empty string, which ansible
+# rejects before the module runs. The play adds the role defaults the clauses
+# read plus one trailing task, so the transcript shows the run halting there.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    DISA_STIG_RHEL_07_021600: true
+    aide_verify_acls: true
+    low_complexity: true
+    low_disruption: true
+    low_severity: true
+    no_reboot_needed: true
+    restrict_strategy: true
+    ansible_virtualization_type: kvm
+  tasks:
+    - name: Gather list of packages
+      package_facts:
+        manager: auto
+      when:
+      - DISA_STIG_RHEL_07_021600 | bool
+      - aide_verify_acls | bool
+      - low_complexity | bool
+      - low_disruption | bool
+      - low_severity | bool
+      - no_reboot_needed | bool
+      - restrict_strategy | bool
+      - ansible_virtualization_type not in ["docker", "lxc", "openvz", "podman", "container"]
+      - ''
+
+    - name: Never reached
+      ansible.builtin.debug:
+        msg: should not run

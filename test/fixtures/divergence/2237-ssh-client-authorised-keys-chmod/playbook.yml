@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: set permissions for authorised keys
+      file:
+        path: /proc/version
+        mode: 0640
+        owner: root
+        group: root
+        state: file

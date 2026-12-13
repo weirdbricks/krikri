@@ -1,0 +1,37 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Create the runtime dir] **************************************************
+changed: [localhost]
+
+TASK [Create the runtime env] **************************************************
+changed: [localhost]
+
+TASK [Materialize the venv's activate script] **********************************
+changed: [localhost]
+
+TASK [Materialize the venv's pip3] *********************************************
+changed: [localhost]
+
+TASK [Materialize pip requirements across] *************************************
+changed: [localhost]
+
+TASK [install runtime pip dependencies (if changed)] ***************************
+[ERROR]: Task failed: Module failed: 
+:stderr: Traceback (most recent call last):
+  File "pip/_internal/locations/_distutils.py", line 20, in <module>
+    from distutils.cmd import Command as DistutilsCommand
+ModuleNotFoundError: No module named 'distutils.cmd'
+
+Origin: <WORK>/playbook.yml:52:7
+
+50       register: pip_requirements_result
+51
+52     - name: install runtime pip dependencies (if changed)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["<WORK>/query_exporter_runtime/runtime_env_1e97d1cfbf803f9f70747d248ce16ec58268849f/bin/pip3", "freeze"], "msg": "\n:stderr: Traceback (most recent call last):\n  File \"pip/_internal/locations/_distutils.py\", line 20, in <module>\n    from distutils.cmd import Command as DistutilsCommand\nModuleNotFoundError: No module named 'distutils.cmd'\n"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=5    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

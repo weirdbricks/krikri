@@ -1,0 +1,8 @@
+---
+#
+# Ansible managed
+#
+repository:
+  description: Install and configure zabbix_repository on your system.
+  homepage: https://buluma.github.io/
+  topics: zabbix, repository, monitoring, ansible, molecule, playbook

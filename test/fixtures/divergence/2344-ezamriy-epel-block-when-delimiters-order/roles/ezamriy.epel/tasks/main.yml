@@ -1,0 +1,21 @@
+---
+- name: Checking epel-release installation status
+  command: rpm -q epel-release
+  ignore_errors: true
+  register: epel_installed
+
+
+- block:
+  - name: "Downloading {{ epel_release_file }}"
+    get_url:
+      url: "{{ epel_release_url }}"
+      dest: /tmp/
+      mode: 644
+
+  - name: "Installing {{ epel_release_file }}"
+    yum: name="/tmp/{{ epel_release_file }}" state=latest disable_gpg_check=yes
+
+  - name: "Deleting downloaded {{ epel_release_file }}"
+    file: path="/tmp/{{ epel_release_file }}" state=absent
+
+  when: "{{ epel_installed.rc != 0 and ansible_distribution_major_version == '5' }}"

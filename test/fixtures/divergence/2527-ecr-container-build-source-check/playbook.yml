@@ -1,0 +1,14 @@
+---
+# geerlingguy.ecr_container_build's playbook, the way the round ran it:
+# the role's own defaults build `namespace/my-project` from `../my-project`
+# on the host. DOCKER_HOST pins the unreachable socket the round's host
+# had (no docker daemon was running there) - the corpus harness clears the
+# developer shell's DOCKER_HOST, so an unreachable one has to be named
+# here, and the failure real records is the module's client construction.
+- name: geerlingguy.ecr_container_build
+  hosts: testhost
+  gather_facts: false
+  environment:
+    DOCKER_HOST: unix:///nonexistent-krikri-issue-2527/docker.sock
+  roles:
+    - geerlingguy.ecr_container_build

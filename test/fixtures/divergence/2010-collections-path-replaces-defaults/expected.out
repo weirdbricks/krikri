@@ -1,0 +1,25 @@
+
+PLAY [playbook-adjacent collections shadow ANSIBLE_COLLECTIONS_PATH] ***********
+
+TASK [include a role both trees ship] ******************************************
+included: ns.co.r for localhost
+
+TASK [ns.co.r : report which tree served ns.co.r] ******************************
+ok: [localhost] => {
+    "msg": "ns.co.r from playbook-adjacent-collections"
+}
+
+TASK [include a role only the dropped ~/.ansible/collections default ships] ****
+[ERROR]: The role 'ns.only.r' was not found in: <WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>
+Origin: <WORK>/playbook.yml:11:15
+
+ 9     - name: include a role only the dropped ~/.ansible/collections default ships
+10       ansible.builtin.include_role:
+11         name: ns.only.r
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "The role 'ns.only.r' was not found in: <WORK>/roles:<WORK>/home/.ansible/roles:/usr/share/ansible/roles:/etc/ansible/roles:<WORK>"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,19 @@
+---
+# The task krikri-role-tester extracted from christiangda.amazon_cloudwatch_agent; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Reload {{ cwa_package }}
+      command: "{{ cwa_agent_ctl }} -a fetch-config -m {{ cwa_agent_mode }} -c file:{{ cwa_agent_config_file }} -s"
+      notify: Leave a copy of configuration
+      when:
+        - ansible_virtualization_type != "lxc"
+        - ansible_virtualization_type != "docker"
+        - ansible_virtualization_type != "podman"
+        - ansible_virtualization_type != "container"
+        - ansible_virtualization_type != "containerd"
+        - ansible_virtualization_type != "openvz"
+      tags:
+        - reload

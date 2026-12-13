@@ -1,0 +1,17 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Combine gnome extension dconf settings] **********************************
+ok: [localhost]
+
+TASK [Install system-wide gnome-extension dconf defaults] **********************
+changed: [localhost]
+
+TASK [Show the rendered dconf defaults] ****************************************
+ok: [localhost] => {
+    "msg": "# This file is managed by Ansible\n\n\n[org/gnome/shell/extensions/clipboard-indicator]\nmove-item-first=true\nnotify-on-copy=true\ntoggle-menu=['<Super>v']\n\n[org/gnome/shell/extensions/dash-to-panel]\nanimate-appicon-hover=false\nanimate-appicon-hover-animation-convexity={'RIPPLE': 2.0, 'PLANK': 1.0, 'SIMPLE': 0.0}\nanimate-appicon-hover-animation-extent={'RIPPLE': 4, 'PLANK': 4, 'SIMPLE': 1}\nanimate-appicon-hover-animation-type='SIMPLE'\nappicon-margin=0\nappicon-padding=6\ndot-position='BOTTOM'\ndot-style-focused='DOTS'\ndot-style-unfocused='DASHES'\ngroup-apps=true\nhide-overview-on-startup=true\nhotkeys-overlay-combo='TEMPORARILY'\nintellihide=false\nintellihide-hide-from-windows=true\nleftbox-padding=-1\nleftbox-size=14\npanel-anchors={'0':'MIDDLE'}\npanel-lengths={'0':100}\npanel-positions={'0':'BOTTOM'}\npanel-sizes={'0':48}\nprimary-monitor=0\nshow-apps-icon-file=''\nstatus-icon-padding=4\ntrans-bg-color='#613583'\ntrans-gradient-bottom-color='#613583'\ntrans-gradient-top-color='#dc8add'\ntrans-panel-opacity=0.2\ntrans-use-custom-bg=true\ntrans-use-custom-gradient=true\ntrans-use-custom-opacity=true\ntrans-use-dynamic-opacity=true\ntray-padding=6\ntray-size=16\nwindow-preview-title-position='TOP'\n\n[org/gnome/shell/extensions/system-monitor-next-applet]\ncompact-display=true\ncpu-graph-width=50\ncpu-individual-cores=false\ncpu-style='graph'\ndisk-display=false\nfreq-display=false\ngpu-display=false\nmemory-graph-width=50\nmemory-style='graph'\nmove-clock=true\nnet-graph-width=50\nthermal-display=false\nthermal-style='graph'\n\n[org/gnome/shell/extensions/tiling-assistant]\nactive-window-hint-color='rgb(123,136,255)'\nenable-tiling-popup=false\nrestore-window=['<Super>Down']\ntile-bottom-half=['<Super>KP_2']\ntile-bottomleft-quarter=['<Super>KP_1']\ntile-bottomright-quarter=['<Super>KP_3']\ntile-left-half=['<Super>Left', '<Super>KP_4']\ntile-right-half=['<Super>Right', '<Super>KP_6']\ntile-top-half=['<Super>KP_8']\ntile-topleft-quarter=['<Super>KP_7']\ntile-topright-quarter=['<Super>KP_9']\n\n[org/gnome/shell/keybindings]\ntoggle-message-tray=@as []"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

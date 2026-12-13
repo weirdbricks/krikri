@@ -1,0 +1,16 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [compute prune command label filters] *************************************
+skipping: [localhost] => (item=None) 
+skipping: [localhost]
+
+TASK [aggregate prune command filters] *****************************************
+ok: [localhost] => (item=None)
+
+TASK [configure docker object (:= ['container', 'volume', 'network', 'image'] ) cleanup cron job] ***
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

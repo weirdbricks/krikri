@@ -1,0 +1,104 @@
+---
+#
+# Ansible managed
+#
+
+name: Ansible Molecule
+
+on:
+  push:
+    branches:
+      - master
+      - main
+      - codex
+      - testing
+  pull_request:
+    branches:
+      - master
+      - main
+      - codex
+      - testing
+  schedule:
+    - cron: '51 22 26 * *'
+
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+      - name: ansible-lint
+        uses: ansible/ansible-lint@v26.11.0
+
+  molecule:
+    needs:
+      - lint
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro:
+          - image: "docker-molecule-images"
+            tag: "rockylinux9"
+          - image: "docker-molecule-images"
+            tag: "almalinux9"
+          - image: "docker-molecule-images"
+            tag: "debian13"
+          - image: "docker-molecule-images"
+            tag: "debian12"
+          - image: "docker-molecule-images"
+            tag: "fedora44"
+          - image: "docker-molecule-images"
+            tag: "fedora43"
+          - image: "docker-molecule-images"
+            tag: "ubuntu2604"
+          - image: "docker-molecule-images"
+            tag: "ubuntu2404"
+          - image: "docker-molecule-images"
+            tag: "ubuntu2204"
+    steps:
+      - name: checkout
+        uses: actions/checkout@v7
+        with:
+          path: ansible-role-zabbix_repository
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Configure Docker for systemd
+        run: |
+          sudo mkdir -p /etc/docker
+          echo '{
+            "features": {
+              "buildkit": true
+            },
+            "exec-opts": ["native.cgroupdriver=systemd"]
+          }' | sudo tee /etc/docker/daemon.json
+          sudo systemctl restart docker || true
+
+      - name: Install Docker
+        uses: docker/setup-buildx-action@v4
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip3 install ansible molecule molecule-plugins[docker] docker
+
+      - name: Test with molecule
+        run: |
+          cd ansible-role-zabbix_repository
+          molecule test
+        env:
+          PY_COLORS: 1
+          ANSIBLE_FORCE_COLOR: 1
+          ANSIBLE_ROLES_PATH: ~/.ansible/roles:${GITHUB_WORKSPACE}/ansible-role-zabbix_repository
+          image: ${{ matrix.distro.image }}
+          tag: ${{ matrix.distro.tag }}

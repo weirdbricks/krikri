@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [adfinis-sygroup.icinga2_agent : Configure icinga apt repository for Debian >=13] ***
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis-sygroup.icinga2_agent/defaults/main.yml:19:11
+
+17   name: icinga2
+18   uris: http://packages.icinga.com/{{ ansible_distribution | lower }}
+19   suites: icinga-{{ ansible_distribution_release }}
+             ^ column 11
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis-sygroup.icinga2_agent/defaults/main.yml:18:9
+
+16 icinga2_agent_apt_deb822:
+17   name: icinga2
+18   uris: http://packages.icinga.com/{{ ansible_distribution | lower }}
+           ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

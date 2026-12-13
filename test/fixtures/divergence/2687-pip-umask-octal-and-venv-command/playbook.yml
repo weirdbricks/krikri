@@ -1,0 +1,22 @@
+---
+# Issue #2687: pip.py converts umask: with int(value, 8), which accepts a
+# `0o` prefix, while krikri's base-8 parse rejected it. setup_virtualenv also
+# appends `-p%s` % sys.executable for a non-venv command, not a literal
+# `python3`, and that argv is echoed in the failure's cmd key.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: umask with 0o prefix
+      ansible.builtin.pip:
+        name: pip
+        virtualenv: "{{ playbook_dir }}/venv-umask"
+        virtualenv_command: /usr/bin/python3 -m venv
+        umask: "0o22"
+      ignore_errors: true
+
+    - name: venv command python3 gets sys.executable after -p
+      ansible.builtin.pip:
+        name: pip
+        virtualenv: "{{ playbook_dir }}/venv-badcmd"
+        virtualenv_command: python3
+      ignore_errors: true

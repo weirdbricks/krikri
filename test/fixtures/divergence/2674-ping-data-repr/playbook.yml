@@ -1,0 +1,37 @@
+# ping's `data:` is a `type: str` option, so Ansible's own check_type_str
+# converts a whole-span template's native list/dict through Python's str()
+# - "[42]", "{'k': 'v'}" - exactly as the literal list/dict forms already
+# did (issue #2674).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: A templated list reaches ping as a list
+      ping:
+        data: "{{ [42] }}"
+      register: templated_list
+
+    - name: A templated dict reaches ping as a dict
+      ping:
+        data: "{{ {'k': 'v'} }}"
+      register: templated_dict
+
+    - name: A literal list keeps its list-ness
+      ping:
+        data: [a, b]
+      register: literal_list
+
+    - name: A literal dict keeps its dict-ness
+      ping:
+        data: {k: v, n: 2}
+      register: literal_dict
+
+    - name: Report what ping returned
+      ansible.builtin.debug:
+        msg: "{{ item.0 }} => {{ item.1 }}"
+      loop:
+        - [templated_list, "{{ templated_list.ping }}"]
+        - [templated_dict, "{{ templated_dict.ping }}"]
+        - [literal_list, "{{ literal_list.ping }}"]
+        - [literal_dict, "{{ literal_dict.ping }}"]
+      loop_control:
+        label: "{{ item.0 }}"

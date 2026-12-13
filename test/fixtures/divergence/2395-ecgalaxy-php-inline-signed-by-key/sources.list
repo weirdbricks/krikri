@@ -1,0 +1,2 @@
+# The machine's own sources.list is never read: apt.conf points
+# Dir::Etc::sourcelist here and Dir::Etc::sourceparts at sources.list.d/.

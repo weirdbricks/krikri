@@ -1,0 +1,45 @@
+
+PLAY [target] ******************************************************************
+
+TASK [nl2go.hetzner_firewall : include_tasks] **********************************
+included: <WORK>/roles/nl2go.hetzner_firewall/tasks/templates/read.yml for testhost
+
+TASK [nl2go.hetzner_firewall : Get list of origin firewall templates] **********
+skipping: [testhost]
+
+TASK [nl2go.hetzner_firewall : Map origin firewall templates] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'origin_template_references': object of type 'dict' has no attribute 'json'
+
+Task failed.
+Origin: <WORK>/roles/nl2go.hetzner_firewall/tasks/templates/read.yml:14:3
+
+12   register: get_templates_response
+13
+14 - name: Map origin firewall templates
+     ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/nl2go.hetzner_firewall/tasks/templates/read.yml:15:3
+
+13
+14 - name: Map origin firewall templates
+15   set_fact:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'origin_template_references': object of type 'dict' has no attribute 'json'
+Origin: <WORK>/roles/nl2go.hetzner_firewall/tasks/templates/read.yml:16:33
+
+14 - name: Map origin firewall templates
+15   set_fact:
+16     origin_template_references: "{{ get_templates_response.json |  selectattr('firewall_template', 'defined') | ma...
+                                   ^ column 33
+
+fatal: [testhost -> localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'origin_template_references': object of type 'dict' has no attribute 'json'"}
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=1    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 2077: deb822_repository needs python3-debian] ****************
+
+TASK [Add Erlang repository] ***************************************************
+[ERROR]: Task failed: Module failed: python3-debian is not installed, and install_python_debian is False
+Origin: <WORK>/playbook.yml:16:7
+
+14     PYTHONPATH: "{{ playbook_dir }}/poison"
+15   tasks:
+16     - name: Add Erlang repository
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "python3-debian is not installed, and install_python_debian is False"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

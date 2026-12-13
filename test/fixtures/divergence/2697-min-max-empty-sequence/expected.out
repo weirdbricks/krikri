@@ -1,0 +1,112 @@
+
+PLAY [local] *******************************************************************
+
+TASK [min on an empty sequence in a task arg] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No aggregated item, sequence was empty.
+
+Task failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7   gather_facts: false
+8   tasks:
+9     - name: min on an empty sequence in a task arg
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: min on an empty sequence in a task arg
+10       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': No aggregated item, sequence was empty.
+Origin: <WORK>/playbook.yml:11:14
+
+ 9     - name: min on an empty sequence in a task arg
+10       debug:
+11         msg: "min=[{{ [] | min }}]"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': No aggregated item, sequence was empty."}
+...ignoring
+
+TASK [max on an empty sequence in a set_fact] **********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'x': No aggregated item, sequence was empty.
+
+Task failed.
+Origin: <WORK>/playbook.yml:14:7
+
+12       ignore_errors: true
+13
+14     - name: max on an empty sequence in a set_fact
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:15:7
+
+13
+14     - name: max on an empty sequence in a set_fact
+15       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'x': No aggregated item, sequence was empty.
+Origin: <WORK>/playbook.yml:16:12
+
+14     - name: max on an empty sequence in a set_fact
+15       set_fact:
+16         x: "{{ [] | max }}"
+              ^ column 12
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'x': No aggregated item, sequence was empty."}
+...ignoring
+
+TASK [min on an empty sequence in a .j2 template] ******************************
+[ERROR]: Task failed: No aggregated item, sequence was empty.
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17       ignore_errors: true
+18
+19     - name: min on an empty sequence in a .j2 template
+         ^ column 7
+
+<<< caused by >>>
+
+No aggregated item, sequence was empty.
+Origin: <WORK>/empty_min.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: No aggregated item, sequence was empty."}
+...ignoring
+
+TASK [first on an empty sequence in a .j2 template] ****************************
+[ERROR]: Task failed: No first item, sequence was empty.
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       ignore_errors: true
+24
+25     - name: first on an empty sequence in a .j2 template
+         ^ column 7
+
+<<< caused by >>>
+
+No first item, sequence was empty.
+Origin: <WORK>/empty_first.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: No first item, sequence was empty."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

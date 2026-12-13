@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 2024: cryptography gate] *************************************
+
+TASK [Generate an OpenSSL private key ROOT] ************************************
+[ERROR]: Task failed: Module failed: Cannot detect the required Python library cryptography (>= 3.3). Only found a too old version (3.2) at <WORK>/cryptography/__init__.py.
+Origin: <WORK>/playbook.yml:6:7
+
+4   gather_facts: false
+5   tasks:
+6     - name: Generate an OpenSSL private key ROOT
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Cannot detect the required Python library cryptography (>= 3.3). Only found a too old version (3.2) at <WORK>/cryptography/__init__.py."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

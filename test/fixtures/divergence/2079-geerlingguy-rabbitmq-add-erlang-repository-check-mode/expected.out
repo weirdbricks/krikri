@@ -1,0 +1,17 @@
+
+PLAY [Repro issue 2079: deb822_repository needs python3-debian in check mode] ***
+
+TASK [Add Erlang repository] ***************************************************
+[ERROR]: Task failed: Module failed: python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it.
+Origin: <WORK>/playbook.yml:16:7
+
+14     PYTHONPATH: "{{ playbook_dir }}/poison"
+15   tasks:
+16     - name: Add Erlang repository
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "python3-debian must be installed to use check mode. If run with install_python_debian, this module can auto-install it."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

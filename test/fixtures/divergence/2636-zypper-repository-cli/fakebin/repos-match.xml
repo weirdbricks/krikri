@@ -1,0 +1,8 @@
+<?xml version='1.0'?>
+<stream>
+<repo-list>
+<repo alias="python-devel" name="python devel" priority="20" enabled="0" autorefresh="0" gpgcheck="0">
+<url>http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/</url>
+</repo>
+</repo-list>
+</stream>

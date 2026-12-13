@@ -1,0 +1,27 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [show_connection_vars : Show vars] ****************************************
+ok: [localhost] => {
+    "msg": "connection=local in_vars=False in_hostvars=False ssh_host=127.0.0.1 ssh_host_in_vars=False ssh_port_in_vars=False host_in_vars=True port_in_vars=True user_in_vars=False ssh_user_in_vars=False"
+}
+
+TASK [show_connection_vars : Show hostvars magic vars] *************************
+ok: [localhost] => {
+    "msg": "play_name=localhost play_name_in_hostvars=False play_hosts_in_hostvars=False play_hosts_all_in_hostvars=False play_batch_in_hostvars=False deprecated_play_hosts_in_hostvars=False forks_in_hostvars=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: The internal "vars" dictionary is deprecated. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/show_connection_vars/tasks/main.yml:6:10
+
+4 - name: Show vars
+5   ansible.builtin.debug:
+6     msg: >-
+           ^ column 10
+
+Use the `vars` and `varnames` lookups instead.
+

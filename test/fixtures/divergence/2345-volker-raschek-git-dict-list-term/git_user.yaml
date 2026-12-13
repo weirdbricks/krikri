@@ -1,0 +1,30 @@
+---
+
+- name: "Determine entries via NSS for unix user: {{ item.key }}"
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ item.key }}"
+
+- name: "Create git config directory for unix user: {{ item.key }}"
+  ansible.builtin.file:
+    dest: "{{ ansible_facts['getent_passwd'][item.key][4] }}/.config/git"
+    owner: "{{ item.key }}"
+    group: "{{ ansible_facts['getent_passwd'][item.key][2] }}"
+    state: directory
+    mode: "0755"
+
+- name: Create global git config files
+  ansible.builtin.template:
+    src: "{{ filename }}.j2"
+    dest: "{{ ansible_facts['getent_passwd'][item.key][4] }}/{{ filename }}"
+    owner: "{{ item.key }}"
+    group: "{{ ansible_facts['getent_passwd'][item.key][2] }}"
+    mode: "0644"
+  with_items:
+  - .config/git/allowedSignersFile
+  - .config/git/config
+  - .config/git/message
+  - .config/git/ignore
+  - .config/git/revocationFile
+  loop_control:
+    loop_var: filename

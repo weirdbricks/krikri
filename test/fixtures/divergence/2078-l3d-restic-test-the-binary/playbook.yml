@@ -1,0 +1,41 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    restic_bin_bath: '{{ playbook_dir }}/broken-bin/restic-0.15.1'
+  tasks:
+    # Corpus-only setup: reproduces the state l3d.restic's warm round ran in.
+    # Its "(INSTALL) Decompress the binary" task leaves a zero-byte
+    # restic-0.15.1 behind when bzip2 is missing (the `> file` redirect
+    # creates it before the shell exits 127), and the `creates:` guard then
+    # skips re-decompressing on every later run.
+    - name: Corpus-only setup - the role creates the download directory
+      ansible.builtin.file:
+        path: '{{ playbook_dir }}/broken-bin'
+        state: directory
+
+    - name: Corpus-only setup - the zero-byte binary a failed decompress leaves
+      ansible.builtin.copy:
+        content: ''
+        dest: '{{ restic_bin_bath }}'
+        mode: '0755'
+
+    - name: (INSTALL) Test the binary
+      ansible.builtin.command: "{{ restic_bin_bath }} version"
+      ignore_errors: true
+      register: restic_test_result
+      changed_when: false
+
+    - name: (INSTALL) Remove faulty binary
+      ansible.builtin.file:
+        path: '{{ restic_bin_bath }}'
+        state: absent
+      when: "'FAILED' in restic_test_result.stderr"
+
+    - name: (INSTALL) Fail if restic could not be installed
+      ansible.builtin.fail:
+        msg: >-
+          Restic binary has been faulty and has been removed.
+          Try to re-run the role and make sure you have bzip2 installed!
+      when: "'FAILED' in restic_test_result.stderr"

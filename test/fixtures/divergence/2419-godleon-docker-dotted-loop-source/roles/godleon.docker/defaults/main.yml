@@ -1,0 +1,10 @@
+---
+# defaults file for ansible-role-docker
+
+docker:
+  version: "latest"
+  users:
+    - "{{ ansible_user_id }}"
+
+  compose:
+    install: false

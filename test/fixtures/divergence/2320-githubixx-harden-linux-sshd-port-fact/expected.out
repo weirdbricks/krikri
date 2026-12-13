@@ -1,0 +1,42 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Register sshd port setting in ssd_config] ********************************
+skipping: [localhost]
+
+TASK [Register sshd port fact] *************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'harden_linux__ssh_port': object of type 'list' has no attribute 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17         - sshguard
+18
+19     - name: Register sshd port fact
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:20:7
+
+18
+19     - name: Register sshd port fact
+20       ansible.builtin.set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'harden_linux__ssh_port': object of type 'list' has no attribute 1
+Origin: <WORK>/playbook.yml:21:33
+
+19     - name: Register sshd port fact
+20       ansible.builtin.set_fact:
+21         harden_linux__ssh_port: "{{ harden_linux__ssh_port_tmp.stdout.split()[1] | trim }}"
+                                   ^ column 33
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'harden_linux__ssh_port': object of type 'list' has no attribute 1"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

@@ -1,0 +1,6 @@
+---
+- name: target
+  hosts: testhost
+  gather_facts: true
+  roles:
+    - itnok.install_ros_ubuntu

@@ -1,0 +1,52 @@
+---
+# Role default lower priority variables
+
+# Python version
+
+python_version: latest
+
+# OpenSSL version (only used if python build is required)
+
+python_openssl_version: latest
+
+# Use operating system packages to install python if version is latest
+
+python_use_os_packages: yes
+
+# State of python software. Can be present or absent
+
+python_state: present
+
+# Indicate if your system need proxy to download python. Take a look to the
+# amtega.proxy_client for further information.
+
+python_use_proxy: no
+
+# Indicate if `ansible_python_interpreter` must be pointed by the role to
+# python installed.
+
+python_set_ansible_interpreter: no
+
+# Temporary directorry for build tasks
+
+python_tmp_dir: /tmp/ansible_python
+
+# Build options
+
+# Directory where to install python/openssl if build is required.
+# If not given will a default one will be used
+
+# python_build_install_dir: "/opt/python-{{ python_version }}"
+# python_openssl_build_install_dir: "/opt/openssl-{{ python_openssl_version }}"
+
+python_build_options:
+  - "--enable-optimizations"
+
+python_openssl_build_options:
+  - "no-ssl2"
+
+python_openssl_ld_conf_file_name: ansible_python_openssl.conf
+
+# Gather python info only but do not install/uninstall
+
+python_gather_only: no

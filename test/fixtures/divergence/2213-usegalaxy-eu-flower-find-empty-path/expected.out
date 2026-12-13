@@ -1,0 +1,10 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Check if the app directory exists] ***************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Skipped '' path due to this access issue: '' is not a directory

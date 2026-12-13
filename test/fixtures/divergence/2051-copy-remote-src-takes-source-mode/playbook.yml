@@ -1,0 +1,34 @@
+# krikri-playbook-generator playbook 000001-multi-command-happy.yml's
+# "Copy #1.1" task, reduced to the loop iteration that diverged (the last
+# src, rich.j2): `hosts: kpg_targets` becomes localhost (the case runs
+# in-process), the bogus connection plus the kpg-only `vars:` are dropped,
+# and src/dest point into the case's own scratch directory. The seed task
+# recreates the generator's pre-seeded 0444 destination (19 bytes) and a
+# 0644 source; the stat/debug pair exists only because this divergence is
+# HOST STATE, not output: it puts the destination's final mode into the
+# transcript the corpus compares.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the locked destination and the source
+      ansible.builtin.shell:
+        cmd: printf 'kpg read-only dest\n' > {{ playbook_dir }}/dest.txt && chmod 0444 {{ playbook_dir }}/dest.txt && printf 'remote body\n' > {{ playbook_dir }}/rich.j2 && chmod 0644 {{ playbook_dir }}/rich.j2
+      changed_when: false
+    - name: 'Copy #1.1'
+      ansible.builtin.copy:
+        dest: '{{ playbook_dir }}/dest.txt'
+        follow: true
+        local_follow: false
+        remote_src: true
+        src: '{{ playbook_dir }}/rich.j2'
+      register: kpg_task_1
+      ignore_errors: true
+    - name: Observe the destination mode
+      ansible.builtin.command:
+        cmd: stat -c %a {{ playbook_dir }}/dest.txt
+      register: kpg_dest_mode
+      changed_when: false
+    - name: Report the destination mode
+      ansible.builtin.debug:
+        msg: 'dest.txt mode {{ kpg_dest_mode.stdout }}'

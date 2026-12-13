@@ -1,0 +1,24 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Templatize sshd_config] **************************************************
+[ERROR]: Task failed: Error rendering template: argument of type 'NoneType' is not iterable
+
+Task failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16     sshd_privilege_escalation: true
+17   tasks:
+18     - name: Templatize sshd_config
+         ^ column 7
+
+<<< caused by >>>
+
+Error rendering template: argument of type 'NoneType' is not iterable
+Origin: <WORK>/templates/sshd_config.j2
+
+failed: [localhost] (item={'f': 'sshd_config', 'd': '/etc/ssh', 'm': '644'}) => {"ansible_loop_var": "item", "changed": false, "item": {"d": "/etc/ssh", "f": "sshd_config", "m": "644"}, "msg": "Task failed: Error rendering template: argument of type 'NoneType' is not iterable"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,4 @@
+---
+node_exporter_args: []
+node_exporter_port: 9100
+node_exporter_install_from_binary: false

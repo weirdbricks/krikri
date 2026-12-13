@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for an ssh client older than OpenSSH 7.5: it rejects the
+# accept-new probe, which git.py only warns about. The case's tasks put this
+# directory first on PATH.
+exit 1

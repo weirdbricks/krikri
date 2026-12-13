@@ -1,0 +1,5 @@
+---
+- name: install | set deployment config
+  ansible.builtin.template:
+    src: setupVars.conf.j2
+    dest: "{{ playbook_dir }}/setupVars.conf"

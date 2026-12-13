@@ -1,0 +1,65 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [adfinis.pkg_mirror : Include os specific vars] ***************************
+ok: [localhost] => (item=<WORK>/roles/adfinis.pkg_mirror/vars/Debian.yml)
+
+TASK [adfinis.pkg_mirror : Set package url list debian] ************************
+skipping: [localhost]
+
+TASK [adfinis.pkg_mirror : Set package url list redhat] ************************
+skipping: [localhost]
+
+TASK [adfinis.pkg_mirror : Configure apt repository] ***************************
+skipping: [localhost] => (item={'name': 'debian', 'types': ['deb', 'deb-src'], 'url': 'https://pkg.adfinis-on-exoscale.ch/linux mint debian edition/', 'suite': 'gigi', 'components': ['main', 'contrib', 'non-free-firmware'], 'signed_by': '/usr/share/keyrings/debian-archive-keyring.gpg'}) 
+skipping: [localhost] => (item={'name': 'debian', 'types': ['deb', 'deb-src'], 'url': 'https://security.debian.org/debian-security', 'suite': 'gigi-security', 'components': ['main', 'contrib', 'non-free-firmware'], 'signed_by': '/usr/share/keyrings/debian-archive-keyring.gpg'}) 
+skipping: [localhost] => (item={'name': 'debian', 'types': ['deb', 'deb-src'], 'url': 'https://pkg.adfinis-on-exoscale.ch/linux mint debian edition/', 'suite': 'gigi-updates', 'components': ['main', 'contrib', 'non-free-firmware'], 'signed_by': '/usr/share/keyrings/debian-archive-keyring.gpg'}) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=3    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis.pkg_mirror/tasks/main.yml:5:7
+
+3   ansible.builtin.include_vars: "{{ item }}"
+4   with_first_found:
+5     - "{{ ansible_distribution }}_{{ ansible_distribution_major_version }}.yml"
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis.pkg_mirror/vars/Debian.yml:14:10
+
+12   - name: debian
+13     types: [deb, deb-src]
+14     url: "https://pkg.adfinis-on-exoscale.ch/{{ ansible_distribution | lower }}/"
+            ^ column 10
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis.pkg_mirror/tasks/configuration.yml:15:7
+
+13   register: pkg_mirror_register_apt_repository
+14   when:
+15     - ansible_os_family == 'Debian'
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/adfinis.pkg_mirror/tasks/configuration.yml:16:7
+
+14   when:
+15     - ansible_os_family == 'Debian'
+16     - ansible_distribution_major_version | int >= 13
+         ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

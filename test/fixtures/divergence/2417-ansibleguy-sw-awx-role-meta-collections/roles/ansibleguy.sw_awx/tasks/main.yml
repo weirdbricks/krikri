@@ -1,0 +1,9 @@
+---
+
+- name: Ansible AWX | Installing docker
+  ansible.builtin.import_role:
+    name: ansibleguy.infra_docker_minimal
+  vars:
+    docker:
+      compose:
+        enable: true

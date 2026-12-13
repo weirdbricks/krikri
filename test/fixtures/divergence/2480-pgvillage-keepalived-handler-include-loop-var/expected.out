@@ -1,0 +1,28 @@
+
+PLAY [testhost] ****************************************************************
+
+TASK [A role change that wants keepalived restarted] ***************************
+changed: [testhost] => {
+    "msg": "config changed"
+}
+
+RUNNING HANDLER [Restart keepalived] *******************************************
+ok: [testhost]
+
+RUNNING HANDLER [Restart keepalived on one host at a time] *********************
+included: <WORK>/restart_host.yml for testhost => (item=testhost)
+
+RUNNING HANDLER [Restart keepalived on testhost] *******************************
+ok: [testhost] => {
+    "msg": "systemctl restart keepalived"
+}
+
+RUNNING HANDLER [Wait for VRRP to settle on testhost] **************************
+skipping: [testhost]
+
+RUNNING HANDLER [Mark keepalived as restarted on testhost] *********************
+ok: [testhost]
+
+PLAY RECAP *********************************************************************
+testhost                   : ok=5    changed=1    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

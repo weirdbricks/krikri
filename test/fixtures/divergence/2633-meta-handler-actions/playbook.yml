@@ -1,0 +1,21 @@
+---
+# Issue #2633: a `meta:` action used as a handler. Real dispatches it
+# through its own strategy branch: the RUNNING HANDLER banner, no result
+# line, no recap bucket. krikri uploaded the handler as a module and died
+# with an unhandled Crystal exception looking for a `_meta` plugin binary.
+- name: meta action as a handler
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Notify the meta handler
+      ansible.builtin.command: /bin/true
+      changed_when: true
+      notify: Meta handler
+    - name: Flush the handler
+      ansible.builtin.meta: flush_handlers
+    - name: After the handler
+      ansible.builtin.debug:
+        msg: after-the-meta-handler
+  handlers:
+    - name: Meta handler
+      ansible.builtin.meta: clear_facts

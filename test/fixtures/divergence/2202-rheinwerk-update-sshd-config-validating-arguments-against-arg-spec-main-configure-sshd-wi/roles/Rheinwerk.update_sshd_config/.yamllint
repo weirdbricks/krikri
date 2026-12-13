@@ -1,0 +1,23 @@
+---
+extends: default
+
+rules:
+  line-length:
+    max: 200
+    level: warning
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  braces:
+    max-spaces-inside: 1
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+  truthy:
+    check-keys: false
+
+# scenario files synced from Rheinwerk/molecule by CI and `make scenario`
+ignore: |
+  molecule/default/molecule.yml
+  molecule/default/converge.yml
+  molecule/default/group_vars/

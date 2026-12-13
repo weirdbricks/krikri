@@ -1,0 +1,24 @@
+---
+# The play krikri-role-tester generates for cmusei.silk, reduced to the task
+# that diverged: cmusei.fixbuf's "Ensure the crb repository is enabled on
+# rockylinux & alma" (roles/cmusei.fixbuf/tasks/main.yml:38, copied verbatim
+# below including its `when:`).
+#
+# The task's own `when:` only holds on Rocky/AlmaLinux 9, so the play pins the
+# two facts it reads - otherwise this Linux controller skips the task on both
+# engines and the case pins nothing. gather_facts is off for the same reason
+# the fact is pinned rather than gathered: real 2.21.6 gathers without printing
+# a task while krikri prints its Gathering Facts block (a separate divergence),
+# and this task needs no other fact.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_distribution: Rocky
+    ansible_distribution_major_version: "9"
+  tasks:
+    - name: Ensure the crb repository is enabled on rockylinux & alma
+      community.general.dnf_config_manager:
+        name: crb
+        state: enabled
+      when: (ansible_distribution == "Rocky" or ansible_distribution == "AlmaLinux") and ansible_distribution_major_version == "9"

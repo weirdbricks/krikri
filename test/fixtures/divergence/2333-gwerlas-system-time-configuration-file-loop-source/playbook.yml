@@ -1,0 +1,20 @@
+---
+# Issue #2333: gwerlas.system's "Time - Configuration file"
+# (tasks/time.yml:28), which loops over `{{ time_backend.templates }}` -
+# a dotted reference into a role var that is itself computed from other
+# role vars.
+- name: gwerlas.system time configuration file
+  hosts: localhost
+  gather_facts: false
+  vars:
+    # The role's own backend knob (vars/main.yml's `system_time_backend`),
+    # pinned to the value its facts step autodetects on Ubuntu so the
+    # trimmed role needs no fact gathering to derive it.
+    system_time_backend: systemd-timesyncd
+  roles:
+    - gwerlas.system
+
+  tasks:
+    - name: Show the loop source the task's loop reads
+      ansible.builtin.debug:
+        var: time_backend.templates

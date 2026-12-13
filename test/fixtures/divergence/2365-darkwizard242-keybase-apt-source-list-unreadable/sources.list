@@ -1,0 +1,8 @@
+# What the round's check phase found on the host: the role's own
+# apt_repository line and keybase's package line for the same repo, with
+# conflicting Signed-By values - apt refuses the whole list ("E:Conflicting
+# values set for option Signed-By regarding source
+# http://prerelease.keybase.io/deb/ stable: ... , E:The list of sources could
+# not be read."), which python-apt raises from apt.Cache()'s construction.
+deb [signed-by=/usr/share/keyrings/keybase.asc] http://prerelease.keybase.io/deb stable main
+deb [signed-by=/usr/share/keyrings/other.asc] http://prerelease.keybase.io/deb stable main

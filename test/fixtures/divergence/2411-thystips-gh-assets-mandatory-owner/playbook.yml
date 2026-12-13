@@ -1,0 +1,14 @@
+---
+# thystips.gh_assets' tasks/main.yml, wholesale - the diverging task is
+# "Get GitHub release details" (line 31), whose
+# `url: "{{ _gh_assets_api_url | default(gh_assets_github_release_endpoint +
+# '/latest') }}"` reaches into the role's own vars/main.yml value for
+# gh_assets_github_release_endpoint, itself built from
+# `gh_assets_src.owner | mandatory` while the role default `gh_assets_src`
+# is `{}`. The unset `owner` is what fails, so uri never runs and the
+# module stays exactly as the role ships it (no network is touched).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - thystips.gh_assets

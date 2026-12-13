@@ -1,0 +1,178 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [expire-cache overwrites a non-boolean update_cache] **********************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: expire-cache overwrites a non-boolean update_cache
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump expire-cache wins] **************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option update_cache and its alias expire-cache are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [a non-boolean expire-cache overwrites a valid update_cache] **************
+[ERROR]: Task failed: Module failed: argument 'update_cache' is of type str and we were unable to convert to bool: The value 'nope' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1
+Origin: <WORK>/playbook.yml:15:7
+
+13       debug: msg="{{ r_ec_wins | to_json }}"
+14
+15     - name: a non-boolean expire-cache overwrites a valid update_cache
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'update_cache' is of type str and we were unable to convert to bool: The value 'nope' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1"}
+...ignoring
+
+TASK [dump update_cache overwritten] *******************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option update_cache and its alias expire-cache are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'update_cache' is of type str and we were unable to convert to bool: The value 'nope' is not a valid boolean. Valid booleans include: '0', '1', 'f', 'false', 'n', 'no', 'off', 'on', 't', 'true', 'y', 'yes', 0, 1\"}"
+}
+
+TASK [pkg overwrites a space-separated name] ***********************************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:25:7
+
+23       debug: msg="{{ r_uc_overwritten | to_json }}"
+24
+25     - name: pkg overwrites a space-separated name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump pkg wins] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option name and its alias pkg are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [a null pkg overwrites a set name] ****************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:35:7
+
+33       debug: msg="{{ r_pkg_wins | to_json }}"
+34
+35     - name: a null pkg overwrites a set name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump pkg null] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option name and its alias pkg are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list\"}"
+}
+
+TASK [a null pkg alone does not warn about a name it never had] ****************
+[ERROR]: Task failed: Module failed: argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:45:7
+
+43       debug: msg="{{ r_pkg_null | to_json }}"
+44
+45     - name: a null pkg alone does not warn about a name it never had
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump pkg null only] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list\"}"
+}
+
+TASK [a scalar pkg overwrites a dict name] *************************************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:54:7
+
+52       debug: msg="{{ r_pkg_null_only | to_json }}"
+53
+54     - name: a scalar pkg overwrites a dict name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump pkg over dict] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option name and its alias pkg are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [a dict list query is not a package spec] *********************************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:64:7
+
+62       debug: msg="{{ r_pkg_over_dict | to_json }}"
+63
+64     - name: a dict list query is not a package spec
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump list dict] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [name space check sees only the winning spelling] *************************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:73:7
+
+71       debug: msg="{{ r_list_dict | to_json }}"
+72
+73     - name: name space check sees only the winning spelling
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump name space alias] ***************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option name and its alias pkg are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [the first null list option in spec order is the one named] ***************
+[ERROR]: Task failed: Module failed: argument 'disablerepo' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:83:7
+
+81       debug: msg="{{ r_name_space_alias | to_json }}"
+82
+83     - name: the first null list option in spec order is the one named
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'disablerepo' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump repo order] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'disablerepo' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list\"}"
+}
+
+TASK [dnf5's extra plugin lists take part in the same order] *******************
+[ERROR]: Task failed: Module failed: argument 'disable_plugin' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:93:7
+
+91       debug: msg="{{ r_repo_order | to_json }}"
+92
+93     - name: dnf5's extra plugin lists take part in the same order
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'disable_plugin' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump plugin order] *******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'disable_plugin' is of type NoneType and we were unable to convert to list: <class 'NoneType'> cannot be converted to a list\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=10  
+
+[WARNING]: Both option update_cache and its alias expire-cache are set.
+[WARNING]: Both option name and its alias pkg are set.

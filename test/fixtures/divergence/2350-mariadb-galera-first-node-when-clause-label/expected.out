@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ensure mariadb is started on first node] *********************************
+[ERROR]: Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'galera-cluster-nodes'
+
+Task failed.
+Origin: <WORK>/playbook.yml:19:7
+
+17     galera_mysql_first_node: "{{ groups[galera_cluster_nodes_group][0] }}"
+18   tasks:
+19     - name: "ensure {{ mariadb_systemd_service_name }} is started on first node"
+         ^ column 7
+
+<<< caused by >>>
+
+A 'when' expression failed: Error while evaluating conditional.
+Origin: <WORK>/playbook.yml:24:13
+
+22         state: "started"
+23       become: true
+24       when: inventory_hostname == galera_mysql_first_node
+               ^ column 13
+
+<<< caused by >>>
+
+object of type 'dict' has no attribute 'galera-cluster-nodes'
+Origin: <WORK>/playbook.yml:17:30
+
+15     mariadb_systemd_service_name: mariadb
+16     galera_cluster_nodes_group: "galera-cluster-nodes"
+17     galera_mysql_first_node: "{{ groups[galera_cluster_nodes_group][0] }}"
+                                ^ column 30
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: A 'when' expression failed: Error while evaluating conditional: object of type 'dict' has no attribute 'galera-cluster-nodes'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

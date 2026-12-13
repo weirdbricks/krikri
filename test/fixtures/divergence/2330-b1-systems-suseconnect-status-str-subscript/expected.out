@@ -1,0 +1,42 @@
+
+PLAY [b1-systems.suseconnect registration status] ******************************
+
+TASK [Save Registration Status Into Temp Var] **********************************
+skipping: [localhost]
+
+TASK [Convert Registration Status Into Usable Data Structure] ******************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'suseconnect_status': object of type 'str' has no attribute 'identifier'
+
+Task failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25       changed_when: False
+26
+27     - name: Convert Registration Status Into Usable Data Structure
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/playbook.yml:28:7
+
+26
+27     - name: Convert Registration Status Into Usable Data Structure
+28       set_fact:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'suseconnect_status': object of type 'str' has no attribute 'identifier'
+Origin: <WORK>/playbook.yml:29:29
+
+27     - name: Convert Registration Status Into Usable Data Structure
+28       set_fact:
+29         suseconnect_status: "{{ suseconnect_status | combine( {
+                               ^ column 29
+
+failed: [localhost] (item=) => {"ansible_loop_var": "item", "changed": false, "item": "", "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'suseconnect_status': object of type 'str' has no attribute 'identifier'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

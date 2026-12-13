@@ -1,0 +1,23 @@
+    - name: Seport #1
+      community.general.seport:
+        local: true
+        ports: 22
+        proto: tcp
+        setype: ssh_port_t
+        state: present
+      register: kpg_task_0
+      ignore_errors: true
+    - name: Dump seport local result
+      ansible.builtin.debug:
+        var: kpg_task_0
+    - name: Seport #2
+      community.general.seport:
+        ports: 20-30
+        proto: tcp
+        setype: reserved_port_t
+        state: present
+      register: kpg_task_1
+      ignore_errors: true
+    - name: Dump seport range result
+      ansible.builtin.debug:
+        var: kpg_task_1

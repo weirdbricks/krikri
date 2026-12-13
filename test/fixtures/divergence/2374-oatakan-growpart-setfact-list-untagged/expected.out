@@ -1,0 +1,31 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [set package lists based on RHEL version] *********************************
+ok: [localhost]
+
+TASK [ensure growpart packages are installed] **********************************
+ok: [localhost] => {
+    "msg": [
+        "cloud-utils-growpart",
+        "gdisk"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:18:28
+
+16     - name: set package lists based on RHEL version
+17       ansible.builtin.set_fact:
+18         growpart_packages: "{{ ['cloud-utils-growpart'] + (['gdisk'] if ansible_distribution_major_version | int <...
+                              ^ column 28
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

@@ -1,0 +1,8 @@
+---
+
+- name: "Add specific users into Docker group"
+  ansible.builtin.debug:
+    msg: '{{ item }}'
+  loop: '{{ docker.users }}'
+  when:
+  - docker.users is defined

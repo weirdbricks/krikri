@@ -1,0 +1,32 @@
+---
+# claranet.apt's own "Installing required packages" task (issue #2166), copied
+# from roles/claranet.apt/tasks/main.yml:2 with only what localhost needs: the
+# role's `_apt_python`/`_apt_required_packages` vars are supplied at their
+# defaults. The task's `environment:` points python-apt and the apt CLIs at this
+# case's own copy of the malformed apt.conf.d part the role's template renders
+# (99ansible beside this playbook) instead of /etc/apt/apt.conf.d/99ansible - a
+# corpus case may not touch the machine. The file is committed rather than
+# written by a task because a check-mode run must not write it: on the round's
+# host it was already there from the cold run, and python-apt parses it while
+# importing, so every loop item dies before any package operation runs.
+- name: claranet.apt installing required packages (check mode)
+  hosts: localhost
+  gather_facts: false
+  vars:
+    apt_cache_valid_time: 0
+    _apt_python: python3
+    _apt_required_packages:
+      - "{{ _apt_python }}-apt"
+      - apt-transport-https
+      - aptitude
+      - "{{ _apt_python }}-pycurl"
+      - gpg
+  tasks:
+    - name: "Installing required packages"
+      ansible.builtin.apt:
+        pkg: "{{ item }}"
+        state: present
+        cache_valid_time: "{{ apt_cache_valid_time }}"
+      loop: "{{ _apt_required_packages }}"
+      environment:
+        APT_CONFIG: "{{ playbook_dir }}/99ansible"

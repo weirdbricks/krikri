@@ -1,0 +1,10 @@
+# .repo file input for the case - real parses it with configparser and takes
+# the alias from the section name, the URL from baseurl, and the rest from the
+# keys it knows. A gpgkey key implies auto_import_keys.
+[python-devel]
+name=python devel
+baseurl=http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/
+enabled=0
+autorefresh=0
+gpgcheck=0
+gpgkey=http://download.opensuse.org/repositories/devel:/languages:/python/SLE_11_SP3/repodata/repomd.xml.key

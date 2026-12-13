@@ -1,0 +1,87 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [create the scratch directory] ********************************************
+changed: [localhost]
+
+TASK [seed the limits file] ****************************************************
+changed: [localhost]
+
+TASK [change a limit in check mode with backup] ********************************
+changed: [localhost]
+
+TASK [count the backups a check run must not leave behind] *********************
+ok: [localhost]
+
+TASK [show the check-mode result] **********************************************
+ok: [localhost] => {
+    "msg": "changed=True backups=0"
+}
+
+TASK [add an entry to a missing dest with backup] ******************************
+changed: [localhost]
+
+TASK [show the missing-dest result] ********************************************
+ok: [localhost] => {
+    "msg": "has_backup_file=True empty=True"
+}
+
+TASK [a dest that begins with a tilde is not expanduser'd] *********************
+[ERROR]: Task failed: Module failed: directory ~ is not writable (check presence, access rights, use sudo)
+Origin: <WORK>/playbook.yml:61:7
+
+59         msg: "has_backup_file={{ kp_missing.backup_file is defined }} empty={{ kp_missing.backup_file | default('x...
+60
+61     - name: a dest that begins with a tilde is not expanduser'd
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "directory ~ is not writable (check presence, access rights, use sudo)"}
+...ignoring
+
+TASK [show the tilde result] ***************************************************
+ok: [localhost] => {
+    "msg": "failed=True msg=directory ~ is not writable (check presence, access rights, use sudo)"
+}
+
+TASK [a whitespace-padded nice value is valid] *********************************
+changed: [localhost]
+
+TASK [read the resulting limits file] ******************************************
+ok: [localhost]
+
+TASK [print the resulting limits file] *****************************************
+ok: [localhost] => {
+    "msg": "nice_changed=True content=\"# limits.conf\\n* soft nofile 512\\n*\\tsoft\\tnice\\t 5\\n\""
+}
+
+TASK [create a directory at a dest path] ***************************************
+changed: [localhost]
+
+TASK [a dest that is a directory fails on the write like real] *****************
+[ERROR]: Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/work/adir'
+Origin: <WORK>/playbook.yml:98:7
+
+96         state: directory
+97
+98     - name: a dest that is a directory fails on the write like real
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/work/adir'"}
+...ignoring
+
+TASK [show the directory-dest failure] *****************************************
+ok: [localhost] => {
+    "msg": "failed=True msg=Task failed: Module failed: [Errno 21] Is a directory: '<WORK>/work/adir'"
+}
+
+TASK [a dest that is a directory succeeds in check mode] ***********************
+changed: [localhost]
+
+TASK [show the directory-dest check-mode result] *******************************
+ok: [localhost] => {
+    "msg": "failed=False changed=True msg=*\tsoft\tnofile\t1\n hasdiff=True"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=17   changed=7    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

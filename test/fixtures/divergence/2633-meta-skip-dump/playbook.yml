@@ -1,0 +1,17 @@
+---
+# Issue #2633: the -v dump of a `when:`-skipped meta: task. Real dumps its
+# whole cleaned result - "changed": false included - under the skipping
+# line; krikri omitted the "changed" key.
+- name: skipped metas at -v
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Clear facts when false
+      ansible.builtin.meta: clear_facts
+      when: false
+    - name: End host when false
+      ansible.builtin.meta: end_host
+      when: false
+    - name: After the metas
+      ansible.builtin.debug:
+        msg: after-the-metas

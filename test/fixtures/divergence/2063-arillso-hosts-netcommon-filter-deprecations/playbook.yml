@@ -1,0 +1,15 @@
+---
+# The task krikri-role-tester extracted from arillso.hosts (round29933512);
+# only the play is adapted to run it against localhost, the role's `become:
+# true` is dropped (the round ran as root; a passwordless sudo is not part of
+# the case) and the dest is redirected to a scratch path (the case tree must
+# not touch /etc/hosts). `flags.txt` runs the play in check mode, which is
+# the phase that already showed the divergence and never applies the root
+# owner/group the role's defaults ask for.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars:
+    hosts_file: hosts.out
+  roles:
+    - arillso.hosts

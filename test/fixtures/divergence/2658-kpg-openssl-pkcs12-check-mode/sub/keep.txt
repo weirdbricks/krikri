@@ -1,0 +1,1 @@
+kpg fixture directory, not a certificate file

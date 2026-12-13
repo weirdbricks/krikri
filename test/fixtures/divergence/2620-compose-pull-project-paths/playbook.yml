@@ -1,0 +1,44 @@
+# Issue #2620: the compose project path shapes docker_compose_v2_pull
+# resolves the way community.docker's BaseComposeManager does - os.path.join
+# for a `files:` entry (an absolute one wins) and os.path.abspath for
+# project_src (relative and empty forms resolve against the module's cwd).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: absolute compose file outside the project directory
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src: project
+        files:
+          - '{{ playbook_dir }}/outside/compose.yml'
+      register: absolute_file
+    - name: absolute file pull argv
+      ansible.builtin.debug:
+        var: absolute_file.stdout
+    - name: relative project_src
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src: project
+      register: relative_src
+    - name: relative project_src pull argv
+      ansible.builtin.debug:
+        var: relative_src.stdout
+    - name: empty project_src
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src: ''
+      register: empty_src
+      ignore_errors: true
+    - name: empty project_src message
+      ansible.builtin.debug:
+        var: empty_src.msg
+    - name: null project_src
+      community.docker.docker_compose_v2_pull:
+        docker_cli: '{{ playbook_dir }}/docker-stub'
+        project_src:
+      register: null_src
+      ignore_errors: true
+    - name: null project_src message
+      ansible.builtin.debug:
+        var: null_src.msg

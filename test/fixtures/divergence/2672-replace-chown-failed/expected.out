@@ -1,0 +1,40 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [replace #1 owner of a procfs file] ***************************************
+[ERROR]: Task failed: Module failed: chown failed: [Errno 1] Operation not permitted: b'/proc/version'
+Origin: <WORK>/playbook.yml:21:7
+
+19   gather_facts: false
+20   tasks:
+21     - name: 'replace #1 owner of a procfs file'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 0, "group": "root", "mode": "0444", "msg": "chown failed", "owner": "root", "path": "/proc/version", "size": 0, "state": "file", "uid": 0}
+...ignoring
+
+TASK [Dump chown failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"chown failed\", \"path\": \"/proc/version\", \"uid\": 0, \"gid\": 0, \"owner\": \"root\", \"group\": \"root\", \"mode\": \"0444\", \"state\": \"file\", \"size\": 0}"
+}
+
+TASK [replace #2 group of a procfs file] ***************************************
+[ERROR]: Task failed: Module failed: chgrp failed
+Origin: <WORK>/playbook.yml:35:7
+
+33         msg: "{{ chown_failed | to_json }}"
+34
+35     - name: 'replace #2 group of a procfs file'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "gid": 0, "group": "root", "mode": "0444", "msg": "chgrp failed", "owner": "root", "path": "/proc/version", "size": 0, "state": "file", "uid": 0}
+...ignoring
+
+TASK [Dump chgrp failure] ******************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"chgrp failed\", \"path\": \"/proc/version\", \"uid\": 0, \"gid\": 0, \"owner\": \"root\", \"group\": \"root\", \"mode\": \"0444\", \"state\": \"file\", \"size\": 0}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [maxrainer.firewall_generic : set variable for rules] *********************
+skipping: [localhost]
+
+TASK [maxrainer.firewall_generic : read variable for rules from Excel file] ****
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'fw_rules': The lookup plugin 'rules' failed to load: No module named 'pandas'
+
+Task failed.
+Origin: <WORK>/roles/maxrainer.firewall_generic/tasks/main.yml:9:3
+
+7   tags: [rule]
+8
+9 - name: read variable for rules from Excel file
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.set_fact' failed.
+Origin: <WORK>/roles/maxrainer.firewall_generic/tasks/main.yml:10:3
+
+ 8
+ 9 - name: read variable for rules from Excel file
+10   set_fact:
+     ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'fw_rules': The lookup plugin 'rules' failed to load: No module named 'pandas'
+Origin: <WORK>/roles/maxrainer.firewall_generic/tasks/main.yml:11:15
+
+ 9 - name: read variable for rules from Excel file
+10   set_fact:
+11     fw_rules: "{{ lookup('rules', fw_rules_file) }}"
+                 ^ column 15
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.set_fact' failed: Error while resolving value for 'fw_rules': The lookup plugin 'rules' failed to load: No module named 'pandas'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=1    rescued=0    ignored=0   
+

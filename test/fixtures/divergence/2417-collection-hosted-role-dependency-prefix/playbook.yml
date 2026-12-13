@@ -1,0 +1,12 @@
+# The shape the driver's own verification of issue #2417 pinned: the
+# declaring role is shipped by collection verify.testcol, and its meta
+# dependency names a role nobody installed. ansible-core's
+# RoleMetadata._load_dependencies puts that collection in front of the
+# dependency search list ("verify.testcol:ansible.legacy:<paths>"), where
+# krikri named only "ansible.legacy". Nothing runs on the host: the
+# dependency list fails while the role is loaded.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - verify.testcol.declarer

@@ -1,0 +1,35 @@
+---
+- name: Seed the nvm-style bin tree and inspect find's per-file dict
+  hosts: localhost
+  gather_facts: false
+  vars:
+    nvm_dir: "{{ playbook_dir }}/nvm"
+    nvm_node_version: "8.11.3"
+  tasks:
+    - name: Create the version's bin directory
+      ansible.builtin.file:
+        path: "{{ nvm_dir }}/versions/node/v{{ nvm_node_version }}/bin"
+        state: directory
+        mode: "0775"
+
+    - name: Seed a binary and the global-package symlink nvm installs beside it
+      ansible.builtin.shell:
+        cmd: |
+          printf 'x' > "{{ nvm_dir }}/versions/node/v{{ nvm_node_version }}/bin/node"
+          ln -sfn node "{{ nvm_dir }}/versions/node/v{{ nvm_node_version }}/bin/npm"
+      changed_when: true
+
+    - name: Find all the binaries
+      ansible.builtin.find:
+        paths: "{{ nvm_dir }}/versions/node/v{{ nvm_node_version }}/bin"
+        patterns: '*'
+        follow: true
+        file_type: any
+      register: find_result
+
+    - name: Report the symlink match's dict keys and its link fields
+      ansible.builtin.debug:
+        msg: >-
+          keys={{ find_result.files | selectattr('islnk') | first | dict2items | map(attribute='key') | join(',') }}
+          lnk_source={{ (find_result.files | selectattr('islnk') | first).lnk_source | default('ABSENT') }}
+          lnk_target={{ (find_result.files | selectattr('islnk') | first).lnk_target | default('ABSENT') }}

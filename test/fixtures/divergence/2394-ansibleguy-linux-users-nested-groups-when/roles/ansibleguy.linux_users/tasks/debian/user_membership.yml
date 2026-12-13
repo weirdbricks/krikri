@@ -1,0 +1,7 @@
+---
+
+- name: "User | Add | Membership of '{{ name }}' | Adding user to group '{{ group_name }}'"
+  ansible.builtin.user:
+    name: "{{ name }}"
+    groups: "{{ group_name }}"
+    append: true

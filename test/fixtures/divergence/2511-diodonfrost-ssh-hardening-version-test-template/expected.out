@@ -1,0 +1,28 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Configfile openssh-server] ***********************************************
+[ERROR]: Task failed: The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33       stdout: "OpenSSH_8.7p1, OpenSSL 3.0.7 1 Nov 2022"
+34   tasks:
+35     - name: Configfile openssh-server
+         ^ column 7
+
+<<< caused by >>>
+
+The test plugin 'ansible.builtin.version' failed.
+Origin: <WORK>/templates/sshd_config.j2
+
+<<< caused by >>>
+
+Version comparison failed: '<' not supported between instances of 'str' and 'int'
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The test plugin 'ansible.builtin.version' failed: Version comparison failed: '<' not supported between instances of 'str' and 'int'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

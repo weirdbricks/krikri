@@ -1,0 +1,31 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Serve a forward proxy] ***************************************************
+ok: [localhost]
+
+TASK [Wait for the proxy to listen] ********************************************
+ok: [localhost]
+
+TASK [Download through the task's own proxy environment] ***********************
+changed: [localhost]
+
+TASK [Report the proxied result] ***********************************************
+ok: [localhost] => {
+    "msg": "status_code=200 changed=True size=17"
+}
+
+TASK [Download the same URL again through the proxy] ***************************
+ok: [localhost]
+
+TASK [Report the second proxied result] ****************************************
+ok: [localhost] => {
+    "msg": "status_code=200 changed=False"
+}
+
+TASK [Stop the proxy] **********************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

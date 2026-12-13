@@ -1,0 +1,39 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [stat] ********************************************************************
+skipping: [localhost]
+
+TASK [Harden Apache security configuration] ************************************
+skipping: [localhost] => (item={'name': 'Header set X-Content-Type-Options:', 'value': '"nosniff"'}) 
+skipping: [localhost] => (item={'name': 'Header set X-Frame-Options:', 'value': '"sameorigin"'}) 
+skipping: [localhost] => (item={'name': 'ServerName', 'value': 'floridian-goat'}) 
+skipping: [localhost] => (item={'name': 'ServerTokens', 'value': 'Prod'}) 
+skipping: [localhost] => (item={'name': 'ServerSignature', 'value': 'Off'}) 
+skipping: [localhost] => (item={'name': 'TraceEnable', 'value': 'Off'}) 
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/playbook.yml:30:16
+
+28         value: "\"sameorigin\""
+29       - name: "ServerName"
+30         value: "{{ ansible_fqdn }}"
+                  ^ column 16
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+item
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

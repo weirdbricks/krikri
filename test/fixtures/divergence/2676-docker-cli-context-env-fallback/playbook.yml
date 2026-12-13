@@ -1,0 +1,21 @@
+# Issue #2676 - cli_context: alone is rejected where the task's
+# environment: sets DOCKER_HOST: community.docker's CLI-client
+# docker_host carries an env_fallback (not a default), and real's
+# ArgumentSpecValidator applies fallbacks BEFORE
+# check_mutually_exclusive while applying defaults only after it -
+# so the fallback counts as docker_host present and fails
+# docker_host|cli_context, exactly like an explicit docker_host:.
+# The env is pinned in the playbook itself (the capture harness
+# clears inherited DOCKER_HOST), and the failure precedes any daemon
+# contact, so the transcript is deterministic with no docker needed.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'cli_context with DOCKER_HOST in task environment'
+      community.docker.docker_compose_v2_pull:
+        cli_context: default
+        project_src: /tmp
+      environment:
+        DOCKER_HOST: unix:///run/user/1000/podman/podman.sock
+      ignore_errors: true

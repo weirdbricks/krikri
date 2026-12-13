@@ -1,0 +1,46 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [metno.chrony : Check if we are running supported os] *********************
+ok: [localhost]
+
+TASK [metno.chrony : Chrony variables for ubuntu] ******************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/metno.chrony/tasks/main.yml:6:18
+
+4   ansible.builtin.assert:
+5     fail_msg: "{{ role_name }} only supports ubuntu versions 23, 24, 26, centos versions 7, and RHEL version 8!"
+6     success_msg: "{{ role_name }} supports {{ ansible_distribution }} version {{ ansible_distribution_version }}"
+                   ^ column 18
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/metno.chrony/tasks/main.yml:9:7
+
+7     quiet: "{{ not ansible_check_mode }}"
+8     that:
+9       ( ansible_os_family|length > 0 and ansible_distribution|length > 0 )
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/metno.chrony/tasks/main.yml:18:9
+
+16     chrony_service: chrony
+17     ntp_service: ntp
+18   when: ansible_os_family|lower == "debian"
+           ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

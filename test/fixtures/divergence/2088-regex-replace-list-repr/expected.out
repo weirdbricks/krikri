@@ -1,0 +1,14 @@
+
+PLAY [caddy_ansible.caddy_ansible] *********************************************
+
+TASK [Set variable with list of available releases] ****************************
+ok: [localhost]
+
+TASK [Show available Caddy releases] *******************************************
+ok: [localhost] => {
+    "msg": "Available Releases: ['v0.10.0', 'v0.10.1', 'v2.6.2']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

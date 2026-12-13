@@ -1,0 +1,57 @@
+# The task krikri-role-tester extracted from grzegorznowak.query_exporter
+# (tasks/install.yml: "install runtime pip dependencies (if changed)"), with
+# the role's defaults inlined. The round's breakage is its venv's own pip:
+# that venv's pip cannot import distutils, so real ansible's pre-install
+# `pip freeze` snapshot dies (cmd [<venv>/bin/pip3, "freeze"]) while the
+# install command itself never runs. The broken venv cannot be committed, so
+# the first tasks build one (bin/activate present, so neither engine tries to
+# create it; bin/pip3 failing the way that pip did).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    query_exporter_python: "3.8"
+    query_exporter_runtime: "{{ playbook_dir }}/query_exporter_runtime"
+    query_exporter_virtualenv: "{{ query_exporter_runtime }}/runtime_env_1e97d1cfbf803f9f70747d248ce16ec58268849f"
+  tasks:
+    - name: Create the runtime dir
+      file:
+        path: "{{ query_exporter_runtime }}"
+        state: directory
+
+    - name: Create the runtime env
+      file:
+        path: "{{ query_exporter_virtualenv }}/bin"
+        state: directory
+
+    - name: Materialize the venv's activate script
+      copy:
+        dest: "{{ query_exporter_virtualenv }}/bin/activate"
+        mode: "644"
+        content: ""
+
+    - name: Materialize the venv's pip3
+      copy:
+        dest: "{{ query_exporter_virtualenv }}/bin/pip3"
+        mode: "755"
+        content: |
+          #!/bin/sh
+          echo "Traceback (most recent call last):" >&2
+          echo "  File \"pip/_internal/locations/_distutils.py\", line 20, in <module>" >&2
+          echo "    from distutils.cmd import Command as DistutilsCommand" >&2
+          echo "ModuleNotFoundError: No module named 'distutils.cmd'" >&2
+          exit 1
+
+    - name: Materialize pip requirements across
+      copy:
+        src: requirements.txt
+        dest: "{{ query_exporter_runtime }}/requirements.txt"
+        mode: "755"
+      register: pip_requirements_result
+
+    - name: install runtime pip dependencies (if changed)
+      pip:
+        virtualenv: "{{ query_exporter_virtualenv }}"
+        virtualenv_python: "python{{ query_exporter_python }}"
+        requirements: "{{ query_exporter_runtime }}/requirements.txt"
+      when: pip_requirements_result.changed

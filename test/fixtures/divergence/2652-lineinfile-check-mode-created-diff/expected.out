@@ -1,0 +1,52 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Seed the target with a known mode] ***************************************
+--- before
++++ after: <WORK>/existing.txt
+@@ -0,0 +1,2 @@
++alpha
++beta
+
+changed: [localhost]
+
+TASK [lineinfile #1 already correct, --diff] ***********************************
+ok: [localhost]
+
+TASK [Dump unchanged] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": false, \"msg\": \"\", \"diff\": [{\"before\": \"alpha\\nbeta\\n\", \"after\": \"alpha\\nbeta\\n\", \"before_header\": \"<WORK>/existing.txt (content)\", \"after_header\": \"<WORK>/existing.txt (content)\"}, {\"before_header\": \"<WORK>/existing.txt (file attributes)\", \"after_header\": \"<WORK>/existing.txt (file attributes)\"}], \"backup\": \"\"}"
+}
+
+TASK [lineinfile #2 create: true on a missing file, --check] *******************
+--- before: <WORK>/created.txt (content)
++++ after: <WORK>/created.txt (content)
+@@ -0,0 +1 @@
++alpha
+
+changed: [localhost]
+
+TASK [Dump created] ************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"line added\", \"diff\": {\"before\": \"\", \"after\": \"alpha\\n\", \"before_header\": \"<WORK>/created.txt (content)\", \"after_header\": \"<WORK>/created.txt (content)\"}, \"backup\": \"\"}"
+}
+
+TASK [lineinfile #3 pending mode drift, --check] *******************************
+--- before: <WORK>/existing.txt (file attributes)
++++ after: <WORK>/existing.txt (file attributes)
+@@ -1,3 +1,3 @@
+ {
+-    "mode": "0644"
++    "mode": "0600"
+ }
+
+changed: [localhost]
+
+TASK [Dump mode drift] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": true, \"failed\": false, \"msg\": \"ownership, perms or SE linux context changed\", \"diff\": [{\"before\": \"alpha\\nbeta\\n\", \"after\": \"alpha\\nbeta\\n\", \"before_header\": \"<WORK>/existing.txt (content)\", \"after_header\": \"<WORK>/existing.txt (content)\"}, {\"before\": {\"mode\": \"0644\"}, \"after\": {\"mode\": \"0600\"}, \"before_header\": \"<WORK>/existing.txt (file attributes)\", \"after_header\": \"<WORK>/existing.txt (file attributes)\"}], \"backup\": \"\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

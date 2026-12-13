@@ -1,0 +1,29 @@
+---
+# krikri-playbook-generator playbook 000028-multi-zypper-chaos.yml's
+# "Zypper #28.0" task (issue #2170). The module args, register, ignore_errors
+# and the task name are verbatim; the play is pointed at localhost and the
+# task's `delegate_to: '{{ kpg_delegate }}'`/`delegate_facts:` are dropped
+# because the case runs on localhost. The argspec check rejects the typo'd
+# `oldpackaeg`/`skip_post_errors_bogus` keys before the module body runs, so
+# nothing touches the target's package state.
+- name: zypper unsupported param
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Zypper #28.0'
+      community.general.zypper:
+        clean_deps: true
+        disable_gpg_check: true
+        disable_recommends: true
+        extra_args: wynfso
+        force_resolution: false
+        name:
+          - odqpvx
+        quiet: true
+        skip_post_errors: false
+        state: present
+        type: package
+        oldpackaeg: true
+        skip_post_errors_bogus: false
+      register: kpg_task_0
+      ignore_errors: true

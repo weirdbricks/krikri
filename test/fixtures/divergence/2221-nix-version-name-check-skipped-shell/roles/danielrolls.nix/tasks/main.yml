@@ -1,0 +1,15 @@
+---
+# The role's first two tasks verbatim (danielrolls.nix v3.51.0,
+# tasks/main.yml lines 2-11); the rest of the role is never reached because
+# this one already fails.
+- name: Get nix version
+  shell: |
+    . /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+    nix --version
+  failed_when: false
+  changed_when: false
+  register: nix_version_output
+- name: Set nix version name
+  set_fact:
+    nix_version_on_system: "{{ (nix_version_output.stdout_lines[0] | split(' '))[2] }}"
+  when: nix_version_output.rc == 0

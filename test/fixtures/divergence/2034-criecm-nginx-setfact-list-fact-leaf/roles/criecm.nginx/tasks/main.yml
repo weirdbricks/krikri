@@ -1,0 +1,16 @@
+- name: monitor tmp var
+  set_fact:
+    tmpmon:
+      - proto: http
+        name: '{{ ansible_fqdn }}'
+        path: /nginx_status
+        type: nginx_status
+
+- name: register to_monitor
+  set_fact:
+    to_monitor: '{{ to_monitor | default([]) | union(tmpmon) }}'
+    cacheable: yes
+
+- name: debug monitor
+  debug:
+    var: to_monitor

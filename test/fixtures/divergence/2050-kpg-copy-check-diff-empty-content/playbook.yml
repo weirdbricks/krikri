@@ -1,0 +1,22 @@
+# krikri-playbook-generator playbook 000030-multi-async_status-chaos, second
+# play's "Copy #30.1" task VERBATIM except for what cannot run in the corpus:
+# the dest is the case's own pre-existing file instead of the generator
+# image's /tmp/kpg-work/readonly/dest.txt (a case may not touch the machine),
+# and delegate_to is dropped because the case runs on localhost. The empty
+# content is the trigger: ansible's _get_diff_data heads the diff's after side
+# with the staged content tempfile, not the dest, whenever the content value
+# is falsy.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 'Copy #30.1'
+      ansible.builtin.copy:
+        backup: false
+        content: ""
+        dest: "{{ playbook_dir }}/dest.txt"
+        follow: false
+        mode: "0600"
+        owner: 67
+      register: kpg_task_1
+      ignore_errors: true

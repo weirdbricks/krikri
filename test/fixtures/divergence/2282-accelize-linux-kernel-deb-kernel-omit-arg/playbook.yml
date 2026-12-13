@@ -1,0 +1,21 @@
+---
+# accelize.linux_kernel's failing task from tasks/debian.yml (round
+# 29938622), copied verbatim and adapted to run in-process: the two facts it
+# reads come from `apt-cache showpkg linux-headers-*` / `dpkg -l` on a real
+# Ubuntu host, so they are supplied as play vars here. filter_plugins/main.py
+# is the role's own.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kernel_version: ''
+    ansible_kernel: 6.8.0-147-generic
+    apt_kernel_list:
+      stdout: |
+        Package: linux-headers-6.8.0-147
+        Package: linux-headers-6.8.0-147-generic
+  tasks:
+    - name: Set target kernel version
+      set_fact: _kernel="{{ apt_kernel_list |
+                         deb_kernel(kernel_version, ansible_kernel,
+                         kernel_variant | default(omit)) }}"

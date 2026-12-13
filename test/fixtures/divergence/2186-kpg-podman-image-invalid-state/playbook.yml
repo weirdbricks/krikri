@@ -1,0 +1,31 @@
+# krikri-playbook-generator playbook 000027-multi-podman_image-chaos.yml's
+# "Podman_image #27.0" task (issue #2186). The module args, register,
+# ignore_errors and the task name are verbatim; the play is pointed at
+# localhost and the task's `delegate_to: '{{ kpg_delegate }}'`,
+# `delegate_facts:` and `notify:` are dropped because the case runs on
+# localhost with no Kpg handler defined. The argspec check rejects the
+# invalid `state` (and the unsupported `platform`/`retry` keys) before the
+# module body runs, so nothing pulls, builds or removes an image.
+- name: podman_image invalid state
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: 'Podman_image #27.0'
+      containers.podman.podman_image:
+        arch: usyuwo
+        ca_cert_dir: /tmp/kpg-work/out1.txt
+        executable: podman
+        force: true
+        name: docker.io/library/alpine:3.20
+        password: wlszwu
+        path: jriuho
+        platform: xnvqpo
+        push_args: {}
+        quadlet_file_mode: cqxpgw
+        quadlet_filename: wyubnh
+        retry: 4
+        state: 42
+        tag: cffhff
+        validate_certs: true
+      register: kpg_task_0
+      ignore_errors: true

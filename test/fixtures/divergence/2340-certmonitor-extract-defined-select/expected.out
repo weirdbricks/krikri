@@ -1,0 +1,12 @@
+
+PLAY [local] *******************************************************************
+
+TASK [chrisvanmeer.certmonitor : CertMonitor | Combine all expiring certificates into one list] ***
+ok: [localhost]
+
+TASK [chrisvanmeer.certmonitor : CertMonitor | Output expiring certificates] ***
+skipping: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=1    rescued=0    ignored=0   
+

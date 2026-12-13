@@ -1,0 +1,112 @@
+# ansible.builtin.tempfile's NON-random output: the name it builds and the
+# directory it lands in.
+#
+# Every run draws its own 8 characters (mkstemp/mkdtemp's random name), so the
+# debug messages mask exactly that run and nothing else - the shape around it
+# is what the two engines must agree on:
+#   * an explicit `prefix: ""` and a null `prefix:` both leave mkstemp with NO
+#     prefix (basic.py's check_type_str turns None into '' for an option with a
+#     default, and Python's _sanitize_params only substitutes "ansible." for a
+#     None), so the basename is the 8 random characters plus the suffix;
+#   * a null `path:` stays None at the module (path has no default, so the type
+#     check skips it) and therefore uses Python's default temp dir, while an
+#     empty `path: ""` is the module's own working directory - the playbook's;
+#   * `path:` goes through os.path.expanduser(os.path.expandvars), so $VAR and
+#     ${VAR} expand from the task's `environment:` overlay;
+#   * with no `path:`, Python's tempfile.gettempdir() walks TMPDIR/TEMP/TMP and
+#     then /tmp,/var/tmp,/usr/tmp,cwd, accepting the first candidate a probe
+#     write succeeds in - so a TMPDIR that does not exist is skipped, and a
+#     relative one is made absolute.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: a directory for the environment-variable path
+      ansible.builtin.file:
+        path: envdir/sub
+        state: directory
+        mode: "0755"
+
+    - name: a directory for the relative TMPDIR
+      ansible.builtin.file:
+        path: reltmp
+        state: directory
+        mode: "0755"
+
+    - name: create a file with an explicit empty prefix
+      ansible.builtin.tempfile:
+        path: envdir
+        prefix: ""
+        suffix: .emp
+      register: empty_prefix
+    - ansible.builtin.debug:
+        msg: "empty-prefix {{ empty_prefix.path | basename | regex_replace('^[a-z0-9_]{8}', 'RND') }}"
+
+    - name: create a file with a null prefix
+      ansible.builtin.tempfile:
+        path: envdir
+        prefix: null
+        suffix: .nul
+      register: null_prefix
+    - ansible.builtin.debug:
+        msg: "null-prefix {{ null_prefix.path | basename | regex_replace('^[a-z0-9_]{8}', 'RND') }}"
+
+    - name: create a file with the default prefix
+      ansible.builtin.tempfile:
+        path: envdir
+        suffix: .ctl
+      register: default_prefix
+    - ansible.builtin.debug:
+        msg: "default-prefix {{ default_prefix.path | basename | regex_replace('^ansible\\.[a-z0-9_]{8}', 'ansible.RND') }}"
+
+    - name: a null path uses the default temporary directory
+      ansible.builtin.tempfile:
+        path: null
+      environment:
+        # The harness's own TMPDIR must not leak into the transcript, so the
+        # default temp dir is pinned here: this is gettempdir()'s first
+        # candidate, the one Python abspaths relative to the module's cwd.
+        TMPDIR: envdir
+      register: null_path
+    - ansible.builtin.debug:
+        msg: "null-path {{ null_path.path | dirname }}"
+
+    - name: an empty path is the module's working directory
+      ansible.builtin.tempfile:
+        path: ""
+      register: empty_path
+    - ansible.builtin.debug:
+        msg: "empty-path {{ empty_path.path | dirname }}"
+
+    - name: $VAR in path expands from the task environment
+      ansible.builtin.tempfile:
+        path: $TFDIR/sub
+      environment:
+        TFDIR: envdir
+      register: dollar_path
+    - ansible.builtin.debug:
+        msg: "dollar-path {{ dollar_path.path | dirname }}"
+
+    - name: ${VAR} in path expands from the task environment
+      ansible.builtin.tempfile:
+        path: ${TFDIR}/sub
+      environment:
+        TFDIR: envdir
+      register: braced_path
+    - ansible.builtin.debug:
+        msg: "braced-path {{ braced_path.path | dirname }}"
+
+    - name: a relative TMPDIR is made absolute
+      ansible.builtin.tempfile:
+      environment:
+        TMPDIR: reltmp
+      register: relative_tmpdir
+    - ansible.builtin.debug:
+        msg: "relative-tmpdir {{ relative_tmpdir.path | dirname }}"
+
+    - name: a TMPDIR that does not exist is skipped
+      ansible.builtin.tempfile:
+      environment:
+        TMPDIR: no-such-tmpdir
+      register: missing_tmpdir
+    - ansible.builtin.debug:
+        msg: "missing-tmpdir {{ missing_tmpdir.path | dirname }}"

@@ -1,0 +1,27 @@
+---
+# buluma.victoriametrics' own version tasks (roles/buluma.victoriametrics/
+# tasks/main.yml:75-86). The fact the role computes ends in a literal space
+# because its YAML value is `"{{ ... | regex_search('[0-9.]+') }} "`, and
+# ansible keeps that space: a template that is not one bare `{{ }}` span
+# renders as text. Only the `-version` output a real install would supply is
+# stubbed (installing the binary cannot run in-process); everything else,
+# including both task bodies and the `when:`, is the role's verbatim YAML.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    __victoriametrics_current_version_output:
+      stdout_lines:
+        - "victoria-metrics-prod-20260101-1200-1.156.0"
+  tasks:
+    - name: Set fact for version split
+      ansible.builtin.set_fact:
+        victoriametrics_version2: "{{ __victoriametrics_current_version_output.stdout_lines[0].split('-')[5] | regex_search('[0-9.]+') }} "
+      tags: victoriametrics
+      when: __victoriametrics_current_version_output.stdout_lines is defined
+
+    - name: Defined version
+      tags: victoriametrics
+      ansible.builtin.debug:
+        msg: "{{ victoriametrics_version2 }}"
+      when: __victoriametrics_current_version_output.stdout_lines is defined

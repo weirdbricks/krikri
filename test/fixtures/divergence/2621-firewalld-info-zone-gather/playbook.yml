@@ -1,0 +1,92 @@
+---
+# The kpg round's firewalld_info tasks (kpg___1795622058, playbooks
+# 000011-multi-firewalld_info-chaos.yml and 000019-multi-firewalld_info-happy.yml)
+# plus the register dumps that expose the module's result shape. The
+# `stub/` dbus + firewall packages stand in for a running firewalld daemon
+# (see NOTES.md); `pywrap` is the interpreter both engines are pinned to.
+# The round's `delegate_to: target2` / `delegate_facts: true` keywords are
+# dropped: a delegated task's result/warning display order is a separate,
+# already-known divergence, and this case pins the module's own output.
+- name: 'Krikri-playbook-generator: multi-task #11'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Firewalld_info #11.0'
+      ansible.posix.firewalld_info:
+        active_zones: false
+        zones:
+          - kotoaj
+          - mvlofi
+          - gwzylc
+      register: kpg_task_0
+      ignore_errors: true
+    - name: Dump #11.0
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"
+
+- name: 'Krikri-playbook-generator: multi-task #19'
+  hosts: kpg_targets
+  gather_facts: false
+  tasks:
+    - name: 'Firewalld_info #19.0'
+      ansible.posix.firewalld_info:
+        zones:
+          - lnzequ
+          - sujcww
+      register: kpg_task_0
+      ignore_errors: true
+      notify: Kpg handler
+    - name: Dump #19.0
+      ansible.builtin.debug:
+        msg: "{{ kpg_task_0 | to_json }}"
+
+    # The set-algebra shapes the round's tasks did not happen to cover: a
+    # repeated zone (real collapses it) and a mix of defined and undefined
+    # zones (which orders `collected_zones` as well as the note).
+    - name: Duplicate declared zones
+      ansible.posix.firewalld_info:
+        zones:
+          - public
+          - public
+          - internal
+      register: kpg_duplicate
+      ignore_errors: true
+    - name: Dump duplicate
+      ansible.builtin.debug:
+        msg: "{{ kpg_duplicate | to_json }}"
+
+    - name: Declared zones, all defined
+      ansible.posix.firewalld_info:
+        zones:
+          - internal
+          - trusted
+      register: kpg_defined
+      ignore_errors: true
+    - name: Dump defined
+      ansible.builtin.debug:
+        msg: "{{ kpg_defined | to_json }}"
+
+    # The whole gathered dict (version, default_zone, every zone's key set
+    # and value types) with no zone parameter at all.
+    - name: Every zone
+      ansible.posix.firewalld_info:
+      register: kpg_all
+      ignore_errors: true
+    - name: Dump all
+      ansible.builtin.debug:
+        msg: "{{ kpg_all | to_json }}"
+
+    # No ignored zone: real registers no `warnings` key at all.
+    - name: Active zones
+      ansible.posix.firewalld_info:
+        active_zones: true
+      register: kpg_active
+      ignore_errors: true
+    - name: Dump active
+      ansible.builtin.debug:
+        msg: "{{ kpg_active | to_json }}"
+
+  handlers:
+    - name: Kpg handler
+      ansible.builtin.debug:
+        msg: kpg-handler-a

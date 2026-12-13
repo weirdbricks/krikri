@@ -1,0 +1,93 @@
+# community.general.ufw's argument spec accepts every `direction` choice for
+# every command, so a `rule:` task may legally say `direction: routed`/
+# `incoming`/`outgoing` and a `default:` task may legally say `in`/`out`: the
+# value passes the choices check and mutual exclusivity, and only the command
+# branch itself rejects it (issue #2640).
+#
+# Real ufw.py's rule branch opens with
+#   if params["direction"] not in ["in", "out", None]: fail_json(...)
+#   if not params["route"] and params["interface_in"] and params["interface_out"]:
+#       fail_json(msg="Only route rules can combine interface_in and interface_out")
+# and its default branch with
+#   if params["direction"] not in ["outgoing", "incoming", "routed", None]:
+#       fail_json(...)
+#
+# krikri had none of the three, so it built and RAN the rule/default command
+# (`ufw allow routed from any to any`, `ufw allow in on eth0 out on eth1 ...`,
+# `ufw default allow in`) and reported `ok`, where Ansible fails the task. The
+# three tasks below are the shapes a role writes: a routed rule split across
+# two subnets, an interface-pair rule that forgot `route: true`, and a
+# one-task "allow everything by default" that reuses the rule-only
+# `direction: in`.
+#
+# A real firewall is not part of the case: `ufw` is the case's own stand-in on
+# the module process's PATH, so what is pinned is the module's own commands,
+# result keys and wording (a case may not mutate the host).
+---
+- name: community.general.ufw branch-level direction guards
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    ufw_path: '{{ playbook_dir }}/fakebin:/usr/sbin:/usr/bin:/sbin:/bin'
+  tasks:
+    - name: Deny routed traffic from one subnet to another
+      community.general.ufw:
+        rule: deny
+        direction: routed
+        from_ip: 192.0.2.0/24
+        to_ip: 198.51.100.0/24
+      environment:
+        PATH: '{{ ufw_path }}'
+      register: routed_rule
+      ignore_errors: true
+
+    - name: Dump the routed rule result
+      ansible.builtin.debug:
+        msg: '{{ routed_rule }}'
+
+    - name: Allow traffic between two interfaces
+      community.general.ufw:
+        rule: allow
+        interface_in: eth0
+        interface_out: eth1
+        from_ip: 10.0.0.0/8
+        to_ip: 10.1.0.0/16
+      environment:
+        PATH: '{{ ufw_path }}'
+      register: interface_pair
+      ignore_errors: true
+
+    - name: Dump the interface-pair result
+      ansible.builtin.debug:
+        msg: '{{ interface_pair }}'
+
+    - name: Allow everything by default
+      community.general.ufw:
+        policy: allow
+        direction: in
+      environment:
+        PATH: '{{ ufw_path }}'
+      register: default_policy
+      ignore_errors: true
+
+    - name: Dump the default-policy result
+      ansible.builtin.debug:
+        msg: '{{ default_policy }}'
+
+    - name: A routed rule that does name both interfaces
+      community.general.ufw:
+        rule: allow
+        route: true
+        interface_in: eth0
+        interface_out: eth1
+        from_ip: 10.0.0.0/8
+        to_ip: 10.1.0.0/16
+      environment:
+        PATH: '{{ ufw_path }}'
+      register: routed_interfaces
+      ignore_errors: true
+
+    - name: Dump the routed interface-pair result
+      ansible.builtin.debug:
+        msg: '{{ routed_interfaces }}'

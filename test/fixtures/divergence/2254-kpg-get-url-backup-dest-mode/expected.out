@@ -1,0 +1,17 @@
+
+PLAY [Krikri-playbook-generator: multi-task #3] ********************************
+
+TASK [Seed dest-0400.txt with a non-default mode, as the kpg fixture set does] ***
+changed: [localhost]
+
+TASK [Get_url #3.1] ************************************************************
+changed: [localhost]
+
+TASK [Report the mode the fetch left on the destination] ***********************
+ok: [localhost] => {
+    "msg": "dest mode=0640"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

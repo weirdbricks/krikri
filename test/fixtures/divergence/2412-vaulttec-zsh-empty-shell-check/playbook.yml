@@ -1,0 +1,21 @@
+# vaulttec.zsh's own tasks 3-4 ("Get zsh path" / "Switch to zsh"), copied
+# from the role's tasks/main.yml apart from `name:` - the role uses
+# `{{ ansible_env.USER }}`, which would aim the case at whatever account
+# runs the suite - so the case can never touch a real account (check mode
+# means nothing is written anyway).
+- name: vaulttec.zsh Switch to zsh
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Get zsh path
+      ansible.builtin.command: which zsh
+      register: zsh_path
+      changed_when: no
+      tags: configuration
+
+    - name: Switch to zsh
+      ansible.builtin.user:
+        name: root
+        shell: "{{ zsh_path.stdout }}"
+      tags: configuration

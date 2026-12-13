@@ -1,0 +1,10 @@
+---
+# The role, trimmed to the one task that diverged. The play carries no
+# become: true and no fact gathering: real stops at that task's module
+# interpreter line before the module body runs, so the round's installed
+# syslog-ng is not needed (issue #2263).
+- hosts: local
+  connection: local
+  gather_facts: false
+  roles:
+    - bodsch.syslog_ng

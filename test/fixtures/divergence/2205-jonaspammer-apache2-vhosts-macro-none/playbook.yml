@@ -1,0 +1,29 @@
+---
+# The template task krikri-role-tester extracted from jonaspammer.apache2
+# (tasks/_generate_vhost_standard.yml: "Generate configured Apache VirtualHost
+# file and ensure correct owner/group/mode."), the task that wrote the virtual
+# host file the round's next task rejected. Only the play is adapted to run it
+# against localhost: owner/group are dropped (the replay is not root) and the
+# destination moves into the playbook directory. The role's own defaults and
+# vars are files here, so the rendered file is the one the round rendered.
+#
+# The round's following task is the `apache2ctl -t` syntax check that failed on
+# that file (with ignore_errors, and then the role's `fail` task). apache is not
+# installed on a replay host, so the debug task below stands in for the check by
+# showing exactly what it read.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - roles/jonaspammer.apache2/defaults/main.yml
+    - roles/jonaspammer.apache2/vars/main.yml
+  tasks:
+    - name: Generate configured Apache VirtualHost file and ensure correct owner/group/mode.
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/roles/jonaspammer.apache2/templates/{{ apache_vhosts_template }}"
+        dest: "{{ playbook_dir }}/vhosts.conf"
+        mode: 0644
+
+    - name: show the generated virtualhost file
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', playbook_dir + '/vhosts.conf').splitlines() }}"

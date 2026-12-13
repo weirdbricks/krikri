@@ -1,0 +1,11 @@
+---
+# geerlingguy.repo-dotdeb (ubuntu, round round29937335): the role's
+# "Install DotDeb repo." task lives inside a block: whose own when: reads a
+# gathered fact, so on a Debian > 8 host the block - and the child's
+# `with_items: "{{ dotdeb_sources }}"` - never runs. The whole run is a pure
+# output comparison; what diverged was the ORDER of the two
+# INJECT_FACTS_AS_VARS blocks the child's skipped path prints.
+- hosts: local
+  gather_facts: true
+  roles:
+    - geerlingguy.repo-dotdeb

@@ -1,0 +1,45 @@
+---
+# adfinis.bareos_repository's tasks/main.yml, reduced to the two looped tasks
+# the run needs (issue #2477): the "Add repository (rpm)" task that diverged and
+# the later "Add repository (apt)" one, whose own skipped-item render replays
+# the fact reads the first task's render cached.
+#
+# Only the paths are adapted to run against localhost, the way every corpus
+# case does: the when: clauses name a package manager no host has (so neither
+# task - nor the block around the second - touches a package manager's config
+# on any distro), the apt block's notify: is dropped (its handler only refreshes
+# the apt cache) and the template's destination lives in the scratch tree.
+- name: Add repository (rpm)
+  ansible.builtin.yum_repository:
+    name: "{{ item.name }}"
+    description: "{{ item.description }}"
+    baseurl: "{{ item.baseurl }}"
+    gpgcheck: true
+    gpgkey: "{{ item.gpgkey }}"
+    username: "{{ item.username | default(omit) }}"
+    password: "{{ item.password | default(omit) }}"
+  no_log: true
+  loop: "{{ bareos_repository_list }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - ansible_pkg_mgr == "no-such-pkg-mgr"
+
+- name: Run tasks on apt based distributions
+  when:
+    - ansible_pkg_mgr == "no-such-pkg-mgr"
+  block:
+    # don't use apt_repository module as it cannot handle version changes in URL
+    # see: https://github.com/adfinis/ansible-role-bareos_repository/pull/30#issue-3875677300
+    - name: Add repository (apt)
+      ansible.builtin.template:
+        src: apt_repo.j2
+        dest: "{{ playbook_dir }}/scratch/{{ item.name }}.list"
+        owner: root
+        group: root
+        mode: "0644"
+      loop: "{{ bareos_repository_list }}"
+      loop_control:
+        label: "{{ item.name }}"
+      when:
+        - ansible_pkg_mgr in [ "apt" ]

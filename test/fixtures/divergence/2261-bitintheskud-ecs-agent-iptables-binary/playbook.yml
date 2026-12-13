@@ -1,0 +1,22 @@
+---
+# The task bitintheskud.ansible-role-ecs-agent runs at
+# roles/bitintheskud.ansible-role-ecs-agent/tasks/main.yml:15, copied
+# verbatim; only the play is adapted to run it against localhost, and the
+# module's PATH is pointed at this case's own pathbin/ so the transcript
+# does not depend on the host's iptables build (the module's binary lookup
+# reads the MODULE process's PATH, which the environment: keyword replaces).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  environment:
+    PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+  tasks:
+    - name: Enable IAM roles for tasks (1)
+      iptables:
+        table: nat
+        chain: PREROUTING
+        destination: 169.254.170.2
+        destination_port: 80
+        protocol: tcp
+        jump: DNAT
+        to_destination: 127.0.0.1:51679

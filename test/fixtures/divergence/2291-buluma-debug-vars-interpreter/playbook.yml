@@ -1,0 +1,26 @@
+---
+# buluma.debug's last task (roles/buluma.debug/tasks/main.yml) is
+# `debug: var: vars`, so its transcript is the entire variable scope: every
+# value in it is the recording host's own facts and environment and cannot be
+# pinned in a corpus transcript. This case narrows that task to the key whose
+# PRESENCE diverged (issue #2291), which is the same on any host: krikri's
+# ansible_facts carried a `python_interpreter` entry real's never has, because
+# real's clean_facts strips every `ansible_.*_interpreter` fact before the
+# ansible_facts dict is namespaced.
+#
+# Both spellings are pinned - the dict inside the `vars` snapshot the role
+# dumps, and the bare `ansible_facts` magic var - since the same extra entry
+# reached both. The inventory pins the interpreter on the [local] host so this
+# case never depends on which python3 interpreter discovery happens to find;
+# the stripped key is absent either way.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: Show the facts dict's interpreter entry
+      ansible.builtin.debug:
+        var: vars.ansible_facts.python_interpreter
+
+    - name: Show the flat facts key
+      ansible.builtin.debug:
+        var: ansible_facts.python_interpreter

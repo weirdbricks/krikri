@@ -1,0 +1,12 @@
+---
+# Dell-Networking.dellos-logging's own site.yml, with the round's `target`
+# inventory host replaced by the corpus `[local]` one. The role's tasks file
+# is copied verbatim: every one of its six tasks is gated on
+# `ansible_network_os`, so nothing runs on a non-Dell host, and real
+# ansible-playbook refuses the whole load on the `dellos9_config:` task
+# anyway (issue #2476).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - Dell-Networking.dellos-logging

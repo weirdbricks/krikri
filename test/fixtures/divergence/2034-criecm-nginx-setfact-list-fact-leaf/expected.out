@@ -1,0 +1,58 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [criecm.nginx : monitor tmp var] ******************************************
+ok: [localhost]
+
+TASK [criecm.nginx : register to_monitor] **************************************
+ok: [localhost]
+
+TASK [criecm.nginx : debug monitor] ********************************************
+ok: [localhost] => {
+    "to_monitor": [
+        {
+            "name": "floridian-goat",
+            "path": "/nginx_status",
+            "proto": "http",
+            "type": "nginx_status"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/criecm.nginx/tasks/main.yml:5:15
+
+3     tmpmon:
+4       - proto: http
+5         name: '{{ ansible_fqdn }}'
+                ^ column 15
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/criecm.nginx/tasks/main.yml:11:17
+
+ 9 - name: register to_monitor
+10   set_fact:
+11     to_monitor: '{{ to_monitor | default([]) | union(tmpmon) }}'
+                   ^ column 17
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/criecm.nginx/tasks/main.yml:16:10
+
+14 - name: debug monitor
+15   debug:
+16     var: to_monitor
+            ^ column 10
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

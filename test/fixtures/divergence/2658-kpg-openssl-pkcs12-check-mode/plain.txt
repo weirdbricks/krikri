@@ -1,0 +1,2 @@
+kpg read-only dest
+second line

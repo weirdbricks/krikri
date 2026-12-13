@@ -1,0 +1,15 @@
+argument_specs:
+  main:
+    short_description: role with choices and nested options
+    options:
+      role_state:
+        type: str
+        choices: [present, absent]
+      role_conf:
+        type: dict
+        options:
+          mode:
+            type: str
+            choices: [ro, rw]
+          size:
+            type: int

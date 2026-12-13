@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stand-in for apt-get: a corpus case may not touch the host's package
+# database, and real apt's simulate output carries this box's own upgradable
+# counts, so the case records instead WHICH packages the module asked the CLI
+# to install - the one thing that diverged in issue #2216.
+#
+# The trailing `=version` is dropped: apt.py pins every candidate its own
+# python-apt cache resolved ('hello=2.10-5') where krikri hands the bare spec.
+# That spelling difference is older than this issue and invisible in a real
+# run (apt resolves the same package either way), and the case is about the
+# NAME set, which is what the round's host state moved.
+seen=
+for arg in "$@"; do
+  if [ -n "$seen" ]; then
+    printf '%s\n' "${arg%%=*}"
+  elif [ "$arg" = "install" ]; then
+    seen=1
+  fi
+done
+exit 0

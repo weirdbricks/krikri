@@ -1,0 +1,16 @@
+---
+# nl2go.zookeeper (ubuntu, round round29938291): the role's own
+# defaults/main.yml defines `zookeeper_members` (line 24) through
+# map('extract', hostvars, 'ansible_default_ipv4') and `zookeeper_member_id`
+# (line 25) through a plain `ansible_default_ipv4` read. Real ansible prints
+# the members block while the loop source that first reads the default
+# renders, then the member-id block at the following task; krikri could not
+# see the extract-filter read statically and printed it only when a later
+# template re-rendered the value, swapping the two blocks. The role's
+# defaults are shipped verbatim (their line numbers are the Origins); the
+# task list is the role's first two config tasks, which is where both reads
+# happen, so nothing needs to be created on the host.
+- hosts: local
+  gather_facts: true
+  roles:
+    - nl2go.zookeeper

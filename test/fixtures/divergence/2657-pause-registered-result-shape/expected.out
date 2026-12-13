@@ -1,0 +1,49 @@
+
+PLAY [krikri-playbook-generator: pause #127] ***********************************
+
+TASK [pause #127] **************************************************************
+Pausing for 1 seconds
+(ctrl+C then 'C' = continue early, ctrl+C then 'A' = abort)
+ok: [localhost]
+
+TASK [Show the duration pause result shape] ************************************
+ok: [localhost] => {
+    "msg": [
+        "keys=changed,delta,echo,failed,rc,start,stderr,stderr_lines,stdout,stdout_lines,stop,user_input",
+        "stdout_lines=1",
+        "stderr_lines=[]",
+        "echo=True rc=0"
+    ]
+}
+
+TASK [Pause without a duration] ************************************************
+ok: [localhost]
+
+TASK [Show the prompt pause result shape] **************************************
+ok: [localhost] => {
+    "msg": [
+        "keys=changed,delta,echo,failed,rc,start,stderr,stderr_lines,stdout,stdout_lines,stop,user_input,warnings",
+        "warnings=['Not waiting for response to prompt as stdin is not interactive']",
+        "stdout_lines=['Paused for 0.0 minutes']"
+    ]
+}
+
+TASK [Pause in a loop] *********************************************************
+Pausing for 1 seconds
+ok: [localhost] => (item=one)
+Pausing for 1 seconds
+ok: [localhost] => (item=two)
+
+TASK [Show the looped pause result shape] **************************************
+ok: [localhost] => {
+    "msg": [
+        "item_keys=ansible_loop_var,changed,delta,echo,failed,item,rc,start,stderr,stderr_lines,stdout,stdout_lines,stop,user_input",
+        "item_stdout_lines=1",
+        "item_stderr_lines=[]"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Not waiting for response to prompt as stdin is not interactive

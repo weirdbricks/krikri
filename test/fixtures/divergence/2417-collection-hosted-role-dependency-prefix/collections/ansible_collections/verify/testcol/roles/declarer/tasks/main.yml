@@ -1,0 +1,4 @@
+---
+- name: declarer
+  ansible.builtin.debug:
+    msg: declarer

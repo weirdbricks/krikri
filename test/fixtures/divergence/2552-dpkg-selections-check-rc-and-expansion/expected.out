@@ -1,0 +1,226 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - ansible.builtin.dpkg_selections: {selection: hold}
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "bothmissing_nameonly={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"missing required arguments: name\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: Failed to find package '' to perform selection 'hold'.
+Origin: <WORK>/playbook.yml:9:7
+
+7       ignore_errors: true
+8     - ansible.builtin.debug: {msg: "bothmissing_nameonly={{ r_both_missing_name | to_json }}"}
+9     - ansible.builtin.dpkg_selections:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find package '' to perform selection 'hold'."}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "null_name={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to find package '' to perform selection 'hold'.\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: value of selection must be one of: install, hold, deinstall, purge, got: 
+Origin: <WORK>/playbook.yml:15:7
+
+13       ignore_errors: true
+14     - ansible.builtin.debug: {msg: "null_name={{ r_null_name | to_json }}"}
+15     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of selection must be one of: install, hold, deinstall, purge, got: "}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "null_sel={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of selection must be one of: install, hold, deinstall, purge, got: \"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: value of selection must be one of: install, hold, deinstall, purge, got: 123
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20     - ansible.builtin.debug: {msg: "null_sel={{ r_null_sel | to_json }}"}
+21     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of selection must be one of: install, hold, deinstall, purge, got: 123"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "int_sel={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of selection must be one of: install, hold, deinstall, purge, got: 123\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: dpkg: no packages found matching 123
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27     - ansible.builtin.debug: {msg: "int_sel={{ r_int_sel | to_json }}"}
+28     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "./fakebin/dpkg --get-selections 123", "msg": "dpkg: no packages found matching 123", "rc": 1, "stderr": "dpkg: no packages found matching 123\n", "stderr_lines": ["dpkg: no packages found matching 123"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "int_name={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dpkg: no packages found matching 123\", \"rc\": 1, \"cmd\": \"./fakebin/dpkg --get-selections 123\", \"stdout\": \"\", \"stderr\": \"dpkg: no packages found matching 123\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"dpkg: no packages found matching 123\"]}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: dpkg: no packages found matching {'a': 1}
+Origin: <WORK>/playbook.yml:35:7
+
+33       ignore_errors: true
+34     - ansible.builtin.debug: {msg: "int_name={{ r_int_name | to_json }}"}
+35     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "./fakebin/dpkg --get-selections '{'\"'\"'a'\"'\"': 1}'", "msg": "dpkg: no packages found matching {'a': 1}", "rc": 1, "stderr": "dpkg: no packages found matching {'a': 1}\n", "stderr_lines": ["dpkg: no packages found matching {'a': 1}"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "dict_name={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dpkg: no packages found matching {'a': 1}\", \"rc\": 1, \"cmd\": \"./fakebin/dpkg --get-selections '{'\\\"'\\\"'a'\\\"'\\\"': 1}'\", \"stdout\": \"\", \"stderr\": \"dpkg: no packages found matching {'a': 1}\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"dpkg: no packages found matching {'a': 1}\"]}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: dpkg: no packages found matching ['fakepkg']
+Origin: <WORK>/playbook.yml:42:7
+
+40       ignore_errors: true
+41     - ansible.builtin.debug: {msg: "dict_name={{ r_dict_name | to_json }}"}
+42     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "./fakebin/dpkg --get-selections '['\"'\"'fakepkg'\"'\"']'", "msg": "dpkg: no packages found matching ['fakepkg']", "rc": 1, "stderr": "dpkg: no packages found matching ['fakepkg']\n", "stderr_lines": ["dpkg: no packages found matching ['fakepkg']"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "list_name={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dpkg: no packages found matching ['fakepkg']\", \"rc\": 1, \"cmd\": \"./fakebin/dpkg --get-selections '['\\\"'\\\"'fakepkg'\\\"'\\\"']'\", \"stdout\": \"\", \"stderr\": \"dpkg: no packages found matching ['fakepkg']\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"dpkg: no packages found matching ['fakepkg']\"]}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: value of selection must be one of: install, hold, deinstall, purge, got: ['hold']
+Origin: <WORK>/playbook.yml:49:7
+
+47       ignore_errors: true
+48     - ansible.builtin.debug: {msg: "list_name={{ r_list_name | to_json }}"}
+49     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of selection must be one of: install, hold, deinstall, purge, got: ['hold']"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "list_sel={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of selection must be one of: install, hold, deinstall, purge, got: ['hold']\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: value of selection must be one of: install, hold, deinstall, purge, got: False
+Origin: <WORK>/playbook.yml:56:7
+
+54       ignore_errors: true
+55     - ansible.builtin.debug: {msg: "list_sel={{ r_list_sel | to_json }}"}
+56     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of selection must be one of: install, hold, deinstall, purge, got: False"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "bool_sel={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of selection must be one of: install, hold, deinstall, purge, got: False\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: dpkg: no packages found matching unknownpkg
+Origin: <WORK>/playbook.yml:63:7
+
+61       ignore_errors: true
+62     - ansible.builtin.debug: {msg: "bool_sel={{ r_bool_sel | to_json }}"}
+63     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "./fakebin/dpkg --get-selections unknownpkg", "msg": "dpkg: no packages found matching unknownpkg", "rc": 1, "stderr": "dpkg: no packages found matching unknownpkg\n", "stderr_lines": ["dpkg: no packages found matching unknownpkg"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "unknown={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dpkg: no packages found matching unknownpkg\", \"rc\": 1, \"cmd\": \"./fakebin/dpkg --get-selections unknownpkg\", \"stdout\": \"\", \"stderr\": \"dpkg: no packages found matching unknownpkg\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"dpkg: no packages found matching unknownpkg\"]}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "emptyout={\"changed\": true, \"failed\": false, \"before\": \"not present\", \"after\": \"hold\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: list index out of range
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76     - ansible.builtin.debug: {msg: "emptyout={{ r_emptyout | to_json }}"}
+77     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: list index out of range"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "onearg={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Module failed: list index out of range\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "expand={\"changed\": true, \"failed\": false, \"before\": \"hold\", \"after\": \"install\"}"
+}
+
+TASK [ansible.builtin.dpkg_selections] *****************************************
+[ERROR]: Task failed: Module failed: dpkg: error processing fake set-selections
+Origin: <WORK>/playbook.yml:91:7
+
+89       ignore_errors: true
+90     - ansible.builtin.debug: {msg: "expand={{ r_expand | to_json }}"}
+91     - ansible.builtin.dpkg_selections:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "./fakebin/dpkg --set-selections", "msg": "dpkg: error processing fake set-selections", "rc": 3, "stderr": "dpkg: error processing fake set-selections\n", "stderr_lines": ["dpkg: error processing fake set-selections"], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "setfail={\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dpkg: error processing fake set-selections\", \"rc\": 3, \"cmd\": \"./fakebin/dpkg --set-selections\", \"stdout\": \"\", \"stderr\": \"dpkg: error processing fake set-selections\\n\", \"stdout_lines\": [], \"stderr_lines\": [\"dpkg: error processing fake set-selections\"]}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=28   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=12  
+

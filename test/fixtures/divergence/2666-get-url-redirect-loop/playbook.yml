@@ -1,0 +1,38 @@
+---
+# Issue #2666 shape A: a redirect loop raises HTTPError in urllib, so
+# get_url reports msg "Request failed" with status_code/response set -
+# krikri used to report a bare URLError text with no status_code. The
+# loop server is the case's own (loop_server.py) on loopback, started by
+# the play and killed at its end; the port is fixed, as in the other
+# get_url corpus cases, and appears verbatim in both engines' output.
+- name: probe
+  hosts: localhost
+  gather_facts: false
+  vars:
+    kpg_loop_port: 18471
+  tasks:
+    - name: Serve a redirect loop
+      ansible.builtin.command:
+        cmd: "python3 {{ playbook_dir }}/loop_server.py {{ kpg_loop_port }} {{ playbook_dir }}/loop.pid"
+      check_mode: false
+      changed_when: false
+
+    - name: Wait for the loop server to listen
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ kpg_loop_port }}"
+        timeout: 20
+      check_mode: false
+      changed_when: false
+
+    - name: Fetch the looping URL
+      ansible.builtin.get_url:
+        url: "http://127.0.0.1:{{ kpg_loop_port }}/loop"
+        dest: "{{ playbook_dir }}/looped.txt"
+      ignore_errors: true
+
+    - name: Stop the loop server
+      ansible.builtin.shell:
+        cmd: "kill $(cat {{ playbook_dir }}/loop.pid) 2>/dev/null || true"
+      check_mode: false
+      changed_when: false

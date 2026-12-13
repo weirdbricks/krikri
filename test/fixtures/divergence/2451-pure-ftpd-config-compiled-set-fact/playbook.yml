@@ -1,0 +1,24 @@
+---
+# apham0001.pure_ftpd's roles/apham0001.pure_ftpd/tasks/configure.yml and
+# templates/config.j2 (issue #2451), copied together with the role defaults
+# they read. Only the play and the role's own paths are adapted to run against
+# localhost, the way every corpus case does: the destinations live in the
+# scratch tree rather than /etc, the role's ls of its config dir is replaced by
+# a registered literal list of the same shape, and the restart handler is a stub
+# (the real one restarts a service).
+#
+# What the case pins: the role compiles its config dict through
+# `set_fact: pureftpd_config_compiled`, and one member of that dict
+# (MaxClientsPerIP) is a template reading a top-level fact. ansible tags that
+# VALUE, so every later read that reaches it warns again - the with_dict
+# source's own lookup invocation (an Origin-less
+# "While processing 'invoke_lookup()':" block), the when: clause that
+# subscripts the tagged member, the template file rendering item.value, and the
+# per-item label. krikri printed none of them before this fix, while a read that
+# reaches an UNTAGGED member stays silent in both engines.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - pure_ftpd

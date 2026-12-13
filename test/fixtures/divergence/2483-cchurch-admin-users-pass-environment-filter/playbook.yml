@@ -1,0 +1,24 @@
+---
+# Issue #2483: cchurch.admin-users' "create admin user groups"
+# (tasks/main.yml:19), the task a default run of the role failed on.
+#
+# The loop source pipes the role's `admin_users` default (an empty list)
+# through the role's own filter_plugins/main.py, which exposes jinja2's
+# do_unique as `admin_users_unique`. do_unique is a @pass_environment
+# filter wrapped by jinja2's async_variant, so it must be called with the
+# Jinja2 environment ahead of the value; krikri called it with the value
+# in the environment slot and jinja2's wrapper died on
+# 'args[0].is_async'. With the loop source resolvable the loop is empty
+# and the task skips, so `group:` never runs and the case needs no root.
+- hosts: target
+  gather_facts: false
+  vars:
+    admin_users: []
+    admin_user_groups: true
+  tasks:
+    - name: create admin user groups
+      ansible.builtin.group:
+        name: "{{ item.username | mandatory }}"
+        state: present
+      with_items: "{{ admin_users | admin_users_unique(attribute='username') | list }}"
+      when: admin_user_groups

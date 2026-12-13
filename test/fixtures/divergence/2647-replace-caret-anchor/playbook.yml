@@ -1,0 +1,46 @@
+# replace's `^` under re.MULTILINE also matches the empty line a TRAILING
+# newline leaves behind (issue #2647).
+#
+# CPython's engine matches a multiline `^` at offset 0 and after EVERY
+# newline, including a final one, so `re.sub('^', '> ', "alpha beta\n")`
+# makes one more substitution than PCRE2 can see - PCRE2's multiline
+# circumflex only matches after an INTERNAL newline. The replay pins the
+# count ("N replacements made"), the registered diff's full `after` text
+# (the marker real puts on the empty last line) and the file itself.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    # <WORK> is a fresh copy of this case directory and the case runs
+    # without --check, so seed the target for real with an explicit mode:
+    # the transcript must not encode the recording host's umask.
+    - name: Seed the target with a known mode
+      ansible.builtin.copy:
+        content: "alpha\nbeta\n"
+        dest: '{{ playbook_dir }}/lines.txt'
+        mode: '0644'
+      check_mode: false
+
+    - name: 'replace #1 caret at every line start'
+      ansible.builtin.replace:
+        path: '{{ playbook_dir }}/lines.txt'
+        regexp: '^'
+        replace: '> '
+      register: caret
+
+    - name: Dump caret
+      ansible.builtin.debug:
+        msg: "{{ caret | to_json }}"
+
+    # The empty last line is exactly what a trailing newline ends with: its
+    # marker is invisible in a diff hunk, so read the file back.
+    - name: Show the resulting lines
+      ansible.builtin.command:
+        cmd: 'cat {{ playbook_dir }}/lines.txt'
+      register: content
+      changed_when: false
+
+    - name: Dump content
+      ansible.builtin.debug:
+        msg: "{{ content.stdout_lines }}"

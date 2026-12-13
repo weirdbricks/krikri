@@ -1,0 +1,16 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    rpmbuild_user_home: /nonexistent-krikri-1988
+    rpmbuild_macros:
+      "%_topdir": "%(echo $HOME)/rpmbuild"
+      "%dist": .el{{ ansible_distribution_major_version }}
+  tasks:
+    - name: Create the RPM macros file
+      template:
+        src: rpmmacros.j2
+        dest: "{{ rpmbuild_user_home }}/.rpmmacros"
+      tags:
+        - rpmbuild_config
+        - rpmbuild_macros

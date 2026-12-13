@@ -1,0 +1,32 @@
+---
+
+- name: arillso.motd check mode
+  hosts: local
+  gather_facts: false
+  tasks:
+    - name: seed the destinations a warm run leaves behind
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/templates/{{ item }}.j2'
+        dest: '{{ playbook_dir }}/{{ item }}'
+        mode: '755'
+      check_mode: false
+      with_items:
+        - 90-updates-available
+        - 91-release-upgrade
+        - 95-hwe-eol
+        - 97-overlayroot
+        - 98-fsck-at-reboot
+        - 98-reboot-required
+
+    - name: 'Ubuntu : configure motd'
+      ansible.builtin.template:
+        src: '{{ playbook_dir }}/templates/{{ item }}.j2'
+        dest: '{{ playbook_dir }}/{{ item }}'
+        mode: '755'
+      with_items:
+        - 90-updates-available
+        - 91-release-upgrade
+        - 95-hwe-eol
+        - 97-overlayroot
+        - 98-fsck-at-reboot
+        - 98-reboot-required

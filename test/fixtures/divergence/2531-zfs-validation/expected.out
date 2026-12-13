@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [neither name nor state] **************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: name, state
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: neither name nor state
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: name, state"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W1 failed=True changed=False msg=missing required arguments: name, state"
+}
+
+TASK [invalid state choice] ****************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, present, got: krikri_bogus
+Origin: <WORK>/playbook.yml:11:7
+
+ 9     - ansible.builtin.debug:
+10         msg: "W1 failed={{ w1.failed | default('none') }} changed={{ w1.changed | default('none') }} msg={{ w1.msg...
+11     - name: invalid state choice
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, present, got: krikri_bogus"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W2 failed=True changed=False msg=value of state must be one of: absent, present, got: krikri_bogus"
+}
+
+TASK [origin on a snapshot name] ***********************************************
+[ERROR]: Task failed: Module failed: cannot specify origin when operating on a snapshot
+Origin: <WORK>/playbook.yml:19:7
+
+17     - ansible.builtin.debug:
+18         msg: "W2 failed={{ w2.failed | default('none') }} changed={{ w2.changed | default('none') }} msg={{ w2.msg...
+19     - name: origin on a snapshot name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "cannot specify origin when operating on a snapshot"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W3 failed=True changed=False msg=cannot specify origin when operating on a snapshot"
+}
+
+TASK [valid present falls through to the binary lookup] ************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "zfs" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Origin: <WORK>/playbook.yml:28:7
+
+26     - ansible.builtin.debug:
+27         msg: "W3 failed={{ w3.failed | default('none') }} changed={{ w3.changed | default('none') }} msg={{ w3.msg...
+28     - name: valid present falls through to the binary lookup
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to find required executable \"zfs\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W4 failed=True changed=False msg=Failed to find required executable \"zfs\" in paths: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+}
+
+TASK [properties must be a dict] ***********************************************
+[ERROR]: Task failed: Module failed: argument 'extra_zfs_properties' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value
+Origin: <WORK>/playbook.yml:36:7
+
+34     - ansible.builtin.debug:
+35         msg: "W4 failed={{ w4.failed | default('none') }} changed={{ w4.changed | default('none') }} msg={{ w4.msg...
+36     - name: properties must be a dict
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'extra_zfs_properties' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W5 failed=True changed=False msg=argument 'extra_zfs_properties' is of type str and we were unable to convert to dict: dictionary requested, could not parse JSON or key=value"
+}
+
+TASK [unknown parameter] *******************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (community.general.zfs) module: bogus_param. Supported parameters include: extra_zfs_properties, name, origin, state.
+Origin: <WORK>/playbook.yml:45:7
+
+43     - ansible.builtin.debug:
+44         msg: "W5 failed={{ w5.failed | default('none') }} changed={{ w5.changed | default('none') }} msg={{ w5.msg...
+45     - name: unknown parameter
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (community.general.zfs) module: bogus_param. Supported parameters include: extra_zfs_properties, name, origin, state."}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "W6 failed=True changed=False msg=Unsupported parameters for (community.general.zfs) module: bogus_param. Supported parameters include: extra_zfs_properties, name, origin, state."
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+

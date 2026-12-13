@@ -1,0 +1,31 @@
+---
+# kpg's 000035 multi-task playbook, task "Openssl_privatekey #35.1", run
+# against localhost. The round's destination (/tmp/kpg-work/readonly/dest.txt)
+# is a read-only directory seeded with plain text, which is what made the
+# module's own `before` facts an unparsable-key dict; the same starting state
+# is seeded into this case's scratch tree instead. The key type and format are
+# pinned to the one shape whose two diff sides are deterministic: a
+# regenerated RSA key's modulus, public key and fingerprint are random per
+# run, so they cannot be recorded (see NOTES.md).
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: seed the destination the kpg host starts with
+      ansible.builtin.copy:
+        content: |
+          -----BEGIN PRIVATE KEY-----
+          MC4CAQAwBQYDK2VwBCIEINLxrRIFNYUyh3I84ZKOkDm+1kFo9RF7R09MKzhCnMhY
+          -----END PRIVATE KEY-----
+        dest: '{{ playbook_dir }}/dest.txt'
+        mode: '0600'
+      check_mode: false
+
+    - name: 'Openssl_privatekey #35.1'
+      community.crypto.openssl_privatekey:
+        force: true
+        type: Ed25519
+        format: raw
+        path: '{{ playbook_dir }}/dest.txt'
+      register: kpg_task_1
+      ignore_errors: true

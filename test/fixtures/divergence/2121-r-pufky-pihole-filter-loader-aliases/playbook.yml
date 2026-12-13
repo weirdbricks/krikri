@@ -1,0 +1,10 @@
+---
+# The task r_pufky.pihole ran (roles/r_pufky.pihole/tasks/install.yml,
+# `install | set deployment config`), trimmed to the setupVars.conf template
+# whose PIHOLE_DNS_1 line is where the missing plugin-loader deprecations
+# print.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  roles:
+    - r_pufky.pihole

@@ -1,0 +1,27 @@
+
+PLAY [probe] *******************************************************************
+
+TASK [Serve a redirect loop] ***************************************************
+ok: [localhost]
+
+TASK [Wait for the loop server to listen] **************************************
+ok: [localhost]
+
+TASK [Fetch the looping URL] ***************************************************
+[ERROR]: Task failed: Module failed: Request failed
+Origin: <WORK>/playbook.yml:28:7
+
+26       changed_when: false
+27
+28     - name: Fetch the looping URL
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "dest": "<WORK>/looped.txt", "elapsed": 0, "msg": "Request failed", "response": "HTTP Error 302: The HTTP server returned a redirect error that would lead to an infinite loop.\nThe last 30x error message was:\nFound", "status_code": 302, "url": "http://127.0.0.1:18471/loop"}
+...ignoring
+
+TASK [Stop the loop server] ****************************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

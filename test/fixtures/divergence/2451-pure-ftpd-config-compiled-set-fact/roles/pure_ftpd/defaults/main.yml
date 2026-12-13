@@ -1,0 +1,57 @@
+---
+# apham0001.pure_ftpd's defaults/main.yml and vars/main.yml, trimmed to the
+# keys configure.yml reads. The destinations point into the scratch tree
+# instead of /etc (the corpus runs the case against localhost).
+pureftpd_global_config_file: out/pure-ftpd-common.conf
+pureftpd_config_conf_dir: out/conf
+
+pureftpd_global_config_mode: standalone
+pureftpd_global_config_virtualchroot: 'true'
+pureftpd_global_config_uploadscript: ''
+pureftpd_global_config_uploaduid: ''
+pureftpd_global_config_uploadgid: ''
+
+pureftpd_fortune: ''
+pureftpd_mysql: []
+pureftpd_postgresql: []
+pureftpd_ldap: []
+
+pureftpd_config:
+  AllowAnonymousFXP: 'no'
+  AllowUserFXP: 'no'
+  AltLog: 'clf:/var/log/pure-ftpd/transfer.log'
+  AnonymousCanCreateDirs: 'no'
+  AnonymousCantUpload: 'yes'
+  AnonymousOnly: 'no'
+  AntiWarez: 'yes'
+  AutoRename: 'no'
+  BrokenClientsCompatibility: 'no'
+  ChrootEveryone: 'yes'
+  CreateHomeDir: 'yes'
+  CustomerProof: 'yes'
+  Daemonize: 'yes'
+  DisplayDotFiles: 'no'
+  DontResolve: 'yes'
+  FSCharset: 'UTF-8'
+  IPV4Only: 'yes'
+  KeepAllFiles: 'yes'
+  LimitRecursion: '2000 8'
+  MaxClientsNumber: '10'
+  MaxClientsPerIP: "{{ ansible_processor_cores }}"
+  MaxDiskUsage: '80'
+  MaxIdleTime: '15'
+  MaxLoad: '4'
+  MinUID: '1000'
+  NoAnonymous: 'yes'
+  NoChmod: 'yes'
+  PAMAuthentication: 'no'
+  PerUserLimits: '3 20'
+  ProhibitDotFilesRead: 'yes'
+  ProhibitDotFilesWrite: 'yes'
+  PureDB: /etc/pure-ftpd/pureftpd.pdb
+  Quota: '2000 500'
+  SyslogFacility: 'ftp'
+  TLS: '0'
+  Umask: '113 002'
+  UnixAuthentication: 'no'
+  VerboseLog: 'no'

@@ -1,0 +1,22 @@
+---
+# rhel9_stig's "PRELIM | Discover removable devices" is the task the round's
+# transcript diverged on (issue #2323, cold block 72): a `set_fact` whose loop
+# item IS each `ansible_facts['devices'] | dict2items` entry, so ansible prints
+# the whole device dict and krikri printed the same bytes with each device's
+# `links` subdict in a different key order (real: ids/uuids/labels/masters).
+#
+# The item line itself belongs to the recording host (model, serial, sizes,
+# partition and link names - the round's vda/vdb/sr0 only exist on its rocky
+# testhost), so this case keeps the fact gather and pins the part of that dict
+# that is the same on every Linux host: the key order real builds device and
+# partition `links` in. Every device carries all four keys, so `unique` (which
+# keeps first-seen order) yields the order on any host.
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: PRELIM | Discover removable devices
+      ansible.builtin.debug:
+        msg: >-
+          device_links={{ ansible_facts['devices'].values() | map(attribute='links') | map('dict2items') | flatten | map(attribute='key') | unique | join(',') }}
+          partition_links={{ ansible_facts['devices'].values() | map(attribute='partitions') | map('dict2items') | flatten | map(attribute='value') | map(attribute='links') | map('dict2items') | flatten | map(attribute='key') | unique | join(',') }}

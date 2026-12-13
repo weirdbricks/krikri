@@ -1,0 +1,8 @@
+# sbaerlocher.qemu-guest-agent's arillso.repositories dependency, as the role
+# ran on the round's ubuntu host: its defaults/main.yml holds a container
+# whose leaves read ansible_distribution_release, and its Ubuntu.yml loops
+# that container with a truthiness `when:` that fails per item.
+- hosts: localhost
+  gather_facts: true
+  roles:
+    - arillso.repositories

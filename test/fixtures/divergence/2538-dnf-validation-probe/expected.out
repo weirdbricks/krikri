@@ -1,0 +1,245 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [dnf4 backend on a host without python3-dnf] ******************************
+[ERROR]: Task failed: Module failed: Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])
+Origin: <WORK>/playbook.yml:5:7
+
+3   gather_facts: false
+4   tasks:
+5     - name: dnf4 backend on a host without python3-dnf
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])", "results": []}
+...ignoring
+
+TASK [dump gate] ***************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])\", \"results\": []}"
+}
+
+TASK [bogus use_backend falls through to the fact fetch] ***********************
+[ERROR]: Task failed: Action failed: ('Could not detect which major revision of dnf is in use, which is required to determine module backend.', 'You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})')
+Origin: <WORK>/playbook.yml:15:7
+
+13       debug: msg="{{ r_gate | to_json }}"
+14
+15     - name: bogus use_backend falls through to the fact fetch
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"pkg_mgr": "apt"}, "changed": false, "msg": ["Could not detect which major revision of dnf is in use, which is required to determine module backend.", "You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})"]}
+...ignoring
+
+TASK [dump bogus] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"ansible_facts\": {\"pkg_mgr\": \"apt\"}, \"exception\": \"(traceback unavailable)\", \"msg\": [\"Could not detect which major revision of dnf is in use, which is required to determine module backend.\", \"You should manually specify use_backend to tell the module whether to use the dnf4 or dnf5 backend})\"]}"
+}
+
+TASK [use and use_backend together] ********************************************
+[ERROR]: Task failed: parameters are mutually exclusive: ('use', 'use_backend')
+Origin: <WORK>/playbook.yml:25:7
+
+23       debug: msg="{{ r_bogus | to_json }}"
+24
+25     - name: use and use_backend together
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "parameters are mutually exclusive: ('use', 'use_backend')"}
+...ignoring
+
+TASK [dump use both] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"parameters are mutually exclusive: ('use', 'use_backend')\"}"
+}
+
+TASK [dnf5 backend auto-installs libdnf5 first] ********************************
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 2] No such file or directory: b'dnf'
+Origin: <WORK>/playbook.yml:35:7
+
+33       debug: msg="{{ r_use_both | to_json }}"
+34
+35     - name: dnf5 backend auto-installs libdnf5 first
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "dnf install -y python3-libdnf5", "msg": "Error executing command.", "rc": 2, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [dump dnf5 auto] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Error executing command.\", \"rc\": 2, \"stdout\": \"\", \"stderr\": \"\", \"cmd\": \"dnf install -y python3-libdnf5\", \"stdout_lines\": [], \"stderr_lines\": []}"
+}
+
+TASK [dnf5 backend with auto_install_module_deps false] ************************
+[ERROR]: Task failed: Module failed: Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).
+Origin: <WORK>/playbook.yml:45:7
+
+43       debug: msg="{{ r_dnf5_auto | to_json }}"
+44
+45     - name: dnf5 backend with auto_install_module_deps false
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failures": [], "msg": "Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])."}
+...ignoring
+
+TASK [dump dnf5 noauto] ********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the libdnf5 python module using /usr/bin/python3 (3.13.5 (main, Aug 10 2026, 12:06:59) [GCC 14.2.0]). Ensure python3-libdnf5 package is installed (either manually or via the auto_install_module_deps option) or that you have specified the correct ansible_python_interpreter. (attempted ['/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python']).\", \"failures\": []}"
+}
+
+TASK [lock_timeout string abc] *************************************************
+[ERROR]: Task failed: Module failed: argument 'lock_timeout' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:56:7
+
+54       debug: msg="{{ r_dnf5_noauto | to_json }}"
+55
+56     - name: lock_timeout string abc
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'lock_timeout' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump lock str] ***********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'lock_timeout' is of type str and we were unable to convert to int: \\\"'abc'\\\" cannot be converted to an int\"}"
+}
+
+TASK [lock_timeout float] ******************************************************
+[ERROR]: Task failed: Module failed: argument 'lock_timeout' is of type float and we were unable to convert to int: "1.5" cannot be converted to an int
+Origin: <WORK>/playbook.yml:66:7
+
+64       debug: msg="{{ r_lock_str | to_json }}"
+65
+66     - name: lock_timeout float
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'lock_timeout' is of type float and we were unable to convert to int: \"1.5\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump lock float] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'lock_timeout' is of type float and we were unable to convert to int: \\\"1.5\\\" cannot be converted to an int\"}"
+}
+
+TASK [lock_timeout null] *******************************************************
+[ERROR]: Task failed: Module failed: argument 'lock_timeout' is of type NoneType and we were unable to convert to int: "None" cannot be converted to an int
+Origin: <WORK>/playbook.yml:76:7
+
+74       debug: msg="{{ r_lock_float | to_json }}"
+75
+76     - name: lock_timeout null
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'lock_timeout' is of type NoneType and we were unable to convert to int: \"None\" cannot be converted to an int"}
+...ignoring
+
+TASK [dump lock null] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'lock_timeout' is of type NoneType and we were unable to convert to int: \\\"None\\\" cannot be converted to an int\"}"
+}
+
+TASK [dict name] ***************************************************************
+[ERROR]: Task failed: Module failed: argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list
+Origin: <WORK>/playbook.yml:86:7
+
+84       debug: msg="{{ r_lock_null | to_json }}"
+85
+86     - name: dict name
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list"}
+...ignoring
+
+TASK [dump name dict] **********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"argument 'name' is of type dict and we were unable to convert to list: <class 'dict'> cannot be converted to a list\"}"
+}
+
+TASK [list state] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, installed, latest, present, removed, got: ['present']
+Origin: <WORK>/playbook.yml:96:7
+
+94       debug: msg="{{ r_name_dict | to_json }}"
+95
+96     - name: list state
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, installed, latest, present, removed, got: ['present']"}
+...ignoring
+
+TASK [dump state list] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, installed, latest, present, removed, got: ['present']\"}"
+}
+
+TASK [null state] **************************************************************
+[ERROR]: Task failed: Module failed: value of state must be one of: absent, installed, latest, present, removed, got: None
+Origin: <WORK>/playbook.yml:106:7
+
+104       debug: msg="{{ r_state_list | to_json }}"
+105
+106     - name: null state
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of state must be one of: absent, installed, latest, present, removed, got: None"}
+...ignoring
+
+TASK [dump state null] *********************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"value of state must be one of: absent, installed, latest, present, removed, got: None\"}"
+}
+
+TASK [space separated name] ****************************************************
+[ERROR]: Task failed: Module failed: It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages.
+Origin: <WORK>/playbook.yml:116:7
+
+114       debug: msg="{{ r_state_null | to_json }}"
+115
+116     - name: space separated name
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages."}
+...ignoring
+
+TASK [dump space] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"It appears that a space separated string of packages was passed in as an argument. To operate on several packages, pass a comma separated string of packages or a list of packages.\"}"
+}
+
+TASK [name and pkg alias both set] *********************************************
+[ERROR]: Task failed: Module failed: Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])
+Origin: <WORK>/playbook.yml:126:7
+
+124       debug: msg="{{ r_space | to_json }}"
+125
+126     - name: name and pkg alias both set
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])", "results": []}
+...ignoring
+
+TASK [dump alias] **************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"warnings\": [\"Both option name and its alias pkg are set.\"], \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])\", \"results\": []}"
+}
+
+TASK [nameless expire-cache alias update] **************************************
+[ERROR]: Task failed: Module failed: Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])
+Origin: <WORK>/playbook.yml:137:7
+
+135       debug: msg="{{ r_alias | to_json }}"
+136
+137     - name: nameless expire-cache alias update
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])", "results": []}
+...ignoring
+
+TASK [dump expire] *************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Could not import the dnf python module. Please install `python3-dnf` package. (attempted ['/usr/bin/python3', '/usr/libexec/platform-python', '/usr/bin/python3', '/usr/bin/python'])\", \"results\": []}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=28   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=14  
+
+[WARNING]: Both option name and its alias pkg are set.

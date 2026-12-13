@@ -1,0 +1,89 @@
+
+PLAY [target] ******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [andrewrothstein.docker_cli_plugin : Downloading << error 3 - 'docker_cli_plugin_mirror' is undefined >>/v<< error 4 - 'docker_cli_plugin_ver' is undefined >>/<< error 2 - 'docker_cli_plugin_name' is undefined >>-linux-<< error 1 - 'docker_cli_plugin_arch_map' is undefined >> to /usr/local/bin/<< error 5 - 'docker_cli_plugin_name' is undefined >>-<< error 6 - 'docker_cli_plugin_ver' is undefined >>] ***
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'checksum': 'docker_cli_plugin_checksums' is undefined
+
+Task failed.
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/tasks/main.yml:2:3
+
+1 ---
+2 - name: Downloading {{ docker_cli_plugin_url }} to {{ docker_cli_plugin_binary_install_exe }}
+    ^ column 3
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.get_url' failed.
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/tasks/main.yml:5:3
+
+3   become: '{{ docker_cli_plugin_escalate | bool }}'
+4   become_user: root
+5   ansible.builtin.get_url:
+    ^ column 3
+
+<<< caused by >>>
+
+Error while resolving value for 'checksum'.
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/tasks/main.yml:8:15
+
+6     url: '{{ docker_cli_plugin_url }}'
+7     dest: '{{ docker_cli_plugin_binary_install_exe }}'
+8     checksum: '{{ docker_cli_plugin_checksum }}'
+                ^ column 15
+
+<<< caused by >>>
+
+'docker_cli_plugin_checksums' is undefined
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/vars/main.yml:12:29
+
+10
+11 docker_cli_plugin_url: '{{ docker_cli_plugin_mirror }}/v{{ docker_cli_plugin_ver }}/{{ docker_cli_plugin_exe }}'
+12 docker_cli_plugin_checksum: '{{ docker_cli_plugin_checksums[docker_cli_plugin_ver][docker_cli_plugin_platform] }}'
+                               ^ column 29
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.get_url' failed: Error while resolving value for 'checksum': 'docker_cli_plugin_checksums' is undefined"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'docker_cli_plugin_arch_map' is undefined
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/vars/main.yml:3:25
+
+1 ---
+2 docker_cli_plugin_os: '{{ ansible_facts["system"] | lower }}'
+3 docker_cli_plugin_arch: '{{ docker_cli_plugin_arch_map[ansible_facts["architecture"]] }}'
+                          ^ column 25
+
+[WARNING]: Encountered 1 template error.
+error 2 - 'docker_cli_plugin_name' is undefined
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/vars/main.yml:6:24
+
+4
+5 docker_cli_plugin_platform: '{{ docker_cli_plugin_os }}-{{ docker_cli_plugin_arch }}'
+6 docker_cli_plugin_exe: >-
+                         ^ column 24
+
+[WARNING]: Encountered 2 template errors.
+error 3 - 'docker_cli_plugin_mirror' is undefined
+error 4 - 'docker_cli_plugin_ver' is undefined
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/vars/main.yml:11:24
+
+ 9   {{- docker_cli_plugin_platform }}
+10
+11 docker_cli_plugin_url: '{{ docker_cli_plugin_mirror }}/v{{ docker_cli_plugin_ver }}/{{ docker_cli_plugin_exe }}'
+                          ^ column 24
+
+[WARNING]: Encountered 2 template errors.
+error 5 - 'docker_cli_plugin_name' is undefined
+error 6 - 'docker_cli_plugin_ver' is undefined
+Origin: <WORK>/roles/andrewrothstein.docker_cli_plugin/vars/main.yml:17:39
+
+15 docker_cli_plugin_install_dir: '{{ docker_cli_plugin_install_dirs[docker_cli_plugin_persona] }}'
+16
+17 docker_cli_plugin_binary_install_exe: '{{ docker_cli_plugin_binary_install_dir }}/{{ docker_cli_plugin_name }}-{{ ...
+                                         ^ column 39
+

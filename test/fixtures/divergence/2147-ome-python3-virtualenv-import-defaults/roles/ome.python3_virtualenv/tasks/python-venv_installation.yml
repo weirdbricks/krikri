@@ -1,0 +1,7 @@
+# The role's first task verbatim (python-venv_installation.yml): its
+# `path:` chain is the one that went undefined. The tasks after it install
+# packages and pips into the venv, so they are trimmed.
+- name: python venv | check if the {{ env_name }} dir exists
+  stat:
+    path: "{{ virtualenv_basedir }}/{{ env_name }}"
+  register: venv_dir

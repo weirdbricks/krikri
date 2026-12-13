@@ -1,0 +1,56 @@
+# A copy: whose owner:/group: cannot be resolved registers basic.py's
+# fail_json(path=...) dict (issue #2555).
+#
+# set_owner_if_different fails with fail_json(path=..., msg=...), so the
+# module's own dict leads with `path` and _return_formatted's add_path_info
+# appends the stat block AFTER it. krikri appended the stat block first and
+# then path, which is visible in any registered result (to_json keeps
+# insertion order; only the -v dump sorts). Absolute dests here: a
+# RELATIVE dest is echoed as "./x" by real's _remote_expand_user and as
+# "x" by krikri, a separate divergence this case must not depend on.
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the source file
+      ansible.builtin.copy:
+        content: "owned\n"
+        dest: src.txt
+
+    # The failing copies below overwrite these, and atomic_move's
+    # keep_dest_attrs half keeps the dest's own mode - an explicit 0640
+    # here pins the mode the recorded failure reports, whatever the
+    # scratch directory's umask or default ACL is.
+    - name: Seed the destinations
+      ansible.builtin.copy:
+        content: "seed\n"
+        dest: "{{ playbook_dir }}/{{ item }}"
+        mode: '0640'
+      loop:
+        - owned.txt
+        - grouped.txt
+
+    - name: 'copy #1 unresolvable owner'
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/owned.txt"
+        owner: no-such-user-here
+      register: bad_owner
+      ignore_errors: true
+
+    - name: Dump the owner failure
+      ansible.builtin.debug:
+        msg: "{{ bad_owner | to_json }}"
+
+    - name: 'copy #2 unresolvable group'
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/src.txt"
+        dest: "{{ playbook_dir }}/grouped.txt"
+        group: no-such-group-here
+      register: bad_group
+      ignore_errors: true
+
+    - name: Dump the group failure
+      ansible.builtin.debug:
+        msg: "{{ bad_group | to_json }}"

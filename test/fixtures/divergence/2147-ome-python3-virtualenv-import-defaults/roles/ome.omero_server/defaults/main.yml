@@ -1,0 +1,3 @@
+# The line that sends the chain into ome.omero_common's defaults, where
+# Ansible finds it only because pre-tasks.yml imports that role.
+omero_server_basedir: "{{ omero_common_basedir }}/server"

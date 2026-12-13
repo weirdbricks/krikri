@@ -1,0 +1,34 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probelib] ****************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'warnings', 'ansible_facts', 'msg'] WARN=[\"Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered.\"] FACTS={'discovered_interpreter_python': '/usr/bin/python3.13'}"
+}
+
+TASK [command] *****************************************************************
+changed: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "C=['changed', 'failed', 'msg', 'rc', 'stdout', 'stderr', 'cmd', 'start', 'end', 'delta', 'stdout_lines', 'stderr_lines']"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [probelib] ****************************************************************
+ok: [localhost] => (item=1)
+ok: [localhost] => (item=2)
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "KEYS=['changed', 'failed', 'msg', 'results'] WARN=NONE I1=['changed', 'failed', 'msg', 'ansible_loop_var', 'item']"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

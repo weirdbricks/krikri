@@ -1,0 +1,16 @@
+
+PLAY [Repro issue 2366: buluma.ad_auth Join domain on a target without pexpect] ***
+
+TASK [buluma.ad_auth : Join domain] ********************************************
+[ERROR]: Task failed: Module failed: Failed to import the required Python library (pexpect) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter: No module named 'pexpect'
+Origin: <WORK>/roles/buluma.ad_auth/tasks/main.yml:2:3
+
+1 ---
+2 - name: Join domain
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Failed to import the required Python library (pexpect) on <HOST>'s Python /usr/bin/python3. Please read the module documentation and install it in the appropriate location. If the required library is installed, but Ansible is using the wrong Python interpreter, please consult the documentation on ansible_python_interpreter"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

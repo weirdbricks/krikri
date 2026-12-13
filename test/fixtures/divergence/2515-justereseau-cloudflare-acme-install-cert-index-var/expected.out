@@ -1,0 +1,20 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Grab the good issue result] **********************************************
+ok: [localhost]
+
+TASK [Install acme.sh certificate(s)] ******************************************
+[ERROR]: Task failed: Module failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:30:7
+
+28             - changed: false
+29
+30     - name: Install acme.sh certificate(s)
+         ^ column 7
+
+failed: [localhost] (item={'domain': 'acme.effenco.com', 'path': '/tmp/ssl/certs', 'name': 'acme', 'remove': False, 'force_issue': False, 'staging': False, 'debug': False, 'reload_command': 'service nginx restart'}) => {"ansible_index_var": "domains_index", "ansible_loop_var": "item", "changed": false, "changed_when_result": false, "cmd": ["./acme.sh", "--install-cert", "-d", "acme.effenco.com", "--key-file", "/tmp/ssl/certs/acme.effenco.com.key", "--fullchain-file", "/tmp/ssl/certs/acme.effenco.com.pem"], "delta": "<TIME>", "domains_index": 0, "end": "<TIME>", "failed_when_result": true, "failed_when_suppressed_exception": "(traceback unavailable)", "item": {"debug": false, "domain": "acme.effenco.com", "force_issue": false, "name": "acme", "path": "/tmp/ssl/certs", "reload_command": "service nginx restart", "remove": false, "staging": false}, "msg": "The command exited with a non-zero return code.", "rc": 1, "start": "<TIME>", "stderr": "[ERROR] The domain is not a cert name. You must use the cert name to specify the cert to install.\n[ERROR] Cannot find path under the acme.sh home directory.", "stderr_lines": ["[ERROR] The domain is not a cert name. You must use the cert name to specify the cert to install.", "[ERROR] Cannot find path under the acme.sh home directory."], "stdout": "", "stdout_lines": []}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

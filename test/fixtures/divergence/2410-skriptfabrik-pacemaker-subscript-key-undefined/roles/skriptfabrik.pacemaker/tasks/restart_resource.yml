@@ -1,0 +1,40 @@
+---
+- name: Determine primary node
+  ansible.builtin.import_tasks: cluster/determine_primary_node.yml
+
+- name: Restart resource
+  when: inventory_hostname == pacemaker_primary_server
+  any_errors_fatal: true
+  block:
+    - name: Fetch resource config
+      ansible.builtin.set_fact:
+        _resource: "{{ pacemaker_cluster_resources | selectattr('resource_id', 'equalto', resource_name) }}"
+
+    - name: Process with resource config
+      when: _resource | length
+      block:
+        - name: Get resource config
+          ansible.builtin.set_fact:
+            _resource: "{{ _resource | first }}"
+
+        - name: Run test command before restart
+          when: _resource.test_command is defined
+          ansible.builtin.command: "{{ _resource.test_command }}"
+          changed_when: false
+
+        - name: Cleanup resource status for {{ resource_name }}
+          tags:
+            - always
+          changed_when: false
+          ansible.builtin.command: pcs resource cleanup {{ _resource.resource_id }}
+
+        - name: Restart resource {{ resource_name }}
+          when: not ansible_check_mode
+          retries: 5
+          delay: 5
+          register: result
+          until: result.rc == 0
+          changed_when: result.rc != 0
+          tags:
+            - always
+          ansible.builtin.command: pcs resource restart {{ _resource.resource_id }}

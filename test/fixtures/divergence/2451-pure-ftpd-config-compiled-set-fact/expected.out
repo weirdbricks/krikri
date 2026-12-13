@@ -1,0 +1,123 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [pure_ftpd : Create the config directories.] ******************************
+changed: [localhost] => (item=out)
+changed: [localhost] => (item=out/conf)
+
+TASK [pure_ftpd : Upload Pure-FTPd global configuration file.] *****************
+changed: [localhost]
+
+TASK [pure_ftpd : Compile Pure-FTPd configurations.] ***************************
+ok: [localhost]
+
+TASK [pure_ftpd : include_tasks] ***********************************************
+skipping: [localhost]
+
+TASK [pure_ftpd : include_tasks] ***********************************************
+skipping: [localhost]
+
+TASK [pure_ftpd : include_tasks] ***********************************************
+skipping: [localhost]
+
+TASK [pure_ftpd : include_tasks] ***********************************************
+skipping: [localhost]
+
+TASK [pure_ftpd : Get current configuration.] **********************************
+ok: [localhost]
+
+TASK [pure_ftpd : Delete old configuration.] ***********************************
+skipping: [localhost] => (item=MaxClientsPerIP) 
+ok: [localhost] => (item=old2.conf)
+
+TASK [pure_ftpd : Write configuration.] ****************************************
+changed: [localhost] => (item={'key': 'AllowAnonymousFXP', 'value': 'no'})
+changed: [localhost] => (item={'key': 'AllowUserFXP', 'value': 'no'})
+changed: [localhost] => (item={'key': 'AltLog', 'value': 'clf:/var/log/pure-ftpd/transfer.log'})
+changed: [localhost] => (item={'key': 'AnonymousCanCreateDirs', 'value': 'no'})
+changed: [localhost] => (item={'key': 'AnonymousCantUpload', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'AnonymousOnly', 'value': 'no'})
+changed: [localhost] => (item={'key': 'AntiWarez', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'AutoRename', 'value': 'no'})
+changed: [localhost] => (item={'key': 'BrokenClientsCompatibility', 'value': 'no'})
+changed: [localhost] => (item={'key': 'ChrootEveryone', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'CreateHomeDir', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'CustomerProof', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'Daemonize', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'DisplayDotFiles', 'value': 'no'})
+changed: [localhost] => (item={'key': 'DontResolve', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'FSCharset', 'value': 'UTF-8'})
+changed: [localhost] => (item={'key': 'IPV4Only', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'KeepAllFiles', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'LimitRecursion', 'value': '2000 8'})
+changed: [localhost] => (item={'key': 'MaxClientsNumber', 'value': '10'})
+changed: [localhost] => (item={'key': 'MaxClientsPerIP', 'value': 8})
+changed: [localhost] => (item={'key': 'MaxDiskUsage', 'value': '80'})
+changed: [localhost] => (item={'key': 'MaxIdleTime', 'value': '15'})
+changed: [localhost] => (item={'key': 'MaxLoad', 'value': '4'})
+changed: [localhost] => (item={'key': 'MinUID', 'value': '1000'})
+changed: [localhost] => (item={'key': 'NoAnonymous', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'NoChmod', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'PAMAuthentication', 'value': 'no'})
+changed: [localhost] => (item={'key': 'PerUserLimits', 'value': '3 20'})
+changed: [localhost] => (item={'key': 'ProhibitDotFilesRead', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'ProhibitDotFilesWrite', 'value': 'yes'})
+changed: [localhost] => (item={'key': 'PureDB', 'value': '/etc/pure-ftpd/pureftpd.pdb'})
+changed: [localhost] => (item={'key': 'Quota', 'value': '2000 500'})
+changed: [localhost] => (item={'key': 'SyslogFacility', 'value': 'ftp'})
+changed: [localhost] => (item={'key': 'TLS', 'value': '0'})
+changed: [localhost] => (item={'key': 'Umask', 'value': '113 002'})
+changed: [localhost] => (item={'key': 'UnixAuthentication', 'value': 'no'})
+changed: [localhost] => (item={'key': 'VerboseLog', 'value': 'no'})
+
+RUNNING HANDLER [pure_ftpd : restart Pure-FTPd] ********************************
+ok: [localhost] => {
+    "msg": "restarting Pure-FTPd"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=8    changed=3    unreachable=0    failed=0    skipped=4    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/pure_ftpd/defaults/main.yml:40:20
+
+38   LimitRecursion: '2000 8'
+39   MaxClientsNumber: '10'
+40   MaxClientsPerIP: "{{ ansible_processor_cores }}"
+                      ^ column 20
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/pure_ftpd/tasks/configure.yml:51:9
+
+49     path: "{{ pureftpd_config_conf_dir }}/{{ item }}"
+50     state: absent
+51   when: pureftpd_config_compiled[item] is not defined
+           ^ column 9
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'invoke_lookup()': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+invoke_lookup()
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/pure_ftpd/templates/config.j2
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+
+[DEPRECATION WARNING]: While processing 'item': INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <unknown>
+
+item
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

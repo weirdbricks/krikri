@@ -1,0 +1,29 @@
+---
+# christiangda.awscli_configure's two template tasks, verbatim from
+# roles/christiangda.awscli_configure/tasks/main.yml apart from the
+# owner/group arguments and the play's `become: true` (the case runs as
+# whoever replays it, and the divergence is the deprecation trailer, not
+# permissions). The templates and vars/main.yml are the role's own files,
+# verbatim, so the warning's Origin points where real points.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    # The role's defaults/main.yml value.
+    awscliconf_files: ""
+  vars_files:
+    - vars/main.yml
+  tasks:
+    - name: Deploy "credentials" file using template
+      ansible.builtin.template:
+        src: templates/aws/credentials.j2
+        dest: credentials.out
+        mode: "0600"
+        force: true
+
+    - name: Deploy "config" file using template
+      ansible.builtin.template:
+        src: templates/aws/config.j2
+        dest: config.out
+        mode: "0600"
+        force: true

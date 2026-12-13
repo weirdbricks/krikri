@@ -1,0 +1,17 @@
+---
+# The task krikri-role-tester extracted from arillso.traefik; only the play is adapted
+# to run it against localhost (the round ran it against its testhost inventory).
+- hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: setup | create traefik directory
+      become: true
+      file:
+        path: '{{ item }}'
+        state: directory
+        owner: root
+        group: docker
+        mode: 0550
+      with_items:
+        - "{{ traefik_host_vol }}"

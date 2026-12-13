@@ -1,0 +1,17 @@
+---
+- name: 'Repro issue 2029: package_facts with an unusable apt manager'
+  hosts: local
+  gather_facts: false
+  # The round's Rocky 9 target has neither python3-apt nor an apt CLI. Both
+  # are replaced here for the MODULE process (and the /usr/bin/python3 respawn
+  # probe real runs from it): PYTHONPATH puts a stub `apt` ahead of the real
+  # bindings, and PATH keeps get_bin_path from finding apt/apt-get/aptitude -
+  # which is also why the warning is real's bare missing-library text rather
+  # than the "Found executable at <path>." variant.
+  environment:
+    PYTHONPATH: "{{ playbook_dir }}/poison"
+    PATH: "{{ playbook_dir }}/no-apt-bin"
+  tasks:
+    - name: Gather package facts
+      ansible.builtin.package_facts:
+        manager: apt

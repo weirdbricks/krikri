@@ -1,0 +1,26 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Gathering Facts] *********************************************************
+ok: [localhost]
+
+TASK [PowerDNS.pdns : Include OS-specific variables (generic to specific)] *****
+ok: [localhost] => (item=Debian.yml)
+skipping: [localhost] => (item=Linux Mint Debian Edition.yml) 
+skipping: [localhost] => (item=Debian-7.yml) 
+skipping: [localhost] => (item=Linux Mint Debian Edition-7.yml) 
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: INJECT_FACTS_AS_VARS default to `True` is deprecated, top-level facts will not be auto injected after the change. This feature will be removed from ansible-core version 2.24.
+Origin: <WORK>/roles/PowerDNS.pdns/tasks/main.yml:6:7
+
+4   ansible.builtin.include_vars: "{{ role_path }}/vars/{{ item }}"
+5   loop:
+6     - "{{ ansible_os_family }}.yml"
+        ^ column 7
+
+Use `ansible_facts["fact_name"]` (no `ansible_` prefix) instead.
+

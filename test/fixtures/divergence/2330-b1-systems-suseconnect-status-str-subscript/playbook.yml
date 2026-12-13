@@ -1,0 +1,36 @@
+---
+# Issue #2330: b1-systems.suseconnect's "Convert Registration Status Into
+# Usable Data Structure" (tasks/main.yml:36) in CHECK mode.
+#
+# The two tasks are the role's own (tasks/main.yml:31 and :36). In check mode
+# the `command` task is skipped, and ansible-core 2.21.6 still registers a
+# result for a skipped command - with `stdout: ""` (the module reports
+# "Command would have run if not in check mode" and exits skipped). Split into
+# items, that empty string loops ONCE with `item: ""`, so the set_fact's
+# `item['identifier']` subscripts a str and ansible fails arg finalization:
+# "object of type 'str' has no attribute 'identifier'".
+#
+# `suseconnect_status` is the role's default ({}); `suseconnect_binary` is the
+# role's default path, absent on the test host exactly as it was on the round's.
+- name: b1-systems.suseconnect registration status
+  hosts: localhost
+  gather_facts: false
+  vars:
+    suseconnect_binary: /usr/bin/SUSEConnect
+    suseconnect_status: {}
+  tasks:
+    - name: Save Registration Status Into Temp Var
+      command: "{{ suseconnect_binary }} -s"
+      register: _suseconnect_status
+      changed_when: False
+
+    - name: Convert Registration Status Into Usable Data Structure
+      set_fact:
+        suseconnect_status: "{{ suseconnect_status | combine( {
+          item['identifier']: {
+            'status': item['status'],
+            'version': item['version'],
+            'arch': item['arch']
+          }
+        } ) }}"
+      with_items: "{{ _suseconnect_status['stdout'] | default([]) }}"

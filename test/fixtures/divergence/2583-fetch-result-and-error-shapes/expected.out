@@ -1,0 +1,279 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [stage inputs] ************************************************************
+ok: [localhost]
+
+TASK [1 changed result] ********************************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "1 {\"changed\": true, \"failed\": false, \"md5sum\": \"b1946ac92492d2347c6235b4d2611184\", \"file\": \"<WORK>/work/src/f.txt\", \"dest\": \"<WORK>/work/tree/localhost<WORK>/work/src/f.txt\", \"remote_md5sum\": null, \"checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\", \"remote_checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\"}"
+}
+
+TASK [2 unchanged result] ******************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "2 {\"changed\": false, \"failed\": false, \"md5sum\": \"b1946ac92492d2347c6235b4d2611184\", \"file\": \"<WORK>/work/src/f.txt\", \"dest\": \"<WORK>/work/tree/localhost<WORK>/work/src/f.txt\", \"checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\"}"
+}
+
+TASK [3 directory src] *********************************************************
+[ERROR]: Task failed: Action failed: remote file is a directory, fetch cannot work on directories
+Origin: <WORK>/playbook.yml:71:7
+
+69     - ansible.builtin.debug: {msg: "2 {{ r | to_json }}"}
+70
+71     - name: 3 directory src
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "remote file is a directory, fetch cannot work on directories"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "3 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"remote file is a directory, fetch cannot work on directories\"}"
+}
+
+TASK [4 directory src ignored] *************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "4 {\"changed\": false, \"failed\": false, \"msg\": \"remote file is a directory, fetch cannot work on directories, not transferring, ignored\"}"
+}
+
+TASK [5 flat dest is an existing directory] ************************************
+[ERROR]: Task failed: dest is an existing directory, use a trailing slash if you want to fetch src into that directory
+Origin: <WORK>/playbook.yml:87:7
+
+85     - ansible.builtin.debug: {msg: "4 {{ r | to_json }}"}
+86
+87     - name: 5 flat dest is an existing directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "dest is an existing directory, use a trailing slash if you want to fetch src into that directory"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "5 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"dest is an existing directory, use a trailing slash if you want to fetch src into that directory\"}"
+}
+
+TASK [6 calculated dest is an existing directory] ******************************
+[ERROR]: Task failed: calculated dest '<WORK>/work/sub/sub' is an existing directory, use another path that does not point to an existing directory
+Origin: <WORK>/playbook.yml:96:7
+
+94     - ansible.builtin.debug: {msg: "5 {{ r | to_json }}"}
+95
+96     - name: 6 calculated dest is an existing directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "calculated dest '<WORK>/work/sub/sub' is an existing directory, use another path that does not point to an existing directory"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "6 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"calculated dest '<WORK>/work/sub/sub' is an existing directory, use another path that does not point to an existing directory\"}"
+}
+
+TASK [7 list src] **************************************************************
+[ERROR]: Task failed: Invalid type supplied for source option, it must be a string
+Origin: <WORK>/playbook.yml:105:7
+
+103     - ansible.builtin.debug: {msg: "6 {{ r | to_json }}"}
+104
+105     - name: 7 list src
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid type supplied for source option, it must be a string"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "7 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Invalid type supplied for source option, it must be a string\"}"
+}
+
+TASK [8 dict dest] *************************************************************
+[ERROR]: Task failed: Invalid type supplied for dest option, it must be a string
+Origin: <WORK>/playbook.yml:113:7
+
+111     - ansible.builtin.debug: {msg: "7 {{ r | to_json }}"}
+112
+113     - name: 8 dict dest
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid type supplied for dest option, it must be a string"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "8 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Invalid type supplied for dest option, it must be a string\"}"
+}
+
+TASK [9 missing src] ***********************************************************
+[ERROR]: Task failed: Module failed: File not found: <WORK>/work/src/nope.txt: [Errno 2] No such file or directory: '<WORK>/work/src/nope.txt'
+Origin: <WORK>/playbook.yml:121:7
+
+119     - ansible.builtin.debug: {msg: "8 {{ r | to_json }}"}
+120
+121     - name: 9 missing src
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "the remote file does not exist, not transferring, ignored"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "9 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"the remote file does not exist, not transferring, ignored\"}"
+}
+
+TASK [10 missing src ignored] **************************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "10 {\"changed\": false, \"failed\": false, \"msg\": \"the remote file does not exist, not transferring, ignored\", \"file\": \"<WORK>/work/src/nope.txt\"}"
+}
+
+TASK [11 unreadable src] *******************************************************
+[ERROR]: Task failed: Module failed: File is not readable: <WORK>/work/src/unreadable.txt: [Errno 13] Permission denied: '<WORK>/work/src/unreadable.txt'
+Origin: <WORK>/playbook.yml:137:7
+
+135     - ansible.builtin.debug: {msg: "10 {{ r | to_json }}"}
+136
+137     - name: 11 unreadable src
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "File is not readable: <WORK>/work/src/unreadable.txt"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "11 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"File is not readable: <WORK>/work/src/unreadable.txt\"}"
+}
+
+TASK [12 unreadable src ignored] ***********************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "12 {\"changed\": false, \"failed\": false, \"file\": \"<WORK>/work/src/unreadable.txt\"}"
+}
+
+TASK [13 unsearchable src parent] **********************************************
+[ERROR]: Task failed: Action failed: Failed to get information on remote file (<WORK>/work/locked/f.txt): Permission denied
+Origin: <WORK>/playbook.yml:153:7
+
+151     - ansible.builtin.debug: {msg: "12 {{ r | to_json }}"}
+152
+153     - name: 13 unsearchable src parent
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "file": "<WORK>/work/locked/f.txt", "msg": "Failed to get information on remote file (<WORK>/work/locked/f.txt): Permission denied"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "13 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Failed to get information on remote file (<WORK>/work/locked/f.txt): Permission denied\", \"file\": \"<WORK>/work/locked/f.txt\"}"
+}
+
+TASK [14 unsearchable src parent ignored] **************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "14 {\"changed\": false, \"failed\": false, \"msg\": \"Failed to get information on remote file (<WORK>/work/locked/f.txt): Permission denied, ignored\", \"file\": \"<WORK>/work/locked/f.txt\"}"
+}
+
+TASK [15 checksum mismatch] ****************************************************
+[ERROR]: Task failed: Action failed: checksum mismatch
+Origin: <WORK>/playbook.yml:169:7
+
+167     - ansible.builtin.debug: {msg: "14 {{ r | to_json }}"}
+168
+169     - name: 15 checksum mismatch
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "checksum": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "dest": "<WORK>/work/devnull", "file": "<WORK>/work/src/f.txt", "md5sum": "d41d8cd98f00b204e9800998ecf8427e", "msg": "checksum mismatch", "remote_checksum": "f572d396fae9206628714fb2ce00f72e94f2258f", "remote_md5sum": null}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "15 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"checksum mismatch\", \"md5sum\": \"d41d8cd98f00b204e9800998ecf8427e\", \"file\": \"<WORK>/work/src/f.txt\", \"dest\": \"<WORK>/work/devnull\", \"remote_md5sum\": null, \"checksum\": \"da39a3ee5e6b4b0d3255bfef95601890afd80709\", \"remote_checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\"}"
+}
+
+TASK [16 checksum mismatch ignored] ********************************************
+ok: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "16 {\"changed\": false, \"failed\": false, \"msg\": \"checksum mismatch\", \"failed_when_result\": false, \"failed_when_suppressed_exception\": \"(traceback unavailable)\", \"md5sum\": \"d41d8cd98f00b204e9800998ecf8427e\", \"file\": \"<WORK>/work/src/f.txt\", \"dest\": \"<WORK>/work/devnull\", \"remote_md5sum\": null, \"checksum\": \"da39a3ee5e6b4b0d3255bfef95601890afd80709\", \"remote_checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\"}"
+}
+
+TASK [17 checksum mismatch unvalidated] ****************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "17 {\"changed\": true, \"failed\": false, \"md5sum\": \"d41d8cd98f00b204e9800998ecf8427e\", \"file\": \"<WORK>/work/src/f.txt\", \"dest\": \"<WORK>/work/devnull\", \"remote_md5sum\": null, \"checksum\": \"da39a3ee5e6b4b0d3255bfef95601890afd80709\", \"remote_checksum\": \"f572d396fae9206628714fb2ce00f72e94f2258f\"}"
+}
+
+TASK [18 check mode] ***********************************************************
+skipping: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "18 {\"changed\": false, \"failed\": false, \"skipped\": true, \"msg\": \"check mode not (yet) supported for this module\"}"
+}
+
+TASK [19 unreadable existing dest] *********************************************
+[ERROR]: Task failed: Error while accessing the file '<WORK>/work/tree.txt': [Errno 13] Permission denied: '<WORK>/work/tree.txt'
+Origin: <WORK>/playbook.yml:204:7
+
+202     - ansible.builtin.debug: {msg: "18 {{ r | to_json }}"}
+203
+204     - name: 19 unreadable existing dest
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Error while accessing the file '<WORK>/work/tree.txt': [Errno 13] Permission denied: '<WORK>/work/tree.txt'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "19 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Error while accessing the file '<WORK>/work/tree.txt': [Errno 13] Permission denied: '<WORK>/work/tree.txt'\"}"
+}
+
+TASK [20 unwritable existing dest] *********************************************
+[ERROR]: Task failed: Failed to transfer file to '<WORK>/work/tree2.txt': [Errno 13] Permission denied: b'<WORK>/work/tree2.txt'
+Origin: <WORK>/playbook.yml:213:7
+
+211     - ansible.builtin.debug: {msg: "19 {{ r | to_json }}"}
+212
+213     - name: 20 unwritable existing dest
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Failed to transfer file to '<WORK>/work/tree2.txt': [Errno 13] Permission denied: b'<WORK>/work/tree2.txt'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "20 {\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"Task failed: Failed to transfer file to '<WORK>/work/tree2.txt': [Errno 13] Permission denied: b'<WORK>/work/tree2.txt'\"}"
+}
+
+TASK [21 failed_when over a missing src] ***************************************
+[ERROR]: Task failed: Module failed: A 'failed_when' expression evaluated to 'True'.
+Origin: <WORK>/playbook.yml:222:7
+
+220     - ansible.builtin.debug: {msg: "20 {{ r | to_json }}"}
+221
+222     - name: 21 failed_when over a missing src
+          ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "failed_when_result": true, "failed_when_suppressed_exception": "(traceback unavailable)", "msg": "the remote file does not exist, not transferring, ignored"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=40   changed=2    unreachable=0    failed=1    skipped=1    rescued=0    ignored=11  
+

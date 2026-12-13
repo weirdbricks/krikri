@@ -1,0 +1,13 @@
+---
+# The task from entercloudsuite.ansible_cfssl's
+# roles/entercloudsuite.ansible_cfssl/tasks/create_cert.yml (issue #2430) that
+# first diverged, copied verbatim: the role's other tasks in that file install
+# packages, create a directory tree under /etc/ssl and shell out to cfssl,
+# none of which a corpus case may do. The divergence is raised while the
+# loop's ITEMS render, before any module runs.
+- name: repro
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  roles:
+    - entercloudsuite.ansible_cfssl

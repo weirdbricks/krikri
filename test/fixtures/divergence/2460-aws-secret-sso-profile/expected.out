@@ -1,0 +1,33 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [ansible.builtin.debug] ***************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'amazon.aws.aws_secret' failed: Failed to retrieve secret: The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:4:7
+
+2   gather_facts: false
+3   tasks:
+4     - ansible.builtin.debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'amazon.aws.aws_secret' failed.
+Origin: <WORK>/playbook.yml:5:14
+
+3   tasks:
+4     - ansible.builtin.debug:
+5         msg: "{{ lookup('amazon.aws.aws_secret', 'does-not-exist', region='us-east-1', aws_profile='sso-fake', on_m...
+               ^ column 14
+
+<<< caused by >>>
+
+Failed to retrieve secret: The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile.
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'amazon.aws.aws_secret' failed: Failed to retrieve secret: The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

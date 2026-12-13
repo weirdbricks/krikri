@@ -1,0 +1,8 @@
+[ERROR]: 'become_pass' is not a valid attribute for a Block
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   tasks:
+ 9     - name: block with become_pass
+10       become_pass: sekrit
+         ^ column 7
+

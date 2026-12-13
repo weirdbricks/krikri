@@ -1,0 +1,84 @@
+
+PLAY [local] *******************************************************************
+
+TASK [a directory for the environment-variable path] ***************************
+changed: [localhost]
+
+TASK [a directory for the relative TMPDIR] *************************************
+changed: [localhost]
+
+TASK [create a file with an explicit empty prefix] *****************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "empty-prefix RND.emp"
+}
+
+TASK [create a file with a null prefix] ****************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "null-prefix RND.nul"
+}
+
+TASK [create a file with the default prefix] ***********************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "default-prefix ansible.RND.ctl"
+}
+
+TASK [a null path uses the default temporary directory] ************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "null-path <WORK>/envdir"
+}
+
+TASK [an empty path is the module's working directory] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "empty-path <WORK>"
+}
+
+TASK [$VAR in path expands from the task environment] **************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "dollar-path <WORK>/envdir/sub"
+}
+
+TASK [${VAR} in path expands from the task environment] ************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "braced-path <WORK>/envdir/sub"
+}
+
+TASK [a relative TMPDIR is made absolute] **************************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "relative-tmpdir <WORK>/reltmp"
+}
+
+TASK [a TMPDIR that does not exist is skipped] *********************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "msg": "missing-tmpdir /tmp"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=20   changed=11   unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

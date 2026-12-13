@@ -1,0 +1,15 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [seed the destination the role's unarchive extracts into] *****************
+changed: [localhost]
+
+TASK [EL Family | Extract vagrant archive (cold run)] **************************
+changed: [localhost]
+
+TASK [EL Family | Extract vagrant archive] *************************************
+ok: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

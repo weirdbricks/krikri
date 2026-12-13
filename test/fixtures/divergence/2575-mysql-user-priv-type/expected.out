@@ -1,0 +1,54 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [priv as an int] **********************************************************
+[ERROR]: Task failed: Module failed: priv parameter must be str or dict but <class 'int'> was passed
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: priv as an int
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "priv parameter must be str or dict but <class 'int'> was passed"}
+...ignoring
+
+TASK [priv as a list of strings] ***********************************************
+[ERROR]: Task failed: Module failed: priv parameter must be str or dict but <class 'list'> was passed
+Origin: <WORK>/playbook.yml:18:7
+
+16       ignore_errors: true
+17
+18     - name: priv as a list of strings
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "priv parameter must be str or dict but <class 'list'> was passed"}
+...ignoring
+
+TASK [priv as a bool] **********************************************************
+[ERROR]: Task failed: Module failed: priv parameter must be str or dict but <class 'bool'> was passed
+Origin: <WORK>/playbook.yml:28:7
+
+26       ignore_errors: true
+27
+28     - name: priv as a bool
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "priv parameter must be str or dict but <class 'bool'> was passed"}
+...ignoring
+
+TASK [a string priv still connects] ********************************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: a string priv still connects
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+

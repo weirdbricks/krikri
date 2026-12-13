@@ -1,0 +1,38 @@
+---
+# Issue #2367: darkwizard242.vagrant's "EL Family | Extract vagrant archive"
+# (tasks/install_el.yml:15) - the task the round's EL branch ran twice, where
+# the warm rerun reported ok on real ansible and changed on krikri.
+#
+# The role's src: names the archive its own get_url task downloads into /tmp;
+# this case ships a stand-in archive carrying the role's two member names and
+# the real release zip's own DOS timestamps (2025-08-21, inside the pinned
+# TZ's DST window - see NOTES.md and env.txt). owner:/group: are dropped: the
+# round ran as root, so `root:root` was already what extraction produced,
+# while a case runs as the invoking user, and real's ownership clause is not
+# what diverged.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    vagrant_app: vagrant
+    vagrant_version: 2.4.9
+    vagrant_dl_loc: "{{ playbook_dir }}"
+    vagrant_bin_path: "{{ playbook_dir }}/bin"
+  tasks:
+    - name: seed the destination the role's unarchive extracts into
+      ansible.builtin.file:
+        path: "{{ vagrant_bin_path }}"
+        state: directory
+
+    - name: EL Family | Extract {{ vagrant_app }} archive (cold run)
+      ansible.builtin.unarchive:
+        src: "{{ vagrant_dl_loc }}/{{ vagrant_app }}_{{ vagrant_version }}_linux_amd64.zip"
+        dest: "{{ vagrant_bin_path }}"
+        mode: "0755"
+        remote_src: true
+
+    - name: EL Family | Extract {{ vagrant_app }} archive
+      ansible.builtin.unarchive:
+        src: "{{ vagrant_dl_loc }}/{{ vagrant_app }}_{{ vagrant_version }}_linux_amd64.zip"
+        dest: "{{ vagrant_bin_path }}"
+        mode: "0755"
+        remote_src: true

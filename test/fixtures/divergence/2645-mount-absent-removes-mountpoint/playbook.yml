@@ -1,0 +1,32 @@
+---
+# issue #2645: state: absent removes the mount point directory once the fstab
+# entry is gone (mount.py's `if os.path.exists(name): os.rmdir(name)`), mounted
+# or not. krikri never removed it, so a later task saw the directory still
+# there.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Create the mount point directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/mountpoint"
+        state: directory
+        mode: '0755'
+    - name: Seed its fstab entry
+      ansible.builtin.copy:
+        content: "tmpfs {{ playbook_dir }}/mountpoint tmpfs defaults 0 0\n"
+        dest: ./fstab
+        mode: '0644'
+    - name: Mount absent
+      ansible.posix.mount:
+        path: "{{ playbook_dir }}/mountpoint"
+        fstab: ./fstab
+        state: absent
+      register: absent
+    - name: Stat the mount point
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/mountpoint"
+      register: after
+    - name: Show the results
+      ansible.builtin.debug:
+        msg: "changed={{ absent.changed }} directory_exists={{ after.stat.exists }}"

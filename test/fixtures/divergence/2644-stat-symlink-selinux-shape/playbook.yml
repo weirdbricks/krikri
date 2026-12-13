@@ -1,0 +1,63 @@
+# krikri-playbook-generator seed=1795959409 - the shape of the round's own
+# 'Stat #25.0' task (000025-multi-stat-chaos.yml, issue #2644), then the two
+# stat result shapes the review found divergent on current main. See
+# NOTES.md.
+---
+- name: 'Krikri-playbook-generator: multi-task #25'
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kpg_work: '{{ playbook_dir }}/kpg-work'
+  tasks:
+    - name: Kpg seed stat fixture directory
+      ansible.builtin.file:
+        path: '{{ kpg_work }}'
+        state: directory
+        mode: '0755'
+      check_mode: false
+    - name: Kpg seed stat fixture file
+      ansible.builtin.copy:
+        content: kpg stat fixture
+        dest: '{{ kpg_work }}/existing.txt'
+        mode: '0644'
+      check_mode: false
+    - name: Kpg seed stat fixture symlink
+      ansible.builtin.file:
+        src: '{{ kpg_work }}/existing.txt'
+        dest: '{{ kpg_work }}/link.txt'
+        state: link
+      check_mode: false
+    - name: 'Stat #25.0'
+      ansible.builtin.stat:
+        get_selinux_context: false
+        path: '{{ kpg_work }}/existing.txt'
+      register: kpg_task_0
+      ignore_errors: true
+      notify: Kpg handler
+    - name: Kpg stat keys
+      ansible.builtin.debug:
+        msg: '{{ kpg_task_0.stat.keys() | list | to_json }}'
+- name: 'Krikri-playbook-generator: stat result shapes #2644'
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    kpg_work: '{{ playbook_dir }}/kpg-work'
+  tasks:
+    - name: 'Stat #2644.0 symlink keys and selinux context'
+      ansible.builtin.stat:
+        get_selinux_context: true
+        path: '{{ kpg_work }}/link.txt'
+      register: kpg_symlink
+      ignore_errors: true
+    - name: Dump symlink keys
+      ansible.builtin.debug:
+        msg: '{{ kpg_symlink.stat.keys() | list | to_json }}'
+    - name: Dump selinux context
+      ansible.builtin.debug:
+        msg: '{{ kpg_symlink.stat.selinux_context | to_json }}'
+  handlers:
+    - name: Kpg handler
+      ansible.builtin.debug:
+        msg: kpg multi-task handler ran

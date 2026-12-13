@@ -1,0 +1,17 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [Add cron entries] ********************************************************
+[ERROR]: Task failed: Module failed: Failed to find required executable "crontab" in paths: <WORK>/emptybin:/sbin:/usr/sbin:/usr/local/sbin
+Origin: <WORK>/playbook.yml:28:7
+
+26           weekday: "*"
+27   tasks:
+28     - name: Add cron entries
+         ^ column 7
+
+failed: [localhost] (item=(censored due to no_log)) => {"censored": "the output has been hidden due to the fact that 'no_log: true' was specified for this result", "changed": false}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

@@ -1,0 +1,26 @@
+# The failing tasks of usegalaxy_eu.htcondor's tasks/latest.yml, copied
+# verbatim; only the variable the role's defaults supply is inlined.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    condor_minimal_version: 10.2.0
+  tasks:
+    - name: Check for existing HTCondor installation
+      ansible.builtin.shell: |
+        set -o pipefail #
+        /usr/bin/condor_version | head -n 1 | cut -d ' ' -f2
+      register: condor_installed_version
+      ignore_errors: true
+
+    - name: Set old version
+      ansible.builtin.set_fact:
+        old_version: false
+
+    - name: Set old_version variable
+      block:
+        - name: Check if version is older than minimal
+          ansible.builtin.set_fact:
+            old_version: true
+          when: (condor_installed_version.stdout is version(condor_minimal_version, '<'))
+
+      when: condor_installed_version.stdout

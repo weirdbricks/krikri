@@ -1,0 +1,24 @@
+---
+# The role's own tasks/version.yml "Determine 'latest' version release"
+# block, inside `when: vaultwarden_version == "latest"`
+# (roles/jenstimmerman.vaultwarden/tasks/version.yml). Both `uri:` tasks that
+# fetch the release metadata are replaced by the `content` the second one
+# registers: their HTTP responses are input, not part of the bug, and a corpus
+# case may not reach the network.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    vaultwarden_webvault_remote_metadata:
+      content: "vault_version: \"v2026.10.1\"\nrepositories: {}\n"
+  tasks:
+    - name: "Set fact latest vaultwarden webvault release"
+      ansible.builtin.set_fact:
+        vaultwarden_webvault_remote_version: "{{ vaultwarden_webvault_remote_metadata.content |
+        regex_search('vault_version: [^\n]*') | regex_replace('.*\"([^\"]+)\".*', '\\1') }}"
+      when: not ansible_check_mode
+
+    - name: "Print latest vaultwarden webvault release"
+      ansible.builtin.debug:
+        msg: "{{ vaultwarden_webvault_remote_version }}"
+      when: not ansible_check_mode

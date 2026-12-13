@@ -1,0 +1,35 @@
+---
+# The failing task from buluma.mysql's handlers/main.yml (issue #2076, round
+# 29933815): its "Set root password" handler creates root with the role's
+# password. The YAML is the role's own, with only two adaptations - the
+# password is a literal instead of `{{ mysql_root_password }}`, and the
+# connection is a UNIX socket served by serve_maria.py instead of the role's
+# mysqld.
+#
+# Why a fake session: the divergence is the module's OWN MariaDB detection
+# (ansible.mysql's module_utils/user.py asks get_server_implementation from
+# user_add/user_mod and module.warn()s when SELECT VERSION() says MariaDB), so
+# the case only needs a server whose version string says MariaDB and whose
+# mysql.user has no such account. The corpus has no MariaDB, and a fixed TCP
+# port would collide across parallel shards; the helper writes its socket path
+# into the scratch tree, which also keeps the path out of the transcript.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: serve one MariaDB-shaped session on a UNIX socket
+      ansible.builtin.shell: |
+        setsid python3 {{ playbook_dir }}/serve_maria.py {{ playbook_dir }}/serve.path >/dev/null 2>&1 </dev/null &
+        for i in $(seq 1 200); do [ -s {{ playbook_dir }}/serve.path ] && break; sleep 0.05; done
+        cat {{ playbook_dir }}/serve.path
+      changed_when: false
+      register: served
+
+    - name: Set root password
+      ansible.mysql.mysql_user:
+        login_unix_socket: "{{ served.stdout | trim }}"
+        login_user: root
+        login_password: ""
+        name: root
+        password: krikri-2076-pass
+        state: present

@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Install pip] *************************************************************
+[ERROR]: Task failed: Action failed: No package matching 'python-pip' is available
+Origin: <WORK>/playbook.yml:18:7
+
+16     do_api_token: fake-token
+17   tasks:
+18     - name: Install pip
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'python-pip' is available"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=0    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.
+[DEPRECATION WARNING]: community.digitalocean.digital_ocean has been deprecated. see plugin documentation for details. This feature will be removed from collection 'community.digitalocean' version 2.0.0.
+Origin: <unknown>
+
+community.digitalocean.digital_ocean
+
