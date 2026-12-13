@@ -1,0 +1,102 @@
+- hosts: localhost
+  gather_facts: false
+  # Issue #2578's offline half: the connection-parameter shapes real's
+  # mysql_connect/mysql_variables build before any server is involved.
+  # Every connection goes to 127.0.0.1:33399, where nothing listens, so
+  # the wrapper text is the only variable. No live MySQL is needed.
+  #
+  # - config_file is type='path': AnsibleModule runs
+  #   os.path.expanduser(os.path.expandvars(...)) over it, so "$HOME/x"
+  #   is expanded before os.path.exists decides the wrapper branch.
+  # - login_unix_socket: "" is falsy to mysql_connect and login_host: ""
+  #   is falsy to PyMySQL's `host or "localhost"`, so both keep dialling
+  #   TCP instead of opening "" as a socket / resolving "" as a host.
+  # - PyMySQL builds its TLS context (opening ca/cert/key) inside
+  #   Connection.__init__, BEFORE the socket dial, so absent material
+  #   fails with the bare OSError text; a lone client_key is never opened.
+  vars:
+    closed: &closed
+      login_host: 127.0.0.1
+      login_port: 33399
+      login_user: dbuser
+      login_password: s3cretpass
+  tasks:
+    - name: config_file through an absolute $HOME that does not exist
+      community.mysql.mysql_variables:
+        variable: max_connections
+        config_file: "$HOME/missing-krikri.cnf"
+        <<: *closed
+      ignore_errors: true
+
+    - name: config_file through ${HOME} naming an existing option file
+      community.mysql.mysql_variables:
+        variable: max_connections
+        config_file: "${HOME}/present.cnf"
+        <<: *closed
+      ignore_errors: true
+
+    - name: config_file with an undefined variable name is left verbatim
+      community.mysql.mysql_variables:
+        variable: max_connections
+        config_file: "$KRIKRI_UNDEFINED_CNF/x.cnf"
+        <<: *closed
+      ignore_errors: true
+
+    - name: empty login_unix_socket keeps the TCP dial
+      community.mysql.mysql_variables:
+        variable: max_connections
+        login_unix_socket: ""
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    - name: empty login_host dials localhost
+      community.mysql.mysql_variables:
+        variable: max_connections
+        login_host: ""
+        login_port: 33399
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    - name: absent ca_cert fails while PyMySQL loads its TLS context
+      community.mysql.mysql_variables:
+        variable: max_connections
+        ca_cert: "$HOME/missing-ca.pem"
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    - name: a directory as ca_cert is EISDIR, not a dial
+      community.mysql.mysql_variables:
+        variable: max_connections
+        ca_cert: "$HOME"
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    - name: absent client_cert (ssl_cert alias) fails the same way
+      community.mysql.mysql_variables:
+        variable: max_connections
+        ssl_cert: "$HOME/missing-cert.pem"
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    # PyMySQL opens the TLS material before its own connect_timeout range
+    # check, so the file error wins over the range message here.
+    - name: absent ca_cert with connect_timeout 0 reports the file error
+      community.mysql.mysql_variables:
+        variable: max_connections
+        ca_cert: "$HOME/missing-ca.pem"
+        connect_timeout: 0
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true
+
+    - name: a lone client_key is never opened, so the dial happens
+      community.mysql.mysql_variables:
+        variable: max_connections
+        client_key: "$HOME/missing-key.pem"
+        <<: *closed
+        config_file: /nonexistent/krikri.cnf
+      ignore_errors: true

@@ -51,46 +51,75 @@ module Krikri
       ER_NO_SUCH_TABLE        = 1146
       ER_NO_SUCH_GRANT        = 1141
       ER_PLUGIN_IS_NOT_LOADED = 1524
-      ER_PASSWORD_FORMAT      = 1827
+      # The SET GLOBAL/PERSIST rejections mysql_variables' setvariable
+      # puts in its msg as str(OperationalError); live-verified on MySQL
+      # 8.4 (a session-only variable, a wrong value, a wrong type and a
+      # read-only variable).
+      ER_LOCAL_VARIABLE      = 1228
+      ER_WRONG_VALUE_FOR_VAR = 1231
+      ER_WRONG_TYPE_FOR_VAR  = 1232
+      ER_GLOBAL_LOCAL_VAR    = 1238
+      ER_PASSWORD_FORMAT     = 1827
 
       # pymysql's str(Exception) for a server error: "(<errno>, \"<server
       # message>\")" - what to_native(e) renders inside every
       # community.mysql fail_json. nil when the message is not one whose
       # errno can be reconstructed deterministically.
       def self.pymysql_error(message : String) : String?
-        errno = case message
-                when /\AAccess denied for user '.+'@'.+' to database '.+'\z/
-                  ER_DBACCESS_DENIED
-                when /\AAccess denied for user '.+'@'.+' \(using password: (?:YES|NO)\)\z/
-                  ER_ACCESS_DENIED
-                when /\AAccess denied for user '.+'@'.+'\z/
-                  # No "(using password: ...)" suffix: the account's plugin
-                  # refused the password path outright (auth_socket and
-                  # friends), which the server reports as 1698 - live on
-                  # MariaDB's dual-auth root@localhost.
-                  ER_ACCESS_DENIED_NO_PW
-                when /\AUnknown database '.+'\z/
-                  ER_BAD_DB
-                when /\AYou have an error in your SQL syntax; /
-                  ER_PARSE
-                when /\AUnknown character set: '.+'\z/
-                  ER_UNKNOWN_CHARSET
-                when /\ATable '.+' doesn't exist\z/
-                  ER_NO_SUCH_TABLE
-                when /\AThe password hash doesn't have the expected format\.\z/
-                  ER_PASSWORD_FORMAT
-                when /\AThere is no such grant defined for user '.+' on host '.+'\z/
-                  # MySQL 8.4 (unlike 8.0) rejects a bare `REVOKE GRANT
-                  # OPTION ON db.*` with this even when the account holds
-                  # the option - where real's own privilege handling hits
-                  # the same server rejection and fails the task
-                  # (live-verified both servers).
-                  ER_NO_SUCH_GRANT
-                when /\APlugin '.+' is not loaded\z/
-                  ER_PLUGIN_IS_NOT_LOADED
-                end
+        errno = connection_errno(message) || statement_errno(message)
         return nil unless errno
         "(#{errno}, #{python_str_repr(message)})"
+      end
+
+      # The errnos the mysql_* connect handshake and login paths raise.
+      private def self.connection_errno(message : String) : Int32?
+        case message
+        when /\AAccess denied for user '.+'@'.+' to database '.+'\z/
+          ER_DBACCESS_DENIED
+        when /\AAccess denied for user '.+'@'.+' \(using password: (?:YES|NO)\)\z/
+          ER_ACCESS_DENIED
+        when /\AAccess denied for user '.+'@'.+'\z/
+          # No "(using password: ...)" suffix: the account's plugin
+          # refused the password path outright (auth_socket and
+          # friends), which the server reports as 1698 - live on
+          # MariaDB's dual-auth root@localhost.
+          ER_ACCESS_DENIED_NO_PW
+        when /\AUnknown database '.+'\z/
+          ER_BAD_DB
+        when /\AUnknown character set: '.+'\z/
+          ER_UNKNOWN_CHARSET
+        when /\ATable '.+' doesn't exist\z/
+          ER_NO_SUCH_TABLE
+        when /\AThe password hash doesn't have the expected format\.\z/
+          ER_PASSWORD_FORMAT
+        when /\AThere is no such grant defined for user '.+' on host '.+'\z/
+          # MySQL 8.4 (unlike 8.0) rejects a bare `REVOKE GRANT
+          # OPTION ON db.*` with this even when the account holds
+          # the option - where real's own privilege handling hits
+          # the same server rejection and fails the task
+          # (live-verified both servers).
+          ER_NO_SUCH_GRANT
+        when /\APlugin '.+' is not loaded\z/
+          ER_PLUGIN_IS_NOT_LOADED
+        end
+      end
+
+      # The errnos a statement raised mid-session can carry (mysql_variables
+      # puts str(OperationalError) in its msg, so a failed SET's own text is
+      # the whole message).
+      private def self.statement_errno(message : String) : Int32?
+        case message
+        when /\AYou have an error in your SQL syntax; /
+          ER_PARSE
+        when /\AVariable '.+' is a SESSION variable and can't be used with SET (?:GLOBAL|PERSIST|PERSIST_ONLY)\z/
+          ER_LOCAL_VARIABLE
+        when /\AVariable '.+' can't be set to the value of '.+'\z/
+          ER_WRONG_VALUE_FOR_VAR
+        when /\AIncorrect argument type to variable '.+'\z/
+          ER_WRONG_TYPE_FOR_VAR
+        when /\AVariable '.+' is a read only variable\z/
+          ER_GLOBAL_LOCAL_VAR
+        end
       end
 
       # Python's repr of a str, the quoting pymysql's tuple form carries:

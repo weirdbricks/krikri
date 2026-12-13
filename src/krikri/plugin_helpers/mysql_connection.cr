@@ -382,7 +382,12 @@ module Krikri
       # (no local server socket at a known location), we keep the TCP
       # behavior so a pure-TCP server still connects.
       def self.resolve_socket(unix_socket : String?, host : String?, defs : NamedTuple(user: String?, password: String?, socket: String?), exists : String -> Bool = ->(path : String) { File.exists?(path) }) : String?
-        return unix_socket if unix_socket
+        # mysql_connect tests `if module.params['login_unix_socket']:` -
+        # Python truthiness, so an empty string is no socket at all and
+        # the driver's own defaults (the option file's socket, else the
+        # host/port) apply. Treating "" as a path made the shard try to
+        # open the empty filename ("[Errno 2] No such file or directory").
+        return unix_socket if unix_socket && !unix_socket.empty?
 
         localhost = host.nil? || host == "localhost"
         return defs[:socket] if localhost && defs[:socket]
@@ -474,7 +479,9 @@ module Krikri
         exists : String -> Bool = ->(path : String) { File.exists?(path) },
         tcp_errno : String, String -> Int32? = ->(host : String, port : String) { tcp_connect_errno(host, port) },
       ) : String?
-        host = login_host || "localhost"
+        # Python truthiness throughout: PyMySQL's `host or "localhost"`
+        # and mysql_connect's `if module.params['login_unix_socket']:`.
+        host = login_host.presence || "localhost"
         return tcp_timeout_detail(host) if connect_timed_out && !mysqldb
         socket = error_dial_socket(login_host, login_unix_socket, config_file, os_family, mysqldb, exists)
         return socket_failure_detail(socket, host, mysqldb, exists) if socket
@@ -497,7 +504,7 @@ module Krikri
         mysqldb : Bool,
         exists : String -> Bool,
       ) : String?
-        return login_unix_socket if login_unix_socket
+        return login_unix_socket if login_unix_socket && !login_unix_socket.empty?
         return nil unless login_host.nil? || login_host == "localhost"
 
         socket = option_file_defaults(config_file)[:socket]
@@ -559,12 +566,47 @@ module Krikri
       end
 
       # Ansible declares `config_file` with type='path', so AnsibleModule runs
-      # os.path.expanduser over it - the "~/.my.cnf" default included - before
-      # the module body ever sees it: every message real builds from it shows
-      # the expanded path, never a literal "~".
+      # os.path.expanduser(os.path.expandvars(...)) over it - the
+      # "~/.my.cnf" default included - before the module body ever sees it:
+      # every message real builds from it shows the expanded path, never a
+      # literal "~" or "$HOME" (live-verified: "$HOME/x.cnf" is reported
+      # as "/home/<user>/x.cnf").
       def self.option_file_display(config_file : String?) : String
-        raw = config_file || DEFAULT_OPTION_FILE
-        raw.starts_with?("~") ? raw.sub("~", ENV["HOME"]? || raw) : raw
+        expand_path(config_file || DEFAULT_OPTION_FILE)
+      end
+
+      # Ansible's path-type conversion: os.path.expandvars, then
+      # os.path.expanduser. `$name`/`${name}` come from the process
+      # environment and an undefined name is left verbatim, exactly like
+      # BasePlugin#expand_dollar_vars.
+      def self.expand_path(path : String) : String
+        expand_tilde(expand_env_vars(path))
+      end
+
+      def self.expand_env_vars(path : String) : String
+        String.build do |expanded|
+          pos = 0
+          path.scan(/\$(\{(\w+)\}|(\w+))/) do |match|
+            expanded << path[pos...match.begin(0)]
+            name = match[2]? || match[3]?
+            expanded << ((name && ENV[name]?) || match[0])
+            pos = match.end(0)
+          end
+          expanded << path[pos..]
+        end
+      end
+
+      def self.expand_tilde(path : String) : String
+        return path unless path.starts_with?('~')
+
+        rest = path[1..]
+        username, _, remainder = rest.partition('/')
+        home = if username.empty?
+                 ENV["HOME"]? || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
+               else
+                 System::User.find_by?(name: username).try(&.home_directory)
+               end
+        home ? File.join(home, remainder) : path
       end
 
       # #connect_error_detail fed from a plugin's raw task params - the ones
@@ -736,7 +778,10 @@ module Krikri
         if socket
           URI.new(scheme: "mysql", path: socket)
         else
-          URI.new(scheme: "mysql", host: host || "localhost", port: wire_port(port))
+          # PyMySQL's `self.host = host or "localhost"`: an empty login_host
+          # is falsy there, so it dials localhost (and names it in its error
+          # text) where an empty URI host becomes getaddrinfo's EAI_NONAME.
+          URI.new(scheme: "mysql", host: host.presence || "localhost", port: wire_port(port))
         end
       end
 
@@ -755,9 +800,11 @@ module Krikri
         client_key : String? = nil
 
       def self.tls_options(params : Hash(String, String)) : TlsOptions
-        ca_cert = params["ca_cert"]?.presence || params["ssl_ca"]?.presence
-        client_cert = params["client_cert"]?.presence || params["ssl_cert"]?.presence
-        client_key = params["client_key"]?.presence || params["ssl_key"]?.presence
+        # Ansible's path type already ran expandvars+expanduser on these
+        # before the module handed them to PyMySQL.
+        ca_cert = (params["ca_cert"]?.presence || params["ssl_ca"]?.presence).try { |path| expand_path(path) }
+        client_cert = (params["client_cert"]?.presence || params["ssl_cert"]?.presence).try { |path| expand_path(path) }
+        client_key = (params["client_key"]?.presence || params["ssl_key"]?.presence).try { |path| expand_path(path) }
         check_hostname = params["check_hostname"]?.presence
         no_hostname_check = check_hostname.try(&.downcase).in?("false", "no", "0", "off")
 
@@ -771,6 +818,41 @@ module Krikri
           end
 
         TlsOptions.new(mode, ca_cert, client_cert, client_key)
+      end
+
+      # PyMySQL's _create_ssl_ctx opens the TLS material inside
+      # Connection.__init__, i.e. BEFORE its socket dial: a missing ca or
+      # client cert fails the task with the bare OSError text ("[Errno 2]
+      # No such file or directory"), never a connection refusal
+      # (live-verified on PyMySQL 2.2.8 / MySQL 8.4). A lone client_key is
+      # never opened - load_cert_chain only runs when a cert is given, and
+      # then opens the key after the cert. Returns that text, or nil when
+      # every file PyMySQL would open can be read.
+      def self.tls_file_error(tls : TlsOptions) : String?
+        if ca = tls.ca_cert
+          if error = file_read_error(ca)
+            return error
+          end
+        end
+        if cert = tls.client_cert
+          if error = file_read_error(cert)
+            return error
+          end
+          if key = tls.client_key
+            if error = file_read_error(key)
+              return error
+            end
+          end
+        end
+        nil
+      end
+
+      private def self.file_read_error(path : String) : String?
+        File.open(path, "r") { |file| file.read_byte }
+        nil
+      rescue ex : File::Error | IO::Error
+        errno = ex.os_error
+        "[Errno #{errno.try(&.value)}] #{errno.try(&.message)}"
       end
 
       def self.build_uri(
@@ -803,8 +885,7 @@ module Krikri
         # authenticates as an empty-string username instead ("Access
         # denied for user ''@'localhost'") - not "no username", a
         # *different*, wrong username.
-        uri.user = user || defs[:user] || ENV["USER"]? || "root"
-        uri.password = password || defs[:password] if password || defs[:password]
+        uri.user, uri.password = credentials(user, password, defs)
 
         # The shard's own default (ssl-mode=preferred) is not used: its
         # Preferred mode does not fall back to plaintext when a server
@@ -841,6 +922,21 @@ module Krikri
         uri.query = query_params.to_s
 
         uri.to_s
+      end
+
+      # PyMySQL's read_default_file helper is `_config(key, arg): if arg
+      # ... else cfg.get(...)`, so an empty login_user/login_password
+      # falls back to the option file's value, and only then to its own
+      # defaults (DEFAULT_USER for user, b"" for password). Explicit ""
+      # therefore behaves as absent rather than as the empty string.
+      private def self.credentials(user : String?, password : String?, defs : NamedTuple(user: String?, password: String?, socket: String?)) : {String, String?}
+        resolved_user = if user && !user.empty?
+                          user
+                        else
+                          defs[:user].presence || ENV["USER"]? || "root"
+                        end
+        resolved_password = (password || "").presence || defs[:password].presence
+        {resolved_user, resolved_password}
       end
 
       # The connect_timeout the module's argument spec threads into
@@ -898,7 +994,7 @@ module Krikri
 
         begin
           path = resolve_option_file_path(config_file)
-          return empty if path.nil? || !File.exists?(path)
+          return empty unless File.exists?(path)
 
           client = read_client_section(path)
         rescue
@@ -911,23 +1007,13 @@ module Krikri
       end
 
       # Resolves a config_file path to an absolute path, expanding a leading
-      # `~` the same way Python's os.path.expanduser does (Ansible's
+      # `$VAR` and `~` the way Python's
+      # os.path.expanduser(os.path.expandvars(...)) does (Ansible's
       # path-type params pass through that before any existence check).
-      # Crystal's own File.expand_path does NOT expand `~` (it treats it as a
-      # literal relative component), which is why this hand-rolls the tilde
-      # expansion exactly like BasePlugin#expand_tilde does.
-      def self.resolve_option_file_path(config_file : String) : String?
-        path = config_file.strip
-        return path unless path.starts_with?('~')
-
-        rest = path[1..]
-        username, _, remainder = rest.partition('/')
-        home = if username.empty?
-                 ENV["HOME"]? || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
-               else
-                 System::User.find_by?(name: username).try(&.home_directory)
-               end
-        home ? File.join(home, remainder) : nil
+      # Crystal's own File.expand_path expands neither, which is why this
+      # hand-rolls both.
+      def self.resolve_option_file_path(config_file : String) : String
+        expand_path(config_file)
       end
 
       def self.strip_quotes(value : String) : String
