@@ -1,0 +1,12 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report inline comments
+      ansible.builtin.debug:
+        msg: >-
+          web={{ groups['web'] | sort | join(',') }}
+          web1foo={{ hostvars['web1'].foo }}
+          web1baz={{ hostvars['web1'].baz | default('-') }}
+          web2port={{ hostvars['web2'].http_port }}
+          web2c={{ hostvars['web2'].c | default('-') }}
+          gv={{ hostvars['web1'].gv }}

@@ -988,6 +988,18 @@ module Krikri
       # the host part ALONE and ansible_port lands as an INT var.
       host_pattern, entry_port = split_host_port(parts[0])
 
+      # Real shlex-splits the line with comments ON, then requires every
+      # remaining token to be key=value - a bare `;` (or any other token
+      # without `=`) is a hard parse error, not something to ignore.
+      variables = [] of {String, String}
+      parts[1..-1].each do |part|
+        unless part.includes?("=")
+          raise "Expected key=value host variable assignment, got: #{part}"
+        end
+        key, value = part.split("=", 2)
+        variables << {key, value}
+      end
+
       # A host entry may be a RANGE standing for several hosts -
       # `web[01:03]`, `n[1:3]`, `h[a:c]`, `x[01:10:3]`,
       # `srv[1:2].ex.com`. Previously the whole thing was taken as one
@@ -1017,10 +1029,7 @@ module Krikri
         end
 
         # Parse host variables
-        parts[1..-1].each do |part|
-          next unless part.includes?("=")
-
-          key, value = part.split("=", 2)
+        variables.each do |(key, value)|
           host.vars[key] = parse_value(value)
           # Origin of the inline value: the defining inventory line, no
           # column - real's inventory origins render line-only.
@@ -1068,7 +1077,14 @@ module Krikri
 
     # Parse child group line from INI
     private def self.parse_child_line(line : String, group_name : String, inventory : Inventory) : Nil
-      child_group_name = line.strip
+      # Real's groupname pattern is the name up to whitespace-plus-`#`
+      # (an inline comment); a `#` with no whitespace before it is part of
+      # the name (`kid#x` is a legal group name).
+      match = line.match(/\A([^:\]\s]+)(?:\s*#.*)?\z/)
+      unless match
+        raise "Expected group name, got: #{line}"
+      end
+      child_group_name = match[1]
       group = inventory.get_or_create_group(group_name)
       group.add_child(child_group_name)
 
@@ -1447,7 +1463,9 @@ module Krikri
     # the next character; and adjacent quoted and unquoted runs
     # concatenate into ONE token (`a"b"c` is `abc`, `\'it\'\'s\'` is
     # `its`), which is the behavior a naive "strip surrounding quotes"
-    # approach gets wrong.
+    # approach gets wrong. An unquoted `#` starts a comment that runs to
+    # end of line, even with no whitespace before it (`a=b#c` is just
+    # `a=b`) - real calls shlex.split(line, comments=True).
     private def self.shlex_split(line : String) : Array(String)
       tokens = [] of String
       current = String::Builder.new
@@ -1464,6 +1482,11 @@ module Krikri
             current = String::Builder.new
             started = false
           end
+        when '#'
+          # Outside quotes a `#` ends the current token and comments out
+          # the rest of the line, whitespace before it or not.
+          tokens << current.to_s if started
+          return tokens
         when '\''
           started = true
           index += 1
