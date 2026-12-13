@@ -1,0 +1,14 @@
+# Issue #2693: krikri's Block attribute allowlist was not real's
+# Block.fattributes. `become_pass` is not a playbook keyword on any
+# ansible-core object (it is the CLI/connection ansible_become_password
+# option), so a block that writes it is refused at load with
+# "'become_pass' is not a valid attribute for a Block", rc=4.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: block with become_pass
+      become_pass: sekrit
+      block:
+        - name: never reached
+          debug:
+            msg: never

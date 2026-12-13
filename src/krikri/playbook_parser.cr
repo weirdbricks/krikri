@@ -8897,10 +8897,18 @@ module Krikri
     # This engine's own block-wrapper keys it parses itself (tags:,
     # when:, vars:, become-family, notify:, environment:, ...) are on
     # the allowlist; parse_common_task_attributes reads the shared set.
+    #
+    # `become_pass:` is deliberately NOT on it: it is not a field on
+    # any ansible-core playbook object (it is a CLI/connection
+    # `ansible_become_password` option), so real refuses it at block
+    # scope with the same "'become_pass' is not a valid attribute for a
+    # Block", rc=4 (live-verified vs 2.21.6, issue #2693). Only
+    # become/become_user/become_method/become_flags/become_exe are Block
+    # fattributes.
     private def self.validate_block_attributes(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       allowed = %w[
         name block rescue always when tags vars become become_user
-        become_method become_flags become_exe become_pass check_mode
+        become_method become_flags become_exe check_mode
         diff ignore_errors ignore_unreachable no_log notify run_once
         any_errors_fatal delegate_to delegate_facts remote_user
         connection environment timeout throttle collections debugger
