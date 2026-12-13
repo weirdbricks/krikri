@@ -2643,8 +2643,18 @@ module Krikri
       # plugin raised over its Popen OSError, and the run exits 2 - never
       # UNREACHABLE/exit 4 (live-verified vs 2.21.6, issue #1683). The
       # "Task failed: " wrap and the errno cause in the msg mirror the
-      # chain real's callback renders.
-      JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg}.to_json)
+      # chain real's callback renders. No module ever ran (the ssh command
+      # line never spawned), so the interpreter-discovery stamp must skip
+      # this result: real emits neither the discovery fact nor the warning
+      # on a controller-side failure (live-verified vs 2.21.6, issue
+      # #2689). `_ansible_`-prefixed so display/register strips it like the
+      # other internal markers.
+      JSON.parse({
+        "changed"                     => false,
+        "failed"                      => true,
+        "msg"                         => ex.task_failure_msg,
+        "_ansible_no_module_executed" => true,
+      }.to_json)
     rescue ex
       raise ex unless SSHManager.connection_level_exception?(ex)
       # The FULL transport error, not just its first line: ansible's
@@ -2711,8 +2721,15 @@ module Krikri
         # dispatch did: an un-spawnable ssh executable fails here exactly
         # like it failed the dispatch, and ansible's finally-raised
         # exception is the same controller error (FAILED with the same
-        # msg), not a connection failure (issue #1683).
-        JSON.parse({"changed" => false, "failed" => true, "msg" => ex.task_failure_msg}.to_json)
+        # msg), not a connection failure (issue #1683). No module ever
+        # ran, so the interpreter-discovery stamp must skip it too (issue
+        # #2689).
+        JSON.parse({
+          "changed"                     => false,
+          "failed"                      => true,
+          "msg"                         => ex.task_failure_msg,
+          "_ansible_no_module_executed" => true,
+        }.to_json)
       end
     end
 

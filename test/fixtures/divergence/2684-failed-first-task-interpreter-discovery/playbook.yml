@@ -1,0 +1,10 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - command: /nonexistent/one
+      ignore_errors: true
+    - command: /nonexistent/two
+      ignore_errors: true
+      register: r2
+    - debug: msg="{{ r2 | to_json }}"
