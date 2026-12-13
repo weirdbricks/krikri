@@ -37,6 +37,7 @@
 # - chdir is pexpect's cwd for the spawned command (and, like Ansible's
 #   os.chdir, also resolves relative creates/removes)
 
+require "big"
 require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/python_lib_gate"
@@ -79,6 +80,12 @@ module Krikri
     # compiled regex, answers, whether the task gave a LIST response)
     alias Response = {String, Regex, Array(String), Bool}
 
+    # The module result's own insertion order (expect.py's result dict:
+    # cmd, stdout, rc, start, end, delta, changed), which the controller
+    # reorders into ansible-core 2.21's exported shape around it. A failed
+    # exit keeps the same fields, so every non-skip result shares it.
+    RESULT_KEY_ORDER = %w[cmd stdout rc start end delta changed stdout_lines]
+
     # The `responses:` map #execute hands to the pty loop, parsed by
     # #preflight.
     @responses : Array(Response) = [] of Response
@@ -109,7 +116,10 @@ module Krikri
       end
 
       chdir = chdir_param.try { |itm| expand_tilde(itm) }
-      echo = @params["echo"]?.try { |v| ["true", "yes", "1"].includes?(v.downcase) } || false
+      # check_type_bool accepts the full boolean() spelling set, not just
+      # "true"/"yes"/"1": `echo: y` (a YAML string) still echoes in real
+      # Ansible.
+      echo = @params["echo"]?.try { |v| PluginHelpers::BoolConversion::TRUE_STRINGS.includes?(v.downcase.strip) } || false
 
       # Real expect.py does `chdir = os.path.abspath(chdir); os.chdir(chdir)`
       # with no try/except, so an unusable chdir is an UNCAUGHT OSError:
@@ -202,19 +212,120 @@ module Krikri
       nil
     end
 
-    # expect.py's check_type_int(timeout): the int itself, or the failure
-    # result Ansible's `module.fail_json(msg=f"argument 'timeout' is of type
-    # {type(timeout)} and we were unable to convert to int: {te}")`
-    # produces. `timeout` is `type: raw`, so Ansible's argspec never looks
-    # at it - the module body is the only thing that rejects one.
-    private def convert_timeout : {Int32, PluginResult?}
+    # expect.py's check_type_int(timeout): ansible-core 2.21 routes the value
+    # through decimal.Decimal, so an int (Python bool included - bool is an
+    # int subclass) passes through untouched, an integral decimal converts,
+    # and anything else raises the TypeError expect.py reports in
+    # `type(timeout)`'s own wrapper. `timeout: null` skips the conversion
+    # entirely (`if timeout is not None`) and means "no timeout" to pexpect,
+    # so nil here disables the deadline rather than reusing the 30s default.
+    private def convert_timeout : {Int32?, PluginResult?}
+      return {nil, nil} if explicit_null_param?("timeout")
+
       raw_timeout = @params["timeout"]?
       return {30, nil} unless raw_timeout
-      return {raw_timeout.to_i, nil} if raw_timeout.to_i?
 
-      {0, PluginResult.new(changed: false, failed: true,
-        msg: "argument 'timeout' is of type <class 'str'> and we were unable to convert to int: " \
-             "\"'#{raw_timeout}'\" cannot be converted to an int")}
+      if native = non_string_param("timeout")
+        case raw = native.raw
+        when Bool
+          return {timeout_value(raw ? 1_i64 : 0_i64), nil}
+        when Int
+          return {timeout_value(raw.to_i64), nil}
+        when Float
+          return {timeout_value(raw.to_i64), nil} if raw == raw.to_i64.to_f64
+          return {0, timeout_error("<class 'float'>", python_repr(native))}
+        when Array
+          return {0, timeout_error("<class 'list'>", python_repr(native))}
+        when Hash
+          return {0, timeout_error("<class 'dict'>", python_repr(native))}
+        end
+      end
+
+      unless int_convertible?(raw_timeout)
+        return {0, timeout_error("<class 'str'>", "'#{raw_timeout}'")}
+      end
+
+      {timeout_value(BigDecimal.new(raw_timeout.strip).to_big_i), nil}
+    end
+
+    # Python Decimal's own acceptance: integral spellings such as "2.0",
+    # "1e3" and " 5 " convert (what ansible-core 2.21's check_type_int uses),
+    # while "1.5" is the significant-decimal-part TypeError.
+    private def int_convertible?(raw : String) : Bool
+      bd = BigDecimal.new(raw.strip)
+      bd == BigDecimal.new(bd.to_big_i)
+    rescue
+      false
+    end
+
+    # pexpect.run special-cases timeout == -1 by not passing a timeout to
+    # spawn, so spawn's default 30s applies; every other negative value
+    # reaches expect() and makes it time out at once.
+    private def timeout_value(value : Int64) : Int32
+      return 30 if value == -1
+      value.clamp(Int32::MIN.to_i64, Int32::MAX.to_i64).to_i32
+    end
+
+    private def timeout_value(value : BigInt) : Int32
+      return 30 if value == -1
+      if value > Int32::MAX
+        Int32::MAX
+      elsif value < Int32::MIN
+        Int32::MIN
+      else
+        value.to_i32
+      end
+    end
+
+    private def timeout_error(type_name : String, detail : String) : PluginResult
+      PluginResult.new(changed: false, failed: true,
+        msg: "argument 'timeout' is of type #{type_name} and we were unable to convert to int: " \
+             "\"#{detail}\" cannot be converted to an int")
+    end
+
+    # Python's repr() for the scalar/container shapes a timeout value or a
+    # `responses:` member can carry; str() of a container is its repr.
+    private def python_repr(value : JSON::Any) : String
+      case raw = value.raw
+      when Nil    then "None"
+      when Bool   then raw ? "True" : "False"
+      when Int    then raw.to_s
+      when Float  then raw.to_s
+      when String then python_repr_string(raw)
+      when Array  then "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
+      when Hash   then "{" + value.as_h.map { |key, item| "#{python_repr(JSON::Any.new(key))}: #{python_repr(item)}" }.join(", ") + "}"
+      else             value.to_s
+      end
+    end
+
+    private def python_repr_string(raw : String) : String
+      quote = raw.includes?('\'') && !raw.includes?('"') ? '"' : '\''
+      escaped = String.build do |io|
+        raw.each_char do |char|
+          case char
+          when '\\'  then io << "\\\\"
+          when '\n'  then io << "\\n"
+          when '\r'  then io << "\\r"
+          when '\t'  then io << "\\t"
+          when quote then io << '\\' << char
+          else
+            if char.ord < 0x20 || char.ord == 0x7f
+              io << "\\x" << char.ord.to_s(16).rjust(2, '0')
+            else
+              io << char
+            end
+          end
+        end
+      end
+      "#{quote}#{escaped}#{quote}"
+    end
+
+    # Python str() of a `responses:` value, which expect.py runs through
+    # to_bytes() (to_text's simplerepr): strings as-is, everything else by
+    # its Python spelling.
+    private def python_str(value : JSON::Any) : String
+      raw = value.raw
+      raw.is_a?(String) ? raw : python_repr(value)
     end
 
     # os.chdir's errno text (real lets the OSError escape uncaught):
@@ -239,11 +350,12 @@ module Krikri
 
       hash.map do |pattern, value|
         if arr = value.as_a?
-          {pattern, Regex.new(pattern), arr.map(&.as_s), true}
+          {pattern, Regex.new(pattern), arr.map { |item| python_str(item) }, true}
         else
-          # A plain string response repeats on every match (real sends
-          # the same static bytes each time).
-          {pattern, Regex.new(pattern), [value.as_s], false}
+          # A plain non-list response repeats on every match (real sends
+          # the same bytes each time); a YAML int/bool/null is str()'d by
+          # to_bytes() exactly like Python does.
+          {pattern, Regex.new(pattern), [python_str(value)], false}
         end
       end
     end
@@ -266,7 +378,7 @@ module Krikri
         key_order: %w[cmd stdout changed rc stdout_lines])
     end
 
-    private def run_expect(command : String, responses : Array(Response), timeout : Int32, chdir : String?, echo : Bool) : PluginResult
+    private def run_expect(command : String, responses : Array(Response), timeout : Int32?, chdir : String?, echo : Bool) : PluginResult
       args = shlex_split(command)
       # pexpect.spawn resolves the executable through PATH and fails with
       # its own ExceptionPexpect wording before anything runs; execvp's
@@ -313,9 +425,11 @@ module Krikri
       # result dict - live-verified registered order cmd, stdout, rc,
       # start, end, delta, changed on the success exit.
       start_date = Time.local
-      timed_out, exhausted, output = read_until_deadline(amaster, responses, Time.instant + timeout.seconds)
+      timed_out, exhausted, output = read_until_deadline(amaster, responses, timeout)
 
-      LibC.kill(child_pid, Signal::TERM.value) rescue nil
+      # pexpect.close() SIGKILLs a still-running child (SIGTERM would leave
+      # a child that traps it blocking waitpid forever).
+      LibC.kill(child_pid, Signal::KILL.value) rescue nil
       raw_status = uninitialized LibC::Int
       LibC.waitpid(child_pid, pointerof(raw_status), 0)
       status = build_status(raw_status)
@@ -327,22 +441,43 @@ module Krikri
 
       if exhaustion = exhausted
         key, before = exhaustion
-        return PluginResult.new(changed: false, failed: true, msg: "No remaining responses for '#{key}', output was '#{before}'")
+        # response_closure interpolates child_result_list[-1] - a bytes
+        # object, so Python prints its repr with the b prefix - not the
+        # decoded text and not just the part before the matched prompt.
+        return PluginResult.new(changed: false, failed: true,
+          msg: "No remaining responses for '#{key}', output was '#{python_bytes_repr(before)}'")
       end
 
-      if timed_out
-        return PluginResult.new(changed: true, failed: true, msg: "command exceeded timeout", stdout: output, rc: nil)
+      rc = status.exit_code?
+      # pexpect.run returns child.exitstatus, which is None for a killed
+      # child as well as for a timeout; expect.py's `if rc is None` reports
+      # the timeout wording for both.
+      if timed_out || rc.nil?
+        return timed_result(command: command, output: output, start_date: start_date, end_date: end_date,
+          rc: nil, changed: true, failed: true, msg: "command exceeded timeout")
       end
 
-      rc = status.exit_code? || -1
       if rc == 0
-        PluginResult.new(changed: true, failed: false, stdout: output, rc: rc,
-          cmd: command, start: py_datetime(start_date), end: py_datetime(end_date), delta: py_timedelta(end_date - start_date),
-          stdout_lines: PluginHelpers::AnsibleSplitlines.split(output),
-          key_order: %w[cmd stdout rc start end delta changed stdout_lines])
+        timed_result(command: command, output: output, start_date: start_date, end_date: end_date,
+          rc: rc, changed: true, failed: false, msg: "")
       else
-        PluginResult.new(changed: true, failed: true, msg: "non-zero return code", stdout: output, rc: rc)
+        timed_result(command: command, output: output, start_date: start_date, end_date: end_date,
+          rc: rc, changed: true, failed: true, msg: "non-zero return code")
       end
+    end
+
+    # expect.py builds its result dict (cmd, stdout, rc, start, end, delta,
+    # changed) BEFORE checking rc, so the timeout and non-zero returns carry
+    # the same timing fields as a success; an rc of None is omitted from the
+    # exported result (Ansible drops a None value), which is why the timeout
+    # dict has no rc key at all. Live-verified vs 2.21.6, issue #2588.
+    private def timed_result(command : String, output : String, start_date : Time, end_date : Time,
+                             rc : Int32?, changed : Bool, failed : Bool, msg : String) : PluginResult
+      result = PluginResult.new(changed: changed, failed: failed, msg: msg, cmd: command, stdout: output,
+        start: py_datetime(start_date), end: py_datetime(end_date), delta: py_timedelta(end_date - start_date),
+        stdout_lines: PluginHelpers::AnsibleSplitlines.split(output), key_order: RESULT_KEY_ORDER)
+      result.extra["rc"] = JSON::Any.new(rc.to_i64) if rc
+      result
     end
 
     # str(datetime.datetime.now()) - local wall-clock with exactly six
@@ -502,35 +637,52 @@ module Krikri
       end
     end
 
-    # Returns (timed_out, exhausted-pattern-or-nil, output). An exhausted
-    # LIST response (the same prompt matching again with no answers left)
-    # aborts the loop immediately - Ansible's response_closure fail_json's
-    # mid-session the same way.
-    private def read_until_deadline(amaster : LibC::Int, responses : Array(Response), deadline : Time::Instant) : {Bool, {String, String}?, String}
+    # Returns (timed_out, exhausted-pattern-or-nil, output). Mirrors
+    # pexpect.run's loop: after every read, the EARLIEST match among the
+    # patterns in the not-yet-consumed tail is answered (ties keep the
+    # earlier-declared pattern, as searcher_re keeps the smallest start),
+    # and scanning resumes at the end of that match. pexpect truncates its
+    # buffer after each match and calls expect() again, so a second prompt
+    # that arrived in the SAME read is answered without waiting for more
+    # input; the old per-read scan stranded it until the timeout fired
+    # (issue #2588).
+    private def read_until_deadline(amaster : LibC::Int, responses : Array(Response), timeout : Int32?) : {Bool, {String, String}?, String}
       buffer = IO::Memory.new
-      # Per-pattern (next unsent answer index, search offset) - the
-      # search offset advances past each match so a still-visible earlier
-      # occurrence in the ever-growing buffer never re-triggers, while a
-      # GENUINELY new occurrence of the same prompt (the real-world case
-      # a list of responses exists for - the same confirmation prompt
-      # appearing once per item) is still found and answered with the
-      # next entry in its list.
-      search_from = Array.new(responses.size, 0)
       next_answer = Array.new(responses.size, 0)
       chunk = Bytes.new(4096)
+      scan_from = 0
       timed_out = false
       exhausted = nil.as({String, String}?)
+      # pexpect.run calls expect() once per answered event, and each call
+      # starts a FRESH timeout window from self.timeout - the deadline is
+      # restarted after every response sent, not fixed for the whole run.
+      # A nil timeout is `timeout: null`: pexpect waits without one.
+      deadline = timeout.try { |value| Time.instant + value.seconds }
 
       loop do
-        remaining_ms = (deadline - Time.instant).total_milliseconds.to_i
-        if remaining_ms <= 0
-          timed_out = true
-          break
+        exhausted, scanned = answer_prompts(amaster, buffer.to_s, responses, next_answer, scan_from)
+        break if exhausted
+
+        if scanned != scan_from
+          scan_from = scanned
+          deadline = timeout.try { |value| Time.instant + value.seconds }
+        end
+
+        remaining_ms = -1
+        if current_deadline = deadline
+          remaining = (current_deadline - Time.instant).total_milliseconds.to_i
+          if remaining <= 0
+            timed_out = true
+            break
+          end
+          remaining_ms = remaining
         end
 
         poll_ret = poll_master(amaster, remaining_ms)
 
         if poll_ret == 0
+          # poll(-1) blocks forever and never returns 0, so a zero here is
+          # always a real timeout.
           timed_out = true
           break
         elsif poll_ret < 0
@@ -541,8 +693,6 @@ module Krikri
         break if bytes_read <= 0
 
         buffer.write(chunk[0, bytes_read])
-        exhausted = answer_prompts(amaster, buffer.to_s, responses, search_from, next_answer)
-        break if exhausted
       end
 
       {timed_out, exhausted, buffer.to_s}
@@ -556,36 +706,84 @@ module Krikri
       LibC.poll(pointerof(pfd), 1_u64, remaining_ms)
     end
 
-    # Per-pattern matching in declaration order; a string response is
-    # static (resent on every match), a list response is consumed in
-    # order and then EXHAUSTS with Ansible's fail_json wording. Returns the
-    # exhausted pattern's (key, text-since-last-match) or nil.
+    # One pexpect expect() step, repeated until the consumed tail holds no
+    # more matches: pick the earliest-starting match, send its response (a
+    # string response repeats, a list response is consumed in order and
+    # EXHAUSTS with Ansible's fail_json wording), and continue after it.
+    # Returns the exhaustion (pattern key, text between the previous match
+    # and this one, match included) or nil, plus the character offset
+    # scanning must resume from.
     private def answer_prompts(
       amaster : LibC::Int, text : String,
       responses : Array(Response),
-      search_from : Array(Int32), next_answer : Array(Int32),
-    ) : {String, String}?
-      responses.each_with_index do |(key, pattern, answers, is_list), idx|
-        next unless md = pattern.match(text, search_from[idx])
+      next_answer : Array(Int32), scan_from : Int32,
+    ) : Tuple({String, String}?, Int32)
+      position = scan_from
 
-        unless is_list
-          payload = (answers[0].rstrip('\n') + "\n").to_slice
-          LibC.write(amaster, payload.to_unsafe, payload.size)
-          search_from[idx] = md.end(0)
-          next
+      loop do
+        best_index = -1
+        best_match = nil.as(Regex::MatchData?)
+        best_begin = 0
+
+        responses.each_with_index do |(_, pattern, _, _), index|
+          next unless md = pattern.match(text, position)
+          match_begin = md.begin(0)
+          next unless best_match.nil? || match_begin < best_begin
+          best_index = index
+          best_match = md
+          best_begin = match_begin
         end
 
-        if next_answer[idx] < answers.size
-          payload = (answers[next_answer[idx]].rstrip('\n') + "\n").to_slice
-          LibC.write(amaster, payload.to_unsafe, payload.size)
-          next_answer[idx] += 1
-          search_from[idx] = md.end(0)
+        md = best_match || return {nil, position}
+        key, _, answers, is_list = responses[best_index]
+        match_end = md.end(0)
+        # A zero-width match (an empty pattern) would rescan the same spot
+        # forever - pexpect would spin answering it too, so refuse it here.
+        break if match_end <= position
+
+        if is_list
+          if next_answer[best_index] >= answers.size
+            return { {key, text[position...match_end]}, match_end }
+          end
+          payload = answers[next_answer[best_index]].rstrip('\n') + "\n"
+          next_answer[best_index] += 1
         else
-          return {key, text[search_from[idx]...md.begin(0)]}
+          payload = answers[0].rstrip('\n') + "\n"
         end
+
+        bytes = payload.to_slice
+        LibC.write(amaster, bytes.to_unsafe, bytes.size)
+        position = match_end
       end
 
-      nil
+      {nil, position}
+    end
+
+    # str() of a Python bytes object, which is what expect.py interpolates
+    # into "No remaining responses ... output was '%s'" - child_result_list
+    # holds bytes because pexpect runs with encoding=None, so the message
+    # shows b'...' with Python's byte escaping, not the decoded text.
+    private def python_bytes_repr(text : String) : String
+      bytes = text.to_slice
+      quote = bytes.includes?(0x27_u8) && !bytes.includes?(0x22_u8) ? '"' : '\''
+      escaped = String.build do |io|
+        bytes.each do |byte|
+          case byte
+          when 0x5c_u8         then io << "\\\\"
+          when 0x0a_u8         then io << "\\n"
+          when 0x0d_u8         then io << "\\r"
+          when 0x09_u8         then io << "\\t"
+          when quote.ord.to_u8 then io << '\\' << quote
+          else
+            if byte < 0x20 || byte >= 0x7f
+              io << "\\x" << byte.to_s(16).rjust(2, '0')
+            else
+              io << byte.unsafe_chr
+            end
+          end
+        end
+      end
+      "b#{quote}#{escaped}#{quote}"
     end
   end
 end

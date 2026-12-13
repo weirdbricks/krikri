@@ -28,8 +28,11 @@ module Krikri
     # issue #2556) masks the same way - only the digits are noise, the key,
     # its quoting and the value's format keep comparing.
     # Keys, quoting and the value's format stay in the transcript; only the
-    # per-run numbers are replaced.
-    TIMING_FIELD = /(["'](?:start|end|delta)["']: ["'])(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|(?:\d+ days?, )?\d+:\d\d:\d\d(?:\.\d+)?)(["'])/
+    # per-run numbers are replaced. A registered result dumped through
+    # `{{ r | to_json }}` reaches the transcript as a JSON string, where
+    # every quote of the nested dict is backslash-escaped (`\"start\":`),
+    # so the optional leading backslash on each quote covers both spellings.
+    TIMING_FIELD = /(\\?["'](?:start|end|delta)\\?["']: \\?["'])(?:\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:?\d\d)?|(?:\d+ days?, )?\d+:\d\d:\d\d(?:\.\d+)?)(\\?["'])/
     TIME         = "<TIME>"
 
     # convert_bool builds "Valid booleans include:" by iterating a Python
