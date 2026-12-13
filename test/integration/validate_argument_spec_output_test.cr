@@ -36,6 +36,21 @@ ensure
   FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
 end
 
+private def run_playbook_verbose(playbook : String, files : Hash(String, String)) : {Process::Status, String}
+  dir = File.tempname("validate-argspec-v", ".d")
+  Dir.mkdir(dir)
+  files.each do |path, content|
+    full = File.join(dir, path)
+    FileUtils.mkdir_p(File.dirname(full))
+    File.write(full, content)
+  end
+  output = IO::Memory.new
+  status = Process.run(BINARY, ["-v", "-i", INVENTORY, File.join(dir, playbook)], output: output, error: output)
+  {status, output.to_s}
+ensure
+  FileUtils.rm_rf(dir) if dir && Dir.exists?(dir)
+end
+
 private ROLE_SPEC = <<-YAML
   argument_specs:
     main:
@@ -520,5 +535,78 @@ describe "validate_argument_spec output parity" do
     output.must_include(%q("ssl_dir": {"default": "/etc/app/ssl", "type": "str"}))
     output.must_include(%q("java_env": {"default": {"LOG_DIR": "/etc/app/log"}, "type": "dict"}))
     output.wont_include("{{ version }}")
+  end
+
+  it "raises the action's required-argument error when argument_spec is absent (issue #2574)" do
+    # Real's action plugin raises '"argument_spec" arg is required in args:
+    # <finalized args repr>' before any type/option check. The repr is
+    # alphabetical (TaskArgsFinalizer rebuilds args from a sorted key set),
+    # so the YAML order (provided_arguments first) is not what it prints.
+    status, output = run_playbook("pb.yml", {
+      "pb.yml" => "- hosts: all\n  gather_facts: false\n  tasks:\n" \
+                  "    - name: missing spec\n" \
+                  "      ansible.builtin.validate_argument_spec:\n" \
+                  "        provided_arguments:\n" \
+                  "          x: 1\n" \
+                  "        bogus_key: 2\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include(%q{[ERROR]: Task failed: "argument_spec" arg is required in args: {'bogus_key': 2, 'provided_arguments': {'x': 1}}})
+    output.must_include("fatal: [localhost]: FAILED!")
+    output.wont_include("Validation of arguments failed")
+    output.wont_include("argument_errors")
+  end
+
+  it "reports choices and nested sub-spec errors in the validator's order (issue #2574)" do
+    status, output = run_playbook("pb.yml", {
+      "pb.yml" => "- hosts: all\n  gather_facts: false\n  tasks:\n" \
+                  "    - name: nested\n" \
+                  "      ansible.builtin.validate_argument_spec:\n" \
+                  "        argument_spec:\n" \
+                  "          state:\n" \
+                  "            type: str\n" \
+                  "            choices: [present, absent]\n" \
+                  "          parent:\n" \
+                  "            type: dict\n" \
+                  "            options:\n" \
+                  "              sub_num:\n" \
+                  "                type: int\n" \
+                  "        provided_arguments:\n" \
+                  "          state: nope\n" \
+                  "          parent:\n" \
+                  "            sub_num: xx\n" \
+                  "            bogus: 1\n",
+    })
+
+    status.exit_code.must_equal(2)
+    output.must_include("value of state must be one of: present, absent, got: nope")
+    output.must_include(%(argument 'sub_num' is of type str found in 'parent'. and we were unable to convert to int))
+    output.must_include("parent.bogus. Supported parameters include: sub_num.")
+    # Top-level choices precede the nested walk, which precedes the
+    # unsupported-parameters message.
+    choices_at = output.index("value of state must be one of") || 0
+    nested_at = output.index("found in 'parent'") || 0
+    unsupported_at = output.index("parent.bogus. Supported parameters include") || 0
+    (choices_at < nested_at).must_equal(true)
+    (nested_at < unsupported_at).must_equal(true)
+  end
+
+  it "dumps the passing result's msg and context at -v and keeps the ok line bare by default (issue #2574)" do
+    playbook = "- hosts: all\n  gather_facts: false\n  tasks:\n" \
+               "    - name: Validating arguments\n" \
+               "      ansible.builtin.validate_argument_spec:\n" \
+               "        argument_spec:\n" \
+               "          a: {type: str, default: x}\n" \
+               "        provided_arguments:\n" \
+               "          a: hello\n"
+    status, output = run_playbook("pb.yml", {"pb.yml" => playbook})
+    status.exit_code.must_equal(0)
+    output.must_include("ok: [localhost]\n")
+    output.wont_include("The arg spec validation passed")
+
+    status, output = run_playbook_verbose("pb.yml", {"pb.yml" => playbook})
+    status.exit_code.must_equal(0)
+    output.must_include(%q{ok: [localhost] => {"changed": false, "msg": "The arg spec validation passed", "validate_args_context": {}}})
   end
 end

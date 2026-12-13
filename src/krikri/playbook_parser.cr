@@ -1252,6 +1252,11 @@ module Krikri
     # validation (live-verified vs 2.19.11: an explicit null is
     # `<class 'NoneType'>`, ints/lists the _AnsibleTagged* subclasses).
     property validate_argument_spec_non_dict_provided_type : String?
+    # Inline-only: the task's own action args (task keywords excluded, in
+    # YAML order) when the task has NO `argument_spec:` key at all. Real's
+    # action plugin raises '"argument_spec" arg is required in args: <dict
+    # repr>' for that shape; the executor reproduces the repr from here.
+    property validate_argument_spec_missing_args : Hash(String, JSON::Any)?
 
     def initialize(@name : String, @module_name : String)
       @params = Hash(String, String).new
@@ -1348,6 +1353,7 @@ module Krikri
       @validate_argument_spec_raw_provided = nil
       @validate_argument_spec_non_dict_provided_type = nil
       @validate_argument_spec_non_dict_type = nil
+      @validate_argument_spec_missing_args = nil
     end
 
     def block? : Bool
@@ -7427,6 +7433,18 @@ module Krikri
       task = Task.new(name, "_validate_argument_spec")
       task.validate_argument_spec_inline = true
 
+      # mod_args refuses a non-string, non-mapping action value before any
+      # task exists: "unexpected parameter type in action: <class '...'>",
+      # the whole-playbook abort (rc=4, no play banner) the generic task
+      # parser raises too (`validate_argument_spec: [a]`).
+      if !value.as_h? && !value.as_s? && !value.raw.nil?
+        type_name = unexpected_meta_param_type(value) ||
+                    "ansible.module_utils._internal._datatag._AnsibleTaggedDict"
+        raise MetaActionTypeError.new(origin_error_render(
+          "unexpected parameter type in action: <class '#{type_name}'>",
+          source_file, source_map, task_source_prefix(source_prefix, source_index)))
+      end
+
       if hash = value.as_h?
         spec = hash["argument_spec"]?
         if spec_hash = spec.try(&.as_h?)
@@ -7459,6 +7477,27 @@ module Krikri
             task.validate_argument_spec_non_dict_provided_type = include_arg_type_name(provided_value)
           end
         end
+      end
+
+      # The action plugin's required-arg check reads the FINALIZED args
+      # dict. Capture the non-keyword keys (YAML order) only when
+      # `argument_spec:` is absent, the one shape that reaches that check;
+      # a bare `validate_argument_spec:` (null) arrives with {}.
+      if hash = value.as_h?
+        unless hash.has_key?("argument_spec")
+          args = Hash(String, JSON::Any).new
+          hash.each do |key, item|
+            key_str = key.to_s
+            next if SPECIAL_KEYS.includes?(key_str)
+            next if key_str == "validate_argument_spec" ||
+                    key_str == "ansible.builtin.validate_argument_spec" ||
+                    key_str == "ansible.legacy.validate_argument_spec"
+            args[key_str] = Vault.yaml_value_to_json(item)
+          end
+          task.validate_argument_spec_missing_args = args
+        end
+      elsif value.raw.nil?
+        task.validate_argument_spec_missing_args = Hash(String, JSON::Any).new
       end
 
       # Same dedicated-parser register gap include_vars: had (see its

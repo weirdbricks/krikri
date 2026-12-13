@@ -9,6 +9,7 @@ require "../plugin_helpers/ansible_splitlines"
 require "../plugin_helpers/script_remote_staging"
 require "../plugin_helpers/interpreter_probe"
 require "../plugin_helpers/python_pattern"
+require "../argument_spec_validation"
 
 module Krikri
   class TaskExecutor
@@ -176,42 +177,6 @@ module Krikri
     # name (`os_vars`), which is how roles stage OS-specific values before
     # applying them selectively; without it the file's keys are merged
     # individually.
-    # Whether ansible's sub-spec pass rejects a dict option's value outright:
-    # a dict passes, a list passes when every element is a dict (an empty
-    # list included), and a string or a list with a non-dict element does not.
-    private def dict_sub_spec_rejects?(value : JSON::Any) : Bool
-      return false if value.as_h?
-      return false if (items = value.as_a?) && items.all? { |item| !item.as_h?.nil? }
-      !value.as_a?.nil? || !value.as_s?.nil?
-    end
-
-    # Mirrors Python's repr() for the shapes an argument-spec value can
-    # take: ansible interpolates the offending value into the conversion
-    # failure reason through repr(), so strings surface quoted the way
-    # Python would quote them (single quotes preferred, doubles only when
-    # the text itself contains a single quote and no double quote).
-    private def python_repr(value : JSON::Any) : String
-      raw = value.raw
-      case raw
-      when Nil
-        "None"
-      when Bool
-        raw ? "True" : "False"
-      when Int64, Float64
-        raw.to_s
-      when String
-        # Python's repr escapes control characters, so a raw newline in
-        # an offending container value stays escaped text in the reason.
-        ResultDisplay.python_repr_string(raw)
-      when Array
-        "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
-      when Hash
-        "{" + value.as_h.map { |key, item| "#{python_repr(JSON::Any.new(key))}: #{python_repr(item)}" }.join(", ") + "}"
-      else
-        raw.to_s
-      end
-    end
-
     # Carries the LEAF path (spec option name excluded) of the provided
     # argument whose own template failed, so the reported Origin can name the
     # exact nested default holding the undefined name.
@@ -348,6 +313,19 @@ module Krikri
       options = task.validate_argument_spec_options || Hash(String, JSON::Any).new
       substitutor = VarSubstitutor.new(vars: vars_context, host_name: host.name)
 
+      # Real's action plugin raises for a task with no `argument_spec` arg at
+      # all ('"argument_spec" arg is required in args: ...') before its type
+      # checks; the message carries the FINALIZED task args, whose keys this
+      # engine captured at parse time (keywords excluded).
+      if missing_args = task.validate_argument_spec_missing_args
+        if rendered_args = render_validate_args_missing_args(task, host, substitutor, missing_args)
+          return validate_args_action_failure(task, host, rendered_args)
+        end
+        # The args' own templating failed first, in the finalization shape -
+        # that failure already finished the task.
+        return
+      end
+
       # Real's action plugin rejects a non-mapping argument_spec with its
       # own AnsibleActionFail BEFORE any option validation runs (issue
       # #764, live-verified vs 2.19.11) - the collapsed one-segment [ERROR]
@@ -358,76 +336,82 @@ module Krikri
         return validate_args_spec_type_failure(task, host, inline_type)
       end
 
-      # The inline (user-written) form's `argument_spec:` may itself be a
-      # Jinja STRING - the real-world idiom
-      # `"{{ (lookup('ansible.builtin.file', role_path ~
-      # '/meta/argument_specs.yml') | from_yaml).argument_specs.main.options }}"`
-      # - resolved against the task's vars context at execution time. (In
-      # real this templating happens during task-arg finalization, before
-      # the action plugin ever runs.)
-      if raw_spec = task.validate_argument_spec_raw_options
-        begin
-          # A plain string without template markers rides real's chain
-          # templar UNCHANGED - it is never re-parsed as JSON/YAML, so even
-          # a JSON-shaped one (`'{"a": {...}}'`) stays a tagged str and
-          # fails the dict check (live-verified vs 2.19.11).
-          unless raw_spec.includes?("{{") || raw_spec.includes?("{%")
-            return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr")
-          end
-          rendered = substitutor.substitute(raw_spec, strict: true)
-          parsed = Krikri.parse_json_or_python_literal(rendered)
-          if spec_hash = parsed.as_h?
-            options = spec_hash
-          else
-            # The template resolved to a non-mapping value; the reported
-            # class follows the RESOLVED type (a `{{ spec }}` resolving to
-            # a string fails as _AnsibleTaggedStr, live-verified).
-            return validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
-          end
-        rescue ex : UndefinedVariableError
-          return validate_args_templating_failure(task, host, ex.message || "", options)
-        end
-      end
-
-      # Role form: real templates the whole argument_spec tree - every
-      # string leaf, a nested dict/list value and each option's own
-      # `default:` expression alike - while finalizing the SYNTHESIZED
-      # task's own args, before its action plugin ever templates a value
-      # out of task_vars, so both the validation and the spec its failure
-      # reports back (`argument_spec_data`, the [ERROR] block's action
-      # repr) carry RENDERED values: dborisov.zookeeper's
-      # `default: "apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"`
-      # comes back as the resolved archive name, and its sibling
-      # `{{ zookeeper_distro_file }}` resolves recursively through that
-      # already-templated default (issue #2510). So a spec leaf whose own
-      # template is undefined must fail the task HERE, in the finalization
-      # shape with Origins inside the spec file (kliwniloc.borgbackup's
-      # `borg_server_host_url: default: "{{ borg_server_host }}"` with
-      # borg_server_host undefined, issue #270) - not in the inside-the-
-      # action-plugin shape the var-value loop below used to hit first
-      # only because this engine's ordering was inverted.
+      # Real templates the task's argument_spec during task-arg
+      # FINALIZATION - the ROLE form's whole spec tree out of
+      # meta/argument_specs.yml, the INLINE form's literal dict (every
+      # string leaf, nested dicts/lists and `default:` expressions alike),
+      # or the whole value when `argument_spec:` is a Jinja string. The
+      # validator then runs on the rendered spec, and argument_spec_data /
+      # the [ERROR] repr carry rendered values too (dborisov.zookeeper's
+      # `default: "apache-zookeeper-{{ zookeeper_version }}-bin.tar.gz"`,
+      # issue #2510). An undefined name here is a finalization failure with
+      # Origins in the spec file (role form, issue #270) or in the playbook
+      # (inline form).
       rendered_options : Hash(String, JSON::Any)? = nil
-      unless task.validate_argument_spec_inline?
+      inline_source = task.validate_argument_spec_inline? ? inline_spec_source(task) : nil
+      if raw_spec = task.validate_argument_spec_raw_options
+        # The real-world idiom
+        # `"{{ (lookup('ansible.builtin.file', role_path ~
+        # '/meta/argument_specs.yml') | from_yaml).argument_specs.main.options }}"`
+        # rides the finalization templar as ONE string. A plain string
+        # without template markers rides it UNCHANGED - it is never
+        # re-parsed as JSON/YAML, so even a JSON-shaped one
+        # (`'{"a": {...}}'`) stays a tagged str and fails the dict check
+        # (live-verified vs 2.19.11).
+        unless raw_spec.includes?("{{") || raw_spec.includes?("{%")
+          return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr")
+        end
+        begin
+          rendered = substitutor.substitute(raw_spec, strict: true)
+        rescue ex : UndefinedVariableError
+          return validate_args_inline_finalization_value_failure(task, host, "argument_spec", ex.message || "", inline_source)
+        end
+        parsed = Krikri.parse_json_or_python_literal(rendered)
+        if spec_hash = parsed.as_h?
+          options = spec_hash
+        else
+          # The template resolved to a non-mapping value; the reported
+          # class follows the RESOLVED type (a `{{ spec }}` resolving to
+          # a string fails as _AnsibleTaggedStr, live-verified).
+          return validate_args_spec_type_failure(task, host, datatag_class_name(parsed))
+        end
+      elsif task.validate_argument_spec_inline?
+        # A literal `argument_spec:` dict: finalization renders it in place.
+        failed_inline_spec_leaf : {String, String, Array(String)}? = nil
+        inline_spec_resolutions = Hash(String, JSON::Any).new
+        options.each do |option_name, spec|
+          begin
+            inline_spec_resolutions[option_name] = render_inline_spec_option_tree(substitutor, inline_source, option_name, spec)
+          rescue ex : SpecArgValueTemplateError
+            failed_inline_spec_leaf = {option_name, ex.message || "", ex.leaf}
+            break
+          end
+        end
+        if failure = failed_inline_spec_leaf
+          return validate_args_inline_finalization_dict_failure(task, host, "argument_spec", failure[1], failure[0], inline_source)
+        end
+        rendered_options = inline_spec_resolutions
+      else
         # Same file resolution as the role loader (issue #603), shared
         # through RoleLoader.argument_spec_file so the origin lines name
         # the real spec file, whatever extension it ships.
         spec_file = task.role_path.try { |dir| RoleLoader.argument_spec_file(dir) }
         if spec_file.is_a?(String) && File.file?(spec_file)
           spec_lines = File.read_lines(spec_file)
-          failed_spec_leaf : {String, String}? = nil
-          spec_leaf_resolutions = Hash(String, JSON::Any).new
+          failed_role_spec_leaf : {String, String}? = nil
+          role_spec_resolutions = Hash(String, JSON::Any).new
           options.each do |option_name, spec|
             begin
-              spec_leaf_resolutions[option_name] = render_spec_option_tree(substitutor, spec_file, spec_lines, option_name, spec)
+              role_spec_resolutions[option_name] = render_spec_option_tree(substitutor, spec_file, spec_lines, option_name, spec)
             rescue ex : SpecArgValueTemplateError
-              failed_spec_leaf = {option_name, ex.message || ""}
+              failed_role_spec_leaf = {option_name, ex.message || ""}
               break
             end
           end
-          if failure = failed_spec_leaf
+          if failure = failed_role_spec_leaf
             return validate_args_spec_finalization_failure(task, host, failure[1], options, spec_file, spec_lines, failure[0])
           end
-          rendered_options = spec_leaf_resolutions
+          rendered_options = role_spec_resolutions
         end
       end
       options = rendered_options if rendered_options
@@ -453,9 +437,9 @@ module Krikri
       # normally while one yielding anything else fails with that type's
       # class. The resolution keeps the value's own type rather than
       # re-parsing its TEXT: a variable holding the string '{"a": 1}'
-      # stays a tagged str and fails (live-verified vs 2.19.11) - the
-      # strict pass only exists so an undefined name fails the task like
-      # real's finalization instead of rendering to a str.
+      # stays a tagged str and fails (live-verified vs 2.19.11). An
+      # undefined name fails in the finalization shape, like every other
+      # task arg.
       if raw_provided = task.validate_argument_spec_raw_provided
         unless raw_provided.includes?("{{") || raw_provided.includes?("{%")
           return validate_args_spec_type_failure(task, host, "ansible.module_utils._internal._datatag._AnsibleTaggedStr", "provided_arguments")
@@ -464,7 +448,7 @@ module Krikri
           substitutor.substitute(raw_provided, strict: true)
           resolved = VariableSubstitutor::Rerender.if_templated(vars_context, JSON::Any.new(raw_provided)) || JSON::Any.new(raw_provided)
         rescue ex : UndefinedVariableError
-          return validate_args_templating_failure(task, host, ex.message || "", options)
+          return validate_args_inline_finalization_value_failure(task, host, "provided_arguments", ex.message || "", inline_source)
         end
         if provided_hash = resolved.as_h?
           provided = Hash(String, JSON::Any).new
@@ -472,27 +456,52 @@ module Krikri
         else
           return validate_args_spec_type_failure(task, host, datatag_class_name(resolved), "provided_arguments")
         end
+      elsif provided && task.validate_argument_spec_inline?
+        # A literal `provided_arguments:` dict is finalized too - its
+        # values are templated before the action plugin runs, so a failing
+        # value fails the task in the finalization shape with the failing
+        # argument key's Origin.
+        failed_provided : {String, String}? = nil
+        rendered_provided = Hash(String, JSON::Any).new
+        provided.each do |provided_key, value|
+          begin
+            rendered_provided[provided_key] = render_spec_arg_value(substitutor, value)
+          rescue ex : SpecArgValueTemplateError
+            failed_provided = {provided_key, ex.message || ""}
+            break
+          end
+        end
+        if failure = failed_provided
+          return validate_args_inline_finalization_dict_failure(task, host, "provided_arguments", failure[1], failure[0], inline_source)
+        end
+        provided = rendered_provided
       end
-      effective = if provided && !provided.empty?
-                    merged = vars_context.dup
-                    provided.each { |option_name, value| merged[option_name] = value }
-                    merged
-                  else
-                    vars_context
-                  end
 
-      # Real's action collects every spec option present in task_vars and
-      # templates the values as ONE dict INSIDE the plugin
-      # (ActionModule.get_args_from_task_vars: `self._templar.template(args)`),
-      # before the spec's own required/default checks ever run - a value
-      # whose own template fails (the `undef(hint=...)` deliberately-failing
-      # default shape, deekayen.cert_checker round 5460361) fails the task
-      # with the bare template error wrapped "Task failed: <msg>", NOT the
-      # "Validation of arguments failed:" spec-failure shape and NOT the
-      # "Finalization of task args" wrapper (the failure happens
-      # post-finalization, inside the action plugin). Treating the raw
-      # template text as a provided value passed validation here and pushed
-      # the failure two tasks later, at the role's own assert.
+      # get_args_from_task_vars collects only the spec's own option names
+      # that task_vars defines; provided_arguments then overrides/extends
+      # that dict (combine_vars). Every other var in the context is
+      # invisible to the validator - it must not turn into an unsupported
+      # parameter.
+      parameters = Hash(String, JSON::Any).new
+      options.each_key do |option_name|
+        if value = vars_context[option_name]?
+          parameters[option_name] = value
+        end
+      end
+      if provided && !provided.empty?
+        provided.each { |option_name, value| parameters[option_name] = value }
+      end
+
+      # The templar then renders that dict as ONE operation INSIDE the
+      # plugin (ActionModule.get_args_from_task_vars:
+      # `self._templar.template(args)`), before the spec's own
+      # required/default checks ever run - a value whose own template fails
+      # (the `undef(hint=...)` deliberately-failing default shape,
+      # deekayen.cert_checker round 5460361) fails the task with the bare
+      # template error wrapped "Task failed: <msg>", NOT the "Validation of
+      # arguments failed:" spec-failure shape and NOT the "Finalization of
+      # task args" wrapper (the failure happens post-finalization, inside
+      # the action plugin).
       #
       # A fact read inside one of those values deprecates at the VALUE's own
       # declaration and the whole dict is ONE templating operation, keeping
@@ -504,196 +513,49 @@ module Krikri
       # straight out of the vars context, so nothing registered their Origin
       # the way the engine does for a variable it resolves itself.
       VarSubstitutor.with_arguments_dict_templating do
-        options.each do |option_name, _spec|
-          value = effective[option_name]? || next
+        options.each_key do |option_name|
+          value = parameters[option_name]?
+          next unless value
+          # provided_arguments values were finalized above; the plugin's
+          # templating dict is the task_vars-derived one.
+          next if provided.try(&.has_key?(option_name))
           next unless spec_arg_value_templated?(value)
           begin
-            # A provided_arguments value is the task's own YAML rather than
-            # the variable of that name, so it carries no variable
-            # declaration to attribute a read to.
-            effective[option_name] = if provided.try(&.has_key?(option_name))
-                                       render_spec_arg_value(substitutor, value)
-                                     else
-                                       VarSubstitutor.with_value_declaration_origin(host.name, option_name, value) do
-                                         render_spec_arg_value(substitutor, value)
-                                       end
-                                     end
+            parameters[option_name] = VarSubstitutor.with_value_declaration_origin(host.name, option_name, value) do
+              render_spec_arg_value(substitutor, value)
+            end
           rescue ex : SpecArgValueTemplateError
             # Ansible tags this value with its own YAML definition, so the
             # cause's Origin is THIS option's declaration site even when
             # several other variables fail with the same message (Rheinwerk
             # .update_postfix_config: every default naming the undefined
             # `SITE` fails alike, and the ambiguous scan finds none).
-            value_origin = provided.try(&.has_key?(option_name)) ? nil : re_rendered_value_origin_block(task, host, option_name, ex.leaf)
+            value_origin = re_rendered_value_origin_block(task, host, option_name, ex.leaf)
             return validate_args_templating_failure(task, host, ex.message || "", options, value_origin)
           end
         end
       end
 
-      errors = [] of String
-      missing_required = [] of String
-      type_errors = [] of String
-      sub_errors = [] of String
-      options.each do |option_name, spec|
-        # Ansible templates the ENTIRE argument spec - `default:`
-        # expressions included - when finalizing the
-        # validate_argument_spec call's own args, BEFORE ever looking at
-        # whether the option itself was provided (live-verified against
-        # 2.19.4: lablabs.rke2's `default: "{{ groups[rke2_servers_
-        # group_name] }}"` fails the task with "Error while resolving
-        # value for 'argument_spec': object of type 'dict' has no
-        # attribute 'masters'" even with the option passed on the command
-        # line). So a default whose own lookup fails fails THIS task,
-        # regardless of the option's presence - this engine used to
-        # resolve it leniently to undefined, pass the task, and only
-        # fail three tasks later at a `when:` on the same expression.
-        # The role form's prepass above already rendered the whole spec
-        # tree, so its defaults arrive final; this loop only re-templates
-        # when the spec file couldn't be located there (or the spec is the
-        # inline form's).
-        resolved_default = nil
-        if (default = spec["default"]?) && (raw_default = default.raw).is_a?(String) && raw_default.includes?("{{")
-          # Inline form (or a role form whose spec file couldn't be
-          # located on disk), where the templating failure keeps this
-          # engine's non-finalization handling - the role form's
-          # equivalent failure already surfaced first in the
-          # finalization-shaped check above.
-          begin
-            # The strict substitute only reaches bare refs and simple
-            # chains - argument-spec defaults are arbitrary compound
-            # expressions (rke2's `'server' if inventory_hostname in
-            # groups[rke2_servers_group_name] else ...` ternary), so run
-            # the dict-miss/undefined-ref scan over the whole expression
-            # as well.
-            substitutor.scan_strict_expression_refs(raw_default)
-            rendered = substitutor.substitute(raw_default, strict: true)
-            resolved_default = Krikri.parse_json_or_python_literal(rendered)
-          rescue ex : UndefinedVariableError
-            errors << "Error while resolving value for 'argument_spec': #{ex.message}"
-            next
-          end
-        elsif default = spec["default"]?
-          resolved_default = default
-        end
+      # Ansible's ArgumentSpecValidator.validate: alias resolution, the
+      # no-log walk, unsupported bookkeeping, defaults, required, type
+      # conversion, choices, the recursive sub-spec walk, and the
+      # unsupported-parameters message last - every error collected, in
+      # that order (see Krikri::ArgumentSpecValidation).
+      errors = ArgumentSpecValidation.validate(options, parameters)
 
-        value = effective[option_name]?
-
-        if value.nil?
-          # Ansible applies spec defaults with set_default=False
-          # before check_required_arguments (ansible-core's
-          # the Ansible module _set_defaults), so only a
-          # default whose value is not None stands in for a missing
-          # option - a spec declaring `default: null` alongside
-          # `required: true` does NOT satisfy the requirement
-          # (robertdebock.vault_agent's vault_agent_address, round 979000:
-          # ansible-playbook fails the synthesized validation task
-          # with "missing required arguments: vault_agent_address" while
-          # this engine treated the null default as a provided value,
-          # passed validation, and only failed the role's own
-          # assert-fallback tasks later with a generic assertion error).
-          if resolved_default && !resolved_default.raw.nil?
-            value = resolved_default
-          else
-            # A var provided as an explicit null (`vault_agent_address:`)
-            # counts as provided in Ansible - the action plugin picks
-            # up any name present in task_vars and check_required_arguments
-            # only flags names ABSENT from the parameters dict - so only a
-            # var the play never defines can be "missing required" here
-            # (vars_context[option_name]? is nil only in that case; a
-            # provided-as-null value surfaces as a JSON::Any wrapping nil
-            # and falls through to the type check, which skips nulls).
-            missing_required << option_name if spec["required"]?.try(&.as_bool?) == true
-            next
-          end
-        end
-
-        if declared_type = spec["type"]?.try(&.as_s?)
-          # A null value (the role default is the YAML literal `null` -
-          # grzegorzfranus.github_runner's `github_runner_user_uid: null`
-          # with `type: int`) is Ansible's "not provided": the
-          # validator skips type conversion for None entirely ("if value
-          # is None: continue") - it never says "of type str and we were
-          # unable to convert to int" against a None.
-          unless value.raw.nil?
-            unless argument_type_matches?(value, declared_type)
-              # Kept separate from `errors` so the combined missing-
-              # required message (emitted after the loop) can precede
-              # every type error the way Ansible's validator orders
-              # them (check_required_arguments before
-              # _validate_argument_types).
-              # The dict converter's own reason is appended to the type line
-              # (live-verified on real ansible): a list gets the tagged-list
-              # class, a string gets the key=value parse failure; an int
-              # gets the value's Python repr quoted into the reason.
-              converter_reason = nil
-              if declared_type == "dict"
-                converter_reason = if value.as_a?
-                                     "<class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'> cannot be converted to a dict"
-                                   elsif value.as_s?
-                                     "dictionary requested, could not parse JSON or key=value"
-                                   end
-              elsif declared_type == "int" && (value.as_s? || value.as_a?)
-                converter_reason = "\"#{python_repr(value)}\" cannot be converted to an int"
-              end
-              # Ansible's sub-spec pass also reports the converter failure on
-              # its own line first, but only when the option declares its own
-              # `options:` sub-spec and the value is not a dict nor a list of
-              # dicts (an empty list counts as a list of dicts).
-              if declared_type == "dict" && dict_sub_spec_rejects?(value) && spec["options"]?.try(&.as_h?)
-                type_errors << "dictionary requested, could not parse JSON or key=value"
-              end
-              type_line = "argument '#{option_name}' is of type #{json_type_name(value)} and we were unable to convert to #{declared_type}"
-              type_line += ": #{converter_reason}" if converter_reason
-              type_errors << type_line
-            end
-          end
-        end
-
-        # A dict option's own `options:` are validated as a sub-spec after the
-        # top-level type checks (live-verified on pimvh.cloud_init: a
-        # cloud_init_userdata dict missing required keys is reported with a
-        # "found in <option>" suffix, and a list of strings given for a dict
-        # option is rejected unless it is a list of dicts).
-        if spec["type"]?.try(&.as_s?) == "dict" && (sub_options = spec["options"]?.try(&.as_h?)) && !value.raw.nil?
-          if sub_hash = value.as_h?
-            sub_missing = sub_options.select { |name, sub_spec| !sub_hash.has_key?(name) && sub_spec["required"]?.try(&.as_bool?) == true }.keys
-            sub_errors << "missing required arguments: #{sub_missing.sort.join(", ")} found in #{option_name}" unless sub_missing.empty?
-          elsif !((items = value.as_a?) && items.all? { |item| !item.as_h?.nil? })
-            sub_errors << "value of '#{option_name}' must be of type dict or list of dicts"
-          end
-        end
-      end
-
-      # Real check_required_arguments raises ONE combined message
-      # ("missing required arguments: %s" % ", ".join(sorted(missing)))
-      # listing every missing option sorted by name - not one error per
-      # option in declaration order (which this engine used to emit, in
-      # the singular form, one entry at a time).
-      errors << "missing required arguments: #{missing_required.sort.join(", ")}" unless missing_required.empty?
-      errors.concat(type_errors)
-      errors.concat(sub_errors)
-
-      # ArgumentSpecValidator appends its UnsupportedError LAST (after the
-      # required/type checks): provided_arguments keys the spec doesn't
-      # declare fail with "<names>. Supported parameters include:
-      # <declared options>." (live-captured 2.19.11, issue #103 inline
-      # repro). Only the inline form has provided_arguments at all - the
-      # vars path already filters to spec names.
-      if provided && !provided.empty?
-        unsupported = provided.keys.reject { |key| options.has_key?(key) }.sort!
-        errors << "#{unsupported.join(", ")}. Supported parameters include: #{options.keys.join(", ")}." unless unsupported.empty?
-      end
-
+      # The action's own return value, in its insertion order: the success
+      # path is {changed, msg, validate_args_context}, the failure path
+      # adds {failed, msg, validate_args_context, argument_spec_data,
+      # argument_errors} (the registered dict's key order is observable
+      # through a loop item's repr / a later `keys()` read). The success
+      # msg and context are present at -v and in the registered copy, but
+      # the ok status line at default verbosity never prints a msg body.
+      validate_args_context = validate_args_context_hash(task)
       result = if errors.empty?
-                 # Ansible's passing action result carries
-                 # {"changed": false, "msg": "The arg spec validation
-                 # passed"} but its stdout callback prints a bare
-                 # `ok: [host]` - ResultDisplay would surface the msg as
-                 # an extra detail line under the ok status, so the
-                 # display-visible result omits it (nothing registers
-                 # this synthesized task, so nothing else could read it).
                  JSON::Any.new({
-                   "changed" => JSON::Any.new(false),
+                   "changed"               => JSON::Any.new(false),
+                   "msg"                   => JSON::Any.new("The arg spec validation passed"),
+                   "validate_args_context" => JSON::Any.new(validate_args_context),
                  } of String => JSON::Any)
                else
                  message = "Validation of arguments failed:\n#{errors.join("\n")}"
@@ -708,16 +570,16 @@ module Krikri
                    emit_validate_args_spec_failure_block(task, "Action failed: #{message}", options)
                  end
                  JSON::Any.new({
-                   "changed"         => JSON::Any.new(false),
-                   "failed"          => JSON::Any.new(true),
-                   "msg"             => JSON::Any.new(message),
-                   "argument_errors" => JSON::Any.new(errors.map { |e| JSON::Any.new(e) }),
-                   # Real's failing action result carries the spec it
-                   # validated against and the caller context ({} for the
-                   # inline form, the role context for the synthesized
-                   # one) - both surface in the fatal JSON dump.
+                   "changed" => JSON::Any.new(false),
+                   "failed"  => JSON::Any.new(true),
+                   "msg"     => JSON::Any.new(message),
+                   # Real's failing action result carries the caller
+                   # context ({} for the inline form, the role context for
+                   # the synthesized one) and the spec it validated
+                   # against - both surface in the fatal JSON dump.
+                   "validate_args_context" => JSON::Any.new(validate_args_context),
                    "argument_spec_data"    => JSON::Any.new(options),
-                   "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
+                   "argument_errors"       => JSON::Any.new(errors.map { |e| JSON::Any.new(e) }),
                    # Internal: tells ResultDisplay the [ERROR] block was
                    # already emitted above (stripped from the dump like
                    # every _ansible_* key).
@@ -726,26 +588,13 @@ module Krikri
                end
 
       # Real registers the action's own result on a user-written
-      # validate_argument_spec task (live-verified vs 2.19.11: changed /
-      # failed / msg / validate_args_context on success, the full failure
-      # dict incl. argument_errors + argument_spec_data on failure) - the
+      # validate_argument_spec task (changed / failed / msg /
+      # validate_args_context on success, the full failure dict incl.
+      # argument_errors + argument_spec_data on failure) - the
       # role-synthesized form never carries register:, so only the inline
-      # form ever lands here. The display-visible success result omits
-      # msg/validate_args_context, so the registered copy carries them
-      # explicitly (issue #1080: a later `when: <reg> is not skipped`
-      # died on the undefined register).
+      # form ever lands here (issue #1080).
       if register_name = task.register
-        registered = if errors.empty?
-                       JSON::Any.new({
-                         "changed"               => JSON::Any.new(false),
-                         "failed"                => JSON::Any.new(false),
-                         "msg"                   => JSON::Any.new("The arg spec validation passed"),
-                         "validate_args_context" => JSON::Any.new(validate_args_context_hash(task)),
-                       } of String => JSON::Any)
-                     else
-                       result
-                     end
-        register_result(host, register_name, registered) unless register_name.empty?
+        register_result(host, register_name, result) unless register_name.empty?
       end
 
       # Display/stats flow through the same pipeline as every other task
@@ -815,7 +664,15 @@ module Krikri
     # argument_errors/argument_spec_data keys, unlike the
     # spec-validation failure shape.
     private def validate_args_spec_type_failure(task : Task, host : Host, type_name : String, arg_name : String = "argument_spec") : Nil
-      message = "Incorrect type for #{arg_name}, expected dict and got <class '#{type_name}'>"
+      validate_args_action_failure(task, host, "Incorrect type for #{arg_name}, expected dict and got <class '#{type_name}'>")
+    end
+
+    # An AnsibleError the action plugin raises itself: a non-mapping
+    # argument_spec/provided_arguments or a missing `argument_spec` arg.
+    # The chain collapses to ONE segment carrying the message, Origin'd at
+    # the task, and the fatal msg keeps the "Task failed: " brief with no
+    # argument_errors/argument_spec_data keys (live-verified vs 2.21.6).
+    private def validate_args_action_failure(task : Task, host : Host, message : String) : Nil
       result = JSON::Any.new({
         "changed"               => JSON::Any.new(false),
         "failed"                => JSON::Any.new(true),
@@ -828,6 +685,274 @@ module Krikri
       ResultDisplay.update_stats(@results[host.name], result, ignore_errors)
       book_failure_halt(host) unless ignore_errors
       register_validate_args_result(task, host, result)
+    end
+
+    # The INLINE form's finalization source: the playbook that declares the
+    # task, its lines, and the task's first line index (searches for the
+    # spec's keys must not wander into an earlier task or play var).
+    private def inline_spec_source(task : Task) : {String, Array(String), Int32}?
+      path = task.source_file || @playbook_file
+      return nil unless path && File.file?(path)
+      lines = File.read_lines(path)
+      from = task.source_line > 0 ? task.source_line - 1 : 0
+      {path, lines, from}
+    end
+
+    # Real's message for a task without `argument_spec`: the finalized task
+    # args dict, Python-repr'd. Renders each captured value the way
+    # finalization would; a value whose own template is undefined fails the
+    # task in the finalization shape instead (and nil is returned).
+    private def render_validate_args_missing_args(task : Task, host : Host, substitutor : VarSubstitutor,
+                                                  missing_args : Hash(String, JSON::Any)) : String?
+      source = inline_spec_source(task)
+      rendered = Hash(String, JSON::Any).new
+      # TaskArgsFinalizer rebuilds the args dict from ChainTemplar's SORTED
+      # key set, so the repr is alphabetical whatever the YAML order was.
+      missing_args.to_a.sort_by(&.[0]).each do |key, value|
+        begin
+          rendered[key] = render_spec_arg_value(substitutor, value)
+        rescue ex : SpecArgValueTemplateError
+          if value.as_h?
+            validate_args_inline_finalization_dict_failure(task, host, key, ex.message || "", nil, source)
+          else
+            validate_args_inline_finalization_value_failure(task, host, key, ex.message || "", source)
+          end
+          return nil
+        end
+      end
+      %("argument_spec" arg is required in args: #{ResultDisplay.python_repr(JSON::Any.new(rendered))})
+    end
+
+    # One inline (literal-dict) spec option's subtree rendered the way real's
+    # task-arg finalization templates it, with `default:` leaves attributed
+    # to the playbook's own value token when a fact read inside them warns.
+    private def render_inline_spec_option_tree(substitutor : VarSubstitutor,
+                                               source : {String, Array(String), Int32}?,
+                                               option_name : String,
+                                               spec : JSON::Any) : JSON::Any
+      spec_hash = spec.as_h?
+      return render_spec_arg_value(substitutor, spec) unless spec_hash
+
+      begin
+        scan_spec_tree_refs(substitutor, spec)
+      rescue ex : UndefinedVariableError
+        raise SpecArgValueTemplateError.new(ex.message || "", [option_name])
+      end
+
+      rendered = Hash(String, JSON::Any).new
+      spec_hash.each do |key, item|
+        rendered[key] = if key == "default" && (raw_default = item.raw).is_a?(String) && spec_arg_value_templated?(item)
+                          if source
+                            path, lines, from = source
+                            with_spec_default_origin(path, lines, option_name, raw_default, from) do
+                              render_spec_arg_value(substitutor, item)
+                            end
+                          else
+                            render_spec_arg_value(substitutor, item)
+                          end
+                        else
+                          render_spec_arg_value(substitutor, item, [key])
+                        end
+      end
+      JSON::Any.new(rendered)
+    end
+
+    # Real's 4-stanza finalization chain for an undefined name INSIDE a dict
+    # argument (`argument_spec:`/`provided_arguments:`): the task-level
+    # segment, the finalization wrapper at the module key, the
+    # "Error while resolving value for '<arg>'." stanza at the dict's first
+    # key, and the undefined name at the failing value token.
+    private def validate_args_inline_finalization_dict_failure(task : Task, host : Host, arg_name : String,
+                                                               undef_message : String,
+                                                               failed_key : String?,
+                                                               source : {String, Array(String), Int32}?) : Nil
+      message = "Finalization of task args for '#{finalization_module_name(task)}' failed: " \
+                "Error while resolving value for '#{arg_name}': #{undef_message}"
+      text = nil
+      if source
+        path, lines, _from = source
+        if module_key = inline_module_key_position(lines, task)
+          task_origin = inline_task_origin_position(lines, task, module_key)
+          text = String.build do |io|
+            io << "[ERROR]: Task failed: " << message << "\n"
+            io << "\nTask failed.\n"
+            io << origin_context_block(path, lines, task_origin[0] + 1, task_origin[1])
+            io << "\n<<< caused by >>>\n\n"
+            io << "Finalization of task args for '#{finalization_module_name(task)}' failed.\n"
+            io << origin_context_block(path, lines, module_key[0] + 1, module_key[1])
+            io << "\n<<< caused by >>>\n\n"
+            io << "Error while resolving value for '#{arg_name}'.\n"
+            if first_key = inline_container_first_key_position(lines, module_key[0], arg_name)
+              io << origin_context_block(path, lines, first_key[0] + 1, first_key[1])
+            end
+            io << "\n<<< caused by >>>\n\n"
+            io << undef_message << "\n"
+            if pos = inline_leaf_value_position(lines, module_key[0], arg_name, failed_key)
+              io << origin_context_block(path, lines, pos[0] + 1, pos[1])
+            end
+            io << "\n"
+          end
+        end
+      end
+      finish_validate_args_finalization_failure(task, host, message, text)
+    end
+
+    # The 3-stanza chain for a whole-value failure (`argument_spec:` itself
+    # is a Jinja string): the task segment, the finalization wrapper, then
+    # one stanza whose headline already carries the undefined message.
+    private def validate_args_inline_finalization_value_failure(task : Task, host : Host, arg_name : String,
+                                                                undef_message : String,
+                                                                source : {String, Array(String), Int32}?) : Nil
+      message = "Finalization of task args for '#{finalization_module_name(task)}' failed: " \
+                "Error while resolving value for '#{arg_name}': #{undef_message}"
+      text = nil
+      if source
+        path, lines, _from = source
+        if module_key = inline_module_key_position(lines, task)
+          task_origin = inline_task_origin_position(lines, task, module_key)
+          text = String.build do |io|
+            io << "[ERROR]: Task failed: " << message << "\n"
+            io << "\nTask failed.\n"
+            io << origin_context_block(path, lines, task_origin[0] + 1, task_origin[1])
+            io << "\n<<< caused by >>>\n\n"
+            io << "Finalization of task args for '#{finalization_module_name(task)}' failed.\n"
+            io << origin_context_block(path, lines, module_key[0] + 1, module_key[1])
+            io << "\n<<< caused by >>>\n\n"
+            io << "Error while resolving value for '#{arg_name}': #{undef_message}\n"
+            if pos = inline_arg_value_position(lines, module_key[0], arg_name)
+              io << origin_context_block(path, lines, pos[0] + 1, pos[1])
+            end
+            io << "\n"
+          end
+        end
+      end
+      finish_validate_args_finalization_failure(task, host, message, text)
+    end
+
+    # Shared tail of the inline finalization failures: same result shape and
+    # pipeline as the role form's (changed/failed/msg, halt, register).
+    private def finish_validate_args_finalization_failure(task : Task, host : Host, message : String,
+                                                          block_text : String?) : Nil
+      if block_text
+        if @@validate_args_error_blocks_seen.add?(block_text)
+          puts block_text
+        end
+      end
+      result = JSON::Any.new({
+        "changed" => JSON::Any.new(false),
+        "failed"  => JSON::Any.new(true),
+        "msg"     => JSON::Any.new("Task failed: #{message}"),
+      } of String => JSON::Any)
+      ignore_errors = resolve_task_ignore_errors(task, host: host)
+      ResultDisplay.display_result(host, result, @diff_mode, ignore_errors: ignore_errors, module_name: task.module_name, delegate_target: delegate_display_target(task, host), source_task: task)
+      ResultDisplay.update_stats(@results[host.name], result, ignore_errors)
+      book_failure_halt(host) unless ignore_errors
+      register_validate_args_result(task, host, result)
+    end
+
+    # The inline task's module key line (the finalization chain's middle
+    # stanza Origin), found through the FQCN's short name so either spelling
+    # written in the playbook matches.
+    private def inline_module_key_position(lines : Array(String), task : Task) : {Int32, Int32}?
+      from = task.source_line > 0 ? task.source_line - 1 : 0
+      locate_module_key_line(lines, from, "ansible.builtin.validate_argument_spec")
+    end
+
+    private def inline_task_origin_position(lines : Array(String), task : Task, module_key : {Int32, Int32}) : {Int32, Int32}
+      locate_name_line(lines, task) || module_key
+    end
+
+    # The `key:` line under a task's module key (the argument itself).
+    private def inline_key_line(lines : Array(String), from_idx : Int32, key : String) : Int32?
+      needle = /\A#{Regex.escape(key)}[ \t]*:/
+      ((from_idx + 1)...lines.size).each do |idx|
+        break if idx > from_idx + 1 && next_task_marker?(lines, from_idx, lines[idx])
+        return idx if needle.matches?(lines[idx].lstrip)
+      end
+      nil
+    end
+
+    # The first block key of the dict argument (the "Error while resolving
+    # value for '<arg>'." stanza's Origin).
+    private def inline_container_first_key_position(lines : Array(String), module_key_idx : Int32, arg_name : String) : {Int32, Int32}?
+      arg_idx = inline_key_line(lines, module_key_idx, arg_name) || return nil
+      arg_indent = inline_indent(lines[arg_idx])
+      ((arg_idx + 1)...lines.size).each do |idx|
+        content = lines[idx].lstrip
+        next if content.empty? || content.starts_with?('#')
+        break if inline_indent(lines[idx]) <= arg_indent
+        next if content.starts_with?("- ")
+        return {idx, lines[idx].size - content.size + 1} if content.matches?(/\A[^ \t:#][^:]*[ \t]*:/)
+      end
+      nil
+    end
+
+    # The failing argument's key line inside the dict (used to bound the
+    # value-token search to that argument's own block).
+    private def inline_failing_key_position(lines : Array(String), module_key_idx : Int32, arg_name : String, failed_key : String?) : Int32?
+      return nil unless failed_key
+      arg_idx = inline_key_line(lines, module_key_idx, arg_name) || return nil
+      arg_indent = inline_indent(lines[arg_idx])
+      needle = /\A#{Regex.escape(failed_key)}[ \t]*:/
+      ((arg_idx + 1)...lines.size).each do |idx|
+        content = lines[idx].lstrip
+        next if content.empty?
+        break if inline_indent(lines[idx]) <= arg_indent
+        return idx if needle.matches?(content)
+      end
+      nil
+    end
+
+    # The first template token in the failing argument's block - ansible's
+    # Origin for the innermost cause (the opening quote when the value is
+    # quoted, as `SourceContext` points at the YAML token).
+    private def inline_leaf_value_position(lines : Array(String), module_key_idx : Int32, arg_name : String, failed_key : String?) : {Int32, Int32}?
+      arg_idx = inline_key_line(lines, module_key_idx, arg_name) || return nil
+      arg_indent = inline_indent(lines[arg_idx])
+      key_idx = inline_failing_key_position(lines, module_key_idx, arg_name, failed_key) || (arg_idx + 1)
+      return nil if key_idx >= lines.size
+      key_indent = inline_indent(lines[key_idx])
+      (key_idx...lines.size).each do |idx|
+        line = lines[idx]
+        content = line.lstrip
+        next if content.empty?
+        break if idx > key_idx && inline_indent(line) <= key_indent
+        break if inline_indent(line) <= arg_indent
+        if pos = template_token_position(line)
+          return {idx, pos}
+        end
+      end
+      nil
+    end
+
+    # The template token on the argument's own line (the whole-value form).
+    private def inline_arg_value_position(lines : Array(String), module_key_idx : Int32, arg_name : String) : {Int32, Int32}?
+      arg_idx = inline_key_line(lines, module_key_idx, arg_name) || return nil
+      if pos = template_token_position(lines[arg_idx])
+        return {arg_idx, pos}
+      end
+      ((arg_idx + 1)...lines.size).each do |idx|
+        content = lines[idx].strip
+        next if content.empty?
+        break unless lines[idx].lstrip.starts_with?("- ") || inline_indent(lines[idx]) > inline_indent(lines[arg_idx])
+        if pos = template_token_position(lines[idx])
+          return {idx, pos}
+        end
+      end
+      nil
+    end
+
+    # 1-based column of a `{{`/`{%` token, or of the opening quote right
+    # before it (ansible Origins the YAML value token, not the braces).
+    private def template_token_position(line : String) : Int32?
+      pos = line.index("{{") || line.index("{%")
+      return nil unless pos
+      preceding = pos > 0 ? line[pos - 1] : nil
+      preceding == '"' || preceding == '\'' ? pos : pos + 1
+    end
+
+    private def inline_indent(line : String) : Int32
+      line.size - line.lstrip.size
     end
 
     # The Python class name real 2.19.11's datatag layer reports for a
@@ -1046,8 +1171,8 @@ module Krikri
     # argument_specs.yml's own `default:` quote, issue #1435). A default
     # whose position can't be located renders with no site and stays
     # silent, like every other unplaceable Origin.
-    private def with_spec_default_origin(spec_file : String, spec_lines : Array(String), option_name : String, raw_default : String, &)
-      return yield unless pos = spec_option_default_value_position(spec_lines, option_name)
+    private def with_spec_default_origin(spec_file : String, spec_lines : Array(String), option_name : String, raw_default : String, from : Int32 = 0, &)
+      return yield unless pos = spec_option_default_value_position(spec_lines, option_name, from)
       line_num = pos[0] + 1
       origin = ErrorBlock.origin_context(spec_file, line_num, pos[1])
       VarSubstitutor.set_current_task_param(spec_file, line_num, "default", raw_default, origin: origin)
@@ -1062,9 +1187,10 @@ module Krikri
     # stanza-3 origin): the first BLOCK key line of that name - column at
     # the key's first character. Comment and flow-valued lines never
     # anchor an Origin.
-    private def spec_option_key_position(lines : Array(String), option_name : String) : {Int32, Int32}?
+    private def spec_option_key_position(lines : Array(String), option_name : String, from : Int32 = 0) : {Int32, Int32}?
       key_needle = /#{Regex.escape(option_name)}[ \t]*:/
-      lines.each_with_index do |line, idx|
+      (from...lines.size).each do |idx|
+        line = lines[idx]
         next if line.lstrip.starts_with?('#')
         m = key_needle.match(line)
         next unless m
@@ -1083,8 +1209,8 @@ module Krikri
     # the value token's first character, quote included. A default whose
     # template wraps to a later line (block scalar) gets no Origin rather
     # than a mislabeled one.
-    private def spec_option_default_value_position(lines : Array(String), option_name : String) : {Int32, Int32}?
-      return nil unless key_pos = spec_option_key_position(lines, option_name)
+    private def spec_option_default_value_position(lines : Array(String), option_name : String, from : Int32 = 0) : {Int32, Int32}?
+      return nil unless key_pos = spec_option_key_position(lines, option_name, from)
       key_idx = key_pos[0]
       key_indent = lines[key_idx].size - lines[key_idx].lstrip.size
       (key_idx + 1...lines.size).each do |idx|
@@ -1180,77 +1306,30 @@ module Krikri
       puts text
     end
 
-    # Whether *value* is compatible with a declared argument_specs.yml
-    # `type:`. Lenient by design (matching ansible-core's own AnsibleModule
-    # type coercion, which accepts a numeric string for `int`, a single
-    # scalar promoted to a one-element list for `list`, etc.) - this only
-    # flags a value that's unambiguously the wrong shape (a Hash/Array
-    # where a scalar was declared, or vice versa), not every case
-    # Ansible's coercion would technically also accept.
-    private def argument_type_matches?(value : JSON::Any, declared_type : String) : Bool
-      case declared_type
-      when "list"
-        true # a bare scalar is promoted to a one-element list; always compatible
-      when "dict"
-        value.raw.is_a?(Hash)
-      when "bool"
-        !value.raw.is_a?(Hash) && !value.raw.is_a?(Array)
-      when "int", "float"
-        case value.raw
-        when Int64, Int32, Float64 then true
-        when String                then value.as_s.to_f64? != nil
-          # Python's bool is a subclass of int (isinstance(True, int) is
-          # True) - ansible-core's own argument-spec validator
-          # accepts a bool value for a declared int/float param on that
-          # basis. dev-sec mysql_hardening's own argument_specs.yml
-          # declares mysql_hardening_skip_show_database as `type: int,
-          # default: 1` while defaults/main.yml sets it to the literal
-          # boolean `true` - a real (if sloppy) mismatch in the role
-          # itself that ansible-playbook tolerates via this exact
-          # coercion; rejecting it here failed the role's own argument-
-          # spec validation task before any hardening logic ever ran.
-        when Bool then true
-        else           false
-        end
-      when "path", "str", "raw"
-        true # ansible-core stringifies almost anything for these
+    # Mirrors Python's repr() for the shapes an argument-spec value can
+    # take: ansible interpolates the offending value into a conversion
+    # failure reason through repr(), so strings surface quoted the way
+    # Python would quote them (single quotes preferred, doubles only when
+    # the text itself contains a single quote and no double quote).
+    private def python_repr(value : JSON::Any) : String
+      raw = value.raw
+      case raw
+      when Nil
+        "None"
+      when Bool
+        raw ? "True" : "False"
+      when Int64, Float64
+        raw.to_s
+      when String
+        # Python's repr escapes control characters, so a raw newline in
+        # an offending container value stays escaped text in the reason.
+        ResultDisplay.python_repr_string(raw)
+      when Array
+        "[" + value.as_a.map { |item| python_repr(item) }.join(", ") + "]"
+      when Hash
+        "{" + value.as_h.map { |key, item| "#{python_repr(JSON::Any.new(key))}: #{python_repr(item)}" }.join(", ") + "}"
       else
-        true # an unrecognized declared type (jsonarg, etc.) - don't guess
-      end
-    end
-
-    # Resolve with_fileglob patterns (if any) against the control host's
-    # filesystem, after substituting any {{ vars }} in the pattern.
-    private def expression_evaluator_for(vars_context : Hash(String, JSON::Any)) : VariableSubstitutor::ExpressionEvaluator
-      VariableSubstitutor::ExpressionEvaluator.new(vars_context)
-    end
-
-    private def json_type_name(value : JSON::Any) : String
-      case value.raw
-      when Hash         then "dict"
-      when Array        then "list"
-      when Bool         then "bool"
-      when Int64, Int32 then "int"
-      when Float64      then "float"
-      else                   "str"
-      end
-    end
-
-    # Python's own type name for a resolved loop-source value, matching
-    # Ansible's own error wording exactly ("not 'NoneType'", "not
-    # 'str'"). Only 'NoneType' and 'str' were live-verified (round174
-    # matrix scenarios 11a/11c); 'int'/'float'/'bool'/'dict' are inferred
-    # from the same CPython type()/__name__ convention, not independently
-    # verified against a ansible-playbook run.
-    private def python_type_name(value : JSON::Any) : String
-      case value.raw
-      when Nil     then "NoneType"
-      when Bool    then "bool"
-      when Int64   then "int"
-      when Float64 then "float"
-      when Hash    then "dict"
-      when Array   then "list"
-      else              "str"
+        raw.to_s
       end
     end
 
@@ -1268,6 +1347,30 @@ module Krikri
       when Float64 then raw.to_s
       when String  then raw
       else              python_repr(value)
+      end
+    end
+
+    # Resolve with_fileglob patterns (if any) against the control host's
+    # filesystem, after substituting any {{ vars }} in the pattern.
+    private def expression_evaluator_for(vars_context : Hash(String, JSON::Any)) : VariableSubstitutor::ExpressionEvaluator
+      VariableSubstitutor::ExpressionEvaluator.new(vars_context)
+    end
+
+    # Python's own type name for a resolved loop-source value, matching
+    # Ansible's own error wording exactly ("not 'NoneType'", "not
+    # 'str'"). Only 'NoneType' and 'str' were live-verified (round174
+    # matrix scenarios 11a/11c); 'int'/'float'/'bool'/'dict' are inferred
+    # from the same CPython type()/__name__ convention, not independently
+    # verified against a ansible-playbook run.
+    private def python_type_name(value : JSON::Any) : String
+      case value.raw
+      when Nil     then "NoneType"
+      when Bool    then "bool"
+      when Int64   then "int"
+      when Float64 then "float"
+      when Hash    then "dict"
+      when Array   then "list"
+      else              "str"
       end
     end
 
