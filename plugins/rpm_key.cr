@@ -369,26 +369,40 @@ module Krikri
     # unknown key version RAISE in librpm's port - module-crash briefs
     # here; zero key packets is an empty success (getkeyid's
     # fail_json("Failed to get keyid") / getfingerprints' twin).
+    #
+    # The per-packet branch is librpm's own, quirks included (every rule
+    # here was live-verified against rpm 4.19's librpm through
+    # ansible-core 2.21.6 on a Rocky 10 host):
+    #  * a fingerprint that cannot be computed - the declared body runs
+    #    past the decoded buffer, or the version byte is not the one the
+    #    branch expects - appends NOTHING and moves on, it does not fail
+    #    the parse (a truncated packet stream reports "Failed to get
+    #    keyid", a truncated TRAILING packet still imports the key);
+    #  * a key packet shorter than its own version byte (a zero-length
+    #    body at the end of the buffer) reads version None, and librpm's
+    #    f"Unhandled key version {version:#04x}" then dies formatting
+    #    None - Python's own TypeError text, which ansible surfaces as
+    #    the module-crash brief below;
+    #  * any other version byte is librpm's own "Unhandled key version".
     private def identify_keys(armor : String) : ParseOutcome
       bytes = decode_armor(armor)
       return crash_outcome("Unable to parse PGP key armor") unless bytes
 
-      packets = find_key_packets(bytes)
-      return crash_outcome("Unable to parse PGP key armor") unless packets
-
       result = [] of KeyPacket
-      packets.each do |(body_off, body_len)|
-        version = bytes[body_off]?
-        return crash_outcome("Unable to parse PGP key armor") if version.nil?
+      find_key_packets(bytes).each do |(body_off, body_len)|
+        version = body_off < bytes.size ? bytes[body_off.to_i].to_i : nil
         case version
         when 4
-          fp = v4_fingerprint(bytes, body_off, body_len)
-          return crash_outcome("Unable to parse PGP key armor") unless fp
-          result << KeyPacket.new(fp[-16..], fp)
+          if fp = v4_fingerprint(bytes, body_off, body_len)
+            result << KeyPacket.new(fp[-16..], fp)
+          end
         when 6
-          fp = v6_fingerprint(bytes, body_off, body_len)
-          return crash_outcome("Unable to parse PGP key armor") unless fp
-          result << KeyPacket.new(fp[0, 16], fp)
+          if fp = v6_fingerprint(bytes, body_off, body_len)
+            result << KeyPacket.new(fp[0, 16], fp)
+          end
+        when nil
+          # librpm's f-string on None: NoneType has no __format__.
+          return crash_outcome(NONE_VERSION_CRASH)
         else
           return crash_outcome("Unhandled key version #{format_version(version)}")
         end
@@ -396,71 +410,156 @@ module Krikri
       ParseOutcome.new(result, nil)
     end
 
+    # Python's TypeError text for f"{None:#04x}" (see identify_keys).
+    NONE_VERSION_CRASH = "unsupported format string passed to NoneType.__format__"
+
     # LibRPM raises f"Unhandled key version {version:#04x}" - lowercase
     # hex, zero-padded to 2 (0x03, 0x0a...).
-    private def format_version(version : UInt8) : String
+    private def format_version(version : Int) : String
       "0x#{version.to_s(16).rjust(2, '0')}"
     end
 
-    # pgpParsePkts' ASCII-armor decode: the base64 body of the first
-    # PGP armor block (PUBLIC KEY BLOCK or MESSAGE - librpm accepts
-    # either; rpm_key's own is_pubkey gate upstream only lets PUBLIC
-    # KEY BLOCK bodies reach here from a URL, and installed-key
-    # descriptions are PUBLIC KEY BLOCK by construction - a binary key
-    # file never reaches the decoder because open('r') already died on
-    # the UTF-8 decode).
+    # The BEGIN line of a PGP armor block, as pgpParsePkts matches it: it
+    # must START a line (leading blanks are tolerated), be uppercase, and
+    # name one of the five types librpm knows - "SIGNED MESSAGE", "PUBLIC
+    # KEY", "PKCS7" and everything else outside this list are refused
+    # (live-verified). The surrounding dash runs are cosmetic to librpm
+    # (any count, including none, parses - live-verified 0 through 7); a
+    # lowercased marker, a space inside it, a marker glued to preceding
+    # text with no newline before it, or junk after it are refused.
+    ARMOR_TYPES    = ["PUBLIC KEY BLOCK", "MESSAGE", "PRIVATE KEY BLOCK", "SIGNATURE", "ARMORED FILE"]
+    ARMOR_BEGIN_RE = /\A[ \t]*-*BEGIN PGP ([A-Z0-9 ]+)-*\z/
+    # The END line: same dash tolerance, and everything after the marker
+    # is ignored (live-verified: "-----END PGP PUBLIC KEY BLOCK----- x"
+    # parses). The type must match the BEGIN line's, case included.
+    ARMOR_END_RE = /\A[ \t]*-*END PGP ([A-Z0-9 ]+)/
+
+    # pgpParsePkts' CRC-24 line: '=' plus exactly four characters. The
+    # checksum is never verified (a wrong one parses fine); a short,
+    # long or missing '=' line does not (live-verified).
+    ARMOR_CRC_RE = /\A=[A-Za-z0-9+\/]{4}\z/
+
+    # pgpParsePkts' ASCII-armor decode, ported to the framing rules
+    # librpm actually enforces (each live-verified; the old decoder
+    # failed several of them, which is issue #2548's divergence):
+    #  * the block is closed by an END marker of the SAME armor type -
+    #    "-----BEGIN PGP MESSAGE----- ... -----END PGP PUBLIC KEY BLOCK-----"
+    #    does not parse, and a missing END never does;
+    #  * armor headers ("Version: ...") are only recognized BEFORE the
+    #    blank line that ends them; a header line with no blank line
+    #    after it, or a header-looking line inside the body, is a parse
+    #    failure (it is not base64);
+    #  * body lines may carry interior spaces/tabs (the decoder ignores
+    #    them) and blank lines are skipped, but the assembled body must
+    #    be 4-character-aligned, correctly padded base64 - unpadded or
+    #    otherwise malformed bodies fail;
+    #  * a CRC line closes a well-formed body; END must still follow.
+    # Everything after END is ignored. The returned buffer is the WHOLE
+    # decoded body: pgpParsePkts never truncates it to the packet
+    # lengths the walker reads out of it (live-verified: a declared body
+    # longer than the buffer still yields the full buffer).
     private def decode_armor(text : String) : Bytes?
-      first_begin = text.index("-----BEGIN PGP ") || return nil
-      header_end = text.index("-----", first_begin + 15) || return nil
-      rest = text[(header_end + 5)..]
-      # Armor headers (Comment:, Version:) end at the first blank line.
-      if blank = rest.index("\n\n")
-        rest = rest[(blank + 2)..]
+      lines = text.split('\n')
+      found = find_armor_begin(lines)
+      return nil unless found
+      begin_idx, armor_type = found
+      idx = begin_idx + 1
+      # Armor headers, then the blank line that ends them.
+      while idx < lines.size && lines[idx].includes?(':')
+        idx += 1
       end
-      end_idx = rest.index("-----END PGP ")
-      body = end_idx ? rest[0, end_idx] : rest
-      # Drop a CRC-24 checksum line (=XXXX) and any armor-header
-      # remnants, then base64-decode what's left. pgpParsePkts rejects
-      # a body that is not well-formed base64.
-      lines = body.lines.map(&.strip).reject { |line| line.empty? || line.starts_with?('=') || line.includes?(':') }
-      b64 = lines.join
-      return nil if b64.empty?
-      begin
-        Base64.decode(b64)
-      rescue
-        nil
-      end
+      return nil unless idx < lines.size && lines[idx].strip.empty?
+      body = armor_body(lines, idx + 1, armor_type)
+      return nil unless body
+      decode_armor_quanta(body)
     end
 
-    # LibRPM._find_key_packets + _parse_packet_header, ported: walks
-    # old- and new-format packets, collecting tags 6 (PUBLIC_KEY) and
-    # 14 (PUBLIC_SUBKEY) as (body_offset, body_length) pairs. A header
-    # the walker cannot parse ends the walk with nil - identify_keys'
-    # exception shape (a truncated packet stream).
-    private def find_key_packets(bytes : Bytes) : Array({Int32, Int32})?
-      result = [] of {Int32, Int32}
-      offset = 0
+    # The first BEGIN marker's line index and armor type, or nil when the
+    # marker names a type librpm does not know.
+    private def find_armor_begin(lines : Array(String)) : {Int32, String}?
+      lines.each_with_index do |line, i|
+        match = line.rstrip.match(ARMOR_BEGIN_RE) || next
+        return nil unless ARMOR_TYPES.includes?(match[1])
+        return {i, match[1]}
+      end
+      nil
+    end
+
+    # The block's base64 body with interior blanks and blank lines
+    # removed, or nil when no END of the same type closes the block (or a
+    # CRC line is malformed). Nothing after the END marker is body.
+    private def armor_body(lines : Array(String), start : Int32, armor_type : String) : String?
+      body = IO::Memory.new
+      crc_seen = false
+      idx = start
+      while idx < lines.size
+        line = lines[idx].strip
+        idx += 1
+        next if line.empty?
+        if (end_match = line.match(ARMOR_END_RE)) && end_match[1] == armor_type
+          return body.to_s
+        end
+        if line.starts_with?('=')
+          return nil unless line.matches?(ARMOR_CRC_RE)
+          crc_seen = true
+          next
+        end
+        next if crc_seen
+        body << line.delete { |char| char == ' ' || char == '\t' || char == '\r' }
+      end
+      nil
+    end
+
+    # Base64 decode quantum by quantum, the way librpm's reader does:
+    # padding ends a quantum, so data after an earlier pad decodes as the
+    # next quantum instead of failing. Every quantum must be four base64
+    # characters with at most two '=' at the end.
+    private def decode_armor_quanta(b64 : String) : Bytes?
+      return nil if b64.empty? || b64.size % 4 != 0
+      decoded = IO::Memory.new
+      idx = 0
+      while idx < b64.size
+        quantum = b64[idx, 4]
+        return nil unless quantum.matches?(/\A[A-Za-z0-9+\/]{2}(?:[A-Za-z0-9+\/]{2}|[A-Za-z0-9+\/]=|==)\z/)
+        begin
+          decoded.write(Base64.decode(quantum))
+        rescue
+          return nil
+        end
+        idx += 4
+      end
+      decoded.to_slice
+    end
+
+    # LibRPM._find_key_packets: walks the decoded buffer collecting tags
+    # 6 (PUBLIC_KEY) and 14 (PUBLIC_SUBKEY) as (body_offset,
+    # body_length) pairs. An unparseable header ENDS the walk - librpm
+    # breaks out of the loop, it does not fail the parse - and a
+    # declared body length is never clamped against the buffer: the
+    # packet is still collected and the next offset lands past the end,
+    # ending the loop (live-verified: a truncated body reports "Failed
+    # to get keyid", never "Unable to parse PGP key armor"). Lengths and
+    # offsets are Int64 because a five-octet length can be any 32-bit
+    # value and librpm's Python adds them without wrapping.
+    private def find_key_packets(bytes : Bytes) : Array({Int64, Int64})
+      result = [] of {Int64, Int64}
+      offset = 0_i64
       while offset < bytes.size
         parsed = parse_packet_header(bytes, offset)
-        return nil unless parsed
+        break unless parsed
         tag, body_len, header_len = parsed
-        # A zero-length advance would loop forever (a partial-length
-        # header the port refuses), and a body running past the buffer
-        # is truncation - both end the walk like the unparseable cases
-        # above. The Int64 advance also keeps a huge 5-octet length
-        # from wrapping Int32.
-        advance = header_len.to_i64 + body_len.to_i64
-        return nil if advance <= 0 || offset.to_i64 + advance > bytes.size.to_i64
         result << {offset + header_len, body_len} if tag == 6 || tag == 14
-        offset += advance.to_i
+        offset += header_len.to_i64 + body_len
       end
       result
     end
 
-    # _parse_packet_header: (tag, body_length, header_length) or nil.
-    private def parse_packet_header(bytes : Bytes, offset : Int32) : {Int32, Int32, Int32}?
+    # _parse_packet_header: (tag, body_length, header_length) or nil for
+    # a header librpm cannot parse (a partial-body length, an
+    # indeterminate-length old-format packet, a truncated header).
+    private def parse_packet_header(bytes : Bytes, offset : Int64) : {Int32, Int64, Int32}?
       return nil if offset >= bytes.size
-      tag_byte = bytes[offset]
+      tag_byte = bytes[offset.to_i]
       if (tag_byte & 0x40) != 0
         new_format_header(bytes, offset)
       else
@@ -468,65 +567,60 @@ module Krikri
       end
     end
 
-    private def new_format_header(bytes : Bytes, offset : Int32) : {Int32, Int32, Int32}?
-      tag = bytes[offset] & 0x3f
+    private def new_format_header(bytes : Bytes, offset : Int64) : {Int32, Int64, Int32}?
+      tag = (bytes[offset.to_i] & 0x3f).to_i
       offset += 1
       return nil if offset >= bytes.size
-      first = bytes[offset]
-      return {tag.to_i, first.to_i, 2} if first < 192
+      first = bytes[offset.to_i]
+      return {tag, first.to_i64, 2} if first < 192
       if first < 224
         return nil if offset + 1 >= bytes.size
-        # Widen BEFORE subtracting: (first - 192) on the UInt8 wraps
-        # for first >= 192 (the two-octet case) - Arithmetic overflow.
-        length = ((first.to_i - 192) << 8) + bytes[offset + 1].to_i + 192
-        return {tag.to_i, length, 3}
+        return {tag, (first.to_i64 - 192) * 256 + bytes[(offset + 1).to_i].to_i64 + 192, 3}
       end
+      # 224..254 are partial body lengths, which librpm refuses.
       return nil unless first == 255
       return nil if offset + 4 >= bytes.size
-      length = (bytes[offset + 1].to_i64 << 24) | (bytes[offset + 2].to_i64 << 16) | (bytes[offset + 3].to_i64 << 8) | bytes[offset + 4].to_i64
-      return nil if length > Int32::MAX
-      {tag.to_i, length.to_i, 6}
+      length = (bytes[(offset + 1).to_i].to_i64 << 24) | (bytes[(offset + 2).to_i].to_i64 << 16) |
+               (bytes[(offset + 3).to_i].to_i64 << 8) | bytes[(offset + 4).to_i].to_i64
+      {tag, length, 6}
     end
 
-    private def old_format_header(bytes : Bytes, offset : Int32) : {Int32, Int32, Int32}?
-      tag_byte = bytes[offset]
-      tag = (tag_byte >> 2) & 0x0f
-      case tag_byte & 0x03
-      when 0
-        return nil if offset + 1 >= bytes.size
-        {tag.to_i, bytes[offset + 1].to_i, 2}
-      when 1
-        return nil if offset + 2 >= bytes.size
-        {tag.to_i, ((bytes[offset + 1].to_i << 8) | bytes[offset + 2].to_i), 3}
-      when 2
-        return nil if offset + 4 >= bytes.size
-        length = (bytes[offset + 1].to_i64 << 24) | (bytes[offset + 2].to_i64 << 16) | (bytes[offset + 3].to_i64 << 8) | bytes[offset + 4].to_i64
-        return nil if length > Int32::MAX
-        {tag.to_i, length.to_i, 5}
-      end
+    private def old_format_header(bytes : Bytes, offset : Int64) : {Int32, Int64, Int32}?
+      tag_byte = bytes[offset.to_i]
+      tag = ((tag_byte >> 2) & 0x0f).to_i
+      length_type = (tag_byte & 0x03).to_i
+      # Indeterminate length (length type 3) is refused, ending the walk.
+      return nil if length_type == 3
+      width = 1 << length_type
+      return nil if offset + width >= bytes.size
+      length = 0_i64
+      (1..width).each { |i| length = (length << 8) | bytes[(offset + i).to_i].to_i64 }
+      {tag, length, 1 + width}
     end
 
-    # V4 fingerprint: SHA-1(0x99 || 2-byte body length || body), RFC 4880.
-    private def v4_fingerprint(bytes : Bytes, body_off : Int32, body_len : Int32) : String?
+    # _compute_v4_fingerprint: SHA-1(0x99 || 2-byte body length || body),
+    # RFC 4880 - nil where librpm returns None (body past the buffer, a
+    # body whose first byte is not 0x04).
+    private def v4_fingerprint(bytes : Bytes, body_off : Int64, body_len : Int64) : String?
       return nil if body_len < 0 || body_off + body_len > bytes.size
+      return nil unless bytes[body_off.to_i]? == 0x04
       data = IO::Memory.new
       data.write_byte(0x99_u8)
       data.write_byte(((body_len >> 8) & 0xff).to_u8)
       data.write_byte((body_len & 0xff).to_u8)
-      data.write(bytes[body_off, body_len])
+      data.write(bytes[body_off.to_i, body_len.to_i])
       Digest::SHA1.hexdigest(data.to_slice).upcase
     end
 
-    # V6 fingerprint: SHA-256(0x9B || 4-byte body length || body), RFC 9580.
-    private def v6_fingerprint(bytes : Bytes, body_off : Int32, body_len : Int32) : String?
+    # _compute_v6_fingerprint: SHA-256(0x9B || 4-byte body length ||
+    # body), RFC 9580 - same None conditions as v4.
+    private def v6_fingerprint(bytes : Bytes, body_off : Int64, body_len : Int64) : String?
       return nil if body_len < 0 || body_off + body_len > bytes.size
+      return nil unless bytes[body_off.to_i]? == 0x06
       data = IO::Memory.new
       data.write_byte(0x9B_u8)
-      data.write_byte(((body_len >> 24) & 0xff).to_u8)
-      data.write_byte(((body_len >> 16) & 0xff).to_u8)
-      data.write_byte(((body_len >> 8) & 0xff).to_u8)
-      data.write_byte((body_len & 0xff).to_u8)
-      data.write(bytes[body_off, body_len])
+      ((24).downto(0).step(8)).each { |shift| data.write_byte(((body_len >> shift) & 0xff).to_u8) }
+      data.write(bytes[body_off.to_i, body_len.to_i])
       Digest::SHA256.hexdigest(data.to_slice).upcase
     end
 

@@ -362,33 +362,36 @@ describe "rpm_key plugin fingerprint param" do
     end
   end
 
-  it "crashes like ansible when a packet length overruns the buffer" do
-    # "garbage" base64 (7 bytes): the first packet's declared length
-    # runs past the end of the buffer - oracle-verified module-crash
-    # brief on Rocky 9 / ansible 2.21.6.
+  it "reports Failed to get keyid when a packet length overruns the buffer" do
+    # "garbage" base64 (7 bytes): the first packet (new-format tag 0x27,
+    # one-octet length 0x61) declares a body past the end. librpm's walk
+    # records no key packet and never fails the parse, so getkeyid's own
+    # fail_json fires - live-verified on Rocky 10 / rpm 4.19 /
+    # ansible-core 2.21.6 with librpm's pgpParsePkts and through the
+    # module (issue #2548: this case used to claim the crash brief).
     with_rpm_key_shims do
       with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nZ2FyYmFnZQ==\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
         result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
         result["failed"].as_bool.must_equal(true)
-        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+        result["msg"].as_s.must_equal("Failed to get keyid")
       end
     end
   end
 
-  it "crashes like ansible on a truncated armor body (packet length past EOF)" do
-    # Valid base64 armor whose first new-format packet declares a
-    # five-octet length far beyond the buffer: pgpParsePkts' walk
-    # cannot complete -> "Unable to parse PGP key armor". (Regression:
-    # an Int32 length here once overflowed and crashed the PLUGIN
-    # instead - "Plugin execution failed: Arithmetic overflow" - a
-    # failure shape ansible cannot produce from this input.)
-    huge = "\xff\xff\xff\xff"
-    b64 = Base64.strict_encode("\xc6\xff#{huge}garbage")
+  it "reads the version byte of a packet whose declared length runs past the buffer" do
+    # A five-octet length of 0xffffffff is not clamped by librpm: the
+    # packet is recorded, the version read is the byte that follows the
+    # six-byte header ('g' of "garbage"), and identify_keys raises its
+    # own "Unhandled key version". Live-verified on Rocky 10 / rpm 4.19 /
+    # ansible-core 2.21.6 (issue #2548; this case used to claim the
+    # crash brief, and before that an Int32 length crashed the plugin
+    # with "Arithmetic overflow").
+    b64 = Base64.strict_encode("\xc6\xff\xff\xff\xff\xffgarbage")
     with_rpm_key_shims do
       with_key_file("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n#{b64}\n-----END PGP PUBLIC KEY BLOCK-----\n") do |key_path|
         result = PluginSpecHelper.run("rpm_key", {"key" => key_path})
         result["failed"].as_bool.must_equal(true)
-        result["msg"].as_s.must_equal("Task failed: Module failed: Unable to parse PGP key armor")
+        result["msg"].as_s.must_equal("Task failed: Module failed: Unhandled key version 0x67")
       end
     end
   end
