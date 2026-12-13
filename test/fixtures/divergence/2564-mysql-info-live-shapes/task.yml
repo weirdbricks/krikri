@@ -1,0 +1,148 @@
+# Issue #2564's live half: run this task file through real ansible-playbook
+# 2.21.6 and bin/krikri-playbook against a throwaway MySQL 8.4 (33306) and
+# MariaDB 11 (33307), as scripts/db_tests.sh's containers provide them
+# (root/krikri). Reset both servers' rows first (drop and recreate the
+# objects below) and compare the full transcripts - every task registers and
+# dumps the whole result, so stdout must match byte for byte.
+#
+# The user deliberately does NOT reuse the login password as a substring of
+# any name/database: real masks a module option's no_log value out of the
+# whole result ("********"), a shared executor gap krikri does not model yet
+# (see live/2564-mysql-info-NOTES.md).
+#
+# The slave_status task needs a replica row to answer with. On the MySQL
+# container configure an UNCONNECTED source before running (the review used
+# SOURCE_PORT=1 so SHOW REPLICA STATUS still returns a row):
+#   STOP REPLICA; RESET REPLICA ALL;
+#   CHANGE REPLICATION SOURCE TO SOURCE_HOST='127.0.0.1', SOURCE_PORT=1,
+#     SOURCE_USER='repl', SOURCE_PASSWORD='x',
+#     SOURCE_LOG_FILE='mysql-bin.000001', SOURCE_LOG_POS=4;
+#   START REPLICA;
+# Its Last_IO_Error/_Timestamp values move between attempts, so those two
+# lines (and the global-status counters) are the only expected differences.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    my: &my
+      login_host: 127.0.0.1
+      login_port: 33306
+      login_user: infouser
+      login_password: Qz4v-unique
+    maria: &maria
+      login_host: 127.0.0.1
+      login_port: 33307
+      login_user: infouser
+      login_password: Qz4v-unique
+  tasks:
+    # --- server state the shapes below are read from ---------------------
+    - name: create the probe database, table and accounts (MySQL)
+      ansible.mysql.mysql_query:
+        <<: *my
+        query:
+          - DROP DATABASE IF EXISTS krikri_info_db
+          - DROP DATABASE IF EXISTS krikri_empty_db
+          - CREATE DATABASE krikri_info_db
+          - CREATE TABLE krikri_info_db.t1 (id INT PRIMARY KEY, name VARCHAR(20))
+          - INSERT INTO krikri_info_db.t1 VALUES (1,'a'),(2,'b'),(3,'c')
+          - CREATE TABLE krikri_info_db.t2 (id INT PRIMARY KEY)
+          - CREATE DATABASE krikri_empty_db
+          - DROP USER IF EXISTS 'krikri_probe'@'%'
+          - CREATE USER 'krikri_probe'@'%' IDENTIFIED BY 'probe' REQUIRE X509 WITH MAX_QUERIES_PER_HOUR 10 MAX_USER_CONNECTIONS 3 ACCOUNT LOCK
+          - GRANT SELECT, INSERT ON krikri_info_db.* TO 'krikri_probe'@'%'
+          - GRANT PROCESS ON *.* TO 'krikri_probe'@'%'
+
+    - name: create the probe database, table and accounts (MariaDB)
+      ansible.mysql.mysql_query:
+        <<: *maria
+        query:
+          - DROP DATABASE IF EXISTS krikri_info_db
+          - DROP DATABASE IF EXISTS krikri_empty_db
+          - CREATE DATABASE krikri_info_db
+          - CREATE TABLE krikri_info_db.t1 (id INT PRIMARY KEY, name VARCHAR(20))
+          - INSERT INTO krikri_info_db.t1 VALUES (1,'a'),(2,'b'),(3,'c')
+          - CREATE TABLE krikri_info_db.t2 (id INT PRIMARY KEY)
+          - CREATE DATABASE krikri_empty_db
+          - DROP USER IF EXISTS 'krikri_probe'@'%'
+          - CREATE USER 'krikri_probe'@'%' IDENTIFIED BY 'probe' REQUIRE X509 WITH MAX_QUERIES_PER_HOUR 10 MAX_USER_CONNECTIONS 3 ACCOUNT LOCK
+          - GRANT SELECT, INSERT ON krikri_info_db.* TO 'krikri_probe'@'%'
+          - GRANT PROCESS ON *.* TO 'krikri_probe'@'%'
+          - DROP USER IF EXISTS 'krikri_tls'@'%'
+          - CREATE USER 'krikri_tls'@'%' IDENTIFIED BY 'tls' REQUIRE CIPHER 'AES256-SHA' WITH MAX_QUERIES_PER_HOUR 7
+          - GRANT SELECT ON krikri_info_db.* TO 'krikri_tls'@'%'
+          - DROP ROLE IF EXISTS 'krikri_role'
+          - CREATE ROLE 'krikri_role'
+          - GRANT SELECT ON krikri_info_db.* TO 'krikri_role'
+
+    # --- NULL / datetime / DECIMAL / bigint values -----------------------
+    - name: users (NULL columns and password_last_changed)
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: users
+      register: r
+    - debug: var=r
+
+    - name: users (MariaDB's DECIMAL max_statement_time)
+      ansible.mysql.mysql_info:
+        <<: *maria
+        filter: users
+      register: r
+    - debug: var=r
+
+    - name: settings (integers past Int64)
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: settings
+      register: r
+    - debug: var=r
+
+    - name: settings (MariaDB)
+      ansible.mysql.mysql_info:
+        <<: *maria
+        filter: settings
+      register: r
+    - debug: var=r
+
+    # --- users_info ------------------------------------------------------
+    - name: users_info (plugin, hash, TLS, limits)
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: users_info
+      register: r
+    - debug: var=r
+
+    - name: users_info (MariaDB: locked, roles, TLS)
+      ansible.mysql.mysql_info:
+        <<: *maria
+        filter: users_info
+      register: r
+    - debug: var=r
+
+    # --- SHOW SLAVE STATUS nesting --------------------------------------
+    - name: slave status
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: slave_status
+      register: r
+    - debug: var=r
+
+    # --- filter element wire ---------------------------------------------
+    - name: a list element containing a comma is one unknown name
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: ["version", "version,databases", ""]
+      register: r
+    - debug: var=r
+
+    - name: a scalar filter string is comma-split
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: "version,databases"
+      register: r
+    - debug: var=r
+
+    - name: an empty filter string is one unknown name, not 'no filter'
+      ansible.mysql.mysql_info:
+        <<: *my
+        filter: ""
+      register: r
+    - debug: var=r.connector_name
