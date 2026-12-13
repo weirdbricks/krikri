@@ -1508,8 +1508,8 @@ module Krikri
     # to_safe_group_name warnings. Only a NEWLY created group runs the
     # check, which is why the caller passes a name here only when it is
     # about to add that group.
-    private GROUP_NAME_INVALID_CHARS = Regex.new("(*UCP)^[\\d\\W]|[^\\w]")
-    private GROUP_NAME_KEPT_WARNING = "Invalid characters were found in group names but not replaced, use -vvvv to see details"
+    private GROUP_NAME_INVALID_CHARS    = Regex.new("(*UCP)^[\\d\\W]|[^\\w]")
+    private GROUP_NAME_KEPT_WARNING     = "Invalid characters were found in group names but not replaced, use -vvvv to see details"
     private GROUP_NAME_REPLACED_WARNING = "Invalid characters were found in group names and automatically replaced, use -vvvv to see details"
 
     # ansible.cfg's [defaults] force_valid_group_names / the
@@ -2042,6 +2042,39 @@ module Krikri
         # included role's own tasks simply never got spliced in, with no
         # trace of the import_role: statement itself in the recap.
         if nested_task.include_role? && nested_task.is_static_import?
+          # A block-level when: false still expands a static import in
+          # real - its role tasks are spliced into the block at parse
+          # time, so each prints its own skipping: line. Load them
+          # (discarding bodies, like print_skipped_tasks' other paths)
+          # and print each under the same inherited clause.
+          if (rname = nested_task.include_role_name)
+            begin
+              stamp_block_context_onto_static_imports(block_task, [nested_task]) if block_task
+              loaded_tasks, _h = RoleLoader.load_single_role(
+                rname,
+                nested_task.include_role_vars || Hash(String, JSON::Any).new,
+                nested_task.tags,
+                include_inherited_play(nested_task),
+                nested_task.include_role_dir.as(String),
+                nested_task.include_role_tasks_from,
+                (nested_task.role_parent_names || [] of String) + (nested_task.role_name ? [nested_task.role_name.as(String)] : [] of String),
+                (nested_task.role_parent_paths || [] of String) + (nested_task.role_path ? [nested_task.role_path.as(String)] : [] of String),
+                nested_task.role_defaults || Hash(String, JSON::Any).new,
+                nested_task.role_default_origins,
+                Hash(String, VarOrigin).new,
+                nested_task.include_role_vars_from,
+                nested_task.include_role_defaults_from,
+                nested_task.include_role_handlers_from,
+                public: nested_task.include_role_public,
+                allow_duplicates: nested_task.include_role_allow_duplicates,
+                dedup_via_play: true
+              )
+              print_skipped_tasks(loaded_tasks, host, inherited_when, block_task)
+            rescue
+              # A role that fails to load here keeps the old no-trace
+              # behaviour - the running path reports it properly.
+            end
+          end
           next
         end
 

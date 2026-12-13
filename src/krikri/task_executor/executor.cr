@@ -497,6 +497,15 @@ module Krikri
       # See #build_vars_context for exactly where they rank.
       @all_role_defaults = {} of String => JSON::Any,
       @all_role_vars = {} of String => JSON::Any,
+      # A dynamic include_role: with public: true publishes its role's
+      # (and its dependencies') vars/defaults play-wide from that
+      # point on - the executor merges these layers alongside the
+      # static ones (real's VariableManager reads play.roles, which the
+      # include appended its role to).
+      @dyn_public_defaults = {} of String => JSON::Any,
+      @dyn_public_vars = {} of String => JSON::Any,
+      @dyn_public_default_origins = {} of String => VarOrigin,
+      @dyn_public_var_origins = {} of String => VarOrigin,
       # Origins for the play vars and the play-wide role layers (see
       # VarOrigin) - consumed only by the task-name template-error
       # warning, riding alongside the value hashes they mirror.

@@ -150,7 +150,7 @@ module Krikri
     # and the parsed tasks are discarded, so runtime behaviour is
     # unchanged. A role not found on disk pre-loads nothing - the runtime
     # load reports that failure exactly as before.
-    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil, defaults_from : String? = nil) : Nil
+    def self.preload_static_import_role(name : String, play : Play, playbook_dir : String, tasks_from : String?, vars_from : String? = nil, defaults_from : String? = nil, public : Bool? = nil) : Nil
       role_dir = resolve_role_dir(name, playbook_dir)
       return unless role_dir
       # import_role: is static for Ansible too (its callback_plugins
@@ -178,9 +178,17 @@ module Krikri
       # the vars-file layer leaks - the import's own `vars:` did NOT
       # reach the dependency run (live-verified: undefined there).
       own_vars, own_var_origins = load_role_own_vars(role_dir, vars_from)
-      own_vars.each { |key, value| play.all_role_vars[key] = value }
-      own_var_origins.each { |key, origin| play.all_role_var_origins[key] = origin }
-      enqueue_static_import_scope(play, role_dir, playbook_dir)
+      # A private static import (public: false, converted) contributes
+      # NOTHING to the play-wide layers - neither its vars file nor its
+      # defaults/main.yml queue below (live-verified vs 2.21.6); the
+      # defaults_from: file still only ever reaches the role's own
+      # tasks through the runtime load.
+      if public != false
+        own_vars.each { |key, value| play.all_role_vars[key] = value }
+        own_var_origins.each { |key, origin| play.all_role_var_origins[key] = origin }
+        play.static_import_vars_published_dirs.add(role_dir)
+        enqueue_static_import_scope(play, role_dir, playbook_dir)
+      end
       chain = play.static_preload_chain
       return if chain.includes?(role_dir)
       chain.add(role_dir)
@@ -268,6 +276,14 @@ module Krikri
       dirs.each do |role_dir|
         load_vars_file_main(File.join(role_dir, "defaults")).each { |key, value| play.all_role_defaults[key] = value }
         load_vars_file_origins_main(File.join(role_dir, "defaults")).each { |key, origin| play.all_role_default_origins[key] = origin }
+        # vars/main.yml of a queued DEPENDENCY joins the play-wide
+        # layer only when the import itself did not publish its own
+        # vars_from:-specific file for this role (the preload already
+        # wrote that file's values - flushing main.yml over them would
+        # clobber the alt file the import named).
+        next if play.static_import_vars_published_dirs.includes?(role_dir)
+        load_vars_file_main(File.join(role_dir, "vars")).each { |key, value| play.all_role_vars[key] = value }
+        load_vars_file_origins_main(File.join(role_dir, "vars")).each { |key, origin| play.all_role_var_origins[key] = origin }
       end
     end
 
@@ -332,12 +348,12 @@ module Krikri
     # deduplicated the way a role listed twice under roles: would be.
     # allow_duplicates: false on the include itself isn't honored (dedup
     # only happens within a single call's own meta dependency chain).
-    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil) : {Array(Task), Array(Task)}
+    def self.load_single_role(name : String, invocation_vars : Hash(String, JSON::Any), invocation_tags : Array(String), play : Play, playbook_dir : String, tasks_from : String? = nil, parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, invocation_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, vars_from : String? = nil, defaults_from : String? = nil, handlers_from : String? = nil, public : Bool? = nil, allow_duplicates : Bool? = nil, dedup_via_play : Bool = false) : {Array(Task), Array(Task)}
       seen = Set(String).new
       tasks = [] of Task
       handlers = [] of Task
 
-      load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from, defaults_from: defaults_from, handlers_from: handlers_from)
+      load_role(name, invocation_vars, invocation_tags, play, playbook_dir, seen, tasks, handlers, tasks_from, parent_names, parent_paths, parent_defaults, parent_default_origins, invocation_var_origins, vars_from: vars_from, defaults_from: defaults_from, handlers_from: handlers_from, role_public: public, role_allow_duplicates: allow_duplicates, dedup_via_play: dedup_via_play, dyn_public_tree: (public == true && !dedup_via_play))
 
       {tasks, handlers}
     end
@@ -510,6 +526,20 @@ module Krikri
       FileVarOrigin.new(File.expand_path(origin_file), pos[0], pos[1])
     end
 
+    # Whether this load's deps/own layers join the play-wide static
+    # layers: a play_scope load, or a public static import (its
+    # dependencies export with it - real appends the whole tree to
+    # play.roles).
+    private def self.static_play_scope?(play_scope : Bool, dedup_via_play : Bool, role_public : Bool?) : Bool
+      play_scope || (dedup_via_play && role_public != false)
+    end
+
+    # Whether this load publishes dynamically (include_role public:
+    # true tree) - see contribute_play_scope_layers.
+    private def self.dyn_public_tree?(dyn_public_tree : Bool, role_public : Bool?, dedup_via_play : Bool) : Bool
+      dyn_public_tree || (role_public == true && !dedup_via_play)
+    end
+
     private def self.load_role(
       name : String,
       invocation_vars : Hash(String, JSON::Any),
@@ -566,6 +596,17 @@ module Krikri
       vars_from : String? = nil,
       defaults_from : String? = nil,
       handlers_from : String? = nil,
+      # public:/allow_duplicates: as converted by the caller (nil =
+      # unwritten - the role default applies). public gates the
+      # play-wide layers; allow_duplicates:false arms the executor's
+      # per-host dedup for this invocation's tasks.
+      role_public : Bool? = nil,
+      role_allow_duplicates : Bool? = nil,
+      dyn_public_tree : Bool = false,
+      # True only for a STATIC import_role: resolved through this
+      # runtime path - its dedup identity is play-scoped (real's
+      # compile_roles_handlers cache), not per-call.
+      dedup_via_play : Bool = false,
       # The role dirs on THIS dependency chain still being loaded (the
       # ancestors in flight, including the declaring role) - what the
       # cycle check below tests against, NOT the seen set, so a diamond
@@ -615,7 +656,7 @@ module Krikri
       # decision (issue #320) - the seen-set bookkeeping and the
       # per-occurrence tagging that decision needs live in
       # #role_dedup_tags.
-      statically_deduped, run_dedup_key, run_occurrence = role_dedup_tags(name, role_version, role_source, invocation_vars, invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir)
+      statically_deduped, run_dedup_key, run_occurrence, run_gated = role_dedup_tags(name, role_version, role_source, invocation_vars, invocation_tags, role_when, role_dir, seen, play_scope, dependency_declaring_dir, role_allow_duplicates, play, dedup_via_play, tasks_from, vars_from, defaults_from, handlers_from)
       # A play-level `roles:` entry that is a straight duplicate of an
       # earlier identical load is the ONE place real still collapses at
       # load time: nothing in such a play would ever re-enter the role's
@@ -723,7 +764,8 @@ module Krikri
       # chain and read as a false cycle.
       begin
         in_flight.add(role_dir)
-        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, play_scope, parent_default_origins, dependency_default_origins, in_flight, entry_tags)
+        resolved_parent_vars = own_vars.merge(invocation_vars)
+        dependency_defaults = load_meta_dependencies(role_dir, play, playbook_dir, seen, tasks, handlers, parent_names, parent_paths, parent_defaults, static_play_scope?(play_scope, dedup_via_play, role_public), parent_default_origins, dependency_default_origins, in_flight, entry_tags, dyn_public_tree, resolved_parent_vars)
       ensure
         in_flight.delete(role_dir)
       end
@@ -791,7 +833,7 @@ module Krikri
       # dependency's overridden `false` instead, running when
       # Ansible correctly skipped it.
       first_contribution = !statically_deduped
-      contribute_play_scope_layers(play, role_dir, own_vars, own_var_origins, play_scope, first_contribution)
+      contribute_play_scope_layers(play, role_dir, own_vars, own_var_origins, static_play_scope?(play_scope, dedup_via_play, role_public) && role_public != false, first_contribution, dyn_public: dyn_public_tree?(dyn_public_tree, role_public, dedup_via_play))
 
       files_dir = existing_dir(File.join(role_dir, "files"))
       templates_dir = existing_dir(File.join(role_dir, "templates"))
@@ -914,7 +956,7 @@ module Krikri
         task.inherited_tags = (task.inherited_tags + entry_tags).uniq
       end
 
-      tag_role_tasks_with_dedup(role_tasks, run_dedup_key, run_occurrence)
+      tag_role_tasks_with_dedup(role_tasks, run_dedup_key, run_occurrence, run_gated)
 
       # A task inside a role's block:/rescue:/always: belongs to that role
       # just as much as a top-level one - real's get_name() shows
@@ -922,7 +964,7 @@ module Krikri
       # runtime executor's propagate_role_context stamps the same fields
       # on its way through blocks, so this parse-time stamping only makes
       # the listing-time view agree with what run time already produced).
-      (role_tasks + role_handlers).each { |task| stamp_role_into_blocks(task, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence) }
+      (role_tasks + role_handlers).each { |task| stamp_role_into_blocks(task, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, run_gated) }
 
       tasks.concat(role_tasks)
       # Real callbacks keep a duplicate dependency from registering the same
@@ -960,13 +1002,20 @@ module Krikri
     # run-time dedup existed; each occurrence's OWN tasks still carry this
     # role's full defaults/vars stack (stamped by the caller), so the
     # duplicate keeps evaluating exactly as the first one does.
-    private def self.contribute_play_scope_layers(play : Play, role_dir : String, own_vars : Hash(String, JSON::Any), own_var_origins : Hash(String, VarOrigin), play_scope : Bool, first_contribution : Bool) : Nil
-      return unless play_scope && first_contribution
+    private def self.contribute_play_scope_layers(play : Play, role_dir : String, own_vars : Hash(String, JSON::Any), own_var_origins : Hash(String, VarOrigin), play_scope : Bool, first_contribution : Bool, dyn_public : Bool = false) : Nil
+      return unless (play_scope || dyn_public) && first_contribution
       own_defaults = load_vars_file_main(File.join(role_dir, "defaults"))
-      own_defaults.each { |key, value| play.all_role_defaults[key] = value }
-      load_vars_file_origins_main(File.join(role_dir, "defaults")).each { |key, origin| play.all_role_default_origins[key] = origin }
-      own_vars.each { |key, value| play.all_role_vars[key] = value }
-      own_var_origins.each { |key, origin| play.all_role_var_origins[key] = origin }
+      if dyn_public
+        own_defaults.each { |key, value| play.dyn_public_defaults[key] = value }
+        load_vars_file_origins_main(File.join(role_dir, "defaults")).each { |key, origin| play.dyn_public_default_origins[key] = origin }
+        own_vars.each { |key, value| play.dyn_public_vars[key] = value }
+        own_var_origins.each { |key, origin| play.dyn_public_var_origins[key] = origin }
+      else
+        own_defaults.each { |key, value| play.all_role_defaults[key] = value }
+        load_vars_file_origins_main(File.join(role_dir, "defaults")).each { |key, origin| play.all_role_default_origins[key] = origin }
+        own_vars.each { |key, value| play.all_role_vars[key] = value }
+        own_var_origins.each { |key, origin| play.all_role_var_origins[key] = origin }
+      end
     end
 
     # The role's vars context for THIS invocation: own vars grounded
@@ -1012,22 +1061,22 @@ module Krikri
     # occurrence as the block wrapper (real's had_task_run fires on the
     # CHILD's result, so the block children are what marks/reads the
     # tally), while nil when the load tagged nothing.
-    private def self.stamp_role_into_blocks(task : Task, name : String, role_dir : String, parent_names : Array(String), parent_paths : Array(String), collection_name : String?, run_dedup_key : String? = nil, run_occurrence : Int64? = nil) : Nil
+    private def self.stamp_role_into_blocks(task : Task, name : String, role_dir : String, parent_names : Array(String), parent_paths : Array(String), collection_name : String?, run_dedup_key : String? = nil, run_occurrence : Int64? = nil, gated : Bool = false) : Nil
       task.block_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
+        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
       end
       task.rescue_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
+        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
       end
       task.always_tasks.try &.each do |nested|
-        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
-        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence)
+        stamp_role_task(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
+        stamp_role_into_blocks(nested, name, role_dir, parent_names, parent_paths, collection_name, run_dedup_key, run_occurrence, gated)
       end
     end
 
-    private def self.stamp_role_task(task : Task, name : String, role_dir : String, parent_names : Array(String), parent_paths : Array(String), collection_name : String?, run_dedup_key : String? = nil, run_occurrence : Int64? = nil) : Nil
+    private def self.stamp_role_task(task : Task, name : String, role_dir : String, parent_names : Array(String), parent_paths : Array(String), collection_name : String?, run_dedup_key : String? = nil, run_occurrence : Int64? = nil, gated : Bool = false) : Nil
       task.role_name = name
       task.role_path = role_dir
       task.role_parent_names = parent_names
@@ -1036,6 +1085,7 @@ module Krikri
       if run_dedup_key && run_occurrence
         task.role_dedup_key = run_dedup_key
         task.role_occurrence_id = run_occurrence
+        task.role_dedup_gated = gated
       end
     end
 
@@ -1195,7 +1245,7 @@ module Krikri
     # dependencies winning over earlier ones on a name collision, matching
     # Ansible's load order), for the declaring role to merge under
     # its own - see `load_role`'s `dependency_defaults` comment.
-    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String) : Hash(String, JSON::Any)
+    private def self.load_meta_dependencies(role_dir : String, play : Play, playbook_dir : String, seen : Set(String), tasks : Array(Task), handlers : Array(Task), parent_names : Array(String) = [] of String, parent_paths : Array(String) = [] of String, parent_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new, play_scope : Bool = false, parent_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, collected_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new, in_flight : Set(String) = Set(String).new, ancestor_entry_tags : Array(String) = [] of String, dyn_public_tree : Bool = false, parent_invocation_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : Hash(String, JSON::Any)
       collected = Hash(String, JSON::Any).new
       meta_path = find_main_file(File.join(role_dir, "meta")) || File.join(role_dir, "meta", "main.yml")
       return collected unless File.exists?(meta_path)
@@ -1221,13 +1271,14 @@ module Krikri
 
       deps.each_with_index do |dep, dep_index|
         dep_name, dep_version, dep_vars, dep_tags, dep_when, dep_origins, _dep_timeout, dep_when_origin, dep_source = parse_role_entry(dep, meta_path, cached_source_map(meta_path), "dependencies/#{dep_index}")
+        dep_vars = parent_invocation_vars.merge(dep_vars)
         before_count = tasks.size
         dep_default_origins = Hash(String, VarOrigin).new
         # The declaring role joins the path chain (root-first, like the
         # parent_paths handed in - see load_role's dependency comment for
         # the Names-by-chain distinction and the ansible behaviour above).
         dep_defaults = begin
-          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags)
+          load_role(dep_name, dep_vars, dep_tags, play, playbook_dir, seen, tasks, handlers, nil, parent_names, parent_paths + [role_dir], parent_defaults, parent_default_origins, dep_origins, play_scope: play_scope, role_version: dep_version, role_source: dep_source, role_when: dep_when, default_origins_out: dep_default_origins, dependency_declaring_dir: role_dir, in_flight: in_flight, inherited_entry_tags: ancestor_entry_tags, dyn_public_tree: dyn_public_tree)
         rescue ex : RoleNotFoundError
           # A missing DEPENDENCY reports its Origin at the dependency
           # entry inside the declaring role's own meta/main.yml (issue #12,
@@ -1337,12 +1388,12 @@ module Krikri
     # both run, no matter how many times the role is reachable in one
     # dependency graph - while a genuinely identical pair still collapses
     # to a single run.
-    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), tags : Array(String), role_when : String?) : String
+    private def self.role_dedup_key(name : String, version : String?, source : String?, vars : Hash(String, JSON::Any), tags : Array(String), role_when : String?, from_files : Hash(String, String)? = nil) : String
       String.build do |io|
         io << name << "|version=" << (version || "")
         io << "|source=" << (source || "")
         io << "|vars=" << vars.keys.sort!.map { |k| "#{k}=#{vars[k]}" }.join(",")
-        io << "|tags=" << tags.sort.join(",")
+        io << "|from=" << (from_files ? from_files.keys.sort!.map { |k| "#{k}=#{from_files[k]}" }.join(",") : "")
         io << "|when=" << (role_when || "")
       end
     end
@@ -1389,8 +1440,21 @@ module Krikri
       seen : Set(String),
       play_scope : Bool,
       dependency_declaring_dir : String?,
-    ) : {Bool, String?, Int64?}
-      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_tags, role_when)
+      role_allow_duplicates : Bool? = nil,
+      play : Play? = nil,
+      dedup_via_play : Bool = false,
+      tasks_from : String? = nil,
+      vars_from : String? = nil,
+      defaults_from : String? = nil,
+      handlers_from : String? = nil,
+    ) : {Bool, String?, Int64?, Bool}
+      from_files_key = {} of String => String
+      from_files_key["tasks"] = tasks_from if tasks_from
+      from_files_key["vars"] = vars_from if vars_from
+      from_files_key["defaults"] = defaults_from if defaults_from
+      from_files_key["handlers"] = handlers_from if handlers_from
+      dedup_key = role_dedup_key(name, role_version, role_source, invocation_vars, invocation_tags, role_when, from_files_key.empty? ? nil : from_files_key)
+      gated = false
       allow_duplicates = meta_allows_duplicates?(role_dir)
       statically_deduped = !allow_duplicates && seen.includes?(dedup_key)
       seen.add(dedup_key)
@@ -1399,8 +1463,32 @@ module Krikri
       if (dependency_declaring_dir || play_scope) && !allow_duplicates
         run_dedup_key = dedup_key
         run_occurrence = next_role_occurrence_id
+        gated = true
       end
-      {statically_deduped, run_dedup_key, run_occurrence}
+      # A STATIC import_role:'s own allow_duplicates: replaces its
+      # meta's for THAT occurrence (real overwrites
+      # _metadata.allow_duplicates from the include - the LATEST
+      # occurrence's value gates the skip), and its identity is
+      # play-scoped: real's role cache key is the invocation hash, so
+      # imports reached through different statements still share one
+      # tally. The statically_deduped early-return must not fire for
+      # them (the executor's per-host tally owns the collapse, and a
+      # fully-skipped first run must let the second reach run).
+      if dedup_via_play && play
+        statically_deduped = false
+        # Only an EXPLICIT allow_duplicates: false arms the tally for
+        # this occurrence - the meta default (False in real's
+        # RoleMetadata) is overwritten by EVERY include/import's own
+        # value (default True), so an unwritten keyword never gates
+        # (live-verified vs 2.21.6: two plain imports of one role both
+        # run, while two allow_duplicates: false imports collapse).
+        # Every static occurrence carries the identity (the tally
+        # credits any run); only an explicit false GATES this reach.
+        run_dedup_key = dedup_key
+        run_occurrence = next_role_occurrence_id
+        gated = role_allow_duplicates == false
+      end
+      {statically_deduped, run_dedup_key, run_occurrence, gated}
     end
 
     # Marks a load's own task stream with the run-time dedup identity -
@@ -1413,11 +1501,12 @@ module Krikri
     # changed, long after every occurrence's task phase is over (the
     # duplicate handler registration is kept out separately, by the
     # first_contribution guard around the caller's concat).
-    private def self.tag_role_tasks_with_dedup(role_tasks : Array(Task), run_dedup_key : String?, run_occurrence : Int64?) : Nil
+    private def self.tag_role_tasks_with_dedup(role_tasks : Array(Task), run_dedup_key : String?, run_occurrence : Int64?, gated : Bool = false) : Nil
       return unless run_dedup_key && run_occurrence
       role_tasks.each do |task|
         task.role_dedup_key = run_dedup_key
         task.role_occurrence_id = run_occurrence
+        task.role_dedup_gated = gated
       end
     end
 

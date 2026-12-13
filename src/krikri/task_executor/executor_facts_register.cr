@@ -362,6 +362,7 @@ module Krikri
       context = host.vars.dup
       @play_vars.each { |key, value| context[key] ||= value }
       @all_role_vars.each { |key, value| context[key] = value }
+      @dyn_public_vars.each { |key, value| context[key] = value }
 
       substitutor = VarSubstitutor.new(vars: context, host_name: host.name)
       become = if raw = context["ansible_become"]?
@@ -395,6 +396,7 @@ module Krikri
       context = Hash(String, JSON::Any).new
       origins = Hash(String, VarOrigin).new
       merge_var_layer(context, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(context, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(context, origins, host.vars, host.var_origins)
       merge_var_layer(context, origins, @play_vars, @play_var_origins)
       # vars_files sit above play vars and below role vars; the implicit
@@ -405,6 +407,7 @@ module Krikri
         merge_var_layer(context, origins, load_vars_files(host), @vars_files_origins_cache[vars_files_cache_key(host)]?)
       end
       merge_var_layer(context, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(context, origins, @dyn_public_vars, @dyn_public_var_origins)
       merge_var_layer(context, origins, @extra_vars, @extra_var_origins)
       {context, origins}
     end

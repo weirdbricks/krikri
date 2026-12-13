@@ -1,0 +1,41 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [myrole : role task] ******************************************************
+ok: [localhost] => {
+    "msg": "role v=role-vars inc=include-v"
+}
+
+TASK [After private import] ****************************************************
+ok: [localhost] => {
+    "msg": "rv=role-vars dv=role-default-dv iv=undef"
+}
+
+TASK [myrole : role task] ******************************************************
+ok: [localhost] => {
+    "msg": "role v=dictparam inc=undef"
+}
+
+TASK [myrole : role task] ******************************************************
+ok: [localhost] => {
+    "msg": "role v=role-vars inc=undef"
+}
+
+TASK [deprole : ansible.builtin.debug] *****************************************
+ok: [localhost] => {
+    "msg": "dep task"
+}
+
+TASK [withdep : ansible.builtin.debug] *****************************************
+ok: [localhost] => {
+    "msg": "withdep task"
+}
+
+TASK [After public dependency import] ******************************************
+ok: [localhost] => {
+    "msg": "depv=dep-vars depd=dep-def wdv=undef"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

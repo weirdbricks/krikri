@@ -104,6 +104,41 @@ module Krikri
       value.as_s?.try { |text| text.includes?("{{") } || false
     end
 
+    # The converted bool for a YAML value real's table accepts, or nil
+    # when it refuses (the refusal itself is `failure` above). A null
+    # converts to None - callers treat that as "unwritten".
+    def self.convert(value : YAML::Any) : Bool?
+      case raw = value.raw
+      when Nil     then nil
+      when Bool    then raw
+      when Int64   then (raw == 0 || raw == 1) ? raw == 1 : nil
+      when Float64 then (raw == 0.0 || raw == 1.0) ? raw == 1.0 : nil
+      when String
+        down = raw.downcase
+        return true if TRUE_WORDS.includes?(down)
+        return false if FALSE_WORDS.includes?(down)
+        nil
+      end
+    end
+
+    # The converted bool for a RENDERED value (a templated public:/
+    # allow_duplicates: resolves per host before real converts it):
+    # bools pass through, numbers 0/1 convert, strings go through the
+    # same table - anything else is real's conversion failure.
+    def self.convert_rendered(value : JSON::Any) : Bool?
+      case raw = value.raw
+      when Nil     then nil
+      when Bool    then raw
+      when Int64   then (raw == 0 || raw == 1) ? raw == 1 : nil
+      when Float64 then (raw == 0.0 || raw == 1.0) ? raw == 1.0 : nil
+      when String
+        down = raw.downcase
+        return true if TRUE_WORDS.includes?(down)
+        return false if FALSE_WORDS.includes?(down)
+        nil
+      end
+    end
+
     # Shared with PlayKeywords: ansible converts play keywords through
     # the same `boolean(strict=True)` tables.
     def self.convertible_to_bool?(value : YAML::Any) : Bool
