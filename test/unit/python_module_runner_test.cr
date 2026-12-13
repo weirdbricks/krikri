@@ -1087,6 +1087,71 @@ describe Krikri::PythonModuleRunner do
     parsed["msg"].as_s.must_include("missing required arguments")
   end
 
+  it "shim rejects an unknown parameter with real's unsupported-parameters message" do
+    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+    # issue #2710: real AnsibleModule fails the module on a key outside the
+    # argument_spec, naming the module the action layer passed and the sorted
+    # supported set - the shim used to copy the key into params and succeed.
+    work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
+    Dir.mkdir_p(work_dir)
+    Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+    module_path = File.join(work_dir, "probelib_spec_unknown.py")
+    File.write(module_path, "from ansible.module_utils.basic import AnsibleModule\n" \
+                            "module = AnsibleModule(argument_spec={'text': {'type': 'str'}})\n" \
+                            "module.exit_json(changed=False)\n")
+    stdout_io = IO::Memory.new
+    status = Process.run("/usr/bin/python3", [module_path],
+      input: IO::Memory.new(%({"ANSIBLE_MODULE_ARGS": {"bogus": 1, "_ansible_module_name": "probelib"}})),
+      output: stdout_io, error: Process::Redirect::Close)
+    FileUtils.rm_r(work_dir)
+    status.success?.must_equal(false)
+    parsed = Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!
+    parsed["failed"].as_bool.must_equal(true)
+    parsed["msg"].as_s.must_equal(
+      "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.")
+  end
+
+  it "shim enforces choices and coerces spec defaults like real basic.py" do
+    skip("python3 not available") unless File.exists?("/usr/bin/python3")
+
+    run_shim_module = ->(body : String, args : String) do
+      work_dir = File.join(Dir.tempdir, "krikri-shim-spec-#{Random.rand(1_000_000)}")
+      Dir.mkdir_p(work_dir)
+      Krikri::PythonModuleRunner.write_module_utils_bundle(work_dir)
+      module_path = File.join(work_dir, "shim_spec_probe.py")
+      File.write(module_path, body)
+      stdout_io = IO::Memory.new
+      status = Process.run("/usr/bin/python3", [module_path],
+        input: IO::Memory.new(args),
+        output: stdout_io, error: Process::Redirect::Close)
+      FileUtils.rm_r(work_dir)
+      {status.success?, Krikri::PythonModuleRunner.parse_module_output(stdout_io.to_s).not_nil!}
+    end
+
+    # An out-of-spec choice is a module failure with validation.py's wording.
+    ok, parsed = run_shim_module.call(
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'color': {'type': 'str', 'choices': ['red', 'blue']}})\n" \
+      "module.exit_json(changed=False)\n",
+      %({"ANSIBLE_MODULE_ARGS": {"color": "green"}}))
+    ok.must_equal(false)
+    parsed["msg"].as_s.must_equal("value of color must be one of: red, blue, got: green")
+
+    # A spec default is coerced to its declared type, as real does before the
+    # module body reads params.
+    ok, parsed = run_shim_module.call(
+      "from ansible.module_utils.basic import AnsibleModule\n" \
+      "module = AnsibleModule(argument_spec={'num': {'type': 'int', 'default': '5'}, " \
+      "'flag': {'type': 'bool', 'default': 'yes'}})\n" \
+      "module.exit_json(changed=False, num=module.params['num'], flag=module.params['flag'], " \
+      "numtype=type(module.params['num']).__name__)\n",
+      %({"ANSIBLE_MODULE_ARGS": {}}))
+    ok.must_equal(true)
+    parsed["num"].as_i.must_equal(5)
+    parsed["flag"].as_bool.must_equal(true)
+    parsed["numtype"].as_s.must_equal("int")
+  end
+
   it "shim exposes AnsibleModule._diff for collection wrappers that copy it" do
     skip("python3 not available") unless File.exists?("/usr/bin/python3")
     # amazon.aws' AnsibleAWSModule copies `self._module._diff` right

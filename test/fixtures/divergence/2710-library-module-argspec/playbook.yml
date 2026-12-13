@@ -1,0 +1,62 @@
+---
+# Issue #2710: a playbook-local `library/*.py` python module must enforce its
+# own `AnsibleModule(argument_spec=...)` exactly as real ansible does.
+# Every failing task keeps the play alive so one transcript pins the whole
+# validation surface; the successes register and echo what real's type
+# coercion produced.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    # Unknown parameter: the issue's repro. This is also the first module
+    # contact of the run, so real stamps the discovered-interpreter fact
+    # and warning on the failure.
+    - probelib:
+        bogus: 1
+      ignore_errors: true
+
+    # A known str parameter given a list is coerced, not rejected.
+    - probelib:
+        text: [1]
+      register: coerced
+    - debug:
+        msg: "TEXT={{ coerced.msg }}"
+
+    # required: true omitted.
+    - reqmod:
+      ignore_errors: true
+
+    # choices: an out-of-spec value.
+    - choicemod:
+        color: green
+      ignore_errors: true
+
+    # choices: the default applies when the param is absent.
+    - choicemod:
+      register: defaulted
+    - debug:
+        msg: "COLOR={{ defaulted.color }}"
+
+    # Type conversion failure on an int param.
+    - intmod:
+        num: abc
+      ignore_errors: true
+
+    # Defaults are coerced to their declared type before the module body.
+    - defmod:
+      register: defaults
+    - debug:
+        msg: "NUM={{ defaults.num }} FLAG={{ defaults.flag }} NUMTYPE={{ defaults.numtype }}"
+
+    # A no_log parameter beside the unknown one leaves the failure shape
+    # alone (the message never echoes a value).
+    - nologmod:
+        secret: hunter2
+        bogus: 1
+      ignore_errors: true
+
+# The same module resolved through a role's own library/, not the
+# playbook-adjacent one.
+- hosts: localhost
+  gather_facts: false
+  roles:
+    - proberole

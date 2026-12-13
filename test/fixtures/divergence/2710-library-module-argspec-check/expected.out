@@ -1,0 +1,19 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probelib] ****************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.
+Origin: <WORK>/playbook.yml:7:7
+
+5   gather_facts: false
+6   tasks:
+7     - probelib:
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.

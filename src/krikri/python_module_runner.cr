@@ -994,6 +994,8 @@ module Krikri
     # the whole real basic.py surface; anything beyond that fails
     # exactly as before this shim existed.
     BASIC_PY_SHIM = <<-PYTHON
+      import ast
+      import collections.abc
       import json
       import os
       import platform
@@ -1034,6 +1036,87 @@ module Krikri
       class AnsibleFallbackNotFound(Exception):
           pass
 
+      # common/validation.py's boolean() accepts this set (the same table
+      # the engine's own argspec validator uses). A bool-typed param that
+      # fails conversion reports the whole enumeration in real's message,
+      # so the shim ships the table verbatim rather than its old short
+      # 'not a valid boolean' wording (issue #2710).
+      BOOLEANS_TRUE = frozenset(('y', 'yes', 'on', '1', 'true', 't', 1, 1.0, True))
+      BOOLEANS_FALSE = frozenset(('n', 'no', 'off', '0', 'false', 'f', 0, 0.0, False))
+      BOOLEANS = BOOLEANS_TRUE.union(BOOLEANS_FALSE)
+
+      def _boolean(value, strict=True):
+          if isinstance(value, bool):
+              return value
+
+          normalized_value = value
+
+          if isinstance(value, (str, bytes)):
+              if isinstance(value, bytes):
+                  value = value.decode('utf-8', 'surrogate_or_strict')
+              normalized_value = value.lower().strip()
+
+          if not isinstance(normalized_value, collections.abc.Hashable):
+              normalized_value = None
+
+          if normalized_value in BOOLEANS_TRUE:
+              return True
+          elif normalized_value in BOOLEANS_FALSE or not strict:
+              return False
+
+          raise TypeError("The value '%s' is not a valid boolean. Valid booleans include: %s"
+                          % (value, ', '.join(repr(i) for i in BOOLEANS)))
+
+      def _dict_value(value):
+          if isinstance(value, dict):
+              return value
+
+          if isinstance(value, str):
+              if value.startswith("{"):
+                  try:
+                      parsed = json.loads(value)
+                  except Exception:
+                      try:
+                          parsed = ast.literal_eval(value)
+                      except Exception:
+                          raise TypeError('unable to evaluate string as dictionary')
+                      if not isinstance(parsed, dict):
+                          raise TypeError('unable to evaluate string as dictionary')
+                  return parsed
+              elif '=' in value:
+                  fields = []
+                  field_buffer = []
+                  in_quote = False
+                  in_escape = False
+                  for c in value.strip():
+                      if in_escape:
+                          field_buffer.append(c)
+                          in_escape = False
+                      elif c == chr(92):
+                          in_escape = True
+                      elif not in_quote and (c == chr(39) or c == chr(34)):
+                          in_quote = c
+                      elif in_quote and in_quote == c:
+                          in_quote = False
+                      elif not in_quote and c in (',', ' '):
+                          field = ''.join(field_buffer)
+                          if field:
+                              fields.append(field)
+                          field_buffer = []
+                      else:
+                          field_buffer.append(c)
+                  field = ''.join(field_buffer)
+                  if field:
+                      fields.append(field)
+                  try:
+                      return dict(x.split('=', 1) for x in fields)
+                  except ValueError:
+                      raise TypeError('unable to evaluate string in the "key=value" format as dictionary')
+              else:
+                  raise TypeError('dictionary requested, could not parse JSON or key=value')
+
+          raise TypeError('%s cannot be converted to a dict' % type(value))
+
       def env_fallback(*args, **kwargs):
           """Load value from environment variable"""
 
@@ -1042,10 +1125,30 @@ module Krikri
                   return os.environ[arg]
           raise AnsibleFallbackNotFound
 
+      # basic.py's FILE_COMMON_ARGUMENTS: add_file_common_args=True merges
+      # these into the spec before validation, so a module using it accepts
+      # owner/mode/... from the task instead of now failing them as unknown
+      # parameters (issue #2710).
+      FILE_COMMON_ARGUMENTS = dict(
+          mode=dict(type='raw'),
+          owner=dict(type='str'),
+          group=dict(type='str'),
+          seuser=dict(type='str'),
+          serole=dict(type='str'),
+          selevel=dict(type='str'),
+          setype=dict(type='str'),
+          attributes=dict(type='str', aliases=['attr']),
+          unsafe_writes=dict(type='bool', default=False, fallback=(env_fallback, ['ANSIBLE_UNSAFE_WRITES'])),
+      )
+
       class AnsibleModule(object):
           def __init__(self, argument_spec=None, bypass_checks=False, no_log=False,
                        supports_check_mode=False, **kwargs):
               self.argument_spec = argument_spec or {}
+              if kwargs.get('add_file_common_args'):
+                  for key, common_spec in FILE_COMMON_ARGUMENTS.items():
+                      if key not in self.argument_spec:
+                          self.argument_spec[key] = common_spec
               self.supports_check_mode = supports_check_mode
               self._warnings = []
               # The deprecations the module's own imports and code recorded,
@@ -1058,6 +1161,12 @@ module Krikri
               self.params = {}
               self._name = os.path.splitext(os.path.basename(sys.argv[0]))[0]
               raw_args = self._read_args()
+              # Real PASS_VARS takes `module_name` from `_ansible_module_name`
+              # and deletes it from params before validation; the name is the
+              # one AnsibleModule's own fail_json messages print (issue #2710).
+              module_name = raw_args.pop('_ansible_module_name', None)
+              if module_name:
+                  self._name = module_name
               self.check_mode = bool(
                   raw_args.pop('_ansible_check_mode', False)
                   or os.environ.get('ANSIBLE_CHECK_MODE') == '1')
@@ -1123,46 +1232,67 @@ module Krikri
               return parsed
 
           def _cast(self, name, value, spec):
+              # The inner TypeError texts are ansible-core common/validation.py's
+              # own - _apply_argument_spec wraps them in real's "argument '%s' is
+              # of type ... and we were unable to convert" header, so a bad typed
+              # parameter fails with the same message real's own basic.py prints
+              # (issue #2710).
               kind = spec.get('type', 'str')
               if kind == 'bool':
                   if isinstance(value, bool):
                       return value
-                  text = str(value).strip().lower()
-                  if text in ('yes', 'on', '1', 'true'):
-                      return True
-                  if text in ('no', 'off', '0', 'false', ''):
-                      return False
-                  self.fail_json(msg="argument '%s' is not a valid boolean" % name)
+                  if isinstance(value, (str, int, float)):
+                      return _boolean(value)
+                  raise TypeError('%s cannot be converted to a bool' % type(value))
               if kind == 'int':
+                  # Real check_type_int: Decimal() accepts the same int-like
+                  # strings (including '1.0' and exponents) but rejects a
+                  # significant fractional part.
+                  if isinstance(value, int):
+                      return value
                   try:
-                      return int(value)
-                  except (TypeError, ValueError):
-                      self.fail_json(msg="argument '%s' is not a valid integer" % name)
+                      from decimal import Decimal
+                      decimal_value = Decimal(value)
+                      if decimal_value != int(decimal_value):
+                          raise ValueError('Significant decimal part found')
+                      return int(decimal_value)
+                  except Exception:
+                      raise TypeError('"%r" cannot be converted to an int' % (value,))
               if kind == 'float':
+                  if isinstance(value, float):
+                      return value
                   try:
                       return float(value)
                   except (TypeError, ValueError):
-                      self.fail_json(msg="argument '%s' is not a valid float" % name)
-              if kind in ('dict', 'json'):
-                  if isinstance(value, dict):
-                      return value
-                  try:
-                      parsed = json.loads(value)
-                  except (TypeError, ValueError):
-                      self.fail_json(msg="argument '%s' is not valid JSON" % name)
-                  if not isinstance(parsed, dict):
-                      self.fail_json(msg="argument '%s' is not a dict" % name)
-                  return parsed
+                      raise TypeError('%s cannot be converted to a float' % type(value))
+              if kind == 'dict':
+                  return _dict_value(value)
+              if kind == 'json':
+                  # Real check_type_jsonarg: strings pass through stripped,
+                  # containers serialize, anything else fails.
+                  if isinstance(value, (str, bytes)):
+                      return value.strip()
+                  if isinstance(value, (list, tuple, dict)):
+                      return json.dumps(value)
+                  raise TypeError('%s cannot be converted to a json string' % type(value))
               if kind == 'list':
                   if isinstance(value, list):
                       return value
-                  try:
-                      parsed = json.loads(value)
-                  except (TypeError, ValueError):
-                      parsed = str(value).split(',')
-                  return parsed
+                  if isinstance(value, str):
+                      return value.split(',')
+                  if isinstance(value, (int, float)):
+                      return [str(value)]
+                  raise TypeError('%s cannot be converted to a list' % type(value))
               if kind == 'path':
-                  return os.path.expanduser(os.path.expandvars(str(value)))
+                  if isinstance(value, str):
+                      text = value
+                  elif value is None:
+                      text = ''
+                  elif isinstance(value, bytes):
+                      text = value.decode('utf-8', 'surrogateescape')
+                  else:
+                      text = str(value)
+                  return os.path.expanduser(os.path.expandvars(text))
               # Real check_type_str (common/validation.py): a str passes
               # through unchanged, None becomes '' ("approximate pre-2.19
               # templating None->empty str equivalency"), and anything else
@@ -1189,8 +1319,13 @@ module Krikri
               return value
 
           def _apply_argument_spec(self, raw_args):
+              legal_inputs = set()
+              alias_names = []
               for key, spec in self.argument_spec.items():
+                  legal_inputs.add(key)
                   for alias in spec.get('aliases', []) or []:
+                      legal_inputs.add(alias)
+                      alias_names.append(alias)
                       if alias in raw_args and key not in raw_args:
                           raw_args[key] = raw_args[alias]
               # Real validates args through ModuleArgumentSpecValidator,
@@ -1220,28 +1355,90 @@ module Krikri
                   except AnsibleFallbackNotFound:
                       continue
                   raw_args[key] = fallback_value
-              missing = []
+              # Real's validator materializes a non-None spec default BEFORE
+              # check_required_arguments (parameters.py's _set_defaults with
+              # set_default=False), so a required param that carries a default
+              # is never reported missing.
               for key, spec in self.argument_spec.items():
-                  if key in raw_args:
-                      value = self._cast(key, raw_args[key], spec)
+                  if key not in raw_args and spec.get('default') is not None:
+                      raw_args[key] = spec['default']
+              missing = [key for key, spec in self.argument_spec.items()
+                         if spec.get('required') and key not in raw_args]
+              if missing:
+                  self.fail_json(msg='missing required arguments: %s'
+                                 % ', '.join(sorted(missing)))
+              for key, spec in self.argument_spec.items():
+                  if key not in raw_args:
+                      continue
+                  value = raw_args[key]
+                  # Real _validate_argument_types leaves an explicit null alone
+                  # for a non-required param that has no default.
+                  if value is None and not spec.get('required') and spec.get('default') is None:
+                      self.params[key] = None
+                      continue
+                  try:
+                      value = self._cast(key, value, spec)
                       if spec.get('type') == 'list' and spec.get('elements'):
                           element_spec = {'type': spec['elements']}
                           value = [self._cast(key, element, element_spec)
                                    for element in value]
-                      self.params[key] = value
-                  elif 'default' in spec:
-                      self.params[key] = spec['default']
-                  elif spec.get('required'):
-                      missing.append(key)
-                  else:
-                      self.params[key] = None
-              if missing:
-                  self.fail_json(msg='missing required arguments: %s'
-                                 % ', '.join(sorted(missing)))
-              for key, value in raw_args.items():
-                  if key.startswith('_ansible_') or key in self.params:
-                      continue
+                  except TypeError as e:
+                      self.fail_json(msg="argument '%s' is of type %s and we were unable to convert to %s: %s"
+                                     % (key, type(raw_args[key]).__name__, spec.get('type') or 'str', e))
                   self.params[key] = value
+              # Real _validate_argument_values runs after type coercion, over
+              # defaults already materialized and before absent params become
+              # None, so a list value gets the one-or-more wording and a scalar
+              # the one-of wording (issue #2710).
+              for key, spec in self.argument_spec.items():
+                  choices = spec.get('choices')
+                  if choices is None or key not in self.params:
+                      continue
+                  value = self.params[key]
+                  if isinstance(value, list):
+                      diff = [item for item in value if item not in choices]
+                      if diff:
+                          self.fail_json(msg='value of %s must be one or more of: %s. Got no match for: %s'
+                                         % (key, ', '.join(str(c) for c in choices),
+                                            ', '.join(str(d) for d in diff)))
+                  elif value not in choices:
+                      # PyYAML turns a bare yes/no into bools; real converts an
+                      # unambiguous 'True'/'False' back before rejecting it.
+                      if value == 'False':
+                          overlap = BOOLEANS_FALSE.intersection(choices)
+                          if len(overlap) == 1:
+                              (value,) = overlap
+                      if value == 'True':
+                          overlap = BOOLEANS_TRUE.intersection(choices)
+                          if len(overlap) == 1:
+                              (value,) = overlap
+                      if value not in choices:
+                          self.fail_json(msg='value of %s must be one of: %s, got: %s'
+                                         % (key, ', '.join(str(c) for c in choices), value))
+                      self.params[key] = value
+              # Real keeps an alias key in params beside the canonical one it
+              # filled in, and appends every absent spec key as None after
+              # validation.
+              for key, spec in self.argument_spec.items():
+                  for alias in spec.get('aliases', []) or []:
+                      if alias in raw_args and alias not in self.params:
+                          self.params[alias] = raw_args[alias]
+                  if key not in self.params and key not in raw_args:
+                      self.params[key] = None
+              # Real appends its UnsupportedError after every other validation
+              # error, and only basic.py looks at errors[0] - so a missing
+              # required or badly typed value wins over an unknown key, and the
+              # unknown-key message prints last (basic.py's
+              # "Unsupported parameters for (<name>) module: <sorted keys>.
+              #  Supported parameters include: <sorted spec>[ (<aliases>)]").
+              unsupported = sorted(k for k in raw_args
+                                   if not k.startswith('_ansible_') and k not in legal_inputs)
+              if unsupported:
+                  supported = ', '.join(sorted(self.argument_spec.keys()))
+                  if alias_names:
+                      supported += ' (%s)' % ', '.join(sorted(alias_names))
+                  self.fail_json(msg='Unsupported parameters for (%s) module: %s. Supported parameters include: %s.'
+                                 % (self._name, ', '.join(unsupported), supported))
 
           def _pull_global_warnings(self):
               try:
