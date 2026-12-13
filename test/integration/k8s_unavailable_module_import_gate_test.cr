@@ -69,7 +69,9 @@ describe "unported k8s module import gate" do
     # Real's own exit for a failed task (2), not the engine-limit exit 4
     # the unavailable-module skip produces.
     status.exit_code.must_equal(2)
-    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"Failed to import the required Python library (kubernetes) on ")
+    # The module family's first contact discovers the interpreter, so the
+    # fatal dump leads with the fact real stamps on that result too.
+    output.must_include("fatal: [localhost]: FAILED! => {\"ansible_facts\": {\"discovered_interpreter_python\": \"#{Krikri.discovered_target_python}\"}, \"changed\": false, \"msg\": \"Failed to import the required Python library (kubernetes) on ")
     # The message names the interpreter the module would run under - the
     # same discovery real's basic.py embeds.
     interp = output.match(/Failed to import the required Python library \(kubernetes\) on \S+'s Python (\S+)\./).try(&.[1])

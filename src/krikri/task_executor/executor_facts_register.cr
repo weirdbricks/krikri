@@ -870,7 +870,18 @@ module Krikri
       return false if name.in?("raw", "script", "setup", "gather_facts", "debug", "assert", "fail", "pause", "set_fact", "set_stats", "group_by", "add_host", "reboot")
       return false if ActionPluginManager.skips_module_dispatch?(task.module_name)
       return false if PluginManager.controller_only?(task.module_name)
-      return false if task.unavailable_module
+      # A module this engine has no plugin for but whose source it runs
+      # anyway - a playbook's/role's `library/<name>.py` through the
+      # PythonModuleRunner, or the import gate standing in for an unported
+      # collection module - is still a REAL module run on the target, and
+      # real resolves its interpreter exactly like a builtin module's: the
+      # result carries `ansible_facts.discovered_interpreter_python` and
+      # the discovery warning (live-verified vs 2.21.6, issue #2703: a
+      # library module task registers
+      # `changed, failed, warnings, ansible_facts, msg`, where krikri had
+      # neither the fact nor the warning). The unavailable-module SKIP
+      # path returns before any stamp, so a module krikri never executes
+      # still gets neither.
       return false if FACTS_MODULE_NAMES.includes?(task.module_name.split(".").last)
       return false if action_plugin_source_for(task)
       true
