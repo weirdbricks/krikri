@@ -1016,20 +1016,24 @@ rescue ex : Krikri::UnexecutableStrategyPluginError
   STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
   exit 1
 rescue ex : Krikri::StaticImportRoleUndefinedError
-  # Ansible reports an unresolvable import_role: NAME as a plain
-  # undefined-variable error with exit code 1 - not the parser-error 4
-  # it uses for an import_tasks: PATH.
-  puts "[ERROR]: #{ex.message}".colorize(:red)
+  # Ansible reports an unresolvable import_role: NAME (or *_from:) as a
+  # plain undefined-variable error with exit code 1 - not the
+  # parser-error 4 it uses for an import_tasks: PATH - carrying the
+  # value's own Origin when the parser could locate it.
+  if render = ex.render
+    STDERR.print render
+  else
+    puts "[ERROR]: #{ex.message}".colorize(:red)
+  end
   exit 1
 rescue ex : Krikri::RoleTasksFromFileError
-  # A STATIC import_role: whose tasks_from: names a file the role does
+  # A STATIC import_role: whose *_from: names a file the role does
   # not have is ansible-core's own playbook-load refusal
-  # (role/__init__.py, AnsibleParserError): a plain [ERROR]: line on
-  # STDERR, parser-error rc=4, NO Origin block (live-verified vs
-  # 2.19.11 - unlike the import_tasks: missing-file case, which is
-  # rc=1 with an Origin).
+  # (role/__init__.py, AnsibleError in 2.21.6): a plain [ERROR]: line
+  # on STDERR, rc=1, NO Origin block (live-verified vs 2.21.6 for
+  # tasks_/vars_/defaults_/handlers_from alike; 2.19.11 exited 4).
   STDERR.puts "[ERROR]: #{ex.message}".colorize(:red)
-  exit 4
+  exit 1
 rescue ex : Krikri::EndRoleOutsideRoleError
   # meta: end_role outside any role is Ansible's own parse-time
   # rejection - parser-error exit code 4 (helpers.py's
@@ -1162,6 +1166,12 @@ rescue ex : Krikri::PlaybookNotListError
   # parser-error rc=4 (live-verified vs 2.19.11).
   STDERR.print ex.render
   exit 4
+rescue ex : Krikri::DictRoleDefinitionError
+  STDERR.print ex.render
+  exit 1
+rescue ex : Krikri::LoopPreprocessError
+  STDERR.print ex.render
+  exit 1
 rescue ex : Krikri::IncludeDirectiveError
   # Bad arguments on an include/include-role directive (include_role:/
   # import_role:/import_tasks:/include_tasks:) are Ansible's own

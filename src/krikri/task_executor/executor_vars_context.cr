@@ -103,8 +103,8 @@ module Krikri
       if !have && (rd = task.role_defaults) && rd.has_key?(name)
         set.call(task.role_default_origins[name]?)
       end
-      if !have && @all_role_defaults.has_key?(name)
-        set.call(@all_role_default_origins[name]?)
+      if !have && (@all_role_defaults.has_key?(name) || @dyn_public_defaults.has_key?(name))
+        set.call(@all_role_default_origins[name]? || @dyn_public_default_origins[name]?)
       end
 
       # vars_files overwrite the whole baseA but lose to the role-var and
@@ -119,8 +119,8 @@ module Krikri
       if (rv = task.role_vars) && rv.has_key?(name) && !registered.has_key?(name)
         set.call(task.role_var_origins[name]?)
       end
-      if @all_role_vars.has_key?(name) && !registered.has_key?(name)
-        set.call(@all_role_var_origins[name]?)
+      if (@all_role_vars.has_key?(name) || @dyn_public_vars.has_key?(name)) && !registered.has_key?(name)
+        set.call(@all_role_var_origins[name]? || @dyn_public_var_origins[name]?)
       end
 
       if task.vars.has_key?(name)
@@ -284,6 +284,7 @@ module Krikri
         rd.each { |key, value| vars_context[key] ||= value }
       end
       @all_role_defaults.each { |key, value| vars_context[key] ||= value }
+      @dyn_public_defaults.each { |key, value| vars_context[key] ||= value }
 
       unless @vars_files.empty?
         load_vars_files(host).each { |key, value| vars_context[key] = value }
@@ -293,6 +294,7 @@ module Krikri
         rv.each { |key, value| vars_context[key] = value }
       end
       @all_role_vars.each { |key, value| vars_context[key] = value }
+      @dyn_public_vars.each { |key, value| vars_context[key] = value }
 
       task.vars.each { |key, value| vars_context[key] = value }
 
@@ -381,6 +383,7 @@ module Krikri
       end
 
       @all_role_defaults.each { |key, value| vars_context[key] ||= value } unless @all_role_defaults.empty?
+      @dyn_public_defaults.each { |key, value| vars_context[key] ||= value } unless @dyn_public_defaults.empty?
 
       # Both role-vars layers sit above play/host vars but BELOW a
       # REGISTERED variable: Ansible ranks registered vars (19) well
@@ -393,6 +396,12 @@ module Krikri
 
       unless @all_role_vars.empty?
         @all_role_vars.each do |key, value|
+          next if registered.has_key?(key)
+          vars_context[key] = value
+        end
+      end
+      unless @dyn_public_vars.empty?
+        @dyn_public_vars.each do |key, value|
           next if registered.has_key?(key)
           vars_context[key] = value
         end
@@ -801,7 +810,7 @@ module Krikri
       return true if @registered_vars[host.name]?.try(&.has_key?(key)) || @facts[host.name]?.try(&.has_key?(key))
       return true if @set_facts[host.name]?.try(&.has_key?(key))
       return true if @included_vars[host.name]?.try(&.has_key?(key))
-      return true if @all_role_defaults.has_key?(key) || @all_role_vars.has_key?(key)
+      return true if @all_role_defaults.has_key?(key) || @all_role_vars.has_key?(key) || @dyn_public_defaults.has_key?(key) || @dyn_public_vars.has_key?(key)
       return true if task.role_defaults.try(&.has_key?(key)) || task.role_vars.try(&.has_key?(key))
       return true if task.vars.has_key?(key) || @extra_vars.has_key?(key)
       return false if @vars_files.empty?
@@ -991,6 +1000,7 @@ module Krikri
         defaults.each { |key, value| delegated[key] ||= value }
       end
       @all_role_defaults.each { |key, value| delegated[key] ||= value } unless @all_role_defaults.empty?
+      @dyn_public_defaults.each { |key, value| delegated[key] ||= value } unless @dyn_public_defaults.empty?
       if delegate
         delegate.vars.each { |key, value| delegated[key] = value }
         set_fact_keys = @set_facts[delegate.name]?
@@ -1012,6 +1022,12 @@ module Krikri
       registered = @registered_vars[delegate_host.name]?
       unless @all_role_vars.empty?
         @all_role_vars.each do |key, value|
+          next if registered.try(&.has_key?(key))
+          delegated[key] = value
+        end
+      end
+      unless @dyn_public_vars.empty?
+        @dyn_public_vars.each do |key, value|
           next if registered.try(&.has_key?(key))
           delegated[key] = value
         end
@@ -5422,10 +5438,12 @@ module Krikri
       merged = {} of String => JSON::Any
       origins = {} of String => VarOrigin
       merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
       merge_var_layer(merged, origins, @play_vars, @play_var_origins)
       merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
       merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
       merge_var_layer(merged, origins, task.vars, task.vars_origins)
       merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
 
@@ -6594,8 +6612,10 @@ module Krikri
       merge_var_layer(merged, origins, @play_vars, @play_var_origins)
       merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
       merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
       merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
       merge_var_layer(merged, origins, task.vars, task.vars_origins)
       # include_vars: file values are baseB - final words below extra vars -
       # and their per-key origins point at the included file's own value
@@ -6853,8 +6873,10 @@ module Krikri
       merge_var_layer(merged, origins, load_vars_files(host), @vars_files_origins_cache[vars_files_cache_key(host)]?)
       merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
       merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
       merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
       merge_var_layer(merged, origins, task.vars, task.vars_origins)
       merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
 
@@ -6951,8 +6973,10 @@ module Krikri
       merge_var_layer(merged, origins, @play_vars, @play_var_origins)
       merge_var_layer(merged, origins, task.role_defaults, task.role_default_origins)
       merge_var_layer(merged, origins, @all_role_defaults, @all_role_default_origins)
+      merge_var_layer(merged, origins, @dyn_public_defaults, @dyn_public_default_origins)
       merge_var_layer(merged, origins, task.role_vars, task.role_var_origins)
       merge_var_layer(merged, origins, @all_role_vars, @all_role_var_origins)
+      merge_var_layer(merged, origins, @dyn_public_vars, @dyn_public_var_origins)
       merge_var_layer(merged, origins, task.vars, task.vars_origins)
       merge_var_layer(merged, origins, @extra_vars, @extra_var_origins)
       {merged, origins}

@@ -51,6 +51,29 @@ module Krikri
       @hv_generation += 1
     end
 
+    # Stamp an enclosing block's vars:/when: onto any STATIC
+    # import_role: directly inside it (see execute_block_multi's call
+    # site). A nested block inside the block carries its own stamp via
+    # its own execute_block_multi pass.
+    private def stamp_block_context_onto_static_imports(block_task : Task, children : Array(Task)) : Nil
+      children.each do |child|
+        next unless child.include_role? && child.is_static_import?
+        if (bvars = block_task.vars) && !bvars.empty?
+          merged = bvars.dup
+          (child.static_import_block_vars || Hash(String, JSON::Any).new).each { |k, v| merged[k] = v }
+          child.static_import_block_vars = merged
+          origins = (block_task.vars_origins || Hash(String, VarOrigin).new).dup
+          (child.static_import_block_var_origins || Hash(String, VarOrigin).new).each { |k, v| origins[k] = v }
+          child.static_import_block_var_origins = origins
+        end
+        if block_task.when_condition
+          chain = block_when_chain(block_task)
+          condition = chain.size == 1 ? chain.first : chain.map { |clause| "(#{clause})" }.join(" and ")
+          child.block_inherited_when = BlockInheritedWhen.new(condition, chain, block_when_origins(block_task))
+        end
+      end
+    end
+
     private def execute_block_multi(task : Task, hosts : Array(Host)) : Nil
       # Propagate role context BEFORE the when: partition - a host whose
       # block when: is false prints each child's own "TASK [role : name]"
@@ -74,6 +97,13 @@ module Krikri
       # (round 2300431).
       propagate_role_context(task, task.block_tasks || [] of Task)
       propagate_role_context(task, task.always_tasks || [] of Task)
+      # A block:/import_role: splice: the block's vars:/when: must reach
+      # the tasks the import loads at run time - the statement itself
+      # carries no block context (its parse-time parent is lost once
+      # the role loads), so stamp the block's vars onto the statement
+      # NOW; run_include_role_once merges them under its own vars:.
+      stamp_block_context_onto_static_imports(task, task.block_tasks || [] of Task)
+      stamp_block_context_onto_static_imports(task, task.always_tasks || [] of Task)
 
       skip_conditions = Hash(String, String).new
       run_hosts, skip_hosts = partition_by_when(task, hosts, inherit_on_error: true, skip_conditions: skip_conditions)
@@ -366,6 +396,22 @@ module Krikri
           included_tasks = PlaybookParser.parse_tasks(yaml.as_a, inherited, "task in included #{resolved_path}", File.dirname(resolved_path), include_parse_vars(task), role_path: task.role_path, playbook_dir: @playbook_dir, source_file: File.expand_path(resolved_path), source_map: YamlSourceMap.scan(text))
 
           apply_include_attrs(task, included_tasks)
+          # A dict-form name's inner tags:/when: inherit onto the loaded
+          # tasks (a roles:-entry's inherit the same way - see
+          # RoleLoader.apply_role_when / the tags stamp in load_role).
+          if (dict_tags = task.dict_role_tags) && !dict_tags.empty?
+            included_tasks.each do |loaded_task|
+              loaded_task.tags = (loaded_task.tags + dict_tags).uniq
+              loaded_task.inherited_tags = ((loaded_task.inherited_tags || [] of String) + dict_tags).uniq
+            end
+          end
+          if (dict_when = task.dict_role_when)
+            included_tasks.each do |loaded_task|
+              own = loaded_task.when_condition_list || (loaded_task.when_condition ? [loaded_task.when_condition.as(String)] : [] of String)
+              loaded_task.when_condition_list = [dict_when] + own
+              loaded_task.when_condition = loaded_task.when_condition ? "(#{dict_when}) and (#{loaded_task.when_condition})" : dict_when
+            end
+          end
 
           propagate_include_task_vars(task, included_tasks)
 
@@ -2222,7 +2268,7 @@ module Krikri
     private def include_vars_parse_failure_message(path : String, ex : Exception) : String
       detail = case ex
                when YamlSyntaxError then ex.ansible_message
-               else                                      ex.message || "invalid YAML"
+               else                      ex.message || "invalid YAML"
                end
       "include_vars: could not parse #{path}: #{detail}"
     end
@@ -2611,6 +2657,8 @@ module Krikri
       # the executed path propagates always: right before running it).
       propagate_role_context(task, task.block_tasks || [] of Task)
       propagate_role_context(task, task.always_tasks || [] of Task)
+      stamp_block_context_onto_static_imports(task, task.block_tasks || [] of Task)
+      stamp_block_context_onto_static_imports(task, task.always_tasks || [] of Task)
 
       if task.when_condition
         vars_context = build_vars_context(task, host)
@@ -4603,10 +4651,37 @@ module Krikri
                                    Hash(String, VarOrigin).new
                                  end
 
+      # Converted public:/allow_duplicates: (templated spellings
+      # render against this host's vars first, then convert through
+      # real's bool table - an unconvertible rendered value is the
+      # same task failure as the literal one).
+      resolved_public = task.include_role_public
+      if (pub_tmpl = task.include_role_public_tmpl)
+        native_pub = VariableSubstitutor::Rerender.whole_span_structured(vars_context, pub_tmpl)
+        resolved_public = native_pub ? RoleBoolKeywords.convert_rendered(native_pub) : RoleBoolKeywords.convert_rendered(JSON::Any.new(substitutor.substitute(pub_tmpl)))
+      end
+      resolved_allow_dup = task.include_role_allow_duplicates
+      if (ad_tmpl = task.include_role_allow_duplicates_tmpl)
+        native_ad = VariableSubstitutor::Rerender.whole_span_structured(vars_context, ad_tmpl)
+        resolved_allow_dup = native_ad ? RoleBoolKeywords.convert_rendered(native_ad) : RoleBoolKeywords.convert_rendered(JSON::Any.new(substitutor.substitute(ad_tmpl)))
+      end
+      # A dict-form name's params render per invocation too, and sit
+      # UNDER the statement's vars: (real's get_vars order) but OVER
+      # the role's own vars/main.yml.
+      effective_include_vars = rendered_include_vars
+      if (bvars = task.static_import_block_vars) && !bvars.empty?
+        rendered_bvars = render_include_role_vars(bvars, vars_context, host.name)
+        effective_include_vars = rendered_bvars.merge(rendered_include_vars)
+      end
+      if (dict_params = task.dict_role_params) && !dict_params.empty?
+        rendered_dict = render_include_role_vars(dict_params, vars_context, host.name)
+        effective_include_vars = rendered_dict.merge(rendered_include_vars)
+      end
+
       begin
         included_tasks, included_handlers = RoleLoader.load_single_role(
           role_name,
-          rendered_include_vars,
+          effective_include_vars,
           # Only a STATIC import_role: pushes its own tags down onto the
           # loaded tasks (Ansible's static-inheritance rule, same as a
           # roles: entry); an include_role:'s declared tags stay with the
@@ -4627,7 +4702,10 @@ module Krikri
           include_role_var_origins,
           runtime_vars_from,
           runtime_defaults_from,
-          runtime_handlers_from
+          runtime_handlers_from,
+          public: resolved_public,
+          allow_duplicates: resolved_allow_dup,
+          dedup_via_play: task.is_static_import?
         )
       rescue ex : RemovedModuleError
         # A tombstone-removed module inside the role's own tasks is the
@@ -4686,6 +4764,15 @@ module Krikri
       # shows what its own `when:` captured - real drops the readings with
       # that result (see hold_include_statement_readings).
       drop_include_statement_readings(host)
+      # A dynamic include_role: with public: true publishes into the
+      # play-wide layers from here on (the loader wrote the synthesized
+      # play's dyn fields; copy them into this executor's layers).
+      if resolved_public == true && !task.is_static_import?
+        inherited.dyn_public_defaults.each { |k, v| @dyn_public_defaults[k] = v }
+        inherited.dyn_public_vars.each { |k, v| @dyn_public_vars[k] = v }
+        inherited.dyn_public_default_origins.each { |k, v| @dyn_public_default_origins[k] = v }
+        inherited.dyn_public_var_origins.each { |k, v| @dyn_public_var_origins[k] = v }
+      end
       apply_include_attrs(task, included_tasks)
 
       # The import statement's own ignore_errors: rides real's static
@@ -4714,6 +4801,15 @@ module Krikri
       # runtime since (unlike import_tasks:, resolved fully at parse
       # time) the role's tasks aren't loaded until this include_role:
       # task actually executes.
+      if task.is_static_import? && (biw = task.block_inherited_when)
+        included_tasks.each do |loaded_task|
+          own = loaded_task.when_condition_list || (loaded_task.when_condition ? [loaded_task.when_condition.as(String)] : [] of String)
+          # Block clauses sit OUTSIDE the import's own when:/child clauses.
+          loaded_task.when_condition_list = biw.conditions + own
+          loaded_task.when_condition = loaded_task.when_condition ? (own.empty? ? biw.condition : "(#{biw.condition}) and (#{loaded_task.when_condition})") : biw.condition
+          loaded_task.block_inherited_when = biw
+        end
+      end
       if task.is_static_import? && (import_when = task.when_condition)
         # Handlers are deliberately excluded: they're only ever executed
         # when notified via flush_handlers, not gated by whatever
@@ -4782,7 +4878,10 @@ module Krikri
         deferred_label = shown_label
         unless deferred
           suffix = shown_label ? " => (item=#{shown_label})" : ""
-          puts "included: #{role_name} for #{connection_name}#{suffix}".colorize(:cyan)
+          # The included: line carries _role_name verbatim - a dict-form
+          # name prints its mapping repr, not the resolved role.
+          included_label = task.dict_role_params ? task.name.sub(/^[^ ]+ : /, "") : role_name
+          puts "included: #{included_label} for #{connection_name}#{suffix}".colorize(:cyan)
         end
         # The successful include registers its result here (issue #888) - a
         # looped caller collects the entry for its aggregate instead.
@@ -4882,7 +4981,7 @@ module Krikri
         # same blocks.
         item_discriminator = vars_context[task.loop_var || "item"]?.try(&.to_json) || ""
         discriminator = "#{rendered_include_vars.to_a.sort_by(&.[0]).to_json}\u0000#{runtime_tasks_from}\u0000#{task.include_role_dir}\u0000#{item_discriminator}"
-        collector << DeferredInclude.new(host, role_name, deferred_label, discriminator, included_tasks)
+        collector << DeferredInclude.new(host, task.dict_role_params ? task.name.sub(/^[^ ]+ : /, "") : role_name, deferred_label, discriminator, included_tasks)
         return :ok
       end
 

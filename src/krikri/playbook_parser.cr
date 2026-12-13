@@ -891,6 +891,11 @@ module Krikri
     # running every time).
     property role_dedup_key : String? = nil
     property role_occurrence_id : Int64? = nil
+    # Whether THIS occurrence's own allow_duplicates: was written
+    # false - the executor's skip gate checks the OCCURRENCE's flag
+    # (real reads it off the task's own role object) while the tally
+    # itself credits any occurrence's run.
+    property? role_dedup_gated : Bool = false
     # The chain of ancestor role names (root-first, NOT including this
     # role's own name) that led to this role being invoked via
     # include_role: from within another role's own tasks - exposed as
@@ -1159,6 +1164,29 @@ module Krikri
     # register: on an include_role:/include_tasks: statement used to leave
     # the variable undefined for every later when: that referenced it).
     property include_role_args : Hash(String, JSON::Any)?
+    # public:/allow_duplicates: as CONVERTED to bool at parse time (the
+    # executor needs the converted value, not the raw YAML - `public:
+    # "false"` and `public: 0` are private in real, which converts
+    # through its bool table before deciding). nil when unwritten (the
+    # role default then applies); a TEMPLATED value keeps its raw string
+    # in the corresponding property below and is converted per host.
+    property include_role_public : Bool?
+    property include_role_public_tmpl : String?
+    property include_role_allow_duplicates : Bool?
+    property include_role_allow_duplicates_tmpl : String?
+    # A STATIC import_role:'s own vars:/when: recorded at parse time for
+    # the enclosing-block propagation in execute_block_multi (the block
+    # splices the import's tasks in at run time, so the enclosing vars
+    # must reach them then - see RoleLoader's static-splice notes).
+    property static_import_block_vars : Hash(String, JSON::Any)?
+    property static_import_block_var_origins : Hash(String, VarOrigin)?
+    # A dict-form name/role:'s inner mapping split: non-role/name/tags/
+    # when keys are role PARAMS (they reach the role's vars over its
+    # own vars/main.yml but under the statement's vars:), tags:/when:
+    # inherit like a roles: entry's.
+    property dict_role_params : Hash(String, JSON::Any)?
+    property dict_role_tags : Array(String)?
+    property dict_role_when : String?
     # Synthesized by RoleLoader when a role ships argument specs
     # (meta/argument_specs.yml/.yaml/.json, or the meta main file's
     # argument_specs: key) -
@@ -1483,6 +1511,9 @@ module Krikri
     # resolves outside any role to x's value), while this engine parses
     # pre_tasks: before roles:.
     property pending_static_role_scope : Array(String) = [] of String
+    # Role dirs whose vars file the static preload already published
+    # (its vars_from: file) - the flush must not clobber it with main.yml.
+    property static_import_vars_published_dirs : Set(String) = Set(String).new
 
     # Every `roles:` entry's own defaults/main.yml and vars/main.yml,
     # merged in role order (a later role wins a name collision), kept as
@@ -1503,6 +1534,14 @@ module Krikri
     # dependency chain).
     property all_role_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new
     property all_role_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new
+    # A dynamic include_role: with public: true appends its role (and
+    # dependencies) to real's play.roles - its own vars/defaults become
+    # play-wide from that point. Executor@{dyn_public_*} mirrors. Only
+    # the DYNAMIC path writes here (static imports use the layers above).
+    property dyn_public_defaults : Hash(String, JSON::Any) = Hash(String, JSON::Any).new
+    property dyn_public_vars : Hash(String, JSON::Any) = Hash(String, JSON::Any).new
+    property dyn_public_default_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new
+    property dyn_public_var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new
     # Origins for the play-level `vars:` entries and the play-wide role
     # layers (see Task#role_var_origins for what consumes them).
     property var_origins : Hash(String, VarOrigin) = Hash(String, VarOrigin).new
@@ -2024,6 +2063,29 @@ module Krikri
     end
   end
 
+  # Task.preprocess_data's loop rewrite refusals (duplicate loop /
+  # valueless with_*) - AnsibleError rc=1 with the task's Origin, NOT
+  # the parser-error 4 the directive refusals above carry.
+  class LoopPreprocessError < Exception
+    getter render : String
+
+    def initialize(@render : String)
+      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "invalid loop")
+    end
+  end
+
+  # RoleDefinition._load_role_name's refusal for a dict-form
+  # include_role:/import_role: name with no usable inner role - an
+  # AnsibleError (rc=1), not the parser-error 4 of the scalar
+  # "Invalid role definition".
+  class DictRoleDefinitionError < Exception
+    getter render : String
+
+    def initialize(@render : String)
+      super(render.lines.first?.try(&.lchop("[ERROR]: ")) || "role definitions must contain a role name")
+    end
+  end
+
   # A `roles:` entry (play-level, or a role's own `meta/main.yml`
   # `dependencies:` list) naming a role this engine can't find on disk
   # at all. Ansible refuses the WHOLE run immediately with a plain
@@ -2130,6 +2192,11 @@ module Krikri
   # ansible-core 2.19.4). Separate class so krikri-playbook.cr can honor
   # that difference.
   class StaticImportRoleUndefinedError < Exception
+    getter render : String?
+
+    def initialize(message : String, @render : String? = nil)
+      super(message)
+    end
   end
 
   # Raised at PARSE time when a STATIC import_role:'s tasks_from: (or
@@ -3091,6 +3158,8 @@ module Krikri
             raise ex
           rescue ex : RoleNotFoundError
             raise ex
+          rescue ex : LoopPreprocessError | DictRoleDefinitionError
+            raise ex
           rescue ex : IncludeDirectiveError
             # Same bypass - bad include/include-role directive arguments
             # are Ansible's own playbook-load refusal (rc=4).
@@ -3235,6 +3304,8 @@ module Krikri
           # float, a bool, a list) is Ansible's own playbook-load
           # refusal (rc=4, see that class's own comment), not a per-play
           # soft-skip.
+          raise ex
+        rescue ex : LoopPreprocessError | DictRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -3963,6 +4034,8 @@ module Krikri
           # float, a bool, a list) is Ansible's own playbook-load
           # refusal (rc=4, see that class's own comment), not a per-task
           # graceful skip.
+          raise ex
+        rescue ex : LoopPreprocessError | DictRoleDefinitionError
           raise ex
         rescue ex : IncludeDirectiveError
           # Same bypass - bad arguments on an include/include-role
@@ -4972,6 +5045,10 @@ module Krikri
         return parse_block_task(name || "block", task_hash, block_yaml, play, file_dir, known_vars, role_path, playbook_dir, source_file, source_map, source_prefix, index, handler)
       end
 
+      # Task.preprocess_data's loop rewrite runs before every other
+      # validation on non-block tasks (live-verified vs 2.21.6).
+      raise_loop_preprocess_error(task_hash, source_file, source_map, task_source_prefix(source_prefix, index))
+
       # include_tasks: - Ansible's TaskInclude.check_options runs at
       # playbook-load time for include_tasks: too (a bad option, a missing
       # file path or a bad apply: aborts the whole run with rc=4 before
@@ -5042,6 +5119,22 @@ module Krikri
         # option or a missing name aborts the run with rc=4 even when
         # the role exists, live-verified vs 2.19.11).
         validate_include_role_args(written_directive_key(task_hash, "import_role"), import_role_args, source_file, source_map, source_prefix, index)
+        # The loop refusal sits between IncludeRole.load's argument
+        # checks (above) and the bool conversion below - see
+        # parse_include_role's own copy of this check.
+        if task_hash_has_loop?(task_hash)
+          raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, index))
+        end
+        # A dict-form name resolves its inner role for the existence
+        # and static-template checks below (the effective name).
+        effective_static_name = begin
+          raw_nm = import_role_args["name"]? || import_role_args["role"]?
+          if raw_nm && (inner_h = raw_nm.as_h?)
+            (inner_h["role"]? || inner_h["name"]?).try(&.as_s?)
+          else
+            raw_nm.try(&.as_s?)
+          end
+        end
         # Real converts an import_role:'s own boolean keywords (public,
         # allow_duplicates, rolespec_validate, rescuable) as part of loading it -
         # BEFORE it resolves the role name, so an unconvertible value
@@ -5063,7 +5156,7 @@ module Krikri
         # mid-play, after earlier tasks had already run, instead of
         # stopping everything. Detecting it here restores Ansible's
         # blast radius: nothing runs at all.
-        if role_name_raw = import_role_args["name"]?.try(&.as_s?)
+        if role_name_raw = effective_static_name
           if role_name_raw.includes?("{{")
             # Resolved against the play's OWN vars, which Ansible
             # allows for a static import - only facts are off limits.
@@ -5072,7 +5165,12 @@ module Krikri
             rendered = begin
               VarSubstitutor.new(vars: play.vars).substitute(role_name_raw, strict: true)
             rescue ex : UndefinedVariableError
-              raise StaticImportRoleUndefinedError.new(ex.message || "role name is undefined")
+              msg = ex.message || "role name is undefined"
+              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
+              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
+              render_un = origin_error_render_at(msg, source_file, source_map, pos_un)
+              raise StaticImportRoleUndefinedError.new(msg, render_un)
             end
 
             # A bare reference raises above; a FILTER CHAIN
@@ -5086,7 +5184,11 @@ module Krikri
             # empty, so this is safe as well as necessary.
             if rendered.includes?("{{") || rendered.strip == "undefined" || rendered.strip.empty?
               first_var = role_name_raw.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || role_name_raw
-              raise StaticImportRoleUndefinedError.new("'#{first_var}' is undefined")
+              msg_un = "'#{first_var}' is undefined"
+              directive_prefix_un = "#{task_source_prefix(source_prefix, index)}/#{written_directive_key(task_hash, "import_role")}"
+              name_key_un = import_role_args.has_key?("name") ? "name" : "role"
+              pos_un = source_map.try(&.at?("#{directive_prefix_un}/#{name_key_un}")) || source_map.try(&.at?(directive_prefix_un))
+              raise StaticImportRoleUndefinedError.new(msg_un, origin_error_render_at(msg_un, source_file, source_map, pos_un))
             end
           else
             # A literal (non-templated) name - Ansible resolves it
@@ -7893,6 +7995,64 @@ module Krikri
       end
     end
 
+    # The task `with_*:` lookup-loop keys ansible's preprocess rewrites
+    # to loop:/loop_with: (Task._preprocess_with_loop gated on the name
+    # being a known lookup plugin) - the builtin lookups plus the
+    # collection-qualified spellings this engine resolves. A `with_`
+    # key outside this set is not a loop keyword at all (real refuses
+    # it as an invalid attribute), so it never feeds the dup/null
+    # checks or the import-loop refusal.
+    LOOP_WITH_KEYS = %w[
+      with_items with_list with_dict with_nested with_together
+      with_indexed_items with_flattened with_sequence with_file
+      with_fileglob with_lines with_first_found with_subelements
+      with_random_choice with_filetree with_url with_csv with_ini
+      with_tar with_password with_pipe with_env with_template
+      with_community.general.flattened with_community.general.filetree
+    ]
+
+    # Ansible's Task.preprocess_data loop rewrite runs BEFORE any
+    # attribute validation or directive load - a second loop source
+    # (a literal `loop:` plus any `with_<lookup>:`) refuses with
+    # "duplicate loop in task: <lookup>", and a valueless `with_*`
+    # with "you must specify a value when using <key>" - both rc=1
+    # with the task's own Origin (live-verified vs 2.21.6). A literal
+    # `loop: null` does not count (real's check is `is not None`), and
+    # the FIRST offending with_ key in playbook order is the one named
+    # (the ds walk is ordered). Blocks never reach this (Block has no
+    # such preprocess - its loop keys are plain invalid attributes).
+
+    # True when the raw task hash carries a loop source real's
+    # preprocess would produce (non-null `loop:` or any known
+    # `with_<lookup>:` key, valueless or not - the dup/null refusals
+    # already fired by the time this runs).
+    private def self.task_hash_has_loop?(task_hash : Hash(YAML::Any, YAML::Any)) : Bool
+      (v = task_hash["loop"]?) && !v.raw.nil? ? true : task_hash.keys.any? { |k| LOOP_WITH_KEYS.includes?(k.to_s) }
+    end
+
+    private def self.raise_loop_preprocess_error(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
+      loop_present = (v = task_hash["loop"]?) && !v.raw.nil?
+      task_hash.each do |key, value|
+        key_str = key.to_s
+        next unless LOOP_WITH_KEYS.includes?(key_str)
+        if loop_present
+          render = origin_error_render_at("duplicate loop in task: #{key_str.sub(/^with_/, "")}", source_file, source_map, source_map.try(&.at?(task_prefix)))
+          raise LoopPreprocessError.new(render)
+        end
+        if value.raw.nil?
+          render = origin_error_render_at("you must specify a value when using #{key_str}", source_file, source_map, source_map.try(&.at?(task_prefix)))
+          raise LoopPreprocessError.new(render)
+        end
+        loop_present = true
+      end
+    end
+
+    # Real's helpers.py refusal for a looped STATIC import.
+    private def self.raise_static_import_loop_error(action_word : String, source_file : String?, source_map : YamlSourceMap?, task_prefix : String) : Nil
+      render = origin_error_render_at("You cannot use loops on '#{action_word}' statements. You should use 'include_#{action_word.sub(/^import_/, "")}' instead.", source_file, source_map, source_map.try(&.at?(task_prefix)))
+      raise IncludeDirectiveError.new(render)
+    end
+
     private def self.raise_include_directive_error(message : String, with_origin : Bool, source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       render = if with_origin
                  origin_error_render(message, source_file, source_map, task_source_prefix(source_prefix, source_index))
@@ -8680,6 +8840,43 @@ module Krikri
       end
     end
 
+    # A block:/rescue:/always: wrapper's keys must be Block fields -
+    # real's _validate_attributes refuses anything else ("'<key>' is
+    # not a valid attribute for a Block", rc=4, Origin at the KEY,
+    # NO suppression line - live-verified vs 2.21.6 for loop:/register:/
+    # listen: alike). The first offending key in playbook order is
+    # named (Block's walk is ordered, unlike the include frozenset).
+    # This engine's own block-wrapper keys it parses itself (tags:,
+    # when:, vars:, become-family, notify:, environment:, ...) are on
+    # the allowlist; parse_common_task_attributes reads the shared set.
+    private def self.validate_block_attributes(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
+      allowed = %w[
+        name block rescue always when tags vars become become_user
+        become_method become_flags become_exe become_pass check_mode
+        diff ignore_errors ignore_unreachable no_log notify run_once
+        any_errors_fatal delegate_to delegate_facts remote_user
+        connection environment timeout throttle collections debugger
+      ]
+      task_hash.each_key do |key|
+        key_str = key.to_s
+        next if allowed.includes?(key_str)
+        # A handler block may carry listen: on its DESCENDANTS, never
+        # on the wrapper - same refusal, same shape.
+        render = nil
+        if source_map && (pos = source_map.at?("#{task_source_prefix(source_prefix, source_index)}/#{key_str}"))
+          if (line = pos[0]) > 0 && source_file && File.file?(source_file)
+            src_line = File.read_lines(source_file)[line - 1]?
+            key_idx = src_line.try(&.index("#{key_str}:"))
+            pos = {line, key_idx + 1} if key_idx && key_idx > 0
+          end
+          render = origin_error_render_at(
+            "'#{key_str}' is not a valid attribute for a Block",
+            source_file, source_map, pos)
+        end
+        raise InvalidIncludeAttributeError.new(key_str, "Block", render)
+      end
+    end
+
     private def self.parse_block_task(name : String, task_hash : Hash(YAML::Any, YAML::Any), block_yaml : Array(YAML::Any), play : Play, file_dir : String, known_vars : Hash(String, JSON::Any)? = nil, role_path : String? = nil, playbook_dir : String? = nil, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, handler : Bool = false) : Task
       # ansible-core 2.19's Block class declares no `listen` attribute
       # (only Handler does, ansible/playbook/handler.py), and
@@ -8701,20 +8898,7 @@ module Krikri
       # non-block path below - only the block wrapper form is refused
       # here. Same typed fatal bypass InvalidIncludeAttributeError uses
       # for the include family.
-      if task_hash["listen"]?
-        render = nil
-        if source_map && (pos = source_map.at?(task_source_prefix(source_prefix, source_index) + "/listen"))
-          if (line = pos[0]) > 0 && source_file && File.file?(source_file)
-            src_line = File.read_lines(source_file)[line - 1]?
-            key_idx = src_line.try(&.index("listen:"))
-            pos = {line, key_idx + 1} if key_idx
-          end
-          render = origin_error_render_at(
-            "'listen' is not a valid attribute for a Block",
-            source_file, source_map, pos)
-        end
-        raise InvalidIncludeAttributeError.new("listen", "Block", render)
-      end
+      validate_block_attributes(task_hash, source_file, source_map, source_prefix, source_index)
 
       task = Task.new(name, "_block")
 
@@ -9583,6 +9767,25 @@ module Krikri
       play.role_meta_collections || play.collections
     end
 
+    # The converted public: of a STATIC import_role: for the preload's
+    # play-wide publishing decision - templated values resolve against
+    # the play's static vars (real templates them at playbook load).
+    private def self.static_import_public(role_args : Hash(YAML::Any, YAML::Any), play : Play) : Bool?
+      pub_y = role_args["public"]?
+      return nil unless pub_y
+      if (pub_s = pub_y.as_s?) && pub_s.includes?("{{")
+        nat = VariableSubstitutor::Rerender.whole_span_structured(play.vars, pub_s)
+        return RoleBoolKeywords.convert_rendered(nat) if nat
+        rendered = begin
+          VarSubstitutor.new(vars: play.vars).substitute(pub_s)
+        rescue
+          pub_s
+        end
+        return RoleBoolKeywords.convert_rendered(JSON::Any.new(rendered))
+      end
+      RoleBoolKeywords.convert(pub_y)
+    end
+
     private def self.parse_include_role(name : String?, task_hash : Hash(YAML::Any, YAML::Any), action : String, role_args : Hash(YAML::Any, YAML::Any), play : Play, file_dir : String, is_static : Bool = false, source_file : String? = nil, source_map : YamlSourceMap? = nil, source_prefix : String = "", source_index : Int32 = 0, playbook_dir : String? = nil) : Task
       # See parse_include_tasks above for the rationale; import_role:
       # (the is_static branch, also called from this same function) is
@@ -9593,13 +9796,45 @@ module Krikri
 
       role_name = validate_include_role_args(action, role_args, source_file, source_map, source_prefix, source_index)
       bad_name_yaml = role_name ? nil : (role_args["name"]? || role_args["role"]?)
-      if bad_name_yaml && bad_name_yaml.as_h?
-        # A DICT name is real's dict role-definition form: role/include.py
-        # hands it to RoleDefinition, which resolves a role:/name: KEY
-        # inside the mapping (and the rest as role params) - a separate
-        # feature this fix does not implement. Keeps the historical
-        # missing-name skip for it, unchanged.
-        raise "include_role: missing required 'name'"
+      # A dict name/role: is real's dict role-definition form
+      # (RoleInclude.load hands a mapping to RoleDefinition): the inner
+      # role:/name: is the role name (role: wins, live-verified vs
+      # 2.21.6), every other inner key is a role PARAM, and the inner
+      # tags:/when: inherit like a roles: entry's. The effective name
+      # stays the raw mapping for display ("<action> : {'name': 'r'}").
+      dict_name_params = nil
+      dict_name_tags = [] of String
+      dict_name_when = nil
+      if bad_name_yaml && (inner = bad_name_yaml.as_h?)
+        inner_name = inner["role"]? || inner["name"]?
+        directive_prefix_dn = "#{task_source_prefix(source_prefix, source_index)}/#{action}"
+        name_path_dn = role_args.has_key?("name") ? "#{directive_prefix_dn}/name" : "#{directive_prefix_dn}/role"
+        # RoleDefinition._load_role_name refuses a missing, null or
+        # non-string inner name with rc=1 (AnsibleError, not the
+        # parser-error 4 of the Invalid role definition above) - the
+        # Origin points at the name: VALUE.
+        if inner_name.nil? || inner_name.raw.nil? || !(inner_name_str = inner_name.as_s?)
+          pos = source_map.try(&.at?(name_path_dn)) || source_map.try(&.at?(directive_prefix_dn))
+          render = origin_error_render_at("role definitions must contain a role name", source_file, source_map, pos)
+          raise DictRoleDefinitionError.new(render)
+        end
+        role_name = inner_name_str.as(String)
+        params = Hash(String, JSON::Any).new
+        inner.each do |k, v|
+          ks = k.to_s
+          next if ks == "role" || ks == "name"
+          if ks == "tags"
+            dict_name_tags = v.as_a?.try(&.map { |e| safe_yaml_to_string(e) }) || [] of String
+            next
+          end
+          if ks == "when"
+            dict_name_when = safe_yaml_to_string(v)
+            next
+          end
+          params[ks] = Vault.yaml_value_to_json(v)
+        end
+        dict_name_params = params
+        bad_name_yaml = nil
       end
       if bad_name_yaml
         # name/role is present but NOT a string (an absent or null value
@@ -9617,6 +9852,14 @@ module Krikri
         name_key = role_args.has_key?("name") ? "name" : "role"
         directive_prefix = "#{task_source_prefix(source_prefix, source_index)}/#{action}"
         if is_static
+          # A bool name carries no tagged origin in real (its YAML tag
+          # is dropped, so the render is the bare "<unknown>" + value -
+          # live-verified vs 2.21.6); every other bad shape points at
+          # the value token.
+          if bad_name_yaml.raw.is_a?(Bool)
+            render = "[ERROR]: Invalid role definition.\nOrigin: <unknown>\n\n#{bad_name_yaml.raw ? "True" : "False"}\n\n"
+            raise IncludeDirectiveError.new(render)
+          end
           bad_name_pos = source_map.try(&.at?("#{directive_prefix}/#{name_key}")) || source_map.try(&.at?(directive_prefix))
           raise IncludeDirectiveError.new(origin_error_render_at("Invalid role definition.", source_file, source_map, bad_name_pos))
         end
@@ -9640,7 +9883,28 @@ module Krikri
         # and a static import is compiled at playbook load.
         {"tasks", "defaults", "vars", "handlers"}.each do |subdir|
           from = role_args["#{subdir}_from"]?.try(&.as_s)
-          next if from.nil? || from.includes?("{{")
+          next if from.nil?
+          if from.includes?("{{")
+            # A templated *_from: renders against the play's static
+            # vars at compile time in real (get_block_list templates
+            # _from_files) - an undefined variable refuses the whole
+            # playbook there (rc=1, Origin at the value), not a
+            # runtime "tasks/undefined" miss.
+            rendered_from = begin
+              VarSubstitutor.new(vars: play.vars).substitute(from, strict: true)
+            rescue ex : UndefinedVariableError
+              msg_f = ex.message || "undefined"
+              pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
+              raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
+            end
+            if rendered_from.includes?("{{") || rendered_from.strip == "undefined" || rendered_from.strip.empty?
+              first_var_f = from.match(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/).try(&.[1]) || from
+              msg_f = "'#{first_var_f}' is undefined"
+              pos_f = source_map.try(&.at?("#{task_source_prefix(source_prefix, source_index)}/#{action}/#{subdir}_from"))
+              raise StaticImportRoleUndefinedError.new(msg_f, origin_error_render_at(msg_f, source_file, source_map, pos_f))
+            end
+            next
+          end
           # The file has to be missing under EVERY root the role itself
           # resolves from before real refuses the run - the role-relative
           # check alone would falsely refuse a role-file import whose
@@ -9673,9 +9937,9 @@ module Krikri
           # vars_from: travels so the preload sees exactly the vars file
           # the import names (see its own comment for why that matters
           # beyond the refusal check).
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, static_tasks_from, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s), static_import_public(role_args, play))
         elsif static_tasks_from.nil?
-          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s))
+          RoleLoader.preload_static_import_role(static_role_name, play, playbook_dir || file_dir, nil, role_args["vars_from"]?.try(&.as_s), role_args["defaults_from"]?.try(&.as_s), static_import_public(role_args, play))
         end
       end
 
@@ -9692,6 +9956,15 @@ module Krikri
         end
       end
 
+      # helpers.py refuses a looped import_role: right after
+      # IncludeRole.load (so missing-name/bad-option refusals above
+      # still win) but BEFORE the bool keywords convert in
+      # post_validate (a bad public: loses to the loop refusal -
+      # live-verified vs 2.21.6).
+      if is_static && task_hash_has_loop?(task_hash)
+        raise_static_import_loop_error("import_role", source_file, source_map, task_source_prefix(source_prefix, source_index))
+      end
+
       # Real IncludeRole.get_name: an unnamed include_role/import_role is
       # displayed as "<action> : <role name>" - with the action AS
       # WRITTEN (live-verified vs 2.19.11: `ansible.builtin.include_role:`
@@ -9699,12 +9972,40 @@ module Krikri
       # not the bare "include_role"). A non-string name still renders its
       # value the way Python's %s would (get_name runs before the
       # role-definition refusal - the banner prints first).
-      display_name = name || "#{action} : #{role_name || include_role_bad_name_repr(bad_name_yaml)}"
+      display_name = name || if dict_name_params
+        "#{action} : #{include_role_bad_name_repr(role_args["name"]? || role_args["role"]?)}"
+      else
+        "#{action} : #{role_name || include_role_bad_name_repr(bad_name_yaml)}"
+      end
       task = Task.new(display_name, "_include_role")
       task.is_static_import = is_static
       task.has_explicit_name = !name.nil?
       task.written_action = action
       task.include_role_bool_failure = bool_failure
+      # Converted public:/allow_duplicates: ride the task (see the
+      # property comments); a dict name's inner tags:/when: inherit
+      # like a roles: entry's, and its other keys are role params the
+      # executor merges UNDER the statement's own vars: (and over the
+      # role's own vars - real's get_vars order).
+      {"public", "allow_duplicates"}.each do |keyword|
+        next unless (kw_yaml = role_args[keyword]?)
+        if (kw_str = kw_yaml.as_s?) && kw_str.includes?("{{")
+          if keyword == "public"
+            task.include_role_public_tmpl = kw_str
+          else
+            task.include_role_allow_duplicates_tmpl = kw_str
+          end
+        elsif !(converted = RoleBoolKeywords.convert(kw_yaml)).nil?
+          if keyword == "public"
+            task.include_role_public = converted
+          else
+            task.include_role_allow_duplicates = converted
+          end
+        end
+      end
+      task.dict_role_params = dict_name_params
+      task.dict_role_tags = dict_name_tags.empty? ? nil : dict_name_tags
+      task.dict_role_when = dict_name_when
       task.include_role_name = role_name
       task.include_role_nonstring_name = bad_name_yaml ? Vault.yaml_value_to_json(bad_name_yaml) : nil
       # The raw include_role: args, kept for the registered include result's

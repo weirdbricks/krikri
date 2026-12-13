@@ -599,3 +599,68 @@ describe "PlaybookParser include directive argument validation" do
     ex.render.as(String).must_include("Origin: #{File.expand_path(path)}:")
   end
 end
+
+describe "PlaybookParser import_role loop and dict-name validation (issue #2587)" do
+  it "refuses a looped import_role at parse time with real's wording" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_import_role_loop"), <<-YAML)
+        - import_role: {name: myrole}
+          loop: [1, 2]
+      YAML
+
+    ex = assert_raises(Krikri::IncludeDirectiveError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("You cannot use loops on 'import_role' statements. You should use 'include_role' instead.")
+    ex.render.must_include("Origin: #{File.expand_path(path)}:")
+  end
+
+  it "refuses a valueless with_items at parse time (Task preprocess)" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_with_items_null"), <<-YAML)
+        - ansible.builtin.debug: {msg: x}
+          with_items:
+      YAML
+
+    ex = assert_raises(Krikri::LoopPreprocessError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("you must specify a value when using with_items")
+  end
+
+  it "refuses a duplicate loop at parse time (Task preprocess)" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_dup_loop"), <<-YAML)
+        - ansible.builtin.debug: {msg: x}
+          loop: [1]
+          with_items: [2]
+      YAML
+
+    ex = assert_raises(Krikri::LoopPreprocessError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("duplicate loop in task: items")
+  end
+
+  it "refuses a loop on a block wrapper with the Block attribute message" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_block_loop"), <<-YAML)
+        - block:
+            - ansible.builtin.debug: {msg: x}
+          loop: [1]
+      YAML
+
+    ex = assert_raises(Krikri::PlaybookParser::InvalidIncludeAttributeError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("'loop' is not a valid attribute for a Block")
+  end
+
+  it "refuses a dict import_role name with no inner role" do
+    path = write_playbook(PluginSpecHelper.tmp_path("incdir_dict_name_bad"), <<-YAML)
+        - import_role: {name: {foo: bar}}
+      YAML
+
+    ex = assert_raises(Krikri::DictRoleDefinitionError) do
+      Krikri::PlaybookParser.parse(File.expand_path(path))
+    end
+    ex.message.to_s.must_equal("role definitions must contain a role name")
+    ex.render.must_include("Origin: #{File.expand_path(path)}:")
+  end
+end

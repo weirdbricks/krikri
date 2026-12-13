@@ -1843,6 +1843,10 @@ module Krikri
       key = task.role_dedup_key
       occurrence = task.role_occurrence_id
       return false unless key && occurrence
+      # Only a gated occurrence (its own allow_duplicates: false, or a
+      # dependency load under a meta that forbids duplicates) skips;
+      # untagged-by-gate occurrences still credit the tally when they run.
+      return false unless task.role_dedup_gated?
 
       owner = @ran_dep_role_occurrences_mutex.synchronize do
         @ran_dep_role_occurrences[host.name]?.try(&.[key]?)
