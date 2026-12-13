@@ -2,6 +2,8 @@ require "json"
 require "krikri-jinja/krikri_jinja"
 require "./collection_index"
 require "./lookups/lookup_terms"
+require "./lookups/subelements_lookup"
+require "./plugin_helpers/ansible_splitlines"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
 require "./onepassword_lookup"
@@ -455,7 +457,10 @@ module Krikri
               "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{rc}"
             )
           end
-          output.to_s.split('\n').reject(&.empty?).each { |line| lines << AnyValue.new(line) }
+          # lines.py returns `[to_text(l) for l in stdout.splitlines()]`:
+          # interior blank lines stay as "" entries (only the final line
+          # terminator is dropped), so rejecting empties lost real output.
+          Krikri::PluginHelpers::AnsibleSplitlines.split(output.to_s).each { |line| lines << AnyValue.new(line) }
         end
         lookup_sequence(lines, query_mode, kwargs)
       when "template"
@@ -474,8 +479,21 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "password"
-        lookup_sequence(terms.map { |term| AnyValue.new(LookupPlugins.password_lookup(text(term), role_path)) },
-          query_mode, kwargs)
+        # kwargs= are the plugin's own options (chars/length/encrypt/...);
+        # they apply to every term, and a term's embedded key=value pairs
+        # override them.
+        password_kwargs = {} of String => JSON::Any
+        kwargs.each { |key, value| password_kwargs[key] = KrikriJinja.to_json_any(value) }
+        values = terms.map do |term|
+          begin
+            AnyValue.new(LookupPlugins.password_lookup(text(term), role_path, password_kwargs))
+          rescue ex : LookupPlugins::PasswordLookupError
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'password' failed: #{ex.message}"
+            )
+          end
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "unvault"
         password = Krikri::Vault.password
         values = terms.map do |term|
@@ -537,34 +555,19 @@ module Krikri
         items = terms.flat_map { |term| term.raw.is_a?(Array) ? list(term) : [term] }
         items.empty? ? AnyValue.new(nil) : items.sample
       when "subelements"
-        subkey = text(terms[1]? || AnyValue.new(""))
-        options = terms[2]?.try(&.raw.as?(Hash(String, AnyValue)))
-        skip_missing = truthy?(options.try(&.["skip_missing"]?))
-        pairs = [] of AnyValue
-        list(first).each do |parent|
-          # ansible's subelements lookup POPS the subkey out of every parent
-          # dict it walks (lookup/subelements.py: `sublist =
-          # subvalue.pop(subkey, [])`), so the parent each yielded row
-          # carries arrives WITHOUT that key - RedHatOfficial.rhel9_cis_server_l1's
-          # `q('ansible.builtin.subelements', found_init_files.results,
-          # 'files', {'skip_missing': True})` loop printed each [parent, file]
-          # item with the find result's `files` list still in it here and
-          # without it under ansible-playbook (issue #2280). The pop hits a
-          # per-row copy, because ansible's own registered variable keeps the
-          # key afterwards.
-          row_parent = parent
-          children = nil
-          if hash = parent.raw.as?(Hash(String, AnyValue))
-            if hash.has_key?(subkey)
-              copy = hash.dup
-              children = copy.delete(subkey)
-              row_parent = AnyValue.new(copy)
-            end
-          end
-          next if children.nil? && skip_missing
-          (children ? list(children) : [] of AnyValue).each { |child| pairs << AnyValue.new([row_parent, child]) }
+        # The term shapes, error wording and the pop-the-subkey-out rows all
+        # come from Krikri::SubelementsLookup, shared with the hand-rolled
+        # evaluator. A missing subkey fails the lookup (with skip_missing
+        # only via the third-term dict), where this arm used to contribute
+        # zero rows silently.
+        begin
+          rows = Krikri::SubelementsLookup.evaluate(terms.map { |term| KrikriJinja.to_json_any(term) })
+        rescue ex : Krikri::SubelementsLookup::Error
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'subelements' failed: #{ex.message}"
+          )
         end
-        AnyValue.new(pairs)
+        lookup_sequence(rows.map { |row| KrikriJinja.from_json_any(row) }, query_mode, kwargs)
       when "url"
         # split_lines=False (Ansible's own url lookup option) returns the
         # WHOLE response body as one untouched string - diodonfrost.

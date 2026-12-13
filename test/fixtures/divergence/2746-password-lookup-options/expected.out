@@ -1,0 +1,108 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [chars=x repeats the only candidate] **************************************
+ok: [localhost] => {
+    "msg": "\"xxx\""
+}
+
+TASK [chars=digits] ************************************************************
+ok: [localhost] => {
+    "msg": "\"95175485\""
+}
+
+TASK [default charset, seeded] *************************************************
+ok: [localhost] => {
+    "msg": "\"ToqTgVuvgGzWsw-P8Gwc\""
+}
+
+TASK [comma-separated char classes] ********************************************
+ok: [localhost] => {
+    "msg": "\"93wwkrdnea\""
+}
+
+TASK [double comma is a literal comma] *****************************************
+ok: [localhost] => {
+    "msg": "\"cbbab,a,,,\""
+}
+
+TASK [options as kwargs] *******************************************************
+ok: [localhost] => {
+    "msg": "\"337967\""
+}
+
+TASK [encrypt=sha256_crypt with the stored salt] *******************************
+ok: [localhost] => {
+    "msg": "\"$5$rounds=535000$V7qMYJaNbVKOeh4P$3iNC2YJKiioUwLuB1RRl0Alav7XJwaKxVA52LNUSy9/\""
+}
+
+TASK [encrypt=sha512_crypt with the stored salt] *******************************
+ok: [localhost] => {
+    "msg": "\"$6$rounds=656000$V7qMYJaNbVKOeh4P$WIrpftWtRoo/265hACtvwA46t4XdQNHpjhoYAnKJonWn0izoHcj5zHwCVYxqQaThtdpZHZHwruYNAiqmPS5ZO1\""
+}
+
+TASK [the same file without encrypt returns the plaintext] *********************
+ok: [localhost] => {
+    "msg": "\"secretpw\""
+}
+
+TASK [encrypt=bcrypt keeps the stored ident] ***********************************
+ok: [localhost] => {
+    "msg": "\"$2a$12$WUHhXETkX0fnYkrqZU3ta.nhhiVe46Um1iNF5A883mjGNZUleDN5a\""
+}
+
+TASK [a conflicting ident fails the task] **************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'password' failed: The ident parameter provided (2a) does not match the stored one (2b).
+
+Task failed.
+Origin: <WORK>/playbook.yml:38:7
+
+36       ansible.builtin.debug:
+37         msg: "{{ lookup('password', playbook_dir + '/bcrypt.txt encrypt=bcrypt') | to_json }}"
+38     - name: a conflicting ident fails the task
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:39:7
+
+37         msg: "{{ lookup('password', playbook_dir + '/bcrypt.txt encrypt=bcrypt') | to_json }}"
+38     - name: a conflicting ident fails the task
+39       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'password' failed: The ident parameter provided (2a) does not match the stored one (2b).
+Origin: <WORK>/playbook.yml:40:14
+
+38     - name: a conflicting ident fails the task
+39       ansible.builtin.debug:
+40         msg: "{{ lookup('password', playbook_dir + '/bcrypt.txt encrypt=bcrypt ident=2b') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'password' failed: The ident parameter provided (2a) does not match the stored one (2b)."}
+...ignoring
+
+TASK [an empty file is an empty password] **************************************
+ok: [localhost] => {
+    "msg": "\"\""
+}
+
+TASK [trailing whitespace is stripped on read] *********************************
+ok: [localhost] => {
+    "msg": "\"  plainpw\""
+}
+
+TASK [hand-rolled evaluator path (a command argument)] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "seeded_password.stdout": "95175485"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

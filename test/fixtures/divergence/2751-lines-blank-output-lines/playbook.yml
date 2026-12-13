@@ -1,0 +1,41 @@
+# The lines lookup keeps interior blank output lines as "" entries
+# (issue #2751): it splits with Python's str.splitlines(), which drops only a
+# final line terminator. A plain lookup() comma-joins the entries, so a blank
+# line shows up as an empty field between two commas.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    blank_command: "printf 'a\n\nb\n'"
+  tasks:
+    - name: a plain lookup keeps the blank line
+      ansible.builtin.debug:
+        msg: "{{ lookup('lines', 'printf \"a\\n\\nb\\n\"') | to_json }}"
+    - name: query keeps it as an empty element
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"a\\n\\nb\\n\"') | to_json }}"
+    - name: leading blank lines
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"\\n\\na\\n\"') | to_json }}"
+    - name: repeated trailing blank lines
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"a\\n\\n\\n\"') | to_json }}"
+    - name: empty output has no lines
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"\"') | to_json }}"
+    - name: a single newline is one empty line
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"\\n\"') | to_json }}"
+    - name: wantlist keeps the empty element
+      ansible.builtin.debug:
+        msg: "{{ lookup('lines', 'printf \"a\\n\\nb\\n\"', wantlist=true) | to_json }}"
+    - name: two terms concatenate their lines
+      ansible.builtin.debug:
+        msg: "{{ query('lines', 'printf \"a\\n\\nb\\n\"', 'printf \"c\\n\\nd\\n\"') | to_json }}"
+    - name: CRLF blank lines
+      ansible.builtin.debug:
+        msg: "{{ lookup('lines', 'printf \"a\\r\\n\\r\\nb\\r\\n\"') | to_json }}"
+    - name: hand-rolled evaluator path (a command argument)
+      ansible.builtin.command: printf '%s' "{{ lookup('lines', blank_command) | join('/') }}"
+      register: joined_lines
+    - ansible.builtin.debug:
+        var: joined_lines.stdout

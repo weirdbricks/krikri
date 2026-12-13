@@ -1,0 +1,214 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a missing subkey fails the lookup] ***************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:25:7
+
+23       - {name: c}
+24   tasks:
+25     - name: a missing subkey fails the lookup
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24   tasks:
+25     - name: a missing subkey fails the lookup
+26       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+Origin: <WORK>/playbook.yml:27:14
+
+25     - name: a missing subkey fails the lookup
+26       ansible.builtin.debug:
+27         msg: "{{ query('subelements', people, 'langs') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'"}
+...ignoring
+
+TASK [third-term dict skip_missing drops the incomplete parent] ****************
+ok: [localhost] => {
+    "msg": "[[{\"name\": \"alice\"}, \"ruby\"], [{\"name\": \"alice\"}, \"go\"]]"
+}
+
+TASK [third-term dict skip_missing=false still fails] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:32:7
+
+30       ansible.builtin.debug:
+31         msg: "{{ query('subelements', people, 'langs', dict(skip_missing=true)) | to_json }}"
+32     - name: third-term dict skip_missing=false still fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31         msg: "{{ query('subelements', people, 'langs', dict(skip_missing=true)) | to_json }}"
+32     - name: third-term dict skip_missing=false still fails
+33       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+Origin: <WORK>/playbook.yml:34:14
+
+32     - name: third-term dict skip_missing=false still fails
+33       ansible.builtin.debug:
+34         msg: "{{ query('subelements', people, 'langs', dict(skip_missing=false)) | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'"}
+...ignoring
+
+TASK [a skip_missing keyword is not read by the plugin] ************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34         msg: "{{ query('subelements', people, 'langs', dict(skip_missing=false)) | to_json }}"
+35       ignore_errors: true
+36     - name: a skip_missing keyword is not read by the plugin
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:37:7
+
+35       ignore_errors: true
+36     - name: a skip_missing keyword is not read by the plugin
+37       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+Origin: <WORK>/playbook.yml:38:14
+
+36     - name: a skip_missing keyword is not read by the plugin
+37       ansible.builtin.debug:
+38         msg: "{{ query('subelements', people, 'langs', skip_missing=true) | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'"}
+...ignoring
+
+TASK [a dotted subkey descends the nested dict] ********************************
+ok: [localhost] => {
+    "msg": "[[{\"name\": \"a\", \"server\": {\"role\": \"web\"}}, 80], [{\"name\": \"a\", \"server\": {\"role\": \"web\"}}, 443], [{\"name\": \"b\", \"server\": {\"role\": \"db\"}}, 5432]]"
+}
+
+TASK [skip_missing also applies to a missing nested key] ***********************
+ok: [localhost] => {
+    "msg": "[[{\"name\": \"a\", \"server\": {}}, 80]]"
+}
+
+TASK [a dict source iterates its values] ***************************************
+ok: [localhost] => {
+    "msg": "[[{}, \"ruby\"], [{}, \"c\"]]"
+}
+
+TASK [a skipped loop item contributes no rows] *********************************
+ok: [localhost] => {
+    "msg": "[[{\"name\": \"alice\"}, \"ruby\"]]"
+}
+
+TASK [brackets are not path syntax] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'server[ports]' key in iterated item '{'name': 'a', 'server': {'ports': [80, 443], 'role': 'web'}}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50       ansible.builtin.debug:
+51         msg: "{{ query('subelements', with_skipped, 'langs') | to_json }}"
+52     - name: brackets are not path syntax
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51         msg: "{{ query('subelements', with_skipped, 'langs') | to_json }}"
+52     - name: brackets are not path syntax
+53       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'server[ports]' key in iterated item '{'name': 'a', 'server': {'ports': [80, 443], 'role': 'web'}}'
+Origin: <WORK>/playbook.yml:54:14
+
+52     - name: brackets are not path syntax
+53       ansible.builtin.debug:
+54         msg: "{{ query('subelements', servers, 'server[ports]') | to_json }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'subelements' failed: could not find 'server[ports]' key in iterated item '{'name': 'a', 'server': {'ports': [80, 443], 'role': 'web'}}'"}
+...ignoring
+
+TASK [hand-rolled evaluator path (a command argument)] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "subelements_length.stdout": "3"
+}
+
+TASK [hand-rolled evaluator path fails on the missing subkey too] **************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+
+Task failed.
+Origin: <WORK>/playbook.yml:61:7
+
+59     - ansible.builtin.debug:
+60         var: subelements_length.stdout
+61     - name: hand-rolled evaluator path fails on the missing subkey too
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.command' failed.
+Origin: <WORK>/playbook.yml:62:7
+
+60         var: subelements_length.stdout
+61     - name: hand-rolled evaluator path fails on the missing subkey too
+62       ansible.builtin.command: printf '%s' "{{ lookup('subelements', people, 'langs') | length }}"
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for '_raw_params': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'
+Origin: <WORK>/playbook.yml:62:32
+
+60         var: subelements_length.stdout
+61     - name: hand-rolled evaluator path fails on the missing subkey too
+62       ansible.builtin.command: printf '%s' "{{ lookup('subelements', people, 'langs') | length }}"
+                                  ^ column 32
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "subelements_missing.msg": "Task failed: Finalization of task args for 'ansible.builtin.command' failed: Error while resolving value for '_raw_params': The lookup plugin 'subelements' failed: could not find 'langs' key in iterated item '{'name': 'bob'}'"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=13   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

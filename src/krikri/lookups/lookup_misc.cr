@@ -1,5 +1,7 @@
 require "json"
 require "base64"
+require "../lookup_plugins"
+require "./subelements_lookup"
 
 module Krikri
   module VariableSubstitutor
@@ -239,35 +241,18 @@ module Krikri
 
       private def lookup_subelements(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         # lookup('subelements', list_of_dicts, 'subkey', {
-        # skip_missing: true}) - Ansible's own subelements
-        # lookup: for each dict, yields [parent_dict, child_item] for
-        # every item in parent_dict[subkey] - the classic with_
-        # subelements: source (e.g. iterating {user, group} for every
-        # group in each user's own `groups:` list).
-        source = parts[1]?.try { |part| evaluate_lookup_term(part.strip) }
-        subkey = parts[2]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
-        return "undefined" unless source && subkey
-
-        skip_missing = parts[3]?.try { |part| evaluate_lookup_term(part.strip) }.try(&.as_h?).try(&.["skip_missing"]?).try(&.as_bool?) || false
-        result = [] of JSON::Any
-        lookup_array(source).each do |parent|
-          # ansible's subelements lookup POPS the subkey out of each parent it
-          # walks, so every yielded row's parent arrives without it (issue
-          # #2280). Copy first: the registered variable keeps the key.
-          row_parent = parent
-          children = nil
-          if hash = parent.as_h?
-            if hash.has_key?(subkey)
-              copy = hash.dup
-              children = copy.delete(subkey)
-              row_parent = JSON::Any.new(copy)
-            end
-          end
-          if children.nil?
-            raise "subelements: '#{subkey}' not found" unless skip_missing
-            next
-          end
-          lookup_array(children).each { |child| result << JSON::Any.new([row_parent, child]) }
+        # skip_missing: true}) - Ansible's own subelements lookup. The
+        # term shapes, error wording and the pop-the-subkey-out rows all
+        # live in Krikri::SubelementsLookup so this arm and krikri-jinja
+        # behave identically; an absent subkey fails the lookup unless the
+        # third term is a dict with skip_missing.
+        terms = parts[1..].map { |part| evaluate_lookup_term(part.strip) }
+        begin
+          result = Krikri::SubelementsLookup.evaluate(terms)
+        rescue ex : Krikri::SubelementsLookup::Error
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'subelements' failed: #{ex.message}"
+          )
         end
         # One source dict with one child yields exactly one [parent,
         # child] row - a non-string element, so ansible's _invoke_lookup
@@ -410,60 +395,24 @@ module Krikri
         {tokens, opts}
       end
 
-      # Ansible's password lookup default charset (ascii_letters +
-      # digits + ".,:-_", its own `DEFAULT_PASSWORD_CHARS`) and default
-      # length (20).
-      PASSWORD_CHARS  = ("a".."z").to_a + ("A".."Z").to_a + ("0".."9").to_a + [".", ",", ":", "-", "_"]
-      PASSWORD_LENGTH = 20
-
-      private def evaluate_password_lookup(raw_arg : String) : String
-        tokens = raw_arg.strip.split(/\s+/)
-        path = tokens[0]?
-        return "undefined" unless path
-        resolved_path = resolve_lookup_path(path)
-
-        length = PASSWORD_LENGTH
-        tokens[1..].each do |token|
-          if token.starts_with?("length=")
-            length = token[7..].to_i? || length
-          end
+      # The hand-rolled evaluator's arm of Ansible's password lookup. The
+      # plugin logic (chars/encrypt/ident/seed, its file format and the
+      # /dev/null special case) lives in LookupPlugins so both engines run
+      # exactly the same code.
+      private def evaluate_password_lookup(raw_arg : String, kwargs : Array(String) = [] of String) : String
+        options = Hash(String, JSON::Any).new
+        kwargs.each do |token|
+          key, separator, value = token.partition('=')
+          next if separator.empty?
+          rendered = evaluate(value.strip) rescue value.strip
+          rendered = value.strip if rendered == "undefined"
+          options[key.strip] = JSON::Any.new(rendered)
         end
-
-        # `/dev/null` is Ansible's own documented idiom for "give me
-        # a fresh random password and DON'T persist it" - its password
-        # lookup plugin special-cases that path (`if path == '/dev/null'`
-        # it skips both the read-back and the write). Without the
-        # special case the generic "file exists -> read it back" branch
-        # below wins, because /dev/null does exist and reads as the empty
-        # string, so every `lookup('password', '/dev/null')` returned ""
-        # instead of a password. Found live on imntreal.smallstep_ca,
-        # whose CA/provisioner passwords come from exactly this idiom:
-        # the role then wrote two EMPTY password files and `step ca init
-        # --password-file=<empty>` fell back to prompting for one
-        # interactively - which is what actually made that role fail
-        # under this engine while ansible-playbook ran it clean.
-        if path == "/dev/null"
-          return Array.new(length) { PASSWORD_CHARS.sample(Random::Secure) }.join
-        end
-
-        if File.exists?(resolved_path)
-          return File.read(resolved_path).chomp
-        end
-
-        password = Array.new(length) { PASSWORD_CHARS.sample(Random::Secure) }.join
-        begin
-          dir = File.dirname(resolved_path)
-          Dir.mkdir_p(dir) unless Dir.exists?(dir)
-          # 0600, chmod BEFORE the bytes land - Ansible's password
-          # lookup also stores generated passwords owner-only; a default
-          # 0644 lets any local user read the password while it persists.
-          File.open(resolved_path, "w") do |io|
-            io.chmod(0o600)
-            io.write((password + "\n").to_slice)
-          end
-        rescue
-        end
-        password
+        LookupPlugins.password_lookup(raw_arg, @vars["role_path"]?.try(&.as_s?), options)
+      rescue ex : LookupPlugins::PasswordLookupError
+        raise Krikri::PythonLookupRunner::LookupError.new(
+          "The lookup plugin 'password' failed: #{ex.message}"
+        )
       end
     end
   end

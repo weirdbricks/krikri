@@ -1,0 +1,52 @@
+# The password lookup's chars/encrypt/ident/seed options and its on-disk
+# format (plaintext plus salt/ident), issue #2746. Every shape is seeded or
+# comes from a checked-in salt so the transcript is reproducible; a bare
+# lookup is random and is deliberately not asserted.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: chars=x repeats the only candidate
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null chars=x length=3 seed=krikri') | to_json }}"
+    - name: chars=digits
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null chars=digits length=8 seed=krikri') | to_json }}"
+    - name: default charset, seeded
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null seed=hello') | to_json }}"
+    - name: comma-separated char classes
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null chars=ascii_lowercase,digits length=10 seed=abc') | to_json }}"
+    - name: double comma is a literal comma
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null chars=abc,, length=10 seed=abc') | to_json }}"
+    - name: options as kwargs
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', '/dev/null', chars='digits', length=6, seed='kw') | to_json }}"
+    - name: encrypt=sha256_crypt with the stored salt
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/stored.txt encrypt=sha256_crypt') | to_json }}"
+    - name: encrypt=sha512_crypt with the stored salt
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/stored.txt encrypt=sha512_crypt') | to_json }}"
+    - name: the same file without encrypt returns the plaintext
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/stored.txt') | to_json }}"
+    - name: encrypt=bcrypt keeps the stored ident
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/bcrypt.txt encrypt=bcrypt') | to_json }}"
+    - name: a conflicting ident fails the task
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/bcrypt.txt encrypt=bcrypt ident=2b') | to_json }}"
+      ignore_errors: true
+    - name: an empty file is an empty password
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/empty.txt') | to_json }}"
+    - name: trailing whitespace is stripped on read
+      ansible.builtin.debug:
+        msg: "{{ lookup('password', playbook_dir + '/padded.txt') | to_json }}"
+    - name: hand-rolled evaluator path (a command argument)
+      ansible.builtin.command: printf '%s' "{{ lookup('password', '/dev/null chars=digits length=8 seed=krikri') }}"
+      register: seeded_password
+    - ansible.builtin.debug:
+        var: seeded_password.stdout

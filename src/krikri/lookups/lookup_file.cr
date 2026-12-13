@@ -1,4 +1,5 @@
 require "json"
+require "../plugin_helpers/ansible_splitlines"
 
 module Krikri
   module VariableSubstitutor
@@ -39,7 +40,7 @@ module Krikri
           # specific lookup.
           lookup_terms_sequence(parts, kwargs, query_mode) do |term|
             raw_arg = evaluate(term.strip)
-            raw_arg.empty? ? "undefined" : evaluate_password_lookup(raw_arg)
+            raw_arg.empty? ? "undefined" : evaluate_password_lookup(raw_arg, kwargs)
           end
         when "dict"
           lookup_dict(parts, kwargs, query_mode)
@@ -378,8 +379,11 @@ module Krikri
             "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{status.exit_code}") unless status.success?
           # One entry per line: a plain lookup() comma-joins them, query()/
           # wantlist=True keep the list (a scalar lookup used to hand the
-          # whole list to its consumer).
-          lookup_scalar_result(output.to_s.split('\n').reject(&.empty?).map { |line| JSON::Any.new(line) }, kwargs, query_mode)
+          # whole list to its consumer). splitlines() keeps interior blank
+          # lines as "" entries; only its final terminator is dropped.
+          lookup_scalar_result(
+            Krikri::PluginHelpers::AnsibleSplitlines.split(output.to_s).map { |line| JSON::Any.new(line) },
+            kwargs, query_mode)
         rescue e : PythonLookupRunner::LookupError
           raise e
         rescue
