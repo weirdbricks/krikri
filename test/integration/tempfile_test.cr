@@ -308,4 +308,153 @@ describe "tempfile plugin" do
     File.dirname(path).must_equal(File.realpath(File.join(basedir, "ex")))
     Dir.delete(path)
   end
+
+  # An explicitly empty prefix reaches tempfile.mkstemp as '' - Python's
+  # _sanitize_params only substitutes its own "ansible." template for a None -
+  # so the name is the 8 random characters and the suffix, nothing else.
+  it "leaves an explicit empty prefix out of the name entirely" do
+    result = PluginSpecHelper.run("tempfile", {"prefix" => "", "suffix" => ".emp"})
+
+    File.basename(result["path"].as_s).must_match(/\A[a-z0-9_]{8}\.emp\z/)
+  ensure
+    path = result && result["path"]?.try(&.as_s)
+    File.delete(path) if path && File.exists?(path)
+  end
+
+  # A null prefix is the same '': basic.py's check_type_str turns None into ''
+  # for an option that HAS a default, so the type check runs and prefix becomes
+  # an empty string rather than the "ansible." default.
+  it "treats a null prefix like an empty one" do
+    result = PluginSpecHelper.run("tempfile", {"prefix" => Krikri::NONE_SENTINEL, "suffix" => ".nul"})
+
+    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
+    File.basename(result["path"].as_s).must_match(/\A[a-z0-9_]{8}\.nul\z/)
+  ensure
+    path = result && result["path"]?.try(&.as_s)
+    File.delete(path) if path && File.exists?(path)
+  end
+
+  # path has NO default, so basic.py's type check skips its None and mkstemp
+  # receives dir=None: Python's default temp dir, never the module's own
+  # working directory - which is where the demoted "" used to land.
+  it "treats a null path as the default temp dir, not the working directory" do
+    basedir = PluginSpecHelper.tmp_path("tempfile-null-path")
+    Dir.mkdir_p(basedir)
+
+    result = PluginSpecHelper.run("tempfile", {"path" => Krikri::NONE_SENTINEL}, {"playbook_dir" => basedir}, chdir: basedir)
+
+    path = result["path"].as_s
+    File.dirname(path).must_equal(Dir.tempdir)
+    File.delete(path)
+  end
+
+  # os.path.expandvars, which AnsibleModule's type='path' applies before
+  # expanduser: `$VAR` and `${VAR}` come from the task's `environment:`
+  # overlay, which reaches the module process but not this plugin's own ENV.
+  it "expands $VAR and ${VAR} in path from the task environment" do
+    dir = PluginSpecHelper.tmp_path("tempfile-env-path")
+    Dir.mkdir_p(dir)
+
+    dollar = PluginSpecHelper.run("tempfile", {"path" => "$TFDIR"}, env: {"TFDIR" => dir})
+    braced = PluginSpecHelper.run("tempfile", {"path" => "${TFDIR}"}, env: {"TFDIR" => dir})
+
+    File.dirname(dollar["path"].as_s).must_equal(dir)
+    File.dirname(braced["path"].as_s).must_equal(dir)
+  ensure
+    [dollar, braced].each do |result|
+      next unless result
+      path = result["path"]?.try(&.as_s)
+      File.delete(path) if path && File.exists?(path)
+    end
+  end
+
+  # os.path.expandvars leaves a name it cannot resolve in place verbatim -
+  # never an error, so the path simply does not exist.
+  it "leaves an unset $VAR in path verbatim" do
+    result = PluginSpecHelper.run("tempfile", {"path" => "$KRIKRI_2582_UNSET/nodir"}, {"playbook_dir" => "/tmp"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/^\[Errno 2\] No such file or directory: '\/tmp\/\$KRIKRI_2582_UNSET\/nodir\/ansible\.[a-z0-9_]{8}'$/)
+  end
+
+  # The module reports str(OSError) from the failed os.open/os.mkdir.
+  # Crystal's own File::Error text ("Failed to create temporary file:
+  # Error opening file with mode 'w' ...") is not something real can print.
+  it "reports an unwritable directory as Errno 13 with the mkstemp name" do
+    skip "root can write into a 0555 directory" if PluginSpecHelper.running_as_root?
+
+    dir = PluginSpecHelper.tmp_path("tempfile-not-writable")
+    Dir.mkdir_p(dir)
+    File.chmod(dir, 0o555)
+    begin
+      result = PluginSpecHelper.run("tempfile", {"path" => dir})
+
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_match(/^\[Errno 13\] Permission denied: '#{Regex.escape(dir)}\/ansible\.[a-z0-9_]{8}'$/)
+    ensure
+      File.chmod(dir, 0o755)
+    end
+  end
+
+  # A name longer than NAME_MAX fails in the syscall - real never gets to
+  # report it as a missing directory, which the old stat pre-check did.
+  it "reports an over-long file name as Errno 36" do
+    dir = PluginSpecHelper.tmp_path("tempfile-too-long")
+    Dir.mkdir_p(dir)
+    prefix = "p" * 300
+
+    result = PluginSpecHelper.run("tempfile", {"path" => dir, "prefix" => prefix})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/^\[Errno 36\] File name too long: '#{Regex.escape(dir)}\/#{prefix}[a-z0-9_]{8}'$/)
+  end
+
+  it "reports an over-long directory name as Errno 36" do
+    dir = PluginSpecHelper.tmp_path("tempfile-too-long-dir")
+    Dir.mkdir_p(dir)
+    prefix = "p" * 300
+
+    result = PluginSpecHelper.run("tempfile", {"path" => dir, "prefix" => prefix, "state" => "directory"})
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_match(/^\[Errno 36\] File name too long: '#{Regex.escape(dir)}\/#{prefix}[a-z0-9_]{8}'$/)
+  end
+
+  # Python's tempfile.gettempdir() accepts a candidate only after a probe
+  # write succeeds there, so a TMPDIR that does not exist is skipped and
+  # /tmp wins; Crystal's Dir.tempdir returned it unconditionally.
+  it "falls back to /tmp when TMPDIR does not exist" do
+    result = PluginSpecHelper.run("tempfile", {} of String => String, env: {"TMPDIR" => "/no-such-krikri-tmpdir"})
+
+    path = result["path"].as_s
+    File.dirname(path).must_equal("/tmp")
+    File.delete(path)
+  end
+
+  # gettempdir abspaths the candidate it picks, and mkstemp abspaths `dir`
+  # again - a relative TMPDIR must still return an absolute path.
+  it "makes a relative TMPDIR absolute" do
+    base = PluginSpecHelper.tmp_path("tempfile-tmpdir-rel")
+    Dir.mkdir_p(File.join(base, "rel-tmp"))
+
+    result = PluginSpecHelper.run("tempfile", {} of String => String, {"playbook_dir" => base}, env: {"TMPDIR" => "rel-tmp"})
+
+    path = result["path"].as_s
+    File.dirname(path).must_equal(File.join(base, "rel-tmp"))
+    File.delete(path)
+  end
+
+  # The 2.21 gate interpolates {prefix!r}: Python's repr, with its quote
+  # choice and escapes - never the raw value inside hand-written quotes.
+  it "renders a rejected prefix and suffix with Python's repr" do
+    PluginSpecHelper.run("tempfile", {"prefix" => "a\nb/c"})["msg"].as_s
+      .must_equal("prefix must be a valid file name component, got 'a\\nb/c'")
+    PluginSpecHelper.run("tempfile", {"prefix" => "a\\b/c"})["msg"].as_s
+      .must_equal("prefix must be a valid file name component, got 'a\\\\b/c'")
+    PluginSpecHelper.run("tempfile", {"prefix" => "a\"b'c/d"})["msg"].as_s
+      .must_equal(%(prefix must be a valid file name component, got 'a"b\\'c/d'))
+    PluginSpecHelper.run("tempfile", {"suffix" => "a'b/z"})["msg"].as_s
+      .must_equal(%(suffix must be a valid file name component, got "a'b/z"))
+  end
 end

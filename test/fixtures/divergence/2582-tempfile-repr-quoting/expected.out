@@ -1,0 +1,116 @@
+
+PLAY [local] *******************************************************************
+
+TASK [a prefix holding a newline and a separator] ******************************
+[ERROR]: Task failed: Module failed: prefix must be a valid file name component, got 'a\nb/c'
+Origin: <WORK>/playbook.yml:12:7
+
+10   gather_facts: false
+11   tasks:
+12     - name: a prefix holding a newline and a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "prefix must be a valid file name component, got 'a\\nb/c'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "newline_prefix": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "prefix must be a valid file name component, got 'a\\nb/c'"
+    }
+}
+
+TASK [a prefix holding a backslash and a separator] ****************************
+[ERROR]: Task failed: Module failed: prefix must be a valid file name component, got 'a\\b/c'
+Origin: <WORK>/playbook.yml:20:7
+
+18         var: newline_prefix
+19
+20     - name: a prefix holding a backslash and a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "prefix must be a valid file name component, got 'a\\\\b/c'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "backslash_prefix": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "prefix must be a valid file name component, got 'a\\\\b/c'"
+    }
+}
+
+TASK [a prefix holding both quote styles and a separator] **********************
+[ERROR]: Task failed: Module failed: prefix must be a valid file name component, got 'a"b\'c/d'
+Origin: <WORK>/playbook.yml:28:7
+
+26         var: backslash_prefix
+27
+28     - name: a prefix holding both quote styles and a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "prefix must be a valid file name component, got 'a\"b\\'c/d'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "quotes_prefix": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "prefix must be a valid file name component, got 'a\"b\\'c/d'"
+    }
+}
+
+TASK [a suffix holding a tab and a separator] **********************************
+[ERROR]: Task failed: Module failed: suffix must be a valid file name component, got 'x\ty/z'
+Origin: <WORK>/playbook.yml:36:7
+
+34         var: quotes_prefix
+35
+36     - name: a suffix holding a tab and a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "suffix must be a valid file name component, got 'x\\ty/z'"}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "tab_suffix": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "suffix must be a valid file name component, got 'x\\ty/z'"
+    }
+}
+
+TASK [a suffix holding a single quote and a separator] *************************
+[ERROR]: Task failed: Module failed: suffix must be a valid file name component, got "a'b/z"
+Origin: <WORK>/playbook.yml:44:7
+
+42         var: tab_suffix
+43
+44     - name: a suffix holding a single quote and a separator
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "suffix must be a valid file name component, got \"a'b/z\""}
+...ignoring
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "quote_suffix": {
+        "changed": false,
+        "exception": "(traceback unavailable)",
+        "failed": true,
+        "msg": "suffix must be a valid file name component, got \"a'b/z\""
+    }
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+
