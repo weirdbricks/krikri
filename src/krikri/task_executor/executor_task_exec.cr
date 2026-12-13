@@ -5209,34 +5209,36 @@ module Krikri
         }.to_json)
       end
       # wait_for_connection's action plugin runs its int() conversions of the
-      # four numeric args BEFORE its check-mode return and before
-      # ActionBase.run's _VALID_ARGS rejection, so a non-numeric value fails
-      # the task with int()'s own ValueError - in check mode too, and even
-      # when the same task also carries typo'd options, which are never
-      # reached (issue #1284, live-verified vs 2.21.6). The plugin binary
-      # owns that exact failure, so the action-level option rejection must
-      # not preempt it here. Only once the conversions succeed does check
-      # mode return dict(skipped=True) ahead of the option rejection, so a
-      # typo'd option like `slepe` skips under --check instead of failing
-      # "Invalid options for ..." (issue #1084; the registered shape is the
-      # bare {skipped, failed, changed} - no msg).
+      # four numeric args BEFORE its check-mode return, which itself precedes
+      # ActionBase.run's async and _VALID_ARGS rejections (issue #2567,
+      # live-verified vs 2.21.6). Reproduce that exact order:
+      #
+      # - a conversion failure wins over everything (and over typo'd options,
+      #   issue #1283/#1284), reported with int()'s own exception text;
+      # - then check mode returns dict(skipped=True) with no msg (issue
+      #   #1084/#2678);
+      # - then async is refused - the action does not support it;
+      # - only after that does the _VALID_ARGS option rejection run, so an
+      #   unknown option like `slepe` fails "Invalid options for ..." once
+      #   the numeric args converted cleanly.
+      #
+      # The conversion helper is shared with plugins/wait_for_connection.cr
+      # and is Python's int() over the param's YAML TYPE, not its text: an
+      # unquoted `timeout: 5` is a marked native int (the normal spelling),
+      # and the old text-only probe here treated every such literal as
+      # "not convertible", bailing out of the option rejection entirely -
+      # a typo'd/hallucinated option beside an ordinary `timeout: 5` was
+      # silently accepted where real fails.
       if action_level_only && task.module_name == "ansible.builtin.wait_for_connection"
-        return nil unless wait_for_connection_int_args_convertible?(params)
+        if error = wait_for_connection_int_conversion_error(params)
+          return action_failure_result("Task failed: #{error}")
+        end
         if check_mode
           return JSON.parse({"skipped" => true, "failed" => false, "changed" => false}.to_json)
         end
-      end
-      # Those same int() conversions run before ActionBase's _VALID_ARGS
-      # check too, so a non-numeric numeric arg outranks the option
-      # rejection as well: with a typo'd option alongside it the task fails
-      # on the conversion, not "Invalid options for ..." - inside or outside
-      # check mode (issue #1283, live-verified vs 2.21.6). Leave that failure
-      # to the controller-only plugin, which emits Ansible's own "invalid
-      # literal for int()" msg.
-      if action_level_only &&
-         task.module_name == "ansible.builtin.wait_for_connection" &&
-         !wait_for_connection_int_args_convertible?(params)
-        return nil
+        if error = wait_for_connection_async_error(task, vars_context, action_name)
+          return action_failure_result(error)
+        end
       end
       failure = ArgspecValidator.validate(action_name, task.module_name, params, vars_context, task_environment)
       return nil unless failure
@@ -5395,15 +5397,50 @@ module Krikri
       JSON::Any.new(hash)
     end
 
-    # Whether wait_for_connection's four numeric args would all survive the
-    # action plugin's int() conversion (plugins/wait_for_connection.cr's
-    # int_arg uses the same to_i? probe, so hook and plugin can never
-    # disagree about which failures survive check mode).
-    private def wait_for_connection_int_args_convertible?(params : Hash(String, String)) : Bool
-      {"connect_timeout", "delay", "sleep", "timeout"}.all? do |name|
-        value = params[name]?
-        value.nil? || !value.to_i?.nil?
+    # The first Python int() failure among wait_for_connection's four
+    # numeric args, converted in the action plugin's own order
+    # (connect_timeout, delay, sleep, timeout); nil when all four convert.
+    # Shared with the plugin so the pre-action hook and the direct-dispatch
+    # body can never disagree about which values survive (issue #2567).
+    private def wait_for_connection_int_conversion_error(params : Hash(String, String)) : String?
+      {"connect_timeout", "delay", "sleep", "timeout"}.each do |name|
+        _, error = Krikri.python_int_arg(params[name]?, 0)
+        return error if error
       end
+      nil
+    end
+
+    # Real's ActionBase.run refuses async for wait_for_connection ("This
+    # action (...) does not support async.") - its action plugin never sets
+    # _supports_async - but only after the action plugin's own int()
+    # conversions and check-mode return, hence this gate's position. The
+    # keyword can still be raw text here (the executor resolves templated
+    # async after this point), so resolve it the way the async dispatch
+    # does.
+    private def wait_for_connection_async_error(task : Task, vars_context : Hash(String, JSON::Any), action_name : String) : String?
+      seconds = task.async_seconds
+      if seconds.nil? && (raw = task.async_raw)
+        begin
+          seconds = substitute_async_value(VarSubstitutor.new(vars: vars_context).substitute(raw))
+        rescue
+          return nil
+        end
+      end
+      return nil unless seconds && seconds != 0
+      "This action (#{action_name}) does not support async."
+    end
+
+    # The action-level failure shape Ansible's controller gives a result the
+    # action plugin never produced through a module: failed/msg plus the
+    # backfilled changed and "(traceback unavailable)" marker (the same
+    # shape the argument-spec rejection tail builds below).
+    private def action_failure_result(msg : String) : JSON::Any
+      JSON.parse({
+        "failed"    => true,
+        "msg"       => msg,
+        "changed"   => false,
+        "exception" => "(traceback unavailable)",
+      }.to_json)
     end
 
     # Whether Ansible's copy ACTION plugin leaves the copy MODULE unexecuted
