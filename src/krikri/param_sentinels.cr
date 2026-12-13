@@ -583,6 +583,119 @@ module Krikri
     end
   end
 
+  # Python's int() over one action-plugin argument, as ansible-core's
+  # wait_for_connection action plugin applies it to each of its four
+  # numeric args before anything else runs. The param wire is
+  # strings-only, so the YAML type survives only through the markers
+  # above; a literal `timeout: 5` is a native int (int() is a no-op), an
+  # unquoted `timeout: 1.9` truncates to 1, `timeout: true` becomes 1,
+  # and an explicit null is int(None)'s TypeError - never the "invalid
+  # literal" ValueError the bare text would produce. Returns
+  # {converted, nil} or {nil, python_exception_text}; a value too wide
+  # for Int128 (which Python's arbitrary-precision int() accepts) comes
+  # back as Int128::MAX/MIN, far past every consumer's own bound (see
+  # plugins/wait_for_connection.cr's timedelta/time.sleep checks).
+  def self.python_int_arg(value : String?, default : Int64 = 0) : {Int128?, String?}
+    return {default.to_i128, nil} if value.nil?
+    return {nil, python_int_none_type_error} if value == NONE_SENTINEL
+
+    if native = non_string_scalar(value)
+      return python_int_from_native(native)
+    end
+    # A parser comma-joined YAML list (`timeout: [1]`) - members keep
+    # their member marker, and Python's int() refuses the list itself.
+    # (A list of plain strings is comma-joined indistinguishably from one
+    # string and cannot be detected here.)
+    return {nil, python_int_type_error("_AnsibleTaggedList")} if non_string_list_members(value)
+
+    if digits = bigint_digits(value)
+      return python_int_from_digits(digits)
+    end
+    python_int_from_string(value)
+  end
+
+  def self.python_int_none_type_error : String
+    python_int_type_error("NoneType")
+  end
+
+  def self.python_int_type_error(type_name : String) : String
+    "int() argument must be a string, a bytes-like object or a real number, not '#{type_name}'"
+  end
+
+  # Python's timedelta.seconds: the whole seconds component of a day-long
+  # normalisation (timedelta(seconds=65).seconds == 65,
+  # timedelta(seconds=3665).seconds == 3665, one day later it wraps to 0).
+  # Crystal's Time::Span#seconds is the 0..59 COMPONENT instead, so an
+  # elapsed read that uses it wraps every minute.
+  def self.python_timedelta_seconds(span : Time::Span) : Int64
+    span.total_seconds.to_i64 % 86_400
+  end
+
+  private def self.python_int_from_native(native : JSON::Any) : {Int128?, String?}
+    case native.raw
+    when Bool    then {native.as_bool ? 1_i128 : 0_i128, nil}
+    when Int64   then {native.as_i64.to_i128, nil}
+    when Float64 then python_int_from_float(native.as_f)
+    when Array   then {nil, python_int_type_error("_AnsibleTaggedList")}
+    when Hash    then {nil, python_int_type_error("_AnsibleTaggedDict")}
+    when Nil     then {nil, python_int_none_type_error}
+    else              python_int_from_string(native.as_s)
+    end
+  end
+
+  private def self.python_int_from_float(value : Float64) : {Int128?, String?}
+    return {nil, "cannot convert float NaN to integer"} if value.nan?
+    return {nil, "cannot convert float infinity to integer"} if value.infinite?
+    begin
+      {value.to_i128, nil}
+    rescue
+      # int() truncates any finite float, however large; the caller's own
+      # bound check reports real's "too large" error for the result.
+      {value < 0 ? Int128::MIN : Int128::MAX, nil}
+    end
+  end
+
+  private def self.python_int_from_digits(digits : String) : {Int128?, String?}
+    if parsed = digits.to_i128?
+      {parsed, nil}
+    else
+      {digits.starts_with?('-') ? Int128::MIN : Int128::MAX, nil}
+    end
+  end
+
+  # int(str) accepts optional surrounding ASCII whitespace, an optional
+  # sign, and single underscores BETWEEN digits (int('1_0') == 10,
+  # int('_1')/int('1_')/int('1__0') are ValueErrors).
+  private def self.python_int_from_string(text : String) : {Int128?, String?}
+    stripped = text.strip
+    body = stripped
+    if body.starts_with?('+') || body.starts_with?('-')
+      body = body[1..]
+    end
+    unless python_int_digits?(body)
+      return {nil, "invalid literal for int() with base 10: '#{text}'"}
+    end
+    digits = body.delete('_')
+    digits = "-#{digits}" if stripped.starts_with?('-')
+    python_int_from_digits(digits)
+  end
+
+  private def self.python_int_digits?(body : String) : Bool
+    return false if body.empty?
+    previous_underscore = true
+    body.each_char do |char|
+      if char == '_'
+        return false if previous_underscore
+        previous_underscore = true
+      elsif char.ascii_number?
+        previous_underscore = false
+      else
+        return false
+      end
+    end
+    !previous_underscore
+  end
+
   # Ansible's boolean(value, strict=False) (the Ansible module
   # convert_bool.py) answering TRUE - the exact predicate the assemble
   # action plugin applies to remote_src to pick between its module branch

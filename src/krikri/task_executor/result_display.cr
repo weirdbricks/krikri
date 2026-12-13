@@ -2535,7 +2535,9 @@ module Krikri
       # Python's implicit __context__; the module API serializes that link,
       # and ansible-core 2.21 does not collapse it into the flat block (see
       # task_error_chain's crash_context argument).
-      ErrorBlock.emit(task_error_chain(source_task.module_name, msg, origin, crash_context: result["_ansible_crash_context"]?.try(&.as_bool?) == true))
+      ErrorBlock.emit(task_error_chain(source_task.module_name, msg, origin,
+        crash_context: result["_ansible_crash_context"]?.try(&.as_bool?) == true,
+        handling_context: result["_ansible_error_handling_context"]?.try(&.as_s?)))
     end
 
     # `debug: var: undefined_name` renders the error inline ("<< error 1 - ...
@@ -3638,7 +3640,7 @@ module Krikri
     #   message (the module API's own wrapper), collapsed.
     # Public (not private) only so the unit suite can pin each module's
     # chain shape directly, the way the other display helpers here are.
-    def self.task_error_chain(module_name : String?, msg : String, origin : String, crash_context : Bool = false) : ErrorBlock::Node
+    def self.task_error_chain(module_name : String?, msg : String, origin : String, crash_context : Bool = false, handling_context : String? = nil) : ErrorBlock::Node
       root = ErrorBlock::Node.new("Task failed.", source_context: origin)
 
       # The controller's refusal of a module result string that cannot be
@@ -3881,21 +3883,43 @@ module Krikri
           module_failure_chain(root, msg)
         end
       when "wait_for_connection"
-        # Ansible's action plugin does int(self._task.args.get(name)) for
-        # each numeric arg before anything else, so a non-numeric value
-        # raises an uncaught Python ValueError that the task executor
-        # wraps as "Task failed: invalid literal for int() with base
-        # 10: '<value>'" - the fatal msg keeps that prefix while the
-        # [ERROR] block is the single collapsed "Task failed: <inner>"
-        # line at the task's Origin, with no "Module failed." middle
-        # segment (live-verified vs 2.21.6). The plugin emits that exact
-        # string; strip the prefix here for the block. Any OTHER failure
-        # (the timeout msg a normal module result carries) keeps the
-        # generic "Module failed." chain.
-        if msg.starts_with?("Task failed: invalid literal for int() with base 10: ")
+        # An exception escaping the action plugin's run() - int()'s own
+        # ValueError/TypeError, time.sleep's negative-length ValueError,
+        # or the UnboundLocalError a non-positive `timeout:` hits - is
+        # reported by the task executor with a "Task failed: <inner>"
+        # msg, and the [ERROR] block is that single collapsed line at the
+        # task's Origin with no middle segment (live-verified vs 2.21.6:
+        # every such failure registers
+        # {changed, failed, exception: "(traceback unavailable)", msg}).
+        # The plugin emits that prefixed string; strip it for the block.
+        if handling_context
+          # An exception raised INSIDE the action plugin's except handler
+          # (time.sleep refusing a negative sleep once a probe had already
+          # failed): the task executor wraps it CAUSED BY the action's own
+          # error event, whose own context link is non-following - so the
+          # block is "Task failed." + Origin, a "<<< caused by >>>"
+          # section, and the exception text, while the header brief still
+          # folds the exception text in (live-verified vs 2.21.6: the
+          # "by" reason and the folded brief both come from the direct
+          # cause link, and the inner non-following link is what stops the
+          # first segment from collapsing).
+          wrapped = ErrorBlock::Node.new(handling_context).with_chain(ErrorBlock::HANDLING, false, ErrorBlock::Node.new(""))
+          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, wrapped)
+        elsif msg.starts_with?("Task failed: ")
           root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg["Task failed: ".size..]))
+        elsif msg.starts_with?("This action (") && msg.ends_with?(") does not support async.")
+          # ActionBase.run's async refusal is an UNCAUGHT AnsibleActionFail,
+          # so real's block is the collapsed "Task failed: <msg>" line,
+          # unlike the caught TimedOutException below.
+          root.with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg))
         else
-          module_failure_chain(root, msg)
+          # A TimedOutException is CAUGHT by the action plugin and turned
+          # into a failed ACTION result, which real's error chain renders
+          # with an "Action failed." middle segment (the fatal msg itself
+          # has no prefix) - not the generic "Module failed." chain, since
+          # no module ever ran on this path.
+          root.with_chain(ErrorBlock::DIRECT_CAUSE, true,
+            ErrorBlock::Node.new("Action failed.").with_chain(ErrorBlock::DIRECT_CAUSE, true, ErrorBlock::Node.new(msg)))
         end
       when "fail", "assert", "debug", "reboot"
         # An assert empty fail_msg refills to the full brief at plugin
