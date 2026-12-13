@@ -17,9 +17,9 @@ require "socket"
 #    every other community.postgresql plugin);
 #  - mysql_query rejects `db:` (login_db has no alias) and mysql_user
 #    rejects `user:` (name has no alias in ansible.mysql 5.2.0);
-#  - mysql_query's argument_spec has session_vars (a list of dicts),
-#    which krikri's spec table was missing from its
-#    "Supported parameters include:" listing.
+#  - mysql_query's argument_spec has session_vars (a dict of session
+#    variables, not a list of dicts), which krikri's spec table was
+#    missing from its "Supported parameters include:" listing.
 #
 # Validation-only cases need no database: they only need the module to be
 # REACHED (a connection failure afterwards is fine - Ansible fails the same

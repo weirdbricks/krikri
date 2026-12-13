@@ -46,10 +46,17 @@ module Krikri
       ER_DBACCESS_DENIED      = 1044
       ER_ACCESS_DENIED_NO_PW  = 1698
       ER_BAD_DB               = 1049
+      ER_NO_DB                = 1046
       ER_PARSE                = 1064
+      ER_DUP_ENTRY            = 1062
       ER_UNKNOWN_CHARSET      = 1115
       ER_NO_SUCH_TABLE        = 1146
       ER_NO_SUCH_GRANT        = 1141
+      ER_UNKNOWN_SYSTEM_VAR   = 1193
+      ER_BAD_FIELD_ERROR      = 1054
+      ER_BAD_NULL_ERROR       = 1048
+      ER_NO_DEFAULT_FOR_FIELD = 1364
+      ER_NO_REFERENCED_ROW_2  = 1452
       ER_PLUGIN_IS_NOT_LOADED = 1524
       # The SET GLOBAL/PERSIST rejections mysql_variables' setvariable
       # puts in its msg as str(OperationalError); live-verified on MySQL
@@ -112,12 +119,26 @@ module Krikri
       # The errnos a statement raised mid-session can carry (mysql_variables
       # puts str(OperationalError) in its msg, so a failed SET's own text is
       # the whole message).
-      private def self.statement_errno(message : String) : Int32?
+      private def self.statement_errno(message : String) : Int32? # ameba:disable Metrics/CyclomaticComplexity
         case message
         when /\AYou have an error in your SQL syntax; /
           ER_PARSE
+        when /\ANo database selected\z/
+          ER_NO_DB
+        when /\ADuplicate entry '.+' for key '.+'\z/
+          ER_DUP_ENTRY
+        when /\AUnknown column '.+' in '.+'\z/
+          ER_BAD_FIELD_ERROR
+        when /\AColumn '.+' cannot be null\z/
+          ER_BAD_NULL_ERROR
+        when /\AField '.+' doesn't have a default value\z/
+          ER_NO_DEFAULT_FOR_FIELD
+        when /\ACannot add or update a child row: a foreign key constraint fails \(/
+          ER_NO_REFERENCED_ROW_2
         when /\AVariable '.+' is a SESSION variable and can't be used with SET (?:GLOBAL|PERSIST|PERSIST_ONLY)\z/
           ER_LOCAL_VARIABLE
+        when /\AUnknown system variable '.+'\z/
+          ER_UNKNOWN_SYSTEM_VAR
         when /\AVariable '.+' can't be set to the value of '.+'\z/
           ER_WRONG_VALUE_FOR_VAR
         when /\AIncorrect argument type to variable '.+'\z/
@@ -128,18 +149,22 @@ module Krikri
       end
 
       # Python's repr of a str, the quoting pymysql's tuple form carries:
-      # double-quoted with backslash escaping.
+      # single-quoted unless the text holds a single quote and no double
+      # quote (then double-quoted), with backslash escaping - that is how
+      # str((errno, message)) renders, so "No database selected" keeps its
+      # single quotes while "Table 'x' doesn't exist" switches to double.
       def self.python_str_repr(s : String) : String
+        quote = s.includes?('\'') && !s.includes?('"') ? '"' : '\''
         # Control characters escape as Python does, so a raw newline in a
         # server message cannot break the one-line tuple text.
         escaped = String.build do |io|
           s.each_char do |char|
             case char
-            when '\\' then io << "\\\\"
-            when '"'  then io << "\\\""
-            when '\n' then io << "\\n"
-            when '\r' then io << "\\r"
-            when '\t' then io << "\\t"
+            when '\\'  then io << "\\\\"
+            when '\n'  then io << "\\n"
+            when '\r'  then io << "\\r"
+            when '\t'  then io << "\\t"
+            when quote then io << '\\' << char
             else
               if char.ord < 0x20 || char.ord == 0x7F
                 io << "\\x" << char.ord.to_s(16).rjust(2, '0')
@@ -149,7 +174,7 @@ module Krikri
             end
           end
         end
-        "\"#{escaped}\""
+        "#{quote}#{escaped}#{quote}"
       end
     end
   end
