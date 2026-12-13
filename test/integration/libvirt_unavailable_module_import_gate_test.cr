@@ -68,7 +68,9 @@ describe "unported community.libvirt.virt import gate" do
     # the unavailable-module skip produces.
     status.exit_code.must_equal(2)
     output.must_include("[ERROR]: Task failed: Module failed: The `libvirt` module is not importable. Check the requirements.")
-    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"The `libvirt` module is not importable. Check the requirements.\"}")
+    # virt.py's first contact discovers the interpreter, so the fatal dump
+    # leads with the fact real stamps on that result too.
+    output.must_include("fatal: [localhost]: FAILED! => {\"ansible_facts\": {\"discovered_interpreter_python\": \"#{Krikri.discovered_target_python}\"}, \"changed\": false, \"msg\": \"The `libvirt` module is not importable. Check the requirements.\"}")
     output.must_include("Origin:")
     # virt.py's own module-level import block ends with the deprecated
     # `to_native` import, which is the warning real prints for this task.

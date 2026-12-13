@@ -80,7 +80,9 @@ describe "unported openstack.cloud import gate" do
     # unavailable-module skip produces.
     status.exit_code.must_equal(2)
     output.must_include("[ERROR]: Task failed: Module failed: openstacksdk is required for this module")
-    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"openstacksdk is required for this module\"}")
+    # The SDK gate is a real module contact, so the fatal dump leads with
+    # the discovered-interpreter fact real stamps on it too.
+    output.must_include("fatal: [localhost]: FAILED! => {\"ansible_facts\": {\"discovered_interpreter_python\": \"#{Krikri.discovered_target_python}\"}, \"changed\": false, \"msg\": \"openstacksdk is required for this module\"}")
     output.must_include("Origin:")
     output.must_include("failed=1")
     output.wont_include("skipped=1")
@@ -135,7 +137,9 @@ describe "unported openstack.cloud import gate" do
     status, output = run_openstack_playbook(VOLUME_TASK, check: true)
 
     status.exit_code.must_equal(2)
-    output.must_include("fatal: [localhost]: FAILED! => {\"changed\": false, \"msg\": \"openstacksdk is required for this module\"}")
+    # The SDK gate is a real module contact, so the fatal dump leads with
+    # the discovered-interpreter fact real stamps on it too.
+    output.must_include("fatal: [localhost]: FAILED! => {\"ansible_facts\": {\"discovered_interpreter_python\": \"#{Krikri.discovered_target_python}\"}, \"changed\": false, \"msg\": \"openstacksdk is required for this module\"}")
     output.wont_include("uses unimplemented plugin")
   end
 

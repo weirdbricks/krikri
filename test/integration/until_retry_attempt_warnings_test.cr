@@ -42,7 +42,11 @@ private def write_attempt_warning_module(dir : String, counter : String, text : 
 end
 
 private def run_attempt_warning_playbook(dir : String, playbook : String) : {Int32, String}
-  File.write(File.join(dir, "inv.ini"), "[g]\nlocalhost ansible_connection=local\n")
+  # The interpreter is pinned so no interpreter-discovery warning rides the
+  # first attempt: this file's subject is the ATTEMPT warnings, and a
+  # `library/` module's first run now stamps discovery (issue #2703), which
+  # would prepend its own host-path-bearing warning to every expected list.
+  File.write(File.join(dir, "inv.ini"), "[g]\nlocalhost ansible_connection=local ansible_python_interpreter=/usr/bin/python3\n")
   File.write(File.join(dir, "pb.yml"), playbook)
   output = IO::Memory.new
   status = Process.run(ATTEMPT_WARNINGS_BIN, ["-i", "inv.ini", "pb.yml"],
