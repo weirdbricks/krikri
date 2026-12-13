@@ -131,14 +131,15 @@ describe "find plugin result key order" do
 end
 
 describe "fetch plugin result key order" do
-  it "serializes a transferred file as changed, md5sum, dest, remote_md5sum, checksum, remote_checksum" do
+  it "serializes a transferred file as changed, md5sum, file, dest, remote_md5sum, checksum, remote_checksum" do
     src = unique_tmp("fetch-order-src-txt")
     dest = unique_tmp("fetch-order-dest")
     File.write(src, "fetch order\n")
 
     result = PluginSpecHelper.run("fetch", {"src" => src, "dest" => dest, "flat" => "true"}, host_name: "localhost")
     result["changed"].as_bool.must_equal(true)
-    result.as_h.keys.must_equal(["changed", "md5sum", "dest", "remote_md5sum", "checksum", "remote_checksum"])
+    # 2.21.6 added `file` to fetch.py's changed-result dict.
+    result.as_h.keys.must_equal(["changed", "md5sum", "file", "dest", "remote_md5sum", "checksum", "remote_checksum"])
   ensure
     FileUtils.rm_r(dest) if dest && Dir.exists?(dest)
   end
