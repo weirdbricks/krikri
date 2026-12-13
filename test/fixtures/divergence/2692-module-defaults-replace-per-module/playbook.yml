@@ -1,0 +1,88 @@
+# Issue #2692: a nearer scope's module_defaults entry for a module REPLACES
+# the outer scope's entry WHOLESALE - real folds each scope's dict with
+# dict.update(defaults), it does not merge argument by argument. The first
+# play is the reported repro: the play's `verbosity: 2` must not survive into
+# the block's msg-only debug entry, or the task skips at display verbosity 0.
+- hosts: local
+  gather_facts: false
+  module_defaults:
+    debug:
+      verbosity: 2
+  tasks:
+    - name: block supplies msg, play supplies verbosity
+      module_defaults:
+        debug:
+          msg: "FROM_BLOCK"
+      block:
+        - name: runs at verbosity 0 only if the block entry replaced the play entry
+          debug:
+
+# Nested blocks: the innermost scope's entry wins, replacing both outer ones.
+- hosts: local
+  gather_facts: false
+  module_defaults:
+    debug:
+      verbosity: 2
+      msg: "PLAY_MSG"
+  tasks:
+    - name: outer block
+      module_defaults:
+        debug:
+          verbosity: 2
+          msg: "OUTER_MSG"
+      block:
+        - name: nested block
+          module_defaults:
+            debug:
+              msg: "INNER_MSG"
+          block:
+            - name: innermost scope replaces every outer entry
+              debug:
+
+# Task scope replaces the play entry.
+- hosts: local
+  gather_facts: false
+  module_defaults:
+    debug:
+      verbosity: 2
+      msg: "PLAY_MSG"
+  tasks:
+    - name: task scope replaces the play entry
+      module_defaults:
+        debug:
+          msg: "TASK_MSG"
+      debug:
+
+# Task scope replaces the block entry.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: outer block
+      module_defaults:
+        debug:
+          verbosity: 2
+          msg: "BLOCK_MSG"
+      block:
+        - name: task scope replaces the block entry
+          module_defaults:
+            debug:
+              msg: "TASK_MSG"
+          debug:
+
+# Two DIFFERENT modules in different scopes still combine, one dict each.
+- hosts: local
+  gather_facts: false
+  module_defaults:
+    debug:
+      msg: "PLAY_DEBUG"
+  tasks:
+    - name: block provides a different module's defaults
+      module_defaults:
+        fail:
+          msg: "BLOCK_FAIL"
+      block:
+        - name: debug keeps the play default
+          debug:
+        - name: fail picks the block default
+          fail:
+          ignore_errors: true

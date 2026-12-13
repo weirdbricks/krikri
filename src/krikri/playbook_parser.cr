@@ -3422,15 +3422,24 @@ module Krikri
     # block and task scope are handled in one place, with the nearest
     # scope winning and the task's OWN arguments always winning over any
     # default.
+    #
+    # A nearer scope's entry for a module WHOLLY replaces the outer one:
+    # the arguments are NOT merged per key. Real keeps each scope's
+    # module_defaults as a list ordered outermost-first and folds it with
+    # `dict.update(defaults)` (ansible-core
+    # module_common.py::_get_action_arg_defaults), so `dict.update` swaps
+    # the module's entire argument dict. Merging per argument let a stale
+    # outer argument survive a block that redefined the module - a
+    # play-level `verbosity: 2` carried into a block's `msg:`-only entry
+    # skipped the task at display verbosity 0 where real ran it
+    # (live-verified vs 2.21.6, issue #2692).
     def self.apply_module_defaults(tasks : Array(Task), inherited : Hash(String, Hash(String, String))) : Nil
       tasks.each do |task|
         effective = inherited
         unless task.module_defaults.empty?
           effective = inherited.dup
           task.module_defaults.each do |module_name, args|
-            merged = (effective[module_name]?.try(&.dup)) || Hash(String, String).new
-            args.each { |arg, value| merged[arg] = value }
-            effective[module_name] = merged
+            effective[module_name] = args
           end
         end
         task.effective_module_defaults = effective
@@ -8888,10 +8897,18 @@ module Krikri
     # This engine's own block-wrapper keys it parses itself (tags:,
     # when:, vars:, become-family, notify:, environment:, ...) are on
     # the allowlist; parse_common_task_attributes reads the shared set.
+    #
+    # `become_pass:` is deliberately NOT on it: it is not a field on
+    # any ansible-core playbook object (it is a CLI/connection
+    # `ansible_become_password` option), so real refuses it at block
+    # scope with the same "'become_pass' is not a valid attribute for a
+    # Block", rc=4 (live-verified vs 2.21.6, issue #2693). Only
+    # become/become_user/become_method/become_flags/become_exe are Block
+    # fattributes.
     private def self.validate_block_attributes(task_hash : Hash(YAML::Any, YAML::Any), source_file : String?, source_map : YamlSourceMap?, source_prefix : String, source_index : Int32) : Nil
       allowed = %w[
         name block rescue always when tags vars become become_user
-        become_method become_flags become_exe become_pass check_mode
+        become_method become_flags become_exe check_mode
         diff ignore_errors ignore_unreachable no_log notify run_once
         any_errors_fatal delegate_to delegate_facts remote_user
         connection environment timeout throttle collections debugger
