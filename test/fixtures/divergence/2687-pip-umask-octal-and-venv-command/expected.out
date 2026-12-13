@@ -1,0 +1,25 @@
+
+PLAY [local] *******************************************************************
+
+TASK [umask with 0o prefix] ****************************************************
+changed: [localhost]
+
+TASK [venv command python3 gets sys.executable after -p] ***********************
+[ERROR]: Task failed: Module failed: 
+:stderr: Unknown option: -p
+usage: /usr/bin/python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...
+Try `python -h' for more information.
+
+Origin: <WORK>/playbook.yml:17:7
+
+15       ignore_errors: true
+16
+17     - name: venv command python3 gets sys.executable after -p
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["/usr/bin/python3", "-p/usr/bin/python3", "<WORK>/venv-badcmd"], "msg": "\n:stderr: Unknown option: -p\nusage: /usr/bin/python3 [option] ... [-c cmd | -m mod | file | -] [arg] ...\nTry `python -h' for more information.\n"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

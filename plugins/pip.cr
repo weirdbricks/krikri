@@ -157,7 +157,7 @@ module Krikri
       end
 
       state = @params["state"]? || "present"
-      requirements = @params["requirements"]?
+      requirements = present_requirements
       raw_name = @params["name"]?
       name = normalize_name(raw_name)
 
@@ -206,6 +206,17 @@ module Krikri
 
       result = run_state_action(pip_bin, state, name, requirements)
       overlay_venv_creation_change(result)
+    end
+
+    # The requirements: parameter with Python truthiness: pip.py's
+    # `elif requirements:` and its empty-name branch treat an empty string
+    # as absent, so `requirements: ''` behaves exactly like an omitted
+    # requirements: - real creates the requested virtualenv and reports
+    # changed where krikri used to run `pip install -r ''` and fail (issue
+    # #2685).
+    private def present_requirements : String?
+      raw = @params["requirements"]?
+      raw && !raw.empty? ? raw : nil
     end
 
     # pip.py's empty-name branch, run after venv creation: a task that only
@@ -272,7 +283,10 @@ module Krikri
     # exit before it would be, see the caller's comment).
     private def check_mode_venv_missing? : Bool
       venv = virtualenv_path
-      return false unless venv
+      # pip.py creates a virtualenv only under `if env:` (Python truthiness),
+      # so an explicit `virtualenv: ''` is not a venv check mode would create
+      # - the pip discovery that follows fails first there (issue #2685).
+      return false unless venv && !venv.empty?
       !remote_file_exists?("#{venv}/bin/activate")
     end
 
@@ -294,7 +308,10 @@ module Krikri
       return nil unless venv
 
       chdir = given_chdir
-      return venv unless chdir && !chdir.empty? && !venv.starts_with?('/')
+      # `if env and chdir:` is Python truthiness too, so an empty virtualenv:
+      # is never joined onto chdir, while the empty string itself still
+      # reaches _get_pip's venv branch (issue #2685).
+      return venv if venv.empty? || !chdir || chdir.empty? || venv.starts_with?('/')
 
       File.join(chdir, venv)
     end
@@ -329,7 +346,11 @@ module Krikri
       when "absent"
         remove(pip_bin, name, requirements)
       when "latest"
-        install(pip_bin, target_spec(name, nil), upgrade: true)
+        # requirements: rides through state_map['latest'] too: pip.py appends
+        # `-r <file>` after the `install -U` it maps to, and its freeze
+        # snapshot then decides changed. Dropping it here failed the task with
+        # "name or requirements is required" (issue #2685).
+        install(pip_bin, target_spec(name, nil), upgrade: true, requirements: requirements)
       when "forcereinstall"
         install(pip_bin, target_spec(name, @params["version"]?), upgrade: true,
           force_reinstall: true, requirements: requirements)
@@ -603,23 +624,37 @@ module Krikri
       requirement_present?(probe.requirement, freeze_out)
     end
 
+    # A PEP 508 direct reference (`name [extras] @ url [; marker]`) as
+    # packaging's Requirement parses it. `url` keeps the text before a
+    # whitespace-separated `;` (a semicolon glued to the URL is part of the
+    # URL, exactly as packaging's URL token is greedily read), and `marker`
+    # is the raw text after that separator.
+    record DirectReference, name : String, extras : String?, url : String, marker : String?
+
+    private def direct_reference(package : String) : DirectReference?
+      parsed = /\A([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[([^\]]*)\])?\s*@\s*(\S+)(?:\s+;\s*(.+))?\z/m.match(package.strip)
+      return nil unless parsed
+      DirectReference.new(parsed[1], parsed[2]?, parsed[3], parsed[4]?)
+    end
+
     # pip.py's Package.has_requirement is literally `self._requirement is
     # not None`, i.e. "the packaging grammar accepted this string" - true
     # for a bare `six` too, whose specifier is simply empty. So the refs
     # _resolve_package_names replaces with a resolved name==version are
-    # the ones that grammar REJECTS: VCS urls, local file paths/archives
-    # and a direct `name @ url` reference (`six` alone parses,
-    # `git+https://host/x.git` and `/tmp/x.tar.gz` do not). What follows
-    # the name must be a versionspec packaging accepts (spaces around it
-    # are allowed, as is a trailing `; marker`); a bare word after the
-    # name does not parse, which is how pip.py's own space-joined
+    # the ones that grammar REJECTS: VCS urls and local file paths/archives
+    # (`six` alone parses, `git+https://host/x.git` and `/tmp/x.tar.gz` do
+    # not). A `name @ url` direct reference IS a parseable requirement to
+    # packaging (issue #2686: krikri rejected every `@`, so check mode took
+    # the resolver path and the argv kept a space before the `@`). What
+    # follows the name must be a versionspec packaging accepts (spaces
+    # around it are allowed, as is a trailing `; marker`); a bare word
+    # after the name does not parse, which is how pip.py's own space-joined
     # `name version` fold of a rejected version reaches this path.
     private def parsable_requirement?(package : String) : Bool
       piece = package.strip
       return false if piece.empty?
-      return false if piece.includes?("://") || piece.includes?('@')
-      return false if {"git+", "hg+", "bzr+", "svn+"}.any? { |prefix| piece.starts_with?(prefix) }
-      return false if piece.starts_with?('/') || piece.starts_with?('.') || piece.starts_with?('~')
+      return true if direct_reference(piece)
+      return false if reference_like?(piece)
 
       # PEP 508's name rule: alphanumerics at both ends, `-_.` inside,
       # optionally followed by `[extras]`.
@@ -634,11 +669,22 @@ module Krikri
       versionspec.split(',').all? { |spec| parsable_versionspec?(spec.strip) }
     end
 
+    # A ref pip.py's Package cannot parse as a plain requirement: a URL, a
+    # VCS url or a local file path/archive. These keep pip.py's raw
+    # Package.package_name fallback (a direct `name @ url` reference is NOT
+    # one of them - packaging parses it).
+    private def reference_like?(piece : String) : Bool
+      return true if piece.includes?("://") || piece.includes?('@')
+      return true if {"git+", "hg+", "bzr+", "svn+"}.any? { |prefix| piece.starts_with?(prefix) }
+      piece.starts_with?('/') || piece.starts_with?('.') || piece.starts_with?('~')
+    end
+
     # pip.py's Package.has_version_specifier: the requirement parsed AND
     # carries a non-empty SpecifierSet. A bare name, extras-only and every
     # unparseable ref (VCS url, path) are False; what remains after the
     # name/extras with any `; marker` stripped is the specifier.
     private def has_version_specifier?(package : String) : Bool
+      return false if direct_reference(package.strip)
       return false unless parsable_requirement?(package)
       match = /\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:\[[^\]]*\])?(.*)\z/.match(package.strip)
       return false unless match
@@ -713,6 +759,9 @@ module Krikri
     # pip.py's own raw fallback: `Package.package_name` is the string it
     # was built from, so VCS urls and file paths pass through verbatim.
     private def canonical_requirement(package : String) : String
+      if direct = direct_reference(package.strip)
+        return canonical_direct_reference(direct)
+      end
       return package unless parsable_requirement?(package)
       match = /\A([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(?:\[([^\]]*)\])?(.*)\z/.match(package.strip)
       return package unless match
@@ -741,6 +790,23 @@ module Krikri
         str << "; " << marker if marker
       end
       canonical
+    end
+
+    # `str(packaging Requirement)` for a direct reference: `name@ url` -
+    # no space before the `@`, one after - with extras sorted the same way
+    # and a marker reintroduced after ` ; `. krikri used to echo the role's
+    # own `six @ url` text, which the result's cmd key then spelled
+    # differently from real's `six@ url` (issue #2686).
+    private def canonical_direct_reference(direct : DirectReference) : String
+      String.build do |str|
+        str << direct.name
+        if extras = direct.extras
+          items = canonical_extras(extras)
+          str << '[' << items.join(',') << ']' unless items.empty?
+        end
+        str << "@ " << direct.url
+        str << " ; " << direct.marker if direct.marker
+      end
     end
 
     # packaging keeps a requirement's extras in a frozenset, so
@@ -1100,11 +1166,35 @@ module Krikri
       res
     end
 
+    # Python's `int(value, 8)`, which is exactly what pip.py runs umask:
+    # through: it accepts a `0o`/`0O` prefix, an optional sign and single
+    # underscores between digits, and rejects any other digit. Crystal's
+    # String#to_i(8) rejects the `0o` spelling, so `umask: "0o22"` (18 to
+    # real, via int("0o22", 8)) failed krikri's validation (issue #2687).
+    # nil is the ValueError whose text becomes the task's details key.
+    private def python_int_base8(value : String) : Int64?
+      text = value.strip
+      return nil if text.empty?
+
+      negative = false
+      if text.starts_with?('+') || text.starts_with?('-')
+        negative = text.starts_with?('-')
+        text = text[1..]
+      end
+      text = text[2..] if text.starts_with?("0o") || text.starts_with?("0O")
+      return nil if text.empty? || text.starts_with?('_') || text.ends_with?('_') || text.includes?("__")
+
+      digits = text.delete('_')
+      return nil unless digits.matches?(/\A[0-7]+\z/)
+      number = digits.to_i64(8)
+      negative ? -number : number
+    end
+
     # Validate the umask: parameter, if given. Returns the failure
     # result for an invalid (non-octal) value, or nil.
     private def umask_error : PluginResult?
       if umask = @params["umask"]?
-        unless umask.to_i?(8)
+        if python_int_base8(umask).nil?
           return PluginResult.new(changed: false, failed: true, msg: "umask must be an octal integer",
             details: "invalid literal for int() with base 8: '#{umask}'")
         end
@@ -1163,7 +1253,12 @@ module Krikri
 
     private def with_umask(command : String) : String
       return command unless umask = @params["umask"]?
-      "umask #{umask}; #{command}"
+      # pip.py's os.umask() takes the CONVERTED integer, so the shell prefix
+      # must carry that same value: `umask 0o22` is not valid shell syntax
+      # even though real accepted it as 18 (issue #2687).
+      converted = python_int_base8(umask)
+      return command unless converted
+      "umask #{converted.to_s(8)}; #{command}"
     end
 
     # `version:` uses Ansible's own Python truthiness (`if
@@ -1296,11 +1391,15 @@ module Krikri
     # or a virtualenv that carries no usable pip), so callers can
     # `return pip_bin if pip_bin.is_a?(PluginResult)`.
     private def resolve_pip_binary : String | PluginResult
-      if venv = virtualenv_path
-        # Ansible keys venv creation on bin/activate, not the directory: a
-        # pre-created empty dir (file: state=directory) still runs
-        # virtualenv_command, which fails on a host lacking it.
-        unless remote_file_exists?("#{venv}/bin/activate")
+      venv = virtualenv_path
+      if venv.nil?
+        discover_system_pip
+      else
+        # Ansible keys venv creation on `if env:` (Python truthiness) and
+        # bin/activate, not the directory: an explicit `virtualenv: ''` never
+        # creates one, while a pre-created empty dir (file: state=directory)
+        # still runs virtualenv_command, which fails on a host lacking it.
+        unless venv.empty? || remote_file_exists?("#{venv}/bin/activate")
           if failure = create_virtualenv(venv)
             return failure
           end
@@ -1318,19 +1417,20 @@ module Krikri
         #
         # The candidates are probed RELATIVE to the module's own cwd, like
         # _get_pip's os.path.exists - which is why a relative virtualenv
-        # created under the tempdir never resolves. A venv with a
-        # bin/activate but no usable pip (--without-pip, a failed
-        # bootstrap, a staged empty venv) fails with real's own wording
-        # instead of running a missing binary.
-        if found = ["#{venv}/bin/pip3", "#{venv}/bin/pip"].find { |candidate| venv_pip_candidate?(candidate) }
+        # created under the tempdir never resolves. An empty env is not
+        # None there, so os.path.join('', 'bin', 'pip3') probes `bin/pip3`
+        # and real fails "Unable to find pip in the virtualenv, , ..."
+        # (issue #2685). A venv with a bin/activate but no usable pip
+        # (--without-pip, a failed bootstrap, a staged empty venv) fails
+        # with that same wording instead of running a missing binary.
+        candidates = venv.empty? ? ["bin/pip3", "bin/pip"] : ["#{venv}/bin/pip3", "#{venv}/bin/pip"]
+        if found = candidates.find { |candidate| venv_pip_candidate?(candidate) }
           found
         else
           PluginResult.new(changed: false, failed: true,
             msg: "Unable to find pip in the virtualenv, #{venv}, under any of these names: pip3, pip. " \
                  "Make sure pip is present in the virtualenv.")
         end
-      else
-        discover_system_pip
       end
     end
 
@@ -1389,7 +1489,13 @@ module Krikri
           return PluginResult.new(changed: false, failed: true, msg: "virtualenv_python should not be used when using the venv module or pyvenv as virtualenv_command")
         end
       else
-        parts << "-p#{@params["virtualenv_python"]? || "python3"}"
+        # pip.py appends `-p%s` % sys.executable when virtualenv_python: is
+        # absent - the interpreter the MODULE runs under (a host's
+        # ansible_python_interpreter pin, else interpreter discovery's
+        # answer), never a literal `python3` (issue #2687: real recorded
+        # ["/usr/bin/python3", "-p/usr/bin/python3", ...], krikri
+        # "-ppython3").
+        parts << "-p#{@params["virtualenv_python"]?.presence || module_python_executable}"
       end
 
       parts << venv
@@ -1411,6 +1517,17 @@ module Krikri
       @virtualenv_creation_stderr = result[:stderr]
 
       nil
+    end
+
+    # sys.executable of the interpreter pip.py's own module process runs
+    # under: the task's ansible_python_interpreter pin when set, otherwise
+    # Ansible's interpreter discovery answer. krikri's plugin has no module
+    # interpreter of its own, so it asks the interpreter the module would
+    # run under for its own sys.executable - the value setup_virtualenv's
+    # `-p` argument carries (issue #2687).
+    private def module_python_executable : String
+      interpreter = Krikri.interpreter_from_vars(@vars) || Krikri.discovered_target_python
+      interpreter ? Krikri.python_executable(interpreter) : "python3"
     end
 
     # A command's output as pip.py's main() accumulates it: whatever the
@@ -1478,6 +1595,13 @@ module Krikri
     private def distribution_name(package : String) : String
       if vcs_name = vcs_distribution_name(package)
         return vcs_name
+      end
+      # A direct reference's distribution name is the part before the `@`;
+      # packaging's Package.package_name is canonicalized from
+      # Requirement.name, so `pip show`/the freeze comparison must look up
+      # `pip`, never the whole `pip@ url` text (issue #2686).
+      if direct = direct_reference(package.strip)
+        return direct.name
       end
       package.split(/[=<>!~]/, 2)[0].sub(/\[[^\]]*\]\z/, "").strip
     end
