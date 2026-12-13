@@ -1743,7 +1743,11 @@ playbook.plays.each_with_index do |play, _play_index|
       play_source_file: play.source_file,
       play_source_line: play.source_line,
       play_throttle_value: play.throttle_value,
-      play_ignore_unreachable: play.ignore_unreachable?
+      play_ignore_unreachable: play.ignore_unreachable?,
+      play_port: play.port,
+      play_port_expr: play.port_expr,
+      play_port_invalid: play.port_invalid,
+      play_port_origin: play.port_origin
     )
 
     # Run tasks

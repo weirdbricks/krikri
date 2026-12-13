@@ -204,6 +204,17 @@ module Krikri
                 ErrorBlock::Node.new("Error processing keyword '#{keyword_failure.keyword}': #{keyword_failure.conversion}",
                   source_context: keyword_failure.origin)))
             puts "fatal: [#{host.name}]: FAILED! => #{keyword_failure_message_json(keyword_failure)}".colorize(:red)
+          elsif (port_failure = @facts_port_failures[host.name]?) && error_message && error_message == TaskKeywordError.message_for("port", "The value #{port_failure} could not be converted to 'int'.")
+            # Like become:, the implicit task has no source position of its
+            # own, so the outer "Task failed." link is bare and the keyword
+            # and conversion links point at the play's `port:` value token.
+            origin = @play_port_origin.try { |source| ErrorBlock.origin_context(source[0], source[1], source[2]) }
+            ErrorBlock.emit(ErrorBlock::Node.new("Task failed.")
+              .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+                ErrorBlock::Node.new("Error processing keyword 'port'.", source_context: origin)
+                  .with_chain(ErrorBlock::DIRECT_CAUSE, true,
+                    ErrorBlock::Node.new("The value #{port_failure} could not be converted to 'int'.", source_context: origin))))
+            puts "fatal: [#{host.name}]: FAILED! => #{ResultDisplay.python_json_dump(JSON.parse({"changed" => false, "msg" => error_message}.to_json))}".colorize(:red)
           elsif error_message && error_message.includes?(PluginManager::BECOME_METHOD_EMPTY)
             # The become-method failure dies in real's task executor
             # (become_loader's ValueError) before any module runs: the
@@ -335,6 +346,26 @@ module Krikri
         msg += "\n  stderr: #{stderr.strip.lines[0, 10].join("\n  stderr: ")}"
       end
       msg
+    end
+
+    # The play's `port:` keyword as the implicit Gathering Facts task sees
+    # it: {port, nil} when convertible, {nil, repr} when the int conversion
+    # refuses it, {nil, nil} when unset/unrenderable. A templated value
+    # renders against the gather's own pre-first-task vars, the same way
+    # its connection variables do.
+    private def gather_play_port_resolution(vars_context : Hash(String, JSON::Any)) : {Int32?, String?}
+      if invalid = @play_port_invalid
+        return {nil, invalid}
+      end
+      if number = @play_port
+        return {number, nil}
+      end
+      return {nil, nil} unless expr = @play_port_expr
+      begin
+        PortKeyword.from_json(render_keyword_port_expr(expr, vars_context))
+      rescue
+        {nil, nil}
+      end
     end
 
     # The fatal message for the implicit Gathering Facts task when the
@@ -485,6 +516,20 @@ module Krikri
       if keyword_failure = gather_connection_password_failure(host, vars_context, origins)
         @facts_connection_keyword_failures[host.name] = keyword_failure
         return {false, keyword_failure.message, false}
+      end
+
+      # The play's `port:` keyword reaches the implicit setup task as an
+      # inherited Base field attribute: an unconvertible value fails the
+      # gather here (Task.post_validate runs after PlayContext's own
+      # connection keywords), and a convertible one is the port the fact
+      # collection dials - real's setup task connects like any other.
+      keyword_port, keyword_port_invalid = gather_play_port_resolution(vars_context)
+      if keyword_port_invalid
+        @facts_port_failures[host.name] = keyword_port_invalid
+        return {false, TaskKeywordError.message_for("port", "The value #{keyword_port_invalid} could not be converted to 'int'."), false}
+      end
+      if keyword_port
+        vars_context[ConnectionSettings::KEYWORD_PORT_VAR] = JSON::Any.new(keyword_port.to_i64)
       end
 
       # Ansible resolves the connection plugin for the implicit setup

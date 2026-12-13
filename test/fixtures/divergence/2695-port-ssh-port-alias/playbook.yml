@@ -1,0 +1,10 @@
+# Issue #2695: with both spellings defined, ansible_ssh_port outranks
+# ansible_port (the ssh plugin's vars list keeps the LAST entry found),
+# and the play's port keyword comes after every variable.
+- hosts: targets
+  gather_facts: false
+  ignore_unreachable: true
+  port: 2201
+  tasks:
+    - name: ssh_port outranks ansible_port and the keyword
+      ping:

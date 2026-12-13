@@ -109,6 +109,18 @@ module Krikri
       "ansible_aws_ssm_s3_addressing_style", "s3_addressing_style",
     ]
 
+    # The per-task `port:` KEYWORD (Play/Block/Task field attribute), carried
+    # in the vars context under a name no playbook can write: real's port
+    # keyword is PlayContext/connection-plugin state, not the ansible_port
+    # variable (a block `port: 2222` leaves ansible_port undefined,
+    # live-verified vs 2.21.6), so it must reach the connection ladder
+    # WITHOUT becoming a template variable. It sits below every
+    # ansible_port/ansible_ssh_port variable spelling - real's ssh plugin
+    # checks its `vars:` list before its `keyword:` list
+    # (ansible/config/manager.py#get_config_value_and_origin) - and above
+    # the inventory host's own port field, which only mirrors ansible_port.
+    KEYWORD_PORT_VAR = "__krikri_keyword_port"
+
     # The identity Ansible's aws_ssm connection uses as `remote_user`:
     # the controller's own username (`getpass.getuser()`), not ansible_user.
     # The session's OS user is whatever the SSM document runs as, so using
@@ -151,9 +163,7 @@ module Krikri
       user = tiered_var(vars, host, "ansible_ssh_user") ||
              tiered_var(vars, host, "ansible_user") ||
              host.user || default_connection_user
-      port = port_var(vars, "ansible_ssh_port") || port_var(host.vars, "ansible_ssh_port") ||
-             port_var(vars, "ansible_port") || port_var(host.vars, "ansible_port") ||
-             host.port
+      port = connection_port(vars, host)
       conn_host = tiered_var(vars, host, "ansible_ssh_host") ||
                   tiered_var(vars, host, "ansible_host") ||
                   host.name
@@ -381,6 +391,25 @@ module Krikri
       return nil unless value
       return nil if (value.as_s?.try { |candidate| candidate.includes?("{{") || candidate.includes?("{%") })
       value.as_i? || value.as_s?.try(&.to_i?)
+    end
+
+    # See KEYWORD_PORT_VAR: the task's effective `port:` field, already
+    # rendered to an integer by the executor (nil when unset, templated
+    # and unresolvable, or refused by ansible's int conversion - the
+    # executor fails the task in that last case before dispatch).
+    private def self.keyword_port_var(vars : Hash(String, JSON::Any)?) : Int32?
+      vars.try(&.[KEYWORD_PORT_VAR]?).try(&.as_i?)
+    end
+
+    # ssh.py's `port` option ladder: both variable spellings (legacy
+    # ansible_ssh_port is the LAST entry in the plugin's vars list, so it
+    # wins when both are set), then the port: keyword, then the inventory
+    # host field the inventory parser mirrors ansible_port into.
+    private def self.connection_port(vars : Hash(String, JSON::Any)?, host : Host) : Int32?
+      port_var(vars, "ansible_ssh_port") || port_var(host.vars, "ansible_ssh_port") ||
+        port_var(vars, "ansible_port") || port_var(host.vars, "ansible_port") ||
+        keyword_port_var(vars) ||
+        host.port
     end
 
     # shlex-style split of an ssh-args string (posix shell word rules:

@@ -1,0 +1,18 @@
+
+PLAY [targets] *****************************************************************
+
+TASK [ssh_port outranks ansible_port and the keyword] **************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2203
+Origin: <WORK>/playbook.yml:9:7
+
+7   port: 2201
+8   tasks:
+9     - name: ssh_port outranks ansible_port and the keyword
+        ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2203", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+target                     : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+
