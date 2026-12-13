@@ -1,0 +1,76 @@
+---
+# Issue #2734: ansible.builtin.from_yaml is yaml.safe_load, which rejects a
+# multi-document stream; from_yaml_all is yaml.safe_load_all. Both the task
+# argument (hand-rolled evaluator) and the .j2 template file (krikri-jinja)
+# shapes are pinned, including the explicit empty document that safe_load_all
+# reports as None.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: from_yaml single document
+      ansible.builtin.debug:
+        msg: "{{ single | from_yaml }}"
+
+    - name: from_yaml leading document marker
+      ansible.builtin.debug:
+        msg: "{{ leading | from_yaml }}"
+
+    - name: from_yaml trailing document end marker
+      ansible.builtin.debug:
+        msg: "{{ trailing | from_yaml }}"
+
+    - name: from_yaml empty input
+      ansible.builtin.debug:
+        msg: "{{ empty | from_yaml }}"
+
+    - name: from_yaml empty document
+      ansible.builtin.debug:
+        msg: "{{ empty_doc | from_yaml }}"
+
+    - name: from_yaml rejects a multi-document stream
+      ansible.builtin.debug:
+        msg: "{{ two_docs | from_yaml }}"
+      ignore_errors: true
+
+    - name: from_yaml_all single document
+      ansible.builtin.debug:
+        msg: "{{ single | from_yaml_all }}"
+
+    - name: from_yaml_all multi-document
+      ansible.builtin.debug:
+        msg: "{{ two_docs | from_yaml_all }}"
+
+    - name: from_yaml_all empty input
+      ansible.builtin.debug:
+        msg: "{{ empty | from_yaml_all }}"
+
+    - name: from_yaml_all empty document
+      ansible.builtin.debug:
+        msg: "{{ empty_doc | from_yaml_all }}"
+
+    - name: template from_yaml single document
+      ansible.builtin.template:
+        src: single.j2
+        dest: "{{ playbook_dir }}/single.txt"
+
+    - name: show template from_yaml single document
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/single.txt') }}"
+
+    - name: template from_yaml rejects a multi-document stream
+      ansible.builtin.template:
+        src: two_docs.j2
+        dest: "{{ playbook_dir }}/two_docs.txt"
+      ignore_errors: true
+
+    - name: template from_yaml_all multi-document
+      ansible.builtin.template:
+        src: all_docs.j2
+        dest: "{{ playbook_dir }}/all_docs.txt"
+
+    - name: show template from_yaml_all multi-document
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/all_docs.txt') }}"

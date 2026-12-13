@@ -617,11 +617,14 @@ module Krikri
       nil
     rescue ex : KrikriJinja::TemplateError
       @render_error_type_error = Krikri.template_type_error_wording(ex.raw_message)
-      # A test plugin that raised inside the render arrives wrapped like a
-      # lookup plugin's failure does: recover the plugin's own wording from
-      # the engine's "line N: " wrapper, then split it into the stanza real
-      # prints and the cause record its Display chains behind it.
-      if detail = TestPluginError.executed_detail(ex.raw_message)
+      # A test plugin, or a filter plugin, that raised inside the render
+      # arrives wrapped like a lookup plugin's failure does: recover the
+      # plugin's own wording from the engine's "line N: " wrapper, then
+      # split it into the stanza real prints and the cause record its
+      # Display chains behind it. A filter's wrapper is already the whole
+      # stanza ("The filter plugin 'x' failed: <cause>").
+      if detail = TestPluginError.executed_detail(ex.raw_message) ||
+                  PluginFailure.executed_filter_detail(ex.raw_message)
         @render_error_plugin_failure, @render_error_plugin_cause = PluginFailure.split_chain(detail)
       end
       @render_error_undefined = ex.kind == KrikriJinja::ErrorKind::Undefined

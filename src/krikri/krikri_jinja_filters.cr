@@ -1911,7 +1911,16 @@ module Krikri
           VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value) unless value.raw.nil?
           next value
         end
-        yaml_to_json(YAML.parse(text))
+        begin
+          yaml_to_json(VariableSubstitutor::FilterCore.single_yaml_document(text))
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          # The multi-document ComposerError wording is already PyYAML's;
+          # real wraps any from_yaml failure in the filter-plugin stanza.
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.from_yaml", ex.message || ""), 0)
+        end
       end
 
       # Re-registering over the engine's own `indent` (whose non-string guard

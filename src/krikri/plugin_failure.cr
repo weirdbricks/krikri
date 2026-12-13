@@ -45,5 +45,17 @@ module Krikri
       return {text, nil} unless chained_cause?(cause)
       {"#{match[1]}.", cause}
     end
+
+    # A filter plugin that RAN and raised, recovered from the engine's
+    # "line N: " wrapper: real lets a .j2 filter failure unwind out of the
+    # template action as the crash shape whose caused-by stanza is this
+    # wrapper, not the generic "Failed to render template" wording (the
+    # b64decode padding failure is the pinned shape).
+    def self.executed_filter_detail(message : String?) : String?
+      text = message.try(&.sub(/\Aline \d+: /, ""))
+      return nil unless text
+      return nil unless text.starts_with?("The filter plugin '")
+      text
+    end
   end
 end

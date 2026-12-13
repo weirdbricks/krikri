@@ -1,0 +1,14 @@
+single: |
+  a: 1
+leading: |
+  ---
+  a: 1
+trailing: |
+  a: 1
+  ...
+two_docs: |
+  a: 1
+  ---
+  b: 2
+empty: ""
+empty_doc: "---\n"
