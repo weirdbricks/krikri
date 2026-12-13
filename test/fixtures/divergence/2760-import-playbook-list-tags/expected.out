@@ -1,0 +1,5 @@
+
+playbook: playbook.yml
+
+  play #1 (localhost): localhost	TAGS: [importtag]
+      TASK TAGS: [importtag]

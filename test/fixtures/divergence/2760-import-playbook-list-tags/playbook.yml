@@ -1,0 +1,2 @@
+- import_playbook: sub/tagged_child.yml
+  tags: [importtag]

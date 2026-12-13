@@ -389,6 +389,16 @@ module Krikri
     # truth for every non-strict consumer (loop pre-gates, register:/
     # batcher scans, block/import inheritance display).
     property when_condition_list : Array(String)?
+    # The `when:` an `import_playbook:` entry carried, stamped onto each
+    # play it splices in. real's PlaybookInclude stores it as the play's
+    # `_included_conditional`; PlayIterator copies that onto the implicit
+    # Gathering Facts task as well as prepending it to every top-level
+    # block, so a false condition skips fact gathering too (live-verified
+    # vs 2.21.6: `when: false` over a child with default gathering prints
+    # a `skipping:` line for Gathering Facts too). The executor's gather
+    # path reads this off the play's tasks/handlers - it is constructed
+    # from the play's flattened lists, never from the Play object itself.
+    property included_play_when : Array(String)?
     # The clauses a `block:` contributes to this task through Ansible's
     # PARENT CHAIN, kept apart from the merged `when_condition` because
     # that chain also reaches the tasks a dynamic include loads: real
@@ -3166,8 +3176,20 @@ module Krikri
           if (imp_pb_vars_raw = play_yaml["vars"]?) && !imp_pb_vars_raw.raw.nil? && imp_pb_vars_raw.as_h?.nil?
             raise_non_dict_vars("PlaybookInclude", File.expand_path(path), source_map, index.to_s)
           end
+          # PlaybookInclude carries its own vars:/tags:/when: onto every
+          # play the imported file contributes - see
+          # apply_import_playbook_entry's own comment.
+          entry_vars = yaml_vars_hash(play_yaml["vars"]?)
+          entry_tags = play_yaml["tags"]?.try { |tags_yaml| flatten_tag_list(tags_yaml) } || [] of String
+          unless entry_tags.empty?
+            warn_reserved_tagnames(play_yaml["tags"], path, source_map, "#{index}/tags")
+          end
+          entry_when = play_yaml["when"]?.try { |v| optional_condition_to_string(v) }
+          entry_when_list = play_yaml["when"]?.try { |v| condition_to_list(v) }
           begin
             imported = parse(File.expand_path(import_path, playbook_dir), default_become, default_become_user)
+            apply_import_playbook_entry(imported, entry_vars, entry_tags, entry_when, entry_when_list,
+              path, source_map, index)
             playbook.plays.concat(imported.plays)
           rescue ex : RemovedActionError
             raise ex
@@ -3425,7 +3447,96 @@ module Krikri
       nil
     end
 
-    # Parse a single play
+    # PlaybookInclude applies the import line's vars:, tags: and when: to
+    # every play the imported file contributes (playbook_include.py's
+    # load_data loop). Verified against ansible-core 2.21.6:
+    #  * vars:  `entry.vars | new_obj.vars` - the import line's values WIN
+    #    over the child play's own same-named vars: (and are visible while
+    #    the child's templated `hosts:` is resolved);
+    #  * tags:  unioned onto the play, which real's extend=True tag chain
+    #    then inherits onto every task in it;
+    #  * when:  PREPENDED to every imported top-level block and onto the
+    #    implicit Gathering Facts task (Task#included_play_when).
+    private def self.apply_import_playbook_entry(imported : Playbook,
+                                                 entry_vars : Hash(String, JSON::Any),
+                                                 entry_tags : Array(String),
+                                                 entry_when : String?,
+                                                 entry_when_list : Array(String)?,
+                                                 importing_file : String,
+                                                 source_map : YamlSourceMap,
+                                                 entry_index : Int32) : Nil
+      var_origins = Hash(String, {Int32, Int32}).new
+      entry_vars.each_key do |key|
+        next unless pos = source_map.at?("#{entry_index}/vars/#{key}")
+        var_origins[key] = pos
+      end
+      parent_items = entry_when ? (entry_when_list || [entry_when]) : nil
+      expanded_importer = File.expand_path(importing_file)
+      imported.plays.each do |play|
+        entry_vars.each do |key, value|
+          play.vars[key] = value
+          if pos = var_origins[key]?
+            play.var_origins[key] = FileVarOrigin.new(expanded_importer, pos[0], pos[1])
+          end
+        end
+        play.tags = (play.tags + entry_tags).uniq unless entry_tags.empty?
+        render_imported_play_hosts(play, imported.path)
+        next unless parent_items
+        play.tasks.each do |task|
+          own_when = task.when_condition
+          own_items = task.when_condition_list || (own_when ? [own_when] : [] of String)
+          task.when_condition = own_when ? "(#{entry_when}) and (#{own_when})" : entry_when
+          task.when_condition_list = parent_items + own_items
+          task.included_play_when = parent_items
+        end
+        # real does NOT prepend the import's when: to handlers (only
+        # pre_tasks/roles/tasks/post_tasks), so the marker is recorded but
+        # no condition is merged: it only lets the gather path see the
+        # play's conditional when the play itself has no tasks.
+        play.handlers.each { |handler| handler.included_play_when = parent_items }
+      end
+    end
+
+    # real's Play.post_validate templates a play's `hosts:` before the
+    # pattern is matched, so an imported play may name its target through
+    # the import line's vars: (`hosts: "{{ target_hosts }}"` with
+    # `vars: {target_hosts: web}` on the import_playbook: entry - verified
+    # vs 2.21.6). krikri resolves hosts without templating, so do the one
+    # case the import machinery is responsible for: render with the vars
+    # the entry just contributed (plus play vars, vars_files and
+    # extra-vars). A value still holding `{{ }}` is left for the old
+    # unmatched-pattern path rather than guessed at.
+    private def self.render_imported_play_hosts(play : Play, imported_path : String) : Nil
+      vars = parse_time_vars(play, File.dirname(imported_path))
+      RunOptions.extra_vars.each { |key, value| vars[key] = value }
+      substitutor = VarSubstitutor.new(vars: vars)
+      case hosts = play.hosts
+      when String
+        return unless hosts.includes?("{{")
+        rendered = begin
+          substitutor.substitute(hosts)
+        rescue
+          return
+        end
+        return if rendered.includes?("{{")
+        play.hosts = rendered
+        play.name = rendered if play.name == hosts
+      when Array(String)
+        rendered_items = hosts.map do |host|
+          next host unless host.includes?("{{")
+          begin
+            rendered = substitutor.substitute(host)
+            rendered.includes?("{{") ? host : rendered
+          rescue
+            host
+          end
+        end
+        return if rendered_items == hosts
+        play.hosts = rendered_items
+        play.name = rendered_items.join(",") if play.name == hosts.join(",")
+      end
+    end
+
     # Parses a `module_defaults:` mapping into {module name => {arg =>
     # value}}. Keys are normalized to the bare module name, because
     # Ansible matches a short key against an FQCN task and vice versa -

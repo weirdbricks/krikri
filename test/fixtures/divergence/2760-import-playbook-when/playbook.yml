@@ -1,0 +1,16 @@
+- import_playbook: sub/gather_skipped.yml
+  when: false
+- import_playbook: sub/defaulted_falsy.yml
+  when: feature_enabled | default(false)
+- import_playbook: sub/and_task_false.yml
+  when: entry_cond
+  vars:
+    entry_cond: true
+- import_playbook: sub/entry_false_task_true.yml
+  when: entry_cond
+  vars:
+    entry_cond: false
+- import_playbook: sub/runs.yml
+  when: entry_cond
+  vars:
+    entry_cond: true

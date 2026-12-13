@@ -10,6 +10,42 @@ module Krikri
     # top-level fact vars (ansible's clean_facts -> strip_internal_keys).
     FACTS_GATHERED_MARKER = "_ansible_facts_gathered"
 
+    # The `when:` an import_playbook: entry carried, stamped onto the
+    # play's tasks/handlers by the parser (Task#included_play_when).
+    # real's PlaybookInclude stores it as the play's _included_conditional
+    # and PlayIterator copies it onto the implicit Gathering Facts task,
+    # so an import gated off does not gather either (live-verified vs
+    # 2.21.6: `when: false` over a child with default gathering prints a
+    # `skipping:` line for Gathering Facts too, skipped=2). The executor
+    # is built from the play's flattened lists, so this is the only way
+    # the conditional reaches the gather path. Handlers carry the marker
+    # without the condition (real does not gate them), covering a child
+    # play that has only handlers.
+    private def included_play_when : Array(String)?
+      @tasks.each do |task|
+        if when_items = task.included_play_when
+          return when_items
+        end
+      end
+      @handlers.each do |handler|
+        if when_items = handler.included_play_when
+          return when_items
+        end
+      end
+      nil
+    end
+
+    # One host whose import_playbook: when: evaluated false: real's
+    # skipped callback prints the bare line and the recap counts it.
+    private def report_gathering_skip(host : Host) : Nil
+      if Krikri::Oneline.enabled?
+        puts "#{host.name} | SKIPPED".colorize(:cyan)
+      else
+        puts "skipping: [#{host.name}]".colorize(:cyan)
+      end
+      @results[host.name]["skipped"] += 1
+    end
+
     private def gather_facts_for_all_hosts : Nil
       # --gathering smart: a host whose facts this run already collected
       # (in an earlier play, via the shared run-scoped store) is not
@@ -45,6 +81,20 @@ module Krikri
       # play's own location, not a task line.
       if Krikri::RunOptions.verbosity >= 2 && (file = @play_source_file) && @play_source_line > 0
         puts "task path: #{File.expand_path(file)}:#{@play_source_line}"
+      end
+
+      # PlaybookInclude's when: is evaluated on this implicit task before
+      # any fact is collected, so a gated-off import prints the skip line
+      # here too. partition_by_when shares the per-clause strict
+      # evaluation (and failure display) with ordinary tasks.
+      if when_items = included_play_when
+        condition_task = Task.new("Gathering Facts", "gather_facts")
+        condition_task.when_condition = when_items.join(" and ")
+        condition_task.when_condition_list = when_items
+        run_hosts, skip_hosts = partition_by_when(condition_task, targets)
+        skip_hosts.each { |host| report_gathering_skip(host) }
+        targets = run_hosts
+        return if targets.empty?
       end
 
       # The implicit task is queued before any other, so real's
