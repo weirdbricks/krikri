@@ -476,7 +476,14 @@ describe "unarchive plugin" do
 
     result["failed"].as_bool.must_equal(true)
     result["msg"].as_s.must_equal("Unexpected error when accessing exploded file.")
-    result["exception"].as_s.must_match(/\A\[Errno 13\] Permission denied: b'#{Regex.escape(dest)}\/pack-1\.0\/repository\/?'/)
+    # Which member fails is whichever one the archive lists right after
+    # the top directory: `pack-1.0/` itself chmods fine, then real's
+    # lstat of the NEXT listed member is the one without search
+    # permission. zip stores children in readdir order, so that name is
+    # host-dependent (Info-ZIP can put LICENSE.txt before repository/),
+    # while the parent directory prefix is not - pin the message shape
+    # and that prefix rather than one host's member order.
+    result["exception"].as_s.must_match(/\A\[Errno 13\] Permission denied: b'#{Regex.escape(dest)}\/pack-1\.0\/[^']+\/?'\z/)
     # The completed extraction's own result rides the fail_json too, and
     # its cmd is real's argv list with the RESOLVED unzip binary.
     result["handler"].as_s.must_equal("ZipArchive")

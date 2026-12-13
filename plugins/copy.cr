@@ -833,6 +833,26 @@ module Krikri
         )
       end
 
+      # copy.py validates a user-supplied `checksum:` against the source
+      # hash BEFORE any dest or idempotency handling (its check sits just
+      # above the dest-directory/`force` logic), and a remote_src task
+      # always runs that module (the action plugin's `elif remote_src:
+      # _execute_module`, with no matching-checksum shortcut), so an
+      # already-matching dest, a `force: false` one and a --check run all
+      # still fail there - live-verified vs 2.21.6. Only remote_src is
+      # checked here: the local-src equal-content flow calls the FILE
+      # module from the action plugin, which drops the user's checksum
+      # entirely (live-verified: a local copy with equal content and a
+      # wrong checksum reports ok), and its would-write flow keeps the
+      # module's own validation at the write (#atomic_write).
+      if true?(@params["remote_src"]?)
+        if given_checksum = expected_checksum_param
+          unless src_sha1 == given_checksum
+            return checksum_mismatch_failure(src_sha1, given_checksum)
+          end
+        end
+      end
+
       # Check if dest exists and compare
       changed = true
       force = true?(@params["force"]?, default: true)
@@ -1820,6 +1840,36 @@ module Krikri
       ""
     end
 
+    # The user's `checksum:` in the form copy.py compares it: Ansible's
+    # argspec coerces the module's `checksum` through its type='str'
+    # conversion before the module body sees it (str(True) -> "True"), so
+    # a non-string literal like the sonos_stream role's `checksum: true`
+    # (issue #404) compares against - and reports under expected_checksum
+    # as - the capitalised Python text, not the demoted wire text "true".
+    # Nil for absent and for Python-falsy "" (copy.py's `if checksum`).
+    private def expected_checksum_param : String?
+      given = if native = non_string_param("checksum")
+                Krikri.python_str_scalar(native)
+              else
+                @params["checksum"]?.presence
+              end
+      given.presence
+    end
+
+    # copy.py's checksum failure - verbatim msg, the ACTUAL source hash
+    # under `checksum` (not the action plugin's local_checksum, which
+    # never gets injected into a module result that already carries one)
+    # and the user's text under `expected_checksum`.
+    private def checksum_mismatch_failure(actual : String, expected : String) : PluginResult
+      PluginResult.new(
+        changed: false,
+        failed: true,
+        msg: "Copied file does not match the expected checksum. Transfer failed.",
+        checksum: actual,
+        expected_checksum: expected
+      )
+    end
+
     # follow: true - write through a dest: symlink to the file it points
     # at rather than replacing the symlink itself. Live-verified against
     # ansible-core 2.19.4: with follow: true the symlink survives and the
@@ -1906,29 +1956,11 @@ module Krikri
         return {failure: PluginResult.new(changed: false, failed: true, msg: "Failed to write temporary file: #{ex.message}"), staged: nil}
       end
 
-      # Ansible's argspec coerces the module's `checksum` through its
-      # type='str' conversion before the module body sees it (str(True) ->
-      # "True"), so a non-string literal like the sonos_stream role's
-      # `checksum: true` (issue #404) compares against - and reports under
-      # expected_checksum as - the capitalised Python text, not the demoted
-      # wire text "true".
-      given_checksum = if native = non_string_param("checksum")
-                         Krikri.python_str_scalar(native)
-                       else
-                         @params["checksum"]?.presence
-                       end
-      if given_checksum && !given_checksum.empty?
+      if given_checksum = expected_checksum_param
         actual = sha1_of(temp_file)
         unless actual == given_checksum
           File.delete(temp_file) if File.exists?(temp_file)
-          failure = PluginResult.new(
-            changed: false,
-            failed: true,
-            msg: "Copied file does not match the expected checksum. Transfer failed.",
-            checksum: actual,
-            expected_checksum: given_checksum
-          )
-          return {failure: failure, staged: nil}
+          return {failure: checksum_mismatch_failure(actual, given_checksum), staged: nil}
         end
       end
 

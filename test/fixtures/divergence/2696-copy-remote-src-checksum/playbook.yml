@@ -1,0 +1,56 @@
+# #2696 - copy: remote_src with an already-matching dest skips the
+# user-supplied `checksum:` validation. The seed task creates a source
+# and destinations whose content already matches it, so every copy below
+# that reports `ok` is real's idempotent path, never a transfer. The
+# last task is the local-src control: real's copy ACTION plugin answers
+# an equal-content local copy with the FILE module, which drops the
+# user's checksum, so that one stays `ok`.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Seed the source and the matching destinations
+      ansible.builtin.shell:
+        cmd: >-
+          printf '2696 source body\n' > {{ playbook_dir }}/src.txt &&
+          cp {{ playbook_dir }}/src.txt {{ playbook_dir }}/dest-match.txt &&
+          cp {{ playbook_dir }}/src.txt {{ playbook_dir }}/dest-wrong.txt &&
+          cp {{ playbook_dir }}/src.txt {{ playbook_dir }}/dest-prefixed.txt &&
+          cp {{ playbook_dir }}/src.txt {{ playbook_dir }}/dest-force-false.txt &&
+          cp {{ playbook_dir }}/src.txt {{ playbook_dir }}/dest-local.txt
+      changed_when: false
+    - name: Copy remote_src with the matching checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/src.txt'
+        dest: '{{ playbook_dir }}/dest-match.txt'
+        remote_src: true
+        checksum: '2afd591799d2987d214e2d08c7a074891f4cf7e7'
+      ignore_errors: true
+    - name: Copy remote_src with a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/src.txt'
+        dest: '{{ playbook_dir }}/dest-wrong.txt'
+        remote_src: true
+        checksum: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'
+      ignore_errors: true
+    - name: Copy remote_src with a correct but sha1-prefixed checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/src.txt'
+        dest: '{{ playbook_dir }}/dest-prefixed.txt'
+        remote_src: true
+        checksum: 'sha1:2afd591799d2987d214e2d08c7a074891f4cf7e7'
+      ignore_errors: true
+    - name: Copy remote_src with force false and a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/src.txt'
+        dest: '{{ playbook_dir }}/dest-force-false.txt'
+        remote_src: true
+        force: false
+        checksum: '1111111111111111111111111111111111111111'
+      ignore_errors: true
+    - name: Copy from the controller with equal content and a wrong checksum
+      ansible.builtin.copy:
+        src: '{{ playbook_dir }}/src.txt'
+        dest: '{{ playbook_dir }}/dest-local.txt'
+        checksum: '2222222222222222222222222222222222222222'
+      ignore_errors: true
