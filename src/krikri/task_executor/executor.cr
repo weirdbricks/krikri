@@ -336,6 +336,11 @@ module Krikri
     # between), so refresh_inventory there is a documented no-op rather
     # than a crash.
     @inventory_path : String?
+    # Every inventory source @inventory was merged FROM (repeated -i). Only
+    # populated by krikri-playbook, and only consulted when there is more
+    # than one: meta: refresh_inventory has to re-merge them all, not just
+    # re-parse @inventory_path (which holds the single source otherwise).
+    @inventory_sources : Array(String)?
     # Batches consecutive independent tasks bound for the same remote
     # host into a single SSH round trip instead of one round trip per
     # task - default on since 0.9.63; --no-batching opts out. See
@@ -518,6 +523,7 @@ module Krikri
       @gather_facts = true,
       @inventory = nil,
       @inventory_path = nil,
+      @inventory_sources = nil,
       @batching_enabled = true,
       @forks = 5,
       @smart_gathering = false,

@@ -128,6 +128,17 @@ def fail_play_keyword(play : Krikri::Play, failure : Krikri::PlayKeywords::Failu
   exit 4
 end
 
+# The value ansible records for one `-i`/`--inventory` in
+# ansible_inventory_sources (and names in its per-source warnings): a path
+# is made absolute against the invocation directory, while a host-list
+# string (`-i web1,web2,`) is kept verbatim. A missing path is still
+# absolutized - real's "Unable to parse /abs/path" warning names it that
+# way (live-verified vs 2.21.6). The comma test is the same dispatch
+# InventoryParser.parse_source uses between host_list and a file/dir.
+def recorded_inventory_source(inv : String) : String
+  inv.includes?(',') ? inv : File.expand_path(inv)
+end
+
 def which_path(cmd : String) : String?
   output = Process.run(cmd == "python3" ? "python3" : "which", cmd == "python3" ? [] of String : [cmd],
     output: Process::Redirect::Pipe, error: Process::Redirect::Close) do |proc|
@@ -508,7 +519,7 @@ begin
     parser.on("-i INVENTORY", "--inventory=INVENTORY", "Specify inventory file") do |inv|
       inventory_file = inv
       inventory_explicit = true
-      Krikri::RunOptions.inventory_sources << (File.exists?(inv) ? File.expand_path(inv) : inv)
+      Krikri::RunOptions.inventory_sources << recorded_inventory_source(inv)
     end
 
     # Ansible's own deprecated long spelling for -i/--inventory
@@ -517,6 +528,7 @@ begin
     parser.on("--inventory-file=INVENTORY", "Alias for --inventory (Ansible's own deprecated spelling)") do |inv|
       inventory_file = inv
       inventory_explicit = true
+      Krikri::RunOptions.inventory_sources << recorded_inventory_source(inv)
     end
 
     parser.on("--check", "Don't make changes; predict changes instead (dry-run)") do
@@ -776,15 +788,16 @@ end
 
 # With no -i, ansible.cfg's `[defaults] inventory` (or the env form,
 # ANSIBLE_INVENTORY) decides the inventory; -i having already won above is
-# the CLI half of ansible's CLI > env > ini order. ansible's `inventory`
-# is a pathlist, but krikri's parser takes one source - a single file is
-# the common case (issue #1478).
+# the CLI half of ansible's CLI > env > ini order. That setting is a
+# pathlist, and real merges every entry of it just like repeated -i, so
+# every configured source becomes one (ansible_inventory_sources lists
+# them all).
 unless inventory_explicit
   if configured_inventory = Krikri::AnsibleConfig.inventory_sources
+    configured_inventory.each { |configured_source| Krikri::RunOptions.inventory_sources << configured_source }
     if configured_source = configured_inventory.first?
       inventory_file = configured_source
       inventory_explicit = true
-      Krikri::RunOptions.inventory_sources << configured_source
     end
   end
 end
@@ -881,8 +894,27 @@ quiet_listing_mode = syntax_check_only || list_tasks_only || list_hosts_only || 
 # a warning, not a fatal error (see the rescue below), so every later
 # reference is to a real Inventory either way.
 inventory = Krikri::Inventory.new
+# Every source real would merge into its one inventory: each -i (repeatable),
+# or ansible.cfg's whole pathlist. With neither, the default path is the
+# single implicit source it always was.
+inventory_sources = Krikri::RunOptions.inventory_sources
+inventory_sources = [inventory_file] if inventory_sources.empty?
 begin
-  inventory = Krikri::TimingProfile.measure("parse.inventory") { Krikri::InventoryParser.parse(inventory_file, File.dirname(File.expand_path(playbook_file))) }
+  inventory, failed_inventory_sources = Krikri::TimingProfile.measure("parse.inventory") do
+    Krikri::InventoryParser.parse_sources(inventory_sources, File.dirname(File.expand_path(playbook_file)))
+  end
+
+  # One warning per source that could not be read; the sources that COULD
+  # be parsed are in the merged inventory already, which is what real does
+  # (INVENTORY_UNPARSED_IS_FAILED defaults to false).
+  if inventory_explicit
+    failed_inventory_sources.each do |failure|
+      STDERR.puts "[WARNING]: Unable to parse #{failure.path} as an inventory source: #{failure.message}"
+    end
+  end
+  if failed_inventory_sources.size == inventory_sources.size
+    STDERR.puts "[WARNING]: No inventory was parsed, only implicit localhost is available"
+  end
 
   if verbose && verbose_extras
     stats = Krikri::InventoryParser.stats(inventory)
@@ -911,6 +943,10 @@ rescue ex
   # no -i at all works there and used to stop here with "Error loading
   # inventory" (the common CI shape: a `hosts: localhost` playbook and
   # no inventory file in the repo at all).
+  #
+  # This rescue is now only reached when merging itself fails (a
+  # group_vars/host_vars file that cannot be loaded, say) - an individual
+  # unreadable source is reported above and skipped.
   #
   # Note what "empty inventory" does and does not match, exactly as in
   # Ansible: `hosts: localhost` runs (Inventory#single_pattern_hosts
@@ -1722,6 +1758,7 @@ playbook.plays.each_with_index do |play, _play_index|
       gather_facts: effective_gather_facts,
       inventory: inventory,
       inventory_path: inventory_file,
+      inventory_sources: inventory_sources,
       batching_enabled: batching_enabled,
       forks: forks,
       smart_gathering: gathering == "smart",

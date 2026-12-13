@@ -2067,9 +2067,19 @@ module Krikri
         # error) when no inventory_path was given - the `ansible` ad-hoc
         # CLI's own TaskExecutor never passes one, and a single synthetic
         # ad-hoc task has no later play to ever observe a refresh anyway.
-        if (path = @inventory_path) && (inv = @inventory)
-          inv.reload_from!(InventoryParser.parse(path, @playbook_dir != "." ? @playbook_dir : nil))
-          @hv_generation += 1
+        #
+        # A run with several merged sources re-merges all of them: real
+        # re-reads every inventory source on refresh, so a host added to
+        # ANY of them is visible to the next play.
+        if (inv = @inventory)
+          playbook_dir = @playbook_dir != "." ? @playbook_dir : nil
+          if (sources = @inventory_sources) && sources.size > 1
+            inv.reload_from!(InventoryParser.parse_sources(sources, playbook_dir).first)
+            @hv_generation += 1
+          elsif path = @inventory_path
+            inv.reload_from!(InventoryParser.parse(path, playbook_dir))
+            @hv_generation += 1
+          end
         end
       else
         # Only clear_facts/flush_handlers/end_host/end_play/
