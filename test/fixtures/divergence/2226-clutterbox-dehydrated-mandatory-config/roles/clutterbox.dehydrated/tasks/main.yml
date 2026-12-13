@@ -1,8 +1,0 @@
----
-- name: Generate dehydrated config
-  template:
-    dest: /etc/dehydrated/config
-    src: config.j2
-    owner: root
-    group: root
-    mode: 0600

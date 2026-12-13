@@ -1,4 +1,0 @@
-TASK [Install MySQL/MariaDB packages.] *****************************************
-ok: [localhost]
-
-

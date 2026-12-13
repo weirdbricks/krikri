@@ -1,9 +1,0 @@
-#!/bin/sh
-# A firewalld that is installed but not running: `--state` answers
-# "not running" with firewalld's own NOT_RUNNING exit code.
-if [ "$1" = "--state" ]; then
-  echo "not running"
-  exit 252
-fi
-echo "Error: FirewallD is not running" >&2
-exit 252

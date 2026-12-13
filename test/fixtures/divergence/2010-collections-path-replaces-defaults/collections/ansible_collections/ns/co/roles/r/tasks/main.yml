@@ -1,3 +1,0 @@
-- name: report which tree served ns.co.r
-  ansible.builtin.debug:
-    msg: "ns.co.r from playbook-adjacent-collections"

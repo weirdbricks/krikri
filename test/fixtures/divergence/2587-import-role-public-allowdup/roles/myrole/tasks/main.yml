@@ -1,3 +1,0 @@
-- name: role task
-  ansible.builtin.debug:
-    msg: "role v={{ rv | default('undef') }} inc={{ iv | default('undef') }}"

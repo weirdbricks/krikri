@@ -1,3 +1,0 @@
-services:
-  other:
-    image: busybox:latest

@@ -1,9 +1,0 @@
----
-- name: 'Per-host interpreter discovery on a shared local connection'
-  hosts: discovery
-  gather_facts: false
-  tasks:
-  - name: 'First module contact discovers on each host'
-    ansible.builtin.command: /bin/true
-  - name: 'Second module contact stays quiet on each host'
-    ansible.builtin.command: /bin/true

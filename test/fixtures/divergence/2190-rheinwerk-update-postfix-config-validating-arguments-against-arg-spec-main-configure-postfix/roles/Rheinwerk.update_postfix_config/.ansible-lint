@@ -1,9 +1,0 @@
----
-offline: true
-
-skip_list:
-  - name[template]
-  - role-name
-
-exclude_paths:
-  - molecule/default/

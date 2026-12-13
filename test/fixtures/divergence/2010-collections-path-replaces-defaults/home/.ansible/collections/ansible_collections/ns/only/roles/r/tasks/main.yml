@@ -1,3 +1,0 @@
-- name: report which tree served ns.only.r
-  ansible.builtin.debug:
-    msg: "ns.only.r from home-default"

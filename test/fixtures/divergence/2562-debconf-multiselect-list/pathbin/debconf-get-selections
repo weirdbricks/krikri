@@ -1,9 +1,0 @@
-#!/bin/sh
-# Stand-in dump, so a password read-back would never reach the host's
-# debconf-utils either.
-if [ -f "$KRIKRI_DEBCONF_STATE" ]; then
-  while IFS= read -r line; do
-    question=${line#\* }
-    printf 'listpkg\t%s\tmultiselect\t%s\n' "${question%%:*}" "${question#*: }"
-  done < "$KRIKRI_DEBCONF_STATE"
-fi

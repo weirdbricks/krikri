@@ -1,4 +1,0 @@
----
-- name: "Update runner config"
-  ansible.builtin.debug:
-    msg: "updating runner config"

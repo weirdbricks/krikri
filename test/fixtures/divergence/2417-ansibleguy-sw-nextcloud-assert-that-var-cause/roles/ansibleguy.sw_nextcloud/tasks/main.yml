@@ -1,6 +1,0 @@
----
-
-- name: NextCloud | Checking for needed config
-  ansible.builtin.assert:
-    that:
-      - NC_CONFIG.hostnames | length > 0

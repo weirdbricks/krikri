@@ -1,6 +1,0 @@
-native_int: 42
-native_list: [1, "two", true]
-native_dict:
-  nested:
-    deep: [x, y]
-native_bool: false

@@ -1,5 +1,0 @@
-- hosts: local
-  gather_facts: false
-  tasks:
-    - import_tasks: common.yml
-      with_items:

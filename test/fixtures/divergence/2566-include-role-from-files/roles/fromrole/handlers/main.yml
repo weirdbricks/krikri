@@ -1,4 +1,0 @@
----
-- name: main handler
-  ansible.builtin.debug:
-    msg: main handler ran

@@ -1,3 +1,0 @@
----
-- name: 'Load Linux system tasks'
-  ansible.builtin.include_tasks: Linux/system.yml

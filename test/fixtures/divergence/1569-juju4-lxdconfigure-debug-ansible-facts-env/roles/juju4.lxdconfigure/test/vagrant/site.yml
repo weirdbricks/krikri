@@ -1,6 +1,0 @@
----
-
-- name: Test vagrant playbook
-  hosts: all
-  roles:
-    - juju4.lxdconfigure

@@ -1,9 +1,0 @@
-[ERROR]: 'with_foo' is not a valid attribute for a TaskInclude
-This error can be suppressed as a warning using the "invalid_task_attribute_failed" configuration
-Origin: <WORK>/playbook.yml:5:7
-
-3   tasks:
-4     - import_tasks: common.yml
-5       with_foo: [1]
-        ^ column 7
-

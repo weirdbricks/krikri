@@ -1,9 +1,0 @@
-#!/bin/sh
-# Stand-in debconf-show: replays the selections this case's own
-# debconf-set-selections shim recorded, so the replay never reads the
-# host's real debconf database.
-if [ -f "$KRIKRI_DEBCONF_STATE" ]; then
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-  done < "$KRIKRI_DEBCONF_STATE"
-fi

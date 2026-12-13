@@ -1,7 +1,0 @@
-[dup]
-name = Dup
-baseurl = https://dup.example.invalid/
-
-[dup]
-name = Dup2
-baseurl = https://dup2.example.invalid/

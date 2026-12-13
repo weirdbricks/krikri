@@ -1,1 +1,0 @@
-no rabbitmq-plugins here: the module execs <prefix>/bin/rabbitmq-plugins anyway

@@ -1,3 +1,0 @@
----
-- name: assertion
-  import_tasks: assert.yml

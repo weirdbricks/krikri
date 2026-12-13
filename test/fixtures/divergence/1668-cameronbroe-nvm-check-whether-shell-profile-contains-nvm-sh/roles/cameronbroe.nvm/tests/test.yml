@@ -1,6 +1,0 @@
----
-
-- hosts: localhost
-  remote_user: travis
-  roles:
-    - ansible-nvm

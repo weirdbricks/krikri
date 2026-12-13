@@ -1,3 +1,0 @@
-#!/bin/sh
-echo "fake pip: boom" >&2
-exit 1

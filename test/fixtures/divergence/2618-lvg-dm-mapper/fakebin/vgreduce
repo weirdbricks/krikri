@@ -1,9 +1,0 @@
-#!/bin/sh
-# Real LVM only knows a PV by its device-mapper name: reducing the raw
-# /dev/dm-0 node fails, which is exactly what real lvg avoids by mapping the
-# name through dmsetup before it diffs or reduces.
-case "$*" in
-  *"/dev/mapper/"*) exit 0 ;;
-  *"/dev/dm-0"*) printf '  Physical volume "/dev/dm-0" not found\n' >&2; exit 5 ;;
-esac
-exit 0

@@ -1,4 +1,0 @@
----
-# tasks for omero-server
-
-- ansible.builtin.import_tasks: pre-tasks.yml

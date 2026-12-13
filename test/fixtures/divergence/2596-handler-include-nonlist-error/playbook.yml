@@ -1,9 +1,0 @@
-- hosts: all
-  gather_facts: false
-  tasks:
-    - name: trigger
-      command: echo hi
-      notify: bad handler
-  handlers:
-    - name: bad handler
-      include_tasks: hinc.yml

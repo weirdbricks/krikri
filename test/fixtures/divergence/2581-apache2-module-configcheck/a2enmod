@@ -1,5 +1,0 @@
-#!/bin/sh
-# Decoy for the empty-$PATH-field case: a shell's `command -v` treats an
-# empty PATH field as the cwd, real get_bin_path skips it.
-echo "cwd decoy ran"
-exit 0

@@ -1,4 +1,0 @@
-- hosts: localhost
-  gather_facts: false
-  roles:
-    - ansible-network.cloud_vpn

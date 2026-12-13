@@ -1,8 +1,0 @@
----
-#
-# Ansible managed
-#
-repository:
-  description: Install and configure postgres on your system.
-  homepage: https://buluma.github.io/
-  topics: postgres, ansible, molecule, playbook

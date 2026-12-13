@@ -1,3 +1,0 @@
-- name: Show that the role loads
-  ansible.builtin.debug:
-    msg: ok

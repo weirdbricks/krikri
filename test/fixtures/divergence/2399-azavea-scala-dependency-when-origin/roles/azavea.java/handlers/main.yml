@@ -1,3 +1,0 @@
----
-- name: Reload ldconfig
-  command: "ldconfig"

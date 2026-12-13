@@ -1,7 +1,0 @@
-#!/bin/sh
-case "$1" in
-  --info=ALL)
-    printf 'args="ro selinux=0"\nargs="ro"\n'
-    ;;
-esac
-exit 0

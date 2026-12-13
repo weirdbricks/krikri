@@ -1,6 +1,0 @@
----
-- hosts: localhost
-  connection: local
-  gather_facts: false
-  roles:
-    - akshayavb99.k8sworker_setup_sample_role

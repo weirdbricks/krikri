@@ -1,8 +1,0 @@
-- name: Extension demo
-  hosts: localhost
-  connection: local
-  gather_facts: false
-  tasks:
-    - name: Say hello
-      ansible.builtin.debug:
-        msg: hello

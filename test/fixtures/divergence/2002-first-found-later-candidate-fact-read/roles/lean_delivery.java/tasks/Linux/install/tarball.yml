@@ -1,5 +1,0 @@
----
-
-- name: Report the matched install task file
-  ansible.builtin.debug:
-    msg: "tarball install tasks loaded"

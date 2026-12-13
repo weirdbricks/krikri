@@ -1,2 +1,0 @@
-class FirewallError(Exception):
-    pass

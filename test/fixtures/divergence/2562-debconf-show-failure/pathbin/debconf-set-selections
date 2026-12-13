@@ -1,5 +1,0 @@
-#!/bin/sh
-# Records any write a regression would attempt; the task must fail before
-# this is reached, and nothing here touches the host's debconf database.
-IFS= read -r line
-printf '%s\n' "$line" >> "$KRIKRI_DEBCONF_CALLS"

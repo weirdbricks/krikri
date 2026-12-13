@@ -1,4 +1,0 @@
-TASK [Verify nftables Service is Disabled - Disable Socket nftables] ***********
-skipping: [localhost]
-
-

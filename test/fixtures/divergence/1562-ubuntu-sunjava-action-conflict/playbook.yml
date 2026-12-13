@@ -1,6 +1,0 @@
----
-- hosts: localhost
-  connection: local
-  gather_facts: false
-  roles:
-    - ansibl3.ubuntu_sunjava

@@ -1,4 +1,0 @@
----
-- name: fromrole main task
-  ansible.builtin.debug:
-    msg: "main task {{ fromrole_default }}"

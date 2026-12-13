@@ -1,7 +1,0 @@
----
-# defaults file for luajit
-luajit_ver: '2.1'
-luajit_remote: https://luajit.org/git/luajit.git
-
-luajit_escalate: true
-luajit_parent_srcs_dir: /usr/local/src

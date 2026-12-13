@@ -1,3 +1,0 @@
-#!/bin/sh
-echo "2048 SHA256:krikri2579key krikri-test (RSA)"
-exit 0

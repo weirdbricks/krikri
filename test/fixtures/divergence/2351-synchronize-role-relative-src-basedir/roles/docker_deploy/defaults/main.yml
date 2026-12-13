@@ -1,5 +1,0 @@
----
-docker_deploy_source: "docker-deploy"
-docker_deploy_destination: "{{ playbook_dir }}/deployment-dest"
-docker_deploy_files: []
-docker_deploy_rsync_opts: ['--exclude="*.example"']

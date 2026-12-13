@@ -1,5 +1,0 @@
-[gerrit]
-host=gerrit.linuxfoundation.org
-port=29418
-project=ansible/roles/system-update.git
-defaultbranch=master

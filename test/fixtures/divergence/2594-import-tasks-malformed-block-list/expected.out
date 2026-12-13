@@ -1,6 +1,0 @@
-[ERROR]: A malformed block was encountered while loading block: The ds ([1]) should be a dict but was a <class 'ansible.module_utils._internal._datatag._AnsibleTaggedList'>
-Origin: <WORK>/common.yml:1:3
-
-1 - block:
-    ^ column 3
-

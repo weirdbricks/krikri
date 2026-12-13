@@ -1,9 +1,0 @@
-plugin: constructed
-strict: false
-compose:
-  fruit: "'apple' if apples == 'yes' else 'none'"
-groups:
-  has_fruit: fruit == 'apple'
-keyed_groups:
-  - key: fruit
-    prefix: by

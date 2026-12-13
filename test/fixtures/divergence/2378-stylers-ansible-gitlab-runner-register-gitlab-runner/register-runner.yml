@@ -1,4 +1,0 @@
----
-- name: Register runner to GitLab
-  debug:
-    msg: register-runner.yml was included

@@ -1,4 +1,0 @@
----
-- name: past role validation
-  ansible.builtin.debug:
-    msg: PAST-ROLE

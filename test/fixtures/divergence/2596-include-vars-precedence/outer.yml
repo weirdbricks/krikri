@@ -1,6 +1,0 @@
-- include_tasks: inner.yml
-  vars:
-    a: two
-- name: outer sees its own a
-  debug:
-    var: a

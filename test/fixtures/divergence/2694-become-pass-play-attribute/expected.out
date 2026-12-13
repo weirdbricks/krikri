@@ -1,8 +1,0 @@
-[ERROR]: 'become_pass' is not a valid attribute for a Play
-Origin: <WORK>/playbook.yml:7:3
-
-5 - hosts: local
-6   gather_facts: false
-7   become_pass: hunter2
-    ^ column 3
-

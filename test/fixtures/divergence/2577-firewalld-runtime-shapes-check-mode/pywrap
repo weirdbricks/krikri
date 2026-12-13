@@ -1,7 +1,0 @@
-#!/bin/sh
-# The interpreter both engines are pinned to: it puts the case's stub python
-# packages (firewall.client/config/errors, the firewalld daemon's stand-in) on
-# the module's PYTHONPATH and then runs the system python unmodified. `$0` is
-# the absolute path the engine invoked, which is the case's own scratch copy.
-here=$(cd "$(dirname "$0")" && pwd)
-PYTHONPATH="$here/stub" exec /usr/bin/python3 "$@"

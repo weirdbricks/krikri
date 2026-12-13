@@ -1,4 +1,0 @@
----
-- name: Role task
-  ansible.builtin.debug:
-    msg: installed

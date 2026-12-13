@@ -1,6 +1,0 @@
-- name: inner sees a
-  debug:
-    var: a
-- name: inner sees b
-  debug:
-    var: b

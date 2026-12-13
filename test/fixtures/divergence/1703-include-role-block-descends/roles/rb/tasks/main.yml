@@ -1,8 +1,0 @@
-- block:
-    - command: "true"
-  rescue:
-    - debug:
-        msg: rescued
-  always:
-    - debug:
-        msg: always

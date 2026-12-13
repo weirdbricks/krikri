@@ -1,6 +1,0 @@
-[ERROR]: included task files must contain a list of tasks
-Origin: <WORK>/common.yml:1:1
-
-1 name: first
-  ^ column 1
-

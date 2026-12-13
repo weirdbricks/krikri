@@ -1,8 +1,0 @@
-[ERROR]: You cannot use loops on 'import_tasks' statements. You should use 'include_tasks' instead.
-Origin: <WORK>/playbook.yml:4:7
-
-2   gather_facts: false
-3   tasks:
-4     - import_tasks: common.yml
-        ^ column 7
-

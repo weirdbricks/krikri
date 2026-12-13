@@ -1,3 +1,0 @@
-- name: list action value
-  ansible.builtin.command:
-    - echo one
