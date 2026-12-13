@@ -1,0 +1,59 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [a plain lookup keeps the blank line] *************************************
+ok: [localhost] => {
+    "msg": "\"a,,b\""
+}
+
+TASK [query keeps it as an empty element] **************************************
+ok: [localhost] => {
+    "msg": "[\"a\", \"\", \"b\"]"
+}
+
+TASK [leading blank lines] *****************************************************
+ok: [localhost] => {
+    "msg": "[\"\", \"\", \"a\"]"
+}
+
+TASK [repeated trailing blank lines] *******************************************
+ok: [localhost] => {
+    "msg": "[\"a\", \"\", \"\"]"
+}
+
+TASK [empty output has no lines] ***********************************************
+ok: [localhost] => {
+    "msg": "[]"
+}
+
+TASK [a single newline is one empty line] **************************************
+ok: [localhost] => {
+    "msg": "[\"\"]"
+}
+
+TASK [wantlist keeps the empty element] ****************************************
+ok: [localhost] => {
+    "msg": "[\"a\", \"\", \"b\"]"
+}
+
+TASK [two terms concatenate their lines] ***************************************
+ok: [localhost] => {
+    "msg": "[\"a\", \"\", \"b\", \"c\", \"\", \"d\"]"
+}
+
+TASK [CRLF blank lines] ********************************************************
+ok: [localhost] => {
+    "msg": "\"a,,b\""
+}
+
+TASK [hand-rolled evaluator path (a command argument)] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "joined_lines.stdout": "a/,/,/b"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=11   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

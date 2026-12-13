@@ -3,6 +3,7 @@ require "krikri-jinja/krikri_jinja"
 require "./collection_index"
 require "./lookups/lookup_terms"
 require "./lookups/subelements_lookup"
+require "./plugin_helpers/ansible_splitlines"
 require "./lookup_plugins"
 require "./aws_secret_lookup"
 require "./onepassword_lookup"
@@ -456,7 +457,10 @@ module Krikri
               "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{rc}"
             )
           end
-          output.to_s.split('\n').reject(&.empty?).each { |line| lines << AnyValue.new(line) }
+          # lines.py returns `[to_text(l) for l in stdout.splitlines()]`:
+          # interior blank lines stay as "" entries (only the final line
+          # terminator is dropped), so rejecting empties lost real output.
+          Krikri::PluginHelpers::AnsibleSplitlines.split(output.to_s).each { |line| lines << AnyValue.new(line) }
         end
         lookup_sequence(lines, query_mode, kwargs)
       when "template"
