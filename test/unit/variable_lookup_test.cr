@@ -351,6 +351,23 @@ describe Krikri::VariableSubstitutor::VariableLookup do
     (lookup.resolve("outer['key']") || raise "unexpected nil").as_s.must_equal("value")
   end
 
+  it "re-renders a nested templated dict VALUE before the next path step indexes into it (issue #2793)" do
+    # Same recursive re-templating bug class as the two base-fetch cases
+    # above, but one level DOWN the walk: the base resolves fine, then a
+    # dotted/subscript step fetches a dict value that is still its own
+    # `{{ }}` text. ansible-core 2.21.6 templates each accessed value, so
+    # `cfg2.mm.large.provider` with `mm: "{{ c.mm }}"` resolves the nested
+    # dict before `.large`; the hand-rolled walk used to index into the raw
+    # string and fail "object of type 'str' has no attribute 'large'".
+    v = Hash(String, JSON::Any).new
+    v["c"] = JSON.parse(%({"mm": {"large": {"provider": "p"}}}))
+    v["cfg2"] = JSON.parse(%({"mm": "{{ c.mm }}"}))
+    lookup = Krikri::VariableSubstitutor::VariableLookup.new(v)
+    (lookup.resolve("cfg2.mm.large.provider") || raise "unexpected nil").as_s.must_equal("p")
+    (lookup.resolve("cfg2['mm']['large']['provider']") || raise "unexpected nil").as_s.must_equal("p")
+    (lookup.resolve("cfg2['mm'].large.provider") || raise "unexpected nil").as_s.must_equal("p")
+  end
+
   it "resolves Python's `SEP.join(iterable)` method-call syntax on a quoted-literal separator" do
     # Real bug found benchmarking Oefenweb.fail2ban's own `name: "{{ '
     # '.join(fail2ban_dependencies).split() }}"` (building apt's package

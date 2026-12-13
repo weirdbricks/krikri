@@ -1,0 +1,52 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    c: {"mm": {"large": {"provider": "p"}}}
+    clist: [{"large": {"provider": "p"}}]
+    cstr: "hello"
+    cfg2:
+      mm: "{{ c.mm }}"
+    cfgdeep:
+      a:
+        b: "{{ c.mm }}"
+    cfglist:
+      mm: "{{ clist }}"
+    cfgstr:
+      mm: "{{ cstr }}"
+    cfgfilt:
+      mm: "{{ c.mm | combine({}) }}"
+    inner_tmpl: "{{ c.mm }}"
+    cfgnested:
+      mm: "{{ inner_tmpl }}"
+  tasks:
+    - name: pure dotted path
+      debug: {msg: "{{ cfg2.mm.large.provider }}"}
+    - name: pure subscripts
+      debug: {msg: "{{ cfg2['mm']['large']['provider'] }}"}
+    - name: mixed dotted/subscript
+      debug: {msg: "{{ cfg2.mm['large'].provider }}"}
+    - name: parenthesised base
+      debug: {msg: "{{ (cfg2.mm).large.provider }}"}
+    - name: type_debug control
+      debug: {msg: "{{ cfg2.mm | type_debug }}"}
+    - name: keys control
+      debug: {msg: "{{ cfg2.mm.keys() | list }}"}
+    - name: no nested template
+      debug: {msg: "{{ c.mm.large.provider }}"}
+    - name: nested template two levels deep
+      debug: {msg: "{{ cfgdeep.a.b.large.provider }}"}
+    - name: template rendering to a list
+      debug: {msg: "{{ cfglist.mm[0].large.provider }}"}
+    - name: template rendering to a string
+      debug: {msg: "{{ cfgstr.mm[0] }}"}
+    - name: nested template with a filter
+      debug: {msg: "{{ cfgfilt.mm.large.provider }}"}
+    - name: nested template inside a template
+      debug: {msg: "{{ cfgnested.mm.large.provider }}"}
+    - name: when condition
+      debug: {msg: "when reached"}
+      when: cfg2.mm.large.provider == "p"
+    - name: loop source
+      debug: {msg: "loop {{ item }}"}
+      loop: "{{ [cfg2.mm.large.provider] }}"
