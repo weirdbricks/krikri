@@ -1,0 +1,1 @@
+hunter2 salt=abcdefghijklmnopqrstuv ident=2a

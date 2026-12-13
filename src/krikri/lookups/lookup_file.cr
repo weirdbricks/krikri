@@ -39,7 +39,7 @@ module Krikri
           # specific lookup.
           lookup_terms_sequence(parts, kwargs, query_mode) do |term|
             raw_arg = evaluate(term.strip)
-            raw_arg.empty? ? "undefined" : evaluate_password_lookup(raw_arg)
+            raw_arg.empty? ? "undefined" : evaluate_password_lookup(raw_arg, kwargs)
           end
         when "dict"
           lookup_dict(parts, kwargs, query_mode)

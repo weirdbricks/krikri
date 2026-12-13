@@ -474,8 +474,21 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "password"
-        lookup_sequence(terms.map { |term| AnyValue.new(LookupPlugins.password_lookup(text(term), role_path)) },
-          query_mode, kwargs)
+        # kwargs= are the plugin's own options (chars/length/encrypt/...);
+        # they apply to every term, and a term's embedded key=value pairs
+        # override them.
+        password_kwargs = {} of String => JSON::Any
+        kwargs.each { |key, value| password_kwargs[key] = KrikriJinja.to_json_any(value) }
+        values = terms.map do |term|
+          begin
+            AnyValue.new(LookupPlugins.password_lookup(text(term), role_path, password_kwargs))
+          rescue ex : LookupPlugins::PasswordLookupError
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'password' failed: #{ex.message}"
+            )
+          end
+        end
+        lookup_sequence(values, query_mode, kwargs)
       when "unvault"
         password = Krikri::Vault.password
         values = terms.map do |term|

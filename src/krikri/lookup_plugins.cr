@@ -1,6 +1,8 @@
 require "http/client"
 require "uri"
 require "./ansible_config"
+require "./py_random"
+require "./plugin_helpers/crypt_hash"
 
 module Krikri
   # Controller-side lookup plugin helpers shared by every template engine
@@ -205,8 +207,33 @@ module Krikri
       nil
     end
 
-    PASSWORD_CHARS  = ("a".."z").to_a + ("A".."Z").to_a + ("0".."9").to_a + [".", ",", ":", "-", "_"]
-    PASSWORD_LENGTH = 20
+    # ansible-core 2.21's password lookup (`ansible/plugins/lookup/password.py`).
+    # The plugin validates the key=value pairs embedded in its term against
+    # this set (unknown ones fail the task), while unknown **kwargs are
+    # silently ignored - set_options(direct=...) does not reject them.
+    PASSWORD_VALID_PARAMS = {"length", "encrypt", "chars", "ident", "seed"}
+    PASSWORD_LENGTH       = 20
+    # `_gen_candidate_chars` resolves each chars spec with
+    # getattr(string, spec, spec), so these names expand to the Python
+    # `string` module attributes and anything else is literal text.
+    PYTHON_STRING_ATTRIBUTES = {
+      "ascii_lowercase" => "abcdefghijklmnopqrstuvwxyz",
+      "ascii_uppercase" => "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "ascii_letters"   => "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "digits"          => "0123456789",
+      "hexdigits"       => "0123456789abcdefABCDEF",
+      "octdigits"       => "01234567",
+      "punctuation"     => "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+      "whitespace"      => " \t\n\r\v\f",
+      "printable"       => "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\v\f",
+    }
+    # encrypt.py's `_SALT_CHARS`: random_salt draws from these.
+    PASSWORD_SALT_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789./"
+
+    # Raised with real's own wording; each engine wraps it as
+    # "The lookup plugin 'password' failed: ...".
+    class PasswordLookupError < Exception
+    end
 
     # lookup('sequence', 'start=1 end=5 stride=1 format=web%02d') - same
     # logic as ExpressionEvaluator's own #evaluate_sequence_lookup,
@@ -320,45 +347,368 @@ module Krikri
       nil
     end
 
-    # lookup('password', 'path [length=N]') - generates a random
-    # password ONCE and persists it to *path* (Ansible's own
-    # behavior: a later run/lookup reads the same file back rather than
-    # generating a new value every time). Same logic as
-    # ExpressionEvaluator's own #evaluate_password_lookup.
-    def self.password_lookup(raw_arg : String, role_path : String?) : String
-      tokens = raw_arg.strip.split(/\s+/)
-      path = tokens[0]?
-      return "" unless path
-      resolved_path = resolve_lookup_path(path, role_path)
+    # lookup('password', 'path [length=N chars=... encrypt=... ident=... seed=...]')
+    # - Ansible's own password lookup: generate a random password ONCE and
+    # persist it to *path* (on the CONTROLLER) so repeated runs/lookups
+    # return the SAME value; an existing file is read back instead. The
+    # term-embedded key=value form is the plugin's own free-form parse
+    # (parse_kv), and kwargs= are set as plugin options first, with the
+    # term's own pairs overriding them.
+    #
+    # encrypt= returns a crypt hash of the plaintext (the file still stores
+    # plaintext plus the salt, so the hash is stable across runs) and seed=
+    # initializes CPython's Mersenne Twister, so a seeded lookup is
+    # reproducible. Both are delegated to the helpers already matching
+    # ansible: PyRandom (random.Random(seed) bit-for-bit) and CryptHash
+    # (libxcrypt's crypt/crypt_gensalt).
+    def self.password_lookup(raw_arg : String, role_path : String?,
+                             kwargs : Hash(String, JSON::Any) = Hash(String, JSON::Any).new) : String
+      relpath, term_params = parse_password_term(raw_arg)
 
-      length = PASSWORD_LENGTH
-      tokens[1..].each do |token|
-        length = token[7..].to_i? || length if token.starts_with?("length=")
+      options = Hash(String, JSON::Any).new
+      kwargs.each do |key, value|
+        options[key] = password_coerce_option(key, value) if PASSWORD_VALID_PARAMS.includes?(key)
+      end
+      term_params.each do |key, value|
+        options[key] = password_coerce_option(key, JSON::Any.new(value))
+      end
+      # parse_kv hands chars= through as a string; the plugin's own ",,"
+      # escape (a literal comma) applies only there, not to a kwargs list.
+      if term_params.has_key?("chars")
+        options["chars"] = JSON::Any.new(
+          password_split_chars(term_params["chars"]).map { |chars_spec| JSON::Any.new(chars_spec) }
+        )
       end
 
-      # `/dev/null` means "fresh random password, don't persist it" -
-      # Ansible's own password lookup special-cases that exact path
-      # for both the read-back and the write. See
-      # ExpressionEvaluator#evaluate_password_lookup's own comment for
-      # how the missing case was found (imntreal.smallstep_ca wrote
-      # empty password files, and `step ca init` then prompted).
-      return Array.new(length) { PASSWORD_CHARS.sample(Random::Secure) }.join if path == "/dev/null"
+      length = password_option(options, "length").try(&.as_i64.to_i) || PASSWORD_LENGTH
+      encrypt = password_option(options, "encrypt").try { |value| value.raw.as?(String) }
+      seed = password_option(options, "seed").try { |value| value.raw.as?(String) }
+      requested_ident = password_option(options, "ident").try { |value| value.raw.as?(String) }
 
-      return File.read(resolved_path).chomp if File.exists?(resolved_path)
+      chars = password_candidate_chars(password_char_specs(password_option(options, "chars")))
+      generated = password_generate(length, chars, seed)
 
-      password = Array.new(length) { PASSWORD_CHARS.sample(Random::Secure) }.join
-      begin
-        dir = File.dirname(resolved_path)
-        Dir.mkdir_p(dir) unless Dir.exists?(dir)
-        # 0600, chmod before the bytes land - see the same fix in
-        # ExpressionEvaluator#evaluate_password_lookup.
-        File.open(resolved_path, "w") do |io|
-          io.chmod(0o600)
-          io.write((password + "\n").to_slice)
+      resolved_path = resolve_lookup_path(relpath, role_path)
+      dev_null = resolved_path == "/dev/null"
+
+      changed = false
+      plaintext = generated
+      salt : String? = nil
+      stored_ident : String? = nil
+      content = password_read_file(resolved_path)
+      if content.nil? || dev_null
+        changed = true
+      else
+        plaintext, salt, stored_ident = password_parse_content(content)
+      end
+
+      cipher = encrypt.try { |name| name.empty? ? nil : name }
+      if cipher && (salt.nil? || salt.empty?)
+        changed = true
+        salt = password_random_salt(password_salt_size(cipher))
+      end
+
+      ident = stored_ident
+      if ident.nil? || ident.empty?
+        ident = requested_ident
+      elsif !requested_ident.nil? && !requested_ident.empty? && ident != requested_ident
+        raise PasswordLookupError.new(
+          "The ident parameter provided (#{ident}) does not match the stored one (#{requested_ident})."
+        )
+      end
+
+      if cipher && (ident.nil? || ident.empty?)
+        ident = password_implicit_ident(cipher)
+        changed = true unless ident.nil?
+      end
+
+      if changed && !dev_null
+        password_write_file(resolved_path, password_format_content(plaintext, salt, encrypt, ident))
+      end
+
+      cipher ? password_encrypt(plaintext, cipher, salt, ident) : plaintext
+    end
+
+    private def self.password_option(options : Hash(String, JSON::Any), key : String) : JSON::Any?
+      options[key]?
+    end
+
+    # `_parse_parameters`: split the term at its FIRST space, then parse_kv
+    # the remainder. A bare token in the remainder means the path had a
+    # space in it; anything after recognised key=value pairs is a typo.
+    private def self.parse_password_term(raw_arg : String) : {String, Hash(String, String)}
+      first_split = raw_arg.split(' ', 2)
+      return {raw_arg, Hash(String, String).new} if first_split.size <= 1
+
+      relpath = first_split[0]
+      params = Hash(String, String).new
+      raw_params = [] of String
+      password_split_args(first_split[1]).each do |token|
+        if eq = password_param_equal_index(token)
+          params[token[0...eq].strip] = password_unquote(token[(eq + 1)..].strip)
+        else
+          raw_params << token
         end
-      rescue
       end
-      password
+      unless raw_params.empty?
+        relpath = "#{relpath} #{raw_params.join(' ')}"
+        unless raw_arg.starts_with?(relpath)
+          raise PasswordLookupError.new(
+            "Unrecognized value after key=value parameters given to password lookup"
+          )
+        end
+      end
+
+      invalid = params.keys.reject { |key| PASSWORD_VALID_PARAMS.includes?(key) }
+      unless invalid.empty?
+        raise PasswordLookupError.new(
+          "Unrecognized parameter(s) given to password lookup: #{invalid.join(", ")}"
+        )
+      end
+      {relpath, params}
+    end
+
+    # ansible.parsing.splitter.split_args: split on whitespace, but keep a
+    # space that occurs inside quotes with its token (the quotes themselves
+    # stay in the token; parse_kv unquotes the value afterwards).
+    private def self.password_split_args(text : String) : Array(String)
+      tokens = [] of String
+      current = String::Builder.new
+      quote : Char? = nil
+      pending = false
+      text.each_char do |char|
+        if quote
+          current << char
+          quote = nil if char == quote
+          pending = true
+        elsif char == '\'' || char == '"'
+          quote = char
+          current << char
+          pending = true
+        elsif char.whitespace?
+          if pending
+            tokens << current.to_s
+            current = String::Builder.new
+            pending = false
+          end
+        else
+          current << char
+          pending = true
+        end
+      end
+      tokens << current.to_s if pending
+      tokens
+    end
+
+    # The first '=' that is not at position 0 and not backslash-escaped.
+    private def self.password_param_equal_index(token : String) : Int32?
+      offset = 0
+      while offset < token.size
+        pos = token.index('=', offset)
+        return nil if pos.nil?
+        return pos if pos > 0 && token[pos - 1] != '\\'
+        offset = pos + 1
+      end
+      nil
+    end
+
+    private def self.password_unquote(value : String) : String
+      return value if value.size < 2
+      first = value[0]
+      last = value[-1]
+      if (first == '"' && last == '"') || (first == '\'' && last == '\'')
+        value[1..-2]
+      else
+        value
+      end
+    end
+
+    # The plugin's `if chars and isinstance(chars, str)` branch: ",," is a
+    # literal comma, everything else splits on ','.
+    private def self.password_split_chars(text : String) : Array(String)
+      specs = [] of String
+      specs << "," if text.includes?(",,")
+      text.gsub(",,", ",").split(',').each { |part| specs << part unless part.empty? }
+      specs
+    end
+
+    private def self.password_char_specs(value : JSON::Any?) : Array(String)
+      return ["ascii_letters", "digits", ".,:-_"] if value.nil?
+      case raw = value.raw
+      when Array
+        raw.map { |item| item.raw.as?(String) || item.to_s }
+      when String
+        # A kwargs chars string went through config's list conversion:
+        # split on ',' with each item stripped and unquoted.
+        raw.split(',').map { |item| password_unquote(item.strip) }
+      else
+        [raw.to_s]
+      end
+    end
+
+    private def self.password_candidate_chars(specs : Array(String)) : String
+      chars = specs.map { |spec| PYTHON_STRING_ATTRIBUTES[spec]? || spec }.join
+      chars.delete('"').delete('\'')
+    end
+
+    # random_password(): secrets.SystemRandom().choice unseeded, or
+    # random.Random(seed).choice for the reproducible form.
+    private def self.password_generate(length : Int32, chars : String, seed : String?) : String
+      return "" if length <= 0
+      pool = chars.chars
+      raise PasswordLookupError.new("Cannot choose from an empty sequence") if pool.empty?
+      if seed
+        rng = PyRandom.new(seed)
+        String.build(length) { |io| length.times { io << rng.choice(pool) } }
+      else
+        String.build(length) { |io| length.times { io << pool[Random::Secure.rand(pool.size)] } }
+      end
+    end
+
+    # _read_password_file: nil when absent, otherwise the content with ALL
+    # trailing whitespace removed (bytes.rstrip()), not just one newline.
+    private def self.password_read_file(path : String) : String?
+      return nil unless File.exists?(path)
+      File.read(path).rstrip(" \t\n\r\v\f")
+    end
+
+    # _parse_content: "password salt=SALT[ ident=IDENT]" with a last-of
+    # match for each marker, so a password that itself contains " salt=" is
+    # split at the final occurrence.
+    private def self.password_parse_content(content : String) : {String, String?, String?}
+      password = content
+      salt = nil
+      ident = nil
+      rem = ""
+      if sep = content.rindex(" salt=")
+        rem = content[(sep + " salt=".size)..]
+        password = content[0...sep]
+      end
+      unless rem.empty?
+        if sep = rem.rindex(" ident=")
+          ident = rem[(sep + " ident=".size)..]
+          salt = rem[0...sep]
+        else
+          salt = rem
+        end
+      end
+      {password, salt, ident}
+    end
+
+    # _format_content: the plaintext is always what gets stored; the salt
+    # (and bcrypt's ident) are kept beside it so re-encryption is stable.
+    private def self.password_format_content(password : String, salt : String?,
+                                             encrypt : String?, ident : String?) : String
+      encrypting = !encrypt.nil? && !encrypt.empty?
+      return password if !encrypting && (salt.nil? || salt.empty?)
+      raise PasswordLookupError.new("_format_content was called with encryption requested but no salt value") if salt.nil? || salt.empty?
+      if !ident.nil? && !ident.empty?
+        "#{password} salt=#{salt} ident=#{ident}"
+      else
+        "#{password} salt=#{salt}"
+      end
+    end
+
+    # _write_password_file: owner-only file, 0700 directory, one trailing
+    # newline after the formatted content.
+    private def self.password_write_file(path : String, content : String) : Nil
+      dir = File.dirname(path)
+      Dir.mkdir_p(dir, 0o700) unless Dir.exists?(dir)
+      File.open(path, "w") do |io|
+        io.chmod(0o600)
+        io.write((content + "\n").to_slice)
+      end
+    rescue
+    end
+
+    private def self.password_salt_size(algorithm : String) : Int32
+      # BaseHash.algorithms (not CryptHash's extended table): an unknown
+      # encrypt name hits the KeyError fallback, random_salt() = 8.
+      case algorithm
+      when "md5_crypt"                    then 8
+      when "bcrypt"                       then 22
+      when "sha256_crypt", "sha512_crypt" then 16
+      else                                     8
+      end
+    end
+
+    private def self.password_implicit_ident(algorithm : String) : String?
+      algorithm == "bcrypt" ? "2b" : nil
+    end
+
+    private def self.password_random_salt(size : Int32) : String
+      String.build(size) do |io|
+        size.times { io << PASSWORD_SALT_CHARS.byte_at(Random::Secure.rand(PASSWORD_SALT_CHARS.bytesize)).unsafe_chr }
+      end
+    end
+
+    # do_encrypt() -> CryptHash on this host: libxcrypt re-encodes a stored
+    # salt with crypt's base64 and adds the scheme's rounds marker.
+    private def self.password_encrypt(plaintext : String, algorithm : String,
+                                      salt : String?, ident : String?) : String
+      PluginHelpers::CryptHash.hash(plaintext, algorithm, salt: salt, ident: ident)
+    rescue ex : PasswordLookupError
+      raise ex
+    rescue ex
+      raise PasswordLookupError.new(ex.message || "Unable to encrypt nor hash")
+    end
+
+    # Config's type casting for the plugin's declared option types.
+    private def self.password_coerce_option(key : String, value : JSON::Any) : JSON::Any
+      case key
+      when "length"
+        JSON::Any.new(password_integer_option(value).to_i64)
+      when "chars"
+        case raw = value.raw
+        when Array
+          JSON::Any.new(raw.map { |item| JSON::Any.new(item.raw.as?(String) || item.to_s) })
+        when String
+          JSON::Any.new(raw.split(',').map { |item| JSON::Any.new(password_unquote(item.strip)) })
+        else
+          JSON::Any.new([JSON::Any.new(value.to_s)])
+        end
+      else
+        JSON::Any.new(password_string_option(value) || "")
+      end
+    end
+
+    private def self.password_integer_option(value : JSON::Any) : Int32
+      case raw = value.raw
+      when Int64 then raw.to_i32
+      when Bool  then raw ? 1 : 0
+      when Float64
+        return raw.to_i32 if raw == raw.to_i
+        password_invalid_integer(value)
+      when String
+        text = raw.strip
+        if parsed = text.to_i?
+          parsed
+        elsif parsed = text.to_f?
+          return parsed.to_i32 if parsed == parsed.to_i
+          password_invalid_integer(value)
+        else
+          password_invalid_integer(value)
+        end
+      else
+        password_invalid_integer(value)
+      end
+    end
+
+    private def self.password_invalid_integer(value : JSON::Any) : NoReturn
+      rendered = value.raw.as?(String).try { |text| "'#{text}'" } || value.to_s
+      raise PasswordLookupError.new(
+        "Config 'length' for 'password' lookup plugin from 'Direct' has an invalid value: " \
+        "Invalid value provided for 'integer': #{rendered}"
+      )
+    end
+
+    private def self.password_string_option(value : JSON::Any) : String?
+      case raw = value.raw
+      when String then raw
+      when Nil    then nil
+      when Bool   then raw ? "True" : "False"
+      else             raw.to_s
+      end
     end
   end
 end
