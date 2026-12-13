@@ -1327,14 +1327,20 @@ module Krikri
         end
       end
 
-      # Jinja2's `first`/`last` on an empty sequence produce a STRICT
-      # undefined that fails only when it is USED, not when it is produced
-      # - so `([] | first).name | default('NONE')` yields the default
-      # instead of failing (philnewm.blender, issue #726). A chainable
-      # strict undefined keeps both halves of that: `{{ [] | first }}`
-      # still raises "No first item..." at render time, while a `.name`
-      # chain and a consuming `default(...)` stay lazy.
-      {"first", "last"}.each do |filter_name|
+      # Jinja2's `first`/`last`/`min`/`max` on an empty sequence produce a
+      # STRICT undefined that fails only when it is USED, not when it is
+      # produced - so `([] | first).name | default('NONE')` yields the
+      # default instead of failing (philnewm.blender, issue #726). A
+      # chainable strict undefined keeps both halves of that: `{{ [] |
+      # first }}` still raises at render time, while a `.name` chain and a
+      # consuming `default(...)` stay lazy. min/max carry Jinja's own
+      # aggregated-item wording (krikri#2697); the engine returns the same
+      # hint, but krikri's task-arg render is lenient, so only a strict
+      # undefined here surfaces as the `Task failed: ...` real reports.
+      {"first" => "No first item, sequence was empty.",
+       "last"  => "No last item, sequence was empty.",
+       "min"   => "No aggregated item, sequence was empty.",
+       "max"   => "No aggregated item, sequence was empty."}.each do |filter_name, empty_hint|
         builtin = KrikriJinja.default_engine.filters[filter_name]
         KrikriJinja.register_default_filter(filter_name) do |value, args, kwargs, ctx|
           empty = case raw = value.raw
@@ -1345,7 +1351,7 @@ module Krikri
                   end
           if empty
             undefined = KrikriJinja::StrictUndefined.new(nil, chainable: true)
-            undefined.hint = "No #{filter_name} item, sequence was empty."
+            undefined.hint = empty_hint
             KrikriJinja::AnyValue.new(undefined)
           else
             builtin.call(value, args, kwargs, ctx)
