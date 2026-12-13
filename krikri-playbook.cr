@@ -1769,7 +1769,14 @@ playbook.plays.each_with_index do |play, _play_index|
       extra_var_origins: extra_var_origins,
       force_handlers: force_handlers || play.force_handlers?,
       vars_files: play.vars_files,
-      vars_files_dir: File.dirname(File.expand_path(playbook_file)),
+      # real resolves a play's vars_files against the directory of the file
+      # the play was loaded from (VariableManager searches
+      # play.get_search_path(), whose entry is the play's Origin
+      # directory), so an imported play reads its vars_files beside ITS
+      # own file - never the top-level playbook's, and with no fallback to
+      # it (issue #2761). playbook_dir below stays the top-level one:
+      # that is the magic variable's value in real too.
+      vars_files_dir: File.dirname(File.expand_path(play.source_file || playbook_file)),
       playbook_dir: File.dirname(File.expand_path(playbook_file)),
       any_errors_fatal: play.any_errors_fatal?,
       max_fail_percentage: play.max_fail_percentage,

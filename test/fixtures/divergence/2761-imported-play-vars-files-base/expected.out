@@ -1,0 +1,39 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "from-sub-vars"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "entryvar": "from-child-file"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "from-grandchild"
+}
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "marker": "<< error 1 - 'marker' is undefined >>"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: Encountered 1 template error.
+error 1 - 'marker' is undefined
+Origin: <WORK>/sub/child_missing.yml:8:14
+
+6   tasks:
+7     - debug:
+8         var: marker
+               ^ column 14
+

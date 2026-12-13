@@ -1,0 +1,9 @@
+- hosts: localhost
+  gather_facts: false
+  vars_files:
+    - extra.yml
+  tasks:
+    - debug:
+        var: marker
+    - debug:
+        var: entryvar
