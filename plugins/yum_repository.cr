@@ -2,6 +2,8 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/file_attrs"
+require "../src/krikri/plugin_helpers/yum_repo_ini"
 
 module Krikri
   # Yum_repository plugin - manages .repo files under /etc/yum.repos.d/.
@@ -24,11 +26,13 @@ module Krikri
   #   `configparser` output, not assumed), not a bare embedded newline -
   #   `exclude`/`includepkgs` below stay space-joined on one line instead,
   #   a real, different treatment verified against Ansible's own
-  #   source (`'\n'.join(v)` vs `' '.join(v)`); a real,
-  #   previously-mis-categorized bug in this codebase fixed alongside the
-  #   knobs below (`baseurl` used to be treated as a single plain string,
-  #   silently wrong for the multi-URL case Ansible's own `list` type
-  #   supports).
+  #   source (`'\n'.join(v)` vs `' '.join(v)`).
+  #
+  #   NOTE the module's diff payload does NOT use that writer: YumRepo.dump
+  #   renders each value with a bare newline (no tab), which is why --diff
+  #   shows `baseurl = a` / `b` on two unindented lines while the file on
+  #   disk carries the tab. Both views live in YumRepoIni (#dump vs
+  #   #content).
   # - gpgcheck / enabled / countme / enablegroups / keepalive /
   #   module_hotfixes / protect / repo_gpgcheck / s3_enabled /
   #   skip_if_unavailable / ssl_check_cert_permissions / sslverify /
@@ -44,26 +48,29 @@ module Krikri
   #   metadata_expire_filter, mirrorlist_expire, password, proxy,
   #   proxy_password, proxy_username, retries, sslcacert, sslclientcert,
   #   sslclientkey, throttle, timeout, ui_repoid_vars, username: plain
-  #   string/int values written as-is - Ansible validates a handful
-  #   of these against a fixed choice list (`failovermethod`,
-  #   `http_caching`, `ip_resolve`), which this plugin
-  #   doesn't replicate (a real, minor scope cut - an invalid value is
-  #   passed straight through and surfaces as whatever error `dnf`/`yum`
-  #   itself gives, the same "no client-side choice validation" pattern
-  #   several other plugins in this codebase already have). Several of
-  #   these (`deltarpm_metadata_percentage`, `gpgcakey`, `http_caching`,
-  #   `keepalive`, `metadata_expire_filter`, `mirrorlist_expire`,
-  #   `protect`, `ssl_check_cert_permissions`, `ui_repoid_vars`) are
-  #   themselves deprecated in Ansible as of 2.20-2.22 ("has no
-  #   effect with dnf as an underlying package manager") - Ansible
-  #   still *writes* them to the file while emitting a per-param
-  #   module.deprecate from the state=present write path (see
+  #   string/int values written as-is. The argspec's `choices` lists
+  #   (failovermethod, http_caching, ip_resolve, metadata_expire_filter)
+  #   are enforced by the shared argspec validator before the plugin runs.
+  #   Several of these (`deltarpm_metadata_percentage`, `gpgcakey`,
+  #   `http_caching`, `keepalive`, `metadata_expire_filter`,
+  #   `mirrorlist_expire`, `protect`, `ssl_check_cert_permissions`,
+  #   `ui_repoid_vars`) are themselves deprecated in Ansible as of
+  #   2.20-2.22 ("has no effect with dnf as an underlying package
+  #   manager") - Ansible still *writes* them to the file while emitting a
+  #   per-param module.deprecate from the state=present write path (see
   #   DEPRECATED_DNF_NOEFFECT_PARAMS below), so this plugin writes the
   #   same file content AND carries the same warnings on the result.
   # - state: present (default) | absent
-  # - file: filename without the `.repo` extension (default: `name`)
-  # - reposdir: directory to write into (default: /etc/yum.repos.d)
-  # - mode / owner / group: applied to the resulting .repo file
+  # - file: filename without the `.repo` extension (default: `name`; an
+  #   explicit null falls back to `name` too - the module tests the popped
+  #   param against None, so only an actual string overrides it)
+  # - reposdir: directory to write into (default: /etc/yum.repos.d). The
+  #   argspec's `type: path` expands `~` and `$VARS` before the module body
+  #   sees it, and every message names the EXPANDED directory.
+  # - mode / owner / group: applied to the resulting .repo file - including
+  #   when the file's CONTENT was already correct, which is itself a
+  #   changed: true in real ansible (set_fs_attributes_if_different runs on
+  #   an isfile(dest) whatever the content comparison said).
   # - argument_spec aliases (excludepkgs -> exclude, ca_cert -> sslcacert,
   #   client_cert -> sslclientcert, client_key -> sslclientkey,
   #   validate_certs -> sslverify): normalized to the canonical key before
@@ -79,21 +86,29 @@ module Krikri
   # in the file. Verified against ansible-playbook: rerunning with a
   # different set of parameters drops keys that were present before but
   # aren't passed this time. Not a bug to "fix" - matching this exactly is
-  # the point.
+  # the point. A parameter passed as an explicit null (`gpgcheck: ~`) is
+  # skipped entirely, never written as `gpgcheck = 0`/`key = ` - real's
+  # add() starts with `if value is None: continue`.
   #
   # Within its own [name] section that regeneration is the whole story,
-  # but the FILE is merged, not overwritten: Ansible's own module
-  # feeds the entire existing .repo file through Python's configparser
-  # and writes back every section it didn't touch untouched, so two
-  # yum_repository tasks sharing one `file:` (the normal main + source
-  # repo pattern - round900982 jaredledvina.sensu_go_ansible writes
-  # [sensu_go] and [sensu_go-source] into the same sensu_go.repo)
-  # coexist instead of whichever task runs last silently clobbering the
-  # other's section and both re-reporting changed: true on every rerun
-  # forever.
+  # but the FILE is merged, not overwritten: Ansible's own module feeds the
+  # entire existing .repo file through Python's configparser and writes
+  # back every section it didn't touch (configparser's write drops comments
+  # and normalizes spacing), so two yum_repository tasks sharing one
+  # `file:` (the normal main + source repo pattern - round900982
+  # jaredledvina.sensu_go_ansible writes [sensu_go] and [sensu_go-source]
+  # into the same sensu_go.repo) coexist instead of whichever task runs
+  # last silently clobbering the other's section and both re-reporting
+  # changed: true on every rerun forever. `state: absent` removes only the
+  # section and rewrites the rest; the file itself goes away only once no
+  # sections are left.
   #
-  # Not implemented: SELinux options,
-  # `attributes`, `unsafe_writes`.
+  # Both the "did anything change" comparison and the diff payload come
+  # from configparser's SORTED view of the parsed file, not from the raw
+  # bytes: a hand-edited file whose keys already hold the requested values
+  # is an unchanged ok and is left exactly as written.
+  #
+  # Not implemented: SELinux options, `attributes`, `unsafe_writes`.
   # `no_log` redaction of `password:`/`proxy_password:` was investigated
   # (0.9.376) and found to be a non-issue as things stand: no plugin or
   # verbose mode anywhere in this codebase ever echoes raw task params to
@@ -107,10 +122,13 @@ module Krikri
   #
   # Like `apt_repository.cr`, this plugin is entirely file editing - no
   # actual `dnf`/`yum` call anywhere in it - so it's fully native
-  # (`File.read`/`File.write`/`File.delete?`/`Dir.mkdir_p` replacing
-  # `cat`/`rm -f`/`mkdir -p`, plus `BasePlugin#apply_owner_group_mode`
-  # for `chown`/`chgrp`/`chmod`).
+  # (`File.read`/`File.write`/`File.delete` replacing `cat`/`rm -f`, plus
+  # the shared FileAttrs helper for `chown`/`chgrp`/`chmod`).
   class YumRepositoryPlugin < BasePlugin
+    include PluginHelpers::FileAttrs
+
+    DEFAULT_REPOSDIR = "/etc/yum.repos.d"
+
     # ansible.builtin.yum_repository's `type: bool` options, in the real argument-spec
     # declaration order (ansible-doc -j ansible.builtin.yum_repository). Validated at
     # module setup by BasePlugin#validate_bool_params! - see its block
@@ -183,6 +201,10 @@ module Krikri
       ssl_check_cert_permissions ui_repoid_vars
     ]
 
+    # exit_json(changed, repo, state, diff) - the module result's own key
+    # insertion order, so a registered `to_json` matches real.
+    YUM_REPO_ORDER = %w[changed repo state diff]
+
     def initialize(config : JSON::Any)
       super(config)
       resolve_param_aliases!(PARAM_ALIASES, drop_alias: true)
@@ -190,57 +212,101 @@ module Krikri
 
     def execute : PluginResult
       validate_bool_params!
-      # Real ansible's yum_repository supports check mode and reports the
-      # same changed/diff result without touching the target file - the
-      # write below must not happen at all under --check.
       check_mode = true?(@params["_ansible_check_mode"]?)
       name = @params["name"]?
       unless name
-        return PluginResult.new(changed: false, failed: true, msg: "missing required argument: name")
+        return PluginResult.new(changed: false, failed: true, msg: "missing required arguments: name")
       end
 
       state = @params["state"]? || "present"
-      reposdir = @params["reposdir"]? || "/etc/yum.repos.d"
-      file = @params["file"]? || name
+      reposdir = expand_tilde(expand_dollar_vars(@params["reposdir"]? || DEFAULT_REPOSDIR))
+      file = explicit_null_param?("file") ? name : (@params["file"]? || name)
       path = resolve_repo_path(reposdir, file)
 
-      if state == "absent"
-        # Ansible's reposdir check fires for state=absent too, not
-        # just the write path - a `state: absent` on a host with no
-        # /etc/yum.repos.d fails with the same "Repo directory ... does
-        # not exist." message (podman-diff yum_repository_edge_cases
-        # D6-D8: Ansible fails all three, this engine happily returned
-        # changed=false for the absent branch).
-        unless Dir.exists?(reposdir)
-          return PluginResult.new(changed: false, failed: true, msg: "Repo directory '#{reposdir}' does not exist.")
-        end
-        return remove_repo(name, path, check_mode)
-      end
-
-      description = @params["description"]?
-      unless description
-        return PluginResult.new(changed: false, failed: true, msg: "state is present but all of the following are missing: description")
-      end
-
-      unless @params["baseurl"]? || @params["mirrorlist"]? || @params["metalink"]?
-        return PluginResult.new(changed: false, failed: true, msg: "state is present but any of the following are missing: baseurl, mirrorlist, metalink")
-      end
-
-      # Ansible's own yum_repository refuses to create *reposdir*
-      # itself (`Repo directory '/etc/yum.repos.d' does not exist.`) -
-      # confirmed live against a non-RPM (Ubuntu) target, where that
-      # directory genuinely doesn't exist. Previously this plugin's own
-      # write_repo silently `Dir.mkdir_p`'d it into existence instead,
-      # which papers over the same "this host has no yum/dnf at all"
-      # signal Ansible's own check deliberately surfaces as a
-      # module failure rather than a surprising directory creation.
+      # Ansible's own yum_repository refuses to create *reposdir* itself
+      # (`Repo directory '/etc/yum.repos.d' does not exist.`) - confirmed
+      # live against a non-RPM (Ubuntu) target, where that directory
+      # genuinely doesn't exist. Previously this plugin's own write path
+      # silently mkdir -p'd it into existence instead, and it fails
+      # state=absent the same way.
       unless Dir.exists?(reposdir)
         return PluginResult.new(changed: false, failed: true, msg: "Repo directory '#{reposdir}' does not exist.")
       end
 
-      result = write_repo(name, description, path, check_mode)
+      state == "absent" ? run_absent(name, path, check_mode) : run_present(name, path, check_mode)
+    rescue ex : PluginHelpers::YumRepoIni::Error
+      # configparser's read errors are uncaught in the module, so they
+      # surface as a module crash: a duplicate section/option, a line that
+      # is not `key = value`, or content before any [section].
+      PluginResult.module_crash(ex.message || "")
+    end
+
+    private def run_absent(name : String, path : String, check_mode : Bool) : PluginResult
+      repo = read_repo(path)
+      before = repo.dump
+      repo.remove_section(name)
+      after = repo.dump
+      changed = before != after
+
+      if changed && !check_mode
+        if failure = save_repo(repo, path)
+          return failure
+        end
+      end
+
+      attrs_changed, attrs_failure = apply_attributes(path, check_mode)
+      return attrs_failure if attrs_failure
+
+      repo_result(changed || attrs_changed, name, "absent", before, after, path)
+    end
+
+    private def run_present(name : String, path : String, check_mode : Bool) : PluginResult
+      # required_if checks PRESENCE (count_terms), so an explicit null
+      # satisfies it; the module body then skips that None value.
+      unless @params.has_key?("description")
+        return PluginResult.new(changed: false, failed: true,
+          msg: "state is present but all of the following are missing: description")
+      end
+      unless %w[baseurl mirrorlist metalink].any? { |key| @params.has_key?(key) }
+        return PluginResult.new(changed: false, failed: true,
+          msg: "state is present but any of the following are missing: baseurl, mirrorlist, metalink")
+      end
+
+      description = explicit_null_param?("description") ? nil : @params["description"]?
+      repo = read_repo(path)
+      before = repo.dump
+      repo.remove_section(name)
+      repo.add_section(name)
+      render_params(description).each { |key, value| repo.set(name, key, value) }
+      after = repo.dump
+      changed = before != after
+
+      if changed && !check_mode
+        if failure = save_repo(repo, path)
+          attach_add_deprecations(failure)
+          return failure
+        end
+      end
+
+      attrs_changed, attrs_failure = apply_attributes(path, check_mode)
+      if attrs_failure
+        attach_add_deprecations(attrs_failure)
+        return attrs_failure
+      end
+
+      result = repo_result(changed || attrs_changed, name, "present", before, after, path)
       attach_add_deprecations(result)
       result
+    end
+
+    # exit_json(changed=..., repo=name, state=..., diff=...) - the diff dict
+    # always carries before_header/after_header set to dest (Ansible's own
+    # unconditional diff build), and the callback adds the "before: "/
+    # "after: " prefixes when printing.
+    private def repo_result(changed : Bool, name : String, state : String, before : String, after : String,
+                            path : String) : PluginResult
+      PluginResult.new(changed: changed, failed: false, repo: name, state: state,
+        diff: header_first_diff(before, after, path, path), key_order: YUM_REPO_ORDER)
     end
 
     # The module's own deprecations for the dnf-irrelevant params, attached
@@ -249,7 +315,7 @@ module Krikri
     # run by the time anything after the reposdir check answers.
     private def attach_add_deprecations(result : PluginResult) : Nil
       texts = DEPRECATED_DNF_NOEFFECT_PARAMS.compact_map do |key|
-        next nil unless @params[key]? && !explicit_null_param?(key)
+        next nil unless param_given?(key)
         if key == "async"
           "'async' parameter is deprecated as it has been removed on systems supported by ansible-core. " \
           "This feature will be removed from module 'yum_repository' in ansible-core version 2.22."
@@ -275,137 +341,92 @@ module Krikri
       file.starts_with?("/") ? "#{file}.repo" : File.join(reposdir, "#{file}.repo")
     end
 
-    private def read_current(path : String) : String
-      File.exists?(path) ? File.read(path) : ""
+    # YumRepo.__init__ reads the file only `if os.path.isfile(dest)`, and
+    # configparser's read() swallows an OSError - an unreadable (or
+    # directory) dest parses as empty and only fails later, inside save().
+    private def read_repo(path : String) : PluginHelpers::YumRepoIni
+      return PluginHelpers::YumRepoIni.new(path) unless File.file?(path)
+
+      content = begin
+        File.read(path)
+      rescue
+        ""
+      end
+      PluginHelpers::YumRepoIni.parse(content, path)
     end
 
-    # ansible-core 2.19.11 yum_repository exits with a single
-    # `exit_json(changed=changed, repo=name, state=state, diff=diff)`
-    # (live-verified, check mode, register + to_json): the diff is a
-    # {before_header, before, after_header, after} dict built from the
-    # configparser dump UNCONDITIONALLY - not diff-mode-gated - so the
-    # registered shape is [changed, repo, state, diff, failed] on both
-    # the changed and unchanged paths. No msg key (the "" msg here was
-    # krikri's own; an exit_json never carries one).
-    private YUM_REPO_ORDER = %w[changed repo state diff]
+    # The keys the section is rebuilt from, in configparser's insertion
+    # order for add(): every explicitly-given parameter, sorted by key
+    # (real iterates sorted(params.items())). An explicit null is skipped
+    # by add()'s `if value is None: continue`.
+    private def render_params(description : String?) : Array({String, String})
+      values = {} of String => String
+      values["name"] = description if description
 
-    private def remove_repo(name : String, path : String, check_mode : Bool) : PluginResult
-      current = read_current(path)
-      unless current.includes?("[#{name}]")
-        return PluginResult.new(changed: false, failed: false, repo: name, state: "absent",
-          diff: header_first_diff(current, "", path, path), key_order: YUM_REPO_ORDER)
-      end
-
-      File.delete?(path) unless check_mode
-      PluginResult.new(changed: true, failed: false, repo: name, state: "absent",
-        diff: header_first_diff(current, "", path, path), key_order: YUM_REPO_ORDER)
-    end
-
-    private def write_repo(name : String, description : String, path : String, check_mode : Bool) : PluginResult
-      desired = render_section(name, description)
-      current = read_current(path)
-      merged = merge_section(current, name, desired)
-      # Compare whole file to whole file, not whole file to this task's
-      # own section alone - with multiple sections in one file the old
-      # whole-file-vs-single-section comparison could never converge.
-      changed = merged != current
-
-      # Check mode only predicts: real ansible reports the same
-      # changed/diff result while leaving the .repo file untouched.
-      if changed && !check_mode
-        Dir.mkdir_p(File.dirname(path))
-        write_file(path, merged)
-        apply_owner_group_mode(path, @params["owner"]?, @params["group"]?, @params["mode"]?)
-      end
-
-      # The module's diff dict always carries before_header/after_header
-      # keys (set to dest), and Ansible's callback prefixes every header
-      # carried under such a key with "before: "/"after: " - same
-      # convention copy.cr already uses for its own headers.
-      PluginResult.new(changed: changed, failed: false, repo: name, state: "present",
-        diff: header_first_diff(current, merged, path, path), key_order: YUM_REPO_ORDER)
-    end
-
-    # Ansible's own yum_repository runs Python's configparser over
-    # the whole existing .repo file and rewrites just the one [name]
-    # section the task is about, so every other section in the file
-    # survives untouched (round900982 jaredledvina.sensu_go_ansible: two
-    # tasks sharing one `file:` made the old write-the-whole-file path
-    # drop the first task's section on every run). Sections other than
-    # the task's own are preserved byte-for-byte; the rendered section
-    # replaces its exact [name] block or is appended at the end with
-    # configparser's own blank-line separation (real output verified
-    # live: each section followed by exactly one blank line, the file
-    # ending with one too).
-    private def merge_section(current : String, name : String, desired : String) : String
-      return desired if current.empty?
-
-      lines = current.split("\n")
-      header = "[#{name}]"
-      starts = (0...lines.size).select { |idx| section_header?(lines[idx]) }
-      target = starts.index { |idx| lines[idx].rstrip == header }
-
-      if target
-        block_start = starts[target]
-        # A section block runs to the next [header] (or EOF); a
-        # non-final block's trailing blank line is the separator
-        # configparser puts between sections, so the replacement keeps
-        # exactly one instead of accumulating an extra on every rewrite.
-        block_end = target + 1 == starts.size ? lines.size - 1 : starts[target + 1] - 1
-        replacement = block_end == lines.size - 1 ? desired.split("\n") : desired.split("\n")[0..-2]
-        (lines[0...block_start] + replacement + lines[(block_end + 1)..]).join("\n")
-      else
-        stripped = current.rstrip("\n")
-        stripped.empty? ? desired : stripped + "\n\n" + desired
-      end
-    end
-
-    private def section_header?(line : String) : Bool
-      line.starts_with?("[") && line.rstrip.ends_with?("]")
-    end
-
-    private def render_section(name : String, description : String) : String
-      lines = {"name" => description} of String => String
-
-      STR_KEYS.each do |key|
-        if value = @params[key]?
-          lines[key] = value
-        end
-      end
-
-      BOOL_KEYS.each do |key|
-        if value = @params[key]?
-          lines[key] = true?(value) ? "1" : "0"
-        end
-      end
-
+      STR_KEYS.each { |key| values[key] = @params[key] if param_given?(key) }
+      BOOL_KEYS.each { |key| values[key] = true?(@params[key]?) ? "1" : "0" if param_given?(key) }
       LIST_KEYS.each do |key|
-        if value = @params[key]?
-          lines[key] = value.split(",").map(&.strip).reject(&.empty?).join(" ")
-        end
+        values[key] = @params[key].split(",").map(&.strip).reject(&.empty?).join(" ") if param_given?(key)
       end
-
       NEWLINE_LIST_KEYS.each do |key|
-        if value = @params[key]?
-          # Python's configparser (what Ansible's own module uses to
-          # write the file) renders a multi-line value as a tab-indented
-          # continuation line, not a bare embedded newline - verified
-          # directly against real configparser output, not assumed:
-          # "baseurl = http://a\n\thttp://b\n", not "...a\nhttp://b\n".
-          lines[key] = value.split(",").map(&.strip).reject(&.empty?).join("\n\t")
-        end
+        values[key] = @params[key].split(",").map(&.strip).reject(&.empty?).join("\n") if param_given?(key)
       end
 
-      String.build do |str|
-        str << "[#{name}]\n"
-        lines.keys.to_a.sort!.each { |key| str << "#{key} = #{lines[key]}\n" }
-        str << "\n"
+      values.keys.sort!.map { |key| {key, values[key]} }
+    end
+
+    # YumRepo.save(): the whole file is written back unless no sections are
+    # left, in which case the file is removed. Both failures are fail_json
+    # with details=to_native(ex) - only the write branch passes
+    # exception=ex, so only its [ERROR] block carries the OSError text.
+    private def save_repo(repo : PluginHelpers::YumRepoIni, path : String) : PluginResult?
+      return remove_empty_repo(path) if repo.sections.empty?
+
+      begin
+        write_file(path, repo.content)
+      rescue ex : File::Error
+        message = "Problems handling file '#{path}'."
+        detail = python_os_error(ex, path)
+        return PluginResult.new(changed: false, failed: true, msg: message, details: detail,
+          _ansible_error_detail: "#{message.rstrip(". ")}: #{detail}")
+      end
+      nil
+    end
+
+    private def remove_empty_repo(path : String) : PluginResult?
+      begin
+        File.delete(path)
+      rescue ex : File::Error
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Cannot remove empty repo file #{path}.", details: python_os_error(ex, path))
+      end
+      nil
+    end
+
+    # Python's str(OSError) for a str path: "[Errno 13] Permission denied:
+    # '<path>'".
+    private def python_os_error(ex : File::Error, path : String) : String
+      if errno = ex.os_error
+        "[Errno #{errno.value}] #{errno.message}: '#{path}'"
+      else
+        ex.message || "OSError"
       end
     end
 
+    # Real runs set_fs_attributes_if_different on an existing dest whatever
+    # the content comparison said, and in check mode it still REPORTS a
+    # drifted mode/owner/group as changed (without applying it).
+    private def apply_attributes(path : String, check_mode : Bool) : {Bool, PluginResult?}
+      return {false, nil} unless File.file?(path)
+
+      apply_file_attrs(path, check_mode, report_in_check_mode: true)
+    end
+
+    # Real writes with open(dest, 'w'), so a fresh file gets 0666 & ~umask -
+    # NOT Crystal's File.write default of a hard-coded 0644.
     private def write_file(path : String, content : String) : Nil
       if local_connection?
-        File.write(path, content)
+        File.write(path, content, 0o666)
       else
         tmp = File.tempname
         File.write(tmp, content)

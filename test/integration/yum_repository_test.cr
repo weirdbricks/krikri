@@ -554,4 +554,235 @@ describe "yum_repository plugin" do
     })
     nulled["_ansible_core_deprecations"]?.must_be_nil
   end
+
+  # Issue #2580: real ansible compares configparser's SORTED dump of the file
+  # before and after the rewrite, not the raw bytes - so a hand-edited file
+  # whose values already match is an unchanged ok and is never rewritten
+  # (comments, spacing and key order included).
+  it "leaves a hand-edited file byte-for-byte alone and reports changed: false when its values match" do
+    original = "# managed by hand\n[hand]\nname=Hand edited\nbaseurl=https://hand.example.invalid/\ngpgcheck=0\n# trailing note\n"
+    File.write(repo_path("hand"), original)
+
+    result = PluginSpecHelper.run("yum_repository", {
+      "name"        => "hand",
+      "description" => "Hand edited",
+      "baseurl"     => "https://hand.example.invalid/",
+      "gpgcheck"    => "false",
+      "reposdir"    => repo_dir,
+    })
+
+    result["changed"].as_bool.must_equal(false)
+    File.read(repo_path("hand")).must_equal(original)
+  end
+
+  # Issue #2580: YumRepo.dump (what the module registers as `diff` and prints
+  # under --diff) sorts sections and keys, separates them with one blank line
+  # and renders a multi-line value with a BARE newline - the tab-indented
+  # continuation is only in configparser's writer output.
+  it "sorts the diff payload and renders a multi-value baseurl without the file's tab" do
+    result = PluginSpecHelper.run("yum_repository", {
+      "name"        => "difflist",
+      "description" => "d",
+      "baseurl"     => "https://a.example.com,https://b.example.com",
+      "reposdir"    => repo_dir,
+    })
+
+    result["diff"].as_h["after"].as_s.must_equal(
+      "[difflist]\nbaseurl = https://a.example.com\nhttps://b.example.com\nname = d\n\n"
+    )
+    File.read(repo_path("difflist")).must_include("baseurl = https://a.example.com\n\thttps://b.example.com\n")
+  end
+
+  # Issue #2580: configparser's add() removes and re-adds the touched section,
+  # so in a shared file it moves to the END (the untouched sections keep their
+  # own order).
+  it "moves a re-touched section to the end of its file" do
+    File.write(repo_path("order"),
+      "[one]\nbaseurl = https://one.example.com\nname = One\n\n" \
+      "[two]\nbaseurl = https://two.example.com\nname = Two\n\n")
+
+    PluginSpecHelper.run("yum_repository", {
+      "name"        => "one",
+      "description" => "One changed",
+      "baseurl"     => "https://one2.example.com",
+      "file"        => "order",
+      "reposdir"    => repo_dir,
+    })
+
+    File.read(repo_path("order")).must_equal(
+      "[two]\nbaseurl = https://two.example.com\nname = Two\n\n" \
+      "[one]\nbaseurl = https://one2.example.com\nname = One changed\n\n"
+    )
+  end
+
+  # Issue #2580: state=absent removes only its section; the file survives while
+  # another section is left in it.
+  it "removes only its own section on state: absent" do
+    File.write(repo_path("multi"),
+      "[one]\nbaseurl = https://one.example.com\nname = One\n\n" \
+      "[two]\nbaseurl = https://two.example.com\nname = Two\n\n")
+
+    result = PluginSpecHelper.run("yum_repository", {
+      "name" => "one", "file" => "multi", "state" => "absent", "reposdir" => repo_dir,
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(repo_path("multi")).must_equal("[two]\nbaseurl = https://two.example.com\nname = Two\n\n")
+  end
+
+  # Issue #2580: add() skips every None value before it reaches configparser,
+  # so an explicit null is never written as `gpgcheck = 0` or `gpgkey = `.
+  it "skips explicitly-null option values instead of writing empty or 0" do
+    result = PluginSpecHelper.run_raw("yum_repository", {
+      "name"        => JSON::Any.new("nulls"),
+      "description" => JSON::Any.new("d"),
+      "baseurl"     => JSON::Any.new("https://example.com"),
+      "gpgkey"      => JSON::Any.new(nil),
+      "gpgcheck"    => JSON::Any.new(nil),
+      "exclude"     => JSON::Any.new(nil),
+      "reposdir"    => JSON::Any.new(repo_dir),
+    })
+
+    result["changed"].as_bool.must_equal(true)
+    File.read(repo_path("nulls")).must_equal("[nulls]\nbaseurl = https://example.com\nname = d\n\n")
+  end
+
+  # Issue #2580: `if (file := yum_repo_params.pop("file")) is None` - an
+  # explicit null falls back to name, exactly like an omitted file:.
+  it "falls back to name when file: is an explicit null" do
+    PluginSpecHelper.run_raw("yum_repository", {
+      "name"        => JSON::Any.new("nullfile"),
+      "description" => JSON::Any.new("d"),
+      "baseurl"     => JSON::Any.new("https://example.com"),
+      "file"        => JSON::Any.new(nil),
+      "reposdir"    => JSON::Any.new(repo_dir),
+    })
+
+    File.exists?(repo_path("nullfile")).must_equal(true)
+    File.exists?(File.join(repo_dir, ".repo")).must_equal(false)
+  end
+
+  # Issue #2580: set_fs_attributes_if_different runs on an existing dest even
+  # when the content already matched, so a mode: difference is its own
+  # changed: true.
+  it "reports a mode-only difference as changed and applies it" do
+    params = {
+      "name" => "modetest", "description" => "d", "baseurl" => "https://example.com", "reposdir" => repo_dir,
+    }
+    PluginSpecHelper.run("yum_repository", params)
+    File.chmod(repo_path("modetest"), 0o600)
+
+    result = PluginSpecHelper.run("yum_repository", params.merge({"mode" => "0640"}))
+
+    result["changed"].as_bool.must_equal(true)
+    (File.info(repo_path("modetest")).permissions.value & 0o777).must_equal(0o640)
+  end
+
+  # ... and under --check it still REPORTS the drift, without applying it.
+  it "reports a mode drift under check mode without applying it" do
+    params = {
+      "name" => "modecheck", "description" => "d", "baseurl" => "https://example.com", "mode" => "0640", "reposdir" => repo_dir,
+    }
+    PluginSpecHelper.run("yum_repository", params)
+    File.chmod(repo_path("modecheck"), 0o644)
+
+    result = PluginSpecHelper.run("yum_repository", params.merge({
+      "mode"                => "0600",
+      "_ansible_check_mode" => "true",
+    }))
+
+    result["changed"].as_bool.must_equal(true)
+    (File.info(repo_path("modecheck")).permissions.value & 0o777).must_equal(0o644)
+  end
+
+  # Issue #2580: real writes with open(dest, 'w'), so a fresh file gets
+  # 0666 & ~umask - not a hard-coded 0644.
+  it "creates the .repo file with 0666 & ~umask" do
+    PluginSpecHelper.run("yum_repository", {
+      "name" => "umasktest", "description" => "d", "baseurl" => "https://example.com", "reposdir" => repo_dir,
+    }, umask: 0o077)
+
+    (File.info(repo_path("umasktest")).permissions.value & 0o777).must_equal(0o600)
+  end
+
+  # Issue #2580: save() wraps the open() failure in fail_json(msg=...,
+  # details=str(ex), exception=ex) - it never creates the missing parent
+  # directory, and the [ERROR] block carries "<msg>: <errno>".
+  it "fails with real's Problems handling file shape when the dest parent is missing" do
+    dest = File.join(repo_dir, "sub/parentless.repo")
+    result = PluginSpecHelper.run("yum_repository", {
+      "name"        => "parentless",
+      "description" => "d",
+      "baseurl"     => "https://example.com",
+      "file"        => "sub/parentless",
+      "reposdir"    => repo_dir,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("Problems handling file '#{dest}'.")
+    result["details"].as_s.must_equal("[Errno 2] No such file or directory: '#{dest}'")
+    result["_ansible_error_detail"].as_s.must_equal("Problems handling file '#{dest}': [Errno 2] No such file or directory: '#{dest}'")
+    File.exists?(File.join(repo_dir, "sub")).must_equal(false)
+  end
+
+  # Issue #2580: configparser's read errors are uncaught in the module, so they
+  # surface as the module-crash shape ("Task failed: Module failed: <str(ex)>").
+  it "crashes with configparser's duplicate-section wording" do
+    File.write(repo_path("dup"), "[dup]\nname = D\n\n[dup]\nname = D2\n")
+
+    result = PluginSpecHelper.run("yum_repository", {
+      "name" => "dup", "description" => "d", "baseurl" => "https://example.com", "reposdir" => repo_dir,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: While reading from '#{repo_path("dup")}' [line  4]: section 'dup' already exists"
+    )
+  end
+
+  it "crashes with configparser's parsing-error wording for a malformed line" do
+    File.write(repo_path("bad"), "not a section\nfoo\n")
+
+    result = PluginSpecHelper.run("yum_repository", {
+      "name" => "bad", "description" => "d", "baseurl" => "https://example.com", "reposdir" => repo_dir,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal(
+      "Task failed: Module failed: File contains no section headers.\n" \
+      "file: '#{repo_path("bad")}', line: 1\n'not a section\\n'"
+    )
+  end
+
+  # Issue #2580: set_mode_if_different resolves a symbolic mode against the
+  # current bits, so `u+x` on an already-executable file is an unchanged ok
+  # while it is a change (and a chmod) on a plain 0644 one.
+  it "reports a symbolic mode change only when the resolved bits differ" do
+    params = {
+      "name" => "symmode", "description" => "d", "baseurl" => "https://example.com", "reposdir" => repo_dir,
+    }
+    PluginSpecHelper.run("yum_repository", params)
+    File.chmod(repo_path("symmode"), 0o644)
+
+    applied = PluginSpecHelper.run("yum_repository", params.merge({"mode" => "u+x"}))
+    applied["changed"].as_bool.must_equal(true)
+    (File.info(repo_path("symmode")).permissions.value & 0o777).must_equal(0o744)
+
+    repeated = PluginSpecHelper.run("yum_repository", params.merge({"mode" => "u+x"}))
+    repeated["changed"].as_bool.must_equal(false)
+  end
+
+  # Issue #2580: an unparseable symbolic clause is fail_json(msg='mode must be
+  # in octal or symbolic form', details='bad symbolic permission for mode:
+  # <clause>') - never a silent chmod(1) failure.
+  it "fails with real's invalid-symbolic-mode shape" do
+    result = PluginSpecHelper.run("yum_repository", {
+      "name" => "badmode", "description" => "d", "baseurl" => "https://example.com",
+      "mode" => "bogus", "reposdir" => repo_dir,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("mode must be in octal or symbolic form")
+    result["details"].as_s.must_equal("bad symbolic permission for mode: bogus")
+  end
 end
