@@ -1,0 +1,44 @@
+
+PLAY [local] *******************************************************************
+
+TASK [Relative requirements resolve against pip's working directory] ***********
+[ERROR]: Task failed: Module failed: 
+:stderr: ERROR: Could not open requirements file: [Errno 2] No such file or directory: 'reqs.txt'
+
+Origin: <WORK>/playbook.yml:13:7
+
+11   gather_facts: false
+12   tasks:
+13     - name: Relative requirements resolve against pip's working directory
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": ["<WORK>/venv-relative-reqs/bin/pip3", "install", "-r", "reqs.txt"], "msg": "\n:stderr: ERROR: Could not open requirements file: [Errno 2] No such file or directory: 'reqs.txt'\n"}
+...ignoring
+
+TASK [Create the chdir target] *************************************************
+changed: [localhost]
+
+TASK [A relative virtualenv lands under chdir] *********************************
+changed: [localhost]
+
+TASK [Stage a virtualenv whose bin directory carries no pip] *******************
+changed: [localhost]
+
+TASK [Materialize its activate script] *****************************************
+changed: [localhost]
+
+TASK [A virtualenv without pip fails before pip runs] **************************
+[ERROR]: Task failed: Module failed: Unable to find pip in the virtualenv, <WORK>/venv-without-pip, under any of these names: pip3, pip. Make sure pip is present in the virtualenv.
+Origin: <WORK>/playbook.yml:45:7
+
+43         content: ""
+44
+45     - name: A virtualenv without pip fails before pip runs
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unable to find pip in the virtualenv, <WORK>/venv-without-pip, under any of these names: pip3, pip. Make sure pip is present in the virtualenv."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=6    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

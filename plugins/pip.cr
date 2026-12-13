@@ -34,7 +34,9 @@ module Krikri
   # - executable: which pip binary to use when NOT using a virtualenv
   #   (default: "pip3") - mutually exclusive with virtualenv:
   # - extra_args: appended verbatim to the pip command line
-  # - chdir: run pip from this directory
+  # - chdir: run pip from this directory (pip.py's cwd for every pip
+  #   command, defaulting to tempfile.gettempdir() when omitted - which a
+  #   relative virtualenv: is resolved against too)
   # - requirements: install from a requirements.txt file instead of a
   #   single name: - mutually exclusive with name:
   # - virtualenv_command: command used to create a new virtualenv
@@ -280,8 +282,44 @@ module Krikri
     # literal "~" path that never exists on disk, so the existence probe
     # wrongly reports the venv missing and check mode answers changed where
     # Ansible answers ok (issue #954).
+    #
+    # pip.py's main() then folds a given chdir: into a RELATIVE virtualenv
+    # before it creates or probes anything (`if env and chdir: env =
+    # os.path.join(chdir, env)`), so `chdir: /srv/app` with
+    # `virtualenv: venv` is /srv/app/venv - not a venv beside the playbook,
+    # which is where krikri used to put it before running pip from chdir
+    # and failing to find its own pip (issue #2585).
     private def virtualenv_path : String?
-      @params["virtualenv"]?.try { |venv| expand_tilde(venv) }
+      venv = @params["virtualenv"]?.try { |value| expand_tilde(value) }
+      return nil unless venv
+
+      chdir = given_chdir
+      return venv unless chdir && !chdir.empty? && !venv.starts_with?('/')
+
+      File.join(chdir, venv)
+    end
+
+    # The task's chdir: as pip.py's type=path parameter hands it to main()
+    # (tilde expanded), or nil when the task gave none.
+    private def given_chdir : String?
+      @params["chdir"]?.try { |chdir| expand_tilde(chdir) }
+    end
+
+    # The directory pip.py runs pip from, or nil when it leaves the cwd
+    # alone. `if chdir is None: chdir = tempfile.gettempdir()`, and every
+    # module.run_command(cwd=chdir) in pip.py, so a RELATIVE path pip is
+    # handed (a requirements: file, say) resolves against the task's chdir
+    # or /tmp - never against the playbook directory krikri itself runs in.
+    # krikri happily read a relative requirements file from the playbook
+    # dir where real ansible failed to open it under /tmp (issue #2585's
+    # kpg "Module failed:" signature). An explicitly EMPTY chdir: is not
+    # None - python truthiness again - so it stays "", which run_command
+    # ignores because os.path.isdir("") is false.
+    private def pip_working_directory : String?
+      chdir = @params["chdir"]?
+      return nil if chdir && chdir.empty?
+
+      chdir ? expand_tilde(chdir) : Dir.tempdir
     end
 
     # The per-state action pip.py dispatches through its state_map, after
@@ -1254,8 +1292,9 @@ module Krikri
     \z/ix
 
     # Resolves the venv (creating it if needed) or the system pip
-    # executable. Returns a PluginResult only on failure (venv creation
-    # error), so callers can `return pip_bin if pip_bin.is_a?(PluginResult)`.
+    # executable. Returns a PluginResult on failure (venv creation error,
+    # or a virtualenv that carries no usable pip), so callers can
+    # `return pip_bin if pip_bin.is_a?(PluginResult)`.
     private def resolve_pip_binary : String | PluginResult
       if venv = virtualenv_path
         # Ansible keys venv creation on bin/activate, not the directory: a
@@ -1276,14 +1315,30 @@ module Krikri
         # task recorded cmd ["/venv_apps/bui/bin/pip3", ...] where krikri
         # ran .../bin/pip, which also changed pip's own "To update, run:
         # ..." stderr notice wording (issue #794).
-        if remote_file_exists?("#{venv}/bin/pip3")
-          "#{venv}/bin/pip3"
+        #
+        # The candidates are probed RELATIVE to the module's own cwd, like
+        # _get_pip's os.path.exists - which is why a relative virtualenv
+        # created under the tempdir never resolves. A venv with a
+        # bin/activate but no usable pip (--without-pip, a failed
+        # bootstrap, a staged empty venv) fails with real's own wording
+        # instead of running a missing binary.
+        if found = ["#{venv}/bin/pip3", "#{venv}/bin/pip"].find { |candidate| venv_pip_candidate?(candidate) }
+          found
         else
-          "#{venv}/bin/pip"
+          PluginResult.new(changed: false, failed: true,
+            msg: "Unable to find pip in the virtualenv, #{venv}, under any of these names: pip3, pip. " \
+                 "Make sure pip is present in the virtualenv.")
         end
       else
         discover_system_pip
       end
+    end
+
+    # pip.py's `os.path.exists(candidate) and is_executable(candidate)` for
+    # one of the virtualenv branch's pip candidates.
+    private def venv_pip_candidate?(candidate : String) : Bool
+      quoted = shell_single_quote(candidate)
+      remote_exec("test -f #{quoted} -a -x #{quoted}")[:exit_code] == 0
     end
 
     # Creates the virtualenv at `venv` using virtualenv_command:, or
@@ -1338,7 +1393,10 @@ module Krikri
       end
 
       parts << venv
-      result = remote_exec(parts.map { |part| Shell.single_quote(part) }.join(" "))
+      # setup_virtualenv runs its command with the same cwd=chdir every
+      # later pip command gets, so a relative venv path lands under the
+      # task's chdir (or /tmp) rather than beside the playbook.
+      result = remote_exec(with_chdir(parts.map { |part| Shell.single_quote(part) }.join(" ")))
       unless result[:exit_code] == 0
         # Ansible's setup_virtualenv fails via _fail, which reports the
         # venv command's own argv and joins BOTH output streams ("stdout:
@@ -1394,14 +1452,15 @@ module Krikri
       m_value == "venv"
     end
 
+    # Runs one pip command from pip.py's own working directory (see
+    # #pip_working_directory). Ansible's run_command only honors cwd when
+    # it is an existing directory, hence the guard around the cd.
     private def with_chdir(command : String) : String
-      if chdir = @params["chdir"]?
-        # Ansible's run_command only honors cwd when it is an existing directory
-        quoted = shell_single_quote(expand_tilde(chdir))
-        "{ [ ! -d #{quoted} ] || cd #{quoted}; } && #{command}"
-      else
-        command
-      end
+      dir = pip_working_directory
+      return command unless dir
+
+      quoted = shell_single_quote(dir)
+      "{ [ ! -d #{quoted} ] || cd #{quoted}; } && #{command}"
     end
 
     # `pip show` only understands a bare distribution name - a PEP 508
