@@ -11,9 +11,10 @@ require "file_utils"
 # and failed the play - only when the inventory was not adjacent to the
 # playbooks, which is why every `connection: local` minimal repro with
 # the files beside each other passed. Ansible loads BOTH trees
-# (live-verified against ansible-core 2.19.11): a same-key conflict
-# resolves to the PLAYBOOK side, and inline inventory host vars still
-# outrank every vars file.
+# (live-verified against ansible-core 2.21.6): a same-key conflict between
+# the two group_vars trees resolves to the PLAYBOOK side, while an inline
+# inventory host var still outranks both group_vars layers (it does not
+# outrank a host_vars file - issue #2711).
 private PROJECT_ROOT = File.expand_path("../..", __DIR__)
 private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 

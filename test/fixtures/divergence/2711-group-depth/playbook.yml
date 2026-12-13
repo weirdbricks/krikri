@@ -1,0 +1,9 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: deeper group file beats its parent
+      ansible.builtin.debug:
+        var: v_depth
+    - name: group_vars/all still fills keys no group file defines
+      ansible.builtin.debug:
+        var: v_all

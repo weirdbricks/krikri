@@ -412,13 +412,15 @@ module Krikri
     # run - real warns per source and carries on with the rest.
     #
     # The per-source parses DEFER their group_vars/host_vars and inline
-    # group-var application, and those passes run here ONCE over the
-    # merged inventory. Applying them per source would bake an earlier
-    # source's group var into its own hosts before a later source's value
-    # could win, and would keep a group_vars file from reaching hosts
-    # declared in another source. File-tree vars keep ansible's source
-    # order (a later source's file beats an earlier one's) and the
-    # playbook's own tree still outranks every inventory-side tree.
+    # group-var application, and the full precedence pass runs here ONCE
+    # over the merged inventory (see apply_inventory_vars). Applying them
+    # per source would bake an earlier source's group var into its own
+    # hosts before a later source's value could win, and would keep a
+    # group_vars file from reaching hosts declared in another source.
+    # Within one layer a later source's file beats an earlier one's; the
+    # playbook tree is simply the last tree in the inventory group_vars
+    # and host_vars layers, so it does NOT outrank an inventory host_vars
+    # file (issue #2711).
     def self.parse_sources(sources : Array(String), playbook_dir : String? = nil) : {Inventory, Array(FailedInventorySource)}
       merged = Inventory.new
       failures = [] of FailedInventorySource
@@ -433,22 +435,7 @@ module Krikri
         end
       end
 
-      inventory_applied = Hash(String, Set(String)).new
-      adjacent_dirs.compact.each do |dir|
-        tree_applied = Hash(String, Set(String)).new
-        # A copy, because apply_vars_file consumes an override key once a
-        # file writes it: within ONE tree host_vars has to keep beating
-        # group_vars, while a LATER source's tree still overrides the key.
-        apply_adjacent_vars(merged, dir, tree_applied, inventory_applied.transform_values(&.dup))
-        tree_applied.each do |host_name, keys|
-          (inventory_applied[host_name] ||= Set(String).new).concat(keys)
-        end
-      end
-      if dir = playbook_dir
-        apply_adjacent_vars(merged, dir, nil, inventory_applied.transform_values(&.dup))
-      end
-
-      apply_group_vars(merged)
+      apply_inventory_vars(merged, adjacent_dirs, playbook_dir)
       # Custom vars plugins see every source's own directory, once, after
       # the merge - the same single pass a one-source inventory gets.
       PythonVarsRunner.apply(merged, sources, playbook_dir)
@@ -506,10 +493,12 @@ module Krikri
     # (IGNORED_INVENTORY_EXTENSIONS), hidden files and nested
     # directories are skipped, as they are there.
     #
-    # Group vars are re-applied AFTER the merge, not just per file: an
-    # `[all:vars]` block in one file has to reach hosts defined in
-    # another (verified against Ansible), and each file's own
-    # parse only ever saw its own hosts.
+    # Every file is parsed with its own group_vars/host_vars and inline
+    # group-var passes DEFERRED, then the precedence pass runs once over the
+    # merged inventory: an `[all:vars]` block in one file has to reach hosts
+    # defined in another, and a group whose membership (or a child's) is
+    # declared in a different file must see those hosts (verified against
+    # Ansible).
     def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       merged = Inventory.new
 
@@ -548,29 +537,20 @@ module Krikri
           next
         end
 
-        merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map, defer_vars) : parse_source(source, playbook_dir, defer_vars))
+        merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map, defer_vars: true) : parse_source(source, playbook_dir, defer_vars: true))
       end
 
-      # `constructed` transforms read hosts' vars, so the inline group vars
-      # have to be in place first; the deferred path (see #parse_sources)
-      # has not applied anything yet.
-      apply_group_vars(merged) if defer_vars && !deferred_constructed.empty?
-      deferred_constructed.each do |(source, doc)|
-        InventoryPlugins.apply_constructed_options(merged, doc)
-      end
-
-      unless defer_vars
-        # The per-source parses above each applied their own adjacent
-        # group_vars/host_vars - before any OTHER source existed. That is
-        # too early for a group whose membership (or a child's) is declared
-        # in a different file: group_vars/prod.yml applied to an empty
-        # `prod` group when 00-web.ini was parsed, and never saw web1 even
-        # though 01-prod.ini put web under prod. Re-run the pass over the
-        # merged inventory so every file's group_vars reaches every host it
-        # now covers (set-if-absent keeps the already-applied precedence).
-        load_group_and_host_vars(merged, path, playbook_dir)
+      unless deferred_constructed.empty?
+        before = snapshot_host_vars(merged)
         apply_group_vars(merged)
+        after_groups = snapshot_host_vars(merged)
+        deferred_constructed.each do |(source, doc)|
+          InventoryPlugins.apply_constructed_options(merged, doc)
+        end
+        restore_constructed_layer(merged, before, after_groups)
       end
+
+      load_group_and_host_vars(merged, path, playbook_dir) unless defer_vars
       merged
     end
 
@@ -652,7 +632,6 @@ module Krikri
       # `ansible-playbook -i localhost, play.yml` shape).
       unless defer_vars
         load_group_and_host_vars(inventory, nil, playbook_dir)
-        apply_group_vars(inventory)
       end
 
       inventory
@@ -711,7 +690,6 @@ module Krikri
 
       unless defer_vars
         load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-        apply_group_vars(inventory)
       end
 
       inventory
@@ -855,12 +833,11 @@ module Krikri
         end
       end
 
-      # group_vars/host_vars directory files, then the inventory's own
-      # inline [group:vars] sections - see load_group_and_host_vars for why
-      # that order matters.
+      # The whole precedence pass - inline [group:vars] sections,
+      # group_vars/host_vars files, then the inline host lines - see
+      # load_group_and_host_vars.
       unless defer_vars
         load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-        apply_group_vars(inventory)
       end
 
       inventory
@@ -901,12 +878,11 @@ module Krikri
         end
       end
 
-      # group_vars/host_vars directory files, then the inventory's own
-      # inline vars: blocks - see load_group_and_host_vars for why that
-      # order matters.
+      # The whole precedence pass - inline vars: blocks, group_vars/
+      # host_vars files, then the inline hosts: vars - see
+      # load_group_and_host_vars.
       unless defer_vars
         load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-        apply_group_vars(inventory)
       end
 
       inventory
@@ -1157,128 +1133,231 @@ module Krikri
       end
     end
 
-    # Load group_vars/*.yml and host_vars/*.yml from the directories
-    # adjacent to the inventory file AND, when known, the playbook's
-    # directory (Ansible checks both; the playbook side wins a
-    # same-key conflict between the two file trees - live-verified
-    # against ansible-core 2.19.11), and apply them to matching hosts.
+    # Apply every static-inventory variable layer to *inventory*, in
+    # ansible-core's documented precedence order (lowest first). Real's
+    # VariableManager combines `C.VARIABLE_PRECEDENCE` layers with
+    # combine_vars (a later layer overrides a key an earlier one set), then
+    # overlays the host's own vars and the two host_vars trees:
+    #
+    #   1. inline group vars on the implicit `all` group
+    #   2. inline group vars on every named group (deepest group last)
+    #   3. inventory-tree group_vars/all, per -i source in order
+    #   4. playbook-tree group_vars/all
+    #   5. inventory-tree group_vars/<group>, per source in order
+    #   6. playbook-tree group_vars/<group>
+    #   7. inline host vars (the inventory file/script host line)
+    #   8. inventory-tree host_vars/<host>, per source in order
+    #   9. playbook-tree host_vars/<host>
+    #
+    # The three inversions of issue #2711 all follow from this order: a
+    # host_vars file outranks an inline host line, an inventory host_vars
+    # file outranks a playbook group_vars file, and an inventory group_vars
+    # file outranks a playbook group_vars/all. The named-group file layers
+    # deliberately do NOT share one depth ranking across trees: real applies
+    # every inventory-tree named-group file, then every playbook-tree
+    # named-group file, so a shallower playbook group still beats a deeper
+    # inventory group (live-verified against 2.21.6). Within one tree the
+    # deeper group wins; a tie is broken by group name, later name winning.
+    #
     # Only a single group_vars/<name>.yml / host_vars/<name>.yml file per
-    # name is supported, not the directory-of-multiple-files style
-    # Ansible also allows (group_vars/<name>/*.yml) - the common case,
-    # not full parity.
-    #
-    # Applied host_vars/<host> -> group_vars/<group> -> group_vars/all
-    # order using set-if-absent (a host's vars already present - from an
-    # inline inventory host line, or a higher-precedence file already
-    # applied - are never overwritten), so the net precedence is: inline
-    # host vars > playbook host_vars file > playbook group_vars file >
-    # inventory host_vars file > inventory group_vars file > (afterward,
-    # in apply_group_vars) inline group vars. Ansible's actual
-    # precedence has host_vars files outrank inline host vars too, but
-    # group_vars/host_vars files and inline vars on the
-    # very same key is a rare enough combination that this simpler,
-    # documented approximation is a reasonable trade rather than
-    # threading a second "was this explicitly inline" flag through Host.
-    #
-    # The playbook side may only override keys that an INVENTORY-side
-    # vars file already applied - never inline host vars, and never a
-    # higher-precedence PLAYBOOK-side file (within the playbook tree the
-    # same set-if-absent host_vars > group > all order applies). Tracking
-    # which keys each tree's files applied is what lets the playbook pass
-    # punch through the inventory pass without re-opening the
-    # inline-vs-file ambiguity the comment above deliberately avoids.
+    # name is supported, not the directory-of-multiple-files style Ansible
+    # also allows (group_vars/<name>/*.yml, issue #2726).
     private def self.load_group_and_host_vars(inventory : Inventory, inventory_dir : String?, playbook_dir : String? = nil) : Nil
-      # host name -> keys set by that tree's vars files (nil for the
-      # playbook tree - its pass runs last and nothing needs to override it).
-      inventory_applied = Hash(String, Set(String)).new
-
-      if dir = inventory_dir
-        apply_adjacent_vars(inventory, dir, inventory_applied, override: nil)
-      end
-
-      if dir = playbook_dir
-        apply_adjacent_vars(inventory, dir, nil, override: inventory_applied)
-      end
+      apply_inventory_vars(inventory, [inventory_dir], playbook_dir)
     end
 
-    # One tree's group_vars/host_vars pass. *file_applied* collects (or,
-    # for the playbook tree, is nil) the keys this tree's files set per
-    # host; *override* names the keys the previous tree's files set,
-    # which this pass may replace (see load_group_and_host_vars).
-    private def self.apply_adjacent_vars(inventory : Inventory, dir : String, file_applied : Hash(String, Set(String))?, override : Hash(String, Set(String))?) : Nil
-      group_vars_dir = File.join(dir, "group_vars")
-      host_vars_dir = File.join(dir, "host_vars")
-
-      # Set-if-absent (apply_vars_file) means whichever of these runs
-      # *first* wins a given key, so highest-precedence goes first:
-      # host_vars/<hostname> > group_vars/<group> > group_vars/all.
-      inventory.hosts.each do |name, host|
-        apply_vars_file([host], File.join(host_vars_dir, name), file_applied, override)
+    # The full precedence pass over a merged inventory. *inventory_dirs*
+    # are the adjacent-vars directories of the `-i` sources in command-line
+    # order (nil for a host-list source); the playbook tree follows them.
+    private def self.apply_inventory_vars(inventory : Inventory, inventory_dirs : Array(String?), playbook_dir : String?) : Nil
+      # The inventory file/script's own host vars are already on each Host
+      # and belong at layer 7, above every group layer. Lift them off so
+      # the group layers below can fill their keys, then put them back.
+      inline_host_vars = snapshot_host_vars(inventory)
+      inventory.hosts.each_value do |host|
+        host.vars.clear
+        host.var_origins.clear
       end
 
-      # group_vars/<group>.yml must reach every host the group holds
-      # TRANSITIVELY, not just the ones declared directly under it:
-      # Ansible applies a group's vars file to the full :children tree, and
-      # the common real-inventory shape - a role-targeting parent group
-      # ([backend_nodes:children]) whose hosts all live in leaf groups -
-      # left that file applying to NOBODY, so every var it carried read
-      # "undefined" in any play targeting the parent group. (Found via a
-      # real two-play run whose group var failed exactly that way; the
-      # earlier delegate_facts: play beside it was coincidence, not cause -
-      # the trigger is purely the inventory shape.) Deeper (leaf) groups
-      # apply first - Ansible ranks a child group's vars above its
-      # parents', and set-if-absent gives the first-applied file the win;
-      # sorting by child depth (ties in inventory declaration order)
-      # encodes that without re-opening the inline-vs-file precedence.
-      apply_group_vars_files_by_depth(inventory, group_vars_dir, file_applied, override)
+      apply_inline_group_vars(inventory)
 
-      apply_vars_file(inventory.hosts.values, File.join(group_vars_dir, "all"), file_applied, override)
-    end
-
-    # One tree's group_vars/<group>.yml pass, leaf groups first.
-    # Ansible's own precedence here (ansible-core's VariableManager merges
-    # a host's groups deepest-first) makes the most-specific group's file
-    # win a same-key collision, which set-if-absent reproduces by applying
-    # in ascending child-depth order.
-    private def self.apply_group_vars_files_by_depth(inventory : Inventory, group_vars_dir : String, file_applied : Hash(String, Set(String))?, override : Hash(String, Set(String))?) : Nil
-      declaration_order = Hash(String, Int32).new
-      inventory.groups.keys.each_with_index { |group_name, index| declaration_order[group_name] = index }
-
-      ordered = inventory.groups.keys.reject { |name| name == "all" }
-      ordered = ordered.sort_by { |name| {group_depth(inventory, name), declaration_order[name]} }
-      ordered.each do |group_name|
-        apply_vars_file(inventory.hosts_in_group(group_name), File.join(group_vars_dir, group_name), file_applied, override)
+      dirs = inventory_dirs.compact
+      dirs.each { |source_dir| apply_all_group_vars_file(inventory, source_dir) }
+      if playbook_vars_dir = playbook_dir
+        apply_all_group_vars_file(inventory, playbook_vars_dir)
       end
+      dirs.each { |source_dir| apply_named_group_vars_files(inventory, source_dir) }
+      if playbook_vars_dir = playbook_dir
+        apply_named_group_vars_files(inventory, playbook_vars_dir)
+      end
+
+      restore_host_vars(inventory, inline_host_vars)
+
+      dirs.each { |source_dir| apply_host_vars_files(inventory, source_dir) }
+      if playbook_vars_dir = playbook_dir
+        apply_host_vars_files(inventory, playbook_vars_dir)
+      end
+
+      sync_host_connection_vars(inventory)
     end
 
-    # How many levels of :children sit below *group_name* (a leaf group is
-    # 0, its parent 1, ...). Cycles, which a malformed inventory can write,
-    # terminate via the visited set.
-    private def self.group_depth(inventory : Inventory, group_name : String) : Int32
-      depth = 0
-      frontier = [group_name]
-      seen = Set(String).new
-      until frontier.empty?
-        next_frontier = [] of String
-        frontier.each do |current|
-          next unless seen.add?(current)
-          group = inventory.groups[current]?
-          group.try { |grp| next_frontier.concat(grp.children) }
+    # Layers 1 and 2: the inline vars a source declares on its groups.
+    # ansible merges `all`'s vars first, then every named group the host
+    # belongs to sorted by (depth, name), so a deeper group - and, at equal
+    # depth, the alphabetically later one - has the last word.
+    private def self.apply_inline_group_vars(inventory : Inventory) : Nil
+      if all_group = inventory.groups["all"]?
+        inventory.hosts.each_value { |host| apply_group_vars_to_host(all_group, host) }
+      end
+
+      ordered_group_names(inventory).each do |group_name|
+        group = inventory.groups[group_name]
+        inventory.hosts_in_group(group_name).each do |host|
+          apply_group_vars_to_host(group, host)
         end
-        depth += 1
-        frontier = next_frontier
       end
-      depth - 1
     end
 
-    # Load base_path.yml (or .yaml) if it exists and apply its top-level
-    # keys to every given host, skipping any key the host already has -
-    # see load_group_and_host_vars for the precedence this establishes.
-    # A key this host's entry in *override* (the previous tree's
-    # file-applied set) contains is replaced despite being present;
-    # *applied* (when non-nil) records the keys this file sets per host
-    # so a later tree can do the same.
-    private def self.apply_vars_file(hosts : Array(Host), base_path : String, applied : Hash(String, Set(String))? = nil, override : Hash(String, Set(String))? = nil) : Nil
+    # Layer 3/4: group_vars/all.yml from one directory tree. The callers
+    # run inventory sources first (in order), then the playbook tree, so a
+    # later source wins within the inventory layer and the playbook layer
+    # wins over all of them.
+    private def self.apply_all_group_vars_file(inventory : Inventory, dir : String) : Nil
+      apply_vars_file(inventory.hosts.values, File.join(dir, "group_vars", "all"))
+    end
+
+    # Layer 5/6: group_vars/<group>.yml from one directory tree. Sources
+    # run first and the playbook tree last, so every playbook named-group
+    # file outranks every inventory one. Within a tree the sorted order
+    # makes the deeper (or alphabetically later) group win.
+    private def self.apply_named_group_vars_files(inventory : Inventory, dir : String) : Nil
+      group_vars_dir = File.join(dir, "group_vars")
+      ordered_group_names(inventory).each do |group_name|
+        apply_vars_file(inventory.hosts_in_group(group_name), File.join(group_vars_dir, group_name))
+      end
+    end
+
+    # Layer 8/9: host_vars/<host>.yml from one directory tree, a later
+    # source's tree winning and the playbook tree after every inventory one.
+    private def self.apply_host_vars_files(inventory : Inventory, dir : String) : Nil
+      host_vars_dir = File.join(dir, "host_vars")
+      inventory.hosts.each do |name, host|
+        apply_vars_file([host], File.join(host_vars_dir, name))
+      end
+    end
+
+    # Named groups in ansible's merge order: distance from `all` (a
+    # top-level group is 1, its child 2, ...) ascending, then group name
+    # ascending. combine_vars applies this list in order, so the last one
+    # written wins. ansible_group_priority is not modeled.
+    private def self.ordered_group_names(inventory : Inventory) : Array(String)
+      depths = group_depths(inventory)
+      names = inventory.groups.keys.reject { |name| name == "all" }
+      names.sort_by! { |name| {depths[name]? || 1, name} }
+      names
+    end
+
+    # Distance from `all` for every group, computed the way
+    # Group#add_child_group maintains depth: a group with no real parent is
+    # a direct child of `all` (depth 1), and every child is one deeper than
+    # its deepest parent. The bounded relaxation also terminates on the
+    # cycles a malformed inventory can write.
+    private def self.group_depths(inventory : Inventory) : Hash(String, Int32)
+      depths = Hash(String, Int32).new
+      inventory.groups.each_key { |name| depths[name] = name == "all" ? 0 : 1 }
+
+      inventory.groups.size.times do
+        changed = false
+        inventory.groups.each do |name, group|
+          next if name == "all"
+          group.children.each do |child|
+            next if child == "all"
+            candidate = depths[name] + 1
+            if candidate > (depths[child]? || 1)
+              depths[child] = candidate
+              changed = true
+            end
+          end
+        end
+        break unless changed
+      end
+
+      depths
+    end
+
+    # A host's own vars before any group layer runs, plus their origins.
+    private def self.snapshot_host_vars(inventory : Inventory) : Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, VarOrigin)))
+      snapshot = Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, VarOrigin))).new
+      inventory.hosts.each do |name, host|
+        snapshot[name] = {host.vars.dup, host.var_origins.dup}
+      end
+      snapshot
+    end
+
+    # Put a saved inline-host layer back on top of whatever group layers
+    # have written. Keys the snapshot does not carry keep their group value
+    # and origin.
+    private def self.restore_host_vars(inventory : Inventory, snapshot : Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, VarOrigin)))) : Nil
+      inventory.hosts.each do |name, host|
+        next unless (saved = snapshot[name]?)
+        saved[0].each do |key, value|
+          host.vars[key] = value
+          if origin = saved[1][key]?
+            host.var_origins[key] = origin
+          else
+            host.var_origins.delete(key)
+          end
+        end
+      end
+    end
+
+    # `constructed` sources evaluate their compose/groups conditions against
+    # the inline host vars plus the inline group vars of every group the
+    # host belongs to (real's Constructable.get_all_host_vars merges
+    # get_group_vars(host.get_groups()) in). Those group vars were merged
+    # just for that step; keep only the keys the constructed pass itself
+    # added or changed, so a group var is never mistaken for a host's own
+    # inline var by the precedence pass that follows.
+    private def self.restore_constructed_layer(inventory : Inventory, before : Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, VarOrigin))), after_groups : Hash(String, Tuple(Hash(String, JSON::Any), Hash(String, VarOrigin)))) : Nil
+      inventory.hosts.each do |name, host|
+        next unless (saved = before[name]?)
+        next unless (group_state = after_groups[name]?)
+
+        merged_vars = saved[0].dup
+        merged_origins = saved[1].dup
+        host.vars.each do |key, value|
+          prior = group_state[0][key]?
+          next if prior && prior == value
+          merged_vars[key] = value
+          if origin = host.var_origins[key]?
+            merged_origins[key] = origin
+          else
+            merged_origins.delete(key)
+          end
+        end
+        host.vars = merged_vars
+        host.var_origins = merged_origins
+      end
+    end
+
+    # Layer 7 decides the two Host fields the connection layer reads; the
+    # vars themselves are already merged by precedence above.
+    private def self.sync_host_connection_vars(inventory : Inventory) : Nil
+      inventory.hosts.each_value do |host|
+        if user = host.vars["ansible_user"]?
+          host.user = user.as_s? || host.user
+        end
+        if port = host.vars["ansible_port"]?
+          host.port = port.as_i? || port.as_s?.try(&.to_i?) || host.port
+        end
+      end
+    end
+
+    # Load base_path.yml (or .yaml) if it exists and overwrite its top-level
+    # keys on every given host. Overwriting (not set-if-absent) is what lets
+    # the layer pass above express ansible's precedence: the caller invokes
+    # files from lowest to highest precedence.
+    private def self.apply_vars_file(hosts : Array(Host), base_path : String) : Nil
       path = {"#{base_path}.yml", "#{base_path}.yaml"}.find { |pth| File.exists?(pth) }
       return unless path
 
@@ -1303,84 +1382,43 @@ module Krikri
       end
       return unless hash = yaml.as_h?
 
-      # Positions for the origins of the vars this file applies (only set
-      # when the write actually happens, mirroring the value merge).
+      # Positions for the origins of the vars this file applies.
       source_map = YamlSourceMap.scan(text)
 
       hosts.each do |host|
-        host_override = override.try(&.[host.name]?)
-        host_applied = applied.try { |applied_hash| applied_hash[host.name] ||= Set(String).new }
         hash.each do |key, value|
           key_str = key.to_s
-          if host.vars.has_key?(key_str)
-            next unless host_override.try(&.includes?(key_str))
-          end
-
-          json_value = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
-          host.vars[key_str] = json_value
+          host.vars[key_str] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
           if pos = source_map.at?(key_str)
             host.var_origins[key_str] = FileVarOrigin.new(File.expand_path(path), pos[0], pos[1])
           else
             host.var_origins.delete(key_str)
           end
-          host_applied.try(&.add(key_str))
-          # The key is this tree's now: a lower-precedence file of the SAME
-          # tree (group_vars after host_vars) must not override it, while a
-          # later tree still can through its own copy of the set.
-          host_override.try(&.delete(key_str))
-
-          case key_str
-          when "ansible_user"
-            host.user = json_value.as_s? || host.user
-          when "ansible_port"
-            host.port = json_value.as_i? || json_value.as_s?.try(&.to_i?) || host.port
-          end
         end
       end
     end
 
-    # Apply group variables to hosts
+    # Apply inline group variables to hosts, beneath whatever host vars they
+    # already carry.
     #
     # Public because a CUSTOM inventory plugin source (PythonInventoryRunner)
     # populates its inventory outside this parser: its groups' vars still
-    # have to reach the member hosts the way every other format's do.
+    # have to reach the member hosts the way every other format's do, and a
+    # constructed inventory source evaluates its conditions against the same
+    # inline host + inline group view real's Constructable builds.
     def self.apply_group_vars(inventory : Inventory) : Nil
-      declaration_order = Hash(String, Int32).new
-      inventory.groups.keys.each_with_index { |group_name, index| declaration_order[group_name] = index }
-
-      ordered = inventory.groups.keys.reject { |name| name == "all" }
-      ordered = ordered.sort_by { |name| {group_depth(inventory, name), declaration_order[name]} }
-      ordered.each do |group_name|
-        group = inventory.groups[group_name]
-        inventory.hosts_in_group(group_name).each do |host|
-          apply_group_vars_to_host(group, host)
-        end
-      end
-
-      # `[all:vars]` applies to EVERY host in the inventory, not just
-      # to hosts explicitly listed under an `[all]` section - which no
-      # INI inventory ever writes, since membership of `all` is
-      # implicit. The INI parser files each host under its own named
-      # group (or `ungrouped`) and never under `all`, so this group's
-      # own `hosts` is empty and its vars reached nobody: an
-      # `[all:vars]` block - one of the most common things an
-      # inventory contains - was silently ignored in its entirety.
-      # Found while adding directory-inventory support (0.9.610),
-      # where the same block additionally has to reach hosts defined
-      # in a different file.
-      if all_group = inventory.groups["all"]?
-        inventory.hosts.each_value do |host|
-          apply_group_vars_to_host(all_group, host)
-        end
-      end
+      inline_host_vars = snapshot_host_vars(inventory)
+      apply_inline_group_vars(inventory)
+      restore_host_vars(inventory, inline_host_vars)
     end
 
     private def self.apply_group_vars_to_host(group : HostGroup, host : Host) : Nil
       group.vars.each do |key, value|
-        was_absent = !host.vars.has_key?(key)
-        host.vars[key] ||= value
-        if was_absent && (origin = group.var_origins[key]?)
+        host.vars[key] = value
+        if origin = group.var_origins[key]?
           host.var_origins[key] = origin
+        else
+          host.var_origins.delete(key)
         end
       end
     end

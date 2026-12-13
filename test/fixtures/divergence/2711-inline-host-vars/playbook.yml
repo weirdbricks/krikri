@@ -1,0 +1,9 @@
+- hosts: all
+  gather_facts: false
+  tasks:
+    - name: host_vars file beats the inline host line
+      ansible.builtin.debug:
+        var: v_inline
+    - name: inline host line still beats group_vars
+      ansible.builtin.debug:
+        var: v_group

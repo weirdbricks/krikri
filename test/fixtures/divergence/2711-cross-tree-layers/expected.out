@@ -1,0 +1,36 @@
+
+PLAY [all] *********************************************************************
+
+TASK [inventory host_vars beats playbook group_vars] ***************************
+ok: [web1] => {
+    "v_inv_host": "inv_host_file"
+}
+
+TASK [inventory group_vars beats playbook group_vars/all] **********************
+ok: [web1] => {
+    "v_inv_group": "inv_group_file"
+}
+
+TASK [playbook host_vars beats the inventory inline host line] *****************
+ok: [web1] => {
+    "v_inline": "play_host_file"
+}
+
+TASK [playbook named-group file beats a deeper inventory named-group file] *****
+ok: [web1] => {
+    "v_depth": "play_parent_group"
+}
+
+TASK [playbook host_vars is the top host_vars layer] ***************************
+ok: [web1] => {
+    "v_play_host": "play_host_file"
+}
+
+TASK [playbook group_vars applies normally] ************************************
+ok: [web1] => {
+    "v_play_group": "play_group_file"
+}
+
+PLAY RECAP *********************************************************************
+web1                       : ok=6    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
