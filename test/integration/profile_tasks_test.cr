@@ -208,4 +208,18 @@ describe "profile_tasks callback emulation" do
     _, listing = run_playbook(DEMO_PLAYBOOK, {"ANSIBLE_CALLBACKS_ENABLED" => "profile_tasks"}, args: ["--list-tasks"])
     listing.wont_include("TASKS RECAP")
   end
+
+  it "reads callbacks_enabled and callback_plugins from ansible.cfg" do
+    dir = PluginSpecHelper.tmp_path("cfg-callbacks")
+    cb_dir = File.join(dir, "cb")
+    Dir.mkdir_p(cb_dir)
+    File.write(File.join(cb_dir, "cfgcb.py"), "class CallbackModule:\n    pass\n")
+    cfg = File.join(dir, "ansible.cfg")
+    File.write(cfg, "[defaults]\ncallbacks_enabled = profile_tasks, cfgcb\ncallback_plugins = ./cb\n")
+
+    status, output = run_playbook(DEMO_PLAYBOOK, {"ANSIBLE_CONFIG" => cfg})
+    status.success?.must_equal(true)
+    output.must_include("TASKS RECAP ")
+    output.must_include("[WARNING]: Callback plugin 'cfgcb' cannot be executed by krikri-playbook and is ignored.")
+  end
 end

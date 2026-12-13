@@ -240,6 +240,37 @@ module Krikri
       nil
     end
 
+    # [defaults] callback_plugins / ANSIBLE_CALLBACK_PLUGINS (`pathspec`).
+    # Either source replaces the built-in callback search roots.
+    def self.callback_plugins_paths : Array(String)?
+      if from_env = ENV["ANSIBLE_CALLBACK_PLUGINS"]?.presence
+        return split_pathspec(from_env, base_dir)
+      end
+      if from_ini = get("defaults", "callback_plugins").presence
+        return split_pathspec(from_ini, ini_base_dir)
+      end
+      nil
+    end
+
+    # [defaults] callbacks_enabled / ANSIBLE_CALLBACKS_ENABLED (`list`).
+    def self.callbacks_enabled : Array(String)
+      raw = ENV["ANSIBLE_CALLBACKS_ENABLED"]? || get("defaults", "callbacks_enabled")
+      return [] of String unless raw
+      raw.split(',').map(&.strip).reject(&.empty?)
+    end
+
+    # [defaults] stdout_callback / ANSIBLE_STDOUT_CALLBACK (`string`),
+    # returning `{value, origin_env, origin_cfg_path}` when configured.
+    def self.stdout_callback_setting : {String, String?, String?}?
+      if from_env = ENV["ANSIBLE_STDOUT_CALLBACK"]?
+        return {from_env, "ANSIBLE_STDOUT_CALLBACK", nil}
+      end
+      if from_ini = get("defaults", "stdout_callback")
+        return {from_ini, nil, path}
+      end
+      nil
+    end
+
     # [defaults] collections_path / ANSIBLE_COLLECTIONS_PATH (`pathspec`) -
     # ansible's COLLECTIONS_PATHS, live-verified with `ansible-config dump`
     # against 2.21.6 (issue #2010):

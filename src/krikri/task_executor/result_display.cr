@@ -4782,10 +4782,12 @@ module Krikri
     # --krikri-oneline flags have no upstream counterpart (real
     # ansible-playbook rejects them), so they pass no origin and print
     # the bare deprecation line.
-    def self.emit_startup_deprecation(configured_name : String, origin_env : String? = nil) : Nil
+    def self.emit_startup_deprecation(configured_name : String, origin_env : String? = nil, origin_cfg_path : String? = nil) : Nil
       text = deprecation_text(configured_name)
       if origin_env
         ResultDisplay.emit_deprecation_with_origin(text, "<Config env: #{origin_env}>", payload: configured_name)
+      elsif origin_cfg_path
+        ResultDisplay.emit_deprecation_with_origin(text, "#{origin_cfg_path} (section 'defaults' option 'stdout_callback')")
       else
         ResultDisplay.emit_core_deprecation(text)
       end

@@ -61,7 +61,11 @@ module Krikri
         roots << File.join(dir, SUBDIR) unless dir.empty?
       end
       roots.concat(PythonFilterRunner.loaded_role_roots(SUBDIR))
-      roots.concat(PythonFilterRunner.configured_roots("callback", ENV_VAR))
+      if configured = AnsibleConfig.callback_plugins_paths
+        roots.concat(configured)
+      else
+        roots.concat(PythonFilterRunner.configured_roots("callback", ENV_VAR))
+      end
       roots
     end
   end

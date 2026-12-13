@@ -184,4 +184,33 @@ describe "oneline stdout callback emulation" do
     output.must_include("localhost | FAILED | rc=2 | (stdout) ")
     output.must_include("localhost | FAILED! => {\"changed\": false,\"cmd\": \"exit 3\",\"msg\": \"Error executing command.\",\"rc\": 2,")
   end
+
+  it "accepts ansible.legacy.oneline and ansible.legacy.default" do
+    _, legacy = run_playbook(ONELINE_PLAYBOOK, {"ANSIBLE_STDOUT_CALLBACK" => "ansible.legacy.oneline"})
+    legacy.must_include("localhost | CHANGED | rc=0 | (stdout) hi")
+    legacy.must_include("[DEPRECATION WARNING]: ansible.legacy.oneline has been deprecated.")
+
+    _, legacy_default = run_playbook(ONELINE_PLAYBOOK, {"ANSIBLE_STDOUT_CALLBACK" => "ansible.legacy.default"})
+    legacy_default.must_include("PLAY RECAP")
+  end
+
+  it "defers stdout callback validation past --version, --syntax-check, and --list-tasks" do
+    ["--version", "--syntax-check", "--list-tasks"].each do |flag|
+      status, output = run_playbook(ONELINE_PLAYBOOK, {"ANSIBLE_STDOUT_CALLBACK" => "minimal"}, args: [flag])
+      status.success?.must_equal(true)
+      output.wont_include("[ERROR]: Could not load")
+    end
+  end
+
+  it "reads [defaults] stdout_callback from ansible.cfg with config Origin" do
+    dir = PluginSpecHelper.tmp_path("oneline-cfg")
+    Dir.mkdir_p(dir)
+    cfg = File.join(dir, "ansible.cfg")
+    File.write(cfg, "[defaults]\nstdout_callback = oneline\n")
+
+    status, output = run_playbook(ONELINE_PLAYBOOK, {"ANSIBLE_CONFIG" => cfg})
+    status.success?.must_equal(true)
+    output.must_include("localhost | CHANGED | rc=0 | (stdout) hi")
+    output.must_include("Origin: #{cfg} (section 'defaults' option 'stdout_callback')")
+  end
 end

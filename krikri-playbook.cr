@@ -411,37 +411,42 @@ gathering = {"implicit", "explicit", "smart"}.includes?(ENV["ANSIBLE_GATHERING"]
 # lines: the play itself is unaffected (issue #1473).
 profile_tasks_enabled = false
 skipped_callback_plugins = [] of String
-if callbacks_enabled_raw = ENV["ANSIBLE_CALLBACKS_ENABLED"]?
-  callbacks_enabled_raw.split(",").map(&.strip).reject(&.empty?).each do |callback|
-    if {"ansible.posix.profile_tasks", "profile_tasks"}.includes?(callback)
-      profile_tasks_enabled = true
-    else
-      skipped_callback_plugins << callback
-    end
+Krikri::AnsibleConfig.callbacks_enabled.each do |callback|
+  if {"ansible.posix.profile_tasks", "profile_tasks"}.includes?(callback)
+    profile_tasks_enabled = true
+  else
+    skipped_callback_plugins << callback
   end
 end
 
-# ANSIBLE_STDOUT_CALLBACK: only oneline (and a no-op default) is
-# implemented. Any other value - including other valid upstream stdout
-# callbacks such as minimal or dense - errors hard rather than silently
-# producing output different from the named callback's shape. The FQCN
-# spellings are accepted the same way real 2.21 resolves them.
+# ANSIBLE_STDOUT_CALLBACK / [defaults] stdout_callback: only oneline (and a
+# no-op default) is implemented. Any other value - including other valid
+# upstream stdout callbacks such as minimal or dense - errors hard rather than
+# silently producing output different from the named callback's shape. The
+# FQCN and ansible.legacy spellings are accepted the same way real 2.21
+# resolves them, and validation is deferred until execution (after --version,
+# --syntax-check, and --list-*).
 oneline_enabled = false
 # The value as configured, exactly as the user spelled it (short name or
 # FQCN): the startup deprecation names it verbatim and attributes it to the
-# variable it came from. nil when one of krikri's own flags selected the
-# callback, which has no upstream origin to report.
+# variable or ansible.cfg it came from. nil when one of krikri's own flags
+# selected the callback, which has no upstream origin to report.
 oneline_configured_name : String? = nil
-if stdout_callback = ENV["ANSIBLE_STDOUT_CALLBACK"]?
+oneline_origin_env : String? = nil
+oneline_origin_cfg : String? = nil
+unsupported_stdout_callback : String? = nil
+if stdout_setting = Krikri::AnsibleConfig.stdout_callback_setting
+  stdout_callback, origin_env, origin_cfg = stdout_setting
   case stdout_callback
-  when "oneline", "ansible.builtin.oneline"
+  when "oneline", "ansible.builtin.oneline", "ansible.legacy.oneline"
     oneline_enabled = true
     oneline_configured_name = stdout_callback
-  when "default", "ansible.builtin.default"
+    oneline_origin_env = origin_env
+    oneline_origin_cfg = origin_cfg
+  when "default", "ansible.builtin.default", "ansible.legacy.default"
     # Matches krikri's hardcoded display exactly; accepted as a no-op.
   else
-    STDERR.puts "[ERROR]: Could not load '#{stdout_callback}' callback plugin."
-    exit 1
+    unsupported_stdout_callback = stdout_callback
   end
 end
 # ansible-playbook's -v/-vv/-vvv/... stack into a numeric
@@ -1278,6 +1283,11 @@ end
 # callback ansible could load is skipped with krikri's own line instead,
 # since this engine's display is hardcoded and cannot run it (issue
 # #1473). Either way the play runs.
+if bad_cb = unsupported_stdout_callback
+  STDERR.puts "[ERROR]: Could not load '#{bad_cb}' callback plugin."
+  exit 1
+end
+
 skipped_callback_plugins.each do |callback|
   if Krikri::CallbackPluginLoader.find_source(callback, File.dirname(playbook_file))
     STDERR.puts "[WARNING]: Callback plugin '#{callback}' cannot be executed by krikri-playbook and is ignored."
@@ -1513,7 +1523,8 @@ limit_names = limit_hosts.empty? ? Set(String).new : limit_host_names(inventory,
 # so it emits here, right before the first play output.
 if oneline_enabled
   Krikri::Oneline.emit_startup_deprecation(oneline_configured_name || "oneline",
-    origin_env: oneline_configured_name ? "ANSIBLE_STDOUT_CALLBACK" : nil)
+    origin_env: oneline_origin_env,
+    origin_cfg_path: oneline_origin_cfg)
 end
 
 # Real -vv prints a "PLAYBOOK: <file>" banner (basename) plus the play
