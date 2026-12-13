@@ -1140,6 +1140,22 @@ module Krikri
       dest_root_preexisted = Dir.exists?(dest_root) rescue false
       directory_mode = @params["directory_mode"]?.presence
       remote_src_directory = true?(@params["remote_src"]?)
+      # copy.py's checksum check sits above its dest-directory/extraction
+      # logic and hashes the source only `if os.path.isfile(src)` - for a
+      # directory that leaves checksum_src None, so every truthy
+      # `checksum:` fails, including one that matches a file inside the
+      # tree (None never equals a string, "None" included). A remote_src
+      # task always runs that module (the action plugin's `elif
+      # remote_src: _execute_module`), with or without a trailing "/" on
+      # src and in --check too, and the failure comes before anything is
+      # created - live-verified vs 2.21.6. The local-src tree copy never
+      # reaches this: it has no up-front module run, and its per-file
+      # checks below are the ones real's action plugin drives.
+      if remote_src_directory
+        if given_checksum = expected_checksum_param
+          return checksum_mismatch_failure(nil, given_checksum)
+        end
+      end
       begin
         # --check creates NOTHING: real's action short-circuits each file
         # copy with `changed: true` before any write (copy.py:288-293) and
@@ -1323,6 +1339,20 @@ module Krikri
         if @check_mode
           changed = true
           next
+        end
+
+        # copy.py's checksum check runs inside the copy MODULE, which the
+        # local tree copy's action walks file by file with the user's
+        # checksum still attached (`_create_remote_copy_args` keeps it),
+        # so a checksum that does not match the file being written fails
+        # with THAT file's sha1. Files whose content already matches take
+        # the file module path, which drops the checksum, and --check
+        # never transfers - both live-verified vs 2.21.6.
+        if given_checksum = expected_checksum_param
+          actual = sha1_of(entry)
+          unless actual == given_checksum
+            return checksum_mismatch_failure(actual, given_checksum)
+          end
         end
 
         Dir.mkdir_p(File.dirname(dest_path))
@@ -1859,13 +1889,15 @@ module Krikri
     # copy.py's checksum failure - verbatim msg, the ACTUAL source hash
     # under `checksum` (not the action plugin's local_checksum, which
     # never gets injected into a module result that already carries one)
-    # and the user's text under `expected_checksum`.
-    private def checksum_mismatch_failure(actual : String, expected : String) : PluginResult
+    # and the user's text under `expected_checksum`. `actual` is nil for a
+    # directory source: copy.py only hashes `os.path.isfile(src)`, so its
+    # fail_json carries the Python None under `checksum`.
+    private def checksum_mismatch_failure(actual : String?, expected : String) : PluginResult
       PluginResult.new(
         changed: false,
         failed: true,
         msg: "Copied file does not match the expected checksum. Transfer failed.",
-        checksum: actual,
+        checksum: actual ? JSON::Any.new(actual) : JSON::Any.new(nil),
         expected_checksum: expected
       )
     end
