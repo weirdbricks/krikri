@@ -10738,6 +10738,19 @@ module Krikri
             # rides the whole-value marker instead (live-verified
             # ansible-core 2.21.6 + ansible.mysql 5.2.0).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
+          elsif (module_name == "ansible.mysql.mysql_info" || module_name == "community.mysql.mysql_info") &&
+                key.to_s.in?({"filter", "exclude_fields"}) && value.as_a?
+            # Both are type='list', elements='str', and mysql_info.py
+            # strips each ELEMENT (`[f.strip() for f in filter]`) before
+            # matching it against its subset names - so a list member
+            # that itself contains a comma ("version,databases") is ONE
+            # unknown name to real, while the generic comma-join would
+            # silently turn it into two known ones. JSON-encoded here;
+            # MysqlInfoPlugin#parse_filter decodes the members back. A
+            # non-string member keeps its YAML type under the same member
+            # marker the generic list wire uses, so parse_filter can
+            # apply elements='str' to it.
+            params[param_key] = value.as_a.map { |item| marked_list_member(item) }.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") &&
                 (key.to_s == "positional_args" || key.to_s == "named_args" || key.to_s == "session_vars") &&
                 (value.as_a? || value.as_h?)

@@ -7,6 +7,7 @@ require "../src/krikri/plugin_helpers/ansible_arg_validation"
 require "../src/krikri/plugin_helpers/db_errors"
 require "../src/krikri/plugin_helpers/mysql_command_resolver"
 require "../src/krikri/plugin_helpers/mysql_connection"
+require "../src/krikri/plugin_helpers/mysql_info_convert"
 require "../src/krikri/plugin_helpers/mysql_info_version"
 require "../src/krikri/plugin_helpers/mysql_privileges"
 require "../src/krikri/plugin_helpers/sql_quoting"
@@ -178,6 +179,17 @@ module Krikri
       # in that record order.
       PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(result)
 
+      # PyMySQL opens ca_cert/client_cert inside Connection.__init__,
+      # BEFORE its own connect_timeout range check and before the socket
+      # dial, so absent or unreadable TLS material fails the task with the
+      # bare OSError text rather than a refusal (or the range message).
+      tls = PluginHelpers::MysqlConnection.tls_options(@params)
+      if tls_error = PluginHelpers::MysqlConnection.tls_file_error(tls)
+        return PluginHelpers::MysqlConnection.add_mysqldb_connector_warning(
+          PluginHelpers::MysqlConnection.info_connection_failed_result(@params, @vars, connector,
+            detail_override: tls_error))
+      end
+
       # PyMySQL fails a connect_timeout outside (0, 31536000] from its own
       # __init__ range check, before any socket exists; the shard would
       # otherwise drop such a value and hang for the OS's connect timeout
@@ -230,42 +242,124 @@ module Krikri
     end
 
     private def server_version(db : DB::Database) : String
-      rows = rows_as_hashes(db, "SELECT VERSION() AS version")
-      first = rows.first?
-      first ? (first["version"]? || "") : ""
+      first = rows(db, "SELECT VERSION() AS version").first?
+      first ? (first["version"]?.try(&.as_s?) || "") : ""
     end
 
-    # Every row of *sql* as a {column => value-as-text} Hash - the shape
-    # Ansible's DictCursor gives its own collectors, which then convert each
-    # value (see #convert).
-    private def rows_as_hashes(db : DB::Database, sql : String) : Array(Hash(String, String))
-      rows = [] of Hash(String, String)
+    # Every row of *sql* as a {column => typed value} Hash, with the column
+    # types preserved the way Ansible's DictCursor preserves them: a NULL
+    # stays null, a DATETIME/DATE arrives as the driver's Time, a DECIMAL
+    # as a float, an integer as an int. A text-only view cannot tell a
+    # NULL from "", and real's collectors convert those types differently
+    # (__convert left None alone; the JSON encoder renders datetime with
+    # a "T"). See MysqlInfoConvert.
+    private def rows(db : DB::Database, sql : String) : Array(Hash(String, JSON::Any))
+      rows = [] of Hash(String, JSON::Any)
       db.query(sql) do |result_set|
-        columns = result_set.column_names
+        # crystal-db's default is a prepared statement, so the shard's
+        # binary-protocol ResultSet is the runtime type - the one carrying
+        # the column specs the conversions below need.
+        columns = result_set.as(MySql::ResultSet).columns
         result_set.each do
-          row = {} of String => String
-          columns.each { |column| row[column] = result_set.read.to_s }
+          row = {} of String => JSON::Any
+          columns.each { |column| row[column.name] = typed_cell(result_set, column) }
           rows << row
         end
       end
       rows
     end
 
+    # MySQL's column-definition flag for an UNSIGNED integer; the binary
+    # protocol carries the value in the same width, so a value past the
+    # signed type's range arrives negative and has to be widened back.
+    private UNSIGNED_FLAG = 0x20_u16
+
+    # MySQL's protocol type code for DECIMAL/NUMERIC (the driver reads it
+    # as Float64, which real receives as decimal.Decimal).
+    private NEWDECIMAL_TYPE_CODE = 0xf6_u8
+
+    # One column read with its MySQL type intact, in the JSON form the
+    # driver's Python equivalent would hand real's __convert.
+    private def typed_cell(result_set : DB::ResultSet, column : MySql::ColumnSpec) : JSON::Any # ameba:disable Metrics/CyclomaticComplexity
+      case value = result_set.read
+      when Nil   then JSON::Any.new(nil)
+      when Time  then JSON::Any.new(PluginHelpers::MysqlInfoConvert.iso_time(value, column.column_type_code))
+      when Bytes then JSON::Any.new(String.new(value))
+      when Int8
+        column.flags.bits_set?(UNSIGNED_FLAG) && value < 0 ? JSON::Any.new(value.unsafe_as(UInt8).to_i64) : JSON::Any.new(value.to_i64)
+      when Int16
+        column.flags.bits_set?(UNSIGNED_FLAG) && value < 0 ? JSON::Any.new(value.unsafe_as(UInt16).to_i64) : JSON::Any.new(value.to_i64)
+      when Int32
+        column.flags.bits_set?(UNSIGNED_FLAG) && value < 0 ? JSON::Any.new(value.unsafe_as(UInt32).to_i64) : JSON::Any.new(value.to_i64)
+      when Int64
+        if column.flags.bits_set?(UNSIGNED_FLAG) && value < 0
+          JSON::Any.new(Krikri.bigint_sentinel(value.unsafe_as(UInt64).to_s))
+        else
+          JSON::Any.new(value)
+        end
+        # __convert turns a Python float into int() (truncation) but keeps
+        # a Decimal as float(); MySQL's DECIMAL/NEWDECIMAL is the Decimal
+        # path, FLOAT/DOUBLE the float one.
+      when Float32 then JSON::Any.new(value.to_f64.to_i64)
+      when Float64 then JSON::Any.new(column.column_type_code == NEWDECIMAL_TYPE_CODE ? value : value.to_i64)
+      when String  then JSON::Any.new(value)
+      else              JSON::Any.new(value.to_s)
+      end
+    end
+
+    # A dict key as JSON can carry it (Python's json.dumps stringifies a
+    # non-string key; None becomes "null").
+    private def key_text(value : JSON::Any?) : String
+      case raw = value.try(&.raw)
+      when Nil     then "null"
+      when String  then raw
+      when Int64   then raw.to_s
+      when Float64 then PluginHelpers::MysqlInfoConvert.python_float_text(raw)
+      when Bool    then raw ? "True" : "False"
+      else              raw.to_s
+      end
+    end
+
     # The `filter:` value as Ansible's own list argument spec sees it: a YAML
     # list or a comma-separated string, either way a list of subset names
-    # (Ansible's argspec coerces a plain string into one too).
+    # (Ansible's argspec coerces a plain string into one too). Real strips
+    # every ELEMENT but keeps an empty one - `filter: ""` is one unknown
+    # name (and warns about it), never "no filter".
     private def parse_filter(raw : String?) : Array(String)
       text = (raw || "").strip
-      # A list that reaches the plugin through a variable or templated
-      # args (`filter: "{{ flt }}"`) arrives as JSON array text, a literal
-      # YAML list as the comma-joined form.
+      # A literal YAML list (see playbook_parser.cr's mysql_info branch) and
+      # a list that reaches the plugin through a variable or templated args
+      # (`filter: "{{ flt }}"`) both arrive as JSON array text; only a
+      # scalar string is comma-split. Keeping the two apart is what stops
+      # an element like "version,databases" from being split in two.
       if text.starts_with?('[')
         begin
-          return Array(String).from_json(text).map(&.strip).reject(&.empty?)
+          return Array(JSON::Any).from_json(text).map { |item| filter_element(item).strip }
         rescue JSON::ParseException
         end
       end
-      text.split(',').map(&.strip).reject(&.empty?)
+      text.split(',').map(&.strip)
+    end
+
+    # elements='str' (check_type_str) applied to one list member, then the
+    # strip real's list comprehension applies.
+    private def filter_element(value : JSON::Any) : String
+      # A parser-marked non-string list member ("nonmember:<json>") keeps
+      # its native type on the wire; check_type_str sees that type.
+      if text = value.as_s?
+        if native = Krikri.non_string_member_scalar(text)
+          value = native
+        end
+      end
+      case raw = value.raw
+      when String      then raw
+      when Nil         then ""
+      when Bool        then raw ? "True" : "False"
+      when Int64       then raw.to_s
+      when Float64     then PluginHelpers::MysqlInfoConvert.python_float_text(raw)
+      when Array, Hash then PluginHelpers::MysqlInfoConvert.python_repr(value)
+      else                  raw.to_s
+      end
     end
 
     # Ansible's own filter handling (mysql_info.py's get_info): `!name`
@@ -313,11 +407,11 @@ module Krikri
     end
 
     private def collect_global_status(db : DB::Database) : JSON::Any
-      rows = {} of String => JSON::Any
-      rows_as_hashes(db, "SHOW GLOBAL STATUS").each do |row|
-        rows[row["Variable_name"]] = convert(row["Value"]? || "")
+      status = {} of String => JSON::Any
+      rows(db, "SHOW GLOBAL STATUS").each do |row|
+        status[key_text(row["Variable_name"]?)] = convert(row["Value"]?)
       end
-      JSON::Any.new(rows)
+      JSON::Any.new(status)
     end
 
     # Ansible's `exclude_fields:` (mysql_info.py's __get_databases): it drops
@@ -338,34 +432,33 @@ module Krikri
       columns << "COUNT(table_name) AS tables" if want_tables
       sql = "SELECT #{columns.join(", ")} FROM information_schema.TABLES GROUP BY table_schema"
 
-      rows_as_hashes(db, sql).each do |row|
-        databases[row["name"]] = database_entry(row["size"]? || "", row["tables"]? || "", want_size, want_tables)
+      rows(db, sql).each do |row|
+        databases[key_text(row["name"]?)] = database_entry(row["size"]?, row["tables"]?, want_size, want_tables)
       end
 
       if true?(@params["return_empty_dbs"]?)
-        rows_as_hashes(db, "SHOW DATABASES").each do |row|
-          databases[row["Database"]] ||= database_entry("", "", want_size, want_tables)
+        rows(db, "SHOW DATABASES").each do |row|
+          databases[key_text(row["Database"]?)] ||= database_entry(nil, nil, want_size, want_tables)
         end
       end
 
       JSON::Any.new(databases)
     end
 
-    private def database_entry(size : String, tables : String, want_size : Bool = true, want_tables : Bool = true) : JSON::Any
+    private def database_entry(size : JSON::Any?, tables : JSON::Any?, want_size : Bool = true, want_tables : Bool = true) : JSON::Any
       entry = {} of String => JSON::Any
-      # SUM(data_length + index_length) arrives as a DECIMAL, which real
-      # converts through float before its int() pass - so the size lands
-      # as a plain int, not a float or a string. A database the
-      # grouped query never returned (return_empty_dbs only) has no
-      # aggregate at all, which Ansible reads as 0.
-      entry["size"] = JSON::Any.new(size.empty? ? 0_i64 : size.to_f.to_i64) if want_size
-      entry["tables"] = JSON::Any.new(tables.empty? ? 0_i64 : tables.to_i64) if want_tables
+      # create_db_info runs int() over each aggregate: SUM's DECIMAL is
+      # truncated to an int and a database the grouped query never
+      # returned (return_empty_dbs only) has no aggregate at all, which
+      # Ansible reads as 0.
+      entry["size"] = JSON::Any.new(PluginHelpers::MysqlInfoConvert.sql_int(size)) if want_size
+      entry["tables"] = JSON::Any.new(PluginHelpers::MysqlInfoConvert.sql_int(tables)) if want_tables
       JSON::Any.new(entry)
     end
 
     private def collect_engines(db : DB::Database) : JSON::Any
       engines = {} of String => JSON::Any
-      rows_as_hashes(db, "SHOW ENGINES").each do |row|
+      rows(db, "SHOW ENGINES").each do |row|
         engine = row["Engine"]?
         next unless engine
         entry = {} of String => JSON::Any
@@ -373,11 +466,12 @@ module Krikri
           # The engine name itself is the dict key, not a field (real
           # skips the `Engine` column explicitly), and SHOW ENGINES
           # reports NULL for the columns an engine does not support -
-          # Ansible passes those NULLs straight through.
+          # Ansible passes those NULLs straight through, and never runs
+          # __convert over them.
           next if column == "Engine"
-          entry[column] = value.empty? ? JSON::Any.new(nil) : JSON::Any.new(value)
+          entry[column] = value
         end
-        engines[engine] = JSON::Any.new(entry)
+        engines[key_text(engine)] = JSON::Any.new(entry)
       end
       JSON::Any.new(engines)
     end
@@ -385,7 +479,7 @@ module Krikri
     # mysql.user's own columns, every one of them Ansible's
     # SELECT * FROM mysql.user reports (see UNREADABLE_COLUMN_TYPES for
     # the LEFT() wrapping).
-    private def user_rows(db : DB::Database) : Array(Hash(String, String))
+    private def user_rows(db : DB::Database) : Array(Hash(String, JSON::Any))
       # information_schema.COLUMNS's own VARCHAR columns come over the
       # wire as MYSQL_TYPE_VARCHAR, which this driver cannot read raw -
       # LEFT() rewrites both as readable VAR_STRINGs (same trick as the
@@ -407,14 +501,14 @@ module Krikri
           select_columns << "`#{column}`"
         end
       end
-      rows_as_hashes(db, "SELECT #{select_columns.join(", ")} FROM mysql.user")
+      rows(db, "SELECT #{select_columns.join(", ")} FROM mysql.user")
     end
 
     private def collect_users(db : DB::Database) : JSON::Any
       users = {} of String => JSON::Any
       user_rows(db).each do |row|
-        host = row["Host"]? || ""
-        user = row["User"]? || ""
+        host = row["Host"]?.try(&.as_s?) || ""
+        user = row["User"]?.try(&.as_s?) || ""
         attributes = {} of String => JSON::Any
         row.each do |column, value|
           next if column == "Host" || column == "User"
@@ -427,67 +521,241 @@ module Krikri
       JSON::Any.new(users)
     end
 
-    private def collect_users_info(db : DB::Database) : JSON::Any
+    # mysql_info.py's __get_users_info: one entry per account, built from
+    # the account row plus SHOW GRANTS, the plugin/authentication_string
+    # pair, the TLS requirements and (on MariaDB) the ACCOUNT LOCK flag.
+    private def collect_users_info(db : DB::Database) : JSON::Any # ameba:disable Metrics/CyclomaticComplexity
       entries = [] of JSON::Any
+      mariadb = implementation_of(db) == "MariaDB"
       user_rows(db).each do |row|
-        user = row["User"]? || ""
-        host = row["Host"]? || ""
-        grants = rows_as_hashes(db, "SHOW GRANTS FOR #{PluginHelpers::SqlQuoting.quote_str(user)}@#{PluginHelpers::SqlQuoting.quote_str(host)}")
-        # Real accumulates every GRANT line of an account into one
-        # privilege list per target (an account with both static and
-        # dynamic privileges has two lines for *.*), keeping the order
-        # the server printed them in - so a per-target Set that merely
-        # overwrote the earlier line (as current_grants does) would
-        # report the wrong list.
-        privileges = Hash(String, Array(String)).new { |hash, key| hash[key] = [] of String }
-        grants.each do |grant_row|
-          grant = PluginHelpers::MysqlPrivileges.parse_show_grants_line(grant_row.values.first? || "")
-          next unless grant
-          privileges[grant.target].concat(grant.privileges.to_a)
-        end
+        user = row["User"]?.try(&.as_s?) || ""
+        host = row["Host"]?.try(&.as_s?) || ""
+        # MariaDB roles have no host, and real's privileges_get switches
+        # to its role form (no @host) for exactly that shape.
+        is_role = mariadb && host.empty?
+        privileges = privileges_for(db, user, host, is_role)
         next if privileges.empty?
 
-        strings = privileges.compact_map do |target, privs|
-          # Proxy-only grants are skipped by real too, for the same
-          # reason (they cannot round-trip through a GRANT statement).
-          next if (privs.to_set - {"PROXY", "GRANT"}).empty?
-          "#{target}:#{privs.to_a.join(",")}"
+        strings = [] of String
+        privileges.each do |target, privs|
+          # Real skips a grant of exactly PROXY(+GRANT): it cannot
+          # round-trip through a GRANT statement.
+          priv_set = privs.to_set
+          next if priv_set == Set{"PROXY", "GRANT"} || priv_set == Set{"PROXY"}
+          strings << "#{target}:#{privs.join(",")}"
         end
-        strings.reject!(&.==("*.*:USAGE")) if strings.size > 1
+        # Real removes only the FIRST *.*:USAGE occurrence.
+        if strings.size > 1
+          if usage_at = strings.index("*.*:USAGE")
+            strings.delete_at(usage_at)
+          end
+        end
         next if strings.empty?
 
-        entry = {
-          "name" => JSON::Any.new(user),
-          "host" => JSON::Any.new(host),
-          "priv" => JSON::Any.new(strings.join("/")),
-        }
+        entry = {} of String => JSON::Any
+        entry["name"] = JSON::Any.new(user)
+        entry["host"] = JSON::Any.new(host)
+        entry["priv"] = JSON::Any.new(strings.join("/"))
         if limits = resource_limits(row)
           entry["resource_limits"] = limits
+        end
+        if tls = tls_requires(db, row, user, host, mariadb)
+          entry["tls_requires"] = tls
+        end
+        if auth = existing_authentication(db, user, host, mariadb)
+          entry["plugin"] = JSON::Any.new(auth[0])
+          entry["plugin_hash_string"] = JSON::Any.new(auth[1])
+        end
+        # mysql_info.py only asks for the lock state when the account row
+        # carries an is_role flag saying it is not a role; MySQL's
+        # mysql.user has no such column at all.
+        if !is_role && row["is_role"]?.try(&.as_s?) == "N"
+          entry["locked"] = JSON::Any.new(locked?(db, user, host))
         end
         entries << JSON::Any.new(entry)
       end
       JSON::Any.new(entries)
     end
 
+    # privileges_get: every SHOW GRANTS line parsed and accumulated per
+    # target, in the order the server printed them (an account with both
+    # static and dynamic privileges has two lines for *.*).
+    private def privileges_for(db : DB::Database, user : String, host : String, mariadb_role : Bool) : Hash(String, Array(String))
+      sql = if mariadb_role
+              "SHOW GRANTS FOR #{PluginHelpers::SqlQuoting.quote_str(user)}"
+            else
+              "SHOW GRANTS FOR #{PluginHelpers::SqlQuoting.quote_str(user)}@#{PluginHelpers::SqlQuoting.quote_str(host)}"
+            end
+      privileges = Hash(String, Array(String)).new { |hash, key| hash[key] = [] of String }
+      rows(db, sql).each do |grant_row|
+        grant = PluginHelpers::MysqlPrivileges.parse_show_grants_line(key_text(grant_row.values.first?))
+        next unless grant
+        # mysql_info's own unquote_db_table strips single quotes as well
+        # as the backticks parse_show_grants_line already removed.
+        privileges[grant.target.delete('\'')].concat(grant.privileges.to_a)
+      end
+      privileges
+    end
+
     # Real drops a resource limit whose value is 0, and the whole key
-    # when nothing is left.
-    private def resource_limits(row : Hash(String, String)) : JSON::Any?
+    # when nothing is left. MariaDB's extra MAX_STATEMENT_TIME is not
+    # reported: real leaves its Decimal unconverted and Ansible's JSON
+    # encoder then fails the task ("Value of unknown type:
+    # <class 'decimal.Decimal'>"), a real crash not reproduced here.
+    private def resource_limits(row : Hash(String, JSON::Any)) : JSON::Any?
       limits = {} of String => JSON::Any
       {"MAX_QUERIES_PER_HOUR"     => "max_questions",
        "MAX_UPDATES_PER_HOUR"     => "max_updates",
        "MAX_CONNECTIONS_PER_HOUR" => "max_connections",
        "MAX_USER_CONNECTIONS"     => "max_user_connections"}.each do |label, column|
-        value = row[column]?
+        value = row[column]?.try(&.as_i64?)
         next unless value
-        next if value.to_i64 == 0
-        limits[label] = JSON::Any.new(value.to_i64)
+        next if value == 0
+        limits[label] = JSON::Any.new(value)
       end
       limits.empty? ? nil : JSON::Any.new(limits)
     end
 
+    # get_existing_authentication: the account's plugin and hash string.
+    # MariaDB unions the legacy `password` column with
+    # `authentication_string` (before 10.4 the two could disagree); the
+    # longtext columns are LEFT()-wrapped so this driver can read them.
+    # nil when the account has no row, exactly like real's empty list.
+    private def existing_authentication(db : DB::Database, user : String, host : String, mariadb : Bool) : {String, String}?
+      sql =
+        if mariadb
+          if host.empty?
+            "SELECT plugin, LEFT(auth, 8192) AS auth FROM (" \
+            "SELECT plugin, password AS auth FROM mysql.user WHERE user = ? " \
+            "UNION SELECT plugin, authentication_string AS auth FROM mysql.user WHERE user = ?" \
+            ") x GROUP BY plugin, auth"
+          else
+            "SELECT plugin, LEFT(auth, 8192) AS auth FROM (" \
+            "SELECT plugin, password AS auth FROM mysql.user WHERE user = ? AND host = ? " \
+            "UNION SELECT plugin, authentication_string AS auth FROM mysql.user WHERE user = ? AND host = ?" \
+            ") x GROUP BY plugin, auth"
+          end
+        else
+          "SELECT plugin, LEFT(authentication_string, 8192) AS auth FROM mysql.user " \
+          "WHERE user = #{host.empty? ? "?" : "? AND host = ?"} GROUP BY plugin, authentication_string"
+        end
+
+      args = if mariadb
+               host.empty? ? [user, user] : [user, host, user, host]
+             else
+               host.empty? ? [user] : [user, host]
+             end
+      auth_rows = db.query_all(sql, args: args, as: {String?, String?})
+      first = auth_rows.first?
+      first ? {first[0] || "", first[1] || ""} : nil
+    end
+
+    # get_tls_requires. MariaDB reads the dedicated mysql.user columns;
+    # MySQL parses the REQUIRE clause out of SHOW CREATE USER exactly
+    # like real's regex + shlex.split (which zips consecutive tokens into
+    # key/value pairs, so "CIPHER 'x' AND ISSUER 'y'" really is the odd
+    # dict it looks like).
+    private def tls_requires(db : DB::Database, row : Hash(String, JSON::Any), user : String, host : String, mariadb : Bool) : JSON::Any?
+      requires = mariadb ? mariadb_tls_requires(row) : mysql_tls_requires(show_create_user(db, user, host))
+      requires
+    end
+
+    private def mariadb_tls_requires(row : Hash(String, JSON::Any)) : JSON::Any? # ameba:disable Metrics/CyclomaticComplexity
+      ssl_type = row["ssl_type"]?.try(&.as_s?) || ""
+      cipher = row["ssl_cipher"]?.try(&.as_s?) || ""
+      issuer = row["x509_issuer"]?.try(&.as_s?) || ""
+      subject = row["x509_subject"]?.try(&.as_s?) || ""
+      return nil if ssl_type.empty? && cipher.empty? && issuer.empty? && subject.empty?
+
+      requires = {} of String => JSON::Any
+      requires["SSL"] = JSON::Any.new(nil) if ssl_type == "ANY"
+      requires["X509"] = JSON::Any.new(nil) if ssl_type == "X509"
+      requires["CIPHER"] = JSON::Any.new(cipher) unless cipher.empty?
+      requires["ISSUER"] = JSON::Any.new(issuer) unless issuer.empty?
+      requires["SUBJECT"] = JSON::Any.new(subject) unless subject.empty?
+      JSON::Any.new(requires)
+    end
+
+    # implementations/mysql/user.py's get_tls_requires, verbatim: the text
+    # between REQUIRE and PASSWORD (or the end), then None/SSL/X509 by
+    # prefix, else shlex.split zipped into pairs.
+    private def mysql_tls_requires(create_user : String) : JSON::Any?
+      match = /(?<=\bREQUIRE\b)(.*?)(?=(?:\bPASSWORD\b|$))/.match(create_user)
+      requires = match ? match[0].strip : ""
+      return nil if requires.starts_with?("NONE")
+      return JSON::Any.new({"SSL" => JSON::Any.new(nil)}) if requires.starts_with?("SSL")
+      return JSON::Any.new({"X509" => JSON::Any.new(nil)}) if requires.starts_with?("X509")
+
+      tokens = shlex_split(requires)
+      return nil if tokens.empty?
+
+      parsed = {} of String => JSON::Any
+      tokens.each_slice(2) do |pair|
+        next unless pair.size == 2
+        parsed[pair[0]] = JSON::Any.new(pair[1])
+      end
+      parsed.empty? ? nil : JSON::Any.new(parsed)
+    end
+
+    # Python's shlex.split with its default (posix) rules: whitespace
+    # separates tokens, single quotes are literal, double quotes keep
+    # backslash escapes, and a backslash escapes the next character
+    # outside quotes. SHOW CREATE USER only ever emits quoted identifiers
+    # here, so the common shapes are what this has to match.
+    private def shlex_split(text : String) : Array(String)
+      tokens = [] of String
+      token = String::Builder.new
+      token_started = false
+      quote = nil
+      escape = false
+      text.each_char do |char|
+        if escape
+          token << char
+          escape = false
+        elsif char == '\\' && quote != '\''
+          escape = true
+          token_started = true
+        elsif quote
+          if char == quote
+            quote = nil
+          else
+            token << char
+          end
+        elsif char == '\'' || char == '"'
+          quote = char
+          token_started = true
+        elsif char.whitespace?
+          if token_started
+            tokens << token.to_s
+            token = String::Builder.new
+            token_started = false
+          end
+        else
+          token << char
+          token_started = true
+        end
+      end
+      tokens << token.to_s if token_started
+      tokens
+    end
+
+    # SHOW CREATE USER's text: real joins the first row's values.
+    private def show_create_user(db : DB::Database, user : String, host : String) : String
+      first = rows(db, "SHOW CREATE USER #{PluginHelpers::SqlQuoting.quote_str(user)}@#{PluginHelpers::SqlQuoting.quote_str(host)}").first?
+      return "" unless first
+      first.values.compact_map(&.as_s?).join
+    end
+
+    # user_is_locked: "ACCOUNT LOCK" anywhere past the start of the
+    # SHOW CREATE USER text real reads.
+    private def locked?(db : DB::Database, user : String, host : String) : Bool
+      text = show_create_user(db, user, host)
+      (index = text.index("ACCOUNT LOCK")) ? index > 0 : false
+    end
+
     private def collect_master_status(db : DB::Database) : JSON::Any
       status = {} of String => JSON::Any
-      rows_as_hashes(db, replication_command(db, "SHOW MASTER STATUS")).each do |row|
+      rows(db, replication_command(db, "SHOW MASTER STATUS")).each do |row|
         row.each { |column, value| status[column] = convert(value) }
       end
       JSON::Any.new(status)
@@ -495,29 +763,40 @@ module Krikri
 
     private def collect_slave_hosts(db : DB::Database) : JSON::Any
       hosts = {} of String => JSON::Any
-      rows_as_hashes(db, replication_command(db, "SHOW SLAVE HOSTS")).each do |row|
+      rows(db, replication_command(db, "SHOW SLAVE HOSTS")).each do |row|
         server_id = row["Server_id"]?
         next unless server_id
         entry = {} of String => JSON::Any
         row.each { |column, value| entry[column] = convert(value) unless column == "Server_id" }
-        hosts[server_id] = JSON::Any.new(entry)
+        hosts[key_text(server_id)] = JSON::Any.new(entry)
       end
       JSON::Any.new(hosts)
     end
 
+    # Real nests a replica's status by source host, port and user (one
+    # SHOW SLAVE STATUS row holds only one of each), keying on the
+    # Master_* column names on old servers and Source_* on MySQL 8.0.22+,
+    # and drops those six key columns from the nested status itself.
+    private SLAVE_STATUS_KEY_COLUMNS = {
+      "Master_Host", "Master_Port", "Master_User",
+      "Source_Host", "Source_Port", "Source_User",
+    }
+
     private def collect_slave_status(db : DB::Database) : JSON::Any
       status = {} of String => JSON::Any
-      rows_as_hashes(db, replication_command(db, "SHOW SLAVE STATUS")).each do |raw_row|
+      rows(db, replication_command(db, "SHOW SLAVE STATUS")).each do |raw_row|
+        host = key_text(raw_row["Master_Host"]? || raw_row["Source_Host"]?)
+        port = key_text(raw_row["Master_Port"]? || raw_row["Source_Port"]?)
+        user = key_text(raw_row["Master_User"]? || raw_row["Source_User"]?)
         row = {} of String => JSON::Any
-        raw_row.each { |column, value| row[column] = convert(value) }
-        # Real nests a replica's status by master host, port and user,
-        # because one SHOW SLAVE STATUS row can hold only one of them.
-        host = row["Master_Host"]?.try(&.as_s?) || ""
-        next if host.empty?
+        raw_row.each do |column, value|
+          next if SLAVE_STATUS_KEY_COLUMNS.includes?(column)
+          row[column] = convert(value)
+        end
         by_host = status[host]?.try(&.as_h?) || {} of String => JSON::Any
-        by_port = by_host[row["Master_Port"]?.to_s]?.try(&.as_h?) || {} of String => JSON::Any
-        by_port[row["Master_User"]?.to_s] = JSON::Any.new(row)
-        by_host[row["Master_Port"]?.to_s] = JSON::Any.new(by_port)
+        by_port = by_host[port]?.try(&.as_h?) || {} of String => JSON::Any
+        by_port[user] = JSON::Any.new(row)
+        by_host[port] = JSON::Any.new(by_port)
         status[host] = JSON::Any.new(by_host)
       end
       JSON::Any.new(status)
@@ -527,22 +806,11 @@ module Krikri
       PluginHelpers::MysqlCommandResolver.resolve(command, implementation_of(db), server_version(db))
     end
 
-    # Ansible's __convert: every value arrives from the driver as text and
-    # is turned into an int when it looks like one, left a string
-    # otherwise (a NULL stays null, which the collector sees as "").
-    private def convert(value : String) : JSON::Any
-      if value.matches?(/^\d+$/)
-        signed = value.to_i64?
-        return JSON::Any.new(signed) if signed
-        # Above Int64 (MySQL's own counters go up to 18446744073709551615)
-        # Crystal's JSON layer cannot carry the value as a number at all,
-        # so it is reported as its decimal text rather than crashing the
-        # whole read - a documented type divergence from real.
-        return JSON::Any.new(value)
-      elsif value.matches?(/^-?\d+$/)
-        return JSON::Any.new(value.to_i64)
-      end
-      JSON::Any.new(value)
+    # Ansible's __convert (see MysqlInfoConvert.convert): a numeric string
+    # becomes an int - unbounded, via the bigint wire marker - and anything
+    # else is left alone.
+    private def convert(value : JSON::Any?) : JSON::Any
+      value ? PluginHelpers::MysqlInfoConvert.convert(value) : JSON::Any.new(nil)
     end
 
     private def collect_settings(db : DB::Database) : JSON::Any
@@ -551,8 +819,8 @@ module Krikri
 
     private def global_variables(db : DB::Database) : Hash(String, JSON::Any)
       settings = {} of String => JSON::Any
-      rows_as_hashes(db, "SHOW GLOBAL VARIABLES").each do |row|
-        settings[row["Variable_name"]] = convert(row["Value"]? || "")
+      rows(db, "SHOW GLOBAL VARIABLES").each do |row|
+        settings[key_text(row["Variable_name"]?)] = convert(row["Value"]?)
       end
       settings
     end
