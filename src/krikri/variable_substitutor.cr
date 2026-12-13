@@ -171,6 +171,16 @@ module Krikri
     end
   end
 
+  # Same conversion failure, but the caller already holds the value's
+  # Python repr (`port:` goes through Base._get_validated_value, whose
+  # message is `The value {value!r} could not be converted to 'int'.`):
+  # a refused string keeps its quotes, a float or list does not.
+  class KeywordIntReprError < TaskKeywordError
+    def initialize(keyword : String, value_repr : String)
+      super(keyword, "The value #{value_repr} could not be converted to 'int'.")
+    end
+  end
+
   # A BLOCK's `name:` keyword failing its strict template with an
   # undefined variable at child-execution time. Carries the ENCLOSING
   # block's `name:` VALUE origin (the child's own file has no `name:` for

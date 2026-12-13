@@ -227,10 +227,16 @@ module Krikri
     # elsewhere, and PluginManager's controller-only plugins
     # (fetch:, wait_for_connection:) run on the controller -
     # so neither can be a remote batch script step. Each
-    # case's own full reasoning lives in the two helpers
-    # below.
+    # case's own full reasoning lives in the helpers below.
     private def self.off_the_batch_connection?(task : Task) : Bool
-      runs_off_the_target?(task) || runs_on_the_controller?(task)
+      runs_off_the_target?(task) || runs_on_the_controller?(task) || sets_its_own_port?(task)
+    end
+
+    # A `port:` keyword (task/block/play) dials a different port than the
+    # group's shared ssh connection - like a connection variable, it must
+    # never share a batch round trip.
+    private def self.sets_its_own_port?(task : Task) : Bool
+      !task.port.nil? || !task.port_expr.nil? || !task.port_invalid.nil?
     end
 
     # A templated action:/local_action: (see Task#templated_action)

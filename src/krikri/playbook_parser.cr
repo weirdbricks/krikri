@@ -11,6 +11,7 @@ require "./python_module_runner"
 require "./role_loader"
 require "./argspec_validator"
 require "./role_bool_keywords"
+require "./port_keyword"
 require "./play_keywords"
 require "./throttle_value"
 require "./strategy_retry_fallback"
@@ -276,6 +277,21 @@ module Krikri
     property throttle_value : ThrottleValue = ThrottleValue::ABSENT
     # `remote_user:` at task scope - see Play#remote_user.
     property remote_user : String? = nil
+    # `port:` at task scope - see Play#port. Parse-time inheritance has
+    # already folded the nearest block/play value in when the task wrote
+    # none (ansible's FieldAttribute chain), and a templated value keeps
+    # its raw text in port_expr for execution-time rendering.
+    property port : Int32? = nil
+    property port_expr : String? = nil
+    # Raw text of a `port:` value real's int conversion refuses - the
+    # executor fails the task with ansible's "could not be converted to
+    # 'int'" keyword error when it runs (a skipped task never validates).
+    property port_invalid : String? = nil
+    # The file/line/col of the `port:` VALUE token that supplied the value
+    # above - the task's own, or the enclosing block's/play's when
+    # inherited. Real labels a port conversion failure's chain at that
+    # token, and the child's own file need not contain one at all.
+    property port_origin : {String, Int32, Int32}? = nil
     # `debugger:` at task scope - see Play#debugger.
     property debugger : String? = nil
     # `timeout:` - the per-task wall-clock limit in seconds (ansible-core's
@@ -1593,6 +1609,15 @@ module Krikri
     # `remote_user:` at play scope - the connection user, i.e. what
     # `ansible_user` would say. A task's own remote_user: wins over it.
     property remote_user : String? = nil
+    # `port:` at play scope - the connection port, not a template
+    # variable (`ansible_port` stays undefined, live-verified vs 2.21.6).
+    # A block's or task's own port: wins over it (nearest FieldAttribute
+    # position). Also the ambient-inheritance carrier parse_block_task
+    # swaps for an enclosing block's own value while its children parse.
+    property port : Int32? = nil
+    property port_expr : String? = nil
+    property port_invalid : String? = nil
+    property port_origin : {String, Int32, Int32}? = nil
     # `connection:` at play scope - the connection plugin every task in
     # the play defaults to (Ansible's play-level connection keyword; runs
     # the whole play locally on the controller for "local"). Lower
@@ -2618,6 +2643,10 @@ module Krikri
         # as "conflicting action statements: <module>, collections".
         "collections",
         "async", "poll", "vars", "environment", "no_log", "module_defaults", "ignore_unreachable", "throttle", "remote_user", "debugger",
+        # `port:` - a real Base FieldAttribute (connection port) at play,
+        # block and task scope, not a module. Listing it keeps it from
+        # being read as a second action key beside the real module.
+        "port",
         "block", "rescue", "always", "import_tasks", "include_tasks", "include_role",
         "import_role", "meta", "include_vars",
       }
@@ -3573,6 +3602,11 @@ module Krikri
 
       play.order = yaml["order"]?.try { |value| safe_yaml_to_string(value).strip }
       play.remote_user = yaml["remote_user"]?.try { |entry| safe_yaml_to_string(entry).strip }
+      parsed_port = PortKeyword.parse(yaml["port"]?)
+      play.port = parsed_port.number
+      play.port_expr = parsed_port.expr
+      play.port_invalid = parsed_port.invalid
+      play.port_origin = keyword_value_origin_tuple(source_file, source_map, "", index, "port") if parsed_port.written?
       play.connection = yaml["connection"]?.try { |entry| safe_yaml_to_string(entry).strip }
       play.debugger = yaml["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
       # Play-level ignore_unreachable: is inherited by every task and
@@ -7363,6 +7397,24 @@ module Krikri
       # (see parse_block_task).
       task.remote_user = task_hash["remote_user"]?.try { |entry| safe_yaml_to_string(entry).strip } ||
                          play.try(&.remote_user)
+      # `port:` - the task's OWN keyword first, else the ambient play/block
+      # value parse_block_task left on Play (nearest wins). A Block's own
+      # wrapper task is skipped: its children inherit through that ambient
+      # value, so the wrapper must not freeze a copy.
+      unless vars_kind == "Block"
+        own_port = PortKeyword.parse(task_hash["port"]?)
+        if own_port.written?
+          task.port = own_port.number
+          task.port_expr = own_port.expr
+          task.port_invalid = own_port.invalid
+          task.port_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "port")
+        elsif play
+          task.port = play.port
+          task.port_expr = play.port_expr
+          task.port_invalid = play.port_invalid
+          task.port_origin = play.port_origin
+        end
+      end
       task.debugger = task_hash["debugger"]?.try { |entry| safe_yaml_to_string(entry).strip }
       # `timeout:` - the task's OWN keyword first; unset falls back to the
       # ambient play/block scope (play.task_timeout is temporarily the
@@ -8929,9 +8981,10 @@ module Krikri
     # is not here with "'<key>' is not a valid attribute for a Play", rc=4
     # (live-verified vs 2.21.6, issue #2694 for `become_pass:`). Keys real
     # accepts but this engine does not otherwise consume (become_exe, diff,
-    # no_log, port, validate_argspec) stay listed: real accepts them, so
-    # they must keep parsing as the silent no-ops they already are - only a
-    # key real itself refuses is rejected here.
+    # no_log, validate_argspec) stay listed: real accepts them, so they
+    # must keep parsing as the silent no-ops they already are - only a key
+    # real itself refuses is rejected here. `port` used to sit in that
+    # no-op group; it is consumed now (issues #2694 and #2695).
     PLAY_ATTRIBUTES = Set{
       "any_errors_fatal", "become", "become_exe", "become_flags",
       "become_method", "become_user", "check_mode", "collections",
@@ -8988,7 +9041,7 @@ module Krikri
         diff ignore_errors ignore_unreachable no_log notify run_once
         any_errors_fatal delegate_to delegate_facts remote_user
         connection environment timeout throttle collections debugger
-        module_defaults
+        module_defaults port
       ]
       task_hash.each_key do |key|
         key_str = key.to_s
@@ -9085,6 +9138,21 @@ module Krikri
       # it prints).
       saved_remote_user = play.remote_user
       play.remote_user = task_hash["remote_user"]?.try { |v| safe_yaml_to_string(v).strip } || play.remote_user
+      # port: rides the same ambient-default chain as remote_user: (task >
+      # block > play). A block that writes its own value shadows the
+      # enclosing scope for its children; an explicit null does not (real's
+      # FieldAttribute treats None as unset, so the play value inherits).
+      saved_port = play.port
+      saved_port_expr = play.port_expr
+      saved_port_invalid = play.port_invalid
+      saved_port_origin = play.port_origin
+      parsed_block_port = PortKeyword.parse(task_hash["port"]?)
+      if parsed_block_port.written?
+        play.port = parsed_block_port.number
+        play.port_expr = parsed_block_port.expr
+        play.port_invalid = parsed_block_port.invalid
+        play.port_origin = keyword_value_origin_tuple(source_file, source_map, source_prefix, source_index, "port")
+      end
       # A block that writes its OWN become-family keyword shadows the
       # ambient value an enclosing import_tasks: line contributed - its
       # children take the block's value, whose token lives in the same
@@ -9205,6 +9273,10 @@ module Krikri
         play.become_flags = saved_become_flags
         play.become_method = saved_become_method
         play.remote_user = saved_remote_user
+        play.port = saved_port
+        play.port_expr = saved_port_expr
+        play.port_invalid = saved_port_invalid
+        play.port_origin = saved_port_origin
         play.become_invalid = saved_become_invalid
         play.inherited_become_origins = saved_become_origins
         play.check_mode = saved_check_mode
@@ -9425,7 +9497,7 @@ module Krikri
       "failed_when", "until", "retries", "delay", "check_mode",
       "diff", "delegate_to", "delegate_facts", "connection",
       "ignore_unreachable", "throttle", "remote_user",
-      "module_defaults",
+      "module_defaults", "port",
     }
 
     # Bypasses the per-task "Warning: Skipping task ... ParseError"
@@ -12291,6 +12363,16 @@ module Krikri
       return value unless source_file && source_map
       return value unless pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/throttle")
       value.with_origin({File.expand_path(source_file), pos[0], pos[1]})
+    end
+
+    # The source position of a keyword's VALUE token, as parse-time
+    # inheritance must carry it: a task that inherited `port:` from the
+    # play or an enclosing block has no such line in its own file, and real
+    # labels the conversion failure's chain at the site that wrote it.
+    private def self.keyword_value_origin_tuple(source_file : String?, source_map : YamlSourceMap?, source_prefix : String, index : Int32, keyword : String) : {String, Int32, Int32}?
+      return nil unless source_file && source_map
+      return nil unless pos = source_map.at?("#{task_source_prefix(source_prefix, index)}/#{keyword}")
+      {File.expand_path(source_file), pos[0], pos[1]}
     end
 
     # The value token of every entry in an `environment:` mapping, keyed by

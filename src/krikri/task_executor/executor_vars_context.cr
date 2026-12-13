@@ -3,6 +3,7 @@ require "../controller_python"
 require "../deprecation_hint"
 require "../value_origin_chain"
 require "../connection_types"
+require "../port_keyword"
 require "./executor"
 require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
@@ -45,6 +46,9 @@ module Krikri
     # `debug: var: vars`, issue #2290). The connection names are ansible's
     # MAGIC_VARIABLE_MAPPING spellings for
     # connection|remote_addr|port|remote_user|private_key_file.
+    # `__krikri_keyword_port` is ConnectionSettings::KEYWORD_PORT_VAR: the
+    # port: keyword spans no ansible variable, so it must never show up in
+    # real's `vars` dump.
     SNAPSHOT_HIDDEN_TASK_VARS = %w[
       ansible_connection
       ansible_host ansible_ssh_host
@@ -52,6 +56,7 @@ module Krikri
       ansible_user ansible_ssh_user
       ansible_private_key_file ansible_ssh_private_key_file
       ansible_search_path
+      __krikri_keyword_port
     ]
 
     # The VarOrigin of the layer that actually supplies *name*'s value
@@ -594,6 +599,20 @@ module Krikri
           end
         rescue
         end
+      end
+
+      # The task's `port:` keyword (task > block > play, already folded at
+      # parse time) is connection state, not a variable - hand it to
+      # ConnectionSettings under its own hidden name so the ssh plugin's
+      # vars-before-keyword ladder stays intact (real: an ansible_port
+      # variable outranks the keyword, and the keyword never becomes
+      # ansible_port itself). A templated value renders here, once, per
+      # host/loop item, like every other connection key above. A value
+      # ansible's int conversion refuses is left out: the executor's
+      # keyword post-validation fails that task with real's message before
+      # any dispatch.
+      if (keyword_port = keyword_port_value(task, vars_context))
+        vars_context[ConnectionSettings::KEYWORD_PORT_VAR] = JSON::Any.new(keyword_port.to_i64)
       end
 
       # Publish this host's execution-resolved (unsafe) variable names for
@@ -3247,7 +3266,7 @@ module Krikri
     # fallback the deferred resolvers above apply, rather than turning an
     # evaluator limitation into a conversion error real reports
     # differently.
-    private def boolean_keyword_invalid_error(task : Task, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?
+    private def boolean_keyword_invalid_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
       # A task with several unconvertible keywords reports the FIRST one
       # real validates: check_mode:/diff: run in PlayContext.post_validate
       # (check_mode before diff - its fattribute order), ahead of the
@@ -3270,6 +3289,14 @@ module Krikri
       if raw = task.become_invalid
         return KeywordBooleanError.new("become", raw)
       end
+      # port: is a Base FieldAttribute, so the task's own post_validate
+      # converts it after PlayContext's become: and before run_once:/
+      # any_errors_fatal: (live-verified vs 2.21.6: port loses to
+      # check_mode/diff/become, beats run_once/any_errors_fatal). The
+      # value can come from the task, an enclosing block or the play.
+      if error = port_keyword_invalid_error(task, vars_context)
+        return error
+      end
       # run_once: is post-validated the same way, whether the task wrote
       # the value or inherited it from the play (issue #1444).
       if raw = task.run_once_invalid
@@ -3290,6 +3317,60 @@ module Krikri
         return error
       end
       nil
+    end
+
+    # The task's effective `port:` as an integer, rendered per host/loop
+    # item when the value is templated. nil when unset, when the template
+    # cannot be evaluated (the post-validation error path decides), or
+    # when ansible's int conversion refuses it (that same path fails the
+    # task before dispatch).
+    private def keyword_port_value(task : Task, vars_context : Hash(String, JSON::Any)) : Int32?
+      number, _invalid, _error = resolve_keyword_port(task, vars_context)
+      number
+    end
+
+    # Real's port post-validation: the inherited FieldAttribute value is
+    # templated, then Base._get_validated_value's int conversion runs. A
+    # value it refuses fails the task with its Python repr; an undefined
+    # reference in the template is the usual keyword-templating failure.
+    private def port_keyword_invalid_error(task : Task, vars_context : Hash(String, JSON::Any)) : TaskKeywordError?
+      _number, invalid, error = resolve_keyword_port(task, vars_context)
+      return error if error
+      return KeywordIntReprError.new("port", invalid) if invalid
+      nil
+    end
+
+    private def resolve_keyword_port(task : Task, vars_context : Hash(String, JSON::Any)) : {Int32?, String?, TaskKeywordError?}
+      # A literal the parser already refused (the value real's int
+      # conversion rejects, with its repr).
+      if raw = task.port_invalid
+        return {nil, raw, nil}
+      end
+      if number = task.port
+        return {number, nil, nil}
+      end
+      return {nil, nil, nil} unless expr = task.port_expr
+      typed = begin
+        render_keyword_port_expr(expr, vars_context)
+      rescue e : UndefinedVariableError
+        return {nil, nil, TaskKeywordError.new("port", e.message)}
+      rescue
+        # An evaluator gap (unknown filter, syntax) degrades to "unset"
+        # rather than inventing a conversion error real words differently.
+        return {nil, nil, nil}
+      end
+      number, invalid = PortKeyword.from_json(typed)
+      {number, invalid, nil}
+    end
+
+    # A whole `{{ ... }}` expression is evaluated for its TYPED value so a
+    # rendered number prints unquoted in the conversion error, exactly
+    # like real; mixed text (`port: "2{{ x }}"`) is a string by then.
+    private def render_keyword_port_expr(expr : String, vars_context : Hash(String, JSON::Any)) : JSON::Any?
+      if whole = PortKeyword::WHOLE_EXPRESSION.match(expr)
+        return VarSubstitutor.new(vars: vars_context).evaluate_structured_strict(whole[1])
+      end
+      JSON::Any.new(VarSubstitutor.new(vars: vars_context).substitute(expr, strict: true))
     end
 
     private def templated_bool_keyword_error(keyword : String, expr : String, vars_context : Hash(String, JSON::Any)) : KeywordBooleanError?
@@ -5336,7 +5417,13 @@ module Krikri
       # become_user:/become_flags:) is not written in the task's own file
       # at all - real labels its chain at the importing file's value
       # token, which the parser recorded when it inlined the task (issue
-      # #1213).
+      # #1213). `port:` rides the same shape for a play/block value (and
+      # records its own token even when the task wrote it, so a sibling
+      # `port:` line further down the file can never be mistaken for it).
+      if keyword == "port" && (origin = task.port_origin)
+        path, line, column = origin
+        return ErrorBlock.origin_context(path, line, column)
+      end
       if inherited = task.inherited_become_origins.try(&.[keyword]?)
         path, line, column = inherited
         return ErrorBlock.origin_context(path, line, column)
@@ -5355,6 +5442,12 @@ module Krikri
     # `become_user: '{{ backup_user }}'`, and real prints the two-link
     # collapsed form there (issue #2388, live-verified vs 2.21.6).
     private def keyword_value_text(task : Task, keyword : String) : String?
+      if keyword == "port" && (origin = task.port_origin)
+        path, line, column = origin
+        return nil unless File.file?(path)
+        return nil unless row = File.read_lines(path)[line - 1]?
+        return row[(column - 1)..].strip
+      end
       if inherited = task.inherited_become_origins.try(&.[keyword]?)
         path, line, column = inherited
         return nil unless File.file?(path)

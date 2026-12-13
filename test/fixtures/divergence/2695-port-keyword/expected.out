@@ -1,0 +1,66 @@
+
+PLAY [targets] *****************************************************************
+
+TASK [play port] ***************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2201
+Origin: <WORK>/playbook.yml:9:7
+
+7   port: 2201
+8   tasks:
+9     - name: play port
+        ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2201", "unreachable": true}
+...ignoring
+
+TASK [inside block] ************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2211
+Origin: <WORK>/playbook.yml:15:11
+
+13       port: 2211
+14       block:
+15         - name: inside block
+             ^ column 11
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2211", "unreachable": true}
+...ignoring
+
+TASK [after block] *************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2201
+Origin: <WORK>/playbook.yml:18:7
+
+16           ping:
+17
+18     - name: after block
+         ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2201", "unreachable": true}
+...ignoring
+
+TASK [nested leaf] *************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2241
+Origin: <WORK>/playbook.yml:27:15
+
+25           port: 2241
+26           block:
+27             - name: nested leaf
+                 ^ column 15
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2241", "unreachable": true}
+...ignoring
+
+TASK [task port] ***************************************************************
+[ERROR]: Task failed: Failed to connect to the host via ssh: asked-port=2221
+Origin: <WORK>/playbook.yml:30:7
+
+28               ping:
+29
+30     - name: task port
+         ^ column 7
+
+fatal: [target]: UNREACHABLE! => {"changed": false, "msg": "Task failed: Failed to connect to the host via ssh: asked-port=2221", "unreachable": true}
+...ignoring
+
+PLAY RECAP *********************************************************************
+target                     : ok=5    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=5   
+

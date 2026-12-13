@@ -689,6 +689,22 @@ module Krikri
       }.to_json)
     end
 
+    # Whether any task of *play* (play-level inheritance already folded
+    # into each Task) carries a `port:` keyword. See the skip site in
+    # batch_upload_plugins_for_playbook.
+    private def self.play_uses_port_keyword?(play : Play) : Bool
+      port_keyword_in_tasks?(play.tasks)
+    end
+
+    private def self.port_keyword_in_tasks?(tasks : Array(Task)) : Bool
+      tasks.any? do |task|
+        !task.port.nil? || !task.port_expr.nil? || !task.port_invalid.nil? ||
+          port_keyword_in_tasks?(task.block_tasks || [] of Task) ||
+          port_keyword_in_tasks?(task.rescue_tasks || [] of Task) ||
+          port_keyword_in_tasks?(task.always_tasks || [] of Task)
+      end
+    end
+
     # Pre-upload all plugins needed for a playbook to all remote hosts
     # This is called once before task execution begins
     # Much more efficient than uploading plugins one at a time during execution
@@ -783,6 +799,17 @@ module Krikri
         if names = limit_names
           hosts = hosts.select { |host| names.includes?(host.name) }
         end
+
+        # A `port:` keyword (play/block/task scope) makes the play's
+        # connection per-TASK: real's connection plugin resolves the port
+        # from each task's own inherited field, and its transfer of the
+        # module happens over that same connection. This pass stages the
+        # whole play's modules over ONE connection before any task runs, so
+        # it would dial the inventory/default port and pre-mark a reachable
+        # host unreachable - the exact mismatch the per-task dispatch avoids
+        # through ConnectionSettings::KEYWORD_PORT_VAR. Skip the eager pass
+        # for such a play and let every task's lazy upload carry the port.
+        next if play_uses_port_keyword?(play)
 
         hosts.each do |host|
           role_default_conn = play.all_role_defaults["ansible_connection"]?.try(&.as_s?)

@@ -142,6 +142,9 @@ module Krikri
     # gather_connection_password_failure): the report prints ansible's
     # two-link keyword chain for these instead of the generic failure.
     @facts_connection_keyword_failures = {} of String => ConnectionKeywordError
+    # Per-host play-level `port:` values the implicit Gathering Facts task's
+    # int conversion refuses, for the same report shape.
+    @facts_port_failures = {} of String => String
     # The set_fact-produced high-precedence vars, kept apart from the
     # ordinary fact-gathering store @facts (setup/package_facts/
     # service_facts/etc).
@@ -642,6 +645,14 @@ module Krikri
       # an ignored unreachable there leaves the host in the play
       # (issue #1680).
       @play_ignore_unreachable : Bool = false,
+      # See Play#port - the implicit Gathering Facts task carries the play's
+      # port keyword too (real's setup task is a real task inheriting the
+      # play's field attribute), and an unconvertible value fails the gather
+      # before any fact is collected.
+      @play_port : Int32? = nil,
+      @play_port_expr : String? = nil,
+      @play_port_invalid : String? = nil,
+      @play_port_origin : {String, Int32, Int32}? = nil,
     )
       # A retry loop cannot share an SSH round trip with anything: its
       # attempts are sequential by nature. With the ignored-strategy
