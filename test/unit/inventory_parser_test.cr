@@ -804,4 +804,89 @@ describe Krikri::InventoryParser do
       inventory.hosts["w1"].user.must_equal("u2")
     end
   end
+
+  # Repeated `-i` sources: real ansible parses every one and merges them
+  # into a single inventory (live-verified against ansible-core 2.21.6).
+  describe "source merging" do
+    it "unions the hosts and groups of every source" do
+      a = File.join(root, "a.ini")
+      b = File.join(root, "b.ini")
+      write(a, "[a]\na1\n")
+      write(b, "[b]\nb1\n")
+
+      inventory, failures = Krikri::InventoryParser.parse_sources([a, b])
+
+      failures.must_be_empty
+      inventory.hosts.keys.sort!.must_equal(["a1", "b1"])
+      inventory.groups_for("a1").must_include("a")
+      inventory.groups_for("b1").must_include("b")
+    end
+
+    it "keeps one copy of a host declared in two sources, the later source's vars winning" do
+      first = File.join(root, "first.ini")
+      second = File.join(root, "second.ini")
+      write(first, "[one]\nh1 shared=first only1=yes\n")
+      write(second, "[two]\nh1 shared=second only2=yes\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([first, second])
+
+      inventory.hosts.keys.must_equal(["h1"])
+      inventory.hosts["h1"].vars["shared"].as_s.must_equal("second")
+      # Both groups (and both sources' spare vars) survive the merge.
+      inventory.groups_for("h1").must_equal(["one", "two"])
+      inventory.hosts["h1"].vars["only1"].as_s.must_equal("yes")
+      inventory.hosts["h1"].vars["only2"].as_s.must_equal("yes")
+    end
+
+    it "unions a group split across two sources and lets the later source's group var win" do
+      first = File.join(root, "g1.ini")
+      second = File.join(root, "g2.ini")
+      write(first, "[web]\nw1\n\n[web:vars]\ngv=from_first\nfirst_only=yes\n")
+      write(second, "[web]\nw2\n\n[web:vars]\ngv=from_second\nsecond_only=yes\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([first, second])
+
+      inventory.hosts.keys.sort!.must_equal(["w1", "w2"])
+      {"w1", "w2"}.each do |name|
+        host = inventory.hosts[name]
+        host.vars["gv"].as_s.must_equal("from_second")
+        host.vars["first_only"].as_s.must_equal("yes")
+        host.vars["second_only"].as_s.must_equal("yes")
+      end
+    end
+
+    it "merges a directory source with a file source" do
+      dir = File.join(root, "dir-source")
+      Dir.mkdir_p(dir)
+      write(File.join(dir, "00-da.ini"), "[da]\nda1\n")
+      file = File.join(root, "df.ini")
+      write(file, "[df]\ndf1\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources([dir, file])
+
+      inventory.hosts.keys.sort!.must_equal(["da1", "df1"])
+    end
+
+    it "merges a host-list source with a file source" do
+      file = File.join(root, "hl-file.ini")
+      write(file, "[b]\nb1\n")
+
+      inventory, _ = Krikri::InventoryParser.parse_sources(["hl1,hl2,", file])
+
+      inventory.hosts.keys.sort!.must_equal(["b1", "hl1", "hl2"])
+      inventory.groups_for("hl1").must_equal(["ungrouped"])
+    end
+
+    it "reports an unreadable source instead of dropping the sources that parsed" do
+      good = File.join(root, "good.ini")
+      write(good, "[a]\na1\n")
+      missing = File.join(root, "missing.ini")
+
+      inventory, failures = Krikri::InventoryParser.parse_sources([good, missing])
+
+      failures.size.must_equal(1)
+      failures.first.path.must_equal(missing)
+      inventory.hosts.keys.must_equal(["a1"])
+    end
+  end
 end

@@ -47,11 +47,18 @@ module Krikri
     # hands the inventory-side plugins the DIRECTORY of each inventory
     # source, and the playbook-side ones the playbook's directory.
     def apply(inventory : Inventory, source : String, playbook_dir : String?) : Nil
+      apply(inventory, [source], playbook_dir)
+    end
+
+    # The multi-source form: a repeatable `-i` merges its sources into one
+    # inventory, and the vars plugins then see every source's own directory
+    # (`ansible_inventory_sources`' dirs), not just the last one.
+    def apply(inventory : Inventory, sources : Array(String), playbook_dir : String?) : Nil
       return if inventory.hosts.empty?
-      files = sources(playbook_dir)
+      files = self.sources(playbook_dir)
       return if files.empty?
 
-      inventory_paths = inventory_source_dirs(source)
+      inventory_paths = sources.flat_map { |source| inventory_source_dirs(source) }.uniq!
       play_paths = (playbook_dir && !playbook_dir.empty?) ? [File.expand_path(playbook_dir)] : [] of String
       return if inventory_paths.empty? && play_paths.empty?
 

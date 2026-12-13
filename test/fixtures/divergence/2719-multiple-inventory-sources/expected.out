@@ -1,0 +1,19 @@
+
+PLAY [all] *********************************************************************
+
+TASK [report group membership] *************************************************
+ok: [a1] => {
+    "group_names": [
+        "a"
+    ]
+}
+ok: [b1] => {
+    "group_names": [
+        "b"
+    ]
+}
+
+PLAY RECAP *********************************************************************
+a1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+b1                         : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

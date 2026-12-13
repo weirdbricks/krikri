@@ -397,17 +397,87 @@ module Krikri
       inventory
     end
 
+    # One `-i` source ansible could not parse. INVENTORY_UNPARSED_IS_FAILED
+    # is false by default, so real warns and keeps the sources it COULD
+    # parse; the caller decides how to report these (see #parse_sources).
+    record FailedInventorySource, path : String, message : String
+
+    # Parse and MERGE every inventory source, the way ansible-playbook
+    # merges every repeatable `-i` (and every entry of an ansible.cfg
+    # inventory pathlist). Sources are folded in command-line order, so a
+    # later source's value wins for a var two sources both set, while
+    # groups, their members, children and vars are unioned
+    # (live-verified against 2.21.6). A source that fails to parse is
+    # returned in the failure list and skipped rather than aborting the
+    # run - real warns per source and carries on with the rest.
+    #
+    # The per-source parses DEFER their group_vars/host_vars and inline
+    # group-var application, and those passes run here ONCE over the
+    # merged inventory. Applying them per source would bake an earlier
+    # source's group var into its own hosts before a later source's value
+    # could win, and would keep a group_vars file from reaching hosts
+    # declared in another source. File-tree vars keep ansible's source
+    # order (a later source's file beats an earlier one's) and the
+    # playbook's own tree still outranks every inventory-side tree.
+    def self.parse_sources(sources : Array(String), playbook_dir : String? = nil) : {Inventory, Array(FailedInventorySource)}
+      merged = Inventory.new
+      failures = [] of FailedInventorySource
+      adjacent_dirs = [] of String?
+
+      sources.each do |source|
+        begin
+          merge_inventory(merged, parse_source(source, playbook_dir, defer_vars: true))
+          adjacent_dirs << adjacent_vars_dir(source)
+        rescue ex
+          failures << FailedInventorySource.new(source, ex.message || ex.class.name)
+        end
+      end
+
+      inventory_applied = Hash(String, Set(String)).new
+      adjacent_dirs.compact.each do |dir|
+        tree_applied = Hash(String, Set(String)).new
+        # A copy, because apply_vars_file consumes an override key once a
+        # file writes it: within ONE tree host_vars has to keep beating
+        # group_vars, while a LATER source's tree still overrides the key.
+        apply_adjacent_vars(merged, dir, tree_applied, inventory_applied.transform_values(&.dup))
+        tree_applied.each do |host_name, keys|
+          (inventory_applied[host_name] ||= Set(String).new).concat(keys)
+        end
+      end
+      if dir = playbook_dir
+        apply_adjacent_vars(merged, dir, nil, inventory_applied.transform_values(&.dup))
+      end
+
+      apply_group_vars(merged)
+      # Custom vars plugins see every source's own directory, once, after
+      # the merge - the same single pass a one-source inventory gets.
+      PythonVarsRunner.apply(merged, sources, playbook_dir)
+      {merged, failures}
+    end
+
+    # The directory whose group_vars/host_vars tree belongs to *source*: a
+    # source FILE's own directory, a source directory itself. A host list
+    # (`-i web1,web2,`) has none, exactly like ansible's host_list plugin.
+    private def self.adjacent_vars_dir(source : String) : String?
+      return nil if source.includes?(',')
+      File.directory?(source) ? File.expand_path(source) : File.expand_path(File.dirname(source))
+    end
+
     # The format dispatch behind #parse, WITHOUT the custom vars plugin
     # pass: directory parsing calls this per source file so a multi-file
     # inventory pays for one plugin run, not one per file.
-    private def self.parse_source(path : String, playbook_dir : String? = nil) : Inventory
+    #
+    # *defer_vars* skips the source's own group_vars/host_vars and inline
+    # group-var passes so #parse_sources can run them once over the merged
+    # inventory (see its comment).
+    private def self.parse_source(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       # `-i "web1,web2,"` - Ansible's host_list source. The trailing
       # comma is what disambiguates a single-host list from a filename
       # (`-i localhost` is a file; `-i localhost,` is a host list), which
       # is why the rule is "contains a comma", not "isn't a file".
-      return parse_host_list(path, playbook_dir) if path.includes?(',')
+      return parse_host_list(path, playbook_dir, defer_vars) if path.includes?(',')
 
-      return parse_directory(path, playbook_dir) if File.directory?(path)
+      return parse_directory(path, playbook_dir, defer_vars) if File.directory?(path)
 
       unless File.exists?(path)
         raise "Inventory file not found: #{path}"
@@ -417,15 +487,15 @@ module Krikri
       # detection rule Ansible uses (the executable bit, not the
       # extension) - see parse_dynamic.
       if File::Info.executable?(path)
-        return parse_dynamic(path, playbook_dir)
+        return parse_dynamic(path, playbook_dir, defer_vars)
       end
 
       # Detect format by extension or content
       if path.ends_with?(".yml") || path.ends_with?(".yaml")
-        parse_yaml(path, playbook_dir: playbook_dir)
+        parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
       else
         # Default to INI format
-        parse_ini(path, playbook_dir)
+        parse_ini(path, playbook_dir, defer_vars)
       end
     end
 
@@ -440,7 +510,7 @@ module Krikri
     # `[all:vars]` block in one file has to reach hosts defined in
     # another (verified against Ansible), and each file's own
     # parse only ever saw its own hosts.
-    def self.parse_directory(path : String, playbook_dir : String? = nil) : Inventory
+    def self.parse_directory(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       merged = Inventory.new
 
       # `constructed` sources transform hosts contributed by the OTHER
@@ -478,23 +548,29 @@ module Krikri
           next
         end
 
-        merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map) : parse_source(source, playbook_dir))
+        merge_inventory(merged, doc ? parse_yaml(source, doc, playbook_dir, merged_map, defer_vars) : parse_source(source, playbook_dir, defer_vars))
       end
 
+      # `constructed` transforms read hosts' vars, so the inline group vars
+      # have to be in place first; the deferred path (see #parse_sources)
+      # has not applied anything yet.
+      apply_group_vars(merged) if defer_vars && !deferred_constructed.empty?
       deferred_constructed.each do |(source, doc)|
         InventoryPlugins.apply_constructed_options(merged, doc)
       end
 
-      # The per-source parses above each applied their own adjacent
-      # group_vars/host_vars - before any OTHER source existed. That is
-      # too early for a group whose membership (or a child's) is declared
-      # in a different file: group_vars/prod.yml applied to an empty
-      # `prod` group when 00-web.ini was parsed, and never saw web1 even
-      # though 01-prod.ini put web under prod. Re-run the pass over the
-      # merged inventory so every file's group_vars reaches every host it
-      # now covers (set-if-absent keeps the already-applied precedence).
-      load_group_and_host_vars(merged, path, playbook_dir)
-      apply_group_vars(merged)
+      unless defer_vars
+        # The per-source parses above each applied their own adjacent
+        # group_vars/host_vars - before any OTHER source existed. That is
+        # too early for a group whose membership (or a child's) is declared
+        # in a different file: group_vars/prod.yml applied to an empty
+        # `prod` group when 00-web.ini was parsed, and never saw web1 even
+        # though 01-prod.ini put web under prod. Re-run the pass over the
+        # merged inventory so every file's group_vars reaches every host it
+        # now covers (set-if-absent keeps the already-applied precedence).
+        load_group_and_host_vars(merged, path, playbook_dir)
+        apply_group_vars(merged)
+      end
       merged
     end
 
@@ -546,7 +622,7 @@ module Krikri
     # Range syntax works here exactly as it does in an INI file
     # (`-i "web[01:03],"`), since Ansible runs the same expansion
     # over host_list entries.
-    def self.parse_host_list(path : String, playbook_dir : String? = nil) : Inventory
+    def self.parse_host_list(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
       path.split(',').each do |entry|
@@ -574,8 +650,10 @@ module Krikri
       # Ansible's host_list source has no inventory directory, but
       # playbook-adjacent group_vars/host_vars still apply (the common
       # `ansible-playbook -i localhost, play.yml` shape).
-      load_group_and_host_vars(inventory, nil, playbook_dir)
-      apply_group_vars(inventory)
+      unless defer_vars
+        load_group_and_host_vars(inventory, nil, playbook_dir)
+        apply_group_vars(inventory)
+      end
 
       inventory
     end
@@ -596,7 +674,7 @@ module Krikri
     # inventory mechanism - any executable, any language) are implemented;
     # Ansible's newer YAML-defined inventory *plugins* (aws_ec2.yml and
     # friends, each with its own config schema and API calls) are not.
-    def self.parse_dynamic(path : String, playbook_dir : String? = nil) : Inventory
+    def self.parse_dynamic(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
       output = IO::Memory.new
@@ -631,8 +709,10 @@ module Krikri
         end
       end
 
-      load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-      apply_group_vars(inventory)
+      unless defer_vars
+        load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
+        apply_group_vars(inventory)
+      end
 
       inventory
     end
@@ -713,7 +793,7 @@ module Krikri
     end
 
     # Parse INI format inventory
-    def self.parse_ini(path : String, playbook_dir : String? = nil) : Inventory
+    def self.parse_ini(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
       content = File.read(path)
 
@@ -778,17 +858,19 @@ module Krikri
       # group_vars/host_vars directory files, then the inventory's own
       # inline [group:vars] sections - see load_group_and_host_vars for why
       # that order matters.
-      load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-      apply_group_vars(inventory)
+      unless defer_vars
+        load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
+        apply_group_vars(inventory)
+      end
 
       inventory
     end
 
     # Parse YAML format inventory
-    def self.parse_yaml(path : String, playbook_dir : String? = nil) : Inventory
+    def self.parse_yaml(path : String, playbook_dir : String? = nil, defer_vars : Bool = false) : Inventory
       text = File.read(path)
       UnsafeValues.mark_yaml_text(text)
-      parse_yaml(path, YAML.parse(text), playbook_dir, YamlSourceMap.scan(text))
+      parse_yaml(path, YAML.parse(text), playbook_dir, YamlSourceMap.scan(text), defer_vars)
     rescue ex : YAML::ParseException
       raise "Invalid YAML in inventory file: #{ex.message}"
     end
@@ -796,7 +878,7 @@ module Krikri
     # Overload taking an already-parsed document - parse_directory hands
     # over the doc it already read for its constructed-source sniff, so
     # each directory source is read + parsed once, not twice.
-    def self.parse_yaml(path : String, yaml : YAML::Any, playbook_dir : String? = nil, source_map : YamlSourceMap? = nil) : Inventory
+    def self.parse_yaml(path : String, yaml : YAML::Any, playbook_dir : String? = nil, source_map : YamlSourceMap? = nil, defer_vars : Bool = false) : Inventory
       inventory = Inventory.new
 
       # YAML-defined inventory plugin source (`plugin: <name>` at the top
@@ -822,8 +904,10 @@ module Krikri
       # group_vars/host_vars directory files, then the inventory's own
       # inline vars: blocks - see load_group_and_host_vars for why that
       # order matters.
-      load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
-      apply_group_vars(inventory)
+      unless defer_vars
+        load_group_and_host_vars(inventory, File.dirname(path), playbook_dir)
+        apply_group_vars(inventory)
+      end
 
       inventory
     end
@@ -1240,6 +1324,10 @@ module Krikri
             host.var_origins.delete(key_str)
           end
           host_applied.try(&.add(key_str))
+          # The key is this tree's now: a lower-precedence file of the SAME
+          # tree (group_vars after host_vars) must not override it, while a
+          # later tree still can through its own copy of the set.
+          host_override.try(&.delete(key_str))
 
           case key_str
           when "ansible_user"

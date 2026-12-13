@@ -189,4 +189,91 @@ describe "inventory sources" do
     _, output = run_playbook(REPORT, ["-i", inventory])
     output.must_include("HOST=[only1] GROUPS=[web] SHARED=[shared_value]")
   end
+
+  # `-i` is repeatable and real parses EVERY source into one merged
+  # inventory (live-verified against ansible-core 2.21.6). It used to keep
+  # only the last -i value, so the earlier sources' hosts never ran.
+  it "merges the hosts of repeated -i sources" do
+    first = PluginSpecHelper.tmp_path("multi-a.ini")
+    second = PluginSpecHelper.tmp_path("multi-b.ini")
+    File.write(first, "[a]\na1 ansible_connection=local\n")
+    File.write(second, "[b]\nb1 ansible_connection=local\n")
+
+    status, output = run_playbook(REPORT, ["-i", first, "-i", second])
+
+    status.exit_code.must_equal(0)
+    output.must_include("HOST=[a1] GROUPS=[a]")
+    output.must_include("HOST=[b1] GROUPS=[b]")
+  end
+
+  # One host declared twice is one host; a var both sources set takes the
+  # LATER source's value, and both sources' groups stay on it.
+  it "lets a later -i source win a duplicated host's var" do
+    first = PluginSpecHelper.tmp_path("dup-a.ini")
+    second = PluginSpecHelper.tmp_path("dup-b.ini")
+    File.write(first, "[one]\nh1 ansible_connection=local shared=from_first\n")
+    File.write(second, "[two]\nh1 ansible_connection=local shared=from_second\n")
+
+    _, output = run_playbook(REPORT, ["-i", first, "-i", second])
+
+    output.scan(/HOST=\[h1\]/).size.must_equal(1)
+    output.must_include("HOST=[h1] GROUPS=[one,two] SHARED=[from_second]")
+  end
+
+  # A group split across sources is unioned, and its [group:vars] blocks
+  # merge with the later source winning a shared key.
+  it "unions a group declared in two -i sources" do
+    first = PluginSpecHelper.tmp_path("grp-a.ini")
+    second = PluginSpecHelper.tmp_path("grp-b.ini")
+    File.write(first, "[web]\nw1 ansible_connection=local\n\n[web:vars]\nrole_var=from_first\n")
+    File.write(second, "[web]\nw2 ansible_connection=local\n\n[web:vars]\nrole_var=from_second\n")
+
+    _, output = run_playbook(REPORT, ["-i", first, "-i", second])
+
+    output.must_include("HOST=[w1] GROUPS=[web] SHARED=[-] ROLE=[from_second]")
+    output.must_include("HOST=[w2] GROUPS=[web] SHARED=[-] ROLE=[from_second]")
+  end
+
+  it "merges an inventory directory with a file source" do
+    dir = inv_dir
+    file = PluginSpecHelper.tmp_path("extra-file.ini")
+    File.write(file, "[extra]\nextra1 ansible_connection=local\n")
+
+    _, output = run_playbook(REPORT, ["-i", dir, "-i", file])
+
+    output.must_include("HOST=[web1]")
+    output.must_include("HOST=[extra1]")
+  end
+
+  # An unreadable source is a per-source warning, not a reason to discard
+  # the sources that DID parse (INVENTORY_UNPARSED_IS_FAILED is false).
+  it "keeps the readable sources when one repeated -i source is missing" do
+    first = PluginSpecHelper.tmp_path("keep-a.ini")
+    File.write(first, "[a]\na1 ansible_connection=local\n")
+    missing = File.join(PluginSpecHelper.tmp_path("keep-missing.ini"), "missing.ini")
+
+    status, output = run_playbook(REPORT, ["-i", first, "-i", missing])
+
+    status.exit_code.must_equal(0)
+    output.must_include("Unable to parse #{missing} as an inventory source")
+    output.must_include("HOST=[a1] GROUPS=[a]")
+  end
+
+  it "lists every -i source in ansible_inventory_sources" do
+    first = PluginSpecHelper.tmp_path("src-a.ini")
+    second = PluginSpecHelper.tmp_path("src-b.ini")
+    File.write(first, "[a]\na1 ansible_connection=local\n")
+    File.write(second, "[b]\nb1 ansible_connection=local\n")
+
+    _, output = run_playbook(<<-YAML, ["-i", first, "-i", second])
+      - hosts: a1
+        gather_facts: false
+        tasks:
+          - name: report
+            ansible.builtin.debug:
+              msg: "SRC=[{{ ansible_inventory_sources | join(',') }}]"
+      YAML
+
+    output.must_include("SRC=[#{first},#{second}]")
+  end
 end
