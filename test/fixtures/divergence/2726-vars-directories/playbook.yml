@@ -1,0 +1,13 @@
+- hosts: w1
+  gather_facts: false
+  tasks:
+    - name: report group and host directory vars
+      ansible.builtin.debug:
+        msg: "a={{ a | default('UNDEF') }} b={{ b | default('UNDEF') }} common={{ common | default('UNDEF') }} c={{ c | default('UNDEF') }} d={{ d | default('UNDEF') }} e={{ e | default('UNDEF') }} f={{ f | default('UNDEF') }} wfile={{ wfile | default('UNDEF') }} hc={{ hc | default('UNDEF') }} hsub={{ hsub | default('UNDEF') }}"
+
+- hosts: d1
+  gather_facts: false
+  tasks:
+    - name: report single-file json vars
+      ansible.builtin.debug:
+        msg: "dbjson={{ dbjson | default('UNDEF') }} hd={{ hd | default('UNDEF') }}"

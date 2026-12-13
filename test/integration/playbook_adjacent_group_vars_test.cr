@@ -21,8 +21,8 @@ private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 describe "group_vars/host_vars loaded from the playbook directory too" do
   it "resolves a playbook-adjacent group_vars var for an inventory in a subdir" do
     workspace = File.tempname("pb-adjacent-vars", ".d")
-    Dir.mkdir_p(File.join(workspace, "inventory", "group_vars", "mygroup"))
-    Dir.mkdir_p(File.join(workspace, "group_vars", "mygroup"))
+    Dir.mkdir_p(File.join(workspace, "inventory", "group_vars"))
+    Dir.mkdir_p(File.join(workspace, "group_vars"))
     Dir.mkdir_p(File.join(workspace, "inventory", "host_vars"))
 
     # Inventory in a SUBDIR (the dirless-infra shape), playbook-adjacent

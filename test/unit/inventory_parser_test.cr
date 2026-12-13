@@ -604,6 +604,86 @@ describe Krikri::InventoryParser do
 
       inventory.hosts["web1"].vars.empty?.must_equal(true)
     end
+
+    # Issue #2726: real's host_group_vars plugin loads every file under
+    # group_vars/<group>/ and host_vars/<host>/, recursively and in sorted
+    # filename order, and accepts .json (and extensionless) vars files.
+    it "loads every file in an entity vars directory, recursively, in filename order" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+        INI
+      write(File.join(root, "group_vars", "web", "a.yml"), "common: a\na: 1\n")
+      write(File.join(root, "group_vars", "web", "b.yml"), "common: b\nb: 2\n")
+      write(File.join(root, "group_vars", "web", "sub", "c.yml"), "c: 3\n")
+      write(File.join(root, "group_vars", "web", "d.json"), %({"d": 4}\n))
+      write(File.join(root, "group_vars", "web", "e"), "e: 5\n")
+      write(File.join(root, "group_vars", "web", "f.txt"), "f: 6\n")
+      write(File.join(root, "group_vars", "web", ".hidden.yml"), "hidden: yes\n")
+      write(File.join(root, "group_vars", "web", "g.yml~"), "backup: yes\n")
+      write(File.join(root, "host_vars", "web1", "hc.yml"), "hc: 7\n")
+      write(File.join(root, "host_vars", "web1", "sub", "hsub.json"), %({"hsub": 8}\n))
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+      vars = inventory.hosts["web1"].vars
+
+      vars["a"].as_i.must_equal(1)
+      vars["b"].as_i.must_equal(2)
+      vars["common"].as_s.must_equal("b") # b.yml sorts after a.yml
+      vars["c"].as_i.must_equal(3)
+      vars["d"].as_i.must_equal(4)
+      vars["e"].as_i.must_equal(5)
+      vars.has_key?("f").must_equal(false)
+      vars.has_key?("hidden").must_equal(false)
+      vars.has_key?("backup").must_equal(false)
+      vars["hc"].as_i.must_equal(7)
+      vars["hsub"].as_i.must_equal(8)
+    end
+
+    it "lets an entity vars directory shadow the same-named file" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+        INI
+      write(File.join(root, "group_vars", "web.yml"), "where: file\n")
+      write(File.join(root, "group_vars", "web", "a.yml"), "where: dir\n")
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.hosts["web1"].vars["where"].as_s.must_equal("dir")
+    end
+
+    it "loads single-file .json and extensionless group_vars/host_vars entries" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+        [team]
+        t1
+        INI
+      write(File.join(root, "group_vars", "web.json"), %({"gj": "yes"}\n))
+      write(File.join(root, "host_vars", "web1.json"), %({"hj": 9}\n))
+      write(File.join(root, "group_vars", "team"), "extless: extensionless\n")
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.hosts["web1"].vars["gj"].as_s.must_equal("yes")
+      inventory.hosts["web1"].vars["hj"].as_i.must_equal(9)
+      inventory.hosts["t1"].vars["extless"].as_s.must_equal("extensionless")
+    end
+
+    it "prefers .yml over .yaml over .json for a single-file entity" do
+      write(File.join(root, "inventory.ini"), <<-INI)
+        [web]
+        web1
+        INI
+      write(File.join(root, "group_vars", "web.yml"), "order: yml\n")
+      write(File.join(root, "group_vars", "web.yaml"), "order: yaml\n")
+      write(File.join(root, "group_vars", "web.json"), %({"order": "json"}\n))
+
+      inventory = Krikri::InventoryParser.parse(File.join(root, "inventory.ini"))
+
+      inventory.hosts["web1"].vars["order"].as_s.must_equal("yml")
+    end
   end
 
   describe "dynamic (executable script) inventory" do

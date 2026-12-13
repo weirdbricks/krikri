@@ -385,6 +385,11 @@ module Krikri
     # being read as INI.
     YAML_INVENTORY_EXTENSIONS = %w[.yaml .yml .json]
 
+    # Extensions ansible's host_group_vars plugin probes for a single-file
+    # group_vars/host_vars entry, in its own order (`C.YAML_FILENAME_EXTENSIONS`).
+    # A directory of the same name shadows all of them (see #vars_files_for).
+    VARS_FILENAME_EXTENSIONS = %w[.yml .yaml .json]
+
     def self.yaml_inventory_source?(path : String) : Bool
       YAML_INVENTORY_EXTENSIONS.any? { |extension| path.ends_with?(extension) }
     end
@@ -1238,9 +1243,10 @@ module Krikri
     # inventory group (live-verified against 2.21.6). Within one tree the
     # deeper group wins; a tie is broken by group name, later name winning.
     #
-    # Only a single group_vars/<name>.yml / host_vars/<name>.yml file per
-    # name is supported, not the directory-of-multiple-files style Ansible
-    # also allows (group_vars/<name>/*.yml, issue #2726).
+    # group_vars/<name> and host_vars/<name> may each be one file (any of
+    # VARS_FILENAME_EXTENSIONS, extensionless included) or a DIRECTORY whose
+    # files all load in sorted order - #vars_files_for resolves one layer's
+    # files the way ansible's host_group_vars plugin does.
     private def self.load_group_and_host_vars(inventory : Inventory, inventory_dir : String?, playbook_dir : String? = nil) : Nil
       apply_inventory_vars(inventory, [inventory_dir], playbook_dir)
     end
@@ -1432,14 +1438,52 @@ module Krikri
       end
     end
 
-    # Load base_path.yml (or .yaml) if it exists and overwrite its top-level
-    # keys on every given host. Overwriting (not set-if-absent) is what lets
-    # the layer pass above express ansible's precedence: the caller invokes
-    # files from lowest to highest precedence.
+    # Load every vars file #vars_files_for finds at *base_path* and
+    # overwrite its top-level keys on every given host, in ansible's order
+    # (later files win). Overwriting (not set-if-absent) is what lets the
+    # layer pass above express ansible's precedence: the caller invokes
+    # layers from lowest to highest precedence, and inside one layer a
+    # directory's files merge in filename order.
     private def self.apply_vars_file(hosts : Array(Host), base_path : String) : Nil
-      path = {"#{base_path}.yml", "#{base_path}.yaml"}.find { |pth| File.exists?(pth) }
-      return unless path
+      vars_files_for(base_path).each { |path| apply_one_vars_file(hosts, path) }
+    end
 
+    # The files ansible's host_group_vars plugin loads for *base_path* (an
+    # entity path with no extension), in the plugin's own discovery order:
+    # an extensionless file named exactly *base_path* wins outright, then
+    # .yml, .yaml, .json; a DIRECTORY named *base_path* instead shadows all
+    # of them and contributes its whole tree. Verified against 2.21.6's
+    # DataLoader#find_vars_files.
+    private def self.vars_files_for(base_path : String) : Array(String)
+      ([""] + VARS_FILENAME_EXTENSIONS).each do |extension|
+        candidate = "#{base_path}#{extension}"
+        next unless File.exists?(candidate)
+        return File.directory?(candidate) ? vars_files_under(candidate) : [candidate]
+      end
+      [] of String
+    end
+
+    # Every vars file under *dir*, depth-first in sorted filename order -
+    # `_get_dir_vars_files` in ansible-core. Hidden (leading '.') and backup
+    # ('~' suffix) entries are skipped, a subdirectory only recurses when its
+    # own name carries no dot, and a file counts when it has a valid extension
+    # or none at all.
+    private def self.vars_files_under(dir : String) : Array(String)
+      found = [] of String
+      Dir.children(dir).sort!.each do |entry|
+        next if entry.starts_with?('.') || entry.ends_with?('~')
+        path = File.join(dir, entry)
+        extension = File.extname(entry)
+        if File.directory?(path)
+          found.concat(vars_files_under(path)) if extension.empty?
+        elsif extension.empty? || VARS_FILENAME_EXTENSIONS.includes?(extension)
+          found << path
+        end
+      end
+      found
+    end
+
+    private def self.apply_one_vars_file(hosts : Array(Host), path : String) : Nil
       begin
         text = Vault.maybe_decrypt(File.read(path))
         UnsafeValues.mark_yaml_text(text)
