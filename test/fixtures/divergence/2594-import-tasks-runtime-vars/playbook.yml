@@ -1,0 +1,8 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    f: one
+  tasks:
+    - include_tasks: dyn.yml
+      vars:
+        f: two

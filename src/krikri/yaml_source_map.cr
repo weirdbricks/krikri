@@ -215,7 +215,16 @@ module Krikri
 
     private def enter_leaf(stack : Array(Container), text : String?, mark : LibYAML::Mark) : Nil
       parent = stack.last?
-      return unless parent
+      unless parent
+        # A document whose ROOT is a scalar (`foo`, `--`, `42`) has no
+        # enclosing collection to hang a path on. ansible-core still tags
+        # it with its own start mark, and a parser error pointing at the
+        # document prints that line/column - so record it at the root
+        # path rather than losing the origin.
+        @positions[""] = pos(mark)
+        @leaf_texts[""] = text if text
+        return
+      end
 
       if parent.kind == :map && parent.pending_key.nil?
         # A scalar mapping KEY: remembered as the pending path component

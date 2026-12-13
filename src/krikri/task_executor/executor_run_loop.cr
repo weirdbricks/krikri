@@ -6917,6 +6917,56 @@ module Krikri
       merged
     end
 
+    # The load-time variable view a dynamic include_tasks: hands the file
+    # it loads, matching ansible's `variable_manager.get_vars(play=play,
+    # task=task)` in load_list_of_tasks: play vars, the play's vars_files,
+    # play-wide role layers, the task's own role vars and the include
+    # statement's vars - extra-vars last. Without it a nested
+    # `import_tasks: "{{ f }}.yml"` inside an included file only saw the
+    # statement's own vars and -e, never the play's (live-verified vs
+    # 2.21.6).
+    private def include_parse_vars(task : Task) : Hash(String, JSON::Any)
+      vars = Hash(String, JSON::Any).new
+      vars["playbook_dir"] = JSON::Any.new(File.expand_path(@playbook_dir))
+      @all_role_defaults.each { |key, value| vars[key] = value }
+      task.role_defaults.try { |defaults| defaults.each { |key, value| vars[key] = value } }
+      @play_vars.each { |key, value| vars[key] = value }
+      include_parse_vars_files(vars)
+      @all_role_vars.each { |key, value| vars[key] = value }
+      task.role_vars.try { |role_vars| role_vars.each { |key, value| vars[key] = value } }
+      task.vars.each { |key, value| vars[key] = value }
+      @extra_vars.each { |key, value| vars[key] = value }
+      vars
+    end
+
+    private def include_parse_vars_files(vars : Hash(String, JSON::Any)) : Nil
+      return if @vars_files.empty?
+      dir = File.expand_path(@vars_files_dir)
+      @vars_files.each do |candidates|
+        candidates.each do |candidate|
+          temp = vars.dup
+          @extra_vars.each { |key, value| temp[key] = value }
+          rendered = begin
+            VarSubstitutor.new(vars: temp).substitute(candidate)
+          rescue
+            candidate
+          end
+          next if rendered.includes?("{{")
+          paths = [] of String
+          if rendered.starts_with?("/") || rendered.starts_with?("~")
+            paths << File.expand_path(rendered)
+          else
+            paths << File.expand_path(File.join("vars", rendered), dir) unless rendered.starts_with?("vars/")
+            paths << File.expand_path(rendered, dir)
+          end
+          found = paths.find { |path| File.file?(path) }
+          next unless found
+          RoleLoader.load_vars_file(found).each { |key, value| vars[key] = value }
+          break
+        end
+      end
+    end
+
     # The ambient Play an include directive's loaded tasks are parsed
     # against: the include statement's own become/become_user (what this
     # engine has always propagated to the tasks it loads) with the

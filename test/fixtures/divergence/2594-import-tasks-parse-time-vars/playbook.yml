@@ -1,0 +1,12 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    f: common
+  vars_files: [vars.yml]
+  tasks:
+    - import_tasks: "{{ f }}.yml"
+    - import_tasks: "{{ g }}.yml"
+    - import_tasks: "{{ playbook_dir }}/third.yml"
+    - import_tasks: "{{ f }}.yml"
+      vars:
+        f: selfvar

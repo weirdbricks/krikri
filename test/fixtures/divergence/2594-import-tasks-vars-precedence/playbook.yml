@@ -1,0 +1,10 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    v: play
+    w: playw
+  tasks:
+    - import_tasks: common.yml
+      vars:
+        v: import
+        x: importx

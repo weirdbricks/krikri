@@ -1,0 +1,4 @@
+- hosts: local
+  gather_facts: false
+  tasks:
+    - include_tasks: dyn.yml

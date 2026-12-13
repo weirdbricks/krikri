@@ -1,0 +1,12 @@
+- hosts: local
+  gather_facts: false
+  vars:
+    f: one
+  tasks:
+    - block:
+        - import_tasks: "{{ f }}.yml"
+      vars:
+        f: block
+    - import_tasks: outer.yml
+      vars:
+        f: nested

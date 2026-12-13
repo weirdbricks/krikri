@@ -1,0 +1,15 @@
+
+PLAY [local] *******************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "after"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
+[WARNING]: file <WORK>/empty.yml is empty and had no tasks to include
+[WARNING]: file <WORK>/emptylist.yml is empty and had no tasks to include
+[WARNING]: file <WORK>/emptydict.yml is empty and had no tasks to include
+[WARNING]: file <WORK>/false.yml is empty and had no tasks to include

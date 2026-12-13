@@ -812,7 +812,14 @@ module Krikri
       # StaticImportUndefinedError ("'role_path' is undefined") and
       # refused to even start the play, where ansible-core
       # resolves it immediately and moves on.
-      known_vars = defaults.merge(role_vars)
+      # Real's load-time get_vars(play=play, task=task) also carries the
+      # play's vars/vars_files and -e/--extra-vars, so a role's static
+      # import_tasks: path may reference them (`import_tasks: "{{ f
+      # }}.yml"` with f a play or extra var is live-verified against
+      # 2.21.6). Role defaults sit BELOW play vars, role vars above;
+      # extra-vars are layered on last by try_parse_import_tasks.
+      known_vars = PlaybookParser.parse_time_vars(play, playbook_dir, defaults)
+      role_vars.each { |key, value| known_vars[key] = value }
       known_vars["role_path"] = JSON::Any.new(role_dir)
       # tasks_from: loads tasks/<name>.yml instead of tasks/main.yml -
       # handlers/defaults/vars still always come from their normal
