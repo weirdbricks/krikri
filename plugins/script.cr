@@ -33,6 +33,7 @@ require "json"
 require "../src/krikri/base_plugin"
 require "../src/krikri/plugin_helpers/ansible_splitlines"
 require "../src/krikri/plugin_helpers/script_pty_capture"
+require "../src/krikri/plugin_helpers/script_command_line"
 require "../src/krikri/plugin_helpers/pty_command_runner"
 
 module Krikri
@@ -45,10 +46,17 @@ module Krikri
       cmd = @params["cmd"]? || @params["_raw_params"]?
       return PluginResult.new(changed: false, failed: true, msg: "one of the following is required: _raw_params, cmd") unless cmd
 
-      parts = cmd.strip.split(/\s+/, 2)
+      raw_cmd = cmd.strip
+      parts = begin
+        PluginHelpers::ScriptCommandLine.split(raw_cmd)
+      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+        # The executor answers this before the plugin runs on a playbook
+        # path; a direct dispatch keeps real's wording rather than running
+        # a half-parsed command (issue #2559).
+        return PluginResult.new(changed: false, failed: true, msg: "No closing quotation")
+      end
       script_path = parts[0]?
       return PluginResult.new(changed: false, failed: true, msg: "one of the following is required: _raw_params, cmd") if script_path.nil? || script_path.empty?
-      args = parts[1]?
 
       # Partial check-mode support, mirroring Ansible's script action
       # plugin (live-verified against ansible-core 2.19.11): with NO
@@ -79,11 +87,17 @@ module Krikri
         # ansible's script.py removes its tmp dir in a finally clause on
         # EVERY path, so a staged copy must leave no trace here either.
         cleanup
+        # A PASSING gate returns bare dict(changed=True): the executor
+        # backfills failed:false, and real carries no msg or skipped key
+        # at all (issue #2559). An ungated skip is an AnsibleActionSkip.
+        if gated
+          return PluginResult.new(changed: true, failed: false)
+        end
         return PluginResult.new(
-          changed: gated,
+          changed: false,
           failed: false,
-          msg: gated ? "" : "Check mode is not supported for this task.",
-          skipped: !gated
+          msg: "Check mode is not supported for this task.",
+          skipped: true
         )
       end
 
@@ -113,8 +127,10 @@ module Krikri
       chdir = chdir_param.try { |itm| expand_tilde(itm) }
       executable = @params["executable"]?
 
-      invocation = executable ? "#{executable} #{shell_quote(script_path)}" : shell_quote(script_path)
-      invocation += " #{args}" if args
+      # Real's script_cmd is the raw command with its leading path token
+      # replaced by the staged copy, so the user's own quoting and every
+      # argument stay byte for byte what shlex split found (issue #2559).
+      invocation = executable ? "#{executable} #{raw_cmd}" : raw_cmd
       invocation = "cd #{shell_quote(chdir)} && #{invocation}" if chdir
 
       # Real's script action hands script_cmd to _low_level_execute_command,
@@ -255,7 +271,12 @@ module Krikri
         remote_exec("rm -rf #{shell_quote(tmp_dir)}")
         return
       end
-      script_path = (@params["cmd"]? || @params["_raw_params"]? || "").strip.split(/\s+/, 2).first?
+      raw_cmd = (@params["cmd"]? || @params["_raw_params"]? || "").strip
+      script_path = begin
+        PluginHelpers::ScriptCommandLine.split(raw_cmd).first?
+      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+        nil
+      end
       remote_exec("rm -f #{shell_quote(script_path)}") if script_path
     end
 
