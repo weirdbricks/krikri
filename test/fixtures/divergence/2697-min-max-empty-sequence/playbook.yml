@@ -1,0 +1,29 @@
+# Issue #2697: `min`/`max` (and `first`/`last`) on an empty sequence must
+# fail with Jinja's own reason ("No aggregated item, sequence was empty." /
+# "No first|last item, sequence was empty."), not render a bare undefined.
+# Both the task-argument shape (debug/set_fact) and the .j2 template shape
+# are covered; each failure is ignored so both shapes appear in one run.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: min on an empty sequence in a task arg
+      debug:
+        msg: "min=[{{ [] | min }}]"
+      ignore_errors: true
+
+    - name: max on an empty sequence in a set_fact
+      set_fact:
+        x: "{{ [] | max }}"
+      ignore_errors: true
+
+    - name: min on an empty sequence in a .j2 template
+      template:
+        src: empty_min.j2
+        dest: "{{ playbook_dir }}/out_min.txt"
+      ignore_errors: true
+
+    - name: first on an empty sequence in a .j2 template
+      template:
+        src: empty_first.j2
+        dest: "{{ playbook_dir }}/out_first.txt"
+      ignore_errors: true
