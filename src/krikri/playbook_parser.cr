@@ -10595,20 +10595,21 @@ module Krikri
             # task; the recursive converter stringifies sub-keys instead
             # (issue #2673) - the native sub-key types ride the suffix.
             params[param_key] = Krikri::NATIVE_TYPED_PREFIX + Vault.yaml_value_to_json(value).to_json + Krikri::DATA_KEY_TYPES_SUFFIX + stats_data_key_types_json(value)
-          elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum", "dnf_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
+          elsif (module_name.split('.').last.in?({"dnf", "dnf5", "yum", "dnf_versionlock", "yum_versionlock"}) && key.to_s.in?({"name", "pkg", "state"}) && (value.raw.is_a?(Hash) || value.raw.is_a?(Array)))
             # dnf/dnf5/yum's name: is type:list and state: carries
             # choices over the raw value, so a YAML mapping/list there
             # fails argspec with the container's type/repr
             # (live-verified vs 2.21.6, issue #2538: `name: {a: b}` ->
             # "argument 'name' is of type dict ... cannot be converted
             # to a list"; `state: [present]` -> "got: ['present']").
-            # community.general.dnf_versionlock's name: is the same
-            # type:list/elements:str option, and its module body applies
-            # check_type_list's exact rules (a list keeps its members,
-            # an "" is ONE empty spec, a string is comma-split with no
-            # trimming) - the generic comma-join/JSON wires erase which
-            # shape the playbook wrote, so the native container rides
-            # here too (issue #2619).
+            # community.general.dnf_versionlock's and yum_versionlock's
+            # name: are the same type:list/elements:str option, and
+            # their module bodies apply check_type_list's exact rules
+            # (a list keeps its members verbatim, an "" is ONE empty
+            # spec, a string is comma-split with no trimming) - the
+            # generic comma-join/JSON wires erase which shape the
+            # playbook wrote, so the native container rides here too
+            # (issues #2619, #2607).
             # The generic wires below (a scalar list comma-joins, a dict
             # renders bare JSON text) hand the plugin a plain string
             # indistinguishable from a user-authored one, so the
