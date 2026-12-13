@@ -8895,6 +8895,7 @@ module Krikri
         diff ignore_errors ignore_unreachable no_log notify run_once
         any_errors_fatal delegate_to delegate_facts remote_user
         connection environment timeout throttle collections debugger
+        module_defaults
       ]
       task_hash.each_key do |key|
         key_str = key.to_s
@@ -9200,6 +9201,13 @@ module Krikri
       # Block-level settings gate/apply to the block as a whole; each
       # nested task still evaluates its own when:/tags:/etc in addition.
       parse_common_task_attributes(task, task_hash, play, "Block", source_file, source_map, source_prefix, source_index)
+      # A block's own `module_defaults:` - ansible-core's Block inherits
+      # Base's module_defaults FieldAttribute, so block scope sits between
+      # play and task (live-verified vs 2.21.6: play defaults, the block's
+      # entry overriding for every child, then the child's own). Left on
+      # the block Task so the apply_module_defaults post-pass folds it
+      # into each descendant's effective set exactly like a task-scope one.
+      task.module_defaults = parse_module_defaults(task_hash["module_defaults"]?)
       # A block's ignore_errors: is inherited by every task inside block:,
       # rescue: and always: (real resolves it through the parent chain), so a
       # failing rescue task under `ignore_errors: true` is ignored too.
