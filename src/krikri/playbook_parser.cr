@@ -10664,6 +10664,16 @@ module Krikri
             # wire mysql_query's own `query:` list uses.
             names = value.as_a.map { |item| stringify_value(item) }
             params[param_key] = names.to_json
+          elsif (module_name == "ansible.mysql.mysql_user" || module_name == "community.mysql.mysql_user") &&
+                key.to_s == "priv" && (value.as_a? || value.as_h?)
+            # `priv:` is `type='raw'`; mysql_user.py converts a dict to
+            # "db.table:PRIV/..." before connecting and fails any other
+            # non-string type outright ("priv parameter must be str or
+            # dict but <class 'list'> was passed") - both BEFORE the driver
+            # gate, so the container's native shape has to survive the
+            # generic comma-join/JSON demotion (issue #2575). The marker
+            # is the same one mysql_query's mapping `query:` rides.
+            params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") && key.to_s == "query" && value.as_a?
             # `query:` as a list of independent SQL statements (dev-sec
             # mysql_hardening's own "Ensure that there are no users

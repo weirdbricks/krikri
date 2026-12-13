@@ -1,0 +1,42 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [negative interval with password_expire interval (value censored)] ********
+[ERROR]: Task failed: Module failed: password_expire_******** value                              should be positive number
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: negative interval with password_expire interval (value censored)
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "password_expire_******** value                              should be positive number"}
+...ignoring
+
+TASK [negative interval with an unrelated password_expire] *********************
+[ERROR]: Task failed: Module failed: password_expire_interval value                              should be positive number
+Origin: <WORK>/playbook.yml:21:7
+
+19       ignore_errors: true
+20
+21     - name: negative interval with an unrelated password_expire
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "password_expire_interval value                              should be positive number"}
+...ignoring
+
+TASK [a zero interval is falsy and connects] ***********************************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:32:7
+
+30       ignore_errors: true
+31
+32     - name: a zero interval is falsy and connects
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/.my.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=3    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+

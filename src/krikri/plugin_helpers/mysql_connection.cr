@@ -43,10 +43,17 @@ module Krikri
       def self.add_mariadb_warning(result : PluginResult, version : String) : PluginResult
         return result unless version.downcase.includes?("mariadb")
 
+        append_warning(result, MARIADB_WARNING)
+      end
+
+      # Appends one module.warn() text to result.extra["warnings"], keeping
+      # the order real's warn calls record (the registered result preserves
+      # it) and de-duplicating like Display's warning list does.
+      def self.append_warning(result : PluginResult, text : String) : PluginResult
         existing = result.extra["warnings"]?.try(&.as_a?)
         texts = existing ? existing.map(&.as_s) : [] of String
-        texts << MARIADB_WARNING unless texts.includes?(MARIADB_WARNING)
-        result.extra["warnings"] = JSON::Any.new(texts.map { |text| JSON::Any.new(text) })
+        texts << text unless texts.includes?(text)
+        result.extra["warnings"] = JSON::Any.new(texts.map { |entry| JSON::Any.new(entry) })
         result
       end
 
