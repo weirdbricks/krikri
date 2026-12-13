@@ -348,7 +348,11 @@ describe "non-string YAML literal module args (script/unarchive/assemble)" do
     output = IO::Memory.new
     Process.run(BINARY, ["-i", INVENTORY, playbook], output: output, error: output, chdir: scratch)
 
-    output.to_s.must_include(%(fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: [Errno 2] No such file or directory: b''"}))
+    # The module DID run (and crashed) on an unpinned connection, so real's
+    # fatal dict leads with the interpreter-discovery fact: live-verified vs
+    # 2.21.6, which prints {"ansible_facts": {"discovered_interpreter_python":
+    # "/usr/bin/python3.13"}, "changed": false, "msg": ...} for this crash.
+    output.to_s.must_include(%(fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "Task failed: Module failed: [Errno 2] No such file or directory: b''"}))
     output.to_s.must_include("[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: b''")
     output.to_s.must_include("Module failed: Could not replace '#{scratch}/nodir/out.txt' with '")
     # the bare-relative dest file IS created before the crash, in both engines
