@@ -1,0 +1,140 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: a comma string splits with no trimming
+      community.general.yum_versionlock:
+        name: "httpd, nginx"
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_comma
+      ignore_errors: true
+    - name: dump comma
+      ansible.builtin.debug: msg="{{ r_comma | to_json }}"
+
+    - name: an empty string is one empty spec
+      community.general.yum_versionlock:
+        name: ""
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_empty
+      ignore_errors: true
+    - name: dump empty
+      ansible.builtin.debug: msg="{{ r_empty | to_json }}"
+
+    - name: a JSON-looking string stays one literal spec
+      community.general.yum_versionlock:
+        name: '["nginx"]'
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_json
+      ignore_errors: true
+    - name: dump json
+      ansible.builtin.debug: msg="{{ r_json | to_json }}"
+
+    - name: a list keeps its members verbatim
+      community.general.yum_versionlock:
+        name:
+          - " nginx"
+          - "a,b"
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_list
+      ignore_errors: true
+    - name: dump list
+      ansible.builtin.debug: msg="{{ r_list | to_json }}"
+
+    - name: typed members convert like check_type_str
+      community.general.yum_versionlock:
+        name: [1.5, false, null]
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_typed
+      ignore_errors: true
+    - name: dump typed
+      ansible.builtin.debug: msg="{{ r_typed | to_json }}"
+
+    - name: a nested list member reprs like Python
+      community.general.yum_versionlock:
+        name: [["nginx"]]
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_nested
+      ignore_errors: true
+    - name: dump nested
+      ansible.builtin.debug: msg="{{ r_nested | to_json }}"
+
+    - name: run_command expands tilde and dollar specs for yum only
+      community.general.yum_versionlock:
+        name:
+          - "~/newspec"
+          - "$KRIKRI_CASE_SPEC"
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+        KRIKRI_CASE_SPEC: newspec
+      register: r_expand
+      ignore_errors: true
+    - name: dump expand
+      ansible.builtin.debug: msg="{{ r_expand | to_json }}"
+
+    - name: a malformed bracket spec matches nothing instead of crashing
+      community.general.yum_versionlock:
+        name: [[3]]
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_bracket
+      ignore_errors: true
+    - name: dump bracket
+      ansible.builtin.debug: msg="{{ r_bracket | to_json }}"
+
+    - name: a dict name cannot convert to a list
+      community.general.yum_versionlock:
+        name: {a: 1}
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_dict
+      ignore_errors: true
+    - name: dump dict
+      ansible.builtin.debug: msg="{{ r_dict | to_json }}"
+
+    - name: a null name cannot convert to a list
+      community.general.yum_versionlock:
+        name: null
+        state: present
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_null
+      ignore_errors: true
+    - name: dump null
+      ansible.builtin.debug: msg="{{ r_null | to_json }}"
+
+    - name: a numeric state fails the choices check
+      community.general.yum_versionlock:
+        name: bash
+        state: 123
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_state_int
+      ignore_errors: true
+    - name: dump state int
+      ansible.builtin.debug: msg="{{ r_state_int | to_json }}"
+
+    - name: a null state becomes the empty choice
+      community.general.yum_versionlock:
+        name: bash
+        state: null
+      environment:
+        PATH: ./fakebin:/usr/bin:/bin
+      register: r_state_null
+      ignore_errors: true
+    - name: dump state null
+      ansible.builtin.debug: msg="{{ r_state_null | to_json }}"
