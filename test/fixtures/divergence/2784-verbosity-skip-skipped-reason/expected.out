@@ -1,0 +1,28 @@
+No config file found; using defaults
+
+PLAY [verbosity skip reason] ***************************************************
+
+TASK [runs at default] *********************************************************
+ok: [localhost] => {
+    "msg": "shown"
+}
+
+TASK [skips at minus v] ********************************************************
+skipping: [localhost] => {"skipped_reason": "Verbosity threshold not met."}
+
+TASK [dump registered] *********************************************************
+ok: [localhost] => {
+    "r2": {
+        "changed": false,
+        "failed": false,
+        "skipped": true,
+        "skipped_reason": "Verbosity threshold not met."
+    }
+}
+
+TASK [skips unregistered] ******************************************************
+skipping: [localhost] => {"skipped_reason": "Verbosity threshold not met."}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=2    rescued=0    ignored=0   
+

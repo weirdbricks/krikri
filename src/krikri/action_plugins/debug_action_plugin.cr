@@ -60,7 +60,11 @@ module Krikri
         # podman-diff debug_edge_cases D3 - a follow-up
         # `d3.msg | default('none')` prints 'none' on real). The old
         # msg: "skipped" leaked into the registered var.
-        return ActionResult.final(result_json(changed: false, failed: false, msg: "", extra: {"skipped" => JSON::Any.new(true)}))
+        # Real's below-threshold branch also records the reason, which its
+        # callback prints in the -v skip line (the standard skip keys are
+        # filtered out before the dump but skipped_reason is not).
+        return ActionResult.final(result_json(changed: false, failed: false, msg: "",
+          extra: {"skipped" => JSON::Any.new(true), "skipped_reason" => JSON::Any.new("Verbosity threshold not met.")}))
       end
 
       # Ansible.builtin.debug documents msg as defaulting to

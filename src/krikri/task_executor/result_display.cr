@@ -359,11 +359,20 @@ module Krikri
     # shows at -vvv; live-verified vs 2.19.11). A looped skip's dump
     # additionally carries ansible_loop_var + the item, same as ok/changed
     # loop dumps, plus loop_control.index_var's pair.
-    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil, index_var_name : String? = nil, index : Int32? = nil) : String
+    def self.skip_result_suffix(result : JSON::Any, item : JSON::Any? = nil, loop_var_name : String? = nil, index_var_name : String? = nil, index : Int32? = nil, module_name : String? = nil) : String
       return "" unless RunOptions.verbosity >= 1
       top = result.as_h
       return "" if top.empty?
-      cleaned = if RunOptions.verbosity >= 3
+      cleaned = if module_name.try { |name| name.split(".").last == "debug" }
+                  # The default callback's _clean_results runs debug's result
+                  # through _hide_in_debug, which pops changed/failed/skipped
+                  # (and the when:-skip `skip_reason`) but NOT debug's own
+                  # `skipped_reason` - so a verbosity skip dumps only the
+                  # reason at every -v level (live-verified vs 2.21.6).
+                  top.reject("changed", "failed", "skipped", "skip_reason",
+                    "invocation", "warnings", "deprecations",
+                    "ansible_loop_var", "ansible_index_var", "ansible_loop")
+                elsif RunOptions.verbosity >= 3
                   # `deprecations` is popped before the dump at every
                   # verbosity (2.21's _handle_warnings), so it never shows.
                   top.reject("skipped", "skipped_reason", "failed", "deprecations")

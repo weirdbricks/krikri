@@ -2095,7 +2095,7 @@ module Krikri
         # and held deprecation blocks after those.
         ResultDisplay.emit_result_warnings(result)
         ResultDisplay.flush_task_deprecation_capture_for_display
-        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result)).colorize(:cyan)
+        puts Krikri::Oneline.skip_line(host.name, Krikri::ResultDisplay.skip_result_suffix(result, module_name: task.module_name)).colorize(:cyan)
         @results[host.name]["skipped"] += 1
         debug_if_requested(task, host, result)
         return

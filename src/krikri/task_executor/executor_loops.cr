@@ -3276,7 +3276,7 @@ module Krikri
           # can itself be the secret)
           item_shown = resolve_loop_item_no_log(task, item, idx, loop_items, base_vars_context, host) ? "(censored due to no_log)" : item_label
           unless Krikri::Oneline.enabled?
-            puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var)}".colorize(:cyan)
+            puts "skipping: [#{connection_host}] => (item=#{item_shown}) #{Krikri::ResultDisplay.skip_result_suffix(result, loop_items[idx]?, task.loop_var, module_name: task.module_name)}".colorize(:cyan)
           end
         else
           executed_count += 1
