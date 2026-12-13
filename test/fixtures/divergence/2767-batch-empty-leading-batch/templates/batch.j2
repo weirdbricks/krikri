@@ -1,0 +1,5 @@
+zero={{ [] | batch(0) | list }}
+zero_items={{ [1, 2] | batch(0) | list }}
+negative={{ [1, 2] | batch(-1) | list }}
+normal={{ [1, 2, 3] | batch(2) | list }}
+string={{ [1, 2, 3] | batch('x') | list }}

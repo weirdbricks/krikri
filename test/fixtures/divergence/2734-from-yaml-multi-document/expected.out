@@ -1,0 +1,147 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [from_yaml single document] ***********************************************
+ok: [localhost] => {
+    "msg": {
+        "a": 1
+    }
+}
+
+TASK [from_yaml leading document marker] ***************************************
+ok: [localhost] => {
+    "msg": {
+        "a": 1
+    }
+}
+
+TASK [from_yaml trailing document end marker] **********************************
+ok: [localhost] => {
+    "msg": {
+        "a": 1
+    }
+}
+
+TASK [from_yaml empty input] ***************************************************
+ok: [localhost] => {}
+
+TASK [from_yaml empty document] ************************************************
+ok: [localhost] => {}
+
+TASK [from_yaml rejects a multi-document stream] *******************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream
+  in "<unicode string>", line 1, column 1
+but found another document
+  in "<unicode string>", line 2, column 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31         msg: "{{ empty_doc | from_yaml }}"
+32
+33     - name: from_yaml rejects a multi-document stream
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32
+33     - name: from_yaml rejects a multi-document stream
+34       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream
+  in "<unicode string>", line 1, column 1
+but found another document
+  in "<unicode string>", line 2, column 1
+Origin: <WORK>/playbook.yml:35:14
+
+33     - name: from_yaml rejects a multi-document stream
+34       ansible.builtin.debug:
+35         msg: "{{ two_docs | from_yaml }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream\n  in \"<unicode string>\", line 1, column 1\nbut found another document\n  in \"<unicode string>\", line 2, column 1"}
+...ignoring
+
+TASK [from_yaml_all single document] *******************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "a": 1
+        }
+    ]
+}
+
+TASK [from_yaml_all multi-document] ********************************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "a": 1
+        },
+        {
+            "b": 2
+        }
+    ]
+}
+
+TASK [from_yaml_all empty input] ***********************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [from_yaml_all empty document] ********************************************
+ok: [localhost] => {
+    "msg": [
+        null
+    ]
+}
+
+TASK [template from_yaml single document] **************************************
+changed: [localhost]
+
+TASK [show template from_yaml single document] *********************************
+ok: [localhost] => {
+    "msg": "{'a': 1}"
+}
+
+TASK [template from_yaml rejects a multi-document stream] **********************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream
+  in "<unicode string>", line 1, column 1
+but found another document
+  in "<unicode string>", line 2, column 1
+
+Task failed.
+Origin: <WORK>/playbook.yml:63:7
+
+61         msg: "{{ lookup('file', playbook_dir ~ '/single.txt') }}"
+62
+63     - name: template from_yaml rejects a multi-document stream
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream
+  in "<unicode string>", line 1, column 1
+but found another document
+  in "<unicode string>", line 2, column 1
+Origin: <WORK>/templates/two_docs.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.from_yaml' failed: expected a single document in the stream\n  in \"<unicode string>\", line 1, column 1\nbut found another document\n  in \"<unicode string>\", line 2, column 1"}
+...ignoring
+
+TASK [template from_yaml_all multi-document] ***********************************
+changed: [localhost]
+
+TASK [show template from_yaml_all multi-document] ******************************
+ok: [localhost] => {
+    "msg": "[{'a': 1}, {'b': 2}]"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=2    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

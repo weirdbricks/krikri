@@ -232,10 +232,14 @@ describe Krikri::VariableSubstitutor::FilterCore do
       core.to_uuid("app1").wont_equal(core.to_uuid("app2"))
     end
 
-    it "b64 round-trips and b64decode raises on invalid input" do
+    it "b64 round-trips and b64decode discards non-alphabet characters" do
       encoded = core.b64encode("hello there")
       core.b64decode(encoded).must_equal("hello there")
-      assert_raises_message(Exception, "invalid base64") { core.b64decode("!!!not-base64!!!") }
+      core.b64decode("!!!").must_equal("")
+      core.b64decode("-_-_").must_equal("")
+      core.b64decode("YWJj\n").must_equal("abc")
+      assert_raises_message(Exception, "Incorrect padding") { core.b64decode("YWJ") }
+      assert_raises_message(Exception, "number of data characters (9) cannot be 1 more than a multiple of 4") { core.b64decode("!!!not-base64!!!") }
     end
 
     it "from_json raises on invalid input" do

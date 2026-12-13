@@ -1193,7 +1193,6 @@ module Krikri
       }
       {
         "b64encode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
-        "b64decode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64decode(s) },
         "urldecode"       => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
         "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
         "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
@@ -1217,6 +1216,18 @@ module Krikri
           KrikriJinja.register_default_json_filter(name) do |value, _args, _kwargs|
             JSON::Any.new(handler.call(value.to_s))
           end
+        end
+      end
+
+      # b64decode's binascii failures are the whole plugin stanza real
+      # prints, including the discarded-character success path that no
+      # other filter's String handler needs to name.
+      KrikriJinja.register_default_json_filter("b64decode") do |value, _args, _kwargs|
+        begin
+          JSON::Any.new(VariableSubstitutor::FilterCore.b64decode(py_str(value)))
+        rescue ex
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.b64decode", ex.message || ""), 0)
         end
       end
 
@@ -1911,7 +1922,59 @@ module Krikri
           VarSubstitutor.emit_non_string_filter_deprecation("from_yaml", value) unless value.raw.nil?
           next value
         end
-        yaml_to_json(YAML.parse(text))
+        begin
+          yaml_to_json(VariableSubstitutor::FilterCore.single_yaml_document(text))
+        rescue ex : KrikriJinja::TemplateError
+          raise ex
+        rescue ex
+          # The multi-document ComposerError wording is already PyYAML's;
+          # real wraps any from_yaml failure in the filter-plugin stanza.
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.from_yaml", ex.message || ""), 0)
+        end
+      end
+
+      # Re-registering over the engine's own `batch`: its Array#each_slice
+      # grouping cannot reproduce Jinja's do_batch, which compares
+      # len(tmp) to the argument on every item. A zero linecount therefore
+      # yields the leading empty batch and then the whole input, while a
+      # negative or non-integer one never matches and leaves a single
+      # batch - and an empty input yields nothing at all (live-verified
+      # against ansible-core 2.21.6 + Jinja 3.1.6, where the issue's
+      # negative-size expectation does not hold either).
+      KrikriJinja.register_default_filter("batch") do |value, args, kwargs, _c|
+        linecount = args[0]? || kwargs["linecount"]?
+        unless linecount
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.batch",
+              "do_batch() missing 1 required positional argument: 'linecount'"), 0)
+        end
+        fill_with = args[1]? || kwargs["fill_with"]?
+        integer = linecount.raw.as?(Int64)
+        decimal = linecount.raw.as?(Float64)
+        batches = [] of KrikriJinja::AnyValue
+        current = [] of KrikriJinja::AnyValue
+        KrikriJinja.to_iterable(value).each do |item|
+          full = if size = integer
+                   current.size.to_i64 == size
+                 elsif size = decimal
+                   current.size.to_f == size
+                 else
+                   false
+                 end
+          if full
+            batches << KrikriJinja::AnyValue.new(current)
+            current = [] of KrikriJinja::AnyValue
+          end
+          current << item
+        end
+        unless current.empty?
+          if fill_with && (size = integer) && current.size.to_i64 < size
+            (size - current.size).times { current << fill_with }
+          end
+          batches << KrikriJinja::AnyValue.new(current)
+        end
+        fill_with ? KrikriJinja::AnyValue.new(batches) : KrikriJinja::AnyValue.new(KrikriJinja::GeneratorValue.new(batches))
       end
 
       # Re-registering over the engine's own `indent` (whose non-string guard

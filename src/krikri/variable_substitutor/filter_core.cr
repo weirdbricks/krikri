@@ -588,16 +588,77 @@ module Krikri
         raise "badly formed hexadecimal UUID string: #{namespace}"
       end
 
-      # b64encode/b64decode - standard base64 (not urlsafe). b64decode
-      # raises on invalid input (Ansible does too).
+      # b64encode/b64decode - standard base64 (not urlsafe).
+      #
+      # Ansible's b64decode is `base64.b64decode(validate=False)`: every
+      # byte outside the base64 alphabet (whitespace, punctuation, the
+      # url-safe '-'/'_' included) is discarded, and '=' does not end the
+      # quad it appears in - binascii only consults the trailing run to
+      # know whether a short final quad is complete. Crystal's decoder
+      # rejects the foreign bytes and decodes a short final quad without
+      # padding, so it cannot be used directly. The two failure wordings
+      # are binascii's own, raised as-is so the caller's plugin wrapper
+      # reads like real's.
       def self.b64encode(s : String) : String
         Base64.strict_encode(s)
       end
 
       def self.b64decode(s : String) : String
-        Base64.decode_string(s)
-      rescue
-        raise "b64decode: invalid base64 input"
+        values = [] of Int32
+        trailing_pads = 0
+        s.each_byte do |byte|
+          if value = b64decode_value(byte)
+            values << value
+            trailing_pads = 0
+          elsif byte == '='.ord
+            trailing_pads += 1
+          end
+          # Everything else is ignored, exactly like binascii.a2b_base64.
+        end
+
+        count = values.size
+        case count % 4
+        when 1
+          raise "Invalid base64-encoded string: number of data characters (#{count}) " \
+                "cannot be 1 more than a multiple of 4"
+        when 2
+          raise "Incorrect padding" if trailing_pads < 2
+        when 3
+          raise "Incorrect padding" if trailing_pads < 1
+        end
+
+        bytes = Bytes.new(count * 3 // 4)
+        input = 0
+        output = 0
+        while input + 4 <= count
+          v = (values[input] << 18) | (values[input + 1] << 12) |
+              (values[input + 2] << 6) | values[input + 3]
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+          bytes[output + 1] = ((v >> 8) & 0xff).to_u8
+          bytes[output + 2] = (v & 0xff).to_u8
+          input += 4
+          output += 3
+        end
+        case count - input
+        when 2
+          v = (values[input] << 18) | (values[input + 1] << 12)
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+        when 3
+          v = (values[input] << 18) | (values[input + 1] << 12) | (values[input + 2] << 6)
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+          bytes[output + 1] = ((v >> 8) & 0xff).to_u8
+        end
+        String.new(bytes)
+      end
+
+      private def self.b64decode_value(byte : UInt8) : Int32?
+        case byte
+        when 'A'.ord.to_u8..'Z'.ord.to_u8 then byte.to_i32 - 'A'.ord
+        when 'a'.ord.to_u8..'z'.ord.to_u8 then byte.to_i32 - 'a'.ord + 26
+        when '0'.ord.to_u8..'9'.ord.to_u8 then byte.to_i32 - '0'.ord + 52
+        when '+'.ord.to_u8                then 62
+        when '/'.ord.to_u8                then 63
+        end
       end
 
       # from_json() - parses a JSON string into a real structure;
@@ -619,10 +680,62 @@ module Krikri
       # the stringify-then-parse shape used to fail whole templates on
       # already-structured input).
       def self.from_yaml(value : JSON::Any) : JSON::Any
-        return value unless value.raw.is_a?(String)
-        Krikri::BigJson.parse(YAML.parse(value.raw.as(String)).to_json)
-      rescue
-        raise "from_yaml: invalid YAML input"
+        return value unless text = value.raw.as?(String)
+        Krikri::BigJson.parse(single_yaml_document(text).to_json)
+      end
+
+      # yaml.safe_load composes exactly one document: PyYAML raises a
+      # ComposerError at the second document-start marker, which ansible
+      # surfaces as the from_yaml filter's failure. Crystal's YAML.parse
+      # silently keeps the first document, so count the stream and carry
+      # PyYAML's two marks through the same wrapper. An empty stream is
+      # safe_load's None, not a failure.
+      def self.single_yaml_document(text : String) : YAML::Any
+        documents = begin
+          YAML.parse_all(text)
+        rescue YAML::Error
+          raise "from_yaml: invalid YAML input"
+        end
+        if documents.size > 1
+          first, second = yaml_document_marks(text)
+          raise "expected a single document in the stream\n" \
+                "  in \"<unicode string>\", line #{first[0]}, column #{first[1]}\n" \
+                "but found another document\n" \
+                "  in \"<unicode string>\", line #{second[0]}, column #{second[1]}"
+        end
+        documents.first? || YAML::Any.new(nil)
+      end
+
+      # PyYAML marks the first document at its root NODE (so an explicit
+      # leading `---` moves it down a line) and the offending one at its
+      # DOCUMENT-START marker. A PullParser carries both positions.
+      private def self.yaml_document_marks(text : String) : Tuple(Tuple(Int32, Int32), Tuple(Int32, Int32))
+        first : {Int32, Int32}? = nil
+        second : {Int32, Int32}? = nil
+        document = 0
+        awaiting_root = false
+        pull = YAML::PullParser.new(text)
+        begin
+          loop do
+            event = pull.read_next
+            break if event.stream_end?
+            if event.document_start?
+              document += 1
+              if document == 1
+                awaiting_root = true
+              elsif document == 2
+                second = {pull.start_line, pull.start_column}
+              end
+            elsif awaiting_root &&
+                  (event.scalar? || event.alias? || event.sequence_start? || event.mapping_start?)
+              first = {pull.start_line, pull.start_column}
+              awaiting_root = false
+            end
+          end
+        ensure
+          pull.close
+        end
+        {first || {1, 1}, second || {1, 1}}
       end
 
       # to_json(**kwargs) - Python json.dumps() shape: default ", "/
@@ -1364,9 +1477,11 @@ module Krikri
       end
 
       # `from_yaml_all`: every document of a multi-document YAML string.
+      # yaml.safe_load_all is a real stream parse, so an explicit empty
+      # document (`---`) is a None entry and `...` document ends do not
+      # strand their marker; splitting on `---` lost both.
       def self.from_yaml_all(text : String) : JSON::Any
-        docs = text.split(/^---\s*$/m).map(&.strip).reject(&.empty?)
-        JSON::Any.new(docs.map { |doc| Krikri::BigJson.parse(YAML.parse(doc).to_json) })
+        JSON::Any.new(YAML.parse_all(text).map { |doc| Krikri::BigJson.parse(doc.to_json) })
       end
 
       # Raised by the version-comparison cores below for everything

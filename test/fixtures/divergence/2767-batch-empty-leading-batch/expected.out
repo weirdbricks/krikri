@@ -1,0 +1,117 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [batch zero size over empty input] ****************************************
+ok: [localhost] => {
+    "msg": []
+}
+
+TASK [batch zero size] *********************************************************
+ok: [localhost] => {
+    "msg": [
+        [],
+        [
+            1,
+            2
+        ]
+    ]
+}
+
+TASK [batch negative size] *****************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            2
+        ]
+    ]
+}
+
+TASK [batch normal size] *******************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            2
+        ],
+        [
+            3
+        ]
+    ]
+}
+
+TASK [batch missing size] ******************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'
+
+Task failed.
+Origin: <WORK>/playbook.yml:26:7
+
+24         msg: "{{ [1, 2, 3] | batch(2) | list }}"
+25
+26     - name: batch missing size
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:27:7
+
+25
+26     - name: batch missing size
+27       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'
+Origin: <WORK>/playbook.yml:28:14
+
+26     - name: batch missing size
+27       ansible.builtin.debug:
+28         msg: "{{ [1, 2, 3] | batch() | list }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'"}
+...ignoring
+
+TASK [batch string size] *******************************************************
+ok: [localhost] => {
+    "msg": [
+        [
+            1,
+            2,
+            3
+        ]
+    ]
+}
+
+TASK [template batch sizes] ****************************************************
+changed: [localhost]
+
+TASK [show template batch sizes] ***********************************************
+ok: [localhost] => {
+    "msg": "zero=[]\nzero_items=[[], [1, 2]]\nnegative=[[1, 2]]\nnormal=[[1, 2], [3]]\nstring=[[1, 2, 3]]"
+}
+
+TASK [template batch missing size] *********************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'
+
+Task failed.
+Origin: <WORK>/playbook.yml:44:7
+
+42         msg: "{{ lookup('file', playbook_dir ~ '/batch.txt') }}"
+43
+44     - name: template batch missing size
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'
+Origin: <WORK>/templates/missing.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.batch' failed: do_batch() missing 1 required positional argument: 'linecount'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
