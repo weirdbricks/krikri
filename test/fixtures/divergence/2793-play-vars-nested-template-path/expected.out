@@ -1,0 +1,78 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [pure dotted path] ********************************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [pure subscripts] *********************************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [mixed dotted/subscript] **************************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [parenthesised base] ******************************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [type_debug control] ******************************************************
+ok: [localhost] => {
+    "msg": "dict"
+}
+
+TASK [keys control] ************************************************************
+ok: [localhost] => {
+    "msg": [
+        "large"
+    ]
+}
+
+TASK [no nested template] ******************************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [nested template two levels deep] *****************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [template rendering to a list] ********************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [template rendering to a string] ******************************************
+ok: [localhost] => {
+    "msg": "h"
+}
+
+TASK [nested template with a filter] *******************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [nested template inside a template] ***************************************
+ok: [localhost] => {
+    "msg": "p"
+}
+
+TASK [when condition] **********************************************************
+ok: [localhost] => {
+    "msg": "when reached"
+}
+
+TASK [loop source] *************************************************************
+ok: [localhost] => (item=p) => {
+    "msg": "loop p"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

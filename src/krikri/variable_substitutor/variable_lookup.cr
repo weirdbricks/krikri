@@ -267,20 +267,34 @@ module Krikri
       # named "( a - b )") rather than looking it up from @vars the way
       # resolve/resolve_indexed/resolve_nested always do. An empty suffix
       # returns *start* unchanged.
-      def walk(start : JSON::Any, suffix : String) : JSON::Any?
+      #
+      # *walk_root* is the original variable expression when the walk
+      # started from a @vars name (resolve_indexed): each step then
+      # re-renders the value it just fetched before indexing into it,
+      # matching ansible-core 2.21.6's lazy per-access templating (issue
+      # #2793). Callers walking a COMPUTED result (a parenthesized
+      # sub-expression, a lookup() return) leave it nil - that content is
+      # not variable template source and must stay verbatim.
+      def walk(start : JSON::Any, suffix : String, walk_root : String? = nil) : JSON::Any?
         saved = @origin
         @origin = nil
-        walk_scoped(start, suffix)
+        walk_scoped(start, suffix, walk_root)
       ensure
         @origin = saved
       end
 
-      private def walk_scoped(start : JSON::Any, suffix : String) : JSON::Any?
+      private def walk_scoped(start : JSON::Any, suffix : String, walk_root : String? = nil) : JSON::Any?
         current = start
         pos = 0
+        render_steps = walk_root.try { |root| !unsafe_root?(root) } || false
 
         while pos < suffix.size
           return nil unless current
+          # A step's fetched value is where the NEXT step indexes in; if
+          # it is still an unrendered play-var template (`cfg2['mm']
+          # ['large']['provider']`, issue #2793) render it first, the
+          # same way resolve_indexed already renders its base.
+          current = rerender_if_templated(current) if render_steps
 
           case suffix[pos]
           when '.'
@@ -627,7 +641,7 @@ module Krikri
         return nil unless current
         current = rerender_if_templated(current) unless unsafe_root?(expr)
 
-        apply_dotted_parts(current, parts[1..-1])
+        apply_dotted_parts(current, parts[1..-1], expr)
       end
 
       # The dotted-suffix walking loop `resolve_nested` runs after
@@ -649,8 +663,17 @@ module Krikri
         raw[part == "grouper" ? 0 : 1]
       end
 
-      private def apply_dotted_parts(current : JSON::Any, parts : Array(String)) : JSON::Any?
+      # *walk_root* is set only when *current* came from a @vars name
+      # (resolve_nested): a step's fetched value must then be rendered
+      # before the next step indexes into it, because ansible-core
+      # templates a play var's own `{{ }}` value lazily at each access -
+      # `cfg2.mm.large.provider` with `mm: "{{ c.mm }}"` must see the
+      # rendered dict, not the raw string (issue #2793). A computed base
+      # (lookup()/paren result) passes nil and stays verbatim.
+      private def apply_dotted_parts(current : JSON::Any, parts : Array(String), walk_root : String? = nil) : JSON::Any?
+        render_steps = walk_root.try { |root| !unsafe_root?(root) } || false
         parts.each do |part|
+          current = rerender_if_templated(current) if render_steps
           current = apply_one_dotted_part(current, part)
           return nil unless current
         end
@@ -1110,7 +1133,7 @@ module Krikri
         # always nil/"undefined" instead of the real nested value.
         current = rerender_if_templated(current) unless unsafe_root?(expr)
 
-        walk(current, expr[base_end..])
+        walk(current, expr[base_end..], expr)
       end
 
       # A `[...]` index's inner text: a quoted string literal, an integer
