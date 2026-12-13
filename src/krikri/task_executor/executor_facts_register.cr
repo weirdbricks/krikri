@@ -720,12 +720,46 @@ module Krikri
     # already carry both from the gatherer, so they are left untouched.
     private def stamp_interpreter_discovery(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), result : JSON::Any, async_wrapped : Bool = false) : JSON::Any
       return result unless interpreter_discovery_applies?(task, vars_context)
+      # Discovery only happens once a module actually reaches the target.
+      # A connection-level failure (PluginManager's `_connection_failure`
+      # marker - a become failure, a crashed plugin binary), an
+      # unspawnable `ansible_ssh_executable` (its own
+      # `_ansible_no_module_executed` marker) or an unreachable host never
+      # ran a module, and real stamps NEITHER the fact nor the warning
+      # there (live-verified vs 2.21.6, issue #2689: a bad ssh executable
+      # fails the task with no discovery output, where krikri stamped the
+      # controller's own python).
+      if hash = result.as_h?
+        return result if hash["_connection_failure"]?.try(&.as_bool?) == true
+        return result if hash["_ansible_no_module_executed"]?.try(&.as_bool?) == true
+        return result if hash["unreachable"]?.try(&.as_bool?) == true
+      end
       # A polled async result is the async_status action's own dict, not
       # the module's: real keeps the warning there but never nests the
       # fact in it, while the fact still reaches the host's fact store
       # (live-verified vs 2.21.6).
       stamp_fact = !task.delegate_to || task.delegate_facts?
-      stamp = next_interpreter_discovery_stamp(task, host, exec_host, vars_context, stamp_fact)
+      # An action plugin that fails before running a backend module (the
+      # dnf/yum backend-resolution path) still discovers the interpreter
+      # through its own internal gather, so real keeps the warning - but
+      # the task's ansible_facts hold only the action's own keys
+      # (live-verified vs 2.21.6, issue #2689: a `pkg_mgr: apt` dnf fatal
+      # carries the warning yet no `discovered_interpreter_python`).
+      if result.as_h?.try(&.["_ansible_action_level"]?.try(&.as_bool?)) == true
+        stamp_fact = false
+      end
+      # Ansible stores a task's facts only on a clean result - its
+      # strategy's register_host_variables walk sits in the success
+      # branch - so a failed, skipped or unreachable module run must
+      # leave interpreter discovery PENDING: the next module task on the
+      # connection probes and stamps it again (live-verified vs 2.21.6,
+      # issue #2684: with two failing `command:` tasks both results carry
+      # the fact and warning real stamps). The fact still rides the
+      # result itself, exactly as real nests it under a failed module
+      # result; only the fact-store write and the done flag wait for a
+      # clean result.
+      persist = !facts_discarded?(result)
+      stamp = next_interpreter_discovery_stamp(task, host, exec_host, vars_context, stamp_fact, persist)
       return result unless stamp
       facts_result, warnings, display_warnings = stamp
       hash = result.as_h?.try(&.dup) || return result
@@ -733,8 +767,10 @@ module Krikri
         # The fact host is the delegate under delegate_facts, the origin
         # otherwise - the same store merge_ansible_facts will write to.
         fact_host = (task.delegate_facts? && task.delegate_to) ? exec_host : host
-        store = (@facts[fact_host.name] ||= {} of String => JSON::Any)
-        store["discovered_interpreter_python"] = JSON::Any.new(facts_result)
+        if persist
+          store = (@facts[fact_host.name] ||= {} of String => JSON::Any)
+          store["discovered_interpreter_python"] = JSON::Any.new(facts_result)
+        end
         unless async_wrapped
           existing = hash["ansible_facts"]?.try(&.as_h?)
           merged = (existing ? existing.dup : Hash(String, JSON::Any).new)
@@ -775,7 +811,7 @@ module Krikri
       @set_facts[host_name]?.try(&.has_key?("discovered_interpreter_python")) == true
     end
 
-    private def next_interpreter_discovery_stamp(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), stamp_fact : Bool) : {String, Array(String), Array(String)}?
+    private def next_interpreter_discovery_stamp(task : Task, host : Host, exec_host : Host, vars_context : Hash(String, JSON::Any), stamp_fact : Bool, persist : Bool) : {String, Array(String), Array(String)}?
       # The store this task's fact will land in is the gate: a delegated
       # task without delegate_facts stamps nothing anywhere real caches
       # from, so the next contact on that connection discovers again.
@@ -796,7 +832,7 @@ module Krikri
       silent = configured.try(&.ends_with?("auto_silent")) == true
       interpreter, found_any = FactsGatherer.discover_python_interpreter
       warnings, display_warnings = FactsGatherer.discovery_warning_messages(host.name, interpreter, found_any, silent)
-      @interpreter_discovery_done << key if stamp_fact
+      @interpreter_discovery_done << key if stamp_fact && persist
       {interpreter, warnings, display_warnings}
     end
 
