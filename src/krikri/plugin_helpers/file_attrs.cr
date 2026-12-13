@@ -115,38 +115,99 @@ module Krikri
 
       # Returns {changed, failure}: failure a failed PluginResult when an
       # owner:/group: could not be applied, nil otherwise.
-      def apply_file_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
-        return {false, nil} if check_mode || !File.exists?(path)
+      #
+      # report_in_check_mode is for the modules whose real counterpart calls
+      # set_fs_attributes_if_different under --check too (yum_repository):
+      # basic.py's setters still STAT and compare there, and return True on
+      # a difference without applying it, so a drifted mode/owner/group is a
+      # reported change. A name lookup still fails in check mode, as in
+      # real (the lookup happens before the check_mode short-circuit).
+      def apply_file_attrs(path : String, check_mode : Bool, report_in_check_mode : Bool = false) : {Bool, PluginResult?}
+        return {false, nil} if !File.exists?(path) || (check_mode && !report_in_check_mode)
 
+        apply_attrs(path, check_mode)
+      end
+
+      # basic.py's set_fs_attributes_if_different order: owner, then group,
+      # then mode (a rejected owner lookup/env wins over a bad mode).
+      private def apply_attrs(path : String, check_mode : Bool) : {Bool, PluginResult?}
         changed = false
 
         if owner = @params["owner"]?
-          owner_changed, failure = apply_named_attr(path, Attr::Owner, owner, before_uid(path))
+          owner_changed, failure = apply_named_attr(path, Attr::Owner, owner, before_uid(path), check_mode)
           return {false, failure} if failure
           changed = changed || owner_changed
         end
 
         if group = @params["group"]?
-          group_changed, failure = apply_named_attr(path, Attr::Group, group, before_gid(path))
+          group_changed, failure = apply_named_attr(path, Attr::Group, group, before_gid(path), check_mode)
           return {false, failure} if failure
           changed = changed || group_changed
         end
 
         if mode = @params["mode"]?
-          # A symbolic mode has no value to compare against, so real
-          # chmods it unconditionally - but set_mode_if_different only
-          # reports changed when the octal form actually differs.
-          if numeric = parse_mode(mode)
-            if before_mode(path) != numeric
-              chmod(path, mode)
-              changed = true
-            end
-          else
-            chmod(path, mode)
-          end
+          mode_changed, failure = apply_mode(path, mode, check_mode)
+          return {false, failure} if failure
+          changed = changed || mode_changed
         end
 
         {changed, nil}
+      end
+
+      # basic.py's set_mode_if_different: an all-octal string is that many
+      # bits, anything else is a symbolic mode resolved against the CURRENT
+      # mode (_symbolic_mode_to_octal), and only a genuinely different mode
+      # is applied/reported. An unparseable clause fails the task with
+      # fail_json(path=..., msg='mode must be in octal or symbolic form',
+      # details=to_native(ValueError)).
+      private def apply_mode(path : String, mode : String, check_mode : Bool) : {Bool, PluginResult?}
+        current = before_mode(path)
+
+        if numeric = parse_mode(mode)
+          return {false, nil} if current == numeric
+          return {true, nil} if check_mode
+
+          chmod(path, numeric)
+          return {true, nil}
+        end
+
+        if clause = invalid_symbolic_clause(mode)
+          return {false, mode_failure(path, clause)}
+        end
+        return {false, nil} unless current
+
+        target = resolve_symbolic_mode(current, mode)
+        return {false, nil} if current == target
+        return {true, nil} if check_mode
+
+        chmod(path, target)
+        {true, nil}
+      end
+
+      # basic.py's _symbolic_mode_to_octal validation: USERS_RE ^[ugo]+$ (an
+      # empty user list or "a" means all) and PERMS_RE ^[rwxXstugo]*$ for each
+      # operator-separated permission section. Returns the offending clause,
+      # which the ValueError text names verbatim.
+      private def invalid_symbolic_clause(mode : String) : String?
+        mode.split(',').each do |clause|
+          sections = clause.split(/[+=-]/, remove_empty: true)
+          users = sections.shift? || ""
+          users = "ugo" if users.empty? || users == "a"
+          return clause unless users.matches?(/\A[ugo]+\z/)
+          sections.each { |perms| return clause unless perms.matches?(/\A[rwxXstugo]*\z/) }
+        end
+        nil
+      end
+
+      # fail_json(path=..., msg='mode must be in octal or symbolic form',
+      # details=to_native(e)) - add_path_info grafts the stat block onto the
+      # failure, and the [ERROR] block carries the msg alone.
+      private def mode_failure(path : String, clause : String) : PluginResult
+        result = PluginResult.new(changed: false, failed: true,
+          msg: "mode must be in octal or symbolic form", path: path)
+        result.extra["details"] = JSON::Any.new("bad symbolic permission for mode: #{clause}")
+        add_path_info(result, path)
+        result
       end
 
       # One owner:/group: value against the path's current id, basic.py's
@@ -154,24 +215,26 @@ module Krikri
       # fails the task with fail_json(path=..., msg=...), whose
       # add_path_info grafts the stat block onto the result (issue #2546:
       # ini_file and the other FileAttrs users reported the msg alone).
-      private def apply_named_attr(path : String, kind : Attr, name : String, current : Int32?) : {Bool, PluginResult?}
+      private def apply_named_attr(path : String, kind : Attr, name : String, current : Int32?,
+                                   check_mode : Bool) : {Bool, PluginResult?}
         target = begin
           kind.owner? ? resolve_owner_uid(name) : resolve_group_gid(name)
         rescue ex : OwnerLookupFailure
           return {false, file_attr_lookup_failure(path, ex)}
         end
         return {false, nil} if current == target
+        return {true, nil} if check_mode
+
         failure = kind.owner? ? chown(path, target) : chgrp(path, target)
         return {false, failure} if failure
         {true, nil}
       end
 
-      # Ansible parses ANY all-digit mode string as octal, leading zero or
-      # not ("640" and "0640" are identical); a symbolic mode ("u+x") has
-      # no libc equivalent and goes to the real chmod binary, exactly
-      # like copy.cr's own apply_file_attributes.
+      # Ansible parses ANY octal-digit mode string as octal, leading zero or
+      # not ("640" and "0640" are identical); everything else is a symbolic
+      # mode, resolved against the current mode by #apply_mode.
       def parse_mode(mode : String) : Int32?
-        return mode.to_i(8) if mode =~ /\A0?[0-7]{3,4}\z/
+        return mode.to_i(8) if mode =~ /\A0?[0-7]{1,4}\z/
         nil
       end
 
@@ -212,12 +275,8 @@ module Krikri
         attrs_failure(path, Attr::Group, ex)
       end
 
-      def chmod(path : String, mode : String) : Nil
-        if numeric = parse_mode(mode)
-          File.chmod(path, numeric)
-        else
-          Process.run("chmod", [mode, path], output: Process::Redirect::Close, error: Process::Redirect::Close)
-        end
+      def chmod(path : String, mode : Int32) : Nil
+        File.chmod(path, mode)
       rescue
       end
 

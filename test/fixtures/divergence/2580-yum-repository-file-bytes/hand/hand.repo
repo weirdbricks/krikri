@@ -1,0 +1,6 @@
+# managed by hand
+[hand]
+name=Hand edited
+baseurl=https://hand.example.invalid/
+gpgcheck=0
+# trailing note

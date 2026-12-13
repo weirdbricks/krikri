@@ -1,0 +1,9 @@
+[one]
+name = One
+baseurl = https://one.example.invalid/
+gpgcheck = 0
+
+[two]
+name = Two
+baseurl = https://two.example.invalid/
+gpgcheck = 0
