@@ -71,6 +71,21 @@ module Krikri
         end
       end
 
+      # The type name real's template-time TypeError reports for a
+      # container/float operand: the controller's lazy/tagged wrapper
+      # class rather than a plain Python name (live-verified vs 2.21.6 -
+      # `123 | split` says 'int', `[1] | split` says
+      # '_AnsibleLazyTemplateList').
+      private def lazy_python_type_name(value : JSON::Any) : String
+        case value.raw
+        when Nil     then "NoneType"
+        when Float64 then "_AnsibleTaggedFloat"
+        when Array   then "_AnsibleLazyTemplateList"
+        when Hash    then "_AnsibleLazyTemplateDict"
+        else              python_arg_type_name(value)
+        end
+      end
+
       # Python's str() for the shapes a rejected argument can take: a list
       # renders as "['a', 'b']" and a mapping as "{'k': v}", never this
       # engine's JSON text.

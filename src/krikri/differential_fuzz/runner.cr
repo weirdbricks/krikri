@@ -143,6 +143,14 @@ module Krikri::DifferentialFuzz
           false
         end
       }),
+      # split's separator type gate (issue #2724): an `is` TEST in
+      # argument position resolves to null on the hand-rolled side, so it
+      # falls into the no-separator split while real (and the engine)
+      # raise "must be str or None, not bool".
+      KnownDifference.new("hand-split-separator-type", ->(o : Outcome) {
+        o.status.one_errored? && o.hand_value.is_a?(String) &&
+        (error = o.jinja_error).is_a?(String) && error.includes?("must be str or None")
+      }),
       # Remaining "cannot compare" leniency, split by shape:
       # - nested/compound shapes (see nested_condition_shape?): the
       #   fallback evaluators are still class-lenient there;

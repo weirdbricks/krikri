@@ -645,6 +645,23 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "empty separator") { engine.apply(s("abc"), %(split(''))) }
   end
 
+  # Python's str.split(sep, maxsplit): an explicit separator is literal and
+  # maxsplit keeps the remainder (issue #2724).
+  it "split with an explicit space keeps literal empty fields" do
+    engine.apply(s("a  b"), %(split(' '))).as_a.map(&.as_s).must_equal(["a", "", "b"])
+    engine.apply(s(" x"), %(split(' '))).as_a.map(&.as_s).must_equal(["", "x"])
+  end
+
+  it "split honours maxsplit, positional or keyword" do
+    engine.apply(s("a|b|c"), %(split('|', 1))).as_a.map(&.as_s).must_equal(["a", "b|c"])
+    engine.apply(s("a|b|c"), %(split('|', maxsplit=1))).as_a.map(&.as_s).must_equal(["a", "b|c"])
+    engine.apply(s("a|b|c"), %(split('|', 0))).as_a.map(&.as_s).must_equal(["a|b|c"])
+  end
+
+  it "split(none) is Python's no-argument whitespace split" do
+    engine.apply(s("a b"), "split(none)").as_a.map(&.as_s).must_equal(["a", "b"])
+  end
+
   it "raises Python's TypeError wording for first/last on a non-iterable, like join" do
     # Issue #2441: a --check run of andrewrothstein.miniconda failed real
     # ansible on `installed_conda_version.stdout | regex_search(...) |
@@ -1204,18 +1221,39 @@ describe Krikri::VariableSubstitutor::FilterEngine do
     engine.apply(s("hello%20world"), "urldecode").as_s.must_equal("hello world")
   end
 
+  # urllib.parse.urlsplit through helpers.object_to_dict: the netloc keeps
+  # the userinfo, port is an int or null, absent components are null and
+  # the keys come in dir() order (issue #2727).
   it "urlsplit returns the full breakdown dict with no argument" do
     result = engine.apply(s("https://user:pass@example.com:8080/path?q=1#frag"), "urlsplit").as_h
+    result.keys.must_equal(%w(fragment hostname netloc password path port query scheme username))
     result["scheme"].as_s.must_equal("https")
+    result["netloc"].as_s.must_equal("user:pass@example.com:8080")
     result["hostname"].as_s.must_equal("example.com")
-    result["port"].as_s.must_equal("8080")
+    result["port"].as_i64.must_equal(8080)
+    result["username"].as_s.must_equal("user")
+    result["password"].as_s.must_equal("pass")
     result["path"].as_s.must_equal("/path")
     result["query"].as_s.must_equal("q=1")
     result["fragment"].as_s.must_equal("frag")
   end
 
+  it "urlsplit returns null for absent components and an int port only when present" do
+    result = engine.apply(s("https://example.com/path"), "urlsplit").as_h
+    result["port"].raw.must_be_nil
+    result["username"].raw.must_be_nil
+    result["password"].raw.must_be_nil
+    result["hostname"].as_s.must_equal("example.com")
+  end
+
   it "urlsplit returns a single component when given one" do
     engine.apply(s("https://example.com/path"), "urlsplit('hostname')").as_s.must_equal("example.com")
+  end
+
+  it "urlsplit rejects an unknown component with the plugin error" do
+    assert_raises_message(Krikri::VariableSubstitutor::FilterEngine::FilterFailureError, "unknown URL component: nope") do
+      engine.apply(s("https://x/y"), "urlsplit('nope')")
+    end
   end
 
   it "zip combines lists element-wise, truncating to the shortest" do
@@ -1267,7 +1305,7 @@ describe Krikri::VariableSubstitutor::FilterEngine do
 
   it "human_readable formats a byte count" do
     engine.apply(JSON::Any.new(1024_i64), "human_readable").as_s.must_equal("1.00 KB")
-    engine.apply(JSON::Any.new(500_i64), "human_readable").as_s.must_equal("500 Bytes")
+    engine.apply(JSON::Any.new(500_i64), "human_readable").as_s.must_equal("500.00 Bytes")
   end
 
   it "human_to_bytes parses a human-readable size back to bytes" do

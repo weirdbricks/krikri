@@ -1,0 +1,121 @@
+
+PLAY [local] *******************************************************************
+
+TASK [split with an explicit space keeps empty fields] *************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "",
+        "b"
+    ]
+}
+
+TASK [split with a leading space keeps the leading empty field] ****************
+ok: [localhost] => {
+    "msg": [
+        "",
+        "x"
+    ]
+}
+
+TASK [split honours maxsplit] **************************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b|c"
+    ]
+}
+
+TASK [split honours maxsplit as a keyword] *************************************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b|c"
+    ]
+}
+
+TASK [split with none is the no-argument whitespace split] *********************
+ok: [localhost] => {
+    "msg": [
+        "a",
+        "b"
+    ]
+}
+
+TASK [split with an empty separator fails] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: empty separator
+
+Task failed.
+Origin: <WORK>/playbook.yml:29:7
+
+27         msg: "{{ 'a b' | split(none) }}"
+28
+29     - name: split with an empty separator fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28
+29     - name: split with an empty separator fails
+30       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: empty separator
+Origin: <WORK>/playbook.yml:31:14
+
+29     - name: split with an empty separator fails
+30       debug:
+31         msg: "{{ 'abc' | split('') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: empty separator"}
+...ignoring
+
+TASK [split on a non-string operand fails] *************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32       ignore_errors: true
+33
+34     - name: split on a non-string operand fails
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33
+34     - name: split on a non-string operand fails
+35       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object
+Origin: <WORK>/playbook.yml:36:14
+
+34     - name: split on a non-string operand fails
+35       debug:
+36         msg: "{{ 123 | split }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.split' failed: descriptor 'split' for 'str' objects doesn't apply to a 'int' object"}
+...ignoring
+
+TASK [split in a set_fact] *****************************************************
+ok: [localhost]
+
+TASK [split in a .j2 template] *************************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=9    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+

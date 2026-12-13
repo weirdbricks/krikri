@@ -224,26 +224,33 @@ module Krikri
           args = parse_filter_args(filter_args)
           undefined_passthrough?(value) ? value : transform_string(value) { |text| args.size >= 2 ? text.gsub(args[0], args[1]) : text }
         when "split"
-          # Real bug found benchmarking geerlingguy.nfs (via `nfs_exports
-          # | map('split') | map('first')`, applying `split` with NO
-          # argument to each export line): real Python/Jinja2's
-          # `str.split()` with no separator splits on any whitespace run
-          # (leading/trailing whitespace ignored, no empty strings in the
-          # result) - Crystal's own `String#split(delimiter)` with an
-          # EMPTY STRING delimiter instead splits into individual
-          # *characters*, since `parse_filter_arg("")` (no args given)
-          # returned "" rather than nil. `"/path  *(opts)".split("")`
-          # produced one single-char JSON::Any per character, and
-          # `map('first')` on the corresponding [outer-split-then-first]
-          # chain(via the map() fix immediately above) then grabbed the
-          # first CHARACTER ("/") instead of the first WHITESPACE-
-          # SEPARATED WORD ("/path"). Crystal's own no-arg `String#split`
-          # overload (not `split("")`) already matches Python's
-          # whitespace-run semantics exactly.
-          separator = parse_filter_arg(filter_args)
-          raise FilterFailureError.new("empty separator") if !filter_args.strip.empty? && separator.empty?
-          parts = (filter_args.strip.empty? ? as_string(value).split : as_string(value).split(separator)).map { |part| JSON::Any.new(part) }
-          JSON::Any.new(parts)
+          # Python's str.split(sep, maxsplit): an explicit separator is
+          # literal (empty fields survive, an empty separator is a
+          # ValueError), no separator / an explicit None splits on
+          # whitespace runs, and a non-negative maxsplit keeps the
+          # remainder as the last field (issue #2724). A non-string
+          # operand is str.split's own descriptor TypeError.
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["sep", "maxsplit"])
+          separator_value = kwargs["sep"]? || positional[0]?
+          separator = if separator_value.nil? || separator_value.raw.nil?
+                        nil
+                      else
+                        separator_value.as_s? ||
+                          raise "must be str or None, not #{python_arg_type_name(separator_value)}"
+                      end
+          maxsplit_value = kwargs["maxsplit"]? || positional[1]?
+          maxsplit = if maxsplit_value.nil? || maxsplit_value.raw.nil?
+                       -1_i64
+                     elsif (raw = maxsplit_value.raw).is_a?(Bool)
+                       raw ? 1_i64 : 0_i64
+                     elsif (number = maxsplit_value.as_i64?)
+                       number
+                     else
+                       raise "'#{python_arg_type_name(maxsplit_value)}' object cannot be interpreted as an integer"
+                     end
+          text = value.as_s? ||
+                 raise "descriptor 'split' for 'str' objects doesn't apply to a '#{lazy_python_type_name(value)}' object"
+          JSON::Any.new(FilterCore.split_string(text, separator, maxsplit).map { |part| JSON::Any.new(part) })
         when "sort"
           JSON::Any.new(sort_json(as_array(value)))
         when "unique"
@@ -1246,33 +1253,17 @@ module Krikri
           # encoded string.
           JSON::Any.new(FilterCore.urldecode(as_string(value)))
         when "urlsplit"
-          # urlsplit(query='') - Ansible filter: parses value as a
-          # URL. With no argument, returns the full breakdown dict; with
-          # a component name argument, returns just that component as a
-          # string (empty string if absent) - matches Ansible's own
-          # urlsplit.py exactly (query= is the positional arg name
-          # despite selecting any component, not just the querystring).
-          uri = URI.parse(as_string(value)) rescue nil
-          return JSON::Any.new(nil) unless uri
-          args = split_top_level_args(filter_args)
-          component = args[0]?.try { |arg| as_string(resolve_expression(arg)) }
-          fragment = uri.fragment || ""
-          full = {
-            "scheme"   => uri.scheme || "",
-            "netloc"   => (uri.host ? "#{uri.host}#{uri.port ? ":#{uri.port}" : ""}" : ""),
-            "hostname" => uri.host || "",
-            "port"     => uri.port ? uri.port.to_s : "",
-            "path"     => uri.path || "",
-            "query"    => uri.query || "",
-            "fragment" => fragment,
-            "username" => uri.user || "",
-            "password" => uri.password || "",
-          }
-          if component
-            JSON::Any.new(full[component]? || "")
-          else
-            JSON::Any.new(full.transform_values { |v| JSON::Any.new(v) })
-          end
+          # urlsplit(query='', alias='urlsplit') - urllib.parse.urlsplit
+          # through helpers.object_to_dict: raw netloc (userinfo kept),
+          # port int/null, hostname lowercased with IPv6 brackets
+          # stripped, absent components null, dir()-ordered keys
+          # (issue #2727).
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["query", "alias"])
+          component = (positional[0]? || kwargs["query"]?).try(&.as_s?)
+          alias_name = kwargs["alias"]?.try(&.as_s?) || "urlsplit"
+          text = value.as_s? ||
+                 raise "'#{python_arg_type_name(value)}' object has no attribute 'decode'"
+          FilterCore.urlsplit(text, component, alias_name)
         when "zip", "zip_longest"
           # zip(*others)/zip_longest(*others, fillvalue=None) -
           # Ansible filters, Python's own zip()/itertools.zip_longest().
@@ -1349,16 +1340,38 @@ module Krikri
           kwargs["sort_keys"] = JSON::Any.new(sort_keys)
           delegate_to_jinja_filter("to_nice_yaml", strict_render_deferred_leaves(value), kwargs)
         when "human_readable"
-          # human_readable(isbits=False, unit=None) - Ansible
-          # filter, formats a byte count as e.g. "1.00 KB" (1024-based).
-          bytes = value.as_i64? || value.as_f?.try(&.to_i64) || 0_i64
-          isbits = (kw = parse_kwarg_expr(filter_args, "isbits")) ? truthy?(kw) : false
-          JSON::Any.new(FilterCore.format_human_readable(bytes, isbits))
+          # human_readable(isbits=False, unit=None) - formatters.
+          # bytes_to_human: always two decimals, isbits only changes the
+          # suffix, unit's first letter forces the 1024 power, and a
+          # non-numeric size is the plugin's own TypeError (issue #2725).
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["isbits", "unit"])
+          isbits = (flag = positional[1]? || kwargs["isbits"]?) ? truthy?(flag) : false
+          unit = (positional[2]? || kwargs["unit"]?).try(&.as_s?)
+          size = case raw = value.raw
+                 when Int64   then raw.to_f
+                 when Float64 then raw
+                 when Bool    then raw ? 1.0 : 0.0
+                 when String
+                   digits = Krikri.bigint_digits(raw)
+                   raise "human_readable() failed on bad input: '>=' not supported between instances of 'str' and 'int'" unless digits
+                   digits.to_f
+                 else
+                   raise "human_readable() failed on bad input: '>=' not supported between instances of '#{lazy_python_type_name(value)}' and 'int'"
+                 end
+          JSON::Any.new(FilterCore.format_human_readable(size, isbits, unit))
         when "human_to_bytes"
-          # human_to_bytes(default_unit=None, isbits=False) -
-          # Ansible filter, the inverse of human_readable: parses
-          # "10GB"/"1.5 MB" etc back into a raw byte count.
-          JSON::Any.new(FilterCore.parse_human_to_bytes(as_string(value)))
+          # human_to_bytes(default_unit=None, isbits=False) - the inverse
+          # of human_readable; the unit is keyed off its first letter, the
+          # result is a Python int, and an unparseable/invalid unit raises
+          # with mathstuff's wrapper text (issue #2725).
+          positional, kwargs = split_positional_and_kwargs(filter_args, ["default_unit", "isbits"])
+          default_unit = (positional[0]? || kwargs["default_unit"]?).try(&.as_s?)
+          isbits = (flag = positional[1]? || kwargs["isbits"]?) ? truthy?(flag) : false
+          begin
+            FilterCore.human_to_bytes(python_str(value), default_unit, isbits)
+          rescue ex : ArgumentError
+            raise "human_to_bytes() can't interpret the input: #{ex.message}"
+          end
         when "netmask_to_cidr"
           # community.general filter: dotted-decimal subnet mask ->
           # CIDR prefix length int (e.g. "255.255.255.0" -> 24). Found

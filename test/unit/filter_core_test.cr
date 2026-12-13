@@ -377,29 +377,68 @@ describe Krikri::VariableSubstitutor::FilterCore do
       Krikri::VariableSubstitutor::FilterCore
     end
 
-    it "human_readable formats 1024-based sizes" do
-      core.format_human_readable(1_i64, false).must_equal("1 Bytes")
+    # ansible-core 2.21.6's formatters.bytes_to_human: always two
+    # decimals, isbits only swaps the suffix, and unit forces a 1024 power
+    # (a two-letter unit never matches real's single-character compare and
+    # falls through to Bytes). Issue #2725.
+    it "human_readable always formats two decimals, Bytes included" do
+      core.format_human_readable(1_i64, false).must_equal("1.00 Bytes")
+      core.format_human_readable(100_i64, false).must_equal("100.00 Bytes")
+      core.format_human_readable(0_i64, false).must_equal("0.00 Bytes")
+      core.format_human_readable(-1024_i64, false).must_equal("-1024.00 Bytes")
       core.format_human_readable(1024_i64, false).must_equal("1.00 KB")
       core.format_human_readable(1_i64 * 1024 * 1024 * 1024, false).must_equal("1.00 GB")
       core.format_human_readable(1536_i64, false).must_equal("1.50 KB")
+      core.format_human_readable(1.5, false).must_equal("1.50 Bytes")
     end
 
-    it "human_readable isbits multiplies by 8 and uses bit suffixes" do
-      core.format_human_readable(1_i64, true).must_equal("8 bits")
-      core.format_human_readable(1024_i64, true).must_equal("8.00 Kb")
+    it "human_readable isbits only changes the suffix" do
+      core.format_human_readable(1_i64, true).must_equal("1.00 bits")
+      core.format_human_readable(1024_i64, true).must_equal("1.00 Kb")
     end
 
-    it "human_to_bytes parses unit suffixes case-insensitively" do
-      core.parse_human_to_bytes("1").must_equal(1)
-      core.parse_human_to_bytes("10GB").must_equal(10_i64 * 1024 ** 3)
-      core.parse_human_to_bytes("1.5 MB").must_equal(1572864)
-      core.parse_human_to_bytes("1KB").must_equal(1024)
-      # unparseable input falls back to a bare to_i64
-      core.parse_human_to_bytes("abc").must_equal(0)
+    it "human_readable unit= forces the 1024 power" do
+      core.format_human_readable(1024_i64, false, "M").must_equal("0.00 MB")
+      core.format_human_readable(100_i64, false, "K").must_equal("0.10 KB")
+      core.format_human_readable(1024_i64, false, "MB").must_equal("1024.00 Bytes")
+    end
+
+    it "human_to_bytes keys the unit off its first letter and returns an int" do
+      core.human_to_bytes("1").as_i64.must_equal(1)
+      core.human_to_bytes("1K").as_i64.must_equal(1024)
+      core.human_to_bytes("12M ").as_i64.must_equal(12582912)
+      core.human_to_bytes("10GB").as_i64.must_equal(10_i64 * 1024 ** 3)
+      core.human_to_bytes("1.5 MB").as_i64.must_equal(1572864)
+      core.human_to_bytes("1KB").as_i64.must_equal(1024)
+      core.human_to_bytes("12Megabyte").as_i64.must_equal(12582912)
+      core.human_to_bytes("1.15", "G").as_i64.must_equal(1234803098)
+      core.human_to_bytes("1Mb", nil, true).as_i64.must_equal(1048576)
+      core.human_to_bytes("12b", nil, true).as_i64.must_equal(12)
+    end
+
+    it "human_to_bytes rounds like Python's round()" do
+      core.human_to_bytes("0.5").as_i64.must_equal(0)
+      core.human_to_bytes("1.5").as_i64.must_equal(2)
+      core.human_to_bytes("2.5").as_i64.must_equal(2)
+    end
+
+    it "human_to_bytes raises the formatters ValueError text" do
+      assert_raises_message(ArgumentError, "human_to_bytes() can't interpret following string: abc") do
+        core.human_to_bytes("abc")
+      end
+      assert_raises_message(ArgumentError, "The suffix must be one of Y, Z, E, P, T, G, M, K, B") do
+        core.human_to_bytes("12X")
+      end
+      assert_raises_message(ArgumentError, "Value is not a valid string (expect B or byte)") do
+        core.human_to_bytes("12 bytes")
+      end
+      assert_raises_message(ArgumentError, "Value is not a valid string (expect MB or M)") do
+        core.human_to_bytes("12Mb")
+      end
     end
 
     it "human_to_bytes is the inverse of human_readable" do
-      core.parse_human_to_bytes(core.format_human_readable(1536_i64, false)).must_equal(1536)
+      core.human_to_bytes(core.format_human_readable(1536_i64, false)).as_i64.must_equal(1536)
     end
   end
 

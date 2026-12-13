@@ -1,0 +1,57 @@
+# Issue #2725: human_to_bytes/human_readable are ports of ansible-core's
+# formatters - first-letter unit lookup, int return, default_unit, isbits as
+# a suffix-only switch, always two decimals, and the formatters' own failure
+# text. Task-argument, map(), set_fact and .j2 shapes are covered.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: human_to_bytes with a one-letter unit
+      debug:
+        msg: "{{ '1K' | human_to_bytes }}"
+
+    - name: human_to_bytes with a fractional unit
+      debug:
+        msg: "{{ '1.5M' | human_to_bytes }}"
+
+    - name: human_to_bytes with default_unit as a keyword
+      debug:
+        msg: "{{ '1.15' | human_to_bytes(default_unit='G') }}"
+
+    - name: human_to_bytes with default_unit positionally
+      debug:
+        msg: "{{ '2' | human_to_bytes('K') }}"
+
+    - name: human_to_bytes with a long unit name
+      debug:
+        msg: "{{ '12Megabyte' | human_to_bytes }}"
+
+    - name: human_readable on a Bytes-sized value
+      debug:
+        msg: "{{ 100 | human_readable }}"
+
+    - name: human_readable with isbits
+      debug:
+        msg: "{{ 1024 | human_readable(isbits=true) }}"
+
+    - name: human_readable with a forced unit
+      debug:
+        msg: "{{ 1024 | human_readable(unit='M') }}"
+
+    - name: human_to_bytes rejects an unparseable value
+      debug:
+        msg: "{{ 'abc' | human_to_bytes }}"
+      ignore_errors: true
+
+    - name: human_readable rejects a string size
+      debug:
+        msg: "{{ 'x' | human_readable }}"
+      ignore_errors: true
+
+    - name: human_to_bytes through map
+      set_fact:
+        sizes: "{{ ['1K', '2M'] | map('human_to_bytes') | list }}"
+
+    - name: human sizes in a .j2 template
+      template:
+        src: sizes.j2
+        dest: "{{ playbook_dir }}/sizes.txt"

@@ -1,0 +1,120 @@
+
+PLAY [local] *******************************************************************
+
+TASK [human_to_bytes with a one-letter unit] ***********************************
+ok: [localhost] => {
+    "msg": 1024
+}
+
+TASK [human_to_bytes with a fractional unit] ***********************************
+ok: [localhost] => {
+    "msg": 1572864
+}
+
+TASK [human_to_bytes with default_unit as a keyword] ***************************
+ok: [localhost] => {
+    "msg": 1234803098
+}
+
+TASK [human_to_bytes with default_unit positionally] ***************************
+ok: [localhost] => {
+    "msg": 2048
+}
+
+TASK [human_to_bytes with a long unit name] ************************************
+ok: [localhost] => {
+    "msg": 12582912
+}
+
+TASK [human_readable on a Bytes-sized value] ***********************************
+ok: [localhost] => {
+    "msg": "100.00 Bytes"
+}
+
+TASK [human_readable with isbits] **********************************************
+ok: [localhost] => {
+    "msg": "1.00 Kb"
+}
+
+TASK [human_readable with a forced unit] ***************************************
+ok: [localhost] => {
+    "msg": "0.00 MB"
+}
+
+TASK [human_to_bytes rejects an unparseable value] *****************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: abc
+
+Task failed.
+Origin: <WORK>/playbook.yml:40:7
+
+38         msg: "{{ 1024 | human_readable(unit='M') }}"
+39
+40     - name: human_to_bytes rejects an unparseable value
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:41:7
+
+39
+40     - name: human_to_bytes rejects an unparseable value
+41       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: abc
+Origin: <WORK>/playbook.yml:42:14
+
+40     - name: human_to_bytes rejects an unparseable value
+41       debug:
+42         msg: "{{ 'abc' | human_to_bytes }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_to_bytes' failed: human_to_bytes() can't interpret the input: human_to_bytes() can't interpret following string: abc"}
+...ignoring
+
+TASK [human_readable rejects a string size] ************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_readable' failed: human_readable() failed on bad input: '>=' not supported between instances of 'str' and 'int'
+
+Task failed.
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44
+45     - name: human_readable rejects a string size
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:46:7
+
+44
+45     - name: human_readable rejects a string size
+46       debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_readable' failed: human_readable() failed on bad input: '>=' not supported between instances of 'str' and 'int'
+Origin: <WORK>/playbook.yml:47:14
+
+45     - name: human_readable rejects a string size
+46       debug:
+47         msg: "{{ 'x' | human_readable }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.human_readable' failed: human_readable() failed on bad input: '>=' not supported between instances of 'str' and 'int'"}
+...ignoring
+
+TASK [human_to_bytes through map] **********************************************
+ok: [localhost]
+
+TASK [human sizes in a .j2 template] *******************************************
+changed: [localhost]
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=2   
+
