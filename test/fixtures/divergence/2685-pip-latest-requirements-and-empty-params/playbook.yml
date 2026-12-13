@@ -1,0 +1,29 @@
+---
+# Issue #2685, found while fixing #2585: pip.py applies name:/requirements:
+# inside state_map[state]'s command, so `state: latest` with requirements:
+# runs `pip install -U -r <file>`; an empty requirements: is Python-falsy and
+# lets a newly created virtualenv be the whole change; and `virtualenv: ''`
+# is falsy for venv creation but still reaches _get_pip's venv branch.
+- hosts: local
+  gather_facts: false
+  tasks:
+    - name: latest with requirements
+      ansible.builtin.pip:
+        requirements: "{{ playbook_dir }}/reqs.txt"
+        virtualenv: "{{ playbook_dir }}/venv-latest"
+        virtualenv_command: /usr/bin/python3 -m venv
+        state: latest
+      ignore_errors: true
+
+    - name: empty virtualenv
+      ansible.builtin.pip:
+        name: pip
+        virtualenv: ""
+      ignore_errors: true
+
+    - name: empty requirements
+      ansible.builtin.pip:
+        requirements: ""
+        virtualenv: "{{ playbook_dir }}/venv-empty-reqs"
+        virtualenv_command: /usr/bin/python3 -m venv
+      ignore_errors: true

@@ -157,7 +157,7 @@ module Krikri
       end
 
       state = @params["state"]? || "present"
-      requirements = @params["requirements"]?
+      requirements = present_requirements
       raw_name = @params["name"]?
       name = normalize_name(raw_name)
 
@@ -206,6 +206,17 @@ module Krikri
 
       result = run_state_action(pip_bin, state, name, requirements)
       overlay_venv_creation_change(result)
+    end
+
+    # The requirements: parameter with Python truthiness: pip.py's
+    # `elif requirements:` and its empty-name branch treat an empty string
+    # as absent, so `requirements: ''` behaves exactly like an omitted
+    # requirements: - real creates the requested virtualenv and reports
+    # changed where krikri used to run `pip install -r ''` and fail (issue
+    # #2685).
+    private def present_requirements : String?
+      raw = @params["requirements"]?
+      raw && !raw.empty? ? raw : nil
     end
 
     # pip.py's empty-name branch, run after venv creation: a task that only
@@ -272,7 +283,10 @@ module Krikri
     # exit before it would be, see the caller's comment).
     private def check_mode_venv_missing? : Bool
       venv = virtualenv_path
-      return false unless venv
+      # pip.py creates a virtualenv only under `if env:` (Python truthiness),
+      # so an explicit `virtualenv: ''` is not a venv check mode would create
+      # - the pip discovery that follows fails first there (issue #2685).
+      return false unless venv && !venv.empty?
       !remote_file_exists?("#{venv}/bin/activate")
     end
 
@@ -294,7 +308,10 @@ module Krikri
       return nil unless venv
 
       chdir = given_chdir
-      return venv unless chdir && !chdir.empty? && !venv.starts_with?('/')
+      # `if env and chdir:` is Python truthiness too, so an empty virtualenv:
+      # is never joined onto chdir, while the empty string itself still
+      # reaches _get_pip's venv branch (issue #2685).
+      return venv if venv.empty? || !chdir || chdir.empty? || venv.starts_with?('/')
 
       File.join(chdir, venv)
     end
@@ -329,7 +346,11 @@ module Krikri
       when "absent"
         remove(pip_bin, name, requirements)
       when "latest"
-        install(pip_bin, target_spec(name, nil), upgrade: true)
+        # requirements: rides through state_map['latest'] too: pip.py appends
+        # `-r <file>` after the `install -U` it maps to, and its freeze
+        # snapshot then decides changed. Dropping it here failed the task with
+        # "name or requirements is required" (issue #2685).
+        install(pip_bin, target_spec(name, nil), upgrade: true, requirements: requirements)
       when "forcereinstall"
         install(pip_bin, target_spec(name, @params["version"]?), upgrade: true,
           force_reinstall: true, requirements: requirements)
@@ -1296,11 +1317,15 @@ module Krikri
     # or a virtualenv that carries no usable pip), so callers can
     # `return pip_bin if pip_bin.is_a?(PluginResult)`.
     private def resolve_pip_binary : String | PluginResult
-      if venv = virtualenv_path
-        # Ansible keys venv creation on bin/activate, not the directory: a
-        # pre-created empty dir (file: state=directory) still runs
-        # virtualenv_command, which fails on a host lacking it.
-        unless remote_file_exists?("#{venv}/bin/activate")
+      venv = virtualenv_path
+      if venv.nil?
+        discover_system_pip
+      else
+        # Ansible keys venv creation on `if env:` (Python truthiness) and
+        # bin/activate, not the directory: an explicit `virtualenv: ''` never
+        # creates one, while a pre-created empty dir (file: state=directory)
+        # still runs virtualenv_command, which fails on a host lacking it.
+        unless venv.empty? || remote_file_exists?("#{venv}/bin/activate")
           if failure = create_virtualenv(venv)
             return failure
           end
@@ -1318,19 +1343,20 @@ module Krikri
         #
         # The candidates are probed RELATIVE to the module's own cwd, like
         # _get_pip's os.path.exists - which is why a relative virtualenv
-        # created under the tempdir never resolves. A venv with a
-        # bin/activate but no usable pip (--without-pip, a failed
-        # bootstrap, a staged empty venv) fails with real's own wording
-        # instead of running a missing binary.
-        if found = ["#{venv}/bin/pip3", "#{venv}/bin/pip"].find { |candidate| venv_pip_candidate?(candidate) }
+        # created under the tempdir never resolves. An empty env is not
+        # None there, so os.path.join('', 'bin', 'pip3') probes `bin/pip3`
+        # and real fails "Unable to find pip in the virtualenv, , ..."
+        # (issue #2685). A venv with a bin/activate but no usable pip
+        # (--without-pip, a failed bootstrap, a staged empty venv) fails
+        # with that same wording instead of running a missing binary.
+        candidates = venv.empty? ? ["bin/pip3", "bin/pip"] : ["#{venv}/bin/pip3", "#{venv}/bin/pip"]
+        if found = candidates.find { |candidate| venv_pip_candidate?(candidate) }
           found
         else
           PluginResult.new(changed: false, failed: true,
             msg: "Unable to find pip in the virtualenv, #{venv}, under any of these names: pip3, pip. " \
                  "Make sure pip is present in the virtualenv.")
         end
-      else
-        discover_system_pip
       end
     end
 
