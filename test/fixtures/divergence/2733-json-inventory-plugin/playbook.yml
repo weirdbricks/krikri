@@ -1,0 +1,10 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: report the JSON inventory
+      ansible.builtin.debug:
+        msg: >-
+          web={{ groups['web'] | sort | join(',') }}
+          sub={{ groups['sub'] | sort | join(',') }}
+          w1port={{ hostvars['w1'].http_port }}
+          w1tier={{ hostvars['w1'].tier }}

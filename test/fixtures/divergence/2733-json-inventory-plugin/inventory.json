@@ -1,0 +1,1 @@
+{"all": {"children": {"web": {"vars": {"tier": "front"}, "hosts": {"w1": {"ansible_connection": "local", "http_port": 8080}}, "children": {"sub": {"hosts": {"w2": {"ansible_connection": "local"}}}}}}}}

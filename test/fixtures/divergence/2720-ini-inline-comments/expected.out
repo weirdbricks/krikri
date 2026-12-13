@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report inline comments] **************************************************
+ok: [localhost] => {
+    "msg": "web=k1,web1,web2,web3 web1foo=bar web1baz=- web2port=6 web2c=- gv=one # var comment"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

@@ -378,6 +378,24 @@ module Krikri
       .pyc .pyo .swp .bak ~ .rpm .md .txt .rst .orig .cfg .retry
     ]
 
+    # Extensions the `yaml` inventory plugin claims by default
+    # (`yaml_extensions` = ['.yaml', '.yml', '.json']). JSON is a YAML
+    # subset, and real hands a `.json` source to that plugin, so it gets
+    # the YAML inventory shape (groups/hosts/vars/children) rather than
+    # being read as INI.
+    YAML_INVENTORY_EXTENSIONS = %w[.yaml .yml .json]
+
+    def self.yaml_inventory_source?(path : String) : Bool
+      YAML_INVENTORY_EXTENSIONS.any? { |extension| path.ends_with?(extension) }
+    end
+
+    # The alphabet real indexes a one-letter range against: Python's
+    # `string.ascii_letters`, lowercase first then uppercase. Its `index`
+    # is a substring search, so `[ab:cd]` expands a..c and a cross-case
+    # `[a:C]` runs a..z then A..C - matching both keeps real's host set
+    # and order.
+    ASCII_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
     # Parse inventory from a file, a directory of inventory sources, or a
     # comma-separated host list (auto-detect).
     #
@@ -478,7 +496,7 @@ module Krikri
       end
 
       # Detect format by extension or content
-      if path.ends_with?(".yml") || path.ends_with?(".yaml")
+      if yaml_inventory_source?(path)
         parse_yaml(path, playbook_dir: playbook_dir, defer_vars: defer_vars)
       else
         # Default to INI format
@@ -520,7 +538,7 @@ module Krikri
         # parse(source), whose own rescue raises the user-facing
         # "Invalid YAML in inventory file" message (and for a
         # non-YAML-extension source, parse routes to the INI parser).
-        is_yaml_source = source.ends_with?(".yml") || source.ends_with?(".yaml")
+        is_yaml_source = yaml_inventory_source?(source)
         if is_yaml_source
           # Read once: the text feeds both the parse and the source map
           # that labels the inventory vars' origins.
@@ -888,44 +906,87 @@ module Krikri
       inventory
     end
 
-    # Expands one inventory host entry into every hostname it names.
-    # Numeric bounds keep the zero-padding of the FIRST bound
-    # (`web[01:03]` -> web01..web03), alphabetic bounds step through
-    # letters, and an optional third field is the step
-    # (`x[01:10:3]` -> x01 x04 x07 x10). Text on either side of the
-    # bracket is preserved, so `srv[1:2].ex.com` works. Anything that is
-    # not a well-formed range is returned unchanged - including a plain
-    # hostname, which is the overwhelming common case.
+    # Expands one inventory host entry into every hostname it names, the
+    # way ansible-core's expand_hostname_range does. It splits at the
+    # FIRST `[`...`]`, expands that bound list, then recurses on any
+    # further range in the result - so `db[01:03]node[1:2]` is the full
+    # cross product, not just its last range. An empty begin is 0
+    # (`x[:2]` -> x0 x1 x2); an empty end, unequal zero-padded widths
+    # and a non-numeric/non-letter bound are parse errors; an empty range
+    # (`z[3:1]`) names no host rather than staying literal. A plain
+    # hostname (no `[`) is returned unchanged.
     def self.expand_host_range(entry : String) : Array(String)
-      match = entry.match(/\A(.*)\[([^\[\]:]+):([^\[\]:]+)(?::([0-9]+))?\](.*)\z/)
-      return [entry] unless match
+      return [entry] unless entry.includes?('[')
 
-      prefix, from, to, step_raw, suffix = match[1], match[2], match[3], match[4]?, match[5]
-      step = (step_raw.try(&.to_i?) || 1)
-      step = 1 if step < 1
-
-      names = [] of String
-
-      if (from_i = from.to_i?) && (to_i = to.to_i?)
-        # Zero-padding comes from how the FIRST bound was written.
-        width = from.starts_with?('0') ? from.size : 0
-        value = from_i
-        while value <= to_i
-          rendered = width > 0 ? value.to_s.rjust(width, '0') : value.to_s
-          names << "#{prefix}#{rendered}#{suffix}"
-          value += step
-        end
-      elsif from.size == 1 && to.size == 1 && from[0].ascii_letter? && to[0].ascii_letter?
-        value = from[0].ord
-        while value <= to[0].ord
-          names << "#{prefix}#{value.chr}#{suffix}"
-          value += step
-        end
-      else
-        return [entry]
+      open = entry.index('[')
+      close = entry.index(']')
+      # Real replaces the first `[` and the first `]` before splitting;
+      # anything else is not a range it can make sense of.
+      if open.nil? || close.nil? || close < open
+        raise "host range must be begin:end or begin:end:step"
       end
 
-      names.empty? ? [entry] : names
+      head = entry[0, open]
+      bounds = entry[(open + 1)...close].split(':')
+      unless bounds.size == 2 || bounds.size == 3
+        raise "host range must be begin:end or begin:end:step"
+      end
+
+      beg = bounds[0]
+      ending = bounds[1]
+      beg = "0" if beg.empty?
+      raise "host range must specify end value" if ending.empty?
+
+      # Zero-padding comes from how the BEGIN was written; the end must
+      # use the same width or real refuses the whole source.
+      width = 0
+      if beg[0] == '0' && beg.size > 1
+        width = beg.size
+        unless width == ending.size
+          raise "host range must specify equal-length begin and end formats"
+        end
+      end
+
+      tail = close + 1 < entry.size ? entry[(close + 1)..] : ""
+      rendered = [] of String
+
+      alpha_beg = ASCII_LETTERS.index(beg)
+      alpha_end = ASCII_LETTERS.index(ending)
+      if alpha_beg && alpha_end
+        raise "host range must have begin <= end" if alpha_beg > alpha_end
+
+        alpha_step = bounds.size == 3 ? bounds[2].to_i? : 1
+        if alpha_step.nil? || alpha_step == 0
+          # Python's slice rejects that step, falls back to `int()` on
+          # letter bounds, and reports the begin bound it cannot convert.
+          raise "invalid literal for int() with base 10: '#{beg}'"
+        end
+        if alpha_step > 0
+          index = alpha_beg
+          while index <= alpha_end
+            rendered << ASCII_LETTERS[index].to_s
+            index += alpha_step
+          end
+        end
+        # A negative step with begin <= end selects nothing in Python.
+      else
+        from = beg.to_i? || raise "invalid literal for int() with base 10: '#{beg}'"
+        to = ending.to_i? || raise "invalid literal for int() with base 10: '#{ending}'"
+        step = bounds.size == 3 ? (bounds[2].to_i? || raise "invalid literal for int() with base 10: '#{bounds[2]}'") : 1
+        raise "range() arg 3 must not be zero" if step == 0
+
+        value = from
+        while step > 0 ? value <= to : value >= to
+          rendered << (width > 0 ? value.to_s.rjust(width, '0') : value.to_s)
+          value += step
+        end
+      end
+
+      names = [] of String
+      rendered.each do |part|
+        names.concat(expand_host_range("#{head}#{part}#{tail}"))
+      end
+      names
     end
 
     # The port half of ansible-core's parse_address
@@ -977,6 +1038,18 @@ module Krikri
       # the host part ALONE and ansible_port lands as an INT var.
       host_pattern, entry_port = split_host_port(parts[0])
 
+      # Real shlex-splits the line with comments ON, then requires every
+      # remaining token to be key=value - a bare `;` (or any other token
+      # without `=`) is a hard parse error, not something to ignore.
+      variables = [] of {String, String}
+      parts[1..-1].each do |part|
+        unless part.includes?("=")
+          raise "Expected key=value host variable assignment, got: #{part}"
+        end
+        key, value = part.split("=", 2)
+        variables << {key, value}
+      end
+
       # A host entry may be a RANGE standing for several hosts -
       # `web[01:03]`, `n[1:3]`, `h[a:c]`, `x[01:10:3]`,
       # `srv[1:2].ex.com`. Previously the whole thing was taken as one
@@ -1006,10 +1079,7 @@ module Krikri
         end
 
         # Parse host variables
-        parts[1..-1].each do |part|
-          next unless part.includes?("=")
-
-          key, value = part.split("=", 2)
+        variables.each do |(key, value)|
           host.vars[key] = parse_value(value)
           # Origin of the inline value: the defining inventory line, no
           # column - real's inventory origins render line-only.
@@ -1057,7 +1127,14 @@ module Krikri
 
     # Parse child group line from INI
     private def self.parse_child_line(line : String, group_name : String, inventory : Inventory) : Nil
-      child_group_name = line.strip
+      # Real's groupname pattern is the name up to whitespace-plus-`#`
+      # (an inline comment); a `#` with no whitespace before it is part of
+      # the name (`kid#x` is a legal group name).
+      match = line.match(/\A([^:\]\s]+)(?:\s*#.*)?\z/)
+      unless match
+        raise "Expected group name, got: #{line}"
+      end
+      child_group_name = match[1]
       group = inventory.get_or_create_group(group_name)
       group.add_child(child_group_name)
 
@@ -1073,44 +1150,46 @@ module Krikri
 
       # Parse hosts
       if hosts_yaml = yaml["hosts"]?.try(&.as_h?)
-        hosts_yaml.each do |hostname, host_vars|
-          # Same `host:port` split as the INI layer - ansible's yaml
-          # inventory plugin feeds every host key through the identical
-          # _expand_hostpattern (verified with `ansible-inventory
-          # --list` on a quoted `"127.0.0.1:2202":` key: the host is
-          # named without the port and ansible_port is an int var).
-          # Seeded before the key's own vars, which overwrite it - the
-          # same last-word rule as the INI form.
-          host_pattern, entry_port = split_host_port(hostname.to_s)
-          host = inventory.hosts[host_pattern]?
-          unless host
-            host = Host.new(host_pattern)
-            inventory.add_host(host)
-          end
-          if entry_port
-            host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
-            host.port = entry_port
-          end
+        hosts_yaml.each do |host_key, host_vars|
+          # Same `host:port` split and range expansion as the INI layer -
+          # ansible's yaml inventory plugin feeds every host key through
+          # the identical _expand_hostpattern (verified with
+          # `ansible-inventory --list` on a quoted `"127.0.0.1:2202":`
+          # key and on `"db[01:02]node[1:2]":`). The port is seeded
+          # before the key's own vars, which overwrite it - the same
+          # last-word rule as the INI form.
+          host_pattern, entry_port = split_host_port(host_key.to_s)
+          expand_host_range(host_pattern).each do |hostname|
+            host = inventory.hosts[hostname]?
+            unless host
+              host = Host.new(hostname)
+              inventory.add_host(host)
+            end
+            if entry_port
+              host.vars["ansible_port"] = JSON::Any.new(entry_port.to_i64)
+              host.port = entry_port
+            end
 
-          # Parse host vars
-          if host_vars.as_h?
-            host_vars.as_h.each do |key, value|
-              host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
-              if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{hostname}/#{key}"))
-                host.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
-              end
+            # Parse host vars
+            if host_vars.as_h?
+              host_vars.as_h.each do |key, value|
+                host.vars[key.to_s] = Vault.maybe_decrypt_json(Vault.yaml_value_to_json(value))
+                if origin_path && source_map && (pos = source_map.at?("#{prefix}/hosts/#{host_key}/#{key}"))
+                  host.var_origins[key.to_s] = FileVarOrigin.new(File.expand_path(origin_path), pos[0], pos[1])
+                end
 
-              # Handle special ansible vars
-              case key.to_s
-              when "ansible_user"
-                host.user = value.as_s? || host.user
-              when "ansible_port"
-                host.port = value.as_i? || value.as_s?.try(&.to_i?) || host.port
+                # Handle special ansible vars
+                case key.to_s
+                when "ansible_user"
+                  host.user = value.as_s? || host.user
+                when "ansible_port"
+                  host.port = value.as_i? || value.as_s?.try(&.to_i?) || host.port
+                end
               end
             end
-          end
 
-          group.add_host(host)
+            group.add_host(host)
+          end
         end
       end
 
@@ -1436,7 +1515,9 @@ module Krikri
     # the next character; and adjacent quoted and unquoted runs
     # concatenate into ONE token (`a"b"c` is `abc`, `\'it\'\'s\'` is
     # `its`), which is the behavior a naive "strip surrounding quotes"
-    # approach gets wrong.
+    # approach gets wrong. An unquoted `#` starts a comment that runs to
+    # end of line, even with no whitespace before it (`a=b#c` is just
+    # `a=b`) - real calls shlex.split(line, comments=True).
     private def self.shlex_split(line : String) : Array(String)
       tokens = [] of String
       current = String::Builder.new
@@ -1453,6 +1534,11 @@ module Krikri
             current = String::Builder.new
             started = false
           end
+        when '#'
+          # Outside quotes a `#` ends the current token and comments out
+          # the rest of the line, whitespace before it or not.
+          tokens << current.to_s if started
+          return tokens
         when '\''
           started = true
           index += 1

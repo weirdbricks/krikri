@@ -1,0 +1,11 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [report host ranges] ******************************************************
+ok: [localhost] => {
+    "msg": "web=db01node-1,db01node-2,db02node-1,db02node-2,db03node-1,db03node-2,web1,web3,web5,x0,x1,x2,ya,yb,yc"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+
