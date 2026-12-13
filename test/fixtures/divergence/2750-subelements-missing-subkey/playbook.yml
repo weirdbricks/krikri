@@ -1,0 +1,66 @@
+# subelements must fail when an item lacks the subkey (issue #2750). Only the
+# third term's dict spelling of skip_missing drops those items; a
+# skip_missing= keyword is ignored. The dotted key descends nested dicts and
+# pops the child list out of the parent each row carries.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    people:
+      - {name: alice, langs: [ruby, go]}
+      - {name: bob}
+    people_map:
+      alice: {langs: [ruby]}
+      bob: {langs: [c]}
+    with_skipped:
+      - {name: alice, langs: [ruby]}
+      - {name: bob, langs: [c], skipped: true}
+    servers:
+      - {name: a, server: {ports: [80, 443], role: web}}
+      - {name: b, server: {ports: [5432], role: db}}
+    servers_partial:
+      - {name: a, server: {ports: [80]}}
+      - {name: b, server: {role: db}}
+      - {name: c}
+  tasks:
+    - name: a missing subkey fails the lookup
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', people, 'langs') | to_json }}"
+      ignore_errors: true
+    - name: third-term dict skip_missing drops the incomplete parent
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', people, 'langs', dict(skip_missing=true)) | to_json }}"
+    - name: third-term dict skip_missing=false still fails
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', people, 'langs', dict(skip_missing=false)) | to_json }}"
+      ignore_errors: true
+    - name: a skip_missing keyword is not read by the plugin
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', people, 'langs', skip_missing=true) | to_json }}"
+      ignore_errors: true
+    - name: a dotted subkey descends the nested dict
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', servers, 'server.ports') | to_json }}"
+    - name: skip_missing also applies to a missing nested key
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', servers_partial, 'server.ports', dict(skip_missing=true)) | to_json }}"
+    - name: a dict source iterates its values
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', people_map, 'langs') | to_json }}"
+    - name: a skipped loop item contributes no rows
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', with_skipped, 'langs') | to_json }}"
+    - name: brackets are not path syntax
+      ansible.builtin.debug:
+        msg: "{{ query('subelements', servers, 'server[ports]') | to_json }}"
+      ignore_errors: true
+    - name: hand-rolled evaluator path (a command argument)
+      ansible.builtin.command: printf '%s' "{{ lookup('subelements', servers, 'server.ports') | length }}"
+      register: subelements_length
+    - ansible.builtin.debug:
+        var: subelements_length.stdout
+    - name: hand-rolled evaluator path fails on the missing subkey too
+      ansible.builtin.command: printf '%s' "{{ lookup('subelements', people, 'langs') | length }}"
+      register: subelements_missing
+      ignore_errors: true
+    - ansible.builtin.debug:
+        var: subelements_missing.msg

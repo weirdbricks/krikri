@@ -1,6 +1,7 @@
 require "json"
 require "base64"
 require "../lookup_plugins"
+require "./subelements_lookup"
 
 module Krikri
   module VariableSubstitutor
@@ -240,35 +241,18 @@ module Krikri
 
       private def lookup_subelements(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         # lookup('subelements', list_of_dicts, 'subkey', {
-        # skip_missing: true}) - Ansible's own subelements
-        # lookup: for each dict, yields [parent_dict, child_item] for
-        # every item in parent_dict[subkey] - the classic with_
-        # subelements: source (e.g. iterating {user, group} for every
-        # group in each user's own `groups:` list).
-        source = parts[1]?.try { |part| evaluate_lookup_term(part.strip) }
-        subkey = parts[2]?.try { |part| quoted_string_literal(part.strip) }.try(&.as_s?)
-        return "undefined" unless source && subkey
-
-        skip_missing = parts[3]?.try { |part| evaluate_lookup_term(part.strip) }.try(&.as_h?).try(&.["skip_missing"]?).try(&.as_bool?) || false
-        result = [] of JSON::Any
-        lookup_array(source).each do |parent|
-          # ansible's subelements lookup POPS the subkey out of each parent it
-          # walks, so every yielded row's parent arrives without it (issue
-          # #2280). Copy first: the registered variable keeps the key.
-          row_parent = parent
-          children = nil
-          if hash = parent.as_h?
-            if hash.has_key?(subkey)
-              copy = hash.dup
-              children = copy.delete(subkey)
-              row_parent = JSON::Any.new(copy)
-            end
-          end
-          if children.nil?
-            raise "subelements: '#{subkey}' not found" unless skip_missing
-            next
-          end
-          lookup_array(children).each { |child| result << JSON::Any.new([row_parent, child]) }
+        # skip_missing: true}) - Ansible's own subelements lookup. The
+        # term shapes, error wording and the pop-the-subkey-out rows all
+        # live in Krikri::SubelementsLookup so this arm and krikri-jinja
+        # behave identically; an absent subkey fails the lookup unless the
+        # third term is a dict with skip_missing.
+        terms = parts[1..].map { |part| evaluate_lookup_term(part.strip) }
+        begin
+          result = Krikri::SubelementsLookup.evaluate(terms)
+        rescue ex : Krikri::SubelementsLookup::Error
+          raise Krikri::PythonLookupRunner::LookupError.new(
+            "The lookup plugin 'subelements' failed: #{ex.message}"
+          )
         end
         # One source dict with one child yields exactly one [parent,
         # child] row - a non-string element, so ansible's _invoke_lookup
