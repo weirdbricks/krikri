@@ -382,11 +382,18 @@ CONSUMED_BY_ACTION = {
 # Options the live-extracted spec misses (generator probes strip a few
 # dict/list-typed collection params), merged into the extracted spec.
 EXTRA_OPTIONS = {
-    # ansible.mysql.mysql_query's session_vars: a list of dicts
-    # (list of "SET var=value" statements), present in the module's own
-    # argument_spec and in Ansible's unsupported-params listing.
+    # ansible.mysql.mysql_query's session_vars: a dict of session variables
+    # (`SET SESSION <var> = <value>` at the start of the task). The
+    # dist-packages community.mysql copy the extractor parses predates the
+    # option, so its real shape comes from ansible.mysql 5.2.0's own
+    # argument_spec (`session_vars=dict(type='dict')`) - not a list of
+    # dicts, which made krikri reject every `session_vars: {...}` task real
+    # accepts.
     "community.mysql.mysql_query": {
-        "session_vars": {"type": "list", "elements": "dict"},
+        "session_vars": {"type": "dict"},
+    },
+    "ansible.mysql.mysql_query": {
+        "session_vars": {"type": "dict"},
     },
 }
 

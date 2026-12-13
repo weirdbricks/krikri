@@ -149,6 +149,9 @@ scripts/minitest.sh test/integration/mysql_user_shape_gaps_test.cr
 echo "running mysql_user salted-auth idempotency suite"
 scripts/minitest.sh test/integration/mysql_user_salted_auth_idempotency_test.cr
 
+echo "running mysql_query live shapes suite"
+scripts/minitest.sh test/integration/mysql_query_live_test.cr
+
 echo "running mysql_info connector-identity suite"
 scripts/minitest.sh test/integration/mysql_info_connector_auth_test.cr
 

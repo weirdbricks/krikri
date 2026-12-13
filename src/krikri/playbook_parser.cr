@@ -10739,12 +10739,12 @@ module Krikri
             # ansible-core 2.21.6 + ansible.mysql 5.2.0).
             params[param_key] = Krikri::NON_STRING_PARAM_PREFIX + value.to_json
           elsif (module_name == "ansible.mysql.mysql_query" || module_name == "community.mysql.mysql_query") &&
-                (key.to_s == "positional_args" || key.to_s == "named_args") &&
+                (key.to_s == "positional_args" || key.to_s == "named_args" || key.to_s == "session_vars") &&
                 (value.as_a? || value.as_h?)
-            # `positional_args:` (a list) and `named_args:` (a list or a
-            # dict) are pymysql's client-side bound parameters - the same
-            # JSON wire as `query:` above, because the generic comma-join
-            # is even more lossy here: claranet.mariadb's
+            # `positional_args:` (a list), `named_args:` (a dict) and
+            # `session_vars:` (a dict) are pymysql's client-side bound
+            # parameters - the same JSON wire as `query:` above, because the
+            # generic comma-join is even more lossy here: claranet.mariadb's
             # `positional_args: ['']` (a single EMPTY binding, secure
             # -installation.yml "Get list of hosts for the anonymous
             # user.") comma-joins to exactly "", which the plugin-side
@@ -10753,14 +10753,17 @@ module Krikri
             # before ever reaching the server (real ansible fails later,
             # at the connection, live-verified). A multi-element list
             # would equally fuse on every comma inside an SQL-bound
-            # value. JSON-encoded here; MysqlQueryPlugin#bind_arguments
-            # decodes it back on the plugin side.
+            # value. JSON-encoded here; MysqlQueryPlugin#prepare_arguments
+            # decodes it back on the plugin side. Each member keeps its
+            # native YAML type under the member marker, because pymysql
+            # escapes an int as `1` and a string as `'1'` - the difference
+            # is visible in executed_queries and in the queried value.
             params[param_key] =
               if list = value.as_a?
-                list.map { |item| stringify_value(item) }.to_json
+                list.map { |item| marked_list_member(item) }.to_json
               else
                 value.as_h.each_with_object(Hash(String, String).new) do |pair, encoded|
-                  encoded[pair[0].to_s] = stringify_value(pair[1])
+                  encoded[pair[0].to_s] = marked_list_member(pair[1])
                 end.to_json
               end
           elsif (module_name == "community.general.ini_file" || module_name == "ini_file") && key.to_s == "values" && value.as_a?

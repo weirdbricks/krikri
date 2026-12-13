@@ -13895,8 +13895,7 @@
     "default": false
    },
    "session_vars": {
-    "type": "list",
-    "elements": "dict"
+    "type": "dict"
    }
   },
   "required_by": {},
