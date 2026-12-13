@@ -86,10 +86,12 @@ describe "ansible_ssh_executable (issue #1483)" do
     status.exit_code.must_equal(2, text)
     text.includes?("UNREACHABLE!").must_equal(false, text)
     text.includes?("ssh: No such file or directory").must_equal(false, text)
-    # The full ansible chain: the [ERROR] block (brief + the errno cause
-    # as its own caused-by section) and the fatal msg carrying both.
+    # The [ERROR] block is real's COLLAPSED single segment: the merged
+    # brief + errno text with the task Origin, and the fatal msg carrying
+    # both. Real 2.21.6 prints no standalone "Task failed." line and no
+    # "<<< caused by >>>" section for this controller error (issue #2691).
     text.includes?("Task failed: Unable to execute ssh command line on a controller: [Errno 2] No such file or directory: b'/nonexistent/ssh'").must_equal(true, text)
-    text.includes?("<<< caused by >>>").must_equal(true, text)
+    text.includes?("<<< caused by >>>").must_equal(false, text)
     text.includes?("[Errno 2] No such file or directory: b'/nonexistent/ssh'").must_equal(true, text)
     text.includes?("fatal: [target]: FAILED! => {\"changed\": false, \"msg\": \"Task failed: Unable to execute ssh command line on a controller: [Errno 2] No such file or directory: b'/nonexistent/ssh'\"}").must_equal(true, text)
     text.includes?("unreachable=0    failed=1").must_equal(true, text)

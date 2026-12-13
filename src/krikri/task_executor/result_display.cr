@@ -2134,14 +2134,18 @@ module Krikri
         return
       end
       # An un-spawnable ssh command line (ansible_ssh_executable's binary
-      # missing or not executable - issue #1683): real's chain is the
-      # three-link shape the ssh plugin's `raise AnsibleError(...) from
-      # OSError` builds - "Task failed." at the task's Origin, the bare
-      # "Unable to execute ssh command line on a controller." brief, then
-      # the OSError repr under a caused-by section (live-verified vs
-      # 2.21.6). The empty events list on the errno leaf is the collapse
-      # barrier that keeps the brief and the errno text as separate
-      # segments, exactly as real renders them.
+      # missing or not executable - issue #1683): the ssh plugin's
+      # `raise AnsibleError(...) from OSError` builds a three-link chain -
+      # "Task failed." at the task's Origin, the bare "Unable to execute
+      # ssh command line on a controller." brief, then the OSError repr -
+      # but real 2.21.6 COLLAPSES it into one segment (issue #2691): the
+      # chained OSError event carries no source context or help text of
+      # its own, so `format_event_verbose_message`'s own collapse (not a
+      # `<<< caused by >>>` split) folds every message together, printing
+      # only "[ERROR]: Task failed: <brief>: <errno>" over the Origin. The
+      # errno leaf must stay a plain node - an empty events list is a
+      # collapse barrier, which is what wrongly split this into the
+      # 2.19-era brief line plus a caused-by section.
       if msg.starts_with?("Task failed: Unable to execute ssh command line on a controller: ")
         if origin = error_origin_context(source_task)
           brief = "Unable to execute ssh command line on a controller."
@@ -2149,7 +2153,7 @@ module Krikri
           ErrorBlock.emit(ErrorBlock::Node.new("Task failed.", source_context: origin)
             .with_chain(ErrorBlock::DIRECT_CAUSE, true,
               ErrorBlock::Node.new(brief).with_chain(ErrorBlock::DIRECT_CAUSE, true,
-                ErrorBlock::Node.new(errno_detail, events: [] of ErrorBlock::Node))))
+                ErrorBlock::Node.new(errno_detail))))
         end
         return
       end
