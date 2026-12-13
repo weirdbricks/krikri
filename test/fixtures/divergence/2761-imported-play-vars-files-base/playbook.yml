@@ -1,0 +1,5 @@
+- import_playbook: sub/child.yml
+  vars:
+    entryvar: from-entry
+- import_playbook: sub/mid.yml
+- import_playbook: sub/child_missing.yml
