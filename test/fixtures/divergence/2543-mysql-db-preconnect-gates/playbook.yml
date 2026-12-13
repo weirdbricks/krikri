@@ -1,0 +1,50 @@
+---
+# mysql_db.py's pre-connect gates (issue #2543): every task below fails
+# before mysql_connect, so none of them ever contacts the (unreachable)
+# server - the port is dead on purpose, and any task that slipped past
+# its gate would surface a connection-failure wrapper instead.
+- name: repro
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: dump without a target
+      ansible.mysql.mysql_db:
+        name: foo
+        state: dump
+        login_user: u
+        login_password: s3cretpass
+        login_host: "127.0.0.1"
+        login_port: 3399
+      ignore_errors: true
+
+    - name: import without a target
+      ansible.mysql.mysql_db:
+        name: foo
+        state: import
+        login_user: u
+        login_password: s3cretpass
+        login_host: "127.0.0.1"
+        login_port: 3399
+      ignore_errors: true
+
+    - name: name all outside dump/import
+      ansible.mysql.mysql_db:
+        name: all
+        state: present
+        login_user: u
+        login_password: s3cretpass
+        login_host: "127.0.0.1"
+        login_port: 3399
+      ignore_errors: true
+
+    - name: empty ignore_tables element
+      ansible.mysql.mysql_db:
+        name: foo
+        state: present
+        ignore_tables:
+          - ""
+        login_user: u
+        login_password: s3cretpass
+        login_host: "127.0.0.1"
+        login_port: 3399
+      ignore_errors: true
