@@ -4062,6 +4062,7 @@ module Krikri
       # each one's first occurrence.
       attempt_warnings = [] of JSON::Any
       attempt_deprecations = [] of JSON::Any
+      attempt_discovery_notes = [] of String
       seen_attempt_warnings = Set(String).new
       seen_attempt_deprecations = Set(String).new
 
@@ -4069,7 +4070,7 @@ module Krikri
         attempt += 1
         result = attempt_body ? attempt_body.call : execute_task_once(task, host, vars_context, item_label: item_label, exec_host: exec_host, defer_loop_stats: defer_loop_stats)
         break unless result
-        merge_attempt_messages(result, attempt_warnings, attempt_deprecations,
+        merge_attempt_messages(result, attempt_warnings, attempt_deprecations, attempt_discovery_notes,
           seen_attempt_warnings, seen_attempt_deprecations)
 
         # Ansible applies a run's own ansible_facts as each attempt
@@ -4088,9 +4089,17 @@ module Krikri
         # name for the rest of the task (the next attempt's until:
         # check), the same running-context carry execute_looped_task does
         # between items; a delegate_facts: fact stays off the origin's
-        # bare names exactly as in real.
+        # bare names exactly as in real. Real also merges the attempt's
+        # facts into the task vars' own `ansible_facts` namespace
+        # (task_executor.py's update_task_vars over the CACHEABLE_FACT
+        # layer), which is where the retry's interpreter resolution finds
+        # the interpreter the first attempt discovered and where a later
+        # attempt's `ansible_facts.<name>` reads it.
         if fact_target == host && (facts = result["ansible_facts"]?) && (facts_hash = facts.as_h?)
           facts_hash.each { |key, value| vars_context[key] = value }
+          ns_facts = (vars_context["ansible_facts"]?.try(&.as_h?) || Hash(String, JSON::Any).new).dup
+          facts_hash.each { |key, value| ns_facts[key] = value }
+          vars_context["ansible_facts"] = JSON::Any.new(ns_facts)
         end
 
         # An action-level failure (the result's _ansible_action_level marker,
@@ -4246,6 +4255,11 @@ module Krikri
 
         break if attempt >= total_runs
 
+        # This attempt's result is discarded by the retry that follows, and
+        # so is any interpreter-discovery commit it made (see
+        # discard_retried_interpreter_discovery).
+        discard_retried_interpreter_discovery(task, host, exec_host, vars_context, result)
+
         # Ansible's v2_runner_retry callback line (default callback plugin),
         # printed after every failed attempt that still has retries left,
         # before the delay sleep. Ansible's task_name is the task's get_name()
@@ -4324,6 +4338,7 @@ module Krikri
       result : JSON::Any?,
       warnings : Array(JSON::Any),
       deprecations : Array(JSON::Any),
+      discovery_notes : Array(String),
       seen_warnings : Set(String),
       seen_deprecations : Set(String),
     ) : Nil
@@ -4340,8 +4355,22 @@ module Krikri
           deprecations << deprecation if seen_deprecations.add?(key)
         end
       end
+      # The controller-side interpreter-discovery line is the task's too,
+      # like every other warning here: only the loop's FIRST attempt
+      # discovers (it is the only one whose result carries the fact), and
+      # real still prints that line once for a loop that ends on a later
+      # attempt (live-verified vs 2.21.6, issue #2700: an exhausted retry
+      # of `command: /bin/false` shows the "See https://..." line while its
+      # fatal dict carries no facts at all).
+      if list = hash["_ansible_discovery_warning"]?.try(&.as_a?)
+        list.each do |note|
+          text = note.as_s? || note.to_s
+          discovery_notes << text unless discovery_notes.includes?(text)
+        end
+      end
       hash["warnings"] = JSON::Any.new(warnings) unless warnings.empty?
       hash["deprecations"] = JSON::Any.new(deprecations) unless deprecations.empty?
+      hash["_ansible_discovery_warning"] = JSON::Any.new(discovery_notes.map { |note| JSON::Any.new(note) }) unless discovery_notes.empty?
     end
 
     # Hangs a LOOPED until: task's retry lines on the item result so the
