@@ -403,9 +403,12 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     v["role_path"] = JSON::Any.new(role_dir)
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("lookup('ansible.builtin.fileglob', role_path ~ '/vars/Debian.yml') | length")
+    # wantlist=True is the shape the role uses: a plain lookup() comma-joins
+    # the matching paths into one string (live-verified vs 2.21.6), so only
+    # the list form has the match COUNT as its length.
+    evaluator.evaluate("lookup('ansible.builtin.fileglob', role_path ~ '/vars/Debian.yml', wantlist=True) | length")
       .must_equal("1")
-    evaluator.evaluate("lookup('ansible.builtin.fileglob', role_path ~ '/vars/Debian-13.yml') | length")
+    evaluator.evaluate("lookup('ansible.builtin.fileglob', role_path ~ '/vars/Debian-13.yml', wantlist=True) | length")
       .must_equal("0")
   end
 
@@ -434,7 +437,7 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     v = Hash(String, JSON::Any).new
     v["role_path"] = JSON::Any.new(role_dir)
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    evaluator.evaluate("lookup('ansible.builtin.fileglob', 'tasks/*.yml') | length")
+    evaluator.evaluate("lookup('ansible.builtin.fileglob', 'tasks/*.yml', wantlist=True) | length")
       .must_equal("3")
   end
 
@@ -1260,36 +1263,36 @@ describe Krikri::VariableSubstitutor::ExpressionEvaluator do
     result.map { |row| row.as_a.map(&.to_s) }.must_equal([["a", "1"], ["a", "2"], ["b", "1"], ["b", "2"]])
   end
 
-  it "evaluates lookup('lines', ...) splitting command output into a list of lines" do
+  it "evaluates query('lines', ...) splitting command output into a list of lines" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    JSON.parse(evaluator.evaluate(%(lookup('lines', 'printf "a\\nb\\nc\\n"')))).as_a.map(&.as_s).must_equal(["a", "b", "c"])
+    JSON.parse(evaluator.evaluate(%(query('lines', 'printf "a\\nb\\nc\\n"')))).as_a.map(&.as_s).must_equal(["a", "b", "c"])
   end
 
-  it "evaluates lookup('varnames', ...) returning matching variable NAMES, not values" do
+  it "evaluates query('varnames', ...) returning matching variable NAMES, not values" do
     v = Hash(String, JSON::Any).new
     v["nginx_port"] = JSON::Any.new(80_i64)
     v["nginx_host"] = JSON::Any.new("example.com")
     v["apache_port"] = JSON::Any.new(8080_i64)
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    result = JSON.parse(evaluator.evaluate(%(lookup('varnames', '^nginx_')))).as_a.map(&.as_s).sort!
+    result = JSON.parse(evaluator.evaluate(%(query('varnames', '^nginx_')))).as_a.map(&.as_s).sort!
     result.must_equal(["nginx_host", "nginx_port"])
   end
 
-  it "evaluates lookup('sequence', ...) generating a numeric range" do
+  it "evaluates query('sequence', ...) generating a numeric range" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    JSON.parse(evaluator.evaluate(%(lookup('sequence', 'start=1 end=3')))).as_a.map(&.as_s).must_equal(["1", "2", "3"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', 'start=1 end=3')))).as_a.map(&.as_s).must_equal(["1", "2", "3"])
   end
 
-  it "evaluates lookup('sequence', ...) honoring the shorthand start-end form and format=" do
+  it "evaluates query('sequence', ...) honoring the shorthand start-end form and format=" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
 
-    JSON.parse(evaluator.evaluate(%(lookup('sequence', '1-3 format=web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
+    JSON.parse(evaluator.evaluate(%(query('sequence', '1-3 format=web%02d')))).as_a.map(&.as_s).must_equal(["web01", "web02", "web03"])
   end
 
   it "evaluates lookup('indexed_items', ...) as [index, item] pairs" do

@@ -1,0 +1,29 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [Default rstrip] **********************************************************
+ok: [localhost] => {
+    "msg": "\"  padded\""
+}
+
+TASK [rstrip=false] ************************************************************
+ok: [localhost] => {
+    "msg": "\"  padded  \\n\\n\""
+}
+
+TASK [lstrip=true] *************************************************************
+ok: [localhost] => {
+    "msg": "\"padded\""
+}
+
+TASK [Hand-rolled evaluator path (a command argument)] *************************
+changed: [localhost]
+
+TASK [ansible.builtin.debug] ***************************************************
+ok: [localhost] => {
+    "file_lookup_arg.stdout": "X  padded  \n\nY"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=5    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

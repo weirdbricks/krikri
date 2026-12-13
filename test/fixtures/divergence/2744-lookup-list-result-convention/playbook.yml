@@ -1,0 +1,31 @@
+# List-producing lookups: a plain lookup() comma-joins an all-string
+# result, query()/wantlist=True keep the list (issue #2744).
+- hosts: localhost
+  gather_facts: false
+  vars:
+    krikri_case_only_var: hello
+  tasks:
+    - name: items comma-join
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.items', 'a', 'b') | to_json }}"
+    - name: items single term
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.items', 'a') | to_json }}"
+    - name: list comma-join
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.list', 'a', 'b') | to_json }}"
+    - name: lines comma-join
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.lines', 'seq 1 2') | to_json }}"
+    - name: varnames comma-join
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.varnames', '^krikri_case_only_var$') | to_json }}"
+    - name: query() of url keeps the line list
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.url', 'file://' + playbook_dir + '/body.txt') | to_json }}"
+    - name: sequence comma-join
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.sequence', 'start=1 end=2') | to_json }}"
+    - name: fileglob comma-join (single match, order-independent)
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.fileglob', '*.single') | to_json }}"

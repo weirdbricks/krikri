@@ -45,7 +45,7 @@ describe "lookup('url', ...)" do
     # unimplemented before - always "undefined".
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/lines.txt', wantlist=True)))
+    result = evaluator.evaluate(%(query('url', '#{URL_LOOKUP_BASE}/lines.txt')))
     JSON.parse(result).as_a.map(&.as_s).must_equal(["line one", "line two", "line three"])
   end
 
@@ -56,7 +56,7 @@ describe "lookup('url', ...)" do
     # file.
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/redirect.txt', wantlist=True)))
+    result = evaluator.evaluate(%(query('url', '#{URL_LOOKUP_BASE}/redirect.txt')))
     JSON.parse(result).as_a.map(&.as_s).must_equal(["line one", "line two", "line three"])
   end
 
@@ -64,7 +64,7 @@ describe "lookup('url', ...)" do
     v = Hash(String, JSON::Any).new
     v["path"] = JSON::Any.new("lines.txt")
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/' + path, wantlist=True)))
+    result = evaluator.evaluate(%(query('url', '#{URL_LOOKUP_BASE}/' + path)))
     JSON.parse(result).as_a.map(&.as_s).must_equal(["line one", "line two", "line three"])
   end
 
@@ -109,10 +109,10 @@ describe "lookup('url', ...)" do
     result.must_equal(URL_LOOKUP_RAW_BODY)
   end
 
-  it "returns the whole raw body as one element with split_lines=False and wantlist=True" do
+  it "returns the whole raw body as one element with split_lines=False under query()" do
     v = Hash(String, JSON::Any).new
     evaluator = Krikri::VariableSubstitutor::ExpressionEvaluator.new(v)
-    result = evaluator.evaluate(%(lookup('url', '#{URL_LOOKUP_BASE}/raw.txt', split_lines=False, wantlist=True)))
+    result = evaluator.evaluate(%(query('url', '#{URL_LOOKUP_BASE}/raw.txt', split_lines=False)))
     JSON.parse(result).as_a.map(&.as_s).must_equal([URL_LOOKUP_RAW_BODY])
   end
 

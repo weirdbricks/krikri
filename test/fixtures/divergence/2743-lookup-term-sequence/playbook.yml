@@ -1,0 +1,41 @@
+# A lookup plugin runs once per TERM and its result sequence is what
+# query()/wantlist keep and a plain lookup() comma-joins (issue #2743).
+# krikri read terms[0] only and always returned one bare scalar.
+- hosts: localhost
+  gather_facts: false
+  vars:
+    v1: one
+    v2: two
+  tasks:
+    - name: lookup() comma-joins every term
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'a.txt', 'b.txt') | to_json }}"
+    - name: query() keeps every term
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.file', 'a.txt', 'b.txt') | to_json }}"
+    - name: wantlist=True keeps the sequence
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.file', 'a.txt', wantlist=True) | to_json }}"
+    - name: env lookup over two terms
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.env', 'KRIKRI_CASE_ONE', 'KRIKRI_CASE_TWO') | to_json }}"
+    - name: env lookup wantlist
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.env', 'KRIKRI_CASE_ONE', wantlist=True) | to_json }}"
+    - name: template lookup over two terms
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.template', 'tmpl.j2', 'tmpl.j2') | to_json }}"
+    - name: pipe lookup over two terms
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.pipe', 'echo one', 'echo two') | to_json }}"
+    - name: vars lookup over two terms
+      ansible.builtin.debug:
+        msg: "{{ lookup('ansible.builtin.vars', 'v1', 'v2') | to_json }}"
+    - name: query() of vars over two terms
+      ansible.builtin.debug:
+        msg: "{{ query('ansible.builtin.vars', 'v1', 'v2') | to_json }}"
+    - name: Hand-rolled evaluator path (a command argument)
+      ansible.builtin.command: printf '%s' "{{ lookup('ansible.builtin.file', 'a.txt', wantlist=True) }}"
+      register: file_lookup_arg
+    - ansible.builtin.debug:
+        var: file_lookup_arg.stdout

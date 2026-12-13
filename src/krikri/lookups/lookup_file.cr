@@ -16,11 +16,16 @@ module Krikri
         # break roles that legitimately use lookup('pipe', ...).
         case lookup_type
         when "file"
-          lookup_file(parts)
+          lookup_terms_sequence(parts, kwargs, query_mode) { |term| lookup_file([parts[0], term], kwargs) }
         when "pipe"
-          lookup_pipe(parts, kwargs)
+          lookup_terms_sequence(parts, kwargs, query_mode) { |term| lookup_pipe([parts[0], term], kwargs) }
         when "template"
-          lookup_template(parts, kwargs)
+          # Ansible names the template lookup's deprecated options once,
+          # before the plugin's own per-term loop runs.
+          ResultDisplay.emit_template_lookup_option_deprecations(
+            kwargs.map { |kwarg| kwarg.strip.partition('=').first.strip }
+          )
+          lookup_terms_sequence(parts, kwargs, query_mode) { |term| lookup_template([parts[0], term], kwargs) }
         when "password"
           # lookup('password', '/path/to/file [length=N chars=abc...]')
           # - Ansible's own password lookup plugin: generates a
@@ -32,22 +37,44 @@ module Krikri
           # not comma-separated params like every other lookup type
           # here - matches Ansible's own free-form parsing for this
           # specific lookup.
-          raw_arg = parts[1]?.try { |part| evaluate(part.strip) }
-          return "undefined" unless raw_arg
-          evaluate_password_lookup(raw_arg)
+          lookup_terms_sequence(parts, kwargs, query_mode) do |term|
+            raw_arg = evaluate(term.strip)
+            raw_arg.empty? ? "undefined" : evaluate_password_lookup(raw_arg)
+          end
         when "dict"
           lookup_dict(parts, kwargs, query_mode)
         end
       end
 
-      private def lookup_file(parts : Array(String)) : String
+      # A plugin-declared BOOLEAN lookup option (`file`'s rstrip/lstrip) as
+      # the string forms AnsibleModule's bool type accepts, plus the quoted
+      # spellings a playbook writes inline. Missing/unparseable keeps the
+      # option's own default.
+      private def lookup_option_bool(kwargs : Array(String), key : String, default : Bool) : Bool
+        raw = kwargs.find { |part| part.strip.downcase.starts_with?("#{key}=") }
+        return default unless raw
+        value = raw.split("=", 2)[1].strip
+        if value.size >= 2 && ((value.starts_with?('\'') && value.ends_with?('\'')) || (value.starts_with?('"') && value.ends_with?('"')))
+          value = value[1..-2]
+        end
+        case value.downcase
+        when "false", "no", "0", "off" then false
+        when "true", "yes", "1", "on"  then true
+        else                                default
+        end
+      end
+
+      private def lookup_file(parts : Array(String), kwargs : Array(String) = [] of String) : String
         # lookup('file', path) - reads a file's content from the
         # CONTROLLER (same controller-side rule as env/url/first_found
-        # above), stripped of a single trailing newline (Ansible's own file lookup plugin behavior - it splits on
-        # newlines and rejoins with the requested separator, default
-        # "\n", which drops exactly one trailing blank line same as a
-        # plain `.rstrip()` would for the common no-embedded-blank-
-        # lines case this covers).
+        # above). Ansible's file lookup declares `rstrip` (default True) and
+        # `lstrip` (default False) and applies them to the decoded text, so
+        # the DEFAULT answer strips ALL trailing whitespace - not just one
+        # newline. A file ending in a blank line or with trailing spaces
+        # used to keep them here (`chomp` removes one "\n" only), which
+        # diverged from real for any lookup whose content the play
+        # embeds in a config file or compares.
+        #
         # A None term (the rerender's null-carry marker, issue #294) fails
         # the same way but WITHOUT collapsing to an empty path first:
         # ansible-core's find_file_in_search_path warns "Invalid request to
@@ -62,7 +89,10 @@ module Krikri
         return "undefined" unless path
         resolved_path = resolve_lookup_path(path)
         begin
-          File.read(resolved_path).chomp
+          content = File.read(resolved_path)
+          content = content.lstrip if lookup_option_bool(kwargs, "lstrip", false)
+          content = content.rstrip if lookup_option_bool(kwargs, "rstrip", true)
+          content
         rescue
           # Ansible's `file` lookup plugin RAISES when the file
           # can't be read ("Unable to access the file '<path>': File
@@ -132,12 +162,6 @@ module Krikri
         # see the reconciliation at the end of the render below).
         path = parts[1]?.try { |part| evaluate(part.strip) }
         return "undefined" unless path
-        # Ansible names the template lookup's deprecated options before it
-        # even searches for the file (its set_options runs first) - see
-        # emit_template_lookup_option_deprecations' own comment.
-        ResultDisplay.emit_template_lookup_option_deprecations(
-          kwargs.map { |kwarg| kwarg.strip.partition('=').first.strip }
-        )
         resolved_path = resolve_template_lookup_path(path)
 
         # Ansible's template lookup fails a file it cannot find, and
@@ -333,7 +357,7 @@ module Krikri
         lookup_single_element_result(dict.map { |k, v| JSON::Any.new({"key" => JSON::Any.new(k), "value" => v}) }, kwargs, query_mode)
       end
 
-      private def lookup_lines(parts : Array(String), kwargs : Array(String) = [] of String) : String
+      private def lookup_lines(parts : Array(String), kwargs : Array(String) = [] of String, query_mode : Bool = false) : String
         # lookup('lines', command) - Ansible's own lines lookup:
         # runs *command* on the CONTROLLER (same as pipe above) but
         # returns its output SPLIT into a list of lines, not one
@@ -352,7 +376,10 @@ module Krikri
           return "" if !status.success? && first_found_errors_ignore?(kwargs)
           raise PythonLookupRunner::LookupError.new(
             "The lookup plugin 'lines' failed: lookup_plugin.lines(#{command}) returned #{status.exit_code}") unless status.success?
-          output.to_s.split('\n').reject(&.empty?).to_json
+          # One entry per line: a plain lookup() comma-joins them, query()/
+          # wantlist=True keep the list (a scalar lookup used to hand the
+          # whole list to its consumer).
+          lookup_scalar_result(output.to_s.split('\n').reject(&.empty?).map { |line| JSON::Any.new(line) }, kwargs, query_mode)
         rescue e : PythonLookupRunner::LookupError
           raise e
         rescue
@@ -376,10 +403,10 @@ module Krikri
       # skips it. Pulled out of #evaluate_lookup_list's own case dispatch
       # to keep that method's cyclomatic complexity under the repo's
       # threshold - purely a split, no behavior change.
-      private def evaluate_lookup_fileglob(parts : Array(String)) : String
+      private def evaluate_lookup_fileglob(parts : Array(String), kwargs : Array(String), query_mode : Bool = false) : String
         pattern = parts[1]?.try { |part| evaluate(part.strip) }
-        return "[]" unless pattern
-        return lookup_fileglob_glob(pattern) if pattern.starts_with?('/')
+        return lookup_scalar_result([] of JSON::Any, kwargs, query_mode) unless pattern
+        return fileglob_result(lookup_fileglob_glob(pattern), kwargs, query_mode) if pattern.starts_with?('/')
 
         # A RELATIVE pattern does not glob against the process CWD -
         # Ansible's fileglob lookup dwims it against the role/play search
@@ -400,10 +427,17 @@ module Krikri
         roots.each do |root|
           [File.join(root, "files", pattern), File.join(root, pattern)].each do |candidate|
             found = lookup_fileglob_glob(candidate)
-            return found unless found == "[]"
+            return fileglob_result(found, kwargs, query_mode) unless found == "[]"
           end
         end
-        "[]"
+        lookup_scalar_result([] of JSON::Any, kwargs, query_mode)
+      end
+
+      # The fileglob plugin returns a LIST of matching paths: a plain
+      # lookup() comma-joins it into one string (the `.split(',')` idiom
+      # the roles rely on), query()/wantlist=True keep the list.
+      private def fileglob_result(found_json : String, kwargs : Array(String), query_mode : Bool) : String
+        lookup_scalar_result((JSON.parse(found_json).as_a? || [] of JSON::Any), kwargs, query_mode)
       end
 
       private def lookup_fileglob_glob(pattern : String) : String

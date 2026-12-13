@@ -17,7 +17,7 @@ module Krikri
           # printf-family syntax) when given.
           raw_arg = parts[1]?.try { |part| evaluate(part.strip) }
           return "undefined" unless raw_arg
-          evaluate_sequence_lookup(raw_arg)
+          evaluate_sequence_lookup(raw_arg, kwargs, query_mode)
         when "indexed_items"
           # lookup('indexed_items', list) - Ansible's own
           # indexed_items lookup: [index, item] pairs (Python's
@@ -370,7 +370,7 @@ module Krikri
         default || "undefined"
       end
 
-      private def evaluate_sequence_lookup(raw_arg : String) : String
+      private def evaluate_sequence_lookup(raw_arg : String, kwargs : Array(String), query_mode : Bool = false) : String
         tokens, opts = parse_sequence_opts(raw_arg)
         tokens.each do |token|
           key, sep, val = token.partition('=')
@@ -387,7 +387,10 @@ module Krikri
         return "undefined" if total < 0
 
         values = (0...total).map { |i| start + i * stride }
-        sequence_formatted_values(values, format)
+        # The plugin returns a list of strings: a plain lookup() comma-joins
+        # them, query()/wantlist=True keep the list.
+        formatted = format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
+        lookup_scalar_result(formatted.map { |v| JSON::Any.new(v) }, kwargs, query_mode)
       end
 
       # Splits the sequence lookup's raw argument into its remaining
@@ -405,11 +408,6 @@ module Krikri
           tokens = tokens[1..]
         end
         {tokens, opts}
-      end
-
-      private def sequence_formatted_values(values : Array(Int32), format : String?) : String
-        formatted = format ? values.map { |v| (format % v) rescue v.to_s } : values.map(&.to_s)
-        formatted.to_json
       end
 
       # Ansible's password lookup default charset (ascii_letters +
