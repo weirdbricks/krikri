@@ -1,0 +1,23 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [empty home on create] ****************************************************
+[ERROR]: Task failed: Module failed: [Errno 2] No such file or directory: ''
+Origin: <WORK>/playbook.yml:8:7
+
+6   gather_facts: false
+7   tasks:
+8     - name: empty home on create
+        ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "[Errno 2] No such file or directory: ''"}
+...ignoring
+
+TASK [dump] ********************************************************************
+ok: [localhost] => {
+    "msg": "{\"changed\": false, \"failed\": true, \"exception\": \"(traceback unavailable)\", \"msg\": \"[Errno 2] No such file or directory: ''\"}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=2    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=1   
+

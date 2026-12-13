@@ -1,0 +1,18 @@
+# Issue #2579: real's local create path accumulates luseradd, lchage and
+# lgroupmod output into the result's stdout; krikri kept only luseradd's.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: local create with expiry and a supplementary group
+      ansible.builtin.user:
+        name: krikri-user-2579-local
+        local: true
+        groups: root
+        expires: 1893456000
+      register: r_local
+      ignore_errors: true
+
+    - name: dump
+      ansible.builtin.debug:
+        msg: "{{ r_local | to_json }}"

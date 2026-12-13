@@ -1,0 +1,25 @@
+# Issue #2579: User.__init__ refuses uid_min/uid_max with local: true.
+# krikri never read the options, so it went on to create the account.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: uid_min with local
+      ansible.builtin.user:
+        name: krikri-user-2579
+        uid_min: 1000
+        local: true
+      register: r_min
+      ignore_errors: true
+
+    - name: uid_max with local
+      ansible.builtin.user:
+        name: krikri-user-2579
+        uid_max: 2000
+        local: true
+      register: r_max
+      ignore_errors: true
+
+    - name: dump
+      ansible.builtin.debug:
+        msg: "{{ [r_min, r_max] | map('to_json') | list }}"

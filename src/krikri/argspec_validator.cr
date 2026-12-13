@@ -2069,7 +2069,7 @@ module Krikri
       elsif wanted == "str_no_conversion"
         str_no_conversion_type_error(name, raw, kind, native)
       elsif wanted == "float"
-        float_type_error(name, raw, kind)
+        float_type_error(name, raw, kind, native)
       elsif wanted == "dict"
         dict_type_error(name, raw, kind)
       elsif wanted == "list"
@@ -2244,12 +2244,26 @@ module Krikri
       "_check_type_str_no_conversion: '#{reported}' is not a string and conversion is not allowed"
     end
 
-    private def float_type_error(name : String, raw : String, kind : Symbol) : String?
+    private def float_type_error(name : String, raw : String, kind : Symbol, native : JSON::Any? = nil) : String?
+      # check_type_float is float(value) for every Python number - bool
+      # included, since bool is an int subclass - so a native YAML
+      # bool/int/float always converts. A native Float64 reached here as
+      # kind :float and fell into the generic "cannot be converted to a
+      # float" branch, which rejected every non-string float literal
+      # (issue #2579: user's `expires: true`, `expires: 9.3e18`).
+      if native
+        case native.raw
+        when Bool, Int64, Int32, Float64
+          return nil
+        end
+      end
       case kind
       when :bool
         nil
       when :int
         nil # float() of a Python int cannot fail until it overflows
+      when :float
+        nil
       when :str
         return nil if float_like?(raw)
         "argument '#{name}' is of type str and we were unable to convert to float: " \

@@ -50,8 +50,18 @@ module Krikri
         list ? list.join(",") : raw
       end
 
-      # useradd argument list for a brand new account. Desired values that
-      # are nil are simply omitted, letting useradd apply its own defaults.
+      # useradd argument list for a brand new account, in the exact order
+      # ansible-core 2.21.6's generic User.create_user_useradd appends them:
+      # uid, group, groups, comment, home, shell, expires, inactive,
+      # password, the create_home branch (-m/-M, -k, -K UMASK), -r,
+      # uid_min/uid_max, name. The order is not cosmetic - the previous
+      # builder appended -p after the name and then re-inserted -e by
+      # popping the LAST argument, so a task giving both password: and
+      # expires: emitted `useradd ... <name> -p -e 2030-01-01 <hash>`:
+      # useradd read "-e" as the password value and the date as a second
+      # operand. Live-verified order: `useradd -u 4242 -o -g daemon
+      # -c Hello -d /tmp/x -s /bin/zsh -e 2030-01-01 -f 30 -p <hash>
+      # -m -k /etc/skel -K UMASK=027 -r <name>`.
       def self.useradd_args(
         name : String,
         uid : String?,
@@ -67,6 +77,12 @@ module Krikri
         umask : String? = nil,
         inactive : String? = nil,
         local : Bool = false,
+        password : String? = nil,
+        password_locked : Bool? = nil,
+        expires : Int64? = nil,
+        no_user_group : Bool = false,
+        uid_min : String? = nil,
+        uid_max : String? = nil,
       ) : Array(String)
         # A blank (non-nil but empty) value - e.g. `groups: "{{
         # some_var }}"` where some_var is YAML `null`, Ansible's
@@ -102,6 +118,18 @@ module Krikri
         # and unquoted interpolation let a `$(...)`/backtick inside one
         # execute as root (String#inspect, previously used for the
         # comment, does NOT escape $ or backticks).
+        append_account_args(args, uid, gid, non_unique, no_user_group, local, groups)
+        append_detail_args(args, comment, home, shell)
+        append_expiry_args(args, expires, inactive, local)
+        append_password_args(args, password, password_locked)
+        append_home_args(args, create_home, skeleton, umask, local)
+        append_tail_args(args, name, system, uid_min, uid_max)
+        args
+      end
+
+      private def self.append_account_args(args : Array(String), uid : String?, gid : String?,
+                                           non_unique : Bool, no_user_group : Bool, local : Bool,
+                                           groups : String?) : Nil
         if u = uid.presence
           args << "-u #{Shell.single_quote(u)}"
           # non_unique: -o is only ever meaningful alongside -u (a duplicate
@@ -111,32 +139,66 @@ module Krikri
           # nothing when the uid isn't (re)set).
           args << "-o" if non_unique
         end
-        if g = gid.presence
+        # `group:` is compared with `is not None` by real, so an empty
+        # string is a requested (and nonexistent) group, not "absent" -
+        # create()'s own group_exists? gate fails it with "Group  does
+        # not exist" before this builder runs.
+        if g = gid
           args << "-g #{Shell.single_quote(g)}"
+        elsif no_user_group
+          # A group with the same name as the account already exists and
+          # group: wasn't given: real stops useradd's own private-group
+          # creation with -N (libuser's luseradd spells it -n). It sits
+          # here, before -G, exactly where real's group branch would.
+          args << (local ? "-n" : "-N")
         end
-        groups_val = groups.presence
-        append_group_args(args, groups_val, local)
+        append_group_args(args, groups.presence, local)
+      end
+
+      private def self.append_detail_args(args : Array(String), comment : String?, home : String?, shell : String?) : Nil
+        args << "-c #{Shell.single_quote(comment)}" if comment
+        args << "-d #{Shell.single_quote(home)}" if home
         # shell/home/comment are compared with `is not None` by Ansible's
         # own create_user_useradd, so a value rendering to the empty string
-        # still becomes `-s ''`/`-d ''`/`-c ''` there (see .given_flag).
-        # uid/inactive keep .presence: their argspec is type='int', where an
-        # empty string is an argument-spec failure before useradd runs.
-        if sh = shell
-          args << "-s #{Shell.single_quote(sh)}"
+        # still becomes `-s ''`/`-d ''`/`-c ''` there (issue #2412's
+        # create-path sibling: a check-mode `command:` task registers
+        # stdout "" and that is a requested value, not an absent one).
+        args << "-s #{Shell.single_quote(shell)}" if shell
+      end
+
+      # expires/inactive/password land BEFORE the create_home branch in
+      # real's argv: `... -e 2030-01-01 -f 30 -p <hash> -m ...`.
+      private def self.append_expiry_args(args : Array(String), expires : Int64?, inactive : String?, local : Bool) : Nil
+        if exp = expires
+          # libuser's luseradd has no -e; the local path routes expiry
+          # through a separate `lchage -E <days>` after creation.
+          args << "-e" << Shell.single_quote(expires_date(exp)) unless local
         end
-        if h = home
-          args << "-d #{Shell.single_quote(h)}"
-        end
-        if com = comment
-          args << "-c #{Shell.single_quote(com)}"
-        end
-        args << "-r" if system
-        append_home_args(args, create_home, skeleton, umask, local)
-        if inact = inactive.presence
+        unless (inact = inactive.presence).nil?
           args << "-f #{Shell.single_quote(inact)}"
         end
+      end
+
+      # password_lock: true prefixes the hash with usermod's own lock
+      # marker (!<hash>), which is how real asks useradd to store a
+      # locked hash in one argv.
+      private def self.append_password_args(args : Array(String), password : String?, locked : Bool?) : Nil
+        if pw = password
+          args << "-p" << Shell.single_quote(locked == true ? "!#{pw}" : pw)
+        end
+      end
+
+      private def self.append_tail_args(args : Array(String), name : String, system : Bool,
+                                        uid_min : String?, uid_max : String?) : Nil
+        args << "-r" if system
+        # uid_min/uid_max are int-typed; real appends str(int) after -r.
+        if umin = uid_min.try(&.to_i64?)
+          args << "-K #{Shell.single_quote("UID_MIN=#{umin}")}"
+        end
+        if umax = uid_max.try(&.to_i64?)
+          args << "-K #{Shell.single_quote("UID_MAX=#{umax}")}"
+        end
         args << Shell.single_quote(name)
-        args
       end
 
       # Supplementary-groups flag for useradd - `local: true` never uses
@@ -166,8 +228,16 @@ module Krikri
       end
 
       # usermod flags needed to reconcile an existing account with the
-      # desired attributes. Only attributes that were actually requested
-      # (non-nil) and differ from the current value produce a flag.
+      # desired attributes, in 2.21.6's modify_user_usermod order: uid
+      # ([-o]), primary gid, supplementary-group flags, comment, home
+      # ([-m]), shell, expires, inactive (-f), lock (-L/-U), password
+      # (-p). Only attributes that were actually requested (non-nil) and
+      # differ from the current value produce a flag.
+      #
+      # groups_flags/expires_flag/password_flags are woven in by the
+      # caller because real builds them from separate lookups (group
+      # membership, /etc/shadow, the lock state) but appends each at ITS
+      # position in the same argv.
       def self.usermod_flags(
         current : User,
         uid : String?,
@@ -178,33 +248,66 @@ module Krikri
         non_unique : Bool = false,
         move_home : Bool = false,
         inactive : String? = nil,
+        groups_flags : Array(String) = [] of String,
+        expires_flag : String? = nil,
+        password_flags : Array(String) = [] of String,
       ) : Array(String)
-        flags = [
-          changed_flag("-u", uid, current.uid),
-          changed_flag("-g", gid, current.gid),
-          given_flag("-s", shell, current.shell),
-          given_flag("-d", home, current.home),
-        ].compact
-        # -o only ever rides along with a uid that's actually changing,
-        # and -m only with an actual -d change - Ansible nests both
-        # inside its own diff branches, never on their own.
-        flags << "-o" if non_unique && uid.presence && uid != current.uid
-        flags << "-m" if move_home && !home.nil? && home != current.home
-        if com = comment
-          if com != current.comment
-            flags << "-c #{Shell.single_quote(com)}"
-          end
-        end
+        flags = [] of String
+        append_usermod_account_flags(flags, current, uid, gid, non_unique)
+        flags.concat(groups_flags)
+        append_usermod_detail_flags(flags, current, comment, home, shell, move_home)
+        flags << expires_flag if expires_flag
         # password_expire_account_disable (usermod's -f INACTIVE) has NO
         # idempotency comparison in Ansible's modify_user_usermod -
         # whenever the param is given it's appended unconditionally, so a
         # run carrying it reports changed even when everything already
         # matches (verified against the Ansible module's source and live
         # run: `usermod -u 60001 -o -d <home> -m -f 30 nobody`).
-        if inact = inactive.presence
+        unless (inact = inactive.presence).nil?
           flags << "-f #{Shell.single_quote(inact)}"
         end
-        flags.compact
+        flags.concat(password_flags)
+        flags
+      end
+
+      private def self.append_usermod_account_flags(flags : Array(String), current : User,
+                                                    uid : String?, gid : String?, non_unique : Bool) : Nil
+        if u = uid.presence
+          # real compares int(info[2]) != int(self.uid); comparing the
+          # digit text keeps a zero-padded spelling ("007") idempotent.
+          if numeric_changed?(u, current.uid)
+            flags << "-u #{Shell.single_quote(u)}"
+            # -o only ever rides along with a uid that's actually changing -
+            # Ansible nests it inside its own diff branch, never on its own.
+            flags << "-o" if non_unique
+          end
+        end
+        if g = gid.presence
+          flags << "-g #{Shell.single_quote(g)}" if numeric_changed?(g, current.gid)
+        end
+      end
+
+      private def self.append_usermod_detail_flags(flags : Array(String), current : User,
+                                                   comment : String?, home : String?,
+                                                   shell : String?, move_home : Bool) : Nil
+        flags << "-c #{Shell.single_quote(comment)}" if (com = comment) && com != current.comment
+        if (h = home) && h != current.home
+          # -m only ever rides along with an actual -d change.
+          flags << "-d #{Shell.single_quote(h)}"
+          flags << "-m" if move_home
+        end
+        flags << "-s #{Shell.single_quote(shell)}" if (sh = shell) && sh != current.shell
+      end
+
+      # Ansible compares uid/gid as ints (`info[2] != int(self.uid)`), so
+      # a zero-padded but numerically equal value is no change. A
+      # non-numeric value (argspec already rejects those) falls back to
+      # the plain text comparison.
+      private def self.numeric_changed?(desired : String, current : String) : Bool
+        if wanted = desired.to_i64?
+          return wanted != current.to_i64?
+        end
+        desired != current
       end
 
       # user.py's remove_user_userdel builds `[userdel] (-f when force and
@@ -330,11 +433,46 @@ module Krikri
       # given (non-nil) and differs from the current value, same
       # changed_flag convention every other *_flags helper here uses.
       def self.chage_flags(current : ShadowAgeing, min : String?, max : String?, warn : String?) : Array(String)
+        # libc's sp_min/sp_max/sp_warn are -1 for an empty /etc/shadow
+        # field (getspnam fills the missing values with -1), and real
+        # compares the int param against them: `password_expire_min: -1`
+        # on an account with no min set is therefore already converged,
+        # while `0` is a change. Comparing against "" reported every
+        # negative value as a change.
         [
-          changed_flag("-m", min, current.min || ""),
-          changed_flag("-M", max, current.max || ""),
-          changed_flag("-W", warn, current.warn || ""),
+          changed_flag("-m", min, current.min || "-1"),
+          changed_flag("-M", max, current.max || "-1"),
+          changed_flag("-W", warn, current.warn || "-1"),
         ].compact
+      end
+
+      # The requested `groups:`/`append:` list, split the way real's
+      # get_groups_set does: `set(x.strip() for x in groups.split(',')
+      # if x)` - a piece is dropped only when it is EMPTY BEFORE the
+      # strip, so `groups: " "` is the single group "" and fails
+      # group_exists("") with "Group  does not exist" (live-verified),
+      # exactly like a trailing comma after a real name is harmless.
+      def self.split_groups(raw : String) : Array(String)
+        normalize_groups_value(raw).split(',').reject(&.empty?).map(&.strip)
+      end
+
+      # The home-directory mode real's create_homedir derives from
+      # /etc/login.defs: HOME_MODE wins over UMASK (its own comment:
+      # "HOME_MODE has higher precedence as UMASK"), a bare fallback of
+      # 0755 follows useradd's UMASK=022 default, and 0666 is the
+      # 0o777 & ~umask starting point. nil when login.defs is absent, in
+      # which case real leaves whatever mkdir/copytree produced.
+      def self.home_mode(login_defs : String) : Int32
+        mode = 0o755
+        login_defs.each_line do |line|
+          if match = line.match(/^HOME_MODE\s+(\d+)$/)
+            return match[1].to_i(8)
+          end
+          if match = line.match(/^UMASK\s+(\d+)$/)
+            mode = 0o777 & ~match[1].to_i(8)
+          end
+        end
+        mode
       end
 
       # Extracts the `/etc/shadow` password-hash field (the 2nd
@@ -363,14 +501,6 @@ module Krikri
       # - so locking/unlocking alone never looks like a password change.
       def self.password_matches?(current_hash : String, desired_password : String) : Bool
         current_hash.lstrip('!') == desired_password.lstrip('!')
-      end
-
-      # `useradd -p <hash>` (or `-p '!<hash>'` when password_lock: true -
-      # Ansible's own convention for "set this password, but start
-      # the account locked").
-      def self.useradd_password_args(password : String?, locked : Bool?) : Array(String)
-        return [] of String unless password
-        ["-p", locked ? "!#{password}" : password]
       end
 
       # usermod flags to reconcile an existing account's password/lock
@@ -415,21 +545,6 @@ module Krikri
 
       private def self.changed_flag(flag : String, desired : String?, current : String) : String?
         return nil if desired.nil? || desired.empty? || desired == current
-        "#{flag} #{Shell.single_quote(desired)}"
-      end
-
-      # Ansible's own modify_user_usermod compares shell/home/comment as
-      # `self.<param> is not None and info[N] != self.<param>`, so a param
-      # that arrives as the EMPTY STRING is a real requested value there:
-      # `shell: ""` runs `usermod -s ''` and reports changed. Issue #2412:
-      # vaulttec.zsh's `shell: "{{ zsh_path.stdout }}"` renders to "" in
-      # check mode (a check-mode `command:` task is skipped yet still
-      # registers stdout: ""), where Ansible reported changed and krikri
-      # reported ok. uid/gid keep .changed_flag's blank-is-absent rule -
-      # their argspec is type='int', where an empty string is an
-      # argument-spec failure before the module body runs.
-      private def self.given_flag(flag : String, desired : String?, current : String) : String?
-        return nil if desired.nil? || desired == current
         "#{flag} #{Shell.single_quote(desired)}"
       end
     end

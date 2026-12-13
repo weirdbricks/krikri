@@ -30,12 +30,13 @@ describe "user plugin generate_ssh_key existing-key warnings" do
     warnings.size.must_equal(1)
     warnings[0].as_s.must_equal(
       "Found existing ssh key private file \"#{key_path}\", no force, so skipping ssh-keygen generation")
-    # Main() always sets ssh_key_file after ssh_key_gen when rc is
-    # not None. "not a real key" has no .pub companion and no
-    # ssh-keygen fingerprint, so those two stay absent here.
+    # Main() always sets all three ssh_key_* fields after ssh_key_gen
+    # when rc is not None (real's own tail, even on the skip path). "not
+    # a real key" has no .pub companion (null) and makes ssh-keygen -l
+    # fail, which real stores as err.strip() in ssh_fingerprint.
     result["ssh_key_file"].as_s.must_equal(key_path)
-    result["ssh_public_key"]?.must_be_nil
-    result["ssh_fingerprint"]?.must_be_nil
+    result["ssh_public_key"]?.try(&.raw).must_be_nil
+    result["ssh_fingerprint"].as_s.empty?.must_equal(false)
   end
 
   it "warns with the public path when only the public file exists" do
