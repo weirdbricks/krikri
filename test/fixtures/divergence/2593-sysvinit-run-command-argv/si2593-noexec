@@ -1,0 +1,4 @@
+#!/bin/sh
+# Issue #2593: exists but is not executable, so run_command's execve fails
+# with EACCES the way real's Popen does.
+echo "never runs"

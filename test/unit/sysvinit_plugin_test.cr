@@ -195,6 +195,67 @@ describe "sysvinit plugin" do
     end
   end
 
+  # Real's `if pattern:` is false for the empty string, so `pattern: ""` still
+  # runs the status command and a stopped service changes; taking the ps path
+  # (a Crystal string is truthy when empty) matched "" in every ps line and
+  # reported ok instead (issue #2593).
+  it "treats an empty pattern as no pattern and probes status" do
+    with_fake_init do |_, init, state_dir|
+      result = PluginSpecHelper.run("sysvinit", {
+        "name"    => init,
+        "state"   => "started",
+        "pattern" => "",
+      })
+      result["changed"].as_bool.must_equal(true)
+      result["status"].as_h["started"].as_h["changed"].as_bool.must_equal(true)
+      File.exists?(File.join(state_dir, "running")).must_equal(true)
+    end
+  end
+
+  # time.sleep() raises ValueError for a negative delay and sysvinit has no
+  # handler, so real crashes the module after the first runme; it does not
+  # skip the sleep (issue #2593).
+  it "crashes on a negative sleep the way time.sleep does" do
+    with_fake_init do |_, init, state_dir|
+      result = PluginSpecHelper.run("sysvinit", {
+        "name"  => init,
+        "state" => "restarted",
+        "sleep" => "-1",
+      })
+      result["failed"].as_bool.must_equal(true)
+      result["changed"].as_bool.must_equal(false)
+      result["msg"].as_s.must_equal("Task failed: Module failed: sleep length must be non-negative")
+      # The stop verb ran before the sleep.
+      File.exists?(File.join(state_dir, "running")).must_equal(false)
+    end
+  end
+
+  # run_command shlex.splits a command STRING, expands every word with
+  # os.path.expanduser(os.path.expandvars) and execs it with no shell: a
+  # quoted '$VAR' reaches the script expanded, and `*` / `;` are argv words,
+  # not globbing and command separators (issue #2593).
+  it "passes arguments: as expanded argv words, not shell syntax" do
+    dir = PluginSpecHelper.tmp_path("sysvinit-argv")
+    FileUtils.mkdir_p(dir)
+    script = File.join(dir, "argsvc")
+    File.write(script, "#!/bin/sh\nprintf 'argc=%s\\n' \"$#\"\nfor a in \"$@\"; do printf 'arg=<%s>\\n' \"$a\"; done\n")
+    File.chmod(script, 0o755)
+
+    result = PluginSpecHelper.run("sysvinit", {
+      "name"         => script,
+      "state"        => "started",
+      "pattern"      => "krikri2593absentprocess",
+      "arguments"    => "'$KR2593' star=* seq=a; echo injected",
+      "_environment" => %({"KR2593":"from-env"}),
+      "sleep"        => "0",
+    })
+    stdout = result["status"].as_h["started"].as_h["stdout"].as_s
+    stdout.must_equal(
+      "argc=6\narg=<start>\narg=<from-env>\narg=<star=*>\narg=<seq=a;>\narg=<echo>\narg=<injected>\n")
+  ensure
+    FileUtils.rm_rf(dir) if dir.is_a?(String)
+  end
+
   it "keys the state section as null (Python's None key) when no state: was given" do
     with_fake_init do |_, init, _|
       # enabled=false against a path-name service: the rc?.d glob for a

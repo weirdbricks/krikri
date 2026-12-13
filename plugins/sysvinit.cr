@@ -2,6 +2,7 @@
 
 require "json"
 require "../src/krikri/base_plugin"
+require "../src/krikri/plugin_helpers/run_command_failure"
 
 module Krikri
   # ansible.builtin.sysvinit - SysV service management (ansible-core's
@@ -19,13 +20,17 @@ module Krikri
   # Everything the module reads through os.path/glob/get_bin_path is
   # gathered by ONE probe script (this plugin talks to the host through
   # #remote_exec rather than touching the filesystem directly - it runs
-  # controller-side for a local connection and on the target otherwise),
-  # then every module run_command is replayed through #remote_exec with
-  # the module's exact (deliberately unquoted) command strings - the
-  # module builds them with raw % interpolation, so a service name with
-  # shell metacharacters reaches the init script identically here.
+  # controller-side for a local connection and on the target otherwise).
+  # The command strings it builds with raw % interpolation then go through
+  # #run_command the way AnsibleModule.run_command executes a STRING:
+  # shlex.split into argv, os.path.expanduser(os.path.expandvars) on every
+  # word, and an exec with no shell anywhere in the path (see that method's
+  # comment for what a shell got wrong).
   class SysvinitPlugin < BasePlugin
     @warnings = [] of String
+    # str() of the ValueError Python's shlex.split would have raised for the
+    # command string being tokenized (see #split_run_command).
+    @shlex_error = "No closing quotation"
 
     # The run_command triple, carried between the module's sections the
     # same way sysvinit.py's local rc/out/err are: the status probe seeds
@@ -57,6 +62,11 @@ module Krikri
       # apply, and the status dict carries no runlevels key.
       runlevels = nil if runlevels.try(&.empty?)
       pattern : String? = explicit_null_param?("pattern") || !@params.has_key?("pattern") ? nil : @params["pattern"]
+      # Python's `if pattern:` is falsy for the empty string as well as
+      # None, so `pattern: ""` still takes the status-command path and a
+      # stopped service reports changed (issue #2593). A Crystal string is
+      # truthy even when empty.
+      pattern = nil if pattern.try(&.empty?)
       arguments : String? = explicit_null_param?("arguments") ? nil : (@params["arguments"]? || @params["args"]?)
       daemonize : Bool = !explicit_null_param?("daemonize") && @params.has_key?("daemonize") &&
         true?(@params["daemonize"])
@@ -104,10 +114,12 @@ module Krikri
               else
                 "#{script} status"
               end
-        run_command(cmd)
+        if failure = run_command(cmd)
+          return failure
+        end
 
         # The rc == -1 fork-failure case is unreachable here (every
-        # command ran through #remote_exec or failed with a real rc).
+        # command ran through #run_command or failed with a real rc).
         if name == "iptables" && @out.includes?("ACCEPT")
           worked = true
           is_started = true
@@ -181,15 +193,23 @@ module Krikri
         if !check_mode && changed
           if enabled
             if updatercd = probe.bins["update-rc.d"]?
-              run_command("#{updatercd} #{name} enable #{rls.join(" ")}")
+              if failure = run_command("#{updatercd} #{name} enable #{rls.join(" ")}")
+                return failure
+              end
             elsif chkconfig = probe.bins["chkconfig"]?
-              run_command("#{chkconfig} --level #{rls.join} #{name} on")
+              if failure = run_command("#{chkconfig} --level #{rls.join} #{name} on")
+                return failure
+              end
             end
           else
             if updatercd = probe.bins["update-rc.d"]?
-              run_command("#{updatercd} #{name} disable #{rls.join(" ")}")
+              if failure = run_command("#{updatercd} #{name} disable #{rls.join(" ")}")
+                return failure
+              end
             elsif chkconfig = probe.bins["chkconfig"]?
-              run_command("#{chkconfig} --level #{rls.join} #{name} off")
+              if failure = run_command("#{chkconfig} --level #{rls.join} #{name} off")
+                return failure
+              end
             end
           end
         end
@@ -205,15 +225,23 @@ module Krikri
         if !check_mode && changed
           if enabled
             if updatercd = probe.bins["update-rc.d"]?
-              run_command("#{updatercd} #{name} defaults")
+              if failure = run_command("#{updatercd} #{name} defaults")
+                return failure
+              end
             elsif chkconfig = probe.bins["chkconfig"]?
-              run_command("#{chkconfig} #{name} on")
+              if failure = run_command("#{chkconfig} #{name} on")
+                return failure
+              end
             end
           else
             if updatercd = probe.bins["update-rc.d"]?
-              run_command("#{updatercd} #{name} disable")
+              if failure = run_command("#{updatercd} #{name} disable")
+                return failure
+              end
             elsif chkconfig = probe.bins["chkconfig"]?
-              run_command("#{chkconfig} #{name} off")
+              if failure = run_command("#{chkconfig} #{name} off")
+                return failure
+              end
             end
           end
         end
@@ -268,6 +296,11 @@ module Krikri
                 return failure
               end
               if sf = sleep_for
+                # time.sleep() raises ValueError for a negative delay, and
+                # the module has no handler, so real crashes the task right
+                # after the first runme (issue #2593). Zero is Python-falsy
+                # and simply skips.
+                return PluginResult.module_crash("sleep length must be non-negative") if sf < 0
                 sleep(sf.seconds) if sf > 0
               end
             end
@@ -476,22 +509,173 @@ module Krikri
     # Command plumbing
     # ------------------------------------------------------------------
 
-    private def run_command(cmd : String) : Nil
-      result = remote_exec(cmd)
+    # AnsibleModule.run_command on a STRING. basic.py shlex.splits it into
+    # argv, expands every word with
+    # os.path.expanduser(os.path.expandvars(word)) and execve()s the result
+    # with `shell = False`. Handing the raw string to a shell instead turned
+    # `arguments:` back into shell syntax: a `*` glob-expanded against the
+    # module's cwd, a `; echo x` ran as a second command, and a quoted
+    # `'$VAR'` (which real still expands) stayed literal (issue #2593).
+    #
+    # Returns the run_command failure result when real's module would have
+    # exited from inside run_command (unparseable string, or a spawn that
+    # never started), so every caller bubbles it exactly as fail_json does.
+    private def run_command(cmd : String) : PluginResult?
+      argv = split_run_command(cmd)
+      return invalid_command_syntax unless argv
+
+      expanded = argv.map { |word| expand_run_command_word(word) }
+      exe = expanded.first?
+      # Popen([]) raises IndexError, which run_command's generic except
+      # branch fail_jsons as rc=257 (unreachable through sysvinit, whose
+      # every command starts with a path).
+      return PluginHelpers::RunCommandFailure.generic_failure("list index out of range", "") unless exe
+
+      environment = task_environment
+      if errno_reason = PluginHelpers::RunCommandFailure.exec_check(exe, environment.try(&.["PATH"]?))
+        return command_exec_failure(exe, errno_reason[0], expanded)
+      end
+
+      stdout = IO::Memory.new
+      stderr = IO::Memory.new
+      begin
+        status = Process.run(exe, expanded[1..], output: stdout, error: stderr, env: environment)
+      rescue ex : File::Error
+        # exec_check already answered the deterministic errnos; this covers a
+        # binary that vanished between the check and the spawn.
+        return command_exec_failure(exe, PluginHelpers::RunCommandFailure.errno_for(ex), expanded)
+      end
+      @rc = status.exit_code
+      @out = stdout.to_s
+      @err = stderr.to_s
+      nil
+    end
+
+    # Python's shlex.split refuses an unterminated quote ("No closing
+    # quotation") and a dangling backslash outside quotes ("No escaped
+    # character"); run_command turns either ValueError into
+    # fail_json(msg="Invalid command syntax in run_command", exception=e)
+    # before any child is spawned. Shell's tokenizer is lenient, so the
+    # string is checked here first (issue #2593 covers `arguments:` carrying
+    # an apostrophe). *@shlex_error* carries the message the ValueError would
+    # have had.
+    private def split_run_command(cmd : String) : Array(String)? # ameba:disable Metrics/CyclomaticComplexity
+      quote = '\0'
+      escaped = false
+      chars = cmd.chars
+      i = 0
+      while i < chars.size
+        c = chars[i]
+        if escaped
+          escaped = false
+        elsif quote == '\''
+          quote = '\0' if c == '\''
+        elsif quote == '"'
+          # Inside double quotes shlex only treats a backslash before one of
+          # \ " ` $ as an escape (Shell's tokenizer follows the same rule).
+          if c == '\\' && i + 1 < chars.size && "\\\"`$".includes?(chars[i + 1])
+            escaped = true
+          elsif c == '"'
+            quote = '\0'
+          end
+        elsif c == '\\'
+          escaped = true
+        elsif c == '\'' || c == '"'
+          quote = c
+        end
+        i += 1
+      end
+      unless quote == '\0'
+        @shlex_error = "No closing quotation"
+        return nil
+      end
+      unless escaped
+        return Shell.shlex_split(cmd)
+      end
+      @shlex_error = "No escaped character"
+      nil
+    end
+
+    # run_command's shlex ValueError branch: msg plus the exception text
+    # Python's display composes after it ("... : No closing quotation").
+    private def invalid_command_syntax : PluginResult
+      result = PluginResult.new(changed: false, failed: true, msg: "Invalid command syntax in run_command")
+      result.extra["exception"] = JSON::Any.new(@shlex_error)
+      attach_warnings(result)
+    end
+
+    # run_command's OSError branch: fail_json(rc=ex.errno, stdout='',
+    # stderr='', msg="Error executing command.", cmd=self._clean_args(args),
+    # exception=ex). The module is already exiting, so no sysvinit result
+    # dict rides along - only warnings an earlier probe collected do.
+    private def command_exec_failure(exe : String, errno : Int32, argv : Array(String)) : PluginResult
+      result = PluginHelpers::RunCommandFailure.exec_failure(exe, errno,
+        PluginHelpers::RunCommandFailure.clean_args(argv),
+        key_order: %w[stdout stderr cmd stdout_lines stderr_lines])
+      attach_warnings(result)
+    end
+
+    private def attach_warnings(result : PluginResult) : PluginResult
+      result.extra["warnings"] = JSON.parse(@warnings.to_json) unless @warnings.empty?
+      result
+    end
+
+    # run_command's expand_user_and_vars, per word: expandvars first, then
+    # expanduser (basic.py's os.path.expanduser(os.path.expandvars(x))).
+    # The module process env is the task's `environment:` plus the
+    # connection's own, which is why this consults task_environment.
+    private def expand_run_command_word(word : String) : String
+      environment = task_environment
+      expand_run_command_home(expand_run_command_vars(word, environment), environment)
+    end
+
+    # os.path.expandvars: an unset `$NAME`/`${NAME}` becomes EMPTY (Python's
+    # dict lookup, not a shell leaving it alone); `$$FOO` is a literal `$`
+    # followed by `$FOO`'s expansion, and a `$` starting no name is verbatim.
+    private def expand_run_command_vars(word : String, environment : Hash(String, String)?) : String
+      return word unless word.includes?('$')
+
+      word.gsub(/\$(\w+|\{[^}]*\})/) do |spec|
+        name = spec.starts_with?("${") ? spec[2...-1] : spec[1..]
+        run_command_env(name, environment) || ""
+      end
+    end
+
+    # os.path.expanduser: only a LEADING `~` expands, `$HOME` first and the
+    # passwd entry second for the bare form.
+    private def expand_run_command_home(word : String, environment : Hash(String, String)?) : String
+      return word unless word.starts_with?('~')
+
+      slash = word.index('/') || word.size
+      name = word[1...slash]
+      rest = word[slash..]
+      home = if name.empty?
+               run_command_env("HOME", environment) || System::User.find_by?(id: LibC.getuid.to_s).try(&.home_directory)
+             else
+               System::User.find_by?(name: name).try(&.home_directory)
+             end
+      home ? home + rest : word
+    end
+
+    private def run_command_env(name : String, environment : Hash(String, String)?) : String?
+      if environment
+        return environment[name] if environment.has_key?(name)
+      end
+      ENV[name]?
+    end
+
+    # module_utils daemonize(module, cmd): shlex.split and an argv exec, but
+    # NO expanduser/expandvars - a daemonized `'$VAR'` argument reaches the
+    # init script literally where the plain run_command path expands it
+    # (issue #2593). The argv is shell-quoted into one command string so the
+    # implementation stays a single #remote_exec like the rest of the
+    # module; the pickled (rc, stdout, stderr) triple round-trips unchanged,
+    # so the observable module result is the synchronous one.
+    private def daemonize_run(cmd : String) : Nil
+      result = remote_exec(Shell.shlex_split(cmd).map { |arg| Process.quote(arg) }.join(' '))
       @rc = result[:exit_code]
       @out = result[:stdout].to_s
       @err = result[:stderr].to_s
-    end
-
-    # module_utils daemonize(module, cmd): forks a helper that runs the
-    # command detached, ships the (rc, stdout, stderr) triple back over a
-    # pipe and exits. The observable module result is exactly a
-    # synchronous run_command of the same string (the pickled triple
-    # round-trips unchanged), so this replays it through #remote_exec -
-    # the init script sees the same command line either way, and the
-    # fork/setsid plumbing itself has no observable module output.
-    private def daemonize_run(cmd : String) : Nil
-      run_command(cmd)
     end
 
     # The module's runme closure: runs the init script verb, fails the
@@ -500,8 +684,8 @@ module Krikri
       cmd = "#{script} #{doit} #{arguments.nil? ? "" : arguments}"
       if daemonize
         daemonize_run(cmd)
-      else
-        run_command(cmd)
+      elsif failure = run_command(cmd)
+        return failure
       end
       return nil if @rc == 0
 

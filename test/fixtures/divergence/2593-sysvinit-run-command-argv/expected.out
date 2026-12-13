@@ -1,0 +1,57 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [2593 sysvinit empty pattern still probes status] *************************
+changed: [localhost]
+
+TASK [2593 sysvinit arguments are argv, not shell syntax] **********************
+changed: [localhost]
+
+TASK [2593 sysvinit daemonize splits argv without expansion] *******************
+changed: [localhost]
+
+TASK [2593 sysvinit unbalanced quote is a run_command syntax error] ************
+[ERROR]: Task failed: Module failed: Invalid command syntax in run_command: No closing quotation
+Origin: <WORK>/playbook.yml:40:7
+
+38       register: daemonize_result
+39
+40     - name: '2593 sysvinit unbalanced quote is a run_command syntax error'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Invalid command syntax in run_command"}
+...ignoring
+
+TASK [2593 sysvinit non-executable init script keeps run_command shape] ********
+[ERROR]: Task failed: Module failed: Error executing command: [Errno 13] Permission denied: b'<WORK>/si2593-noexec'
+Origin: <WORK>/playbook.yml:50:7
+
+48       ignore_errors: true
+49
+50     - name: '2593 sysvinit non-executable init script keeps run_command shape'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "cmd": "<WORK>/si2593-noexec start", "msg": "Error executing command.", "rc": 13, "stderr": "", "stderr_lines": [], "stdout": "", "stdout_lines": []}
+...ignoring
+
+TASK [2593 sysvinit negative sleep crashes the module] *************************
+[ERROR]: Task failed: Module failed: sleep length must be non-negative
+Origin: <WORK>/playbook.yml:59:7
+
+57       ignore_errors: true
+58
+59     - name: '2593 sysvinit negative sleep crashes the module'
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: Module failed: sleep length must be non-negative"}
+...ignoring
+
+TASK [2593 dump] ***************************************************************
+ok: [localhost] => {
+    "msg": "empty_pattern={'changed': True, 'failed': False, 'name': '<WORK>/si2593-init', 'status': {'enabled': {'changed': False, 'rc': None, 'stdout': None, 'stderr': None}, 'started': {'changed': True, 'rc': 0, 'stdout': 'start argc=1\\narg=<start>\\n', 'stderr': ''}}} arguments_result={'changed': True, 'failed': False, 'warnings': ['Unable to determine if service is up, assuming it is down'], 'name': '<WORK>/si2593-init', 'status': {'enabled': {'changed': False, 'rc': None, 'stdout': None, 'stderr': None}, 'started': {'changed': True, 'rc': 0, 'stdout': 'start argc=6\\narg=<start>\\narg=<from-task-env>\\narg=<star=*>\\narg=<seq=a;>\\narg=<echo>\\narg=<injected>\\n', 'stderr': ''}}} daemonize_result={'changed': True, 'failed': False, 'warnings': ['Unable to determine if service is up, assuming it is down'], 'name': '<WORK>/si2593-init', 'status': {'enabled': {'changed': False, 'rc': None, 'stdout': None, 'stderr': None}, 'started': {'changed': True, 'rc': 0, 'stdout': 'start argc=3\\narg=<start>\\narg=<$SI2593_ARG>\\narg=<two words>\\n', 'stderr': ''}}} syntax_error={'changed': False, 'failed': True, 'warnings': ['Unable to determine if service is up, assuming it is down'], 'exception': '(traceback unavailable)', 'msg': 'Invalid command syntax in run_command'} exec_failure={'changed': False, 'failed': True, 'warnings': ['Unable to determine if service is up, assuming it is down'], 'exception': '(traceback unavailable)', 'msg': 'Error executing command.', 'rc': 13, 'stdout': '', 'stderr': '', 'cmd': '<WORK>/si2593-noexec start', 'stdout_lines': [], 'stderr_lines': []} negative_sleep={'changed': False, 'failed': True, 'exception': '(traceback unavailable)', 'msg': 'Task failed: Module failed: sleep length must be non-negative'}"
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=7    changed=3    unreachable=0    failed=0    skipped=0    rescued=0    ignored=3   
+
+[WARNING]: Unable to determine if service is up, assuming it is down
