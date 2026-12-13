@@ -133,7 +133,11 @@ module Krikri
       json_db_list = json_strings(db_list)
 
       if dump_or_import?(state)
-        return run_dump_or_import(state, raw_name.to_s, db_name, db_list, json_db, json_db_list)
+        # The dump/import CLI takes the space-joined (and stripped)
+        # database name, exactly like real's `' '.join(db)` - the raw
+        # task text (`name: foo,bar` or `name: " foo "`) never reaches
+        # mysqldump/mysql.
+        return run_dump_or_import(state, db_name, db_name, db_list, json_db, json_db_list)
       end
 
       uri = connection_uri
@@ -272,8 +276,21 @@ module Krikri
     # Ansible's `name:` accepts a scalar or a list; either way it
     # arrives here as a list of names.
     private def normalize_db_list(raw) : Array(String)
-      return raw.as_a.map(&.to_s) if raw.is_a?(Array)
-      parse_name_list(raw.to_s) || [raw.to_s]
+      names = if raw.is_a?(Array)
+                raw.as_a.map(&.to_s)
+              elsif parsed = parse_name_list(raw.to_s)
+                parsed
+              else
+                # The untemplated comma-joined list wire (`name: [foo, bar]`
+                # reaches the plugin as "foo,bar"): Ansible's list type
+                # splits a scalar on commas at argspec conversion, so a
+                # one-element DB name cannot ride this wire - a literal
+                # comma only ever arrives as its JSON form above.
+                raw.to_s.split(',').reject(&.empty?)
+              end
+      # mysql_db.py strips every name right after the empty-name exit
+      # (658) - `" foo "` looks up, creates and reports `foo`.
+      names.map(&.strip)
     end
 
     private def parse_name_list(raw : String) : Array(String)?
@@ -303,8 +320,9 @@ module Krikri
     end
 
     private def run_dump_or_import(state : String, name : String, db_name : String, db_list : Array(String), json_db : JSON::Any, json_db_list : JSON::Any) : PluginResult
-      target = @params["target"]?
-      return PluginResult.new(changed: false, failed: true, msg: "target is required when state is dump or import") unless target
+      # state_target_failure already refused a missing target with
+      # real's wording before the connect; this only satisfies the type.
+      target = @params["target"]? || ""
 
       # mysql_db.py checks the argument-spec-normalized list, not the
       # raw name text: `name: [all]` is the all-databases form too.
@@ -582,7 +600,7 @@ module Krikri
     end
 
     private def ignore_tables : Array(String)
-      @params["ignore_tables"]?.try(&.split(',').map(&.strip).reject(&.empty?)) || [] of String
+      ignore_tables_list
     end
 
     private def login_flags : String
@@ -709,6 +727,13 @@ module Krikri
       if err = login_port_range_error
         return err
       end
+      # mysql_db.py:679-681 walks `ignore_tables` for an exactly-empty
+      # element before the chdir and every state branch - a whitespace
+      # element passes this check and rides the dump command verbatim.
+      if ignore_tables_list.any?(&.empty?)
+        return PluginResult.new(changed: false, failed: true,
+          msg: "Name of ignored table cannot be empty")
+      end
       if err = chdir_failure
         return err
       end
@@ -719,7 +744,43 @@ module Krikri
         return PluginResult.new(changed: false, failed: true,
           msg: "Multiple databases are not supported with state=import")
       end
+      # mysql_db.py:708-715: the state/target and `all` gates sit after
+      # the chdir and the multiple-import gate, before mysql_connect -
+      # a missing target or an `all` outside dump/import fails without
+      # ever contacting the server (no connector warning rides either).
+      if err = state_target_failure(db_list)
+        return err
+      end
       nil
+    end
+
+    private def state_target_failure(db_list : Array(String)) : PluginResult?
+      state = @params["state"]? || "present"
+      if state == "dump" || state == "import"
+        unless @params["target"]?
+          return PluginResult.new(changed: false, failed: true,
+            msg: "with state=#{state} target is required")
+        end
+      elsif db_list == ["all"]
+        return PluginResult.new(changed: false, failed: true,
+          msg: "name is not allowed to equal 'all' unless state equals import, or dump.")
+      end
+      nil
+    end
+
+    # `ignore_tables:` is type=list, elements=str: a YAML list rides the
+    # comma-joined wire (a templated list arrives as its JSON text), and
+    # a scalar comma-splits at argspec conversion like `name:`. Members
+    # are kept verbatim - real never strips them, and its empty check is
+    # the exact `== ""`.
+    private def ignore_tables_list : Array(String)
+      raw = @params["ignore_tables"]?
+      return [] of String unless raw
+      if parsed = parse_name_list(raw)
+        parsed
+      else
+        raw.split(',')
+      end
     end
 
     # mysql_db.py:665-667's range check. `login_port:` reaches the module as

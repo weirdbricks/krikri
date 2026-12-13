@@ -1,0 +1,54 @@
+
+PLAY [repro] *******************************************************************
+
+TASK [dump without a target] ***************************************************
+[ERROR]: Task failed: Module failed: with state=dump target is required
+Origin: <WORK>/playbook.yml:10:7
+
+ 8   gather_facts: false
+ 9   tasks:
+10     - name: dump without a target
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "with state=dump target is required"}
+...ignoring
+
+TASK [import without a target] *************************************************
+[ERROR]: Task failed: Module failed: with state=import target is required
+Origin: <WORK>/playbook.yml:20:7
+
+18       ignore_errors: true
+19
+20     - name: import without a target
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "with state=import target is required"}
+...ignoring
+
+TASK [name all outside dump/import] ********************************************
+[ERROR]: Task failed: Module failed: name is not allowed to equal 'all' unless state equals import, or dump.
+Origin: <WORK>/playbook.yml:30:7
+
+28       ignore_errors: true
+29
+30     - name: name all outside dump/import
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "name is not allowed to equal 'all' unless state equals import, or dump."}
+...ignoring
+
+TASK [empty ignore_tables element] *********************************************
+[ERROR]: Task failed: Module failed: Name of ignored table cannot be empty
+Origin: <WORK>/playbook.yml:40:7
+
+38       ignore_errors: true
+39
+40     - name: empty ignore_tables element
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Name of ignored table cannot be empty"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=4   
+
