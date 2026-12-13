@@ -1677,12 +1677,18 @@ module Krikri
       # local connection would reboot the control node." and - because the
       # task failed rather than changed - never fires the handler it would
       # have notified (issue #1008, kpg playbooks 000019/23/27/35).
+      # Real spells the refusal with the action AS WRITTEN
+      # (`self._task.action` in the action plugin), so a bare `reboot:`
+      # task reads "Running reboot with local connection..." where the
+      # FQCN spelling keeps its full name (live-verified vs 2.21.6,
+      # issue #2556).
+      written_action = task.try(&.action_name) || "ansible.builtin.reboot"
       if PluginManager.local_connection?(exec_host, vars_context, context_first: context_first)
         return JSON.parse({
           "changed"  => false,
           "elapsed"  => 0,
           "failed"   => true,
-          "msg"      => "Running ansible.builtin.reboot with local connection would reboot the control node.",
+          "msg"      => "Running #{written_action} with local connection would reboot the control node.",
           "rebooted" => false,
         }.to_json)
       end
@@ -1693,8 +1699,12 @@ module Krikri
       # 'rebooted': True} - round900541 derjd.reboot: the role's reboot:
       # handler registers its result as rv and a follow-up debug: task reads
       # rv.elapsed, which crashed this engine with "object of type 'dict' has
-      # no attribute 'elapsed'" where Ansible succeeded.
-      return JSON.parse({"changed" => true, "elapsed" => 0, "failed" => false, "msg" => "Would have rebooted"}.to_json) if check_mode
+      # no attribute 'elapsed'" where Ansible succeeded. The check-mode
+      # dict carries NO msg key (2.21.6 action plugin run(): the bare
+      # {'changed': True, 'elapsed': 0, 'rebooted': True}), so this engine's
+      # old invented "Would have rebooted" msg diverged on every
+      # registered check-mode reboot (issue #2556, live-verified).
+      return JSON.parse({"changed" => true, "elapsed" => 0, "rebooted" => true}.to_json) if check_mode
 
       # An unquoted YAML number (`reboot_timeout: 2`) reaches this
       # strings-only params wire carrying the parser's non-string marker,
@@ -1710,10 +1720,26 @@ module Krikri
           end
         end
       end
+      # Real's ActionBase.run rejects the `_sec` spellings as unknown
+      # options ("Invalid options for ...: pre_reboot_delay_sec,...")
+      # before a real (non-check) run reaches the action body, and check
+      # mode returns before that validation; they are never a value
+      # source, so do not read them here (live-verified vs 2.21.6, issue
+      # #2556).
       reboot_timeout = int_param.call("reboot_timeout") || 600
-      connect_timeout = int_param.call("connect_timeout") || 5
-      pre_reboot_delay = int_param.call("pre_reboot_delay") || 2
-      post_reboot_delay = int_param.call("post_reboot_delay") || 0
+      # Real's DEFAULT_CONNECT_TIMEOUT is None: the connection plugin's
+      # own timeout (ssh's 10s) applies unless connect_timeout overrides
+      # it for the wait probes (action plugin check_boot_time). This
+      # engine's old hard-coded 5 pre-empted that (issue #2556).
+      connect_timeout = int_param.call("connect_timeout") || 10
+      # Real's _check_delay clamps negatives to 0; its
+      # DEFAULT_PRE_REBOOT_DELAY is 0, not this engine's old 2.
+      delay_param = ->(key : String) : Int32 do
+        value = int_param.call(key) || 0
+        value < 0 ? 0 : value
+      end
+      pre_reboot_delay = delay_param.call("pre_reboot_delay")
+      post_reboot_delay = delay_param.call("post_reboot_delay")
       # A None test/reboot command (YAML `test_command:` with no value -
       # the parser wires literal nulls as NONE_SENTINEL - or a whole-span
       # null template) falls back to Ansible's argspec defaults, same as an
@@ -1784,12 +1810,16 @@ module Krikri
         stdout = boot_time_before ? boot_time_before[:stdout] : ""
         stderr = boot_time_before ? boot_time_before[:stderr] : ""
         action_name = task.try(&.action_name) || "ansible.builtin.reboot"
+        # Real's run() tail for this failure: it seeds the base result,
+        # sets failed/msg and the misspelt result['reboot'] = False (NOT
+        # 'rebooted'), and returns BEFORE any elapsed/start stamping
+        # (live-verified vs 2.21.6, issue #2556) - krikri's old
+        # rebooted/elapsed shape diverged on every boot-id read failure.
         return JSON.parse({
-          "changed"  => false,
-          "elapsed"  => 0,
-          "failed"   => true,
-          "rebooted" => false,
-          "msg"      => "#{action_name}: failed to get host boot time info, rc: #{rc}, stdout: #{stdout}, stderr: #{stderr}",
+          "changed" => false,
+          "failed"  => true,
+          "msg"     => "#{action_name}: failed to get host boot time info, rc: #{rc}, stdout: #{stdout}, stderr: #{stderr}",
+          "reboot"  => false,
         }.to_json)
       end
       previous_boot_time = boot_time_before[:stdout].strip
@@ -1808,7 +1838,15 @@ module Krikri
       # returns (result['start'] in the action plugin) and reports elapsed as
       # integer seconds on EVERY path after that point - including when the
       # wait itself times out - so a registered rv.elapsed is always readable.
+      # The failure dict of a rejected shutdown command is perform_reboot's
+      # own result, which ALSO carries that `start` stamp (a UTC ISO
+      # datetime; the controller's result printer drops it from the fatal
+      # line but register: keeps it - live-verified vs 2.21.6, issue
+      # #2556). Validate-reboot paths replace the dict wholesale, so only
+      # this branch stamps it - every returned dict below keeps exactly
+      # real's keys.
       reboot_started_at = Time.instant
+      reboot_start_stamp = Time.utc.to_s("%Y-%m-%dT%H:%M:%S.%6N+00:00")
       if issue_result && issue_result[:exit_code] != 0 && issue_result[:exit_code] != 255
         return JSON.parse({
           "changed"  => false,
@@ -1816,6 +1854,7 @@ module Krikri
           "failed"   => true,
           "msg"      => "Reboot command failed. Error was: '#{issue_result[:stdout].strip}, #{issue_result[:stderr].strip}'",
           "rebooted" => false,
+          "start"    => reboot_start_stamp,
         }.to_json)
       end
 
@@ -1921,13 +1960,14 @@ module Krikri
 
       # post_reboot_delay already elapsed above, inside Ansible's elapsed
       # window (its action plugin sleeps before validating, both after
-      # start).
+      # start). Real's validate_reboot result is exactly
+      # {rebooted, changed} (+ elapsed stamped by run()) - no msg key at
+      # all (issue #2556, live-verified); the old invented
+      # "Reboot complete" msg diverged on every successful reboot.
       JSON.parse({
         "changed"  => true,
         "elapsed"  => (Time.instant - reboot_started_at).total_seconds.to_i,
-        "failed"   => false,
         "rebooted" => true,
-        "msg"      => "Reboot complete",
       }.to_json)
     end
 
