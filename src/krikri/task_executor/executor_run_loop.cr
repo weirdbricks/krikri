@@ -4995,7 +4995,13 @@ module Krikri
       # skip applies from here - registration included, exactly where the
       # skip above would have done it.
       if task.unavailable_module && (gate_source = import_gate_source_for(task, vars_context))
-        result = execute_python_module(task, gate_source, substituted_params, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
+        # The gate stands in for a module whose client library is imported at
+        # MODULE level, so real fails on that import before AnsibleModule ever
+        # validates the task's arguments. Its own argument_spec is empty by
+        # design, so the task's params must not reach it - otherwise the
+        # shim's unsupported-parameter validation would fail the task with an
+        # argspec message instead of the family's missing-library text.
+        result = execute_python_module(task, gate_source, {} of String => String, exec_host, dispatch_vars, wire_vars, become, become_user, substituted_become_user, substituted_env, dispatch_timeout, substituted_become_flags, daemon_scope_for(host, exec_host), context_first: exec_host == host, become_method: substituted_become_method)
         if period = marker_task_timeout(result)
           return task_timeout_result(period)
         end

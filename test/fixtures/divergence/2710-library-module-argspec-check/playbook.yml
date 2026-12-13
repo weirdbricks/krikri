@@ -1,0 +1,9 @@
+---
+# Issue #2710: AnsibleModule validates before basic.py's check-mode gate, so
+# an unknown parameter still FAILS under --check instead of being skipped.
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - probelib:
+        bogus: 1
+      ignore_errors: true

@@ -1,0 +1,103 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [probelib] ****************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.
+Origin: <WORK>/playbook.yml:13:7
+
+11     # contact of the run, so real stamps the discovered-interpreter fact
+12     # and warning on the failure.
+13     - probelib:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"ansible_facts": {"discovered_interpreter_python": "/usr/bin/python3.13"}, "changed": false, "msg": "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text."}
+...ignoring
+
+TASK [probelib] ****************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "TEXT=ok [1]"
+}
+
+TASK [reqmod] ******************************************************************
+[ERROR]: Task failed: Module failed: missing required arguments: needed
+Origin: <WORK>/playbook.yml:25:7
+
+23
+24     # required: true omitted.
+25     - reqmod:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "missing required arguments: needed"}
+...ignoring
+
+TASK [choicemod] ***************************************************************
+[ERROR]: Task failed: Module failed: value of color must be one of: red, blue, got: green
+Origin: <WORK>/playbook.yml:29:7
+
+27
+28     # choices: an out-of-spec value.
+29     - choicemod:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "value of color must be one of: red, blue, got: green"}
+...ignoring
+
+TASK [choicemod] ***************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "COLOR=red"
+}
+
+TASK [intmod] ******************************************************************
+[ERROR]: Task failed: Module failed: argument 'num' is of type str and we were unable to convert to int: "'abc'" cannot be converted to an int
+Origin: <WORK>/playbook.yml:40:7
+
+38
+39     # Type conversion failure on an int param.
+40     - intmod:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "argument 'num' is of type str and we were unable to convert to int: \"'abc'\" cannot be converted to an int"}
+...ignoring
+
+TASK [defmod] ******************************************************************
+ok: [localhost]
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "NUM=5 FLAG=True NUMTYPE=int"
+}
+
+TASK [nologmod] ****************************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (nologmod) module: bogus. Supported parameters include: secret, text.
+Origin: <WORK>/playbook.yml:52:7
+
+50     # A no_log parameter beside the unknown one leaves the failure shape
+51     # alone (the message never echoes a value).
+52     - nologmod:
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (nologmod) module: bogus. Supported parameters include: secret, text."}
+...ignoring
+
+PLAY [localhost] ***************************************************************
+
+TASK [proberole : probelib] ****************************************************
+[ERROR]: Task failed: Module failed: Unsupported parameters for (probelib) module: bogus. Supported parameters include: text.
+Origin: <WORK>/roles/proberole/tasks/main.yml:1:3
+
+1 - probelib:
+    ^ column 3
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Unsupported parameters for (probelib) module: bogus. Supported parameters include: text."}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=12   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+
+[WARNING]: Host 'localhost' is using the discovered Python interpreter at '/usr/bin/python3.13', but future installation of another Python interpreter could cause a different interpreter to be discovered. See https://docs.ansible.com/ansible-core/2.21/reference_appendices/interpreter_discovery.html for more information.
