@@ -3320,6 +3320,21 @@ module Krikri
           if wrapped = Krikri.filter_plugin_type_error_message(cause)
             raise Krikri::FilterPluginError.new(wrapped, cause)
           end
+          # A filter that RAN and raised already carries real's plugin
+          # wrapper. When the hand-rolled chain does not implement that
+          # filter (batch, among others), retrying would report a
+          # different failure ("No filter named 'batch'." even though the
+          # filter ran) - so the wrapper must escape unchanged. A name the
+          # chain DOES implement keeps the fallback, whose own dispatch
+          # carries the failure's extra cause record (the default filter's
+          # rejected boolean argument).
+          if m = cause.match(/\AThe filter plugin '([^']+)' failed: /m)
+            name = m[1].sub(/\Aansible\.builtin\./, "")
+            unless FilterEngine::KNOWN_FILTER_NAMES.includes?(name)
+              detail = cause.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+              raise Krikri::FilterPluginError.new(cause, detail)
+            end
+          end
         end
         evaluate_with_filter_fallback(expr)
       rescue ex : Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError

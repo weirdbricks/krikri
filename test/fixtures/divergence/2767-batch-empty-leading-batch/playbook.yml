@@ -1,0 +1,48 @@
+---
+# Issue #2767: Jinja's do_batch compares len(tmp) with the linecount on every
+# item, so batch(0) emits the leading empty batch and then the whole input.
+# A negative or non-integer linecount never matches and leaves one batch.
+# Both the task argument and the .j2 template file shapes are pinned.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: batch zero size over empty input
+      ansible.builtin.debug:
+        msg: "{{ [] | batch(0) | list }}"
+
+    - name: batch zero size
+      ansible.builtin.debug:
+        msg: "{{ [1, 2] | batch(0) | list }}"
+
+    - name: batch negative size
+      ansible.builtin.debug:
+        msg: "{{ [1, 2] | batch(-1) | list }}"
+
+    - name: batch normal size
+      ansible.builtin.debug:
+        msg: "{{ [1, 2, 3] | batch(2) | list }}"
+
+    - name: batch missing size
+      ansible.builtin.debug:
+        msg: "{{ [1, 2, 3] | batch() | list }}"
+      ignore_errors: true
+
+    - name: batch string size
+      ansible.builtin.debug:
+        msg: "{{ [1, 2, 3] | batch('x') | list }}"
+
+    - name: template batch sizes
+      ansible.builtin.template:
+        src: batch.j2
+        dest: "{{ playbook_dir }}/batch.txt"
+
+    - name: show template batch sizes
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/batch.txt') }}"
+
+    - name: template batch missing size
+      ansible.builtin.template:
+        src: missing.j2
+        dest: "{{ playbook_dir }}/missing.txt"
+      ignore_errors: true
