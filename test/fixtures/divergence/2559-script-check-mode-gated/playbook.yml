@@ -1,0 +1,15 @@
+# Real's script action answers a passing creates: gate under check mode
+# with a bare dict(changed=True): the executor backfills failed:false, and
+# no msg or skipped key exists (issue #2559).
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Check mode with a passing creates gate
+      ansible.builtin.script:
+        cmd: files/noop.sh
+        creates: /nonexistent-krikri-2559/never-created
+      check_mode: true
+      register: gated_script
+    - name: Show the gated check-mode result
+      ansible.builtin.debug:
+        msg: "{{ gated_script | to_json }}"

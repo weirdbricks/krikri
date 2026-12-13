@@ -7,6 +7,7 @@ require "krikri-jinja/krikri_jinja"
 require "../jinja_host_context"
 require "../plugin_helpers/ansible_splitlines"
 require "../plugin_helpers/script_remote_staging"
+require "../plugin_helpers/script_command_line"
 require "../plugin_helpers/interpreter_probe"
 require "../plugin_helpers/python_pattern"
 require "../argument_spec_validation"
@@ -3739,10 +3740,23 @@ module Krikri
         cmd = Krikri.python_str_scalar(native)
       end
 
-      parts = cmd.strip.split(/\s+/, 2)
+      raw_cmd = cmd.strip
+      parts = begin
+        PluginHelpers::ScriptCommandLine.split(raw_cmd)
+      rescue PluginHelpers::ScriptCommandLine::NoClosingQuotation
+        # Python's shlex.split raises ValueError inside the action plugin,
+        # so real reports it as an uncaught controller exception rather
+        # than a loader lookup failure (issue #2559).
+        return Krikri.mark_failed_key_order(JSON.parse({
+          "changed"               => false,
+          "failed"                => true,
+          "msg"                   => "Task failed: No closing quotation",
+          "_ansible_error_detail" => "No closing quotation",
+          "_ansible_action_level" => true,
+        }.to_json), FAILED_KEY_ORDER_MSG_FIRST)
+      end
       local_path = parts[0]?
       return params if local_path.nil? || local_path.empty?
-      rest = parts[1]?
 
       resolved_local = resolve_script_path(local_path, task)
       unless resolved_local
@@ -3770,7 +3784,7 @@ module Krikri
       if PluginManager.local_connection?(host, vars_context, context_first: context_first)
         if staged = stage_script_local_copy(resolved_local, vars_context)
           resolved = params.dup
-          resolved["cmd"] = rest ? "#{staged[:file]} #{rest}" : staged[:file]
+          resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, staged[:file])
           resolved["__cleanup_after_script"] = "true"
           resolved["__script_tmp_dir"] = staged[:dir]
           return resolved
@@ -3779,7 +3793,7 @@ module Krikri
         # Staging failed - fall back to running the controller-side source
         # in place rather than inventing a transfer failure of our own.
         resolved = params.dup
-        resolved["cmd"] = rest ? "#{resolved_local} #{rest}" : resolved_local
+        resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, resolved_local)
         return resolved
       end
 
@@ -3814,7 +3828,7 @@ module Krikri
           )
 
           resolved = params.dup
-          resolved["cmd"] = rest ? "#{staged_file} #{rest}" : staged_file
+          resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, staged_file)
           resolved["__cleanup_after_script"] = "true"
           resolved["__script_tmp_dir"] = made
           resolved["__script_ssh_addr"] = conn.conn_host
@@ -3856,7 +3870,7 @@ module Krikri
       end
 
       resolved = params.dup
-      resolved["cmd"] = rest ? "#{remote_tmp} #{rest}" : remote_tmp
+      resolved["cmd"] = PluginHelpers::ScriptCommandLine.replace_path(raw_cmd, local_path, remote_tmp)
       resolved["__cleanup_after_script"] = "true"
       resolved
     end
