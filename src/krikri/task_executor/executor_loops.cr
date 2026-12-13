@@ -3486,6 +3486,22 @@ module Krikri
         aggregate["results"] = JSON::Any.new(results)
       else
         aggregate["results"] = JSON::Any.new(results)
+        # Real's build_loop_result extends the aggregate's `warnings` from
+        # every item's own list, exactly as it extends `deprecations`
+        # (ansible/_internal/_task.py's `_extend_warnings(item.warnings)`):
+        # item order, and WITHOUT deduping. A loop whose items warn with
+        # the same text therefore registers that text once per warning
+        # item, while the callback's Display dedupe still prints it once
+        # (live-verified vs 2.21.6, issue #2702: a two-item loop of a
+        # module that warns on every run registers
+        # [`same warning`, `same warning`] and prints one [WARNING] line);
+        # an item that warned not at all carries no `warnings` key, so a
+        # loop that never warned registers none either.
+        aggregate_warnings = [] of JSON::Any
+        results.each do |entry|
+          entry["warnings"]?.try(&.as_a?).try &.each { |warning| aggregate_warnings << warning }
+        end
+        aggregate["warnings"] = JSON::Any.new(aggregate_warnings) unless aggregate_warnings.empty?
         # Real's build_loop_result extends the aggregate's `deprecations`
         # from every item's own list, in item order and WITHOUT deduping
         # (ansible/_internal/_task.py's `_extend_deprecations(item.
