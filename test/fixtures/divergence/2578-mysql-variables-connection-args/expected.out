@@ -1,0 +1,126 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [config_file through an absolute $HOME that does not exist] ***************
+[ERROR]: Task failed: Module failed: unable to find <WORK>/home/missing-krikri.cnf. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:24:7
+
+22       login_password: s3cretpass
+23   tasks:
+24     - name: config_file through an absolute $HOME that does not exist
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find <WORK>/home/missing-krikri.cnf. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [config_file through ${HOME} naming an existing option file] **************
+[ERROR]: Task failed: Module failed: unable to connect to database, check login_user and login_password are correct or <WORK>/home/present.cnf has the credentials. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:31:7
+
+29       ignore_errors: true
+30
+31     - name: config_file through ${HOME} naming an existing option file
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to connect to database, check login_user and login_password are correct or <WORK>/home/present.cnf has the credentials. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [config_file with an undefined variable name is left verbatim] ************
+[ERROR]: Task failed: Module failed: unable to find $KRIKRI_UNDEFINED_CNF/x.cnf. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:38:7
+
+36       ignore_errors: true
+37
+38     - name: config_file with an undefined variable name is left verbatim
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find $KRIKRI_UNDEFINED_CNF/x.cnf. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [empty login_unix_socket keeps the TCP dial] ******************************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:45:7
+
+43       ignore_errors: true
+44
+45     - name: empty login_unix_socket keeps the TCP dial
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [empty login_host dials localhost] ****************************************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: (2003, "Can't connect to MySQL server on 'localhost' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:53:7
+
+51       ignore_errors: true
+52
+53     - name: empty login_host dials localhost
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: (2003, \"Can't connect to MySQL server on 'localhost' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+TASK [absent ca_cert fails while PyMySQL loads its TLS context] ****************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory
+Origin: <WORK>/playbook.yml:61:7
+
+59       ignore_errors: true
+60
+61     - name: absent ca_cert fails while PyMySQL loads its TLS context
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory"}
+...ignoring
+
+TASK [a directory as ca_cert is EISDIR, not a dial] ****************************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: [Errno 21] Is a directory
+Origin: <WORK>/playbook.yml:69:7
+
+67       ignore_errors: true
+68
+69     - name: a directory as ca_cert is EISDIR, not a dial
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: [Errno 21] Is a directory"}
+...ignoring
+
+TASK [absent client_cert (ssl_cert alias) fails the same way] ******************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory
+Origin: <WORK>/playbook.yml:77:7
+
+75       ignore_errors: true
+76
+77     - name: absent client_cert (ssl_cert alias) fails the same way
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory"}
+...ignoring
+
+TASK [absent ca_cert with connect_timeout 0 reports the file error] ************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory
+Origin: <WORK>/playbook.yml:87:7
+
+85     # PyMySQL opens the TLS material before its own connect_timeout range
+86     # check, so the file error wins over the range message here.
+87     - name: absent ca_cert with connect_timeout 0 reports the file error
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: [Errno 2] No such file or directory"}
+...ignoring
+
+TASK [a lone client_key is never opened, so the dial happens] ******************
+[ERROR]: Task failed: Module failed: unable to find /nonexistent/krikri.cnf. Exception message: (2003, "Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)")
+Origin: <WORK>/playbook.yml:96:7
+
+94       ignore_errors: true
+95
+96     - name: a lone client_key is never opened, so the dial happens
+         ^ column 7
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "unable to find /nonexistent/krikri.cnf. Exception message: (2003, \"Can't connect to MySQL server on '127.0.0.1' ([Errno 111] Connection refused)\")"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=10   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=10  
+

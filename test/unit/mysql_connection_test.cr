@@ -858,4 +858,92 @@ describe Krikri::PluginHelpers::MysqlConnection do
       detail.must_equal(%((2003, "Can't connect to MySQL server on 'localhost' ([Errno -8] Servname not supported for ai_socktype)")))
     end
   end
+
+  # Ansible's path-type params go through
+  # os.path.expanduser(os.path.expandvars(...)), and PyMySQL's own option
+  # file reader tests the values it gets with Python truthiness. These pin
+  # the shapes live-verified against ansible-core 2.21.6 / ansible.mysql
+  # 5.2.0 (issue #2578's mysql_variables review).
+  describe ".expand_path" do
+    it "expands $VAR and ${VAR} from the environment, then a leading tilde" do
+      PluginSpecHelper::ENV_MUTEX.synchronize do
+        original_home = ENV["HOME"]?
+        original_var = ENV["KRIKRI_MYSQL_PATH_TEST"]?
+        ENV["HOME"] = "/spec/home"
+        ENV["KRIKRI_MYSQL_PATH_TEST"] = "/spec/var"
+        begin
+          Krikri::PluginHelpers::MysqlConnection.expand_path("$HOME/my.cnf").must_equal("/spec/home/my.cnf")
+          Krikri::PluginHelpers::MysqlConnection.expand_path("${KRIKRI_MYSQL_PATH_TEST}/x.cnf").must_equal("/spec/var/x.cnf")
+          Krikri::PluginHelpers::MysqlConnection.expand_path("~/my.cnf").must_equal("/spec/home/my.cnf")
+          # An undefined name is left verbatim, like os.path.expandvars.
+          Krikri::PluginHelpers::MysqlConnection.expand_path("$KRIKRI_UNSET_XYZ/x").must_equal("$KRIKRI_UNSET_XYZ/x")
+        ensure
+          ENV["HOME"] = original_home if original_home
+          if original_var
+            ENV["KRIKRI_MYSQL_PATH_TEST"] = original_var
+          else
+            ENV.delete("KRIKRI_MYSQL_PATH_TEST")
+          end
+        end
+      end
+    end
+  end
+
+  describe "Python truthiness for empty connection params" do
+    EMPTY_DEFS = {user: nil, password: nil, socket: nil}
+
+    it "treats an empty login_unix_socket as no socket (it falls through to the host/port)" do
+      Krikri::PluginHelpers::MysqlConnection.resolve_socket("", "127.0.0.1", EMPTY_DEFS)
+        .must_be_nil
+    end
+
+    it "lets an empty login_unix_socket fall back to the option file's socket" do
+      defs = {user: "root", password: "pw", socket: "/mycnf.sock"}
+      Krikri::PluginHelpers::MysqlConnection.resolve_socket("", nil, defs, exists: ->(_p : String) { true })
+        .must_equal("/mycnf.sock")
+    end
+
+    it "dials localhost for an empty login_host (PyMySQL's `host or 'localhost'`)" do
+      Krikri::PluginHelpers::MysqlConnection.build_uri(host: "").must_include("@localhost:3306")
+    end
+
+    it "lets empty login_user/login_password fall back to the option file" do
+      dir = PluginSpecHelper.tmp_path("mysql-empty-credentials")
+      Dir.mkdir_p(dir)
+      path = File.join(dir, "my.cnf")
+      File.write(path, "[client]\nuser=cnfuser\npassword=cnfpass\n")
+
+      uri = Krikri::PluginHelpers::MysqlConnection.build_uri(
+        host: "db.example.com", user: "", password: "", config_file: path)
+      uri.must_include("mysql://cnfuser:cnfpass@db.example.com")
+    end
+  end
+
+  describe ".tls_file_error" do
+    it "reports PyMySQL's OSError text for a missing ca or client cert" do
+      tls = Krikri::PluginHelpers::MysqlConnection::TlsOptions.new("verify-identity", "/nonexistent/ca.pem")
+      Krikri::PluginHelpers::MysqlConnection.tls_file_error(tls)
+        .must_equal("[Errno 2] No such file or directory")
+
+      tls = Krikri::PluginHelpers::MysqlConnection::TlsOptions.new("required", nil, "/nonexistent/cert.pem")
+      Krikri::PluginHelpers::MysqlConnection.tls_file_error(tls)
+        .must_equal("[Errno 2] No such file or directory")
+    end
+
+    it "reports a directory ca as EISDIR, the way ssl's parser reports it" do
+      tls = Krikri::PluginHelpers::MysqlConnection::TlsOptions.new("verify-identity", "/tmp")
+      Krikri::PluginHelpers::MysqlConnection.tls_file_error(tls)
+        .must_equal("[Errno 21] Is a directory")
+    end
+
+    it "never opens a lone client_key (PyMySQL only loads it alongside a cert)" do
+      tls = Krikri::PluginHelpers::MysqlConnection::TlsOptions.new("required", nil, nil, "/nonexistent/key.pem")
+      Krikri::PluginHelpers::MysqlConnection.tls_file_error(tls).must_be_nil
+    end
+
+    it "returns nil when there is no TLS material to open" do
+      Krikri::PluginHelpers::MysqlConnection.tls_file_error(
+        Krikri::PluginHelpers::MysqlConnection::TlsOptions.new).must_be_nil
+    end
+  end
 end
