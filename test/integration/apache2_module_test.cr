@@ -239,7 +239,12 @@ describe "apache2_module plugin" do
     result["msg"].as_s.must_include("Error executing")
   end
 
-  it "absorbs a broken config with ignore_configcheck and falls back to a2enmod's own wording" do
+  # Real _set_state re-checks with a second apache2ctl -M even under
+  # ignore_configcheck; a config still broken for another reason fails
+  # the task, and the warning both probes raise is collected once
+  # (issue #2581). The fake a2enmod successfully enables mpm_foo, so the
+  # failure is purely the post-change -M still failing.
+  it "fails when the post-change apache2ctl -M still cannot confirm the module" do
     file = modules_path("apache2-ignore-configcheck.txt")
     write_modules_file(file, [" status_module (shared)"])
 
@@ -249,9 +254,125 @@ describe "apache2_module plugin" do
       "_environment"       => env_for(file, {"FAKE_CONFIG_BROKEN" => "1"}),
     })
 
-    falsey?(result["failed"]?.try(&.as_bool)).must_equal(true)
-    result["changed"].as_bool.must_equal(true)
+    result["failed"].as_bool.must_equal(true)
+    result["changed"].as_bool.must_equal(false)
+    result["msg"].as_s.must_include("Failed to set module mpm_foo to enabled:")
     warnings = result["warnings"].as_a.map(&.as_s)
-    warnings.must_include("No MPM module loaded! apache2 reload AND other module actions will fail if no MPM module is loaded immediately.")
+    warnings.must_equal(["No MPM module loaded! apache2 reload AND other module actions will fail if no MPM module is loaded immediately."])
+  end
+
+  # warn_mpm_absent is a true silencer: real skips the warning entirely
+  # for an mpm_ module's AH00534, rather than substituting the generic
+  # "Error executing ..." text (issue #2581).
+  it "suppresses the mpm warning under warn_mpm_absent: false" do
+    file = modules_path("apache2-warn-mpm-off.txt")
+    write_modules_file(file, [" status_module (shared)"])
+
+    result = PluginSpecHelper.run("apache2_module", {
+      "name"               => "mpm_foo",
+      "ignore_configcheck" => "true",
+      "warn_mpm_absent"    => "false",
+      "_environment"       => env_for(file, {"FAKE_CONFIG_BROKEN" => "1"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Failed to set module mpm_foo to enabled:")
+    result["warnings"]?.must_be_nil
+  end
+
+  # warn_mpm_absent only gates the AH00534-on-mpm_ warning; any other
+  # broken-config warning still rides along.
+  it "warns about a broken config for a non-mpm module even with warn_mpm_absent: false" do
+    file = modules_path("apache2-warn-non-mpm-off.txt")
+    write_modules_file(file, [" status_module (shared)"])
+
+    result = PluginSpecHelper.run("apache2_module", {
+      "name"               => "rewrite",
+      "ignore_configcheck" => "true",
+      "warn_mpm_absent"    => "false",
+      "_environment"       => env_for(file, {"FAKE_CONFIG_BROKEN" => "1"}),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    warnings = result["warnings"].as_a.map(&.as_s)
+    warnings.size.must_equal(1)
+    warnings.first.must_include("Error executing")
+  end
+
+  # Real's `if not identifier:` is Python truthiness: a whitespace-only
+  # identifier is kept verbatim (Crystal's String#presence would drop it),
+  # so the guessed name must not replace it (issue #2581).
+  it "keeps a whitespace-only identifier verbatim" do
+    file = modules_path("apache2-whitespace-identifier.txt")
+    write_modules_file(file, [" rewrite_module (shared)"])
+
+    result = PluginSpecHelper.run("apache2_module", {
+      "name"         => "rewrite",
+      "identifier"   => "   ",
+      "_environment" => env_for(file),
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("Maybe the module identifier (   ) was guessed incorrectly.")
+  end
+
+  # Real 12.5.0's AnsibleModule._check_locale leaves the module process
+  # locale alone for run_command children; only 13.5.1 forces
+  # LANGUAGE/LC_ALL=C per command. The plugin must not carry that
+  # export, or an a2mod wrapper's own localized output differs.
+  it "does not force LANGUAGE/LC_ALL on the a2mod command" do
+    file = modules_path("apache2-locale.txt")
+    write_modules_file(file, [" status_module (shared)"])
+
+    env_dir = PluginSpecHelper.tmp_path("apache2-locale-bin")
+    Dir.mkdir_p(env_dir)
+    File.write(File.join(env_dir, "a2enmod"), <<-'SCRIPT')
+    #!/bin/sh
+    echo "ENV-LANGUAGE=[$LANGUAGE] ENV-LC_ALL=[$LC_ALL]"
+    exit 0
+    SCRIPT
+    File.chmod(File.join(env_dir, "a2enmod"), 0o755)
+
+    env = {
+      "PATH"              => "#{env_dir}:#{fake_bin_dir}:/usr/bin:/bin",
+      "FAKE_MODULES_FILE" => file,
+      "LANGUAGE"          => "inherited",
+      "LC_ALL"            => "C",
+    }.to_json
+
+    result = PluginSpecHelper.run("apache2_module", {
+      "name"         => "rewrite",
+      "_environment" => env,
+    })
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_include("ENV-LANGUAGE=[inherited] ENV-LC_ALL=[C]")
+  end
+
+  # Real get_bin_path skips empty $PATH fields; `command -v` treats one
+  # as the cwd. With an empty field first, apache2ctl in another PATH
+  # dir, and the only a2enmod in the process cwd, real reports a2enmod
+  # not found instead of running the cwd decoy (issue #2581).
+  it "does not treat an empty PATH field as the current directory" do
+    file = modules_path("apache2-empty-path-field.txt")
+    write_modules_file(file, [" status_module (shared)"])
+
+    ctl_dir = PluginSpecHelper.tmp_path("apache2-empty-path-ctl")
+    Dir.mkdir_p(ctl_dir)
+    File.write(File.join(ctl_dir, "apache2ctl"), File.read(File.join(fake_bin_dir, "apache2ctl")))
+    File.chmod(File.join(ctl_dir, "apache2ctl"), 0o755)
+
+    cwd_dir = PluginSpecHelper.tmp_path("apache2-empty-path-cwd")
+    Dir.mkdir_p(cwd_dir)
+    File.write(File.join(cwd_dir, "a2enmod"), "#!/bin/sh\necho 'cwd decoy ran'\nexit 0\n")
+    File.chmod(File.join(cwd_dir, "a2enmod"), 0o755)
+
+    result = PluginSpecHelper.run("apache2_module", {
+      "name"         => "rewrite",
+      "_environment" => %({"PATH": ":#{ctl_dir}:/usr/bin:/bin", "FAKE_MODULES_FILE": "#{file}"}),
+    }, chdir: cwd_dir)
+
+    result["failed"].as_bool.must_equal(true)
+    result["msg"].as_s.must_equal("a2enmod not found. Perhaps this system does not use a2enmod to manage apache")
   end
 end
