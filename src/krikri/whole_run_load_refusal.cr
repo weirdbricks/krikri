@@ -30,6 +30,7 @@ module Krikri
       case ex
       when ConflictingActionStatementsError,
            InvalidTaskAttributeError,
+           InvalidPlayAttributeError,
            MetaActionTypeError,
            PlaybookParser::InvalidIncludeAttributeError,
            IncludeDirectiveError,
@@ -75,6 +76,7 @@ module Krikri
       case ex
       when ConflictingActionStatementsError             then ex.render
       when InvalidTaskAttributeError                    then ex.render
+      when InvalidPlayAttributeError                    then ex.render
       when MetaActionTypeError                          then ex.render
       when PlaybookParser::InvalidIncludeAttributeError then ex.render
       when IncludeDirectiveError                        then ex.render
