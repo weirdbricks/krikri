@@ -1,0 +1,76 @@
+---
+# Issue #2735: ansible.builtin.b64decode is base64.b64decode(validate=False).
+# Characters outside the alphabet are discarded rather than rejected, '=' is
+# ignored except as a measure of trailing padding, and only a malformed
+# remainder raises binascii's "Incorrect padding". Both the task argument and
+# the .j2 template file paths are pinned, including the two error shapes.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: b64decode discards punctuation
+      ansible.builtin.debug:
+        msg: "{{ bang | b64decode }}"
+
+    - name: b64decode whitespace leaves an incomplete quad
+      ansible.builtin.debug:
+        msg: "{{ spaced | b64decode }}"
+      ignore_errors: true
+
+    - name: b64decode discards a newline
+      ansible.builtin.debug:
+        msg: "{{ newline | b64decode }}"
+
+    - name: b64decode ignores surplus padding
+      ansible.builtin.debug:
+        msg: "{{ padded | b64decode }}"
+
+    - name: b64decode accepts a single trailing pad on a full quad
+      ansible.builtin.debug:
+        msg: "{{ pad_one | b64decode }}"
+
+    - name: b64decode rejects an unpadded short quad
+      ansible.builtin.debug:
+        msg: "{{ short | b64decode }}"
+      ignore_errors: true
+
+    - name: b64decode discards the url-safe alphabet
+      ansible.builtin.debug:
+        msg: "{{ urlsafe | b64decode }}"
+
+    - name: b64decode and b64encode round trip
+      ansible.builtin.debug:
+        msg: "{{ roundtrip | b64decode | b64encode }}"
+
+    - name: b64decode non-string integer
+      ansible.builtin.debug:
+        msg: "{{ 123 | b64decode }}"
+      ignore_errors: true
+
+    - name: b64decode non-string list
+      ansible.builtin.debug:
+        msg: "{{ [1, 2] | b64decode }}"
+      ignore_errors: true
+
+    - name: template b64decode success shapes
+      ansible.builtin.template:
+        src: success.j2
+        dest: "{{ playbook_dir }}/success.txt"
+
+    - name: show template b64decode success shapes
+      ansible.builtin.debug:
+        msg: "{{ lookup('file', playbook_dir ~ '/success.txt') }}"
+
+    - name: template b64decode incomplete quad
+      ansible.builtin.template:
+        src: spaced.j2
+        dest: "{{ playbook_dir }}/spaced.txt"
+      ignore_errors: true
+
+    - name: template b64decode assert padding
+      ansible.builtin.template:
+        src: short.j2
+        dest: "{{ playbook_dir }}/short.txt"
+      ignore_errors: true

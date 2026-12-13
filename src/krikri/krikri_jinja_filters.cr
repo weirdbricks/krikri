@@ -1193,7 +1193,6 @@ module Krikri
       }
       {
         "b64encode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64encode(s) },
-        "b64decode"       => ->(s : String) { VariableSubstitutor::FilterCore.b64decode(s) },
         "urldecode"       => ->(s : String) { VariableSubstitutor::FilterCore.urldecode(s) },
         "normpath"        => ->(s : String) { VariableSubstitutor::FilterCore.normpath(s) },
         "basename"        => ->(s : String) { VariableSubstitutor::FilterCore.basename(s) },
@@ -1217,6 +1216,18 @@ module Krikri
           KrikriJinja.register_default_json_filter(name) do |value, _args, _kwargs|
             JSON::Any.new(handler.call(value.to_s))
           end
+        end
+      end
+
+      # b64decode's binascii failures are the whole plugin stanza real
+      # prints, including the discarded-character success path that no
+      # other filter's String handler needs to name.
+      KrikriJinja.register_default_json_filter("b64decode") do |value, _args, _kwargs|
+        begin
+          JSON::Any.new(VariableSubstitutor::FilterCore.b64decode(py_str(value)))
+        rescue ex
+          raise KrikriJinja::TemplateError.new(
+            PluginFailure.message("filter", "ansible.builtin.b64decode", ex.message || ""), 0)
         end
       end
 

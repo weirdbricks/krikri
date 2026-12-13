@@ -588,16 +588,77 @@ module Krikri
         raise "badly formed hexadecimal UUID string: #{namespace}"
       end
 
-      # b64encode/b64decode - standard base64 (not urlsafe). b64decode
-      # raises on invalid input (Ansible does too).
+      # b64encode/b64decode - standard base64 (not urlsafe).
+      #
+      # Ansible's b64decode is `base64.b64decode(validate=False)`: every
+      # byte outside the base64 alphabet (whitespace, punctuation, the
+      # url-safe '-'/'_' included) is discarded, and '=' does not end the
+      # quad it appears in - binascii only consults the trailing run to
+      # know whether a short final quad is complete. Crystal's decoder
+      # rejects the foreign bytes and decodes a short final quad without
+      # padding, so it cannot be used directly. The two failure wordings
+      # are binascii's own, raised as-is so the caller's plugin wrapper
+      # reads like real's.
       def self.b64encode(s : String) : String
         Base64.strict_encode(s)
       end
 
       def self.b64decode(s : String) : String
-        Base64.decode_string(s)
-      rescue
-        raise "b64decode: invalid base64 input"
+        values = [] of Int32
+        trailing_pads = 0
+        s.each_byte do |byte|
+          if value = b64decode_value(byte)
+            values << value
+            trailing_pads = 0
+          elsif byte == '='.ord
+            trailing_pads += 1
+          end
+          # Everything else is ignored, exactly like binascii.a2b_base64.
+        end
+
+        count = values.size
+        case count % 4
+        when 1
+          raise "Invalid base64-encoded string: number of data characters (#{count}) " \
+                "cannot be 1 more than a multiple of 4"
+        when 2
+          raise "Incorrect padding" if trailing_pads < 2
+        when 3
+          raise "Incorrect padding" if trailing_pads < 1
+        end
+
+        bytes = Bytes.new(count * 3 // 4)
+        input = 0
+        output = 0
+        while input + 4 <= count
+          v = (values[input] << 18) | (values[input + 1] << 12) |
+              (values[input + 2] << 6) | values[input + 3]
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+          bytes[output + 1] = ((v >> 8) & 0xff).to_u8
+          bytes[output + 2] = (v & 0xff).to_u8
+          input += 4
+          output += 3
+        end
+        case count - input
+        when 2
+          v = (values[input] << 18) | (values[input + 1] << 12)
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+        when 3
+          v = (values[input] << 18) | (values[input + 1] << 12) | (values[input + 2] << 6)
+          bytes[output] = ((v >> 16) & 0xff).to_u8
+          bytes[output + 1] = ((v >> 8) & 0xff).to_u8
+        end
+        String.new(bytes)
+      end
+
+      private def self.b64decode_value(byte : UInt8) : Int32?
+        case byte
+        when 'A'.ord.to_u8..'Z'.ord.to_u8 then byte.to_i32 - 'A'.ord
+        when 'a'.ord.to_u8..'z'.ord.to_u8 then byte.to_i32 - 'a'.ord + 26
+        when '0'.ord.to_u8..'9'.ord.to_u8 then byte.to_i32 - '0'.ord + 52
+        when '+'.ord.to_u8                then 62
+        when '/'.ord.to_u8                then 63
+        end
       end
 
       # from_json() - parses a JSON string into a real structure;

@@ -1,0 +1,8 @@
+bang: '!!!'
+spaced: 'a b c'
+newline: "YWJj\n"
+padded: 'YWJj===='
+pad_one: 'YWJj='
+short: 'YWJ'
+urlsafe: '-_'
+roundtrip: 'YWJj'

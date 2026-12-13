@@ -1,0 +1,218 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [b64decode discards punctuation] ******************************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [b64decode whitespace leaves an incomplete quad] **************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:17:7
+
+15         msg: "{{ bang | b64decode }}"
+16
+17     - name: b64decode whitespace leaves an incomplete quad
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:18:7
+
+16
+17     - name: b64decode whitespace leaves an incomplete quad
+18       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:19:14
+
+17     - name: b64decode whitespace leaves an incomplete quad
+18       ansible.builtin.debug:
+19         msg: "{{ spaced | b64decode }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+TASK [b64decode discards a newline] ********************************************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+TASK [b64decode ignores surplus padding] ***************************************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+TASK [b64decode accepts a single trailing pad on a full quad] ******************
+ok: [localhost] => {
+    "msg": "abc"
+}
+
+TASK [b64decode rejects an unpadded short quad] ********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:34:7
+
+32         msg: "{{ pad_one | b64decode }}"
+33
+34     - name: b64decode rejects an unpadded short quad
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:35:7
+
+33
+34     - name: b64decode rejects an unpadded short quad
+35       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:36:14
+
+34     - name: b64decode rejects an unpadded short quad
+35       ansible.builtin.debug:
+36         msg: "{{ short | b64decode }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+TASK [b64decode discards the url-safe alphabet] ********************************
+ok: [localhost] => {
+    "msg": ""
+}
+
+TASK [b64decode and b64encode round trip] **************************************
+ok: [localhost] => {
+    "msg": "YWJj"
+}
+
+TASK [b64decode non-string integer] ********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:47:7
+
+45         msg: "{{ roundtrip | b64decode | b64encode }}"
+46
+47     - name: b64decode non-string integer
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:48:7
+
+46
+47     - name: b64decode non-string integer
+48       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:49:14
+
+47     - name: b64decode non-string integer
+48       ansible.builtin.debug:
+49         msg: "{{ 123 | b64decode }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+TASK [b64decode non-string list] ***********************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:52:7
+
+50       ignore_errors: true
+51
+52     - name: b64decode non-string list
+         ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:53:7
+
+51
+52     - name: b64decode non-string list
+53       ansible.builtin.debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/playbook.yml:54:14
+
+52     - name: b64decode non-string list
+53       ansible.builtin.debug:
+54         msg: "{{ [1, 2] | b64decode }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+TASK [template b64decode success shapes] ***************************************
+changed: [localhost]
+
+TASK [show template b64decode success shapes] **********************************
+ok: [localhost] => {
+    "msg": "bang=[]\nnewline=[abc]\npadded=[abc]\npad_one=[abc]\nurlsafe=[]\nroundtrip=[YWJj]"
+}
+
+TASK [template b64decode incomplete quad] **************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:66:7
+
+64         msg: "{{ lookup('file', playbook_dir ~ '/success.txt') }}"
+65
+66     - name: template b64decode incomplete quad
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/templates/spaced.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+TASK [template b64decode assert padding] ***************************************
+[ERROR]: Task failed: The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+
+Task failed.
+Origin: <WORK>/playbook.yml:72:7
+
+70       ignore_errors: true
+71
+72     - name: template b64decode assert padding
+         ^ column 7
+
+<<< caused by >>>
+
+The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding
+Origin: <WORK>/templates/short.j2
+
+fatal: [localhost]: FAILED! => {"changed": false, "msg": "Task failed: The filter plugin 'ansible.builtin.b64decode' failed: Incorrect padding"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=14   changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=6   
+
