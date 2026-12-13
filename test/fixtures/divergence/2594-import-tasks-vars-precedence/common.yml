@@ -1,0 +1,14 @@
+- block:
+    - debug:
+        msg: "block v={{ v }} x={{ x }}"
+  vars:
+    v: block
+- debug:
+    msg: "child v={{ v }} w={{ w }} x={{ x }}"
+  vars:
+    v: child
+    w: childw
+- set_fact:
+    y: "{{ v }}"
+- debug:
+    var: y

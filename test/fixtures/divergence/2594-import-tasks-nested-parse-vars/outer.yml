@@ -1,0 +1,2 @@
+- name: outer
+  import_tasks: "{{ f }}.yml"

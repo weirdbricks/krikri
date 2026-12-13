@@ -32,6 +32,7 @@ module Krikri
            InvalidTaskAttributeError,
            MetaActionTypeError,
            PlaybookParser::InvalidIncludeAttributeError,
+           IncludeDirectiveError,
            PlaybookParser::NonDictVarsError,
            PlaybookParser::LoopControlError,
            RoleVarsNotDictError,
@@ -76,6 +77,7 @@ module Krikri
       when InvalidTaskAttributeError                    then ex.render
       when MetaActionTypeError                          then ex.render
       when PlaybookParser::InvalidIncludeAttributeError then ex.render
+      when IncludeDirectiveError                        then ex.render
       when PlaybookParser::NonDictVarsError             then ex.render
       when PlaybookParser::LoopControlError             then ex.render
       when RoleVarsNotDictError                         then ex.render
