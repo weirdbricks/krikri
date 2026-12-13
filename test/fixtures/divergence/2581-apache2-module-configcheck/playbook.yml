@@ -1,0 +1,102 @@
+# community.general.apache2_module's second apache2ctl -M still decides
+# success: a config that stays broken for an unrelated reason fails the
+# task even under ignore_configcheck (issue #2581). The empty-$PATH-field
+# task pins get_bin_path's search order, which a shell's `command -v` does
+# not reproduce.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    mods: "{{ playbook_dir }}/mods.txt"
+  tasks:
+    - name: seed the loaded-module list
+      ansible.builtin.copy:
+        content: "Loaded Modules:\n core_module (static)\n so_module (static)\n watchdog_module (static)\n status_module (shared)\n"
+        dest: "{{ mods }}"
+
+    - name: enable headers
+      community.general.apache2_module:
+        name: headers
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+      register: enabled
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "enabled={{ enabled }}"
+
+    - name: enabling headers again is a no-op
+      community.general.apache2_module:
+        name: headers
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+      register: noop
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "noop={{ noop }}"
+
+    - name: a whitespace-only identifier is kept verbatim, not guessed over
+      community.general.apache2_module:
+        name: headers
+        identifier: "   "
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+      register: ws_identifier
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "ws_identifier={{ ws_identifier }}"
+
+    - name: broken config with ignore_configcheck still fails when the second -M cannot confirm
+      community.general.apache2_module:
+        name: mpm_worker
+        ignore_configcheck: true
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+        FAKE_CONFIG_BROKEN: "1"
+      register: still_broken
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "still_broken={{ still_broken }}"
+
+    - name: warn_mpm_absent false silences the AH00534 warning on a failing second -M
+      community.general.apache2_module:
+        name: mpm_event
+        ignore_configcheck: true
+        warn_mpm_absent: false
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+        FAKE_CONFIG_BROKEN: "1"
+      register: warn_off
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "warn_off={{ warn_off }}"
+
+    - name: no-op absent on a broken config warns nothing with warn_mpm_absent false
+      community.general.apache2_module:
+        name: mpm_prefork
+        state: absent
+        ignore_configcheck: true
+        warn_mpm_absent: false
+      environment:
+        PATH: "{{ playbook_dir }}/pathbin:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+        FAKE_CONFIG_BROKEN: "1"
+      register: absent_noop
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "absent_noop={{ absent_noop }}"
+
+    - name: empty PATH field is not the cwd for an a2mod lookup
+      community.general.apache2_module:
+        name: rewrite
+      environment:
+        PATH: ":{{ playbook_dir }}/pathbin-noa2mod:/usr/bin:/bin"
+        MODS_FILE: "{{ mods }}"
+      register: empty_field
+      ignore_errors: true
+    - ansible.builtin.debug:
+        msg: "empty_field={{ empty_field }}"
