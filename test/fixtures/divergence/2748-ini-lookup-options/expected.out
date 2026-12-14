@@ -1,0 +1,150 @@
+
+PLAY [localhost] ***************************************************************
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "basic: two"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "default: dflt"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "nodefault: []"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "case-folded: two"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "inline-case-ignored: two"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "re-join: two,42,yes"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "re-query: ['two', '42', 'yes']"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "re-nomatch: []"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "allow-no-value: 1"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "encoding: two"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "multi: two,42"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "case-sensitive: []"
+}
+
+TASK [debug] *******************************************************************
+ok: [localhost] => {
+    "msg": "properties: 1"
+}
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: Invalid value 'integer' for config 'type' for 'ini' lookup plugin.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:30:7
+
+28     - debug:
+29         msg: "properties: {{ lookup('ini', 'a', section='s', file='props.properties', type='properties') }}"
+30     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'ini' failed.
+Origin: <WORK>/playbook.yml:31:14
+
+29         msg: "properties: {{ lookup('ini', 'a', section='s', file='props.properties', type='properties') }}"
+30     - debug:
+31         msg: "invalid-type: {{ lookup('ini', 'num section=s file=valid.ini type=integer') }}"
+                ^ column 14
+
+<<< caused by >>>
+
+Invalid value 'integer' for config 'type' for 'ini' lookup plugin. Valid values are: ini, properties
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: Invalid value 'integer' for config 'type' for 'ini' lookup plugin."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'nope' in 'valid.ini'.
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:33:7
+
+31         msg: "invalid-type: {{ lookup('ini', 'num section=s file=valid.ini type=integer') }}"
+32       ignore_errors: true
+33     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'nope' in 'valid.ini'.
+Origin: <WORK>/playbook.yml:34:14
+
+32       ignore_errors: true
+33     - debug:
+34         msg: "missing-section: {{ lookup('ini', 'k section=nope file=valid.ini') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: No section 'nope' in 'valid.ini'."}
+...ignoring
+
+TASK [debug] *******************************************************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: File contains no section headers.
+file: '<???>', line: 1
+'k1=one\n'
+
+Task failed: Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:36:7
+
+34         msg: "missing-section: {{ lookup('ini', 'k section=nope file=valid.ini') }}"
+35       ignore_errors: true
+36     - debug:
+         ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The lookup plugin 'ini' failed: File contains no section headers.
+file: '<???>', line: 1
+'k1=one\n'
+Origin: <WORK>/playbook.yml:37:14
+
+35       ignore_errors: true
+36     - debug:
+37         msg: "no-section: {{ lookup('ini', 'k1 file=d.ini') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The lookup plugin 'ini' failed: File contains no section headers.\nfile: '<???>', line: 1\n'k1=one\\n'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=15   changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=2   
+

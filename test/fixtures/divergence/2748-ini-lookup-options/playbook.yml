@@ -1,0 +1,37 @@
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    - debug:
+        msg: "basic: {{ lookup('ini', 'k2 section=s file=valid.ini') }}"
+    - debug:
+        msg: "default: {{ lookup('ini', 'missing section=s file=valid.ini default=dflt') }}"
+    - debug:
+        msg: "nodefault: [{{ lookup('ini', 'missing section=s file=valid.ini') }}]"
+    - debug:
+        msg: "case-folded: {{ lookup('ini', 'K2 section=s file=valid.ini') }}"
+    - debug:
+        msg: "inline-case-ignored: {{ lookup('ini', 'K2 section=s file=valid.ini case_sensitive=true') }}"
+    - debug:
+        msg: "re-join: {{ lookup('ini', '.*', section='s', file='valid.ini', re=true) }}"
+    - debug:
+        msg: "re-query: {{ query('ini', '.*', section='s', file='valid.ini', re=true) }}"
+    - debug:
+        msg: "re-nomatch: {{ lookup('ini', 'nope section=s file=valid.ini re=true') }}"
+    - debug:
+        msg: "allow-no-value: {{ lookup('ini', 'k', section='s', file='nv.ini', allow_no_value=True) }}"
+    - debug:
+        msg: "encoding: {{ lookup('ini', 'k2 section=s file=valid.ini encoding=utf-8') }}"
+    - debug:
+        msg: "multi: {{ lookup('ini', 'k2 section=s file=valid.ini', 'num section=s file=valid.ini') }}"
+    - debug:
+        msg: "case-sensitive: [{{ lookup('ini', 'K2 section=s file=valid.ini', case_sensitive=True) }}]"
+    - debug:
+        msg: "properties: {{ lookup('ini', 'a', section='s', file='props.properties', type='properties') }}"
+    - debug:
+        msg: "invalid-type: {{ lookup('ini', 'num section=s file=valid.ini type=integer') }}"
+      ignore_errors: true
+    - debug:
+        msg: "missing-section: {{ lookup('ini', 'k section=nope file=valid.ini') }}"
+      ignore_errors: true
+    - debug:
+        msg: "no-section: {{ lookup('ini', 'k1 file=d.ini') }}"
