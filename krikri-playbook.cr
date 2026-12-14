@@ -622,13 +622,13 @@ begin
     parser.on("-T SECONDS", "--timeout=SECONDS", "Connection timeout in seconds (default 10), applied to ssh as ConnectTimeout; aws_ssm connections take their timeout from ansible_aws_ssm_timeout instead") do |tval|
       Krikri::CliOptions.timeout = tval.to_i? || 10
     end
-    parser.on("--ssh-common-args=ARGS", "Extra arguments appended to every ssh invocation") do |aval|
+    parser.on("--ssh-common-args=ARGS", "Extra arguments appended to every ssh and scp invocation") do |aval|
       Krikri::CliOptions.ssh_common_args = aval
     end
-    parser.on("--ssh-extra-args=ARGS", "Extra arguments appended to every ssh invocation") do |aval|
+    parser.on("--ssh-extra-args=ARGS", "Extra arguments appended to every ssh invocation only") do |aval|
       Krikri::CliOptions.ssh_extra_args = aval
     end
-    parser.on("--scp-extra-args=ARGS", "Accepted for compatibility; this engine does not shell out to scp") do |aval|
+    parser.on("--scp-extra-args=ARGS", "Extra arguments appended to every scp invocation, on top of --ssh-common-args") do |aval|
       Krikri::CliOptions.scp_extra_args = aval
     end
     parser.on("--sftp-extra-args=ARGS", "Accepted for compatibility; this engine does not shell out to sftp") do |aval|
