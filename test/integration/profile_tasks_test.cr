@@ -15,15 +15,34 @@ private BINARY       = File.join(PROJECT_ROOT, "bin", "krikri-playbook")
 
 raise "bin/krikri-playbook and bin/plugins/ missing - run ./build.sh first" unless File.exists?(BINARY) && Dir.exists?(File.join(PROJECT_ROOT, "bin", "plugins"))
 
-private def run_playbook(playbook_body : String, env_overrides : Hash(String, String) = {} of String => String, args : Array(String) = [] of String) : {Process::Status, String}
+private def run_playbook(playbook_body : String, env_overrides : Hash(String, String) = {} of String => String, args : Array(String) = [] of String, with_profile_tasks : Bool = true) : {Process::Status, String}
   path = PluginSpecHelper.tmp_path("playbook.yml")
   File.write(path, playbook_body)
+  install_profile_tasks_plugin(path) if with_profile_tasks
   env = {"PATH" => ENV["PATH"], "HOME" => ENV["HOME"], "LANG" => "C.UTF-8"}
   env_overrides.each { |key, value| env[key] = value }
   output = IO::Memory.new
   status = Process.run(BINARY, args + [path], output: output, error: output, chdir: PROJECT_ROOT, env: env)
   {status, output.to_s}
 end
+
+# Real loads ansible.posix.profile_tasks only when the collection is
+# installed, and the emulation is gated on the same check (issue #2829), so a
+# test expecting the timing display has to make the plugin findable. The
+# playbook-adjacent `collections/` root is the one real's collection finder
+# and CallbackPluginLoader agree on; the file's content never matters, only
+# that the loader path carries it.
+private def install_profile_tasks_plugin(playbook_path : String) : Nil
+  dir = File.join(File.dirname(playbook_path), "collections", "ansible_collections",
+    "ansible", "posix", "plugins", "callback")
+  Dir.mkdir_p(dir)
+  File.write(File.join(dir, "profile_tasks.py"), "class CallbackModule:\n    pass\n")
+end
+
+# No collection anywhere: the defaults are replaced, so a developer's own
+# ~/.ansible/collections or a system-wide ansible.posix cannot turn an
+# "absent" test into a loadable one.
+private NO_COLLECTIONS_ENV = {"ANSIBLE_COLLECTIONS_PATH" => "/nonexistent-krikri-profile-tasks"}
 
 # The 3-task demo playbook whose real-Ansible capture lives in the
 # module comment of src/krikri/profile_tasks.cr: a command task, a
@@ -182,6 +201,48 @@ describe "profile_tasks callback emulation" do
 
       status.success?.must_equal(true)
       output.must_include("[WARNING]: Skipping callback plugin 'dense', unable to load")
+      output.must_include("TASKS RECAP ")
+    end
+  end
+
+  # ansible.posix ships the callback: a controller without the collection
+  # cannot load it, so real prints the skip line and no timing blocks at all.
+  # Emulating it anyway invented output real never prints (issue #2829).
+  describe "with ansible.posix not installed" do
+    it "skips the FQCN and prints no timing blocks" do
+      status, output = run_playbook(DEMO_PLAYBOOK,
+        NO_COLLECTIONS_ENV.merge({"ANSIBLE_CALLBACKS_ENABLED" => "ansible.posix.profile_tasks"}),
+        with_profile_tasks: false)
+
+      status.success?.must_equal(true)
+      output.must_include("[WARNING]: Skipping callback plugin 'ansible.posix.profile_tasks', unable to load")
+      output.wont_include("TASKS RECAP")
+      output.lines.none? { |line| line =~ /\(\d+:\d{2}:\d{2}\.\d{3}\)/ }.must_equal(true)
+      output.wont_include("cannot be executed by krikri-playbook")
+    end
+
+    it "skips every legacy spelling under the name as configured" do
+      status, output = run_playbook(DEMO_PLAYBOOK,
+        NO_COLLECTIONS_ENV.merge({"ANSIBLE_CALLBACKS_ENABLED" => "profile_tasks,ansible.builtin.profile_tasks,ansible.legacy.profile_tasks"}),
+        with_profile_tasks: false)
+
+      status.success?.must_equal(true)
+      # Env order, one line per entry, as real prints them.
+      names = ["profile_tasks", "ansible.builtin.profile_tasks", "ansible.legacy.profile_tasks"]
+      names.each do |name|
+        output.must_include("[WARNING]: Skipping callback plugin '#{name}', unable to load")
+      end
+      indices = names.map do |name|
+        output.index("[WARNING]: Skipping callback plugin '#{name}', unable to load") ||
+          raise "no skip warning for #{name}"
+      end
+      indices.sort.must_equal(indices)
+      output.wont_include("TASKS RECAP")
+    end
+
+    it "still runs the krikri-only flag without the collection" do
+      _, output = run_playbook(DEMO_PLAYBOOK, NO_COLLECTIONS_ENV, args: ["--krikri-profile-tasks"], with_profile_tasks: false)
+
       output.must_include("TASKS RECAP ")
     end
   end

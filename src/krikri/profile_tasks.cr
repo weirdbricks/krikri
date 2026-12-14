@@ -62,8 +62,10 @@ module Krikri
       @@enabled = true
       # The real callback's `t0` is its module-import time - effectively
       # process start - so the first task's parenthesized duration
-      # includes inventory/playbook parsing. Enabling happens at CLI/env
-      # parse time here, the closest equivalent.
+      # includes inventory/playbook parsing. krikri enables at CLI parse
+      # (--krikri-profile-tasks) or just before the first PLAY banner (the
+      # env var, once the loader paths show ansible.posix is installed), the
+      # closest equivalents.
       @@t0 = @@last_tick = Time.local
     end
 
