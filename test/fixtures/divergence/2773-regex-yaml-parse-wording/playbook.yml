@@ -1,0 +1,20 @@
+- name: regex and yaml parse wording
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: invalid regex pattern
+      debug:
+        msg: "{{ 'x' | regex_replace('[', 'y') }}"
+      ignore_errors: true
+    - name: group reference the pattern lacks
+      debug:
+        msg: "{{ 'a1' | regex_search('a(\\d)', '\\g<1>') }}"
+      ignore_errors: true
+    - name: invalid yaml document
+      debug:
+        msg: "{{ 'key: a: b' | from_yaml }}"
+      ignore_errors: true
+    - name: invalid yaml document with a context mark
+      debug:
+        msg: "{{ 'a: 1\nb' | from_yaml }}"
+      ignore_errors: true

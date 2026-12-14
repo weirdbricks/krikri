@@ -4490,7 +4490,10 @@ module Krikri
     # _dump_results(indent=4, sort_keys=True) - real minimal-callback JSON
     # dump shape.
     private def self.dump_pretty(result : JSON::Any) : String
-      Krikri.unquote_bigint_json(VariableSubstitutor::FilterCore.sort_json_keys(result).to_pretty_json("    "))
+      text = Krikri.unquote_bigint_json(VariableSubstitutor::FilterCore.sort_json_keys(result).to_pretty_json("    "))
+      # json.dumps stringifies a non-string dict key, so a marked integer
+      # key prints quoted on the wire (issue #2770).
+      Krikri.unquote_key_marker_json(text)
     end
 
     # Python json.dumps' compact shapes: separators (", "/": ") when no
@@ -4534,7 +4537,7 @@ module Krikri
         io << '{'
         raw.each_with_index do |(key, item), index|
           io << item_sep if index > 0
-          key.to_s.to_json(io)
+          (Krikri.key_marker_int_digits(key) || key).to_json(io)
           io << ": "
           dump_compact_io(item, io, item_sep)
         end
@@ -4675,7 +4678,7 @@ module Krikri
         end
         io << "{\n"
         raw.keys.sort.each_with_index do |key, idx|
-          io << pad << key.to_json << ": "
+          io << pad << (Krikri.key_marker_int_digits(key) || key).to_json << ": "
           pretty_json_write(raw[key], io, depth + 1)
           io << ",\n" if idx < raw.size - 1
         end

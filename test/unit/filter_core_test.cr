@@ -308,7 +308,9 @@ describe Krikri::VariableSubstitutor::FilterCore do
       str_value = JSON.parse("\"a: 1\\nb: 2\"")
       result = core.from_yaml(str_value)
       result["b"].as_i.must_equal(2)
-      assert_raises_message(Exception, "invalid YAML") { core.from_yaml(JSON.parse("\"%nope: [\"")) }
+      # Real reports PyYAML's MarkedYAMLError text, marks included
+      # (issue #2773), not a generic "invalid YAML" label.
+      assert_raises_message(Exception, "while scanning a directive") { core.from_yaml(JSON.parse("\"%nope: [\"")) }
     end
 
     it "to_json uses Python json.dumps separators" do

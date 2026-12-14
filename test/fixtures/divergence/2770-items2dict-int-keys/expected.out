@@ -1,0 +1,42 @@
+
+PLAY [items2dict integer keys] *************************************************
+
+TASK [rendered python repr keeps the integer key] ******************************
+ok: [localhost] => {
+    "msg": "result: {1: 'x'}"
+}
+
+TASK [json wire output quotes the key] *****************************************
+ok: [localhost] => {
+    "msg": {
+        "1": "x"
+    }
+}
+
+TASK [dict2items reads the integer key back] ***********************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": 1,
+            "value": "x"
+        }
+    ]
+}
+
+TASK [mixed literal keys keep their written types] *****************************
+ok: [localhost] => {
+    "msg": [
+        {
+            "key": 1,
+            "value": "a"
+        },
+        {
+            "key": "2",
+            "value": "b"
+        }
+    ]
+}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=4    changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0   
+

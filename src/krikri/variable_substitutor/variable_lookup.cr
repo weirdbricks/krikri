@@ -1407,10 +1407,18 @@ module Krikri
         when Array
           "[" + raw.map { |item| python_repr(item) }.join(", ") + "]"
         when Hash
-          "{" + raw.map { |key, item| "#{python_repr_string(key)}: #{python_repr(item)}" }.join(", ") + "}"
+          # A marked key is a Python int that the string-keyed JSON model
+          # had to encode; repr prints it bare, not quoted (issue #2770).
+          "{" + raw.map { |key, item| "#{hash_key_repr(key)}: #{python_repr(item)}" }.join(", ") + "}"
         else
           format_value(value)
         end
+      end
+
+      # One dict key's repr: marked integer keys bare, everything else as a
+      # Python string literal.
+      private def hash_key_repr(key : String) : String
+        Krikri.key_marker_int_digits(key) || Krikri.bigint_digits(key) || python_repr_string(key)
       end
 
       # Python's str repr escapes control characters (\n/\r/\t, \xNN for

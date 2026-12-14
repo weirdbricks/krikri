@@ -2,6 +2,7 @@ require "json"
 require "../bigint_json"
 require "../py_dump"
 require "../py_json"
+require "../python_re_error"
 require "../py_set"
 require "uri"
 require "../plugin_helpers/crypt_hash"
@@ -42,7 +43,14 @@ module Krikri
         cached = @@compiled_regex_cache[key]?
         return cached if cached
 
-        regex = Regex.new(pattern, options)
+        regex = begin
+          Regex.new(pattern, options)
+        rescue ex : Regex::Error | ArgumentError
+          # Crystal's PCRE wording is what a user sees in a filter failure;
+          # real reports Python re.error's own text (issue #2773).
+          raw = ex.message || "invalid regular expression"
+          raise Krikri::PythonReError.message(pattern, raw) || raw
+        end
         @@compiled_regex_cache.clear if @@compiled_regex_cache.size >= REGEX_CACHE_MAX_ENTRIES
         @@compiled_regex_cache[key] = regex
       end
@@ -188,7 +196,9 @@ module Krikri
           elsif index_match = ref.match(/^\\(\d+)/)
             group_capture(match, index_match[1].to_i, ref)
           else
-            raise "regex_search: Unknown argument '#{ref}' (only \\1-style group indices and \\g<name> named references are accepted, as in Ansible)"
+            # ansible's own regex_search raises AnsibleFilterError('Unknown
+            # argument') here, with no shape detail (issue #2773).
+            raise "Unknown argument"
           end
         end
       end
@@ -201,25 +211,27 @@ module Krikri
       # match.group() raising IndexError surfaces as "no such group"). The
       # strict `match[...]` access inside the rescue is what distinguishes
       # the two cases - the `?`-form returns nil for both.
-      private def self.group_capture(match : Regex::MatchData, index : Int32, ref : String) : String?
+      private def self.group_capture(match : Regex::MatchData, index : Int32, _ref : String) : String?
         capture = match[index]?
         unless capture
           begin
             match[index]
           rescue e : IndexError
-            raise "regex_search: no such group: #{ref}" unless e.message.to_s.includes?("was not matched")
+            # Python's match.group() raises IndexError("no such group"),
+            # which ansible reports verbatim (issue #2773).
+            raise "no such group" unless e.message.to_s.includes?("was not matched")
           end
         end
         capture
       end
 
-      private def self.group_capture(match : Regex::MatchData, name : String, ref : String) : String?
+      private def self.group_capture(match : Regex::MatchData, name : String, _ref : String) : String?
         capture = match[name]?
         unless capture
           begin
             match[name]
           rescue e : KeyError
-            raise "regex_search: no such group: #{ref}" unless e.message.to_s.includes?("was not matched")
+            raise "no such group" unless e.message.to_s.includes?("was not matched")
           end
         end
         capture
@@ -751,8 +763,8 @@ module Krikri
       def self.single_yaml_document(text : String) : YAML::Any
         documents = begin
           YAML.parse_all(text)
-        rescue YAML::Error
-          raise "from_yaml: invalid YAML input"
+        rescue ex : YAML::Error
+          raise pyyaml_error_message(ex)
         end
         if documents.size > 1
           first, second = yaml_document_marks(text)
@@ -794,6 +806,32 @@ module Krikri
           pull.close
         end
         {first || {1, 1}, second || {1, 1}}
+      end
+
+      # The wording PyYAML's MarkedYAMLError#__str__ gives ansible: the
+      # context line and its mark, then the problem line and its mark, with
+      # a mark omitted when context and problem sit at the same position.
+      # Crystal carries the same libyaml marks but prints them inline after
+      # the problem ("<problem> at line L, column C, <context> at ..."), so
+      # they are reordered into PyYAML's shape instead (issue #2773).
+      private YAML_ERROR_MARKS = /\A(.*?) at line (\d+), column (\d+)(?:, (.*?) at line (\d+), column (\d+))?\z/m
+
+      private def self.pyyaml_error_message(ex : YAML::Error) : String
+        text = ex.message || "YAML parsing failed"
+        match = YAML_ERROR_MARKS.match(text)
+        return text unless match
+        problem, problem_line, problem_column = match[1], match[2], match[3]
+        context, context_line, context_column = match[4]?, match[5]?, match[6]?
+        lines = [] of String
+        if context
+          lines << context
+          unless problem_line == context_line && problem_column == context_column
+            lines << "  in \"<unicode string>\", line #{context_line}, column #{context_column}"
+          end
+        end
+        lines << problem
+        lines << "  in \"<unicode string>\", line #{problem_line}, column #{problem_column}"
+        lines.join("\n")
       end
 
       # to_json(**kwargs) - Python json.dumps() shape: default ", "/
@@ -1539,7 +1577,12 @@ module Krikri
       # document (`---`) is a None entry and `...` document ends do not
       # strand their marker; splitting on `---` lost both.
       def self.from_yaml_all(text : String) : JSON::Any
-        JSON::Any.new(YAML.parse_all(text).map { |doc| Krikri::BigJson.parse(doc.to_json) })
+        documents = begin
+          YAML.parse_all(text)
+        rescue ex : YAML::Error
+          raise pyyaml_error_message(ex)
+        end
+        JSON::Any.new(documents.map { |doc| Krikri::BigJson.parse(doc.to_json) })
       end
 
       # Raised by the version-comparison cores below for everything

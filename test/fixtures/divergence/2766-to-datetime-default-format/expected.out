@@ -1,0 +1,44 @@
+
+PLAY [to_datetime default format] **********************************************
+
+TASK [explicit format parses] **************************************************
+ok: [localhost] => {
+    "msg": "2000-01-01T10:20:30"
+}
+
+TASK [default format rejects a date-only value] ********************************
+[ERROR]: Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: time data '2000-01-01' does not match format '%Y-%m-%d %H:%M:%S'
+
+Task failed.
+Origin: <WORK>/playbook.yml:8:7
+
+6       debug:
+7         msg: "{{ '2000-01-01 10:20:30' | to_datetime('%Y-%m-%d %H:%M:%S') }}"
+8     - name: default format rejects a date-only value
+        ^ column 7
+
+<<< caused by >>>
+
+Finalization of task args for 'ansible.builtin.debug' failed.
+Origin: <WORK>/playbook.yml:9:7
+
+7         msg: "{{ '2000-01-01 10:20:30' | to_datetime('%Y-%m-%d %H:%M:%S') }}"
+8     - name: default format rejects a date-only value
+9       debug:
+        ^ column 7
+
+<<< caused by >>>
+
+Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: time data '2000-01-01' does not match format '%Y-%m-%d %H:%M:%S'
+Origin: <WORK>/playbook.yml:10:14
+
+ 8     - name: default format rejects a date-only value
+ 9       debug:
+10         msg: "{{ '2000-01-01' | to_datetime | strftime('%d/%m/%Y') }}"
+                ^ column 14
+
+fatal: [localhost]: FAILED! => {"msg": "Task failed: Finalization of task args for 'ansible.builtin.debug' failed: Error while resolving value for 'msg': The filter plugin 'ansible.builtin.to_datetime' failed: time data '2000-01-01' does not match format '%Y-%m-%d %H:%M:%S'"}
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=1    changed=0    unreachable=0    failed=1    skipped=0    rescued=0    ignored=0   
+

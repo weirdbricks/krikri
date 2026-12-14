@@ -849,6 +849,31 @@ module Krikri
     text.gsub(/"\x{E000}bigint:(-?(?:0|[1-9]\d*))"/) { $1 }
   end
 
+  # A Python dict's non-string key travels through the engine and the
+  # host's string-keyed JSON model as a marked key string
+  # (KrikriJinja::KEY_MARKER, "\u0000"). Only the integer form is decoded
+  # here: the renderer shows it bare like Python's repr, while JSON keeps
+  # the key quoted because json.dumps stringifies non-string keys
+  # (issue #2770). Returns the key's digits, or nil for an unmarked or
+  # non-integer key.
+  KEY_MARKER_INT_PREFIX = "\u0000i:"
+
+  def self.key_marker_int_digits(key : String) : String?
+    return nil unless key.starts_with?(KEY_MARKER_INT_PREFIX)
+    digits = key[KEY_MARKER_INT_PREFIX.size..]
+    digits.matches?(/\A-?(0|[1-9]\d*)\z/) ? digits : nil
+  end
+
+  # The JSON/text form of a marked integer key: its digits, still a JSON
+  # string, exactly what Python's json.dumps writes for an int key. Serialized
+  # JSON escapes the marker character, so the pattern carries the `\u0000`
+  # escape text rather than the raw byte.
+  def self.unquote_key_marker_json(text : String) : String
+    escaped = "\\u0000i:"
+    return text unless text.includes?(escaped)
+    text.gsub(/"\\u0000i:(-?(?:0|[1-9]\d*))"/) { "\"#{$1}\"" }
+  end
+
   # Ordering comparison of two signed decimal integer strings of
   # arbitrary width (the payloads of BIGINT_SENTINEL_PREFIX-marked
   # values), for the comparison paths that must treat a marked value as

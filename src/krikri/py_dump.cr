@@ -61,6 +61,12 @@ module Krikri
       io << " " * (indent * level) << "]"
     end
 
+    # json.dumps stringifies a non-string dict key, so a marked integer
+    # key prints as quoted digits on the wire (issue #2770).
+    private def self.json_key_text(key : String) : String
+      Krikri.key_marker_int_digits(key) || key
+    end
+
     private def self.write_json_object(io : IO, raw : Hash(String, JSON::Any), indent : Int32?, sort_keys : Bool,
                                        level : Int32, ensure_ascii : Bool) : Nil
       if raw.empty?
@@ -75,7 +81,7 @@ module Krikri
         io << "{"
         pairs.each_with_index do |(k, v), idx|
           io << ", " if idx > 0
-          json_string(io, k, ensure_ascii)
+          json_string(io, json_key_text(k), ensure_ascii)
           io << ": "
           write_json(io, v, indent, sort_keys, level + 1, ensure_ascii)
         end
@@ -86,7 +92,7 @@ module Krikri
       io << "{\n"
       pairs.each_with_index do |(k, v), idx|
         io << " " * (indent * (level + 1))
-        json_string(io, k, ensure_ascii)
+        json_string(io, json_key_text(k), ensure_ascii)
         io << ": "
         write_json(io, v, indent, sort_keys, level + 1, ensure_ascii)
         io << (idx == pairs.size - 1 ? "\n" : ",\n")
@@ -248,7 +254,7 @@ module Krikri
         pairs(hash).each_with_index do |(key, item), idx|
           write_indicator(",", false) if idx > 0
           write_indent if @column > @best_width
-          emit_node(JSON::Any.new(key), mapping: true, simple_key: true)
+          emit_node(yaml_key_node(key), mapping: true, simple_key: true)
           write_indicator(":", false)
           emit_node(item, mapping: true)
         end
@@ -272,11 +278,25 @@ module Krikri
         increase_indent(flow: false)
         pairs(hash).each do |(key, item)|
           write_indent
-          emit_node(JSON::Any.new(key), mapping: true, simple_key: true)
+          emit_node(yaml_key_node(key), mapping: true, simple_key: true)
           write_indicator(":", false)
           emit_node(item, mapping: true)
         end
         @indent = @indents.pop
+      end
+
+      # PyYAML's yaml.dump represents a Python int key as an int scalar, so
+      # a marked integer key dumps bare, not quoted (issue #2770).
+      private def yaml_key_node(key : String) : JSON::Any
+        if digits = Krikri.key_marker_int_digits(key)
+          if n = digits.to_i64?
+            JSON::Any.new(n)
+          else
+            JSON::Any.new(Krikri.bigint_sentinel(digits))
+          end
+        else
+          JSON::Any.new(key)
+        end
       end
 
       private def pairs(hash : Hash(String, JSON::Any)) : Array({String, JSON::Any})
