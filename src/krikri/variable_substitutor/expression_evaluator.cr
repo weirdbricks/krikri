@@ -3336,7 +3336,21 @@ module Krikri
             end
           end
         end
-        evaluate_with_filter_fallback(expr)
+        begin
+          evaluate_with_filter_fallback(expr)
+        rescue error : KrikriJinja::TemplateError
+          # A chain link the hand-rolled engine delegates straight back to
+          # the engine (dict2items/items2dict) re-raises the plugin wrapper
+          # from there. Real reports a filter that RAN and failed through
+          # its plugin-failure chain, not the generic template-error wording
+          # ("Action failed: line 0: ..."), so convert it here the same way
+          # the escape above does (issue #2731).
+          if detail = PluginFailure.executed_filter_detail(error.message)
+            cause = detail.sub(/\AThe filter plugin '[^']+' failed: /m, "")
+            raise Krikri::FilterPluginError.new(detail, cause)
+          end
+          raise error
+        end
       rescue ex : Krikri::LookupPluginError | Krikri::PythonLookupRunner::LookupError | Krikri::PipeLookupError | Krikri::FirstFoundLookupError
         # A lookup plugin that RAN and failed is real ansible's own hard
         # task failure, never a reason to re-evaluate the chain on the
@@ -3514,6 +3528,16 @@ module Krikri
           # reported "can't interpret following string: None" instead of
           # "...: True", and split blamed a 'NoneType' instead of a 'bool'.
           return literal
+        end
+        if var_expr.starts_with?('{') && var_expr.ends_with?('}')
+          # A literal dict head (`{{ {'a': 1} | combine(...) }}`). Without
+          # this the head fell to the plain variable lookup below, always
+          # resolving to null - so a chain whose engine evaluation failed
+          # ran on a null base and `combine` returned its only remaining
+          # argument instead of merging (and reporting the merge's own
+          # validation failure, issue #2732).
+          rendered = evaluate_dict_literal(var_expr)
+          return (BigJson.parse(rendered) rescue JSON::Any.new(rendered))
         end
         if var_expr.includes?("[")
           # Array slicing (`list[0:2]`) and plain indexing

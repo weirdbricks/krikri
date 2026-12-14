@@ -1,0 +1,43 @@
+---
+# The filter-argument cases issue #2732 named, each failing (or rendering) on
+# its own; only the play is adapted to localhost.
+- name: filter argument validation
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: regex_replace count
+      debug:
+        msg: "{{ 'aaa' | regex_replace('a', 'b', count=1) }}"
+    - name: regex_replace positional count
+      debug:
+        msg: "{{ 'aaa' | regex_replace('a', 'b', 1, 0, 2) }}"
+    - name: regex_replace mandatory_count
+      debug:
+        msg: "{{ 'a' | regex_replace('a', 'b', mandatory_count=2) }}"
+      ignore_errors: true
+    - name: to_json indent
+      debug:
+        msg: "{{ {'a': [1, 2]} | to_json(indent=2) }}"
+    - name: to_json ensure_ascii
+      debug:
+        msg: "{{ {'a': 'é'} | to_json(ensure_ascii=false) }}"
+    - name: combine with an invalid list_merge
+      debug:
+        msg: "{{ {} | combine({'a': 1}, list_merge='nope') }}"
+      ignore_errors: true
+    - name: combine with a non-dict operand
+      debug:
+        msg: "{{ {'a': 1} | combine([1]) }}"
+      ignore_errors: true
+    - name: checksum with an extra argument
+      debug:
+        msg: "{{ 'hello' | checksum('sha256') }}"
+      ignore_errors: true
+    - name: vault with a duplicated secret
+      debug:
+        msg: "{{ 'hello' | vault('secret', secret='x') }}"
+      ignore_errors: true
+    - name: replace missing new argument
+      debug:
+        msg: "{{ 'abc' | replace('b') }}"
+      ignore_errors: true

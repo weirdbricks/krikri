@@ -1,0 +1,28 @@
+---
+# The filter arguments issue #2731 named, each failing on its own; only the
+# play is adapted to localhost.
+- name: filter plugin failure wrappers
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: root on a string
+      debug:
+        msg: "{{ '4' | root }}"
+      ignore_errors: true
+    - name: items on a list
+      debug:
+        msg: "{{ [1, 2] | items }}"
+      ignore_errors: true
+    - name: wordwrap with an invalid width
+      debug:
+        msg: "{{ 'x' | wordwrap(0) }}"
+      ignore_errors: true
+    - name: dict2items on a list
+      debug:
+        msg: "{{ [1] | dict2items }}"
+      ignore_errors: true
+    - name: root inside a template file
+      ansible.builtin.template:
+        src: root_filter.j2
+        dest: "{{ playbook_dir }}/root_filter.out"
+      ignore_errors: true
