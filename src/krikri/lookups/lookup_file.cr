@@ -351,11 +351,59 @@ module Krikri
         # even here (issue #698), and every {key:, value:} dict is
         # non-string - so a plain lookup() of a one-key dict yields
         # that one dict, exactly as Ansible does.
-        source = parts[1]?.try { |part| evaluate(part.strip) }
-        return "undefined" unless source
-        dict = (JSON.parse(source) rescue nil).try(&.as_h?)
-        return "undefined" unless dict
-        lookup_single_element_result(dict.map { |k, v| JSON::Any.new({"key" => JSON::Any.new(k), "value" => v}) }, kwargs, query_mode)
+        source = parts[1..].map { |part| evaluate_lookup_term(part.strip) }
+        rows = [] of JSON::Any
+        source.each do |term|
+          dict = term.as_h?
+          unless dict
+            # dict.py raises for every non-Mapping term ("the 'dict'
+            # lookup plugin expects a dictionary, got 'x' of type
+            # <class 'str'>"), failing the task; the old
+            # `return "undefined"` sentinel let it succeed with no rows
+            # (issue #2752).
+            raise PythonLookupRunner::LookupError.new(
+              "The lookup plugin 'dict' failed: the 'dict' lookup plugin expects a dictionary, got '#{lookup_python_str(term)}' of type #{lookup_python_type(term)})"
+            )
+          end
+          dict.each { |key, value| rows << JSON::Any.new({"key" => JSON::Any.new(key), "value" => value}) }
+        end
+        lookup_single_element_result(rows, kwargs, query_mode)
+      end
+
+      # Python's str() for a dict-lookup term's error text: containers
+      # render as their repr (str(list) is repr(list) in Python), a bool
+      # as True/False and a missing value as None.
+      private def lookup_python_str(value : JSON::Any) : String
+        case raw = value.raw
+        when Nil         then "None"
+        when Bool        then raw ? "True" : "False"
+        when Array, Hash then @lookup.python_repr(value)
+        when String      then raw
+        else                  raw.to_s
+        end
+      end
+
+      # `type(term)` as dict.py interpolates it. A lookup term reaches a
+      # plugin as one of ansible's lazy containers, so a list term names
+      # the concrete lazy class (live-verified vs 2.21.6).
+      private def lookup_python_type(value : JSON::Any) : String
+        return "<class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>" if value.raw.is_a?(Array)
+        "<class '#{lookup_python_type_name(value)}'>"
+      end
+
+      # The `__name__` of the Python type a term would have: what
+      # together/nested's "object is not iterable" TypeError prints.
+      private def lookup_python_type_name(value : JSON::Any) : String
+        case value.raw
+        when String  then "str"
+        when Int64   then "int"
+        when Float64 then "float"
+        when Bool    then "bool"
+        when Nil     then "NoneType"
+        when Array   then "list"
+        when Hash    then "dict"
+        else              "object"
+        end
       end
 
       private def lookup_lines(parts : Array(String), kwargs : Array(String) = [] of String, query_mode : Bool = false) : String

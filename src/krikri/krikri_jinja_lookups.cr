@@ -131,6 +131,31 @@ module Krikri
       Dir.glob(pattern).select { |path| File.file?(path) }
     end
 
+    # The `__name__` of the Python type a term would have: what
+    # together/nested's "object is not iterable" TypeError prints.
+    private def self.python_type_name(value : AnyValue) : String
+      case value.raw
+      when String                  then "str"
+      when Int64                   then "int"
+      when Float64                 then "float"
+      when Bool                    then "bool"
+      when Nil                     then "NoneType"
+      when Array                   then "list"
+      when Hash                    then "dict"
+      when KrikriJinja::TupleValue then "tuple"
+      else                              "object"
+      end
+    end
+
+    # dict.py interpolates `type(term)` into its not-a-dict error. A
+    # lookup term reaches a plugin as one of ansible's lazy containers,
+    # so a list term names the concrete lazy class (live-verified vs
+    # 2.21.6); scalars keep their plain Python type name.
+    private def self.python_type(value : AnyValue) : String
+      return "<class 'ansible._internal._templating._lazy_containers._AnsibleLazyTemplateList'>" if value.raw.is_a?(Array)
+      "<class '#{python_type_name(value)}'>"
+    end
+
     private def self.truthy?(value : AnyValue?) : Bool
       return false unless value
       case raw = value.raw
@@ -554,8 +579,26 @@ module Krikri
         end
         lookup_sequence(values, query_mode, kwargs)
       when "dict"
-        hash = first.raw.as?(Hash(String, AnyValue)) || {} of String => AnyValue
-        AnyValue.new(hash.map { |key, value| AnyValue.new({"key" => AnyValue.new(key), "value" => value}) })
+        # dict.py extends one {key:, value:} entry per top-level key of
+        # EVERY term and fails a term that is not a Mapping as a task
+        # failure ("the 'dict' lookup plugin expects a dictionary, got
+        # 'x' of type <class 'str'>"). This arm used to read terms[0]
+        # only and treat a non-dict as an empty dict, so
+        # `lookup('dict', 'x')` answered [] and succeeded where real
+        # fails (issue #2752).
+        rows = [] of AnyValue
+        terms.each do |term|
+          hash = term.raw.as?(Hash(String, AnyValue))
+          unless hash
+            raise Krikri::PythonLookupRunner::LookupError.new(
+              "The lookup plugin '#{spelled_name || name}' failed: the 'dict' lookup plugin expects a dictionary, got '#{KrikriJinja.stringify(term)}' of type #{python_type(term)})"
+            )
+          end
+          hash.each do |key, value|
+            rows << AnyValue.new({"key" => KrikriJinja.decode_key(key), "value" => value})
+          end
+        end
+        AnyValue.new(rows)
       when "list"
         # list/items/flattened/varnames are the list-producing lookups:
         # their result goes through the same _invoke_lookup convention as
