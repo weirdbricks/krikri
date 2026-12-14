@@ -1,0 +1,115 @@
+# issue #2817: community.general 12.5.0's merge_variables declares
+# `pattern_type` (prefix/suffix/regex, a config-manager choice walked before
+# every merge option) and `groups` (merge across the hosts of the named
+# groups instead of the calling host's own scope). krikri always matched by
+# regex and ignored `groups`, so a lookup using either behaved like the
+# defaults. The tasks pin each pattern_type, an invalid and a non-string
+# value, and the cross-host merge: host order, several/one/no group names,
+# the play-scope variables staying invisible to the cross-host path, and the
+# merge strategies applied between hosts.
+- name: merge_variables groups and pattern_type
+  hosts: h1
+  gather_facts: false
+  vars:
+    p_pre_alpha: [1]
+    p_pre_beta: [2]
+    p_alpha_sfx: [3]
+    p_beta_sfx: [4]
+    p_rx_a1: [5]
+    p_rx_a2: [6]
+    other_p_pre_extra: [9]
+    x__sfx_z: [9]
+  tasks:
+    - name: prefix selects the variables starting with the term
+      debug:
+        msg: "{{ query('community.general.merge_variables', 'p_pre_', initial_value=[], pattern_type='prefix') | to_json }}"
+
+    - name: suffix selects the variables ending with the term
+      debug:
+        msg: "{{ query('community.general.merge_variables', '_sfx', initial_value=[], pattern_type='suffix') | to_json }}"
+
+    - name: regex is the default pattern_type
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_a[12]$', initial_value=[]) | to_json }}"
+
+    - name: explicit regex matches the same variables
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_a[12]$', initial_value=[], pattern_type='regex') | to_json }}"
+
+    - name: bogus pattern_type is rejected before the plugin body runs
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type='bogus') | to_json }}"
+      ignore_errors: true
+
+    - name: pattern_type is walked before override
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type='bogus', override='keep') | to_json }}"
+      ignore_errors: true
+
+    - name: a non-string pattern_type is stringified before the choices check
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type=5) | to_json }}"
+      ignore_errors: true
+
+    - name: a container pattern_type fails ensure_type
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], pattern_type=['regex']) | to_json }}"
+      ignore_errors: true
+
+    - name: groups=g_one merges the hosts of one group
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['g_one']) | to_json }}"
+
+    - name: groups=g_two merges only that group's host
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['g_two']) | to_json }}"
+
+    - name: several group names merge in inventory order
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['g_one', 'g_two']) | to_json }}"
+
+    - name: groups=all merges every host
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['all']) | to_json }}"
+
+    - name: groups as a comma-separated string is split into a list
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups='g_one,g_two') | to_json }}"
+
+    - name: an empty groups list falls back to the own-variable path
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_a[12]$', initial_value=[], groups=[]) | to_json }}"
+
+    - name: the cross-host path never sees play-scope variables
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^p_rx_', initial_value=[], groups=['all']) | to_json }}"
+
+    - name: a group with no host keeps the initial value
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=['no_such_group']) | to_json }}"
+
+    - name: a non-list groups value fails ensure_type
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_list$', initial_value=[], groups=5) | to_json }}"
+      ignore_errors: true
+
+    - name: groups honours pattern_type too
+      debug:
+        msg: "{{ query('community.general.merge_variables', 'x_d', initial_value={}, groups=['g_one'], pattern_type='prefix', override='ignore') | to_json }}"
+
+    - name: groups with list_merge=prepend
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_lim$', initial_value=[], groups=['g_one'], list_merge='prepend') | to_json }}"
+
+    - name: groups with list_merge=merge reports the cross-host conflict
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_lim$', initial_value=[], groups=['g_one'], list_merge='merge') | to_json }}"
+      ignore_errors: true
+
+    - name: groups with dict_merge=deep
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_d$', initial_value={}, groups=['g_one'], override='ignore') | to_json }}"
+
+    - name: groups with dict_merge=shallow
+      debug:
+        msg: "{{ query('community.general.merge_variables', '^x_d$', initial_value={}, groups=['g_one'], override='ignore', dict_merge='shallow') | to_json }}"
