@@ -1,0 +1,545 @@
+
+PLAY [with_sequence filtered term types] ***************************************
+
+TASK [literal ints through list] ***********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through unique] *********************************************
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through sort] ***********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 5. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through reject] *********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 13. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 13. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 13. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through map int] ********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 15. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 15. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 15. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through reverse] ********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 18. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 18. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 18. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [nested literal ints through flatten] *************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 19. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 19. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 19. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal list concat] *****************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 21. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 21. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 21. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [parenthesized literal ints through list] *********************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 41. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 41. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 41. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [tuple ints through list] *************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 43. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 43. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 43. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [range through list] ******************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 23. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 23. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 23. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [literal ints through a json round trip] **********************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 25. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 25. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 25. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [YAML ints through list] **************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML ints through unique] ************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 3. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML ints through sort] **************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 4. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 4. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 4. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML ints through reject] ************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 7. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML ints through map int] ***********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 9. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 9. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 9. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [nested YAML ints through flatten] ****************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 11. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 11. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 11. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [YAML floats through sort] ************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got '_AnsibleTaggedFloat'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got '_AnsibleTaggedFloat'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got '_AnsibleTaggedFloat'"}
+...ignoring
+
+TASK [literal floats through sort] *********************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 1.5. Error was: expected string or bytes-like object, got 'float'"}
+...ignoring
+
+TASK [literal ints through map float] ******************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 27.0. Error was: expected string or bytes-like object, got 'float'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 27.0. Error was: expected string or bytes-like object, got 'float'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 27.0. Error was: expected string or bytes-like object, got 'float'"}
+...ignoring
+
+TASK [literal ints through map string] *****************************************
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=5) => {
+    "msg": "5"
+}
+ok: [localhost] => (item=6) => {
+    "msg": "6"
+}
+ok: [localhost] => (item=7) => {
+    "msg": "7"
+}
+ok: [localhost] => (item=8) => {
+    "msg": "8"
+}
+ok: [localhost] => (item=9) => {
+    "msg": "9"
+}
+ok: [localhost] => (item=10) => {
+    "msg": "10"
+}
+ok: [localhost] => (item=11) => {
+    "msg": "11"
+}
+ok: [localhost] => (item=12) => {
+    "msg": "12"
+}
+ok: [localhost] => (item=13) => {
+    "msg": "13"
+}
+ok: [localhost] => (item=14) => {
+    "msg": "14"
+}
+ok: [localhost] => (item=15) => {
+    "msg": "15"
+}
+ok: [localhost] => (item=16) => {
+    "msg": "16"
+}
+ok: [localhost] => (item=17) => {
+    "msg": "17"
+}
+ok: [localhost] => (item=18) => {
+    "msg": "18"
+}
+ok: [localhost] => (item=19) => {
+    "msg": "19"
+}
+ok: [localhost] => (item=20) => {
+    "msg": "20"
+}
+ok: [localhost] => (item=21) => {
+    "msg": "21"
+}
+ok: [localhost] => (item=22) => {
+    "msg": "22"
+}
+ok: [localhost] => (item=23) => {
+    "msg": "23"
+}
+ok: [localhost] => (item=24) => {
+    "msg": "24"
+}
+ok: [localhost] => (item=25) => {
+    "msg": "25"
+}
+ok: [localhost] => (item=26) => {
+    "msg": "26"
+}
+ok: [localhost] => (item=27) => {
+    "msg": "27"
+}
+ok: [localhost] => (item=28) => {
+    "msg": "28"
+}
+ok: [localhost] => (item=29) => {
+    "msg": "29"
+}
+ok: [localhost] => (item=1) => {
+    "msg": "1"
+}
+ok: [localhost] => (item=2) => {
+    "msg": "2"
+}
+ok: [localhost] => (item=3) => {
+    "msg": "3"
+}
+ok: [localhost] => (item=4) => {
+    "msg": "4"
+}
+ok: [localhost] => (item=5) => {
+    "msg": "5"
+}
+ok: [localhost] => (item=6) => {
+    "msg": "6"
+}
+ok: [localhost] => (item=7) => {
+    "msg": "7"
+}
+ok: [localhost] => (item=8) => {
+    "msg": "8"
+}
+ok: [localhost] => (item=9) => {
+    "msg": "9"
+}
+ok: [localhost] => (item=10) => {
+    "msg": "10"
+}
+ok: [localhost] => (item=11) => {
+    "msg": "11"
+}
+ok: [localhost] => (item=12) => {
+    "msg": "12"
+}
+ok: [localhost] => (item=13) => {
+    "msg": "13"
+}
+ok: [localhost] => (item=14) => {
+    "msg": "14"
+}
+ok: [localhost] => (item=15) => {
+    "msg": "15"
+}
+ok: [localhost] => (item=16) => {
+    "msg": "16"
+}
+ok: [localhost] => (item=17) => {
+    "msg": "17"
+}
+ok: [localhost] => (item=18) => {
+    "msg": "18"
+}
+ok: [localhost] => (item=19) => {
+    "msg": "19"
+}
+ok: [localhost] => (item=20) => {
+    "msg": "20"
+}
+ok: [localhost] => (item=21) => {
+    "msg": "21"
+}
+ok: [localhost] => (item=22) => {
+    "msg": "22"
+}
+ok: [localhost] => (item=23) => {
+    "msg": "23"
+}
+ok: [localhost] => (item=24) => {
+    "msg": "24"
+}
+ok: [localhost] => (item=25) => {
+    "msg": "25"
+}
+ok: [localhost] => (item=26) => {
+    "msg": "26"
+}
+ok: [localhost] => (item=27) => {
+    "msg": "27"
+}
+ok: [localhost] => (item=28) => {
+    "msg": "28"
+}
+ok: [localhost] => (item=29) => {
+    "msg": "29"
+}
+ok: [localhost] => (item=30) => {
+    "msg": "30"
+}
+
+TASK [string terms through list] ***********************************************
+ok: [localhost] => (item=31) => {
+    "msg": "31"
+}
+ok: [localhost] => (item=32) => {
+    "msg": "32"
+}
+ok: [localhost] => (item=33) => {
+    "msg": "33"
+}
+
+TASK [bare literal ints] *******************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 34. Error was: expected string or bytes-like object, got 'int'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 34. Error was: expected string or bytes-like object, got 'int'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 34. Error was: expected string or bytes-like object, got 'int'"}
+...ignoring
+
+TASK [mixed literal and YAML elements] *****************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 2. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+TASK [templated scalar int] ****************************************************
+[ERROR]: The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 37. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+The lookup plugin 'sequence' failed.
+Origin: <unknown>
+
+invoke_lookup()
+
+<<< caused by >>>
+
+unknown error parsing with_sequence arguments: 37. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'
+
+fatal: [localhost]: FAILED! => {"msg": "The lookup plugin 'sequence' failed: unknown error parsing with_sequence arguments: 37. Error was: expected string or bytes-like object, got '_AnsibleTaggedInt'"}
+...ignoring
+
+PLAY RECAP *********************************************************************
+localhost                  : ok=26   changed=0    unreachable=0    failed=0    skipped=0    rescued=0    ignored=24  
+

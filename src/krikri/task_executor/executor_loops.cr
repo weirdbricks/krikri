@@ -60,10 +60,9 @@ module Krikri
         if !bare.empty? && (structured = structured_loop_source_value(bare, vars_context))
           if list = structured.as_a?
             if scalar
-              literal_elements = sequence_literal_element_texts(bare)
               return list.map_with_index do |element, index|
                 element.as_s? ||
-                  raise sequence_typed_value_error(element, sequence_plain_number?(literal_elements, index))
+                  raise sequence_typed_value_error(element, sequence_plain_number?(bare, index))
               end
             end
             raise sequence_typed_value_error(structured)
@@ -77,31 +76,109 @@ module Krikri
       [VarSubstitutor.new(vars: vars_context).substitute(term, strict: true)]
     end
 
-    # The source text of each element when *bare* is the expression's own
-    # list literal, nil otherwise. Ansible tags a number at YAML load
-    # time, so an element the expression wrote (`{{ [1, 2] }}`) is a plain
-    # Python int/float to the plugin while one read out of a YAML-sourced
-    # list (`{{ yaml_ints }}`) keeps its datatag - and the plugin's
-    # TypeError names that tag (live-verified vs 2.21.6, issue #2810).
-    private def sequence_literal_element_texts(bare : String) : Array(String)?
-      stripped = bare.strip
-      return nil unless stripped.starts_with?('[') && stripped.ends_with?(']')
-      split_sequence_literal_elements(stripped[1..-2])
-    end
-
-    # Whether element *index* of the expression's list literal is a numeric
-    # token, hence a number the expression constructed rather than read
-    # from YAML. Anything else keeps the tagged default.
-    private def sequence_plain_number?(element_texts : Array(String)?, index : Int32) : Bool
-      text = element_texts.try(&.[index]?).try(&.strip)
+    # Whether element *index* of a templated list term is a number the
+    # expression itself built, rather than one read out of YAML data.
+    # Ansible tags a number at YAML load time and the sequence lookup's
+    # TypeError names that tag, so only a value that never passed through
+    # the loader is a plain Python int/float (live-verified vs 2.21.6,
+    # issues #2810/#2814). Filters that pass their items along keep the tag
+    # (`| list`, `| unique`, `| sort`, `| reject`, `| flatten`), while a
+    # literal list, `range()` and a value-rebuilding filter
+    # (`| map('int')`, `| to_json | from_json`) hand the plugin plain
+    # numbers even when the input came from YAML.
+    private def sequence_plain_number?(bare : String, index : Int32) : Bool
+      base, filters = split_sequence_filter_chain(bare)
+      return true if filters.any? { |filter| sequence_number_rebuilding_filter?(filter) }
+      return true if base.strip.matches?(/\Arange\s*\(/)
+      texts = sequence_literal_element_texts(base)
+      if texts && filters.any? { |filter| sequence_filter_name(filter) == "flatten" }
+        texts = flatten_sequence_element_texts(texts)
+      end
+      text = texts.try(&.[index]?).try(&.strip)
       !!(text && text.matches?(/\A[+-]?(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:[eE][+-]?\d+)?\z/))
     end
 
-    # Top-level commas only, quote/bracket/brace-aware, like
+    # Filters that build NEW values instead of passing their input's items
+    # along, so the numbers they emit are plain ints/floats: `| map('int')`
+    # over a YAML-sourced list hands the plugin plain ints (live-verified
+    # vs 2.21.6, issue #2814), and a JSON round trip rebuilds them the same
+    # way.
+    private def sequence_number_rebuilding_filter?(filter : String) : Bool
+      case sequence_filter_name(filter)
+      when "map", "to_json", "from_json", "int", "float", "bool", "round" then true
+      else                                                                     false
+      end
+    end
+
+    # A filter name without its arguments (`sort(reverse=true)` -> `sort`),
+    # dropping any FQCN prefix.
+    private def sequence_filter_name(filter : String) : String
+      name = filter.strip[/\A[A-Za-z_][\w.]*/]? || return ""
+      name.split('.').last? || ""
+    end
+
+    # Split a whole `{{ }}` expression into its base and its filter chain at
+    # top level, the way Jinja reads `base | f1 | f2`.
+    private def split_sequence_filter_chain(bare : String) : Tuple(String, Array(String))
+      parts = split_sequence_top_level(bare, '|')
+      return {bare, [] of String} unless parts && parts.size > 1
+      base = parts.shift
+      {base, parts}
+    end
+
+    # The source text of each element when *bare* is a list the expression
+    # itself built, nil otherwise. A concat of literal lists (`[1] + [2]`)
+    # is the same construction and keeps per-element provenance, and so is a
+    # parenthesized literal (`([1, 2])`, Jinja's bracketed-less tuple
+    # `(1, 2)`), which real hands the plugin as plain numbers too
+    # (live-verified vs 2.21.6).
+    private def sequence_literal_element_texts(bare : String) : Array(String)?
+      stripped = strip_sequence_outer_parens(bare)
+      if parts = split_sequence_top_level(stripped, '+')
+        if parts.size > 1
+          texts = [] of String
+          parts.each do |part|
+            operand = sequence_literal_element_texts(part)
+            return nil unless operand
+            texts.concat(operand)
+          end
+          return texts
+        end
+      end
+      return split_sequence_top_level(stripped[1..-2], ',') if stripped.starts_with?('[') && stripped.ends_with?(']')
+      # A parenthesized tuple has no brackets left to mark it as a list.
+      elements = split_sequence_top_level(stripped, ',')
+      elements && elements.size > 1 ? elements : nil
+    end
+
+    # Drop a group of parentheses wrapping the WHOLE expression, so
+    # `([1, 2])` classifies like `[1, 2]`. A `(...)` whose closing paren is
+    # not the last character (an arithmetic/boolean group, `(a) + (b)`)
+    # leaves an unbalanced tail that the separator split refuses.
+    private def strip_sequence_outer_parens(bare : String) : String
+      stripped = bare.strip
+      while stripped.starts_with?('(') && stripped.ends_with?(')') &&
+            !split_sequence_top_level(stripped[1..-2], ',').nil?
+        stripped = stripped[1..-2].strip
+      end
+      stripped
+    end
+
+    # `| flatten` splices a nested literal's own elements into the term
+    # list, so each of them still carries its own provenance.
+    private def flatten_sequence_element_texts(texts : Array(String)) : Array(String)
+      texts.flat_map do |text|
+        stripped = text.strip
+        nested = stripped.starts_with?('[') && stripped.ends_with?(']') ? split_sequence_top_level(stripped[1..-2], ',') : nil
+        nested ? flatten_sequence_element_texts(nested) : [text]
+      end
+    end
+
+    # Top-level *separator* characters only, quote/bracket/brace-aware, like
     # ConditionalEvaluator's own split_top_level. nil for unbalanced input;
     # the structured evaluation already succeeded, so this is only a
     # defensive fallback to the tagged default.
-    private def split_sequence_literal_elements(text : String) : Array(String)?
+    private def split_sequence_top_level(text : String, separator : Char) : Array(String)?
       parts = [] of String
       current = String::Builder.new
       depth = 0
@@ -130,7 +207,7 @@ module Krikri
           return nil if depth == 0
           depth -= 1
           current << char
-        when ','
+        when separator
           if depth == 0
             parts << current.to_s
             current = String::Builder.new
